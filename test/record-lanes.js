@@ -3,8 +3,9 @@
 // (optimize/vectorize/reduce.js tryReduceBitExact): a field's two lanes are the reads of two
 // passes, 8k bytes apart, each its own load (the address once), the work of each element in
 // lanes and each accumulator's lanes added in the loop's order, so the answer is JavaScript's at
-// every level. So does a reduction whose body holds an inlined helper's value block. Its
-// population over the strides, the fields, the lengths and the holders:
+// every level. So does a reduction whose body holds an inlined helper's value block. A pass
+// waits for its accumulators' adds either way, so the work of an element has to outlast them:
+// each kernel weighs its fields. Its population over the strides, the fields, the lengths and the holders:
 // test/record-lanes-population.js.
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
@@ -14,7 +15,8 @@ import { ownedLevels } from './_matrix.js'
 const LEVELS = ownedLevels(false, true, 'size', { level: 'speed', relaxedFloat: false }, 'speed')
 const name = (o) => JSON.stringify(o)
 // (a record's lanes in the module, a kernel's loop at 'speed' perhaps in a split of main: a block's
-// shuffles where every field is read, a gather's second lanes where one is)
+// shuffles where every field is read, a gather's second lanes where one is; a map's records are
+// loaded whole and unzipped)
 const shuffles = (src, optimize) => (wat(src, { optimize }).match(/i8x16\.shuffle/g) || []).length
 const gathers = (src, optimize) => (wat(src, { optimize }).match(/f64x2\.replace_lane/g) || []).length
 
@@ -39,8 +41,8 @@ export let main = () => {
 }`
 
 test('record lanes: two fields of a record beside a stride-1 read lift, as Node at every level', () => {
-  const src = fit(2, 2, `const x = pts[(o + i) * 2], y = pts[(o + i) * 2 + 1]
-      s0 += t * x; s1 += t * y; s2 += x * y`)
+  const src = fit(2, 2, `const b = 3 * t * (1 - t), x = pts[(o + i) * 2] * b * t, y = pts[(o + i) * 2 + 1] * b * (1 - t)
+      s0 += t * x + y * y; s1 += t * y - x * x; s2 += x * y - b`)
   const want = oracle(src).main()
   for (const optimize of LEVELS) is(run(src, { optimize }).main(), want, `${name(optimize)}: as Node`)
   for (const optimize of ownedLevels(true, 'speed')) ok(shuffles(src, optimize) >= 2, `${name(optimize)}: two fields, two shuffles`)
@@ -48,8 +50,8 @@ test('record lanes: two fields of a record beside a stride-1 read lift, as Node 
 
 test('record lanes: a field of records of three, four and eight', () => {
   for (const [k, j] of [[3, 2], [4, 1], [8, 7]]) {
-    const src = fit(k, 1, `const x = pts[(o + i) * ${k} + ${j}]
-      s0 += t * x; s1 += x * x`)
+    const src = fit(k, 1, `const b = 3 * t * (1 - t), x = pts[(o + i) * ${k} + ${j}] * b * t
+      s0 += t * x * b - (x - t) * (x + b); s1 += x * x * (1 - t) + b * t`)
     const want = oracle(src).main()
     for (const optimize of LEVELS) is(run(src, { optimize }).main(), want, `k ${k}, field ${j}, ${name(optimize)}: as Node`)
     for (const optimize of ownedLevels(true, 'speed')) ok(gathers(src, optimize) > 0, `k ${k}, ${name(optimize)}: the field gathered`)
@@ -127,11 +129,11 @@ test('record lanes: two arrays read at one runtime offset, and a map over record
   const rows = [
     ['a reduction over two arrays at o + i', `const x = px[o + i] * t, y = py[o + i] * w; s0 += x * y; s1 += x * x - y * w`, null],
     ['a map over two arrays at o + i', `out[o + i] = px[o + i] * t * w + py[o + i] * t * t`, null],
-    ['a map from a record at o + i', `out[o + i] = pts[(o + i) * 2] * t * w + pts[(o + i) * 2 + 1] * t * t`, 'gather'],
+    ['a map from a record at o + i', `out[o + i] = pts[(o + i) * 2] * t * w + pts[(o + i) * 2 + 1] * t * t`, 'record'],
   ]
   for (const [label, body, form] of rows) {
     const src = offsets(body), want = oracle(src).main()
     for (const optimize of LEVELS) is(run(src, { optimize }).main(), want, `${label}, ${name(optimize)}: as Node`)
-    for (const optimize of ownedLevels(true, 'speed')) ok((form ? gathers(src, optimize) : vectors(src, optimize)) > 0, `${label}, ${name(optimize)}: lanes`)
+    for (const optimize of ownedLevels(true, 'speed')) ok((form ? shuffles(src, optimize) : vectors(src, optimize)) > 0, `${label}, ${name(optimize)}: lanes`)
   }
 })

@@ -18,7 +18,7 @@ const invariant = (n, written) => isArr(n) && (n[0] === 'i32.const' || n[0] === 
  * scales into a term of its own, `start << 3`, as the IV's term does (modulo 2^32
  * both ways). null where the IV is absent, appears twice, or is scaled otherwise.
  */
-export function splitLane(a, iv, written) {
+function splitLane(a, iv, written) {
   if (!isArr(a)) return null
   if (a[0] === 'local.get' && a[1] === iv) return { strideLog2: 0, terms: [] }
   if (a[0] === 'i32.shl' && a.length === 3) {
@@ -161,7 +161,7 @@ export function tryMemCopyFill(bl, fnLocals, freshIdRef) {
   const st = memOp(storeStmt)
   const dstM = laneAddr(st.addr, st.off)
   if (!dstM || dstM.strideLog2 !== entry.k) return null
-  // Soundness for any shared offset tee resolved via `(local.get $T)` (see tryVectorize).
+  // Soundness for any shared offset tee resolved via `(local.get $T)` (see _offsetLocalStride).
   for (const [name, k] of offsetTees) {
     if (_offsetLocalStride([loopNode[3], storeStmt], name, incVar) !== k) return null
   }

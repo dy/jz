@@ -28,7 +28,10 @@
  *     49 instructions as written and 30 so. A loop of scalars keeps the count of its body as
  *     written: counted the other way, a box's six extremes over a Float32Array of points went
  *     into rounds and the bench's threegeom ran 8% to 11% slower on three processors;
- *   - the counter is read by no statement after its step.
+ *   - the counter is read by no statement after its step;
+ *   - it may have a round's trips left: a loop that takes up a counter where one that steps it
+ *     further left it, the scalar loop after a strip of lanes, has fewer than the strip holds
+ *     (`ran`). A round there is never entered where the strip holds ROUND or fewer.
  * A local the body steps once by a constant, in a statement of its own that nothing after reads
  * it past, is read in copy j as itself and j steps, and stepped once a round; every other local
  * is written by each copy in turn, as the iterations wrote it.
@@ -331,30 +334,37 @@ export function unrollRounds(module) {
     let at = 1
     for (let i = 1; i < fn.length; i++) if (isArr(fn[i]) && HEADER.has(fn[i][0])) at = i + 1
     liveSeq(['func', ...fn.slice(at)], new Set(), new Map(), new Map(), past)
-    const visit = (n) => {
+    // `ran`: a counter some loop stepped and nothing has written since → the step it took
+    const visit = (n, ran) => {
+      const before = n[0] === 'if' && new Map(ran)
       for (let i = 1; i < n.length; i++) {
         const c = n[i]
         if (!isArr(c)) continue
-        visit(c)
-        if (c[0] !== 'loop' || !LISTS.has(n[0])) continue
+        const by = c[0] === 'loop' ? new Map(ran) : null
+        visit(c, c[0] === 'else' && before ? before : ran)
+        if (c[0] === 'local.set' || c[0] === 'local.tee') ran.delete(c[1])
+        if (!by) continue
+        const step = readLoop(c, 'left')
+        if (step?.step && typeof step.step.by === 'number') ran.set(step.test.counter, Math.abs(step.step.by))
+        if (!LISTS.has(n[0])) continue
         const lim = fresh('lim', locals), made = []
         // (a round's own locals: its pointers `rp`, the values its stores wait in `rv`)
         const local = (stem, type) => { const p = fresh(stem, locals); made.push([p, type]); return p }
         const live = past.get(c), outside = (name) => !live || live.has(name)
-        const out = roundsOf(c, lim, fresh('rounds', taken), fresh('round', taken), taken, local, outside)
+        const out = roundsOf(c, lim, fresh('rounds', taken), fresh('round', taken), taken, local, outside, by)
         if (out) n[i] = out[0]
         if (out && out[1]) decls.push(['local', lim, 'i32']); else locals.delete(lim)
         if (out) for (const [p, type] of made) decls.push(['local', p, type]); else for (const [p] of made) locals.delete(p)
       }
     }
-    visit(fn)
+    visit(fn, new Map())
     if (decls.length) fn.splice(at, 0, ...decls)
   }
   return module
 }
 
 // `[the block that replaces `loop`, whether it reads the local `lim`]`, or null: the rounds, then the loop as written.
-function roundsOf(loop, lim, done, round, taken, local, outside) {
+function roundsOf(loop, lim, done, round, taken, local, outside, ran) {
   const label = typeof loop[1] === 'string' && loop[1][0] === '$' ? loop[1] : null
   if (!label) return null
   const stmts = loop.slice(2)
@@ -402,6 +412,8 @@ function roundsOf(loop, lim, done, round, taken, local, outside) {
   // (a counter that steps the way its test looks)
   const d = Math.abs(s)
   if (s === 0 || (s < 0) !== down || (ROUND - 1) * d > 0x3fffffff) return null
+  // (what is left of a strip of lanes)
+  if (ran.get(k) > d && ran.get(k) <= ROUND * d) return null
   // a trip's statements but its steps, and its accesses off pointers
   const stride = new Map(), work = body.filter((st, i) => !(steps.has(st[1]) && steps.get(st[1])[1] === i))
   for (const [name, [d]] of steps) stride.set(name, d)

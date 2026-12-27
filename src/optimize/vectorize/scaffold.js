@@ -36,8 +36,8 @@ import { helperKind } from '../effects.js'
  *   a non-`$__li` preamble, an impure value, or any array content AFTER the loop
  *   bails. When false, ANY non-loop array content in the block bails.
  *
- * Four opt-ins below cover recognizers whose acceptance genuinely differs; see each for
- * its exact contract: `opts.multiInc` (tryRampMap), `opts.ivRun` (tryGeneralMap), `opts.envelope: 'loose'`
+ * Three opt-ins below cover recognizers whose acceptance genuinely differs; see each for
+ * its exact contract: `opts.ivRun` (tryMap), `opts.envelope: 'loose'`
  * (tryBlurMultiPixel/tryChannelReduce1px), `opts.envelope: 'pixelIV'` (matchOuterPixelLoop).
  */
 // A transparent block — no label (first child isn't a `$label` string) and no result — is
@@ -204,13 +204,13 @@ function matchLoopBrEnd(loopNode) {
 // written anywhere in the body — loop-invariance/lane tests key off this),
 // `referenced` (all names touched, get or set/tee — the classification domain),
 // `hasGlobalSet` (a global write breaks the "global.get is invariant" splat, checked
-// verbatim by tryVectorize/tryStencil/tryRampMap/tryToneMap), `hasImpureCall` (a non-pure
+// by the map and the reductions), `hasImpureCall` (a non-pure
 // call breaks per-lane epilogue re-evaluation — see hasImpureCall's own doc). Computed once
 // here per LoopPlan; consumers read bl.writes/bl.referenced/bl.hasGlobalSet instead of
 // re-walking.
 //
-// Also computes BodyModel (.work/evidence.md §BodyModel; consumed by tryReduceBitExact/
-// tryRampMap): `addrTable`/`offsetTees`/`siteAccess`/`aliasClass`, spread in below. `offsetTees`
+// Also computes BodyModel (.work/evidence.md §BodyModel; consumed by tryReduceBitExact):
+// `addrTable`/`offsetTees`/`siteAccess`/`aliasClass`, spread in below. `offsetTees`
 // is ONE construction — `buildBodyModel` derives it FROM `addrTable`, so it rides in with
 // `...bm` instead of its own separate `deriveOffsetTees` call. JZ_DEBUG_INVARIANTS
 // shadow-asserts the generalization against the private predicates it will eventually let
@@ -375,23 +375,7 @@ export function matchBlockLoop(blockNode, opts = {}, desc = describeLoop(blockNo
   // the exit test the canonical scaffold reads: `i < bound`, the counter unshifted, an i32
   const exitInfo = exit && exit.type === 'i32' && exit.rel === '<' && !exit.shift ? { ind: exit.counter, bound: exit.bound } : null
 
-  // multiInc (tryRampMap) — trailing RUN of `x += C`; the exit IV must be in the run
-  // stepping by exactly 1. Other constraints on the run are tryRampMap's residual.
-  if (opts.multiInc) {
-    if (!exitInfo) return null
-    const run = runOf(desc, s => s.op === 'i32.add' && s.by != null)
-    if (!run.length) return null
-    const ivInc = run.find(x => x.name === exitInfo.ind)
-    if (!ivInc || ivInc.by !== 1) return null
-    const incVar = exitInfo.ind
-    const bound = exitInfo.bound
-    const boundLocal = isLocalGet(bound) && typeof bound[1] === 'string' ? bound[1] : null
-    const body = loopNode.slice(3, run[0].idx)
-    const increments = run.map(s => ({ name: s.name, c: s.by }))
-    return { blockNode, blockLabel, loopNode, loopLabel, endIdx, incVar, exit, exitInfo, bound, boundLocal, body, preamble, increments, ...bodyFacts(body, incVar) }
-  }
-
-  // ivRun (tryGeneralMap): the loop ends in a run of counter steps, `j++, k += step`:
+  // ivRun (tryMap): the loop ends in a run of counter steps, `j++, k += step`:
   // the exit counter by 1, every other counter by a constant or a local the loop never
   // writes. `ivs` lists those secondary counters as { name, step }; the body stops before
   // the run, and `writes` counts them, so a recognizer that ignores `ivs` never reads one

@@ -136,8 +136,7 @@ export function readLoop(loop, side = null) {
 
 /**
  * Match increment shape `(local.set $X (i32.add (local.get $X) (i32.const C)))`,
- * the counter's step (C = 1) and the strided-pointer bumps (`p += stride`) the
- * ramp-map recognizer must scale. Returns { name, c } or null.
+ * the counter's step (C = 1) and the strided-pointer bumps (`p += stride`). Returns { name, c } or null.
  */
 export function matchIncN(stmt) {
   const s = readStep(stmt)
@@ -148,7 +147,7 @@ export function matchIncN(stmt) {
  *  that step (stepOf, `via` the copy): the step of a counter CSE folded into a body tee, read back
  *  as `iv = copy`. The one write must run on every pass, outside any arm, block or loop (`let y =
  *  x + 1; if (c) y = x + 2; x = y` is no step). */
-export function stepVia(body, iv, copy) {
+function stepVia(body, iv, copy) {
   let writes = 0, step = null
   const visit = (n, sure) => {
     if (!isArr(n)) return
@@ -198,7 +197,7 @@ export function collectWrites(node, out) {
  *   null    — not referenced
  */
 /** How `body` first touches `name`, for lane classification. 'read': loop-carried
- *  (a reduction or a stencil), not lane data. 'write': a lane-local. 'liveout': a
+ *  (a reduction), not lane data. 'write': a lane-local. 'liveout': a
  *  lane-local the continuation reads (`last = a[i]`, returned after the loop) —
  *  the lift's v128 shadow never lands in the scalar, and at a trip count that is
  *  a multiple of the lane width no scalar tail runs to write it either, so the
@@ -261,7 +260,7 @@ function firstAccess(node, name) {
 /**
  * Walk node, collect the set of local names TOUCHED (get/set/tee) anywhere within —
  * the union of read and written names. Every "classify each local in the loop body"
- * recognizer (tryVectorize, tryStencil, tryRampMap, tryToneMap) re-derived this exact
+ * recognizer re-derived this exact
  * walk over the loop body before classifying names via `writes`/firstAccess; hoisted
  * here as the plan-level companion to collectWrites.
  */
@@ -287,30 +286,11 @@ export function collectReferencedNames(node, out) {
  *
  * Returns { strideLog2, teeName?: string } or null.
  */
-// The per-iteration element count P (≥2) of an array-of-structs index `P*ind`, or null. Accepts the
-// `(i32.mul P ind)`/`(i32.mul ind P)` form (non-power-of-2 P — RGB's 3) AND the strength-reduced
-// power-of-2 form `(i32.shl ind S)` = ind·2^S (a `const j = 2*i`/`4*i` folds to a shift — complex/
-// RGBA). P is the ELEMENT stride, not a byte offset.
-export function matchConstMulIV(node, ind) {
-  if (!isArr(node) || node.length !== 3) return null
-  if (node[0] === 'i32.mul') {
-    let p = null
-    if (isLocalGet(node[1], ind)) p = constNum(node[2])
-    else if (isLocalGet(node[2], ind)) p = constNum(node[1])
-    return (p != null && p >= 2 && p <= 64) ? p : null
-  }
-  if (node[0] === 'i32.shl' && isLocalGet(node[1], ind)) {
-    const s = constNum(node[2])
-    if (s != null && s >= 1 && s <= 6) return 1 << s   // ind·2^S, stride 2..64
-  }
-  return null
-}
-
 // `allowTee` gates the CSE-tee unwrap — matchAffineAddr passes false to stay tee-free.
-export function matchLaneOffset(off, ind, offsetTees, allowAos, aosPix, idxTees, allowTee = true) {
+function matchLaneOffset(off, ind, offsetTees, allowTee = true) {
   if (isArr(off) && off[0] === 'local.get' && typeof off[1] === 'string' &&
       offsetTees && offsetTees.has(off[1])) {
-    return { strideLog2: offsetTees.get(off[1]), pixelStride: (aosPix && aosPix.get(off[1])) || 1, teeName: null }
+    return { strideLog2: offsetTees.get(off[1]), teeName: null }
   }
   let teeName = null
   let n = off
@@ -318,31 +298,10 @@ export function matchLaneOffset(off, ind, offsetTees, allowAos, aosPix, idxTees,
   // (i32.shl <ind-scaled> (i32.const K))
   if (isArr(n) && n[0] === 'i32.shl' && n.length === 3) {
     const k = constNum(n[2])
-    if (k != null && k >= 0 && k <= 3) {
-      if (isLocalGet(n[1], ind)) return { strideLog2: k, pixelStride: 1, teeName }
-      // AoS (array-of-structs / interleaved channels), P elements per iteration, element
-      // byte-size 1<<K. Only under allowAos (tryVectorize gathers/scatters the lanes); every
-      // other recognizer returns null here. Two shapes: the folded `(i32.mul P ind)`, and a
-      // pixel-index local `(local.get $J)` with $J = P*ind (the `const j = P*i`, via idxTees).
-      if (allowAos) {
-        const p = matchConstMulIV(n[1], ind)
-        if (p != null) return { strideLog2: k, pixelStride: p, teeName }
-        if (isArr(n[1]) && n[1][0] === 'local.get' && idxTees && idxTees.has(n[1][1])) {
-          const pj = idxTees.get(n[1][1])
-          if (pj > 1) return { strideLog2: k, pixelStride: pj, teeName }
-        }
-      }
-    }
-    // POWER-OF-2 AoS stride: `a[P*i]` (P = 2,4,8 — complex/RGBA/…) folds `(P*i)<<3` to a single
-    // `(i32.shl ind K)` with K = 3 + log2(P) > 3. The excess shift over the f64 element (3) is the
-    // pixel stride. f64 lane only — scanForLoadsStores' `1<<strideLog2 === elemSize` gate keeps
-    // strideLog2=3 (=8 bytes), so a folded narrower-lane stride can't be mis-accepted here.
-    else if (allowAos && k != null && k >= 4 && k <= 9 && isLocalGet(n[1], ind)) {
-      return { strideLog2: 3, pixelStride: 1 << (k - 3), teeName }
-    }
+    if (k != null && k >= 0 && k <= 3 && isLocalGet(n[1], ind)) return { strideLog2: k, teeName }
   }
   // (local.get ind) — stride 1
-  if (isLocalGet(n, ind)) return { strideLog2: 0, pixelStride: 1, teeName }
+  if (isLocalGet(n, ind)) return { strideLog2: 0, teeName }
   return null
 }
 
@@ -383,13 +342,13 @@ export function matchMirrorAddr(addr, ind) {
  *   `base` is the loop-invariant base subtree. `allowTee` threads to matchLaneOffset;
  *   matchAffineAddr passes false to stay tee-free.
  */
-export function matchLaneAddr(addr, ind, addrLocals, offsetTees, allowAos, aosPix, idxTees, allowTee = true) {
+export function matchLaneAddr(addr, ind, addrLocals, offsetTees, allowTee = true) {
   let teeName = null
   let n = addr
   // (local.get $A) where $A holds a previously-tee'd FULL lane-address.
   if (isArr(n) && n[0] === 'local.get' && typeof n[1] === 'string' && addrLocals && addrLocals.has(n[1])) {
     const e = addrLocals.get(n[1])
-    return { strideLog2: e.strideLog2, pixelStride: e.pixelStride || 1, base: e.base, teeName: null, viaLocal: n[1] }
+    return { strideLog2: e.strideLog2, base: e.base, teeName: null, viaLocal: n[1] }
   }
   if (isArr(n) && n[0] === 'local.tee' && n.length === 3) {
     teeName = n[1]
@@ -397,20 +356,16 @@ export function matchLaneAddr(addr, ind, addrLocals, offsetTees, allowAos, aosPi
   }
   if (!isArr(n) || n[0] !== 'i32.add' || n.length !== 3) return null
   const a = n[1], b = n[2]
-  const off = matchLaneOffset(b, ind, offsetTees, allowAos, aosPix, idxTees, allowTee)
+  const off = matchLaneOffset(b, ind, offsetTees, allowTee)
   if (!off) return null
-  return { strideLog2: off.strideLog2, pixelStride: off.pixelStride || 1, base: a, teeName, offsetTeeName: off.teeName }
+  return { strideLog2: off.strideLog2, base: a, teeName, offsetTeeName: off.teeName }
 }
 
 /**
- * Shared "base + (IDX << K)" address matcher for the tryGeneral* recognizers
- * (tryGeneralMap/tryGeneralStencil/tryGeneralReduce). tryStencil keeps its own
- * inline offset match: it predates the byte-lane arm below.
+ * "base + (IDX << K)" address matcher of tryGeneralReduce.
  *
  * `ivCoeff` is the caller's affine-in-IV solver: the counter's scale in the index's sum
- * (optimize/address.js byCounter) for the plain map/reduce recognizers, the stencil index
- * model's (wrap-select, float-domain grid index) for the stencil ones. `offTees`/`addrTees` accumulate tee-CSE
- * bindings across one scan; `writes` is the loop scaffold's written-names set.
+ * (optimize/address.js byCounter). `offTees`/`addrTees` accumulate tee-CSE bindings across one scan; `writes` is the loop scaffold's written-names set.
  */
 function isInvariantBase(b, writes) {
   return (isArr(b) && b[0] === 'global.get') || (isLocalGet(b) && !writes.has(b[1]))
@@ -485,7 +440,7 @@ function matchStrideOffset(off, expectStride, offTees, ivCoeff) {
  * tee'd full address via `addrTees`. `base` must be `isInvariantBase` (a
  * `global.get`, or a `local.get` never in `writes`). Returns `{ base, idx }`
  * or null — same shape as `matchLaneAddr`'s `{ base, strideLog2, … }`, minus
- * the AoS/mirror generality this simpler affine-only proof doesn't need. */
+ * the mirror generality this simpler affine-only proof doesn't need. */
 export function matchStrideAddr(addr, expectStride, writes, offTees, addrTees, ivCoeff) {
   let teeName = null, n = addr
   if (isArr(n) && n[0] === 'local.tee' && n.length === 3) { teeName = n[1]; n = n[2] }
@@ -505,29 +460,16 @@ export function matchStrideAddr(addr, expectStride, writes, offTees, addrTees, i
  * Returns the consistent strideLog2, or null if any write to it diverges.
  * This soundness check backs every `(local.get $T)` resolved via `offsetTees`.
  */
-export function _offsetLocalStride(body, name, ind, allowAos, idxTees) {
-  let stride = null, found = false, ok = true, pix = null
+export function _offsetLocalStride(body, name, ind) {
+  let stride = null, found = false, ok = true
   const inspect = n => {
     if (!isArr(n) || (n[0] !== 'local.tee' && n[0] !== 'local.set') || n[1] !== name || n.length !== 3) return
     found = true
     const v = n[2]
     let k = null
     if (isArr(v) && v[0] === 'i32.shl' && v.length === 3) {
-      const kk = constNum(v[2])
-      // Power-of-2 AoS offset local `(i32.shl ind K)` with K>3 — matches matchLaneOffset's
-      // power-of-2 arm: element shift 3, pixel stride 2^(K-3). Verify all writes share one P.
-      if (allowAos && isLocalGet(v[1], ind) && kk != null && kk >= 4 && kk <= 9) {
-        k = 3; const p = 1 << (kk - 3); if (pix == null) pix = p; else if (pix !== p) ok = false
-      }
-      else if (isLocalGet(v[1], ind)) { k = kk; if (k == null || k < 0 || k > 3) ok = false }
-      else if (allowAos && kk != null && kk >= 0 && kk <= 3) {
-        // AoS offset local (i32.shl <P·ind> K) — folded `(i32.mul P ind)` or a pixel-index
-        // local `(local.get $J)` with $J = P·ind (idxTees). Verify every write shares one P.
-        let p = matchConstMulIV(v[1], ind)
-        if (p == null && isArr(v[1]) && v[1][0] === 'local.get' && idxTees && idxTees.get(v[1][1]) > 1) p = idxTees.get(v[1][1])
-        if (p != null) { k = kk; if (pix == null) pix = p; else if (pix !== p) ok = false }
-        else ok = false
-      } else ok = false
+      k = isLocalGet(v[1], ind) ? constNum(v[2]) : null
+      if (k == null || k < 0 || k > 3) ok = false
     } else if (isLocalGet(v, ind)) {
       k = 0
     } else ok = false
@@ -542,26 +484,25 @@ export function _offsetLocalStride(body, name, ind, allowAos, idxTees) {
 
 // ---- BodyModel (.work/evidence.md §BodyModel §2) — slices 1-3 landed -------------
 //
-// One shared per-block record generalizing three independent private discovery predicates
-// (`_offsetLocalStride`/`_isAddressLocal`/`_isPixelIndexLocal`) plus `matchMirrorAddr` into a
+// One shared per-block record generalizing two independent private discovery predicates
+// (`_offsetLocalStride`/`_isAddressLocal`) plus `matchMirrorAddr` into a
 // single per-name write-shape classification (`addrTable`), and a per-load/store-SITE resolved
 // address table (`siteAccess`) + base-identity partition (`aliasClass`) built on top of it.
-// Consumers so far (slice 3): tryReduceBitExact + tryRampMap read `bl.addrTable`/
-// `bl.siteAccess`; the incremental trio (slices 5-7) still reads its own private derivations.
+// Its reader: tryReduceBitExact (`bl.siteAccess`).
 // JZ_DEBUG_INVARIANTS shadow-asserts (`assertBodyModelSound`, below) prove the generalization
 // agrees with the private predicates it will eventually let recognizers retire, on every block
 // this compiler matches — see the design doc §6 "silently widening acceptance" risk this exists
 // to catch BEFORE any recognizer depends on it.
 
 // One name's write-shape classification against EVERY write of `name` in `body` — generalizes
-// `_offsetLocalStride` (offset)/`_isAddressLocal` (fullAddr)/`_isPixelIndexLocal` (idxTee)/
+// `_offsetLocalStride` (offset)/`_isAddressLocal` (fullAddr)/
 // `matchMirrorAddr` (mirror, applied to the tee/set VALUE rather than a store address) into one
 // per-name walk instead of four. A name is admitted for a kind only when EVERY write agrees on
-// the SAME concrete shape (same base by structural identity, same strideLog2, same pixelStride/
+// the SAME concrete shape (same base by structural identity, same strideLog2, same
 // invName) — strictly no LOOSER than the classification-only booleans it generalizes, which
 // never resolve a concrete offset from their answer and so were safe to accept "always shaped
 // like K, but with a different base/stride per write" (a case that can't arise from a single
-// address-tee's or pixel-index local's realistic single-definition-per-iteration form). A shared
+// address-tee's realistic single-definition-per-iteration form). A shared
 // table that `siteAccess` will resolve concrete addresses FROM needs the stronger single-value
 // guarantee, so this narrowing is deliberate; `assertBodyModelSound` measures it as a no-op on
 // the full corpus rather than asserting it away.
@@ -569,15 +510,14 @@ export function _offsetLocalStride(body, name, ind, allowAos, idxTees) {
 // once by buildAddrTable's phase 1, below) — table-local: no re-walk of `body` per name.
 function classifyAddrLocal(writes, name, ind) {
   // 'offset': reused verbatim from _offsetLocalStride, given the pre-collected write list as
-  // its pseudo-body (the same "synthetic single-write body" shape tryVectorize/tryMemCopyFill's
-  // own private incremental scans already pass it) — so addrTable's offset-kind entries stay
+  // its pseudo-body (the "synthetic single-write body" shape tryMemCopyFill's
+  // own scan already passes it) — so addrTable's offset-kind entries stay
   // byte-identical to the old deriveOffsetTees output BY CONSTRUCTION, just without re-deriving
   // `writes` from scratch per name.
   const off = _offsetLocalStride(writes, name, ind)
-  if (off != null) return { kind: 'offset', strideLog2: off, pixelStride: 1 }
+  if (off != null) return { kind: 'offset', strideLog2: off }
 
   let fullAddr = null, fullOk = true, fullFound = false
-  let idx = null, idxOk = true, idxFound = false
   let mirror = null, mirrorOk = true, mirrorFound = false
 
   for (const n of writes) {
@@ -589,11 +529,6 @@ function classifyAddrLocal(writes, name, ind) {
       else if (fullAddr.strideLog2 !== m.strideLog2 || !exprEq(fullAddr.base, m.base)) fullOk = false
     } else fullOk = false
 
-    idxFound = true
-    const p = matchConstMulIV(v, ind)
-    if (p != null) { if (idx == null) idx = p; else if (idx !== p) idxOk = false }
-    else idxOk = false
-
     mirrorFound = true
     const mm = matchMirrorAddr(v, ind)
     if (mm) {
@@ -602,9 +537,8 @@ function classifyAddrLocal(writes, name, ind) {
     } else mirrorOk = false
   }
 
-  if (fullFound && fullOk && fullAddr) return { kind: 'fullAddr', strideLog2: fullAddr.strideLog2, pixelStride: 1, base: fullAddr.base }
-  if (idxFound && idxOk && idx != null) return { kind: 'idxTee', strideLog2: null, pixelStride: idx }
-  if (mirrorFound && mirrorOk && mirror) return { kind: 'mirror', strideLog2: mirror.strideLog2, pixelStride: 1, base: mirror.base, invName: mirror.invName }
+  if (fullFound && fullOk && fullAddr) return { kind: 'fullAddr', strideLog2: fullAddr.strideLog2, base: fullAddr.base }
+  if (mirrorFound && mirrorOk && mirror) return { kind: 'mirror', strideLog2: mirror.strideLog2, base: mirror.base, invName: mirror.invName }
   return null
 }
 
@@ -637,10 +571,7 @@ function buildAddrTable(body, ind) {
 // Projects addrTable's offset-kind subset to the plain `Map<name, strideLog2>` shape
 // matchLaneAddr's `offsetTees` parameter expects — this projection is the SOLE construction of
 // that table: `bodyFacts` derives `bl.offsetTees` FROM `bl.addrTable` via this function instead
-// of computing it twice, so the two can never diverge. tryRampMap's own private `addrLocals`
-// (recordAddrTees — an in-place-map CSE'd full-address tee, genuinely recognizer-private per
-// the design's terminal verdict) still combines with this at each matchLaneAddr call; only the
-// offsetTees half is BodyModel-sourced.
+// of computing it twice, so the two can never diverge.
 function offsetTeesFromAddrTable(addrTable) {
   const m = new Map()
   for (const [name, e] of addrTable) if (e.kind === 'offset') m.set(name, e.strideLog2)
@@ -648,14 +579,9 @@ function offsetTeesFromAddrTable(addrTable) {
 }
 
 // Per-load/store SITE resolved access (design §2): re-runs matchLaneAddr against the FROZEN
-// `offsetTees` table (read-only lookup) instead of a live-mutation map — the plain, non-AoS query
-// shape tryReduceBitExact/tryRampMap's non-recordAddrTees call sites already make: `node[1]`
-// RAW (empty addrLocals: neither consumer resolves a `(local.get $A)` full-address-tee today; NO
-// memarg unwrap: neither consumer ever unwraps a folded `offset=N` memarg either — tryReduceBitExact
-// has no store path at all, tryRampMap's own store-shape gate requires `length===3`, rejecting the
-// 4-element memarg form outright — so a memarg-carrying site correctly gets NO entry here, matching
-// their existing silent-bail on such nodes exactly; unwrapping would be a WIDER acceptance than
-// either consumer has ever had, precisely the "silently widening" risk the design's §6 flags).
+// `offsetTees` table (read-only lookup) instead of a live-mutation map: `node[1]` RAW, no
+// `(local.get $A)` full-address tee resolved, no memarg unwrapped (a site with an `offset=` gets no
+// entry: tryReduceBitExact reads it by matchStrideAddr).
 function buildSiteAccess(body, ind, offsetTees) {
   const siteAccess = new WeakMap()
   const recordSite = node => {
@@ -663,7 +589,7 @@ function buildSiteAccess(body, ind, offsetTees) {
     const op = node[0]
     if (LOAD_OPS[op] || STORE_OPS[op]) {
       const m = matchLaneAddr(node[1], ind, undefined, offsetTees)
-      if (m) siteAccess.set(node, { base: m.base, strideLog2: m.strideLog2, pixelStride: m.pixelStride || 1, teeName: m.teeName || null })
+      if (m) siteAccess.set(node, { base: m.base, strideLog2: m.strideLog2, teeName: m.teeName || null })
     }
   }
   for (const s of body) walkAst(s, { enter: recordSite })
@@ -709,7 +635,7 @@ export function assertBodyModelSound(body, ind, bm) {
   // addrTable to itself. A check is only meaningful while two independent constructions coexist;
   // once one is defined in terms of the other, asserting their agreement is vacuous.
 
-  // (b) fullAddr/idxTee classification vs the private predicates they generalize — addrTable is
+  // (b) fullAddr classification vs the private predicates they generalize — addrTable is
   // allowed to be a STRICTER subset (see classifyAddrLocal's doc) but never a WIDER one: every
   // addrTable entry must be a case the private predicate also accepts.
   const names = new Set()
@@ -721,12 +647,9 @@ export function assertBodyModelSound(body, ind, bm) {
     const e = addrTable.get(name)
     if (e && e.kind === 'fullAddr' && !_isAddressLocal(body, name, ind))
       throw new Error(`BodyModel addrTable fullAddr entry for ${name} not accepted by _isAddressLocal`)
-    if (e && e.kind === 'idxTee' && !_isPixelIndexLocal(body, name, ind))
-      throw new Error(`BodyModel addrTable idxTee entry for ${name} not accepted by _isPixelIndexLocal`)
   }
 
-  // (c) siteAccess reproduces the plain (non-AoS, no addrLocals) matchLaneAddr query
-  // tryReduceBitExact/tryRampMap's non-recordAddrTees paths already make at every
+  // (c) siteAccess reproduces the plain (no addrLocals) matchLaneAddr query at every
   // load/store site — a fresh re-derivation compared against the built table (the same
   // cache-freshness-assert shape as analyze.js's assertBodyFactsFresh).
   const assertSite = node => {
@@ -735,8 +658,8 @@ export function assertBodyModelSound(body, ind, bm) {
     if (LOAD_OPS[op] || STORE_OPS[op]) {
       const ref = matchLaneAddr(node[1], ind, undefined, offsetTees)
       const got = siteAccess.get(node)
-      const refKey = ref ? `${ref.strideLog2}|${nodeKey(ref.base)}|${ref.pixelStride || 1}|${ref.teeName || ''}` : null
-      const gotKey = got ? `${got.strideLog2}|${nodeKey(got.base)}|${got.pixelStride || 1}|${got.teeName || ''}` : null
+      const refKey = ref ? `${ref.strideLog2}|${nodeKey(ref.base)}|${ref.teeName || ''}` : null
+      const gotKey = got ? `${got.strideLog2}|${nodeKey(got.base)}|${got.teeName || ''}` : null
       if (refKey !== gotKey)
         throw new Error(`BodyModel siteAccess diverges at a load/store site: ref=${refKey} got=${gotKey}`)
     }
@@ -797,22 +720,11 @@ export const hasImpureCall = (node) => {
   return found
 }
 
-// True if the tree holds a nested loop, an indirect call or a call to anything but a
-// `$math.*` helper: a leaf map/stencil body is straight-line lane arithmetic, and a
-// nested loop's loads would be misread as neighbour reads.
-export const hasNestedLoopOrCall = (node) => {
-  let found = false
-  walkAst(node, { enter: x => {
-    if (found) return false
-    if (x[0] === 'loop' || (x[0] === 'call' && (typeof x[1] !== 'string' || !x[1].startsWith('$math.'))) || x[0] === 'call_indirect') { found = true; return false }
-  } })
-  return found
-}
 
 // Scalar locals that are ALWAYS computed as `(i32.add base (i32.shl ind K))`
 // or aliased to such an address are "address tees", not lane data. They stay
 // scalar i32 in the lifted body.
-export function _isAddressLocal(body, name, ind) {
+function _isAddressLocal(body, name, ind) {
   let onlyAsAddrTee = true
   let foundTee = false
   const inspect = n => {
@@ -825,19 +737,4 @@ export function _isAddressLocal(body, name, ind) {
   }
   for (const s of body) walkAst(s, { enter: inspect })
   return foundTee && onlyAsAddrTee
-}
-
-// A pixel-INDEX local — every write is `(i32.mul P ind)` — is the `const j = P*i` of an
-// AoS loop (feeds channel addresses `base + ((j+c)<<K)`). Classified as 'addr' so the lift
-// keeps it a recomputed scalar i32, never a v128 lane. (Only tryVectorize consults this.)
-export function _isPixelIndexLocal(body, name, ind) {
-  let found = false, ok = true
-  const inspect = n => {
-    if (!isArr(n) || (n[0] !== 'local.set' && n[0] !== 'local.tee') || n[1] !== name || n.length !== 3) return
-    found = true
-    if (matchConstMulIV(n[2], ind) == null) ok = false
-    return false
-  }
-  for (const s of body) walkAst(s, { enter: inspect })
-  return found && ok
 }

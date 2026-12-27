@@ -85,15 +85,13 @@ export const RUN = [
       relaxedSimd: cfg.relaxedSimd === true,
       blurMP: cfg.blurMultiPixel !== false,
       whyNot: cfg.whyNotSimd === true,
-      stencil: cfg.stencil !== false,
       outerStrip: cfg.outerStrip !== false,
       pureFuncMap: facts.pureFuncMap || null,
-      toneMap: cfg.toneMap !== false,
       slp: cfg.slp !== false,  // SLP default-on
       crPow: cfg.crPow === true,
       pairIterations: cfg.pairIterations === true,
       links: facts.loweringLinks, typedView: !!facts.typedView, warn: facts.warn, verdicts: facts.loopVerdicts,
-      settled: (g) => settledGlobal(g, facts),
+      settled: (g) => settledGlobal(g, facts), fresh: facts.freshTypedGlobals ?? null,
     }) && typeof fn[1] === 'string') facts.vectorized?.add(fn[1])
   }],
   // The vectorizer emits `v128.load/store (i32.add base K)` for the unrolled

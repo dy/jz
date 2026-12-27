@@ -12,12 +12,12 @@
  * and alike for `f64.convert_i32_s` and `f64.convert_i32_u` over an i32x4. The lane conversion is
  * the scalar's own, lane by lane, so the pair is the same two numbers.
  *
- * A lift that reads what no lane can load (vectorize/gather-map.js) computes each lane's value as
+ * A lift that reads what no lane can load (vectorize/superword.js) computes each lane's value as
  * a scalar and packs it. Where that value is a word or a single read off memory and widened, x64
  * pays for the scalar widening inside a vector loop: bench/pixel.mjs's loop ran 5.0 ns a pixel so
  * and 2.2 with the words packed and the lanes converted (EPYC 9V45; 6.2 and 3.5 on a Xeon
  * 6975P-C), the pack itself by a shuffle of two splats making no difference (5.0). On arm64 the
- * two forms run alike (5.4 and 5.7 on a Neoverse). The gather map packs what the loop reads as
+ * two forms run alike (5.4 and 5.7 on a Neoverse). The map packs what the loop reads as
  * written, a checked read among it, and the copy of the loop whose reads are proven in range has
  * the bare conversion left: so this runs on the code as it will run, after every copy is made.
  *

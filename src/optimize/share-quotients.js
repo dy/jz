@@ -17,8 +17,9 @@
  * Each arm holds exactly one division of the choice's kind, an earlier merge's quotient
  * counting as one, whatever the arm computes around it. The statement runs its tees
  * first, each a set before it in the order they evaluated, so the merged quotient reads
- * only values already computed: a statement that reads a local before a tee writes it,
- * or calls, branches or stores within, stays as written.
+ * only values already computed; a local read before a tee writes it (two values share it:
+ * watr's local reuse) takes the later value past the statement. One that calls, branches
+ * or stores within stays as written.
  *
  * @module optimize/share-quotients
  */
@@ -47,19 +48,19 @@ export function shareQuotients(module) {
 
 function shareIn(fn) {
   const body = findBodyStart(fn)
-  const names = new Set()
-  for (let i = 2; i < body; i++) if (isArr(fn[i]) && typeof fn[i][1] === 'string') names.add(fn[i][1])
+  const names = new Map()
+  for (let i = 2; i < body; i++) if (isArr(fn[i]) && typeof fn[i][1] === 'string') names.set(fn[i][1], fn[i][2])
   const added = []
   let next = 0
-  const fresh = type => { let n = `$__qt${next++}`; while (names.has(n)) n = `$__qt${next++}`; names.add(n); added.push(['local', n, type]); return n }
+  const fresh = type => { let n = `$__qt${next++}`; while (names.has(n)) n = `$__qt${next++}`; names.set(n, type); added.push(['local', n, type]); return n }
   const visit = (list, from) => {
     for (let i = from; i < list.length; i++) {
       const s = list[i]
       if (!isArr(s)) continue
       if (s[0] === 'block' || s[0] === 'loop') { visit(s, 1); continue }
       if (s[0] === 'if') { for (const a of s) if (isArr(a) && (a[0] === 'then' || a[0] === 'else')) visit(a, 1); continue }
-      const out = shareStatement(s, fresh)
-      if (!out) continue
+      const own = added.length, out = shareStatement(s, fresh, names)
+      if (!out) { added.length = own; continue }
       list.splice(i, 1, ...out)
       i += out.length - 1
     }
@@ -69,31 +70,26 @@ function shareIn(fn) {
 }
 
 // The statement as its tees' sets, the quotients its choices share and itself, or null
-function shareStatement(s, fresh) {
+function shareStatement(s, fresh, types) {
   if (!STATEMENT.test(s[0]) || !has(s, n => DIVS[n[0]])) return null
   let divs = 0
   if (!has(s, n => { if (RESULT[n[0]]) divs++; return divs > 1 })) return null
   for (let k = 1; k < s.length; k++) if (has(s[k], n => typeof n[0] === 'string' && OPAQUE.test(n[0]))) return null
   // The tees first, in the order they evaluate: each a set before what holds it (the
-  // statement, the set of the tee it is nested in). A read there reads the last such set
-  // of its local, so it must come after every tee of that local within: one still to
-  // come (`left`, per enclosing tee) would hand it the later value.
-  const tees = n => { const m = new Map(); has(n, x => { if (x[0] === 'local.tee') m.set(x[1], (m.get(x[1]) || 0) + 1); return false }); return m }
-  const pre = [], left = [tees(s)]
-  let hazard = false
+  // statement, the set of the tee it is nested in). One whose local was read ahead of it is a
+  // local of its own there, `late`, and the local's past the statement.
+  const pre = [], seen = new Set(), late = new Map()
   const lin = n => {
     if (!isArr(n)) return n
-    if (n[0] === 'local.get' && left.at(-1).get(n[1])) hazard = true
+    if (n[0] === 'local.get') { seen.add(n[1]); return late.has(n[1]) ? ['local.get', late.get(n[1])] : n }
     if (n[0] !== 'local.tee') return n.map((c, k) => k ? lin(c) : c)
-    left.push(tees(n[2]))
     const v = lin(n[2])
-    left.pop()
-    for (const m of left) m.set(n[1], m.get(n[1]) - 1)
-    pre.push(['local.set', n[1], v])
-    return ['local.get', n[1]]
+    if (seen.has(n[1])) late.set(n[1], fresh(types.get(n[1])))
+    const name = late.get(n[1]) ?? n[1]
+    pre.push(['local.set', name, v])
+    return ['local.get', name]
   }
   const stmt = s.map((c, k) => k ? lin(c) : c)
-  if (hazard) return null
   // each statement's choices bottom-up, then its quotients and the masks they share before it
   const out = []
   let shared = 0
@@ -137,5 +133,7 @@ function shareStatement(s, fresh) {
     for (const [q, { div, num, den }] of quotients) out.push(['local.set', local.get(q), [div, read(num), read(den)]])
     out.push(read(w))
   }
-  return shared ? out : null
+  if (!shared) return null
+  for (const [x, name] of late) if (s[0] !== 'local.set' || s[1] !== x) out.push(['local.set', x, ['local.get', name]])
+  return out
 }

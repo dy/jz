@@ -27,7 +27,7 @@
  *   5. All other ops in BODY are in the lane-pure whitelist for that type.
  *   6. Each non-induction local in BODY is either purely loop-invariant
  *      (only read) or purely lane-local (first action is a write). Never
- *      both — that's a loop-carried scalar (reduction / stencil) → bail.
+ *      both — that's a loop-carried scalar (a reduction) → bail.
  *
  * Lift produces, before the original block:
  *     (local.set $__simd_bound{N} (i32.and BOUND (i32.const ~(LANES-1))))
@@ -53,8 +53,6 @@ import { canonicalizeCounters } from './counter-run.js'
 import { tryDivergentEscapeVectorize } from './divergent-escape.js'
 import { hoistReductionInvariantsIn, slpPairsIn } from './dot-slp.js'
 import { vecState } from './lift.js'
-import { tryGeneralMap, tryVectorize } from './map.js'
-import { tryGatherMap } from './gather-map.js'
 import { hoistStripSplats } from './hoist-splats.js'
 import { tryMemCopyFill } from './memcpy.js'
 import { forEachLocalDef, isArr } from './node-utils.js'
@@ -62,7 +60,6 @@ import { matchOuterPixelLoop } from './outer-scaffold.js'
 import { tryPairIterations } from './pair-iterations.js'
 import { tryConvColumn, tryIteratedReduce, tryOuterStrip } from './outer-strip.js'
 import { tryPerPixelColor } from './per-pixel-color.js'
-import { tryRampMap } from './ramp.js'
 import { tryPrefilter } from './prefilter.js'
 import { tryGeneralReduce, tryReduceBitExact, tryReduceReassoc } from './reduce.js'
 import { roots } from '../address.js'
@@ -71,11 +68,10 @@ import { gateWaits, widenWaits, writesUnder } from './alias.js'
 import { canonicalizeIfBr, describeLoop, foldVecIdentities, matchBlockLoop, normalizeTransparentBlocks, stripScaffold, strips } from './scaffold.js'
 import { passCost } from './cost-model.js'
 import { STORE_OPS } from './lane-tables.js'
-import { singleForm, singleLocals } from '../float32.js'
+import { tryMap } from './superword.js'
+import { singleLocals } from '../float32.js'
 import { irSize } from '../../growth.js'
-import { tryGeneralStencil, tryStencil } from './stencil.js'
 import { tryStrengthReduceIV } from './strength-reduce.js'
-import { tryToneMap } from './tone-map.js'
 
 // ---- A loop's verdict, for its advisories ------------------------------------
 
@@ -133,18 +129,19 @@ function storesApart(node, iv) {
  */
 // opts gates the recognizer set + lift variants (all default-safe so a bare
 // `vectorizeLaneLocal(fn)` is the conservative scalar-preserving pass):
-//   multiAcc, relaxedFloat, relaxedSimd, blurMP, whyNot, stencil, outerStrip, pureFuncMap, toneMap;
+//   multiAcc, relaxedFloat, relaxedSimd, blurMP, whyNot, outerStrip, pureFuncMap;
 // and the facts of the compile it reads: `links` (each emitted loop's block → what the
 // emitter proved of it, src/ir/control.js), `typedView` (a typed view of another's
 // buffer exists, which the store pairing does not model), `settled` (whether no code
-// writes a global after start, optimize/globals.js settledGlobal), `warn` (the advisory sink)
+// writes a global after start, optimize/globals.js settledGlobal), `fresh` (the globals each of
+// which holds a typed array of its own, compile/plan/literals.js), `warn` (the advisory sink)
 // and `verdicts`, where a warnings sink asks: each source loop's verdict by its body's position
 // (the link's `loc`), lifted where some copy of it lifted, else why the first copy asked was not
 // (compile/plan/advise.js adviseSimdLoops says it).
 export function vectorizeLaneLocal(fn, opts = {}) {
   const { multiAcc = false, relaxedFloat = false, relaxedSimd = false, blurMP = true, whyNot = false,
-    stencil = false, outerStrip = false, pureFuncMap = null, toneMap = false, slp = false, crPow = false,
-    pairIterations = false, links = null, typedView = false, warn = null, settled = null, verdicts = null } = opts
+    outerStrip = false, pureFuncMap = null, slp = false, crPow = false,
+    pairIterations = false, links = null, typedView = false, warn = null, settled = null, fresh = null, verdicts = null } = opts
   if (!isArr(fn) || fn[0] !== 'func') return
   const bodyStart = findBodyStart(fn)
   if (bodyStart < 0) return
@@ -152,8 +149,8 @@ export function vectorizeLaneLocal(fn, opts = {}) {
   let whyNotN = 0
 
   // Normalize jz's per-statement `block` grouping into flat statement lists ONCE, up front —
-  // the recognizers below (both the scaffold consumers and the raw-node matchers like ramp-map,
-  // stencil, per-pixel) were tuned on watr's flattened shape. Pre-watr, jz wraps each source
+  // the recognizers below (both the scaffold consumers and the raw-node matchers, per-pixel among
+  // them) were tuned on watr's flattened shape. Pre-watr, jz wraps each source
   // statement group in a transparent block; without this every loop body would arrive as a
   // single opaque `block` node and no lift would fire. Walking `fn` itself also flattens a
   // top-level body block (decls never match — they aren't blocks).
@@ -181,7 +178,7 @@ export function vectorizeLaneLocal(fn, opts = {}) {
       fnLocals.set(d[1], d[2])
     }
   }
-  const env = { fnLocals, distinct: distinctParams, pointerOf: () => pointerOf ??= roots(fn).pointer, globals: () => globals ??= roots(fn, null, settled).copies, writes: () => writes ??= writesUnder(fn, new Map()) }
+  const env = { fnLocals, distinct: distinctParams, fresh, pointerOf: () => pointerOf ??= roots(fn).pointer, globals: () => globals ??= roots(fn, null, settled).copies, writes: () => writes ??= writesUnder(fn, new Map()) }
 
   // Loop-invariant constant locals — hoistConstantPool's `$…_pg` pool (`set $L (f64.const C)`,
   // written exactly once). name → numeric value, used to resolve a constant `pow` exponent that
@@ -290,7 +287,7 @@ export function vectorizeLaneLocal(fn, opts = {}) {
       // Recognition layer: match the canonical (block (loop)) scaffold ONCE; the
       // inner-scaffold lifters (memcpy/map/reduce) consume the descriptor instead of
       // each re-matching. The outer-pixel + special-shape recognizers (outer-strip
-      // family, ramp-map, channel-reduce) do their own matching on the raw node.
+      // family, channel-reduce) do their own matching on the raw node.
       // allowInlinedLi: accept an inlined LICM preamble (`$__inl*___li*`) too — jz's
       // LICM hoists ToInt32/casts of loop-invariant params just before the loop (e.g.
       // `a[i] & m` with a runtime `m`), and after inlining the snap is renamed off the
@@ -318,8 +315,7 @@ export function vectorizeLaneLocal(fn, opts = {}) {
       // A lane-local the function reads outside this loop (`last = a[i]`
       // returned after it) is live out: the lift's v128 shadow never lands in
       // the scalar local, and the scalar tail runs only past the lanes. Every
-      // recognizer classifies through laneAccess with this set — the ramp map
-      // builds its own scaffold, so it takes the set directly.
+      // recognizer classifies through laneAccess with this set.
       // Scanned on the first query: the scan reads the whole continuation, and
       // most blocks never reach a recognizer that asks.
       let live = null, exact = null
@@ -372,23 +368,16 @@ export function vectorizeLaneLocal(fn, opts = {}) {
         if (!y) { if (site != null) refused ??= !localsHold(x, over, liveAfter) ? 'local' : !countsSigned(x, over) ? 'count' : 'alias'; return }
         y.lowering = name
         y.over = over
-        y.cost = passCost(y, over.find(c => isArr(c) && c[0] === 'loop'))
+        // (a float sum in another order than the loop's is worth its rounding where it saves a quarter)
+        y.cost = passCost(y, over.find(c => isArr(c) && c[0] === 'loop')) * (x.reordered ? 4 / 3 : 1)
         y.size = irSize(y.wrapper)
         lifts.push(y)
       }
       take('tryDivergentEscapeVectorize', tryDivergentEscapeVectorize(node, fnLocals, freshIdRef, op))
       take('tryMemCopyFill', of(tryMemCopyFill(bl, fnLocals, freshIdRef)))
-      take('tryVectorize', of(tryVectorize(bl, fnLocals, freshIdRef, pureFuncMap, constLocals)))
-      // (a loop whose every step is one of single precision runs four lanes wide: its lowerings read it so written)
-      const single = bl && singleForm(bl.body, fnLocals, name => outsideReads.has(name), () => singles ??= singleLocals(fn)), sbl = single && { ...bl, body: single.body }
-      if (single) take('single:tryVectorize', of(tryVectorize(sbl, single.types, freshIdRef, pureFuncMap, constLocals)))
-      if (single && !down) take('single:tryStencil', of(tryStencil(node, single.types, freshIdRef, stencil, sbl)))
-      if (single && !down) take('single:tryGeneralMap', of(tryGeneralMap(node, single.types, freshIdRef, sbl)))
-      if (single && !down) take('single:tryGeneralStencil', of(tryGeneralStencil(node, single.types, freshIdRef, stencil, sbl)))
+      take('tryMap', of(tryMap(getBlRun(), fnLocals, freshIdRef, { pure: pureFuncMap, consts: constLocals, singles: () => singles ??= singleLocals(fn) })))
       take('tryReduceReassoc', of(tryReduceReassoc(bl, fnLocals, freshIdRef, multiAcc)))
       take('tryReduceBitExact', of(tryReduceBitExact(bl, fnLocals, freshIdRef)))
-      take('tryStencil', of(tryStencil(node, fnLocals, freshIdRef, stencil, up)))
-      take('tryRampMap', tryRampMap(node, fnLocals, freshIdRef, outsideReads))
       const loose = getBlLoose(), channels = channelScan(loose)
       if (channels && blurMP) take('tryBlurMultiPixel', tryBlurMultiPixel(node, fnLocals, freshIdRef, loose, channels))
       if (channels) take('tryChannelReduce1px', tryChannelReduce1px(node, fnLocals, freshIdRef, loose, channels))
@@ -396,11 +385,7 @@ export function vectorizeLaneLocal(fn, opts = {}) {
       take('tryOuterStrip', tryOuterStrip(node, fnLocals, freshIdRef, outerStrip, op))
       take('tryIteratedReduce', tryIteratedReduce(node, fnLocals, freshIdRef, outerStrip, op))
       take('tryConvColumn', tryConvColumn(node, fnLocals, freshIdRef, outerStrip, op))
-      take('tryToneMap', of(tryToneMap(up, fnLocals, freshIdRef, toneMap)))
-      take('tryGeneralMap', of(tryGeneralMap(node, fnLocals, freshIdRef, getBlRun())))
-      take('tryGeneralStencil', of(tryGeneralStencil(node, fnLocals, freshIdRef, stencil, up)))
       take('tryGeneralReduce', of(tryGeneralReduce(bl, fnLocals, freshIdRef, multiAcc)))
-      take('tryGatherMap', of(tryGatherMap(up, fnLocals, freshIdRef)))
       const canon = canonicalizeCounters(node, fnLocals, freshIdRef, desc)
       const cbl = canon && matchBlockLoop(canon.node, { allowPreamble: true, allowInlinedLi: true })
       if (cbl) {
@@ -408,8 +393,6 @@ export function vectorizeLaneLocal(fn, opts = {}) {
         cbl.outsideReads = outsideReads
         const rewritten = (x) => x && { ...x, wrapper: ['block', ...canon.setup, x.wrapper, ...canon.landing], newLocalDecls: [...canon.decls, ...x.newLocalDecls] }
         take('retry:tryMemCopyFill', rewritten(tryMemCopyFill(cbl, fnLocals, freshIdRef)), canon.node)
-        take('retry:tryVectorize', rewritten(tryVectorize(cbl, fnLocals, freshIdRef, pureFuncMap, constLocals)), canon.node)
-        take('retry:tryGeneralMap', rewritten(tryGeneralMap(canon.node, fnLocals, freshIdRef, cbl)), canon.node)
         // a cursor beside a reduction (`s += x[ix]; ix += 1`, dasum's shape)
         take('retry:tryReduceReassoc', rewritten(tryReduceReassoc(cbl, fnLocals, freshIdRef, multiAcc)), canon.node)
         take('retry:tryReduceBitExact', rewritten(tryReduceBitExact(cbl, fnLocals, freshIdRef)), canon.node)
@@ -462,7 +445,7 @@ export function vectorizeLaneLocal(fn, opts = {}) {
         // Scalar IV strength-reduction is a non-SIMD fallback — DEFERRED to after the
         // whole walk. Applied eagerly here (post-order = innermost first) it rewrites an
         // inner reduction loop into its wrapper before the ENCLOSING loop's outer
-        // recognizers (outer-strip / iterated-reduce / conv-column / tone-map) ever run,
+        // recognizers (outer-strip / iterated-reduce / conv-column) ever run,
         // and they bail on the non-canonical inner shape — metaballs' pixel loop lost its
         // whole f64x2 outer-strip to an eager strength-reduce of the blob loop.
         deferredSR.push([node, parent, idx, canonical])

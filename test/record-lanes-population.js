@@ -9,7 +9,7 @@
 // a Float32Array's records, a loop counting down and a store into the array read (each left as
 // written); trip counts 1, 2, 3, 17 and 48 over runtime record bases. Then the address tee of
 // `o + i` (addr-model.js addressTees): two arrays read at it, in a reduction and a map; maps from
-// a record's fields (tryGeneralMap's gathers); an index written twice in a pass, an array chosen
+// a record's fields (superword.js: a record of two loaded whole and unzipped, a field of three gathered); an index written twice in a pass, an array chosen
 // by a condition, a map storing into an array it reads or into the record array it gathers from. Each row's work per element
 // is a Bernstein basis' (`b1`, `b2` of t), enough for the cost gate to take the lanes; a row the
 // lift takes is listed with what it takes, checked at level 2.
@@ -65,7 +65,7 @@ ROWS.push(['k 2, a store into the array read', { k: 2, K: 17, body: `const x = $
 // (the address tee of `o + i`, read by two arrays, by two fields; maps beside the reductions)
 ROWS.push(['two arrays at o + i, a reduction', { k: 2, K: 17, body: `const x = px[o + i] * b1, y = py[o + i] * b2; ${sums}` }, null])
 ROWS.push(['two arrays at o + i, a map', { k: 2, K: 17, body: 'm[o + i] = px[o + i] * b1 + py[o + i] * b2' }, null])
-ROWS.push(['a map from a record at o + i', { k: 2, K: 17, body: `m[o + i] = ${f(2, 0)} * b1 + ${f(2, 1)} * b2` }, 'gather'])
+ROWS.push(['a map from a record at o + i', { k: 2, K: 17, body: `m[o + i] = ${f(2, 0)} * b1 + ${f(2, 1)} * b2` }, 'block'])
 ROWS.push(['a map from a record of three at o + i', { k: 3, K: 17, body: `m[o + i] = ${f(3, 0)} * b1 + ${f(3, 2)} * b2 - ${f(3, 1)} * w` }, 'gather'])
 ROWS.push(['a map whose index is written twice in a pass', { k: 2, K: 17, body: 'let j = o + i; const x = px[j]; j = j + 1; m[o + i] = x * b1 + py[j - 1] * b2' }, null])
 ROWS.push(['a map choosing an array by a condition', { k: 2, K: 17, body: 'm[o + i] = t > 0.5 ? px[o + i] * b1 : py[o + i] * b2' }, null])

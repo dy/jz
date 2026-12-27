@@ -14,9 +14,7 @@ import { roots } from '../src/optimize/address.js'
 import { solveEffects } from '../src/optimize/effects.js'
 import { settledGlobal } from '../src/optimize/globals.js'
 import { matchOuterPixelLoop } from '../src/optimize/vectorize/outer-scaffold.js'
-import { tryGatherMap } from '../src/optimize/vectorize/gather-map.js'
-import { tryVectorize } from '../src/optimize/vectorize/map.js'
-import { tryToneMap } from '../src/optimize/vectorize/tone-map.js'
+import { tryMap } from '../src/optimize/vectorize/superword.js'
 import { matchIntMinMaxReduce } from '../src/optimize/vectorize/idioms.js'
 import { ATOM, atomNanHex } from '../layout.js'
 import { GATHER_MAP_KERNEL as GATHER_MAP, BOUNDED_GATHER_KERNEL } from './_optimizer-kernels.js'
@@ -59,8 +57,7 @@ for (const mixed of [false, true]) test(`SIMD select operand order: ${mixed ? 'm
   const original = encodeWat(tree), fn = tree.find(n => n[0] === 'func')
   const locals = new Map(fn.filter(n => n[0] === 'local' || n[0] === 'param').map(n => [n[1], n[2]]))
   const loop = matchBlockLoop(fn.at(-1))
-  const plan = mixed ? tryToneMap(loop, locals, { next: 0 }, true)
-    : tryVectorize(loop, locals, { next: 0 }, new Map(), new Map())
+  const plan = tryMap(loop, locals, { next: 0 })
   ok(plan, 'the select is lifted')
   fn.splice(fn.length - 1, 1, ...plan.newLocalDecls, plan.wrapper)
   const before = new WebAssembly.Instance(new WebAssembly.Module(original)).exports
@@ -143,7 +140,7 @@ test('SIMD gather map: checked reads and floating recurrences retain exact lane 
   ok(w.includes('f64.load') && w.includes('i32.lt_u'), 'checked scalar gathers remain')
 })
 
-test('SIMD gather map: aliases, views, live-out arithmetic and cheap suffixes keep the scalar path', () => {
+test('SIMD gather map: aliases, views, live-out arithmetic and cheap suffixes answer as JS', () => {
   const sources = [
     GATHER_MAP.replace('b = new Float64Array(32)', 'b = a'),
     GATHER_MAP.replace('b = new Float64Array(32)', 'b = a.subarray(1)'),
@@ -160,8 +157,9 @@ test('SIMD gather map: aliases, views, live-out arithmetic and cheap suffixes ke
     // One array under the helper's two parameters (the first source, and the third, whose view of
     // the whole buffer is the array's own pointer): the helper's strip stands behind a test that
     // the two differ (legality.js), so the answers above are what holds it. With the gate answering
-    // yes to everything, four of each source's twenty-four differ. The rest are declined outright.
-    if (!onKernel() && index !== 0 && index !== 2) ok(!built.wat.includes('f64x2.replace_lane'),
+    // yes to everything, four of each source's twenty-four differ. The fourth leaves its last pass to
+    // the loop as written, which lands `last`. The rest are declined outright.
+    if (!onKernel() && ![0, 2, 3].includes(index)) ok(!built.wat.includes('f64x2.replace_lane'),
       `declined ${index}: no gathered vector strip`)
   }
 })
@@ -181,8 +179,8 @@ test('SIMD gather map: bounded fractional motion keeps shared-address gathers ve
   }
 })
 
-test('SIMD gather map: shared addresses require an unconditional definition and no overwrite', () => {
-  if (onKernel()) return // Exercise the host recognizer's IR contract directly.
+test('SIMD gather map: an address two reads share is each pass\'s own, set again or under a condition', () => {
+  if (onKernel()) return // Exercise the host lifter's IR contract directly.
   const address = '(local.tee $p (i32.add (local.get $a) (i32.shl (local.get $j) (i32.const 3))))'
   for (const [first, middle, accepted] of [
     [`(f64.load ${address})`, '', true],
@@ -199,14 +197,14 @@ test('SIMD gather map: shared addresses require an unconditional definition and 
           (local.set $x ${first}) ${middle}
           (local.set $y (f64.load offset=8 (local.get $p)))
           (f64.store (i32.add (local.get $b) (i32.shl (local.get $i) (i32.const 3)))
-            (f64.add (f64.mul (f64.add (f64.mul (local.get $x) (local.get $y)) (local.get $x))
-              (f64.sub (local.get $y) (local.get $x))) (f64.mul (local.get $x) (local.get $x))))
+            (f64.sqrt (f64.abs (f64.add (f64.div (f64.add (f64.mul (local.get $x) (local.get $y)) (local.get $x))
+              (f64.sub (local.get $y) (f64.const 7))) (f64.mul (local.get $x) (local.get $x))))))
           (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $loop)))))`)
     const fn = tree.find(n => n[0] === 'func'), block = fn.at(-1)
     const original = encodeWat(tree)
     const locals = new Map(fn.filter(n => n[0] === 'local' || n[0] === 'param').map(n => [n[1], n[2]]))
-    const plan = tryGatherMap(matchBlockLoop(block), locals, { next: 0 }, new Set(['$a', '$b']))
-    is(!!plan, accepted, `shared address ${middle || first}`)
+    const plan = tryMap(matchBlockLoop(block), locals, { next: 0 })
+    if (accepted) ok(plan, `shared address ${middle || first}`)
     if (!plan) continue
     fn.splice(fn.length - 1, 1, ...plan.newLocalDecls, plan.wrapper)
     const optimized = encodeWat(tree)
@@ -370,8 +368,7 @@ test('SIMD gather map: a gathered word in an i32 lane, and an f64 store, answer 
     }
   }
   if (onKernel()) return
-  // (one word packed, its lanes stored: the packing weighs what the lanes do, gather-map.js CROSS)
-  ok(!lanesIn(LEAF_WORD, 'words', 'speed'), 'a word packed and stored with no more work in its lanes than the packing stays scalar')
+  ok(lanesIn(LEAF_WORD, 'words', 'speed'), 'the gathered word is packed beside the truncated one')
   const f = funcWat(compile(LEAF_WORD, { optimize: 'speed', wat: true }), 'floats')
   ok(f.includes('f64x2.replace_lane') && f.includes('f64x2.sqrt') && f.includes('v128.store'), 'the f64 store is lifted, its gathers packed')
 })
@@ -415,7 +412,7 @@ test('SIMD general map: strided record fields gather lane by lane beside a condi
   }
   if (onKernel()) return
   const f = funcWat(compile(STRIDED_STEP, { optimize: GATHER_OPT, wat: true }), 'step')
-  ok(f && f.includes('f64x2.replace_lane'), 'the x and y fields gather into lanes')
+  ok(f && /f64x2\.replace_lane|v128\.load64_lane|i8x16\.shuffle/.test(f), 'the x and y fields gather into lanes')
   ok(f.includes('v128.or') && f.includes('v128.bitselect'), 'the joined test masks the store')
 })
 
@@ -483,12 +480,11 @@ export let run = (n, e) => {
   f(a, b, out, n, e); f(b, a, out, n >> 1, e)
   return out
 }`
-  // [condition, the join its mask needs, lifted]: a short-circuit operand that reads memory
-  // may be in bounds only where the first test holds, so that loop stays scalar.
-  for (const [cond, join, lifted] of [
-    ['d > e || d < -e', 'v128.or', true], ['d > e && d < e * 4', 'v128.and', true],
-    ['!(a[i] < b[i])', 'v128.not', true], ['!(d > e) || d < 0.5', 'v128.or', true],
-    ['a[i] > e | b[i] < e', 'v128.or', true], ['a[i] > 0 && b[i] < 1', 'v128.and', false],
+  // [condition, the join its mask needs]: `b[i]` past the `&&` is read by every pass above it, so in bounds.
+  for (const [cond, join] of [
+    ['d > e || d < -e', 'v128.or'], ['d > e && d < e * 4', 'v128.and'],
+    ['!(a[i] < b[i])', 'v128.not'], ['!(d > e) || d < 0.5', 'v128.or'],
+    ['a[i] > e | b[i] < e', 'v128.or'], ['a[i] > 0 && b[i] < 1', 'v128.and'],
   ]) {
     const src = kernel(cond), host = oracle(src)
     for (const optimize of levels(0, 2, 3, 'size')) {
@@ -498,7 +494,7 @@ export let run = (n, e) => {
     }
     if (onKernel()) continue
     const f = funcWat(compile(src, { optimize: GATHER_OPT, wat: true }), 'f')
-    is(!!f && f.includes(join) && f.includes('v128.bitselect'), lifted, `${cond}: ${lifted ? 'one lane mask' : 'scalar'}`)
+    ok(f && (f.includes(join) || join === 'v128.not' && f.includes('v128.andnot')) && f.includes('v128.bitselect'), `${cond}: one lane mask`)
   }
 })
 

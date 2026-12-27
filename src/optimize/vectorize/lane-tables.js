@@ -1,4 +1,3 @@
-import { walkAst } from '../../ast.js'
 
 export const LANE_INFO = {
   i8:  { lanes: 16, strideLog2: 0, stride: 1, splat: 'i8x16.splat', constOp: 'i32.const' },
@@ -311,15 +310,3 @@ export const PPC_CALL2 = {
 // where the lane vectorizer runs (LANE_PINS, watr-tail.js resolveWatrOpts).
 export const LANE_PINS = ['$math.sign', '$__rem']
 export const SIMD_PINNED = [...new Set([...Object.keys(PPC_CALL2), ...Object.values(PPC_CALL2)])].filter(n => !LANE_PINS.includes(n))
-// Arithmetic precision can exceed storage width (notably Float32Array).
-// Maps and stencils share this decision before validating memory strides.
-export function floatLane(body) {
-  let lane = null, wide = false
-  for (const stmt of body) walkAst(stmt, { enter: n => {
-    const t = LOAD_OPS[n[0]] || STORE_OPS[n[0]]
-    if (t === 'f64') lane = 'f64'
-    else if (t === 'f32' && lane == null) lane = 'f32'
-    if (/^f64\.(add|sub|mul|div|sqrt|min|max|lt|gt|le|ge|eq|ne)$/.test(n[0])) wide = true
-  } })
-  return lane === 'f32' && wide ? 'f64' : lane
-}

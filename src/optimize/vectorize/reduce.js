@@ -1,7 +1,7 @@
 import { cloneNode, nodesWithin, walkAst } from '../../ast.js'
 import { _offsetLocalStride, addressTees, constNum, hasSideEffect, indexDefs, isI32Const, isLocalGet, matchLaneAddr, matchStrideAddr } from './addr-model.js'
 import { byCounter } from '../address.js'
-import { isProfitable, liftWeight } from './cost-model.js'
+import { isLighter, isProfitable } from './cost-model.js'
 import { matchCanonBlock, matchCanonSelect, matchIntMinMaxReduce, normTee } from './idioms.js'
 import { CONVERT_LANES, LANE_INFO, LOAD_OPS, MINMAX_CVT, MINMAX_WIDEN, NARROW_LANES, PPC_CALL2, REDUCE_CANON, REDUCE_OP_LOOKUP, STORE_OPS, WIDEN_LOADS } from './lane-tables.js'
 import { deadTee, laneReadable, liftCtx, liftExprV, liftFail, refusedFor, vecState } from './lift.js'
@@ -179,7 +179,7 @@ const checkLanes = (g, iv, writes, n) => {
 const TEMP_NODES = 1024
 
 export function tryReduceReassoc(bl, fnLocals, freshIdRef, multiAcc = false) {
-  // Same scaffold as tryVectorize: the block's preamble runs cloned ahead of the strips
+  // Same scaffold as tryMap: the block's preamble runs cloned ahead of the strips
   // (reduceWrapper), as it does ahead of a map's.
   if (!bl) return null
   const { loopNode, incIdx, incVar } = bl
@@ -507,7 +507,7 @@ export function tryReduceReassoc(bl, fnLocals, freshIdRef, multiAcc = false) {
     }
     if (!scanExpr(exprNode)) return null
     if (loadCount === 0) return null
-    // Soundness gate for offset-tee resolution (see tryVectorize).
+    // Soundness gate for offset-tee resolution (see _offsetLocalStride).
     for (const [name, k] of offsetTees) {
       if (_offsetLocalStride([exprNode], name, incVar) !== k) return null
     }
@@ -601,7 +601,7 @@ function reduceWrapper(bl, freshIdRef, multiAcc, found) {
   const open = stripOpen(incVar, simdBoundName, bl.dir, step)
   const core = guarded ? [['if', parts.reduce((c, p) => p.exact ? ['i32.and', c, exactly(p.exact)] : c, open), ['then', ...prefix]]] : prefix
   const wrapper = ['block', ...bl.preamble.map(cloneNode), boundSetup, ...core, bl.blockNode]
-  return { wrapper, newLocalDecls: [['local', simdBoundName, 'i32'], ...parts.flatMap(p => [...p.decls, ...p.checked.decls])], reductions: new Set(found.map(m => m.accName)) }
+  return { wrapper, newLocalDecls: [['local', simdBoundName, 'i32'], ...parts.flatMap(p => [...p.decls, ...p.checked.decls])], reductions: new Set(found.map(m => m.accName)), reordered: found.some(m => REASSOCIATES.has(m.opName)) }
 }
 
 // One reduction's part of the strips: its accumulators' start, what a round adds to them, their
@@ -774,7 +774,6 @@ const INT_LANE_SHIFT = { 'i32.shl': 'i32x4.shl', 'i32.shr_s': 'i32x4.shr_s', 'i3
 // others take each lane out and call the scalar kernel, no work saved. A call weighs what an
 // evaluation of the kernel does, against the ops the weights count: tens of them.
 const TWO_WIDE = new Set(['$math.sin2', '$math.cos2', '$math.pow2', '$math.pow_b_v', '$math.pow_fold_v', '$math.log_v', '$math.exp_v', '$math.exp2_v'])
-const CALL_WEIGHT = 20
 export function tryReduceBitExact(bl, fnLocals, freshIdRef) {
   if (!bl) return null
   const { incVar, bound, boundLocal, body, siteAccess, writes } = bl
@@ -863,11 +862,10 @@ export function tryReduceBitExact(bl, fnLocals, freshIdRef) {
     const g = { k, addr, off: Math.max(off, 0), temps: null }
     for (const x of sites) blocks.set(x.e, { g, field: (x.C - C0) / 8 })
   }
-  let shuffles = 0
   const bytes = (lane) => Array.from({ length: 8 }, (_, b) => String(lane * 8 + b))
   const blockLanes = ({ g, field }) => {
     // lane 0 is element `field` of the two records' 2k, lane 1 element `field + k`
-    const shuffle = (temps) => { shuffles++; const m = field + g.k; return ['i8x16.shuffle', ...bytes(field & 1), ...bytes(2 + (m & 1)), ['local.get', temps[field >> 1]], ['local.get', temps[m >> 1]]] }
+    const shuffle = (temps) => { const m = field + g.k; return ['i8x16.shuffle', ...bytes(field & 1), ...bytes(2 + (m & 1)), ['local.get', temps[field >> 1]], ['local.get', temps[m >> 1]]] }
     if (g.temps) return shuffle(g.temps)
     g.temps = Array.from({ length: g.k }, () => fresh())
     // (the address once: the first vector's tees it, the others read it)
@@ -887,17 +885,17 @@ export function tryReduceBitExact(bl, fnLocals, freshIdRef) {
     const load = (o, a) => ['f64.load', ...(o ? [`offset=${o}`] : []), ...rest, a]
     return ['f64x2.replace_lane', 1, ['f64x2.splat', load(off, a0)], load(off + s, a1)]
   }
-  let bad = false, calls = 0
+  let bad = false
   const lift = (e) => {
     if (bad || !isArr(e)) { bad = true; return null }
     const op = e[0]
     if (op === 'f64.const') return ['f64x2.splat', e]
-    if (op === 'call' && TWO_WIDE.has(PPC_CALL2[e[1]])) { calls++; return ['call', PPC_CALL2[e[1]], ...e.slice(2).map(lift)] }
+    if (op === 'call' && TWO_WIDE.has(PPC_CALL2[e[1]])) return ['call', PPC_CALL2[e[1]], ...e.slice(2).map(lift)]
     if (op === 'f64.load') {
       // 16 bytes = 2 consecutive f64s; the f64x2 op reads them (a memarg kept)
       const addr = e[e.length - 1]
       const m = siteAccess.get(e) ?? (matchStrideAddr(addr, 8, writes, offTees, addrTees, ivCoeff) && { strideLog2: 3 })
-      if (m && m.strideLog2 === 3 && (m.pixelStride ?? 1) === 1) return ['v128.load', ...e.slice(1)]
+      if (m && m.strideLog2 === 3) return ['v128.load', ...e.slice(1)]
       if (blocks.has(e)) return blockLanes(blocks.get(e))
       const f = forms.get(e)
       // (a record wider than eight values: no gather of its fields, the advisories' 'stride')
@@ -990,12 +988,9 @@ export function tryReduceBitExact(bl, fnLocals, freshIdRef) {
     }
   }
   if (bad || !lifted.length) return null
-  // Two passes of the loop against one step of the lanes, each accumulator's two lanes taken
-  // out and carried in order: the lanes may do no more weighted work (cost-model.js), a
-  // kernel's evaluation one for two passes. A plain sum is the case they lose: one load
-  // saved, a read of the lanes and of the accumulator for each pass paid.
-  // (a record field's shuffle weighs one, as the lane ops do: cost-model.js weighs it nothing)
-  if (liftWeight(lifted) + shuffles + calls * CALL_WEIGHT > 2 * (liftWeight(body) + calls * CALL_WEIGHT)) return refusedFor('cost')
+  // (two passes of the loop against one step of the lanes, each accumulator's two lanes taken out and
+  // carried in order)
+  if (!isLighter(body, lifted, 2)) return refusedFor('cost')
 
   // SIMD prefix over the even prefix [0, bound & ~1); the original block is the ≤1 scalar
   // remainder (continues j and the accumulators). IV advances by 2.
@@ -1004,7 +999,7 @@ export function tryReduceBitExact(bl, fnLocals, freshIdRef) {
   const boundExpr = boundLocal ? ['local.get', boundLocal] : ['i32.const', constNum(bound)]
   const simdBlock = simdLoop(id, incVar, simdBoundName, [...lifted,
     ['local.set', incVar, ['i32.add', ['local.get', incVar], ['i32.const', 2]]]], bl.dir)
-  // span-aligned (same entry≠0 hazard as tryVectorize's bound — see there)
+  // span-aligned (a counter may enter past 0)
   const boundSetup = ['local.set', simdBoundName, simdBound(incVar, boundExpr, 2, 0, bl.dir)]
   // (the preamble cloned first, as reduceWrapper's)
   const wrapper = ['block', ...bl.preamble.map(cloneNode), boundSetup, simdBlock, bl.blockNode]
@@ -1103,7 +1098,7 @@ function plainReduce(rhs, accName) {
 // ---- General base-layer REDUCTION recognizer (dispatch-chain terminal) ----------------
 //
 // Generalizes `tryReduceReassoc`'s shape-specific address proof (`matchLaneAddr`'s literal
-// post-lowering WAT-pattern list) to the affine-in-IV proof `tryGeneralMap` uses for maps:
+// post-lowering WAT-pattern list) to the affine-in-IV proof the map uses:
 // the counter's scale in an index's sum (optimize/address.js `byCounter`) + `matchStrideAddr`.
 // The lane stride is passed to `matchAddr` explicitly:
 // the accumulator fixes the lane type before any load is scanned.

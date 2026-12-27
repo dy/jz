@@ -75,15 +75,17 @@ const isAccess = n => typeof n[0] === 'string' && /\.(load|store)/.test(n[0])
 
 /** The sites of a loop, each at its byte address, memarg included, and its place in the
  *  order an iteration runs them (`order`: an access after its operands, so a load in a
- *  store's value runs before the store). */
-function memorySites(loop) {
+ *  store's value runs before the store). `at`: the address of a site as its pass reads it, where the
+ *  lift says (`sites`: a neighbour that wraps at an end of the row, whose pass there no strip runs). */
+function memorySites(loop, at = null) {
   const sites = [], open = []
   let order = 0
   walkAst(loop, { enter: n => {
     if (!isAccess(n)) return
     let i = 1, off = 0
     for (; typeof n[i] === 'string'; i++) if (n[i].startsWith('offset=')) off = +n[i].slice(7)
-    const s = { node: n, store: n[0].includes('.store'), width: accessWidth(n[0]), ptr: n[i], addr: off ? ['i32.add', n[i], ['i32.const', off]] : n[i] }
+    const s = { node: n, store: n[0].includes('.store'), width: accessWidth(n[0]), ptr: at?.get(n) ?? n[i], addr: null }
+    s.addr = off ? ['i32.add', s.ptr, ['i32.const', off]] : s.ptr
     sites.push(s); open.push(s)
   }, exit: n => { if (isAccess(n)) open.pop().order = order++ } })
   return sites
@@ -129,11 +131,12 @@ const apart = (d, span) => {
 
 /** Close the strips of the lift `r` of `node` behind the test its stores need: the lift, or
  *  null when some pair cannot be tested and the loop stays scalar. `distinct`: the parameters
- *  proven separate allocations. `globals`: the copies of settled globals (optimize/address.js roots). */
-export function gateStrips(r, node, fnLocals, distinct, pointerOf, globals) {
+ *  proven separate allocations. `globals`: the copies of settled globals (optimize/address.js roots);
+ *  `fresh`: the globals each of which holds a typed array of its own. */
+export function gateStrips(r, node, fnLocals, distinct, pointerOf, globals, fresh = null) {
   const { wrapper } = r
   const loop = node.find(c => isArr(c) && c[0] === 'loop')
-  const sites = loop ? memorySites(loop) : []
+  const sites = loop ? memorySites(loop, r.sites) : []
   if (!sites.some(s => s.store)) return r
   const { defs, copies, pre, preWritten, steps, written } = addressFacts(node, loop, fnLocals)
   for (const [local, g] of globals ?? []) if (!copies.has(local) && !written.has(local)) copies.set(local, g)
@@ -227,7 +230,7 @@ export function gateStrips(r, node, fnLocals, distinct, pointerOf, globals) {
     }
   }
   const separate = d => {
-    const bases = d.terms.filter(t => isLocalGet(t.node) && distinct?.has(t.node[1]))
+    const bases = d.terms.filter(t => isLocalGet(t.node) ? distinct?.has(t.node[1]) : isArr(t.node) && t.node[0] === 'global.get' && fresh?.has(t.node[1]))
     return bases.some(t => t.coeff === 1) && bases.some(t => t.coeff === -1)
   }
   const pairs = new Map(), unequal = new Map(), meets = []

@@ -109,7 +109,7 @@ export const PASSES = [
   P('unswitchTypedParamLoop', 'func', '+vectorizeLaneLocal unswitchTypedParamLoop', { takes: 'f16' }),
   P('vectorizeLaneLocal', 'func', '+vectorizeLaneLocal', {
     after: [['nanCanon', 'the lifts read the sums, a canon only arithmetic reads gone'], ['pureFuncMap', 'its inline candidates']],
-    takes: 'pureFuncMap loweringLinks typedView warn effects globals exports', reads: 'loweringLinks cold', makes: 'vectorized loopVerdicts', drops: 'loweringLinks irange mem' }),
+    takes: 'pureFuncMap loweringLinks typedView warn effects globals exports freshTypedGlobals', reads: 'loweringLinks cold', makes: 'vectorized loopVerdicts', drops: 'loweringLinks irange mem' }),
   P('foldV128Memargs', 'func', '+vectorizeLaneLocal', { after: [['vectorizeLaneLocal', 'the v128 memargs it made'], ['fusedRewrite', 'whose memarg fold ran before the lift']] }),
   P('guardedUpdate', 'func', '+guardedUpdate', { after: [['vectorizeLaneLocal', 'the vectorizer reads a conditional update in its branch form']], drops: 'irange' }),
   P('typedDecode', 'func', '+typedDecode', { after: [['unswitchTypedParamLoop', 'the accesses it left to the helpers'], ['vectorizeLaneLocal', 'the same']], takes: 'resizable', drops: 'irange' }),
@@ -198,6 +198,7 @@ export const PASSES = [
   P('stillLoads', 'tail', '+stillLoads', { takes: 'callsNothing' }),
   P('laneExtremes', 'tail', '+selectBits', { takes: 'noSimd' }),
   P('watOptimize', 'tail', '?watr', { after: [['shareSplitSlots', 'the function the source wrote'], ['foldWrappedWords', 'the words'], ['narrowBoxedLocals', 'the pointers'], ['stillLoads', 'the loads ahead of the loop'], ['laneExtremes', 'a lane choice as written: past it a local holds two values and an arm reads what the other writes']], takes: 'watrOpts' }),
+  P('deadCopies', 'tail', '?watr', { after: [['watOptimize', 'the copies its strength reduction leaves unread']] }),
   P('guardTables', 'tail', '?watr', { after: [['watOptimize', 'the runs watr leaves, each read through the local its narrowing left']], takes: 'watrOpts' }),
   // (without watr's fixpoint: its cleanup passes, once)
   P('conditions', 'tail', '!watr chainConditions'),

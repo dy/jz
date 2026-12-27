@@ -37,13 +37,15 @@ test('shareQuotients: two arms over one divisor divide a choice of their dividen
     'a select of scalar quotients')
 })
 
-test('shareQuotients: the statement runs its tees first, and a read before a tee keeps it', () => {
+test('shareQuotients: the statement runs its tees first, a local read before its tee past it', () => {
   // the divisor tee'd in the first arm: its set comes first, the quotient reads the local
   const s = out(['local.set', '$x', sel(div(g('$a'), ['local.tee', '$d', ['f64x2.sub', g('$b'), g('$c')]]), div(g('$b'), g('$d')), g('$m'))])
   is(s.slice(-3), [['local.set', '$d', ['f64x2.sub', g('$b'), g('$c')]], ['local.set', '$__qt0', div(sel(g('$a'), g('$b'), g('$m')), g('$d'))], ['local.set', '$x', sel(g('$__qt0'), g('$__qt0'), g('$m'))]],
     'the tee becomes a set before the quotient')
   const kept = (stmt, why) => is(out(copy(stmt)), fn(stmt), why)
-  kept(['local.set', '$x', sel(div(g('$d'), g('$a')), div(['local.tee', '$d', g('$b')], g('$a')), g('$m'))], 'a read of $d before the tee that writes it')
+  is(out(['local.set', '$x', sel(div(g('$d'), g('$a')), div(['local.tee', '$d', g('$b')], g('$a')), g('$m'))]).slice(-4),
+    [['local.set', '$__qt0', g('$b')], ['local.set', '$__qt1', div(sel(g('$d'), g('$__qt0'), g('$m')), g('$a'))], ['local.set', '$x', sel(g('$__qt1'), g('$__qt1'), g('$m'))], ['local.set', '$d', g('$__qt0')]],
+    'a read of $d before the tee that writes it')
   kept(['local.set', '$x', sel(div(g('$a'), g('$d')), div(g('$b'), g('$k')), g('$m'))], 'two divisors')
   kept(['local.set', '$x', sel(div(div(g('$a'), g('$d')), g('$d')), div(g('$b'), g('$d')), g('$m'))], 'an arm of two divisions')
   kept(['local.set', '$x', sel(div(['call', '$h'], g('$d')), div(g('$b'), g('$d')), g('$m'))], 'a call within')

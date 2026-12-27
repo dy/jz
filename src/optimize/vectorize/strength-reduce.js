@@ -7,11 +7,11 @@ import { isArr } from './node-utils.js'
 // Match `(i32.add (local.get $base) (i32.shl (local.get $ind) (i32.const K)))` in either
 // operand order, or `(i32.add (local.get $base) (local.get $ind))` (K=0). Returns
 // {base, k} — the address of element $ind in array $base, byte stride 1<<k — or null.
-// Thin wrapper over matchLaneAddr (tee/CSE/AoS-free); both operand orders + bare-local base are this fn's own residual.
+// Thin wrapper over matchLaneAddr (tee/CSE-free); both operand orders + bare-local base are this fn's own residual.
 function matchAffineAddr(node, ind) {
   if (!isArr(node) || node[0] !== 'i32.add' || node.length !== 3) return null
   const fromOrder = (addr) => {
-    const m = matchLaneAddr(addr, ind, undefined, undefined, false, undefined, undefined, false)
+    const m = matchLaneAddr(addr, ind, undefined, undefined, false)
     return (m && isLocalGet(m.base) && m.base[1] !== ind) ? { base: m.base[1], k: m.strideLog2 } : null
   }
   return fromOrder(node) || fromOrder(['i32.add', node[2], node[1]])

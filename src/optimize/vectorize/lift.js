@@ -1,9 +1,7 @@
 import { cloneNode, isLeaf, nodeEqual, walkAst } from '../../ast.js'
 import { guardedInt32Operand } from '../../ir/numeric.js'
 import { constNum, hasBranchOrReturn, hasSideEffect, isI32Const, isLocalGet, matchMirrorAddr } from './addr-model.js'
-import { aosAddrPair, aosGather, aosStore, getOrAllocLanedLocal } from './aos.js'
 import { matchCanonBlock, matchCanonSelect, matchMagnitude } from './idioms.js'
-import { inlinePureCallExpr } from './inline-pure.js'
 import { CONVERT_LANES, INT_WIDEN_F32, LANE_COMPARE, LANE_INFO, LANE_PURE, LOAD_OPS, PPC_CALL2, STORE_OPS } from './lane-tables.js'
 import { isArr } from './node-utils.js'
 import { immediate } from '../rules.js'
@@ -39,25 +37,24 @@ function liftCanon(coreV, C, ctx, info) {
 // signed-zero rules (hsl's `Math.min(h / 6, 1)`). Which operand, 1 or 2, is such a
 // literal, or 0.
 const PSEUDO = new Set(['f64x2.min', 'f64x2.max', 'f32x4.min', 'f32x4.max'])
-const literalOf = (e, ctx) => {
-  if (isArr(e) && e[0] === 'local.get' && ctx.constLocals?.has(e[1])) return ctx.constLocals.get(e[1])
+const literalOf = (e) => {
   if (!isArr(e) || (e[0] !== 'f64.const' && e[0] !== 'f32.const')) return NaN
   const v = e[1]
   return typeof v === 'number' ? v : typeof v === 'string' && v ? Number(v.replace(/^([-+]?)inf$/i, '$1Infinity')) : NaN
 }
-const pseudoOperand = (simd, expr, ctx) => {
+const pseudoOperand = (simd, expr) => {
   if (!PSEUDO.has(simd)) return 0
   const zero = simd.endsWith('min') ? -0 : 0
   const keeps = v => v === v && !Object.is(v, zero)
-  return keeps(literalOf(expr[2], ctx)) ? 2 : keeps(literalOf(expr[1], ctx)) ? 1 : 0
+  return keeps(literalOf(expr[2])) ? 2 : keeps(literalOf(expr[1])) ? 1 : 0
 }
 
 // The maximum against the literal +0 is the one the pseudo-maximum misses: of a -0 it keeps
 // the -0 where Math.max answers +0. Every other lane of `x < 0 ? 0 : x` is +0, a positive or
 // x's NaN, so its magnitude is the maximum exactly (a NaN's sign is no part of a Number): a
 // `maxpd` and an `andpd` on x64 for f64x2.max's eight instructions. Which operand is the +0.
-const zeroMaxOperand = (simd, expr, ctx) => !PSEUDO.has(simd) || !simd.endsWith('max') ? 0
-  : Object.is(literalOf(expr[2], ctx), 0) ? 2 : Object.is(literalOf(expr[1], ctx), 0) ? 1 : 0
+const zeroMaxOperand = (simd, expr) => !PSEUDO.has(simd) || !simd.endsWith('max') ? 0
+  : Object.is(literalOf(expr[2]), 0) ? 2 : Object.is(literalOf(expr[1]), 0) ? 1 : 0
 
 // --why-not-simd diagnostics. `vecState.whyNotActive` is armed only for the duration of a
 // vectorizeLaneLocal call made with the flag on (cleared on exit — never leaks into
@@ -95,18 +92,28 @@ export const resetVectorizeState = () => { vecState.whyNotActive = false; vecSta
 // The one lift context shape: the self-compile kernel infers one struct layout per shared
 // callee (liftStmt/liftExprV/liftFail), so every recognizer builds its ctx here rather than
 // as its own literal. Positional, so no differently-shaped option objects reach it either.
-// Omitted trailing fields read as absent: no AoS stride, no pure-call inlining, no
-// constant locals, no ramp. `held`: scalar nodes a lift has lifted itself (gather-map.js: a
-// value packed lane by lane, an invariant's splat, a conversion between lane types), node →
-// its v128 value, which liftExprV takes before anything else; null where none is. `reads`:
-// the reads a recognizer proved contiguous at their own width, node → the elements its
-// address steps a trip (1 or -1, steppedRead), and `unordered` where the lanes of the term
-// may be its trips in any order (every read of it steps back); null and false where none is.
-export const liftCtx = (laneType, incVar, localKind, freshIdRef, fnLocals = null, newLanedLocals = new Map(), extraLocals = [],
-  aosPixelStride = 1, pureFuncMap = null, constLocals = null, rampVar = null, widenLoads = false) =>
-  ({ laneType, incVar, rampVar, rampTemp: null, widenLoads, localKind, fnLocals, newLanedLocals, extraLocals, freshIdRef,
-    fail: false, failReason: null, aosPixelStride, pureFuncMap, inlineDepth: 0, constLocals, laneFit: new Map(), held: null,
-    reads: null, unordered: false })
+// `held`: scalar nodes a lift has lifted itself (a value packed lane by lane, an invariant's
+// splat, a conversion between lane types), node → its v128 value, which liftExprV takes before
+// anything else; null where none is. `reads`: the reads a recognizer proved contiguous at their own
+// width, node → the elements its address steps a trip (1 or -1, steppedRead), and `unordered` where
+// the lanes of the term may be its trips in any order (every read of it steps back); null and false
+// where none is.
+export const liftCtx = (laneType, incVar, localKind, freshIdRef, fnLocals = null, newLanedLocals = new Map(), extraLocals = []) =>
+  ({ laneType, incVar, localKind, fnLocals, newLanedLocals, extraLocals, freshIdRef,
+    fail: false, failReason: null, laneFit: new Map(), held: null, reads: null, unordered: false })
+
+// Returns the v128 lane-local NAME (a string) for `name`, allocating once. We store the bare
+// string — NOT a `{laneName}` object — because a schema-object read back through the Map in a
+// DIFFERENT function returns undefined under self-compile. Takes `newLanedLocals` directly
+// (not ctx) so callers don't need to pass the full ctx object to a helper at call-depth 2.
+function getOrAllocLanedLocal(name, newLanedLocals) {
+  let laneName = newLanedLocals.get(name)
+  if (!laneName) {
+    laneName = `${name}__v`
+    newLanedLocals.set(name, laneName)
+  }
+  return laneName
+}
 
 // ---- A read that steps back, or reads a narrower integer ----------------------------
 // Lane L of a strip is trip iv + L (a strip counting down is lifted at its lowest trip,
@@ -127,7 +134,7 @@ const EXTEND_I32 = {
 /** Whether a lane of `laneType` reads the element of `load` (a scalar load) as its own or widened. */
 export const laneReadable = (load, laneType) => LOAD_OPS[load[0]] === laneType || laneType === 'i32' && !!EXTEND_I32[load[0]]
 /** The shuffle that reverses the lanes of a vector of `lanes`, each `bytes` wide. */
-export const reverseLanes = (v, lanes, bytes) => ['i8x16.shuffle',
+const reverseLanes = (v, lanes, bytes) => ['i8x16.shuffle',
   ...Array.from({ length: 16 }, (_, b) => String((lanes - 1 - Math.floor(b / bytes)) * bytes + b % bytes)), v, ['v128.const', 'i32x4', '0', '0', '0', '0']]
 function steppedRead(load, dir, ctx) {
   if (!laneReadable(load, ctx.laneType)) return liftFail(ctx, `${load[0]}: no ${ctx.laneType} lane reads it`)
@@ -206,7 +213,6 @@ const doubleOf = (n, ctx) => {
   if (!isArr(n)) return null
   if (n[0] === 'f64.const') { const v = constValue(n[1]); return v === null ? null : { inv: false, value: v } }
   if (n[0] !== 'local.get' || typeof n[1] !== 'string') return null
-  if (ctx.constLocals?.has(n[1])) return { inv: false, value: ctx.constLocals.get(n[1]) }
   return ctx.localKind.get(n[1]) === 'invariant' && ctx.fnLocals?.get(n[1]) === 'f64' ? { inv: true, value: 0 } : null
 }
 /** Whether lifted lane code holds a call. */
@@ -271,26 +277,6 @@ const noteLaneWrite = (ctx, name, value) => {
 export const laneStep = (step, lanes) => isI32Const(step) ? ['i32.const', Number(step[1]) * lanes]
   : lanes === 1 ? cloneNode(step) : ['i32.mul', cloneNode(step), ['i32.const', lanes]]
 
-// A load whose index follows a secondary counter (`k += step`): lane L reads the element at
-// k + L·step, one scalar load per lane, packed into the vector in lane order. An index
-// temporary on the way (`t = k + 1`) holds lane 0's value, so lane L reads its definition.
-function gatherLanes(load, { name, step }, info, defs) {
-  const shape = info.splat.slice(0, info.splat.indexOf('.'))
-  const at = (L) => {
-    // (lane L reads an index temporary or an address tee through its definition, and runs no
-    // tee of its own: lane 0's holds lane 0's value for the reads after it)
-    const lane = (n) => !isArr(n) ? n
-      : n[0] === 'local.get' && n[1] === name ? ['i32.add', ['local.get', name], laneStep(step, L)]
-      : n[0] === 'local.get' && defs?.has(n[1]) ? lane(defs.get(n[1]))
-      : n[0] === 'local.tee' && n.length === 3 && defs?.has(n[1]) ? lane(n[2])
-      : n.map(lane)
-    return L ? lane(load) : cloneNode(load)
-  }
-  let v = [info.splat, at(0)]
-  for (let L = 1; L < info.lanes; L++) v = [`${shape}.replace_lane`, L, v, at(L)]
-  return v
-}
-
 // Mark a lift bail and record its reason. First-write-wins: the innermost failing op
 // sets ctx.failReason; outer frames see ctx.fail already set and return without
 // overwriting, so the reason names the actual blocking op, not a wrapper. `kind`: what the
@@ -318,7 +304,7 @@ function armBody(arm) {
 }
 
 /** Lift a statement. Returns lifted stmt, or null to skip, or ['__seq__', ...] for multiple. */
-// Conditional lane-local assignment in a stencil/map body — the sibling of the
+// Conditional lane-local assignment — the sibling of the
 // if-STORE path below, but the destination is a 'lane' LOCAL, not memory:
 //   if (C) L = A   [else L = B | else <nested if assigning L>]
 // the saturation / clamp shape (waves' amplitude clamp `if(nb>CAP)nb=CAP; else
@@ -417,7 +403,7 @@ function predicable(n, ctx) {
   if (!isArr(n) || n[0] !== 'if' || !isArr(n[2]) || n[2][0] !== 'then') return false
   if (n.length > 4 || (n.length === 4 && !(isArr(n[3]) && n[3][0] === 'else'))) return false
   const assigns = (s) => predicable(s, ctx) || (isArr(s) && s[0] === 'local.set' && s.length === 3 && typeof s[1] === 'string'
-    && s[1] !== ctx.incVar && s[1] !== ctx.rampVar && (ctx.localKind.get(s[1]) === 'lane' || ctx.localKind.get(s[1]) === undefined)
+    && s[1] !== ctx.incVar && (ctx.localKind.get(s[1]) === 'lane' || ctx.localKind.get(s[1]) === undefined)
     && !writesState(s[2]))
   const thenBody = armBody(n[2])
   return thenBody.length > 0 && thenBody.every(assigns) && (n.length === 3 || armBody(n[3]).every(assigns))
@@ -524,7 +510,7 @@ function onceReadOf() {
 // i32 (`f64.convert_i32_s`/`_u`), and it is no parameter (a local starts at 0, a word too). Its
 // value is an integer within ±2^32, so it takes from or adds to a converted word exactly in f64,
 // and the ToInt32 of that is the words' wrapping i32 add or subtract (liftAddSubOfConverts).
-function wordsOf() {
+export function wordsOf() {
   if (vecState.words) return vecState.words
   const fn = vecState.fn
   if (!fn) return NO_NAMES
@@ -577,7 +563,7 @@ function liftPredicated(stmt, ctx, outer = null) {
   return out
 }
 
-export function liftStmt(stmt, ctx) {
+function liftStmt(stmt, ctx) {
   if (!isArr(stmt)) {
     // Bare strings like "drop" — produced by stack-form WAT. We unwrap value-blocks
     // separately so an isolated "drop" should not appear here, but tolerate it.
@@ -608,25 +594,6 @@ export function liftStmt(stmt, ctx) {
 
   if (STORE_OPS[op]) {
     const sty = STORE_OPS[op]
-    // AoS de-interleave scatter: `(f64.store [offset=X] A V)` → tee the f64x2 V once, then
-    // write lane 0 at X (pixel i) and lane 1 at X + P*elemSize (pixel i+1) — the exact two
-    // scalar stores. Handles the folded `offset=` memarg form (channels d[j+1], d[j+2]).
-    if (ctx.aosPixelStride > 1) {
-      if (sty !== ctx.laneType) return liftFail(ctx, 'AoS narrowing store unsupported')
-      let baseOff = 0, addr, val
-      if (typeof stmt[1] === 'string' && stmt[1].startsWith('offset=')) { baseOff = parseInt(stmt[1].slice(7)) || 0; addr = stmt[2]; val = stmt[3] }
-      else { addr = stmt[1]; val = stmt[2] }
-      const v = liftExprV(val, ctx)
-      if (ctx.fail) return null
-      const delta = ctx.aosPixelStride * LANE_INFO.f64.stride
-      const { a0, a1 } = aosAddrPair(addr, ctx)
-      const vt = `$__aosv${ctx.freshIdRef.next++}`
-      ctx.extraLocals.push(['local', vt, 'v128'])
-      return ['__seq__',
-        ['local.set', vt, v],
-        aosStore(baseOff, a0, ['f64x2.extract_lane', 0, ['local.get', vt]]),
-        aosStore(baseOff + delta, a1, ['f64x2.extract_lane', 1, ['local.get', vt]])]
-    }
     const addr = stmt[1]  // we leave addresses as-is (scalar i32 expressions)
     // Handle memarg if present (last positional after addr/val): unlikely in
     // pre-watr IR for this shape; bail if more than 3 children.
@@ -664,12 +631,9 @@ export function liftStmt(stmt, ctx) {
       if (!inner) return liftFail(ctx, `narrowing store ${ctx.laneType}->${sty}: unrecognized conversion`)
       const innerV = liftExprV(inner, ctx)
       if (ctx.fail) return null
-      // A lane the body bounds within i32 truncates as a vector: there the
-      // saturating lane conversion is the scalar word conversion, NaN to zero too.
-      const ranged = sty !== 'f32' && isArr(inner) && inner[0] === 'local.get' && ctx.i32Ranged?.has(inner[1])
       // the inline fast path of the exact conversion keeps the call per lane
       const conv = unmaskStore(stmt[2], sty)[0]
-      const ns = narrowStore(addr, innerV, ctx.laneType, sty, ctx, ranged ? 'i32.trunc_sat_f64_s' : conv === 'if' ? 'call' : conv)
+      const ns = narrowStore(addr, innerV, ctx.laneType, sty, ctx, conv === 'if' ? 'call' : conv)
       return ns || liftFail(ctx, `no narrowing ${ctx.laneType}->${sty}`)
     }
     const val = liftExprV(stmt[2], ctx)
@@ -724,7 +688,7 @@ export function liftStmt(stmt, ctx) {
     if (!thenA || (isArr(stmt[3]) && !elseA)) return liftFail(ctx, 'if-store: arm is not a conditional store')
     if (elseA && (!nodeEqual(thenA.addr, elseA.addr) || thenA.store !== elseA.store)) return liftFail(ctx, 'if-store: arms store differently')
     // The masked store writes a whole vector of the lane type: an element of another width
-    // (a byte under i32 lanes, the ramp's) would be written as lanes, 16 bytes for 4.
+    // (a byte under i32 lanes) would be written as lanes, 16 bytes for 4.
     if (STORE_OPS[thenA.store] !== ctx.laneType) return liftFail(ctx, `if-store: ${thenA.store} under ${ctx.laneType} lanes`)
     // Speculation safety: an arm's `inter` statements (everything before its own tail store)
     // are lifted via the ORDINARY `liftStmt` dispatch below (`liftInter`) — which, for a bare
@@ -739,7 +703,7 @@ export function liftStmt(stmt, ctx) {
     const mask = condMask(stmt[1], ctx)
     if (ctx.fail) return null
     // Mask FIRST (matches liftExprV's own `if`-ternary convention above): `mask` may embed a
-    // `local.tee` (COND reads a shared address CSE'd with an arm's own load — e.g. a stencil's
+    // `local.tee` (COND reads a shared address CSE'd with an arm's own load — e.g. the
     // condition-on-loaded-value `if (a[i] > 0) out[i] = a[i-1] ^ a[i+1]`, where `a[i]`'s address
     // tee lives inside COND and is READ by the arm via a plain `local.get` of that same name).
     // Emitting the mask's `local.set` statement BEFORE the arms' intermediates run guarantees the
@@ -773,7 +737,7 @@ export function liftStmt(stmt, ctx) {
 // node or null (does NOT set ctx.fail — a non-matching shape is a normal decline, not an error).
 /** The two elements an f64-lane step reads of an integer typed array, widened into
  *  the low i32x4 lanes. Reads exactly two elements, including the final vector chunk. */
-export function intPairLanes(ld) {
+function intPairLanes(ld) {
   const w = INT_WIDEN_F32[ld[0]], ty = LOAD_OPS[ld[0]]
   const load = ty === 'i32' ? 'v128.load64_zero' : ty === 'i16' ? 'v128.load32_zero' : 'i32.load16_u'
   let v = [load, ...ld.slice(1)]
@@ -831,19 +795,8 @@ export function liftExprV(expr, ctx) {
   const op = expr[0]
   const info = LANE_INFO[ctx.laneType]
 
-  // Widening byte-map: a narrow UNSIGNED load feeding i32-lane arithmetic. Load
-  // the 4 elements as a partial vector and zero-extend to i32x4. Only the
-  // widening recognizer sets ctx.widenLoads; tryVectorize ties the lane type to
-  // the load width and never reaches here with a narrow load under i32 lanes.
-  if (ctx.widenLoads && ctx.laneType === 'i32') {
-    if (op === 'i32.load8_u')
-      return ['i32x4.extend_low_i16x8_u', ['i16x8.extend_low_i8x16_u', ['v128.load32_zero', expr[1]]]]
-    if (op === 'i32.load16_u')
-      return ['i32x4.extend_low_i16x8_u', ['v128.load64_zero', expr[1]]]
-  }
-
   // Widening f32→f64 load: a Float32Array read promoted to f64 (`f64.promote_f32(f32.load …)`,
-  // e.g. schrodinger's f32 potential `V[idx]` inside an f64 stencil). Load the 2 f32 lanes
+  // an f32 factor of an f64 sum). Load the 2 f32 lanes
   // (load64_zero = 8 bytes = V[idx],V[idx+1]) and promote to f64x2 — the consecutive pair the
   // two f64 lanes need. Only in f64-lane context; bit-exact (same promote the scalar does).
   // (a read some caller packs a lane at a time, ctx.held, is promoted as packed)
@@ -897,12 +850,7 @@ export function liftExprV(expr, ctx) {
     const dir = ctx.reads?.get(expr)
     if (dir) return steppedRead(expr, dir, ctx)
     if (LOAD_OPS[op] !== ctx.laneType) return liftFail(ctx, `${op}: load type ≠ lane type ${ctx.laneType}`)
-    const gather = ctx.gathers?.get(expr)
-    if (gather) return gatherLanes(expr, gather, info, ctx.indexDefs)
-    // AoS de-interleave: consecutive elements are DIFFERENT channels, so a plain v128.load
-    // would mix channels — gather the same channel of pixels i, i+1 into the f64x2 instead.
-    if (ctx.aosPixelStride > 1) return aosGather(expr, ctx)
-    // memarg form `(T.load offset=N addr)` — the stencil neighbour `a[i+1]` jz folds
+    // memarg form `(T.load offset=N addr)` — the neighbour `a[i+1]` jz folds
     // onto `a[i]`'s address tee. `v128.load offset=N` reads the N-byte-shifted vector,
     // i.e. the (a[i+1], a[i+2]) pair — exactly the δ-shifted lane data. Preserve it.
     if (typeof expr[1] === 'string' && expr[1].startsWith('offset=')) return ['v128.load', expr[1], expr[2]]
@@ -917,14 +865,6 @@ export function liftExprV(expr, ctx) {
   // local.get
   if (op === 'local.get' && typeof expr[1] === 'string') {
     const name = expr[1]
-    // Induction variable used AS DATA (ramp-map) → splat to a ramp vector
-    // [i, i+1, … i+LANES-1]. Only set by tryRampMap (i32 lanes); other
-    // recognizers leave ctx.rampVar undefined, so the IV stays address-only.
-    if (name === ctx.rampVar) {
-      // The ramp [i, i+1, i+2, i+3] is materialized once per iteration into
-      // ctx.rampTemp (set at the top of the lifted body); every use reads it.
-      return ['local.get', ctx.rampTemp]
-    }
     const kind = ctx.localKind.get(name)
     if (kind === 'lane') {
       const laneName = getOrAllocLanedLocal(name, ctx.newLanedLocals)
@@ -1005,8 +945,7 @@ export function liftExprV(expr, ctx) {
   // toI32's canon select. That wrap is mod-2³², EXACTLY i32.add/i32.sub's own wraparound
   // semantics (deliberately NOT extended to i32.mul: its exact 62-bit product can exceed the
   // f64 mantissa, so a rounded f64.mul then ToInt32 is NOT always the same value as i32.mul).
-  // liftAddSubOfConverts recognizes the bare shape directly (the CSE'd-lane-local case is
-  // pre-inlined into it by tryVectorize's body2 rewrite, above); the `select` case additionally
+  // liftAddSubOfConverts recognizes the bare shape directly; the `select` case additionally
   // peels wrapIntIR/toI32's canon (peelNarrowConv, shared with the narrowing-store path below)
   // when the add/sub is still wrapped in it. Either way, skip the f64 round-trip entirely.
   if (ctx.laneType === 'i32') {
@@ -1163,10 +1102,10 @@ export function liftExprV(expr, ctx) {
     const b = liftExprV(expr[2], ctx)
     if (ctx.fail) return null
     // (a minimum or maximum against a literal: the pseudo-operator, the literal second)
-    const lit = pseudoOperand(entry.simd, expr, ctx)
+    const lit = pseudoOperand(entry.simd, expr)
     if (lit) return [entry.simd.replace('.m', '.pm'), lit === 2 ? a : b, lit === 2 ? b : a]
     // (a maximum against +0, a rectifier's `Math.max(x, 0)`: the pseudo-maximum's magnitude)
-    const rect = zeroMaxOperand(entry.simd, expr, ctx)
+    const rect = zeroMaxOperand(entry.simd, expr)
     if (rect) return [entry.simd.slice(0, 6) + 'abs', [entry.simd.replace('.m', '.pm'), rect === 2 ? a : b, rect === 2 ? b : a]]
     return [entry.simd, a, b]
   }
@@ -1198,7 +1137,6 @@ export function liftExprV(expr, ctx) {
     const ex = expr[3]
     let c = null
     if (isArr(ex) && ex[0] === 'f64.const') c = +ex[1]
-    else if (isArr(ex) && ex[0] === 'local.get' && ctx.constLocals && ctx.constLocals.has(ex[1])) c = ctx.constLocals.get(ex[1])
     if (c != null && Number.isFinite(c) && !Number.isInteger(c)) {
       const base = liftExprV(expr[2], ctx); if (ctx.fail) return null
       return ['call', '$math.pow_fold_v', base, ['f64x2.splat', ['f64.const', c]]]
@@ -1220,30 +1158,9 @@ export function liftExprV(expr, ctx) {
     return ['call', PPC_CALL2[expr[1]], ...args]
   }
 
-  // Pure user-function call → inline its body as a value-expr and lift that (handles the callee's
-  // ternaries/compares/pow via the arms above). Depth-guarded against pure→pure recursion.
-  if (op === 'call' && ctx.laneType === 'f64' && ctx.pureFuncMap && ctx.pureFuncMap.has(expr[1]) && ctx.inlineDepth < 8) {
-    const inlined = inlinePureCallExpr(expr, ctx.pureFuncMap, ctx.freshIdRef)
-    if (inlined != null) {
-      ctx.inlineDepth++
-      const v = liftExprV(inlined, ctx)
-      ctx.inlineDepth--
-      return v
-    }
-  }
-
   return liftFail(ctx, `${op}: no lane-pure SIMD mapping for ${ctx.laneType}`)
 }
 
-// Build the store for a ramp-map iteration: i32x4 `vval` → element width of
-// `storeOp` at scalar address `addr`. i32.store is the full vector; i32.store8
-// truncates (low byte of each lane) via i8x16.shuffle — exactly matching scalar
-// store8, with no value-range assumption (shuffle selects, never saturates).
-// Narrowing-map store: pack a wider float lane vector `val` down to a narrower
-// store element and write the low bytes (extract_lane 0 + scalar store, like
-// buildRampStore). f64→f32 demotes (bit-exact vs scalar); f64→i32 truncates;
-// f32→i16/i8 truncate to i32x4 then WRAP via i8x16.shuffle (low bytes = scalar
-// store{8,16}, never saturates). Returns the store stmt or null (unsupported).
 // Peel the scalar narrowing conversion off a store value, returning the inner float
 // expr to lift (narrowStore then applies the SIMD narrow). f32 store: f32.demote_f64(X).
 // int store: toI32's guarded select, the exact element-store conversion call
@@ -1252,7 +1169,7 @@ export function liftExprV(expr, ctx) {
 // A mask that keeps every bit the store writes is idle: `(v | 0) & 0xffff` into
 // a 16-bit element stores the low word of `v | 0`.
 const STORE_BITS = { i8: 0xff, i16: 0xffff }
-export function unmaskStore(val, sty) {
+function unmaskStore(val, sty) {
   const bits = STORE_BITS[sty]
   while (bits && isArr(val) && val[0] === 'i32.and' && val.length === 3 && isI32Const(val[2]) && (Number(val[2][1]) & bits) === bits) val = val[1]
   return val
@@ -1294,7 +1211,7 @@ export function peelNarrowConv(val, sty) {
  *  truncation, anything else that word alone. Every lane strictly inside ±2³¹: truncation
  *  lands in a word, so the saturating lane truncation is each of the exact forms. NaN and the
  *  infinities fail the test and take the lane-by-lane conversion. */
-export function laneWords(vt, laneType, conversion) {
+function laneWords(vt, laneType, conversion) {
   const lanes = laneType === 'f64' ? 2 : 4, shape = `${laneType}x${lanes}`
   const convert = i => {
     let x = [`${shape}.extract_lane`, i, ['local.get', vt]]

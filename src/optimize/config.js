@@ -217,9 +217,8 @@ const LEVEL_PRESETS = Object.freeze({
   // rounding); a lane truncation a word test holds takes i32x4.relaxed_trunc, the
   // saturating one's answer there. Off (`optimize: { relaxedSimd: false }`), each takes
   // its standard form: mul then add, trunc_sat. speed-only.
-  // (The stencil + outer-strip vectorizers are NOT level-gated here: they're bit-exact pure wins
-  // like the base lane vectorizer, so they run whenever it does — default-on at level 2+ via
-  // `cfg.stencil !== false` at the call site, not a speed-only size/precision trade.)
+  // (The outer-strip vectorizer is not level-gated here: exact as the base lane vectorizer is, it
+  // runs whenever that does, at level 2 and up, `cfg.outerStrip !== false` at the call site.)
   speed: L3_PRESET,
 })
 

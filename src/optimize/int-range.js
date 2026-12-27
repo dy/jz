@@ -9,7 +9,7 @@
 // (optimize/int-narrow.js); a word that is one address folds into a memarg
 // (optimize/const-bases.js), a counter bounds its loop's passes (`loopTrips`,
 // optimize/wide-accumulator.js), a float a clamp bounds converts without its
-// guard (`flowTags`, optimize/peephole.js and vectorize/map.js).
+// guard (`flowTags`, optimize/peephole.js).
 //
 // A value is { lo, hi, int, nz, nan }: a number, never a boxed value, within
 // [lo, hi] unless it is NaN (`nan`: it may be), an integer when `int`, maybe
@@ -1138,7 +1138,7 @@ function walkRanges(fn, bodyStart, assume, regions, numeric, words, census, once
     }
     if (!st.env) return null
     if (FITS[op] && kids === 2) { const el = rootAt(x); if (el) stored(el, b, FITS[op]) }
-    // (a store of another width, the tone-map lift's two pixels in one `i64.store`: any element)
+    // (a store of another width, a lift's whole vector: any element)
     else if (op.includes('.store') && kids === 2) { const el = rootAt(x); if (el) stored(el, null) }
     else if (op === 'memory.fill' && kids === 3) { const el = rootAt(x); if (el && !el.unknown) { if (b && b.lo === b.hi && (b.lo & 255) === 0) {} else if (b && b.lo === b.hi && (b.lo & 255) === 255) { if (!el.ones) { el.ones = true; elementsMoved = true } } else { el.unknown = true; elementsMoved = true } } }
     const r = kids === n.length - 1 ? remainderOf(n) : null

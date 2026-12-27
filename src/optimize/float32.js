@@ -24,11 +24,10 @@
 // remains f64 stays f64: a value that may hold the undefined box, a sum of
 // f64 values, a local read where the rounding would show.
 //
-// Runs after the lane lift, which reads `fround` code in its f64 form, and is
-// asked by it for a loop's own (singleForm): a loop of single-precision steps
-// alone is lifted four lanes at a time.
+// Runs after the lane lift, which reads `fround` code in its f64 form and
+// takes a value of single precision at four lanes itself (singleLocals).
 
-import { cloneNode, walkAst } from '../ast.js'
+import { walkAst } from '../ast.js'
 import { conditional } from './int-range.js'
 
 const isArr = Array.isArray
@@ -41,7 +40,7 @@ const copy = n => Object.assign([], n)
  *  only the canonical NaN (either sign) converts, never a NaN box, which a
  *  number can carry as its bits. */
 const bits64 = new BigUint64Array(new Float64Array(1).buffer), f64of = new Float64Array(bits64.buffer)
-const f32Const = c => {
+export const f32Const = c => {
   if (typeof c === 'number') {
     if (!Number.isNaN(c)) return Math.fround(c) === c ? ['f32.const', c] : null
     f64of[0] = c
@@ -106,8 +105,6 @@ const smallInt = n => {
   if (op === 'local.get') return small !== null && small.has(n[1])
   return false
 }
-// The f64 locals known to hold f32 values alone, no write of them in sight (singleForm).
-let given = null
 // (a local starts at 0, a parameter at what its caller passed)
 const smallLocals = (fn, bodyStart) => {
   const held = new Set(), out = new Set()
@@ -140,7 +137,7 @@ const exactF32 = (v, exactRead) => {
 
 // An i32's conversion scaled by a power of two (a sample of 24 or 32 bits, `x / 2147483648`): the scaling
 // is exact in either width, a rounded integer being 1 at least, so the step rounds the integer once.
-const scaled = v => (v[0] === 'f64.mul' || v[0] === 'f64.div') && isArr(v[1]) && v[1][0] in CONVERT && isArr(v[2]) && v[2][0] === 'f64.const' && powerOfTwo(Number(v[2][1]))
+export const scaled = v => (v[0] === 'f64.mul' || v[0] === 'f64.div') && isArr(v[1]) && v[1][0] in CONVERT && isArr(v[2]) && v[2][0] === 'f64.const' && powerOfTwo(Number(v[2][1]))
 const powerOfTwo = c => { const m = Math.abs(c); return m >= 2 ** -64 && m <= 2 ** 64 && Number.isInteger(Math.log2(m)) }
 
 /** Whether `v` is one rounding step of exact operands, or a conditional of such and of exact values. */
@@ -326,36 +323,7 @@ export function narrowFloat32(fn) {
   small = null
 }
 
-// What computes in f64, a constant and a promoted value aside.
-const WIDE = /^f64\.(?!promote_f32$|const$)/
 
-/** The statements of a loop's body in single precision and the types its
- *  locals then have (`{ body, types }`), where every step of it is one; null
- *  where one computes in f64, or none did. The body itself is as it was.
- *  `types`: the locals of the function; `kept(name)`: whether a local is read
- *  past the loop, where its type stays; `exact()`: the locals that hold f32
- *  values alone wherever they are read (singleLocals). */
-export function singleForm(body, types, kept, exact) {
-  let singles = false, wide = false, other = false
-  const written = new Set()
-  for (const s of body) walkAst(s, { enter: n => {
-    const op = n[0]
-    if (op === 'local.set' || op === 'local.tee') written.add(n[1])
-    else if (op === 'f32.load' || op === 'f32.store') singles = true
-    else if (op === 'f64.load' || op === 'f64.store' || op === 'call') other = true
-    else if (typeof op === 'string' && WIDE.test(op)) wide = true
-  } })
-  if (!singles || !wide || other) return null
-  const own = name => written.has(name) && !kept(name)
-  const decls = [...types].map(([name, type]) => [own(name) ? 'local' : 'param', name, type])
-  const fn = ['func', '$_', ...decls, ...body.map(cloneNode)]
-  given = new Set([...exact()].filter(name => !own(name)))
-  narrowFloat32(fn)
-  given = null
-  const out = fn.slice(2 + decls.length)
-  for (const s of out) walkAst(s, { enter: n => { if (typeof n[0] === 'string' && WIDE.test(n[0])) other = true } })
-  return other ? null : { body: out, types: new Map(decls.map(d => [d[1], d[2]])) }
-}
 
 /** The f64 locals of `fn` every write of which holds an f32 value (`const g = Math.fround(gain)`). */
 export function singleLocals(fn) {
@@ -403,7 +371,6 @@ function narrowLocals(fn, bodyStart, decls) {
     })
   }
   const exactRead = r => {
-    if (given?.has(r[1])) return true
     const ws = reach.get(r)
     if (!ws || !writes.has(r[1])) return false
     for (const w of ws) if (w !== ENTRY && !(good.has(w) && (!early.has(w) || narrow.has(w[1])))) return false
@@ -435,7 +402,7 @@ function narrowLocals(fn, bodyStart, decls) {
     if (op === 'f64.promote_f32') return true
     if (op in CONVERT) return smallInt(v[1])
     if (op === 'f64.const') return f32Const(v[1]) !== null
-    if (op === 'local.get' || op === 'local.tee') return narrow.has(v[1]) || given?.has(v[1]) === true
+    if (op === 'local.get' || op === 'local.tee') return narrow.has(v[1])
     if (op === 'select') return v.length === 4 && folds(v[1]) && folds(v[2])
     if (op in EXACT_UNARY || op in EXACT_BINARY) return v.slice(1).every(folds)
     const s = (op === 'if' || op === 'block') && shape(v)
@@ -541,7 +508,6 @@ const f32Of = n => {
   const op = n[0]
   if (op === 'f64.promote_f32' && n.length === 2) return n[1]
   if (op in CONVERT) return smallInt(n[1]) ? [CONVERT[op], n[1]] : null
-  if (op === 'local.get' && given?.has(n[1])) return ['f32.demote_f64', n]
   if (op === 'f64.const') return f32Const(n[1])
   if (op === 'select' && n.length === 4) {
     const a = f32Of(n[1]), b = f32Of(n[2])

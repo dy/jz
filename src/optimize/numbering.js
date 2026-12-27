@@ -34,7 +34,7 @@
  * outside of runs only on that way, and a local read there would become a select); a load's
  * address that steps further than the bytes it reads each round of its loop, a field of a
  * record, is held by no local, nor a part of it: the lane lift gathers the load, each lane its
- * own address (vectorize/map.js), and a local holds one lane's.
+ * own address (vectorize/superword.js), and a local holds one lane's.
  *
  * A local holds a value too: a copy of another local is named as that local, and a constant
  * written to a local is the constant at each read the write reaches as the walk goes (CONSTANT).

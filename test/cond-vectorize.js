@@ -221,13 +221,13 @@ test('cond-vectorize: an arm that calls runs only where a lane takes it', () => 
   // (every lane small, every lane far, and pairs of one and the other: `step` walks the values)
   const args = []
   for (const n of [0, 1, 2, 3, 44, 45]) for (const [seed, step] of [[0, 1], [3, 7], [9, 0], [10, 0], [14, 0], [5, 11]]) args.push([n, seed, step])
-  // Whether every call of `callee` in `f` stands in an arm of an `if` that tests `test`.
+  // Whether every call of `callee` in `f` stands in an arm of an `if` that tests `test`, or its opposite.
   const calledBehind = (f, callee, test) => {
     let calls = 0, guarded = 0
     const walk = (n, under) => {
       if (!Array.isArray(n)) return
       if (n[0] === 'call' && n[1] === callee) { calls++; if (under) guarded++ }
-      const tests = n[0] === 'if' && n.some(c => Array.isArray(c) && c[0] === test)
+      const tests = n[0] === 'if' && n.some(c => Array.isArray(c) && (c[0] === test || c[0] === 'i32.eqz' && c[1][0] === test))
       for (const c of n) walk(c, under || (tests && Array.isArray(c) && (c[0] === 'then' || c[0] === 'else')))
     }
     walk(parseWat(f), false)

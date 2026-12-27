@@ -14,6 +14,7 @@ import { foldWrappedWords, narrowBoxedLocals, narrowFlagLocals } from './int-nar
  * @module optimize/watr-tail
  */
 import { shareSplitSlots } from './split-slots.js'
+import { dropDeadCopies } from './dead-copies.js'
 import watOptimize, { vacuum, mergeBlocks, propagate, mergeLocals, coalesceLocals, localReuse, bool, conditions, poolConstants, normalize as watrPasses } from 'watr/optimize'
 import { constWords, hexHalf } from '../static-data.js'
 import {
@@ -774,6 +775,8 @@ export const TAIL = [
   // Fast mode uses the same passes without the full module fixpoint.
   ['laneExtremes', (t, cfg, x) => { if (!x.noSimd) laneExtremes(t.m) }],
   ['watOptimize', (t) => { t.m = t.time('watOptimize', () => watOptimize(t.m, t.watrOpts)) }],
+  // (an address held for accesses its strength reduction gave a pointer)
+  ['deadCopies', (t) => { t.time('deadCopies', () => dropDeadCopies(t.m)) }],
   // (the dispatch watr's chainTable takes as an else-if chain, written as a run of guarded exits)
   ['guardTables', (t) => { if (watrPasses(t.watrOpts).chainTable) t.time('guardTables', () => guardTables(t.m)) }],
   ['conditions', (t) => { t.time('watCleanup', () => conditions(t.m)) }],

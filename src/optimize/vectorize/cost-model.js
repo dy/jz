@@ -4,89 +4,146 @@ import { LOAD_OPS, STORE_OPS } from './lane-tables.js'
 import { isArr } from './node-utils.js'
 import { strips } from './scaffold.js'
 
-// ---- Cost model: one weight of the ops a lift runs, read two ways ----
+// ---- Cost model: the cycles a pass takes, read two ways ----
 //
-// `passCost` is the chooser's measure (index.js): what a lift costs a pass of the loop it lifts,
-// over every lowering alike. `isProfitable` is a lowering's own gate, where one asks it (the
-// general map, stencil and reduce, the gather map): `scalarCost`, the weighted ops of one
-// original iteration (`body`), against `vectorCost`, those of one vector step (`lifted`, the
-// tree the codegen emits, `lanes` elements) plus a fixed prologue overhead; it declines when
-// `vectorCost / lanes >= scalarCost`. Estimates, not a simulator.
+// `time` is the measure: the longer of what a core has to do in a pass and what it has to wait for.
+// To do (`cycles`): the ops, by the units they run on. A core starts integer ops on units of their
+// own and every op of a float or a vector on fewer others, so a pass is bound by whichever is the
+// busier, or by all it starts together: a scalar loop's address arithmetic runs beside its floats,
+// where a strip's lanes compete for the same few units. To wait for (`chain`): what a pass takes
+// from the pass before, a sum's last add or a generator's word. A strip that runs its passes' links
+// one after another waits as long as they did, and lanes for the rest of them gain nothing.
 //
-// Weights: `load`/`store` = 1, the baseline unit. Arithmetic/compare/convert-class ops (add,
-// sub, mul, and, or, xor, shift, eq/lt/gt/…, min, max, neg, abs, sqrt, floor/ceil/trunc/nearest,
-// convert/extend/narrow/wrap/promote/demote, splat) = 1 — same instruction-count class as a
-// load. `div`/`rem` (float only — integer div/rem are never LANE_PURE, see that table's own
-// header; a speculated arm containing one fails to lift and declines the WHOLE loop, never
-// reaching this cost check) = 8 — division has no fast SIMD form on wasm (no reciprocal-estimate
-// instruction in the MVP+SIMD feature set). `bitselect` (blend, the if-conversion codegen
-// above) = 5.
+// `isProfitable` is a lowering's own gate (the superword map, the reductions): the strip's time over
+// the passes it runs, against a pass of the loop as written. `passCost` is the chooser's (index.js):
+// what a lift costs a pass, over every lowering alike.
 //
-// Calibration: these weights are an ESTIMATE, not a measured multiplier. A wall-clock microbench
-// (`d = mask ? a : b` vs `d = a + b` vs `d = a / b`, SIMD_OPT, both a 2e7-element streaming pass
-// and a 2e5-element pass repeated 200× to stay cache-resident) showed NO measurable difference
-// between add/blend/div on V8 — all three are memory-bandwidth-bound, not compute-bound, at any
-// array size tried. That is itself useful signal (real streaming SIMD kernels are memory-bound,
-// so op-mix rarely changes wall-clock much), but it means no microbench can supply a blend/div
-// MULTIPLIER directly. The weights actually used are a conservative PRIOR instead (in the spirit
-// of LLVM's TargetTransformInfo select/div cost classes — blend ~2-5x, div severalx-to-double-digit
-// x, target-dependent), gate-calibrated against corpus behavior: `div`=8 is the illustrative
-// starting value (never empirically contradicted — no corpus loop has a speculated arm with float
-// division to test against either way); `bitselect`=5 and `COST_OVERHEAD_PROLOGUE` = 1 are chosen
-// so the model does not decline a real, corpus-shaped case (`test/simd.js`'s f64 same-array
-// runtime-offset map, an ordinary affine MAP at f64's 2-lane width, where prologue overhead alone
-// would otherwise punish a profitable plain map) while still declining the synthetic decline case
-// (§SIMD cost model tests). Governing rule: if the model would decline a real corpus case, the
-// model is wrong; recalibrate the weights, never special-case the site.
-const COST_WEIGHT = { load: 1, store: 1, bitselect: 5, div: 8, div_s: 8, div_u: 8, rem_s: 8, rem_u: 8 }
-// (`ge` takes `get` too: a local's or a global's read weighs one. The weights below were
-// tuned with it, the f64 same-array runtime-offset map of test/simd.js among them.)
-const _COST_ARITH_RE = /^(add|sub|mul|and|or|xor|shl|shr|eqz|eq|ne|lt|gt|le|ge|min|max|neg|abs|sqrt|floor|ceil|trunc|nearest|convert|extend|narrow|wrap|promote|demote|splat|replace_lane|clz|ctz|popcnt|copysign|reinterpret|pmin|pmax)/
-function opCostWeight(op) {
-  if (typeof op !== 'string') return 0
-  const suffix = op.includes('.') ? op.slice(op.lastIndexOf('.') + 1) : op
-  if (suffix in COST_WEIGHT) return COST_WEIGHT[suffix]
-  if (suffix.startsWith('load')) return COST_WEIGHT.load
-  if (suffix.startsWith('store')) return COST_WEIGHT.store
-  if (_COST_ARITH_RE.test(suffix)) return 1
-  return 0   // control-flow wrappers, local.get/set/tee, block/if/then/else, br(_if), i32.const/
-             // f64.const (immediates — free, embedded in the instruction stream) — no runtime cost
-             // this simple a model needs to attribute; both scalarCost and vectorCost skip them
-             // identically, so the RATIO this gate actually compares is unaffected either way.
+// The numbers were fitted to 123 kernels, each timed as a forced lift and as its scalar loop on an
+// Apple M4. Two of the lifts it takes run over a twentieth longer than the loop (`x % 3` 1.20 of it,
+// a complex product 1.07), and it declines four that save as much. A branch costs what its data makes
+// of it (four arms: the lift takes 2.1 times as long over data the core foretells, 0.4 over random),
+// so a pass is weighed over three kinds of data (`between`). A weight that holds one kernel alone is
+// no evidence: refit them all.
+const INT_UNITS = 5, LANE_UNITS = 2.5, WIDTH = 6
+// The branch back and the counter, in cycles a strip or a pass (an engine runs a few rounds of a small loop to a branch).
+const LOOP = 0.25
+// (ops that hold their unit longer than one; a lane's way to an integer register and back)
+const LANE_COST = { div: 4, sqrt: 4, extract_lane: 2, extract_lane_s: 2, extract_lane_u: 2, replace_lane: 2, all_true: 2, any_true: 2, bitmask: 2 }
+const INT_COST = { div_s: 4, div_u: 4, rem_s: 4, rem_u: 4 }
+// The cycles of a call, and of the one that answers for two lanes (lane-tables.js PPC_CALL2), timed over
+// random operands: two lanes at once are worth it by how much their function shares, not by two.
+const CALL = 10
+const CALLS = {
+  '$math.sin': 9, '$math.sin2': 16, '$math.cos': 9, '$math.cos2': 18, '$math.atan2': 26, '$math.atan2_2': 19,
+  '$math.log': 11, '$math.log_v': 17, '$math.exp': 9, '$math.exp_v': 14, '$math.exp2': 8, '$math.exp2_v': 13,
+  '$math.pow': 31, '$math.pow2': 48, '$math.pow_b': 13, '$math.pow_b_v': 19, '$math.pow_fold': 24, '$math.pow_fold_v': 21,
+  '$math.pow_fifths': 21, '$math.pow_fifths_v': 19, '$math.cbrt': 10, '$math.cbrt_v': 16, '$math.hypot': 4, '$math.hypot_2': 12,
+  '$math.sign': 2, '$math.sign_v': 2, '$__rem': 8, '$__rem_v': 18,
 }
-/** The weighted ops of `nodes` (the scalar body or its lift), the measure every gate here compares. */
-export function liftWeight(nodes) { return weighTree(nodes) }
-function weighTree(nodes) {
-  let w = 0
-  const account = n => {
-    if (!isArr(n)) return
-    const op = n[0]
-    w += opCostWeight(op)
-    // A LOAD_OPS/STORE_OPS node's ADDRESS operand is index/base arithmetic (`base + (idx<<K)`),
-    // not the "arith" the table's weights describe (the DATA the loop actually computes) — it's
-    // a compiler implementation detail identical in kind on both sides of this comparison (the
-    // scalar loop recomputes it once PER ELEMENT, the vector step once per GROUP — vectorization's
-    // own amortization win, which this model should reward, not double-charge by also weighing the
-    // address subtree as if it were user-visible compute). Skip it: count the memory access itself
-    // (`opCostWeight` above already did, via the `load`/`store` weight) and continue only into a
-    // STORE's VALUE operand — the actual data being written.
-    // Scalar-domain load/store (pre-lift `body`) AND their lifted v128 forms (post-lift
-    // `lifted`, a load of part of a vector or a splat of one element among them — same
-    // address-skip reasoning applies identically to both sides of the ÷lanes comparison).
-    if (LOAD_OPS[op] || (op.startsWith('v128.load') && !op.endsWith('_lane'))) return false
-    if ((STORE_OPS[op] && n.length === 3) || (op === 'v128.store' && n.length === 3)) {
-      if (isArr(n[2])) walkAst(n[2], { enter: account })
-      return false
-    }
+// A branch the data takes at random costs its pass this much, half of some fifteen cycles less what runs meanwhile.
+const MISS = 4
+// (a float's lane is the register's own: the lowest is read for nothing)
+const FLOAT_LANE = { 'f64x2.extract_lane': 1, 'f32x4.extract_lane': 1, 'f64x2.replace_lane': 1, 'f32x4.replace_lane': 1 }
+/** A vector of zeros. */
+export const isZero = (v) => isArr(v) && (v[0] === 'v128.const' ? v.slice(2).every(c => Number(c) === 0) : v[0].endsWith('.splat') && isArr(v[1]) && v[1][0].endsWith('.const') && Object.is(Number(v[1][1]), 0))
+/** Arms a lift takes for values past its lanes' own conversion: they weigh nothing. */
+export const rare = new WeakSet()
+const scales = (n) => isArr(n) && n[0] === 'i32.shl' && isArr(n[2]) && n[2][0] === 'i32.const' && Number(n[2][1]) <= 3
+const isLanes = (op) => /^(v128|[if]\d+x\d+)\./.test(op)
+const own = (table, key) => Object.hasOwn(table, key) ? table[key] : undefined
+// The data the branches of a pass see, by how often the dearer arm is the one taken: never, by one pass
+// in four, a few of them each time, or by any pass, no core foretelling which.
+const NEVER = 0, SOME = 0.25, ANY = 1
+/** Whether a branch asks for a strip's every pass at once: the arm runs where one of them takes it. */
+const asksAll = (n) => isArr(n) && (/_true$/.test(n[0]) || n[0] === 'i32.eqz' && asksAll(n[1]))
+/**
+ * The cycles of the ops of `nodes`, an expression the pass has the value of counted once, over data
+ * whose passes take the dearer arm of an `if` as `often` as that.
+ */
+function cycles(nodes, often) {
+  // (`spent`: cycles nothing else starts in, a call's or a missed branch's)
+  let int = 0, lane = 0, all = 0, spent = 0, next = 0, arms = 0
+  const onInt = (k) => { int += k; all += k }, onLane = (k) => { lane += k; all += k }
+  const sum = () => Math.max(int / INT_UNITS, lane / LANE_UNITS, all / WIDTH) + spent
+  // The number of a value: an expression's by its text over its operands', a local's by what it was set to
+  const values = new Map(), held = new Map()
+  const known = (key) => values.get(key) ?? (values.set(key, next), next++)
+  // An address as `[text, bytes]`, a constant away from the others of its text, which are its offsets
+  const place = (n) => {
+    if (n[0] === 'i32.const') return ['', Number(n[1])]
+    if (n[0] === 'local.get') return ['v' + visit(n), 0]
+    const [a, b] = n[0] === 'i32.add' || n[0] === 'i32.sub' || n[0] === 'i32.shl' || n[0] === 'i32.mul' ? [place(n[1]), place(n[2])] : []
+    if (!a || !b) return null
+    if (n[0] === 'i32.add') return [a[0] && b[0] ? `(${a[0]}+${b[0]})` : a[0] || b[0], a[1] + b[1]]
+    if (b[0]) return a[1] || b[1] ? null : [`(${a[0]}${n[0]}${b[0]})`, 0]
+    return n[0] === 'i32.sub' ? [a[0], a[1] - b[1]] : [a[0] && `(${a[0]}${n[0]}${b[1]})`, n[0] === 'i32.shl' ? a[1] << b[1] : a[1] * b[1]]
   }
-  for (const n of nodes) walkAst(n, { enter: account })
-  return w
+  const visit = (n) => {
+    if (!isArr(n) || rare.has(n)) return
+    const op = n[0]
+    if (op === 'local.get') return held.get(n[1]) ?? known(n[1])
+    if (op === 'local.set' || op === 'local.tee') {
+      const v = visit(n[2]) ?? next++
+      held.set(n[1], arms ? next++ : v)
+      return v
+    }
+    if (op === 'if') {
+      onInt(1)
+      for (const c of n) if (isArr(c) && c[0] !== 'then' && c[0] !== 'else') visit(c)
+      if (n.some(c => rare.has(c))) return next++
+      const from = [int, lane, all, spent], sides = n.filter(c => isArr(c) && (c[0] === 'then' || c[0] === 'else'))
+      // (each arm's own cycles: `[cheaper, dearer]`)
+      const ends = sides.length < 2 ? [[from, sum()]] : []
+      arms++
+      for (const c of sides) {
+        [int, lane, all, spent] = from
+        for (let i = 1; i < c.length; i++) visit(c[i])
+        ends.push([[int, lane, all, spent], sum()])
+      }
+      arms--
+      if (ends.length > 1 && ends[1][1] < ends[0][1]) ends.reverse()
+      const share = often && n.some(asksAll) ? 1 : often, [less, more] = [ends[0][0], (ends[1] ?? ends[0])[0]]
+      ;[int, lane, all, spent] = less.map((x, i) => x + (more[i] - x) * share)
+      spent += MISS * Math.min(1, 2 * often)
+      return next++
+    }
+    const dot = typeof op === 'string' ? op.indexOf('.') : -1, name = dot < 0 ? op : op.slice(dot + 1)
+    if (LOAD_OPS[op] || STORE_OPS[op] || dot > 0 && (name.startsWith('load') || name.startsWith('store'))) {
+      let i = 1, off = 0
+      for (; !isArr(n[i]); i++) if (n[i].startsWith?.('offset=')) off = Number(n[i].slice(7))
+      const p = place(n[i]), at = p ? p[0] : 'v' + visit(n[i])
+      if (p && !values.has('@' + at)) { known('@' + at); visit(n[i]) }
+      let key = `${op} ${at} ${off + (p?.[1] ?? 0)}`
+      for (i++; i < n.length; i++) key += ' ' + (isArr(n[i]) ? visit(n[i]) : n[i])
+      if (name.startsWith('load') && values.has(key)) return values.get(key)
+      all++
+      if (name.endsWith('_lane')) onLane(2)
+      return known(key)
+    }
+    let key = op
+    for (let i = dot < 0 && typeof op !== 'string' ? 0 : 1; i < n.length; i++) {
+      // (an index of up to eight bytes is scaled as it is added)
+      if (op === 'i32.add' && scales(n[i])) key += ` i32.shl ${visit(n[i][1])} ${n[i][2][1]}`
+      else key += ' ' + (isArr(n[i]) ? visit(n[i]) : n[i])
+    }
+    if (op === 'call') { spent += own(CALLS, n[1]) ?? CALL; return next++ }
+    if (dot < 0 && op !== 'select') return next++
+    if (values.has(key)) return values.get(key)
+    // (one value for every pass is set ahead of the strips: hoist-splats.js)
+    if (name === 'const' || op === 'global.get' || name === 'splat' && isArr(n[1]) && n[1][0].endsWith('.const')) return known(key)
+    if (isLanes(op)) onLane(name === 'splat' && op[0] === 'f' ? 0 : name === 'extract_lane' && Number(n[1]) === 0 ? (own(FLOAT_LANE, op) ?? 2) - 1 : own(FLOAT_LANE, op) ?? own(LANE_COST, name) ?? 1)
+    else if (op[0] === 'f' || name.startsWith('trunc')) onLane(own(LANE_COST, name) ?? 1)
+    else onInt(own(INT_COST, name) ?? 1)
+    return known(key)
+  }
+  for (const n of nodes) visit(n)
+  return sum()
 }
 /**
  * What a lift costs one pass of the loop it lifts, the one measure the chooser compares
  * (index.js): of the loops the lift emits beside the loop as written (`scalarLoop`, its tail,
- * not counted), the one running the most passes at a time, its body's weight (liftWeight)
- * over those passes. A loop runs as many passes at a time as a strip's counter steps there
+ * not counted), the one running the most passes at a time, its body's time over those
+ * passes. A loop runs as many passes at a time as a strip's counter steps there
  * (scaffold.js `strips`), one where it steps none (a pixel's channels as its lanes). A lift
  * with no loop of its own (a bulk copy) costs nothing a pass.
  */
@@ -99,7 +156,7 @@ export function passCost(r, scalarLoop) {
     if (n[0] === 'loop') {
       let w = 1
       for (let i = 2; i < n.length; i++) { const st = readStep(n[i]); if (st && st.by && ivs.has(st.name)) w = Math.max(w, Math.abs(st.by)) }
-      const c = weighTree(n.slice(2)) / w
+      const c = time(n.slice(2)) / w
       if (!best || w > best.w || (w === best.w && c < best.c)) best = { w, c }
       return
     }
@@ -109,14 +166,61 @@ export function passCost(r, scalarLoop) {
   return best ? best.c : 0
 }
 
-// Fixed per-loop overhead the op-weight walk can't see (the bound calc and the branch back),
-// paid once per loop run, not per vector step, so kept small (1, tuned down from 3: the f64
-// map above was declined by the prologue alone at 2 lanes).
-const COST_OVERHEAD_PROLOGUE = 1
-// `body`/`lifted` are the arrays the asking lowering already built for its precondition scan and
-// its codegen. True: proceed; false: the lowering declines like any failed precondition.
-export function isProfitable(body, lifted, lanes) {
-  const scalarCost = weighTree(body)
-  const vectorCost = weighTree(lifted) + COST_OVERHEAD_PROLOGUE
-  return vectorCost / lanes < scalarCost
+// The cycles an op keeps its reader waiting: 3 for a float's or a load, more for a division, 1 for an integer's.
+const LATENCY = { mul: 3, div: 7, div_s: 7, div_u: 7, rem_s: 7, rem_u: 7, sqrt: 7 }
+const latencyOf = (op) => {
+  const name = op.slice(op.indexOf('.') + 1)
+  return own(LATENCY, name) ?? (op[0] === 'f' || name.startsWith('load') ? 3 : 1)
 }
+/**
+ * The cycles a pass of `nodes` waits for the pass before it: the longest way from what one leaves in
+ * the locals to what the next does, by how far each round of a few takes it.
+ */
+function chain(nodes) {
+  const depth = new Map(), none = -Infinity
+  for (const s of nodes) walkAst(s, { enter: n => { if ((n[0] === 'local.set' || n[0] === 'local.tee')) depth.set(n[1], 0) } })
+  const at = (n, armed) => {
+    if (!isArr(n) || rare.has(n)) return none
+    const op = n[0]
+    if (op === 'local.get') return depth.get(n[1]) ?? none
+    if (op === 'local.set' || op === 'local.tee') {
+      const d = at(n[2], armed)
+      depth.set(n[1], armed ? Math.max(d, depth.get(n[1])) : d)
+      return d
+    }
+    // (a branch is foretold: what it tests keeps nothing waiting)
+    if (op === 'if') {
+      let d = none
+      for (let i = 1; i < n.length; i++) if (isArr(n[i])) { const arm = n[i][0] === 'then' || n[i][0] === 'else', v = at(n[i], armed || arm); if (arm) d = Math.max(d, v) }
+      return d
+    }
+    let last = none, d = none
+    for (let i = 1; i < n.length; i++) { last = at(n[i], armed); d = Math.max(d, last) }
+    return op === 'call' ? d + (own(CALLS, n[1]) ?? CALL) : op === 'select' ? d + 1 : typeof op !== 'string' || !op.includes('.') ? last : d + latencyOf(op)
+  }
+  const round = () => { for (const s of nodes) at(s, false); return new Map(depth) }
+  round()
+  const from = round()
+  round()
+  const to = round()
+  let most = 0
+  for (const [name, d] of to) if (d - from.get(name) > most) most = d - from.get(name)
+  return most / 2
+}
+/** The cycles one run of `nodes` takes, a strip or a pass of the loop as written, by the mean ratio over
+ *  the three kinds of data: lanes run both arms of a choice, whichever a pass takes, and what a lift may
+ *  lose on the one it has to make up on the others. */
+const between = (f) => { const a = f(NEVER), b = f(SOME), c = f(ANY); return a === b && b === c ? a : Math.cbrt(a * b * c) }
+const time = (nodes) => { const wait = chain(nodes); return between(often => Math.max(cycles(nodes, often) + LOOP, wait)) }
+
+/** What a pass costs where a strip of `lanes` passes runs `lifted`. */
+export const stripCost = (lifted, lanes) => time(lifted) / lanes
+// What a lift has to save: less is inside the measure's own error, and buys a second loop's bytes.
+const GAIN = 0.9
+/** Whether `lifted`, `lanes` passes of `body` at a time, is the cheaper: where not, its lowering declines. */
+export const isProfitable = (body, lifted, lanes) => stripCost(lifted, lanes) < time(body) * GAIN
+/** Whether `lifted` keeps the pass waiting no longer than `body` does and has less to do: a fold in the
+ *  loop's own order waits for its adds either way, and what it saves goes to the loops around it, whose
+ *  next row a core starts while this one's adds are still coming in (a matrix product's rows of 256
+ *  took 0.81 of the time, one row of 4096 the same). */
+export const isLighter = (body, lifted, lanes) => stripCost(lifted, lanes) <= time(body) && between(often => cycles(lifted, often) + LOOP) < between(often => cycles(body, often) + LOOP) * lanes * GAIN
