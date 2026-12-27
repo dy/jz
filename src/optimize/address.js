@@ -73,10 +73,11 @@ export const HEADER_STORE_FREE = new Set(['f64.store', 'f32.store', 'i64.store',
 /** Whether store `n` may write a header word: the bytes it writes, below the pointer its
  *  address steps back from (`X - k`, `X + -k`), reach the length at -8 or the forward word at
  *  -4. (The allocator writes a header ahead of the pointer it returns with word stores,
- *  `__alloc_hdr`; a sum of a base and an index less a constant, a stack's top, steps back
- *  from no pointer.) */
+ *  `__alloc_hdr`; a sum of a base and an index less a constant, a stack's top or a row walked
+ *  down in lanes, steps back from no pointer.) */
 export const headerStore = (n) => {
   const m = memop(n), a = m && m.addr
+  if (isArr(a) && isArr(a[1]) && a[1][0] === 'i32.add' && a[1].some(x => isArr(x) && (x[0] === 'i32.shl' || x[0] === 'i32.mul'))) return false
   const k = isArr(a) && a.length === 3 ? wordOf(a[2]) : null
   const at = k == null ? null : a[0] === 'i32.sub' ? m.off - k : a[0] === 'i32.add' && k < 0 ? m.off + k : null
   return at != null && at < 0 && at + m.bytes > -8

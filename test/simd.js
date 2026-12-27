@@ -6057,7 +6057,8 @@ test('SIMD general-reduce safety - a second accumulator fed the counter keeps th
     is(laned.fresh().exports.main(off), unlaned.fresh().exports.main(off), `off=${off} result unaffected by vectorizer (declines cleanly)`)
   }
   const w = laned.wat
-  ok(!/i32x4\.add/.test(w), 'no i32x4.add lift: the second accumulator is fed the counter, no element, so its reduction has no lanes and the loop, whose reductions lift together or not at all, declines')
+  // (the array's own values are made in lanes: a sum's lanes are the ones added up past them)
+  ok(!/i32x4\.extract_lane|v128\.xor/.test(w), 'no lanes of a sum: the second accumulator is fed the counter, no element, so its reduction has none and the loop, whose reductions lift together or not at all, declines')
 })
 
 // Every positive case below uses `^` (XOR) rather than `+` for the neighbour combine: jz's own

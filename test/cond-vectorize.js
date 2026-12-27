@@ -47,7 +47,7 @@ test('cond-vectorize: a remainder by a power of two of what is not below zero is
   // (the first counts from a constant the code ahead of the loop sets, the last from below zero)
   const src = `const o = new Float64Array(64)
   export let made = (n) => Array.from({ length: n }, (_, i) => (i * 37 + 11) % 128).join()
-  export let down = (n, p) => { for (let i = p; i < n; i++) o[i + 8] = (i * 37) % 128; let h = ''; for (let i = 0; i < 64; i++) h += (Object.is(o[i], -0) ? '-0' : o[i]) + ','; return h }`
+  export let down = (n, p) => { o.fill(0); for (let i = p; i < n; i++) o[i + 8] = (i * 37) % 128; let h = ''; for (let i = 0; i < 64; i++) h += (Object.is(o[i], -0) ? '-0' : o[i]) + ','; return h }`
   const want = oracle(src)
   for (const optimize of ownedLevels(0, 2, 'speed')) {
     const got = jz(src, { optimize }).exports

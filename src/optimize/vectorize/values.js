@@ -73,6 +73,9 @@ const dividesOut = (e) => {
   return k != null && Number.isInteger(k) ? Math.abs(k) : 0
 }
 
+/** The whole number an f64 rounding makes of `x`; `nearest`, of either side, the one above or the one below. */
+const roundedBy = (f, x, up) => f === 'floor' ? Math.floor(x) : f === 'ceil' ? Math.ceil(x) : f === 'trunc' ? Math.trunc(x) : up ? Math.ceil(x) : Math.floor(x)
+
 /** A choice as `[then, else, condition]`, a `select` or an `if` of values, or null. */
 export const choiceOf = (e) => !isArr(e) ? null : e[0] === 'select' && e.length === 4 ? [e[1], e[2], e[3]]
   : e[0] === 'if' && e.length === 5 && e[3][0] === 'then' && e[3].length === 2 ? [e[3][1], e[4][1], e[2]] : null
@@ -181,8 +184,7 @@ export function facts({ defs, still }, types, consts, count = () => null) {
       case 'neg': return a && { lo: -a.hi, hi: -a.lo, int: a.int, nan: a.nan }
       case 'abs': return a ? { lo: a.lo > 0 ? a.lo : a.hi < 0 ? -a.hi : 0, hi: Math.max(Math.abs(a.lo), Math.abs(a.hi)), int: a.int, nan: a.nan } : { lo: 0, hi: Infinity, int: false, nan: true }
       case 'floor': case 'ceil': case 'trunc': case 'nearest': {
-        const g = Math[f === 'nearest' ? 'round' : f]
-        return a && { lo: f === 'nearest' ? Math.floor(a.lo) : g(a.lo), hi: f === 'nearest' ? Math.ceil(a.hi) : g(a.hi), int: true, nan: a.nan }
+        return a && { lo: roundedBy(f, a.lo, false), hi: roundedBy(f, a.hi, true), int: true, nan: a.nan }
       }
       case 'min': return a || b ? { lo: Math.min(a?.lo ?? -Infinity, b?.lo ?? -Infinity), hi: Math.min(a?.hi ?? Infinity, b?.hi ?? Infinity), int: !!a?.int && !!b?.int, nan: (a?.nan ?? true) || (b?.nan ?? true) } : null
       case 'max': return a || b ? { lo: Math.max(a?.lo ?? -Infinity, b?.lo ?? -Infinity), hi: Math.max(a?.hi ?? Infinity, b?.hi ?? Infinity), int: !!a?.int && !!b?.int, nan: (a?.nan ?? true) || (b?.nan ?? true) } : null
