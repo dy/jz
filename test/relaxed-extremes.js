@@ -209,6 +209,26 @@ const answering = (src, choice) => {
   return instantiate(assemble(ast)).exports.run
 }
 
+// Extremes carried from round to round: an accumulator's leaf is what the round before left, whose NaN
+// or -0 this round's relaxed operators may drop, and no root this round takes.
+const RUNNING = `
+export let run = (mode, n) => {
+  const a = new Float64Array(n), b = new Float64Array(n), V = [NaN, -0, 0, Infinity, -Infinity, 1, -1, 0.5]
+  let s = 7
+  for (let i = 0; i < n; i++) {
+    s = (s * 1103515245 + 12345) | 0
+    const r = (s >>> 8) % 64
+    a[i] = mode === 0 ? r - 30 : mode === 1 ? V[r & 7] : mode === 2 ? (i === 5 ? NaN : r - 30) : mode === 3 ? (i === 5 ? -0 : r + 1) : i === 5 ? 0 : -r - 1
+    b[i] = mode === 1 ? V[(r >> 3) & 7] : 1 + (r & 3)
+  }
+  let hi = -Infinity, lo = Infinity, top = -Infinity, bottom = Infinity, least = Infinity
+  for (let i = 0; i < n; i++) hi = Math.max(hi, a[i])
+  for (let i = 0; i < n; i++) lo = Math.min(lo, a[i] * b[i])
+  for (let i = 0; i < n; i++) { top = Math.max(top, a[i]); bottom = Math.min(bottom, a[i]) }
+  for (let i = 0; i < n; i++) least = Math.min(least, Math.min(a[i], b[i]))
+  return [hi, lo, top, bottom, least].map(x => Object.is(x, -0) ? '-0' : String(x)).join()
+}`
+
 test('relaxExtremes: lane extremes agree with the host on every relaxed answer, and the test passes numbers', () => {
   const native = oracle(LANES).run
   for (const optimize of [...levels(0, 2, 3, 'size'), { level: 'speed', relaxExtremes: false }, { level: 'speed', relaxedSimd: false }]) {
@@ -222,6 +242,13 @@ test('relaxExtremes: lane extremes agree with the host on every relaxed answer, 
     const wasm = answering(LANES, choice)
     for (let mode = 0; mode < 5; mode++) for (const n of [1, 3, 17, 64])
       is(wasm(mode, n), native(mode, n), `relaxed answering ${choice}: mode ${mode}, ${n} lanes`)
+  }
+  const carried = oracle(RUNNING).run
+  ok(find(parseWat(compile(RUNNING, { optimize: 'speed', wat: true })), n => n[0] === 'f64x2.relaxed_max').length >= 2, 'and a running extreme')
+  for (const choice of ['ieee', 'first', 'second', 'number']) {
+    const wasm = answering(RUNNING, choice)
+    for (let mode = 0; mode < 5; mode++) for (const n of [1, 3, 6, 8, 17, 40, 64])
+      is(wasm(mode, n), carried(mode, n), `relaxed answering ${choice}, carried: mode ${mode}, ${n} elements`)
   }
   // the second operand's answer (V8 on x64) and the first's, the exact trees poisoned: rounds of
   // numbers, +0 among them, pass the tests and never take them

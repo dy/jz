@@ -274,22 +274,25 @@ function relaxLoop(loop, names, relaxed) {
     x.carrier = keep
   }
   for (const x of seq) if (!x.tree) x.at[x.k] = ['local.get', x.carrier]
-  // (`same`: the leaves that name a root and no more. `again`: those made of a root, taken again after it)
-  const same = new Set(), late = new Set(roots), again = new Set()
+  // (`same`: the roots as the round takes them and the leaves past each that name it and no more, whose
+  // test is the root's. `again`: the leaves made of a root the round took ahead of them, taken again after
+  // it. An accumulator read ahead of its tree is what the round before left: a leaf like another)
+  const same = new Set(), late = new Set(), again = new Set()
   for (const x of seq) {
-    if (x.tree || !x.set) continue
-    let v = x.set[2]
-    if (v[0] === 'local.tee') v = v[2]
-    if (v[0] === 'local.get' && (roots.has(v[1]) || same.has(v[1]))) same.add(x.carrier)
-    const s = sum(x.set)
-    if (meets(s.reads, late)) { again.add(x); for (const w of s.writes) late.add(w) }
+    if (x.tree) { same.add(x.root); late.add(x.root); continue }
+    const s = x.set && sum(x.set)
+    if (!s || !meets(s.reads, late)) continue
+    again.add(x)
+    for (const w of s.writes) late.add(w)
+    const v = x.set[2][0] === 'local.tee' ? x.set[2][2] : x.set[2]
+    if (v[0] === 'local.get' && same.has(v[1])) same.add(x.carrier)
   }
 
   // (a NaN reaches a tree's root along its chain of second operands where the engine answers the
   // second, as x64's minpd does, and of first operands where it answers the first: the chains part
   // at the root, each ordered to end at a leaf, so that a leaf one tree's chain covers under one
   // answer another's covers under the other)
-  const second = new Set([...trees.map(e => e.root), ...same]), first1 = new Set(second), keys = []
+  const second = new Set(same), first1 = new Set(same), keys = []
   const leafKeys = (n, acc = []) => { for (const k of [1, 2]) isTree(n[k]) ? leafKeys(n[k], acc) : acc.push(n[k][1]); return acc }
   const side = (n) => isTree(n) ? leafKeys(n) : [n[1]]
   const chain = (n, key, k) => {
