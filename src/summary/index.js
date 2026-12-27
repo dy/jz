@@ -3486,11 +3486,14 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   }
   const builtinReceiverMayHaveOwn = (t, prop) =>
     builtinReceiverTag(t) && ((builtinOwnProps.get(prop) ?? 0) & bitOf(t)) !== 0
+  // A value read where another the summary holds no kind of may stand in its place: of any kind, and what it names is
+  // out of sight from there on (`merge` loses it: a store through it reaches its object, `const f = xs.at(-1); f[1] = m`).
+  const besideUnseen = (k) => merge(k, ANY)
   /** The class member's result, or ANY when an own property may shadow it. */
-  const memberResult = (recv, name, r) => memberMayBeOwn(name) ? ANY : r
+  const memberResult = (recv, name, r) => memberMayBeOwn(name) ? besideUnseen(r) : r
   // A member read through a shape with a slot of its name: the slot's value
   // where one was stored (a closure of its own), the bound member where none.
-  const shadowedBy = (own, bound) => tagOf(core(own)) === K.NONE ? bound : knownClosure(core(own)) ? merge(own, bound) : ANY
+  const shadowedBy = (own, bound) => tagOf(core(own)) === K.NONE ? bound : knownClosure(core(own)) ? merge(own, bound) : besideUnseen(merge(own, bound))
   const unknownReceiver = (recv) => { const t = tagOf(recv); return t === K.ANY || (t === K.OBJECT && paramOf(recv) === UNKNOWN) }
   // The class members by name (a receiver the summary cannot name calls each class's).
   const membersByName = new Map()   // member name → the class functions bearing it
@@ -3866,7 +3869,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       if (tagOf(core(own)) === K.NONE) return r
       if (knownClosure(core(own))) return merge(r, callClosure(paramOf(own), base, n, node, recv))
       escapeArgs(base, n)
-      return ANY
+      return besideUnseen(r)
     }
     const candidates = callCandidates(recv, name, base, n)
     // A shape beside primitives (`merge`'s mixed cell: a factory's object in a
@@ -3887,10 +3890,9 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       // The own closure the summary holds runs (its body is reached, its
       // parameters bound); the result stays unknown.
       const own = t === K.ARRAY && paramOf(recv) !== UNKNOWN ? propOf(recv, name) : t === K.CLOSURE && closureOwn(recv) ? core(closureRead(recv, name)) : K.NONE
-      if (knownClosure(own)) callClosure(paramOf(own), base, n, node, recv)
+      const r = knownClosure(own) ? callClosure(paramOf(own), base, n, node, recv) : K.NONE
       escapeArgs(base, n)
-      method(recv, name, base, n, node, true)
-      return ANY
+      return besideUnseen(merge(r, method(recv, name, base, n, node, true)))
     }
     // A builtin carries no `@@iterator` or `next` member: `E[Symbol.iterator]()`
     // is `__it_from(E)` (jzify), and a call of the absent member throws (the
@@ -3915,10 +3917,9 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       // reached, its parameters bound): `ns.inner.parse = f` on a literal
       // that declared no `parse`, then `ns.inner.parse(v)`.
       if (memberMayBeOwn(name)) {
-        const own = core(sideOf(sid, name))
-        if (knownClosure(own)) callClosure(paramOf(own), base, n, node, recv)
+        const own = core(sideOf(sid, name)), r = knownClosure(own) ? callClosure(paramOf(own), base, n, node, recv) : K.NONE
         escapeArgs(base, n)
-        return ANY
+        return besideUnseen(r)
       }
       return OBJECT_PROTO_METHODS.has(name) ? objectProtoResult(recv, name) : K.NONE
     }
@@ -3937,7 +3938,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     // awaited value: every promise's value slot holds what the host settles):
     // the closure a shape holds under the name runs, and the arguments still
     // reach whatever else the value may be (below).
-    if (t === K.ANY && hasTag(recv, K.OBJECT)) { const fk = lostObjectRead(name, false); if (tagOf(fk) === K.CLOSURE && paramOf(fk) !== UNKNOWN) callClosure(paramOf(fk), base, n, node, recv) }
+    if (t === K.ANY && hasTag(recv, K.OBJECT)) { const fk = lostObjectRead(name, false); if (tagOf(fk) === K.CLOSURE && paramOf(fk) !== UNKNOWN) besideUnseen(callClosure(paramOf(fk), base, n, node, recv)) }
     if (t === K.TYPED) {
       if (node && name !== 'flatMap' && ARRAY_CALLBACKS.has(name)) return arrayCallback(node, recv, name, base, n)
       const same = typedMethodKind(name, recv)

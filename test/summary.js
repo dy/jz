@@ -2163,3 +2163,31 @@ test('summary: an assignment under an `if` ends the parameter\'s incoming kind a
   summarize(`${show}\nexport let f = (o) => { if (o == null) return 'n'; if (typeof o === 'number') o = null; return show(o) }\nexport let main = () => f(7) + f('s')`)
   ok(hasTag(kindOf('show', 'v'), K.NULLISH), 'the null an arm assigns reaches the call past a guard against null')
 })
+
+// What a call hands on beside an own member of its name: of any kind to the summary, and still the program's
+// object, which a store through it reaches (`method`, `besideUnseen`).
+test('summary: a value handed on by a builtin whose name some receiver holds as its own is stored through', () => {
+  const put = `const put = (x, name, f) => { if (name) x.at = f; else x.pop = f }`
+  const rows = {
+    'an element by at, a slot of several kinds': `${put}
+      const scopes = [], open = () => { scopes.push([null, null, null]) }
+      const bind = (name, v) => { const f = scopes.at(-1); if (v) (f[1] ||= new Map()).set(name, v) }
+      const say = (name) => { (scopes[scopes.length - 1][2] ||= new Set()).add(name) }
+      const forget = (name) => { for (const s of scopes) s[1]?.delete(name) }
+      export let f = (n) => { const xs = [1]; put(n > 90 ? {} : xs, true, () => 7); open()
+        for (let i = 0; i < n; i++) { bind('m' + i, [i]); say('s' + i) }
+        forget('m3'); const m = scopes[0][1]; return [m.size, scopes[0][2].size, m.has('m3'), m.has('m2'), xs.at(0)].join() }`,
+    'an element by pop': `${put}
+      const list = [{ k: 1 }], last = () => { const o = list.pop(); o.k = 'text'; list.push(o) }
+      export let f = (n) => { const xs = [1]; put(n > 90 ? {} : xs, false, () => 7); last(); return [list[0].k, typeof list[0].k, list[0].k === 'text', xs.pop()].join() }`,
+    'what a getter and a method answer': `class A { constructor() { this.o = { k: 1 } } get g() { return this.o } m() { return this.o } }
+      const own = (x, name, f) => { if (name) x.g = f; else x.m = f }
+      export let f = (n) => { const a = new A(), b = new A(), c = {}; own(c, n > 90, () => 7); a.m().k = 'text'; b.g.k = 'u'; return [a.o.k, typeof a.o.k, b.o.k + 1, c.m()].join() }`,
+    'what a stored closure answers': `const hold = { k: 1 }, own = (x, f) => { x.get = f }, ask = (o) => o.get()
+      export let f = (n) => { const o = { a: 1 }; own(o, () => hold); o.get().k = 'text'; ask(n > 90 ? 5 : o).k += '!'; return [hold.k, typeof hold.k, hold.k + 1].join() }`,
+  }
+  for (const [name, src] of Object.entries(rows)) {
+    const want = oracle(src).f(6)
+    for (const optimize of levels(0, 2, 3)) is(jz(src, { optimize }).exports.f(6), want, `${name}, O${optimize}`)
+  }
+})
