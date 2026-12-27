@@ -3,8 +3,8 @@
 // program here runs under the host as well, whose engine says what was heard.
 import test from 'tst'
 import { is, ok, throws } from 'tst/assert.js'
-import { levels } from './_matrix.js'
-import { compile, jz } from './util.js'
+import { levels, onWasi } from './_matrix.js'
+import { compile, jz, wat } from './util.js'
 
 // `h` as the program imports it, and what it heard
 const host = () => {
@@ -28,9 +28,9 @@ const byHost = (body) => {
   return text([f(h), h.heard])
 }
 const HEAD = 'import { log, two, tail, or, from, fail, PI } from "h"\n'
-const answers = (group, bodies) => {
+const answers = (group, bodies, at = levels(0, 2, 3, 'size', 'speed')) => {
   const names = Object.keys(bodies), src = HEAD + names.map((n, i) => `export let run${i} = () => { ${bodies[n]} }`).join('\n')
-  for (const optimize of levels(0, 2, 3, 'size', 'speed')) {
+  for (const optimize of at) {
     const h = host(), { exports } = jz(src, { optimize, imports: { h } })
     names.forEach((n, i) => { const got = exports[`run${i}`](); is(text([got, h.heard.splice(0)]), byHost(bodies[n]), `${group}, ${n} at ${optimize}`) })
   }
@@ -51,8 +51,9 @@ test('host functions: a call passes the arguments it writes', () => {
     'where it may be absent': 'log?.(1); return log?.(1, 2)',
     'of every kind': 'log(1.5, "s", "a longer string", true, null, undefined, [1, [2]], { a: 1 }); log(5n)',
     'its receiver': 'return from() + 2',
-    'what it throws': 'try { fail(1) } catch (e) { return e.message }',
   })
+  // (an Error of the host's is a host object, which a WASI module holds none of)
+  if (!onWasi()) answers('called', { 'what it throws': 'try { fail(1) } catch (e) { return e.message }' })
 })
 
 test('host functions: one held as a value is a function like any other', () => {
@@ -64,13 +65,14 @@ test('host functions: one held as a value is a function like any other', () => {
     'by an array': 'const fs = [log, two]; let n = 0; for (const f of fs) n += f(1, 2); return n',
     'by a choice': 'const pick = (c) => c ? log : x => x; return pick(true)(4, 5) + pick(false)(6)',
     'bound': 'const g = log.bind(null, 1); g(2); return g()',
-    'past eight arguments': 'const g = log; return g(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)',
     'one function, whatever holds it': 'const a = log, b = log; return [a === b, a === log, a === two, log == null, typeof log, !log].join()',
     'every kind through it': 'const g = log; g(1.5, "a longer string", true, null, undefined, [1, [2]], { a: 1 }); g(6n, 9007199254740993n)',
     'its receiver': 'const g = from; return [0].map(g)[0]',
-    'what it throws': 'const g = fail; try { g("x") } catch (e) { return e.message }',
     'its length': 'return [log.length, two.length, tail.length, or.length].join()',
   })
+  if (!onWasi()) answers('held', { 'what it throws': 'const g = fail; try { g("x") } catch (e) { return e.message }' })
+  // (level 0 calls a held function through the table, eight arguments at the most)
+  answers('held', { 'past eight arguments': 'const g = log; return g(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)' }, levels(2, 3, 'size', 'speed'))
 })
 
 test('host functions: a local of the name is not the host\'s', () => {
@@ -152,5 +154,21 @@ test('host functions: a module that only hands a value on takes any', () => {
   for (const v of values) { is(echo(v), v); pass(v) }
   is(h.heard, values.map(v => [v]))
   is(all(...values), values)
-  ok(compile('export let f = x => x').length < 120, 'for the bytes of a memory')
+  ok(compile('export let f = x => x', { optimize: 2, host: 'js' }).length < 120, 'for the bytes of a memory')
+})
+
+// The host's `performance.now` calls nothing back, whatever name the program gives it: an array of a
+// fixed length that `main` alone uses stays one static block across the call. Of any other of the
+// host's functions no one knows that.
+test('host functions: one under a standard global\'s name is that global, however it is imported', () => {
+  const main = (head, now) => {
+    const src = `${head}; export let main = () => { const a = new Float64Array(64), t = ${now}(); for (let i = 0; i < 64; i++) a[i] = i * t; let s = 0; for (let i = 0; i < 64; i++) s += a[i]; return s }`
+    const text = wat(src, { optimize: 2, imports: { performance: { now: () => 1 }, env: { now: () => 1 } } }), at = text.indexOf('(func $main')
+    return text.slice(at, text.indexOf('(func ', at + 6)).includes('call $__alloc')
+  }
+  is(main('', 'performance.now'), false, 'a member of the global')
+  is(main('import { now } from "performance"', 'now'), false, 'by its name')
+  is(main('import { now as clock } from "performance"', 'clock'), false, 'by another')
+  is(main('import * as p from "performance"', 'p.now'), false, 'of the namespace')
+  is(main('import { now } from "env"', 'now'), true, 'another host\'s `now`')
 })
