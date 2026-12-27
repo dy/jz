@@ -289,21 +289,47 @@ export function funcWat(text, ...names) {
   throw new Error(`funcWat: the module defines no ${names.map(n => '$' + n).join(' or ')}`)
 }
 
-/** The saturating lane truncations of a WAT text that no word test guards. A
- *  saturating `i32x4.trunc_sat_*` is the exact integer conversion only where every
- *  lane lies strictly inside ±2³¹: the vectorizer emits it in the `then` arm of an
- *  `if` testing `all_true(abs(x) < bound)` (vectorize/lift.js narrowStore), with
- *  the lane-by-lane conversion in the `else`. Any other occurrence saturates a
- *  value the scalar program wraps. */
+/** The lane truncations of a WAT text whose value no word test asks after. A saturating or
+ *  relaxed `i32x4.*trunc*` is the exact integer conversion only of a lane strictly inside
+ *  ±2³¹ (a NaN's is 0 or the lowest word). The vectorizer asks one of two ways, and converts
+ *  the others lane by lane: the values ahead of the truncation, `if (all_true(abs(x) < bound))`
+ *  with the truncation its `then` (vectorize/lift.js narrowStore), or the words after it,
+ *  `if (any_true(word is one of the ends))` over the local that holds them, set anew in the
+ *  arm (vectorize/superword.js guarded). Any other occurrence saturates a value the scalar
+ *  program wraps. */
 export function unguardedSaturations(text) {
   const tree = parseWat(text)
-  const SAT = /^i32x4\.trunc_sat_f(64x2|32x4)_s/
+  const SAT = /^i32x4\.(?:relaxed_trunc|trunc_sat)_f(64x2|32x4)_[su]/
   const has = (n, test) => Array.isArray(n) && (test(n) || n.some(c => has(c, test)))
   const wordTest = (cond) => has(cond, n => n[0] === 'i32x4.all_true' && has(n, m => /^f(64x2|32x4)\.lt$/.test(m[0]) && has(m, a => /^f(64x2|32x4)\.abs$/.test(a[0]))))
+  // the words an `any_true` asks after: signed `word + 1 < lowest + 2`, unsigned `word == -1`
+  const isSet = (n) => (n[0] === 'local.set' || n[0] === 'local.tee') && n.length === 3
+  const asked = (cond) => {
+    const words = []
+    const ends = (n) => {
+      if (!Array.isArray(n)) return
+      if (n[0] === 'i32x4.lt_s' && n[1]?.[0] === 'i32x4.add') words.push(n[1][1])
+      else if (n[0] === 'i32x4.eq') words.push(n[1])
+      else n.forEach(ends)
+    }
+    if (has(cond, n => n[0] === 'v128.any_true')) ends(cond)
+    return words
+  }
+  // an `if` that sets again, in its arm, the words it asks after
+  const tested = new Set(), collect = (n) => {
+    if (!Array.isArray(n)) return
+    if (n[0] === 'if') for (const w of asked(n[1])) {
+      const name = isSet(w) || w[0] === 'local.get' ? w[1] : null
+      if (name && has(n[2], m => isSet(m) && m[1] === name)) tested.add(name)
+    }
+    n.forEach(collect)
+  }
+  collect(tree)
   let count = 0
   const walk = (n, guarded) => {
     if (!Array.isArray(n)) return
     if (typeof n[0] === 'string' && SAT.test(n[0]) && !guarded) count++
+    if (isSet(n) && tested.has(n[1])) return walk(n[2], true)
     if (n[0] === 'if') {
       let i = 1
       while (typeof n[i] === 'string' || (Array.isArray(n[i]) && (n[i][0] === 'result' || n[i][0] === 'param'))) i++

@@ -4,11 +4,12 @@
 // test/_vector-alias.js over five element types, `d` and `s` two views of one buffer made three
 // ways. At level 2 and at 'speed' a program's mark is V where its kernel adds a v128 instruction
 // to the module (the same program with an empty kernel the measure), c where it adds a bulk copy
-// or fill alone, . where neither. Whether each answers what Node answers is the population's to
+// or fill alone, - where a lift was made and declined by its cost (the loop as written is as fast:
+// src/optimize/vectorize/cost-model.js), . where none was. Whether each answers what Node answers is the population's to
 // check (test/vector-alias-population.js, every level, the programs joined in one module, where
 // each takes the lift it takes alone). test/vector-coverage.json lists each kernel's marks, one a
 // program in TYPES × VIEWS order, by level. A kernel fails on any difference from its listing: a
-// mark lost is a lift lost; a mark gained is a lift to list, `node test/vector-coverage.js
+// V or c lost is a lift lost; one gained is a lift to list, a V turned - a loop to time both ways, `node test/vector-coverage.js
 // --update`, after the review of its legality. The table is the JS host's: under wasi the tests
 // return.
 import test from 'tst'
@@ -24,11 +25,17 @@ const LEVELS = [2, 'speed']
 
 const SIMD = /v128\.|[if](8x16|16x8|32x4|64x2)\./g, BULK = /memory\.copy|memory\.fill/g
 const count = (wat, re) => (wat.match(re) || []).length
+// The loops of a module whose lift its cost declined.
+const built = (src, level) => {
+  let declined = 0
+  const wat = compile(src, { optimize: { level, whyNotSimd: true }, wat: true, warnings: w => { if (w.code === 'simd-why-not' && /not profitable/.test(w.message)) declined++ } })
+  return { simd: count(wat, SIMD), bulk: count(wat, BULK), declined }
+}
 const blanks = new Map()
 // The module beside the kernel: the same program with an empty kernel, once a type, view and level.
 const blank = (t, v, level) => {
   const key = `${t}/${v}/${level}`
-  if (!blanks.has(key)) blanks.set(key, compile(program(TYPES[t][0], TYPES[t][1], 'return 0', VIEW[v]), { optimize: level, wat: true }))
+  if (!blanks.has(key)) blanks.set(key, built(program(TYPES[t][0], TYPES[t][1], 'return 0', VIEW[v]), level))
   return blanks.get(key)
 }
 
@@ -36,8 +43,8 @@ const blank = (t, v, level) => {
 const measure = (k, level) => {
   let marks = ''
   for (const [t, [T, seed]] of Object.entries(TYPES)) for (const v of Object.keys(VIEW)) {
-    const wat = compile(program(T, seed, KERN[k], VIEW[v]), { optimize: level, wat: true }), base = blank(t, v, level)
-    marks += count(wat, SIMD) > count(base, SIMD) ? 'V' : count(wat, BULK) > count(base, BULK) ? 'c' : '.'
+    const own = built(program(T, seed, KERN[k], VIEW[v]), level), base = blank(t, v, level)
+    marks += own.simd > base.simd ? 'V' : own.bulk > base.bulk ? 'c' : own.declined > base.declined ? '-' : '.'
   }
   return marks
 }
@@ -62,7 +69,8 @@ if (process.argv.includes('--update')) {
     test(`vector coverage: ${k} at ${level === 2 ? 'level 2' : level} lifts as listed`, () => {
       if (onWasi()) return
       const marks = measure(k, level), want = known[k][level]
-      const lost = [...want].filter((c, i) => c !== '.' && marks[i] !== c).length, gained = [...marks].filter((c, i) => c !== '.' && want[i] !== c).length
+      const taken = (from, to) => [...from].filter((c, i) => (c === 'V' || c === 'c') && to[i] !== c).length
+      const lost = taken(want, marks), gained = taken(marks, want)
       ok(marks === want, marks === want ? 'marks as listed' : `marks ${marks}, listed ${want}: ${lost} lifts lost${gained ? `, ${gained} gained (node test/vector-coverage.js --update)` : ''}`)
     })
   }

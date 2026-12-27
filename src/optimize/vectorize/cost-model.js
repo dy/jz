@@ -48,6 +48,14 @@ const FLOAT_LANE = { 'f64x2.extract_lane': 1, 'f32x4.extract_lane': 1, 'f64x2.re
 export const isZero = (v) => isArr(v) && (v[0] === 'v128.const' ? v.slice(2).every(c => Number(c) === 0) : v[0].endsWith('.splat') && isArr(v[1]) && v[1][0].endsWith('.const') && Object.is(Number(v[1][1]), 0))
 /** Arms a lift takes for values past its lanes' own conversion: they weigh nothing. */
 export const rare = new WeakSet()
+/** The arm of an `if` that asks `c` taken only by a number past the integers a double tells apart
+ *  (`|x| < 2^53` and its negation: a remainder's long division), or null. Neither the loop nor its lanes
+ *  weigh it: few programs hold such numbers, and `x % 7` in lanes takes 0.60 of the time without them. */
+export const farArm = (c) => {
+  if (!isArr(c)) return null
+  if (c[0] === 'i32.eqz') { const arm = farArm(c[1]); return arm && (arm === 'then' ? 'else' : 'then') }
+  return c[0] === 'f64.lt' && c[1][0] === 'f64.abs' && c[2][0] === 'f64.const' && Number(c[2][1]) >= 2 ** 53 ? 'else' : null
+}
 const scales = (n) => isArr(n) && n[0] === 'i32.shl' && isArr(n[2]) && n[2][0] === 'i32.const' && Number(n[2][1]) <= 3
 const isLanes = (op) => /^(v128|[if]\d+x\d+)\./.test(op)
 const own = (table, key) => Object.hasOwn(table, key) ? table[key] : undefined
@@ -89,9 +97,17 @@ function cycles(nodes, often) {
     }
     if (op === 'if') {
       onInt(1)
-      for (const c of n) if (isArr(c) && c[0] !== 'then' && c[0] !== 'else') visit(c)
-      if (n.some(c => rare.has(c))) return next++
-      const from = [int, lane, all, spent], sides = n.filter(c => isArr(c) && (c[0] === 'then' || c[0] === 'else'))
+      let far = null
+      for (const c of n) if (isArr(c) && c[0] !== 'then' && c[0] !== 'else') { visit(c); far = farArm(c) }
+      const every = n.filter(c => isArr(c) && (c[0] === 'then' || c[0] === 'else')), sides = every.filter(c => !rare.has(c) && c[0] !== far)
+      // (a branch every pass takes alike)
+      if (sides.length < every.length) {
+        arms++
+        for (const c of sides) for (let i = 1; i < c.length; i++) visit(c[i])
+        arms--
+        return next++
+      }
+      const from = [int, lane, all, spent]
       // (each arm's own cycles: `[cheaper, dearer]`)
       const ends = sides.length < 2 ? [[from, sum()]] : []
       arms++
@@ -190,8 +206,8 @@ function chain(nodes) {
     }
     // (a branch is foretold: what it tests keeps nothing waiting)
     if (op === 'if') {
-      let d = none
-      for (let i = 1; i < n.length; i++) if (isArr(n[i])) { const arm = n[i][0] === 'then' || n[i][0] === 'else', v = at(n[i], armed || arm); if (arm) d = Math.max(d, v) }
+      let d = none, far = null
+      for (let i = 1; i < n.length; i++) if (isArr(n[i]) && n[i][0] !== far) { const arm = n[i][0] === 'then' || n[i][0] === 'else', v = at(n[i], armed || arm); if (arm) d = Math.max(d, v); else far = farArm(n[i]) }
       return d
     }
     let last = none, d = none
@@ -219,8 +235,11 @@ export const stripCost = (lifted, lanes) => time(lifted) / lanes
 const GAIN = 0.9
 /** Whether `lifted`, `lanes` passes of `body` at a time, is the cheaper: where not, its lowering declines. */
 export const isProfitable = (body, lifted, lanes) => stripCost(lifted, lanes) < time(body) * GAIN
+// What a fold in the loop's own order has to save: a product over bytes the model puts at 0.95 ran 1.3 of its
+// time in rows of 32.
+const LIGHTER = 0.94
 /** Whether `lifted` keeps the pass waiting no longer than `body` does and has less to do: a fold in the
  *  loop's own order waits for its adds either way, and what it saves goes to the loops around it, whose
- *  next row a core starts while this one's adds are still coming in (a matrix product's rows of 256
- *  took 0.81 of the time, one row of 4096 the same). */
-export const isLighter = (body, lifted, lanes) => stripCost(lifted, lanes) <= time(body) && between(often => cycles(lifted, often) + LOOP) < between(often => cycles(body, often) + LOOP) * lanes * GAIN
+ *  next row a core starts while this one's adds are still coming in (over 50 such folds: 0.56 to 0.98 of
+ *  the time in rows of 256 and under, 0.95 in one row of 4096). */
+export const isLighter = (body, lifted, lanes) => stripCost(lifted, lanes) <= time(body) && between(often => cycles(lifted, often) + LOOP) < between(often => cycles(body, often) + LOOP) * lanes * LIGHTER

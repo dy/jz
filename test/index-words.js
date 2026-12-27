@@ -251,7 +251,7 @@ test('index words: a tone map skips its log where no pixel of a pair takes it', 
     }`
   const w = wat(src, { optimize: 'speed' })
   ok(/math\.log_v/.test(w), 'the map runs two pixels a step')
-  const lanes = jz(src, { optimize: 'speed' }).exports, scalar = jz(src, { optimize: { level: 'speed', toneMap: false } }).exports
+  const lanes = jz(src, { optimize: 'speed' }).exports, scalar = jz(src, { optimize: 'speed', noSimd: true }).exports
   for (const [width, height] of [[16, 8], [7, 3], [1, 1]]) for (const every of [1, 2, 3, 10, 1000]) {
     lanes.resize(width, height); scalar.resize(width, height); lanes.fill(every); scalar.fill(every)
     is(lanes.frame(0, 235), scalar.frame(0, 235), `${width}×${height} every ${every}`)

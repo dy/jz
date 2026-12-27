@@ -24,7 +24,7 @@ import { cloneNode, nodeEqual, nodeKey, walkAst } from '../../ast.js'
 import { byCounter, difference, index, termsKey } from '../address.js'
 import { f32Const, scaled } from '../float32.js'
 import { constNum, isI32Const, isLocalGet, laneAccess } from './addr-model.js'
-import { isProfitable, isZero, rare, stripCost } from './cost-model.js'
+import { farArm, isProfitable, isZero, rare, stripCost } from './cost-model.js'
 import { flatten } from './flat.js'
 import { matchCanonSelect, matchMagnitude } from './idioms.js'
 import { LOAD_OPS, PPC_CALL2, STORE_OPS } from './lane-tables.js'
@@ -604,8 +604,9 @@ function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial,
     emit(near.own)
     const names = near.r.map(v => { const t = temp('v128', 'lv'); emit(['local.set', t, v]); return t })
     const some = held.length === 1 ? cloneNode(held[0]) : held.map(cloneNode).reduce((x, y) => [calls[1] ? 'v128.and' : 'v128.or', x, y])
-    emit(['if', calls[1] ? ['i32.eqz', ['i8x16.all_true', some]] : ['v128.any_true', some],
-      ['then', far.own, ...names.map((t, k) => ['local.set', t, calls[1] ? ['v128.bitselect', get(t), far.r[k], cloneNode(held[k])] : ['v128.bitselect', far.r[k], get(t), cloneNode(held[k])]])]])
+    const arm = ['then', far.own, ...names.map((t, k) => ['local.set', t, calls[1] ? ['v128.bitselect', get(t), far.r[k], cloneNode(held[k])] : ['v128.bitselect', far.r[k], get(t), cloneNode(held[k])]])]
+    if (farArm(c) === (calls[1] ? 'else' : 'then')) rare.add(arm)
+    emit(['if', calls[1] ? ['i32.eqz', ['i8x16.all_true', some]] : ['v128.any_true', some], arm])
     return names.map(get)
   }
   // A choice every pass makes alike: a branch over the lanes of either arm
@@ -969,13 +970,30 @@ function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial,
     for (let i = 1; i < e.length; i++) if (isArr(e[i]) && e[i][0] !== 'result') most = Math.max(most, readAs(e[i]))
     return Math.min(4, most)
   }
-  const readCellAs = (c) => c.serial ? 4 : c.of ? readCellAs(c.of) : c.lanes.size ? Math.min(...[...c.lanes.keys()].map(L => BYTES[L] ?? 4))
+  const readCellAs = (c) => c.serial ? 4 : c.of ? readCellAs(c.of) : c.e && ofWord(c.e[0]) ? within(out, c.env, () => readAs(c.e[1])) : c.lanes.size ? Math.min(...[...c.lanes.keys()].map(L => BYTES[L] ?? 4))
     : c.cond ? Math.max(readCellAs(c.a), readCellAs(c.b)) : within(out, c.env, () => readAs(c.e))
+  // Whether a Number is a word converted, or a constant that is one: `d === 0` over a Uint32Array's
+  // element compares the words, whatever else reads `d` as a double.
+  const ofWord = (op) => op === 'f64.convert_i32_s' || op === 'f64.convert_i32_u'
+  const isWord = (e) => {
+    const c = constValue(e)
+    if (c != null) return Number.isInteger(c) && c >= I32_MIN && c < 2 ** 32
+    if (e[0] !== 'local.get') return ofWord(e[0])
+    let x = find(e[1])
+    while (x?.of) x = x.of
+    return !!x && !x.serial && !x.cond && !!x.e && ofWord(x.e[0])
+  }
   // Two Numbers compared. Between singles a single's comparison is the double's (IEEE 754-2019
   // §5.11). Against a double d no single need equal, the comparison is with f, its nearest single,
   // by the strictness the tie needs: x and d lie on one side of f for every other x (§4.3.1), and at
   // x = f the truth is f's own against d.
   const doubles = (rel, a, b, W) => {
+    if (isWord(a) && isWord(b)) {
+      // (by one reading of both words: signed, or unsigned)
+      const r = [range(a, env), range(b, env)], sign = r.every(x => x && x.hi <= I32_MAX) ? '_s' : r.every(x => x && x.lo >= 0) ? '_u' : null
+      const [x, y] = [a, b].map(e => { const c = constValue(e); return c == null ? e : i32(c | 0) })
+      if (sign) return unequal(rel, x, y, W, false, rel === 'eq' || rel === 'ne' ? '' : sign)
+    }
     const sa = single(a), sb = single(b), other = (e) => constValue(e) != null || (invariant(e) && typeOf(e) === 'f64')
     if (sa && sb) { const v = values([a, b], 'f32'); return v && remask(each('f32', `f32x4.${rel}`, v), 'i32', W) }
     if (sb && other(a) && !sa) return against(FLIP[rel], b, a, W)
@@ -1111,7 +1129,9 @@ function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial,
     const W = [...cond.masks.keys()][0], m = W && truthOf(cond, W)
     if (!m) return
     const any = m.length === 1 ? m[0] : m.reduce((x, y) => [i ? 'v128.and' : 'v128.or', x, y])
-    own.splice(0, own.length, 'if', i ? ['i32.eqz', ['i8x16.all_true', any]] : ['v128.any_true', any], ['then', ['__seq__', ...own.slice(1)]])
+    const arm = ['then', ['__seq__', ...own.slice(1)]]
+    if (cond.e && farArm(bare(cond.e)) === (i ? 'else' : 'then')) rare.add(arm)
+    own.splice(0, own.length, 'if', i ? ['i32.eqz', ['i8x16.all_true', any]] : ['v128.any_true', any], arm)
   })
   const body = batched(spliced([top, main]), truncs)
   if (serial) {
@@ -1235,12 +1255,14 @@ function nested(list, own) {
   list.splice(0, list.length, ...row.map(r => r.s))
 }
 
+// `to` written for the arm `from`: as rare as it was
+const as = (from, to) => { if (rare.has(from)) rare.add(to); return to }
 /** A list with every group of statements in it opened. */
 const spliced = (list) => {
   const out = []
   for (const s of list) {
     if (isArr(s) && s[0] === '__seq__') out.push(...spliced(s.slice(1)))
-    else out.push(isArr(s) && (s[0] === 'if' || s[0] === 'then' || s[0] === 'else') ? [s[0], ...spliced(s.slice(1))] : s)
+    else out.push(isArr(s) && (s[0] === 'if' || s[0] === 'then' || s[0] === 'else') ? as(s, [s[0], ...spliced(s.slice(1))]) : s)
   }
   return out
 }
@@ -1260,7 +1282,7 @@ function batched(list, truncs) {
     const t = truncs.get(s)
     if (reads(t ? [t.fast] : s)) close()
     if (t) { open.push(t); continue }
-    out.push(isArr(s) && s[0] === 'if' ? s.map(c => isArr(c) && (c[0] === 'then' || c[0] === 'else') ? [c[0], ...batched(c.slice(1), truncs)] : c) : s)
+    out.push(isArr(s) && s[0] === 'if' ? s.map(c => isArr(c) && (c[0] === 'then' || c[0] === 'else') ? as(c, [c[0], ...batched(c.slice(1), truncs)]) : c) : s)
   }
   close()
   return out

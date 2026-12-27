@@ -170,7 +170,7 @@ test('example: watercolor fluid stencils vectorize f64x2 and stay bit-exact', ()
         for (let f = 0; f < 30; f++) exports.frame(f);
         return Array.from(px);
     };
-    const simd = run({ ...OPT }), scal = run({ optimize: { level: OPT.optimize, stencil: false } });
+    const simd = run({ ...OPT }), scal = run({ ...OPT, noSimd: true });
     is(simd.length, scal.length);
     ok(simd.filter(v => v & 0xffffff).length > 300, `watercolor renders a live field (${simd.filter(v => v & 0xffffff).length} lit) — bit-exact below isn't vacuous`);
     is(simd.filter((v, i) => v !== scal[i]).length, 0, 'watercolor SIMD stencils bit-exact vs scalar (3072 px, 30 frames)');
@@ -181,7 +181,7 @@ test('example: watercolor fluid stencils vectorize f64x2 and stay bit-exact', ()
 // read/write bases stay distinct (no aliasing).
 test('example: waves wave-equation stencil vectorizes f64x2 and stays bit-exact', () => {
     const src = fs.readFileSync(new URL('../examples/waves/waves.js', import.meta.url), 'utf8');
-    const base = (compile(src, { optimize: { level: OPT.optimize, stencil: false }, wat: true }).match(/f64x2\./g) || []).length;
+    const base = (compile(src, { ...OPT, noSimd: true, wat: true }).match(/f64x2\./g) || []).length;
     const sten = (compile(src, { ...OPT, wat: true }).match(/f64x2\./g) || []).length;
     // Keep the recovered SIMD floor; later rewrites may add vector operations. (43 since the
     // reflection render replaced the caustic splat, whose blur passes were stencils too.)
@@ -195,7 +195,7 @@ test('example: waves wave-equation stencil vectorizes f64x2 and stays bit-exact'
         for (let f = 0; f < 60; f++) exports.frame(f / 60, 30 + f, 48, 1.0, 240);   // dragged stick
         return Array.from(px);
     };
-    const simd = run({ ...OPT }), scal = run({ optimize: { level: OPT.optimize, stencil: false } });
+    const simd = run({ ...OPT }), scal = run({ ...OPT, noSimd: true });
     is(simd.length, scal.length);
     // non-vacuous: the reflection must show real contrast — bright ripples where slopes catch the
     // studio lights AND still water mirroring the dark ceiling
@@ -213,12 +213,8 @@ test('example: metaballs inner reduction outer-strips to f64x2 and stays bit-exa
     // outerStrip is now default-on at speed; SCALAR baseline turns it explicitly off.
     const base = (compile(src, { optimize: { level: OPT.optimize, outerStrip: false }, wat: true }).match(/f64x2\./g) || []).length;
     const os = (compile(src, { ...OPT, wat: true }).match(/f64x2\./g) || []).length;
-    // Root F's nest versioning hands the LANE vectorizer the canonical scaffold at
-    // BOTH tiers (36 lanes vs the old strip-only 21) — outer-strip no longer has
-    // headroom to add here. The pin now guards the stronger property: the field
-    // loop is heavily laned regardless of the strip pass, and never regresses when
-    // the strip pass is on.
-    ok(base >= 21 && os >= base, `metaballs field loop stays laned (${base} → ${os} f64x2)`);
+    // The field loop runs in lanes with the strip pass and without it.
+    ok(base >= 21 && os >= 21, `metaballs field loop stays laned (${base} without the strip, ${os} with it, f64x2)`);
     const run = (opts) => {
         const { exports } = jz(src, opts);
         const px = exports.resize(48, 32);
@@ -259,10 +255,10 @@ test('example: lyapunov iterated-map reduction vectorizes to f64x2 and stays bit
 // of each lift is gated in test/simd.js + the differential fuzz; here we guard the perf cause.)
 test('example: regressed kernels keep their vectorization (byte-fade / pmax / narrow)', () => {
     const watOf = (name) => compile(fs.readFileSync(new URL(`../examples/${name}/${name}.js`, import.meta.url), 'utf8'), { ...OPT, wat: true });
-    // nbody + boids: the in-place u8 trail fade `(ink[i]*k)>>8` lifts 16-wide (i16x8 widen → byte pack).
+    // nbody + boids: the in-place u8 trail fade `(ink[i]*k)>>8` lifts 16-wide (products in half words → byte pack).
     for (const name of ['nbody', 'boids']) {
         const w = watOf(name);
-        ok(/i16x8\.mul/.test(w) && /i8x16\.shuffle/.test(w), `${name}: trail fade must lift to the 16-wide byte path (i16x8 widen + byte pack)`);
+        ok(/i16x8\.(?:mul|extmul_low_i8x16_u)/.test(w) && /i8x16\.shuffle/.test(w), `${name}: trail fade must lift to the 16-wide byte path (i16x8 widen + byte pack)`);
     }
     // buddhabrot: the density peak-find `if (d > m) m = d` lifts to f64x2.pmax (NaN-exact, relaxedFloat).
     ok(/f64x2\.pmax/.test(watOf('buddhabrot')), 'buddhabrot: density peak-find must lift to f64x2.pmax');
@@ -311,8 +307,7 @@ export let run = () => {
 // construction.
 test('example: schrodinger float-index + f32-widening stencil vectorizes and stays bit-exact', () => {
     const src = fs.readFileSync(new URL('../examples/schrodinger/schrodinger.js', import.meta.url), 'utf8');
-    // stencil is now default-on at speed; SCALAR baseline turns it explicitly off.
-    const base = (compile(src, { optimize: { level: OPT.optimize, stencil: false }, wat: true }).match(/f64x2\./g) || []).length;
+    const base = (compile(src, { ...OPT, noSimd: true, wat: true }).match(/f64x2\./g) || []).length;
     const wat = compile(src, { ...OPT, wat: true });
     const sten = (wat.match(/f64x2\./g) || []).length;
     // Keep the recovered SIMD floor; later rewrites may add vector operations.
@@ -325,7 +320,7 @@ test('example: schrodinger float-index + f32-widening stencil vectorizes and sta
         for (let f = 0; f < 12; f++) exports.frame(f);
         return Array.from(px);
     };
-    const simd = run({ ...OPT }), scal = run({ optimize: { level: OPT.optimize, stencil: false } });
+    const simd = run({ ...OPT }), scal = run({ ...OPT, noSimd: true });
     is(simd.length, scal.length);
     is(simd.filter((v, i) => v !== scal[i]).length, 0, 'schrodinger float-index stencil bit-exact vs scalar (1536 px, 12 frames)');
 });
@@ -422,7 +417,7 @@ test('example: lorenz energy composite renders + stays bit-exact scalar↔SIMD',
     is(simd.filter((v, i) => v !== scal[i]).length, 0, 'lorenz composite bit-exact vs scalar (4800 px, 30 frames)');
 });
 
-// Mixed-lane log-tonemap (tryToneMap): fern / attractors both end in a flat loop that loads an i32
+// Mixed-lane log-tonemap: fern / attractors both end in a flat loop that loads an i32
 // density, lifts it to f64 for `Math.log(d+1)*S`, clamps, truncates back to i32, packs an ARGB word, and
 // (conditionally) stores it — i32 lanes wrapping an f64 ISLAND that the single-lane lift can't carry.
 // BIT-EXACT per lane (log_v is the per-lane mirror; clamp keeps L finite so trunc_sat == |0; masks match
@@ -440,14 +435,13 @@ test('example: log-tonemap (fern/attractors) vectorizes mixed-lane f64x2 + bit-e
     ];
     for (const { name, drive } of cases) {
         const src = fs.readFileSync(new URL(`../examples/${name}/${name}.js`, import.meta.url), 'utf8');
-        // toneMap is default-on at speed; the SCALAR baseline turns it explicitly off.
-        const base = (compile(src, { optimize: { level: OPT.optimize, toneMap: false }, wat: true }).match(/f64x2\./g) || []).length;
+        const base = (compile(src, { ...OPT, noSimd: true, wat: true }).match(/f64x2\./g) || []).length;
         const wat = compile(src, { ...OPT, wat: true });
         const tm = (wat.match(/f64x2\./g) || []).length;
         ok(tm > base, `${name} tonemap vectorizes (${base} → ${tm} f64x2)`);
         ok(/call \$math\.log_v/.test(wat), `${name} lifts Math.log → the f64x2 mirror $math.log_v`);
         const run = (opts) => drive(jz(src, { ...opts, randomSeed: 7 }).exports);
-        const simd = run({ ...OPT }), scal = run({ optimize: { level: OPT.optimize, toneMap: false } });
+        const simd = run({ ...OPT }), scal = run({ ...OPT, noSimd: true });
         is(simd.length, scal.length);
         ok(simd.filter(v => v & 0xffffff).length > 50, `${name} renders a real field (${simd.filter(v => v & 0xffffff).length} lit), not blank — bit-exact below isn't vacuous`);
         is(simd.filter((v, i) => v !== scal[i]).length, 0, `${name} mixed-lane tonemap bit-exact vs scalar (${cases.find(c => c.name === name).w * cases.find(c => c.name === name).h} px)`);

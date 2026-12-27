@@ -289,7 +289,11 @@ export const liftFail = (ctx, reason, kind = 'shape') => {
 }
 
 /** A refusal of a lift built without a lift context (a cost gate): recorded as liftFail does. */
-export const refusedFor = (kind) => { vecState.reasons?.push([kind, null]); return null }
+export const refusedFor = (kind) => {
+  vecState.reasons?.push([kind, null])
+  if (kind === 'cost' && vecState.whyNotActive) vecState.whyNotReason ??= 'not profitable: vector cost/lane ≥ scalar cost'
+  return null
+}
 
 // An arm's statements, through a single wrapping block.
 function armBody(arm) {

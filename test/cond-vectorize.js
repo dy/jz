@@ -10,7 +10,7 @@
 //     narrowing).
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
-import { jz, compile, funcWat } from './util.js'
+import { jz, compile, funcWat, oracle, unguardedSaturations } from './util.js'
 import { ownedLevels } from './_matrix.js'
 import parseWat from 'watr/parse'
 
@@ -188,11 +188,13 @@ test('cond-vectorize: an exact integer store truncates in lanes inside a word', 
   for (const T of ['Int16Array', 'Int32Array', 'Uint8Array']) {
     const s = src(T)
     const f = funcWatOf(s, 'go')
-    // (behind the test no lane is NaN or past the word: the relaxed truncation, cheaper on x64)
-    ok(/i32x4\.all_true/.test(f) && /i32x4\.relaxed_trunc_f64x2_s_zero/.test(f) && !/trunc_sat_f64x2/.test(f), `${T}: the store truncates in lanes behind the word test`)
-    // (an engine without relaxed SIMD: the saturating truncation behind the same test)
+    // (a NaN's word is 0 or the lowest, one past the word an end of it: the relaxed truncation, cheaper on x64)
+    ok(/i32x4\.relaxed_trunc_f64x2_s_zero/.test(f) && !/trunc_sat_f64x2/.test(f), `${T}: the store truncates in lanes`)
+    is(unguardedSaturations(f), 0, `${T}: no word is kept unasked`)
+    // (an engine without relaxed SIMD: the saturating truncation under the same test)
     const p = funcWatOf(s, 'go', { relaxedSimd: false })
-    ok(/i32x4\.all_true/.test(p) && /i32x4\.trunc_sat_f64x2_s_zero/.test(p) && !/relaxed_/.test(p), `${T}, relaxedSimd:false: trunc_sat in lanes behind the word test`)
+    ok(/i32x4\.trunc_sat_f64x2_s_zero/.test(p) && !/relaxed_/.test(p), `${T}, relaxedSimd:false: trunc_sat in lanes`)
+    is(unguardedSaturations(p), 0, `${T}, relaxedSimd:false: no word is kept unasked`)
     const args = []
     for (const [lo, hi] of [[-40000, 40000], [-1e300, 1e300], [-Infinity, Infinity], [-3, 3]])
       for (const [n, seed] of [[0, 0], [1, 3], [2, 17], [44, 0], [45, 5]]) args.push([n, lo, hi, seed])
@@ -239,7 +241,28 @@ test('cond-vectorize: an arm that calls runs only where a lane takes it', () => 
   ok(calledBehind(fr, '$__rem_v', 'i8x16.all_true'), 'the far arm is called behind the test that every lane is near')
   agree('x % 7', rem, args)
   // the calling arm is the then's: skipped where no lane takes it
-  const sin = src('x[i] > 100 ? Math.sin(x[i]) : x[i] * 0.5'), fs = funcWatOf(sin, 'go')
-  ok(/call \$math\.sin2/.test(fs) && calledBehind(fs, '$math.sin2', 'v128.any_true'), 'a sine one arm takes: called behind the test that some lane takes it')
-  agree('x > 100 ? sin(x) : x / 2', sin, args)
+  const atan = src('x[i] > 100 ? Math.atan2(x[i], 3) : x[i] * 0.5'), fs = funcWatOf(atan, 'go')
+  ok(/call \$math\.atan2_2/.test(fs) && calledBehind(fs, '$math.atan2_2', 'v128.any_true'), 'an arctangent one arm takes: called behind the test that some lane takes it')
+  agree('x > 100 ? atan2(x, 3) : x / 2', atan, args)
+  agree('x > 100 ? sin(x) : x / 2', src('x[i] > 100 ? Math.sin(x[i]) : x[i] * 0.5'), args)
+})
+
+// `d === 0` over an element of words, `d` a double wherever else it is read: the words are compared,
+// signed or unsigned as both are read, in the lanes the elements are loaded in.
+test('cond-vectorize: a comparison of numbers that are words is a comparison of words', () => {
+  const V = { Uint32Array: '0, 1, 2, 255, 256, 65535, 65536, 2147483647, 2147483648, 4294967295, 4294967294, 7',
+    Int32Array: '0, 1, -1, 2, -2, 255, 65536, 2147483647, -2147483648, -2147483647, 7, -7',
+    Uint8Array: '0, 1, 2, 127, 128, 129, 254, 255, 7, 9, 30, 200', Int16Array: '0, 1, -1, 32767, -32768, -32767, 255, 256, -256, 7, -7, 9' }
+  // (the bounds of each reading, past them, and what is no word)
+  const K = ['0', '-0', '1', '-1', '255', '2147483647', '2147483648', '4294967295', '-2147483648', '4294967296', '-2147483649', '1.5', 'NaN', 'b[i]', '(b[i] + 1)']
+  for (const [T, U] of [['Uint32Array', 'Uint32Array'], ['Uint32Array', 'Int32Array'], ['Int32Array', 'Int32Array'], ['Uint8Array', 'Uint8Array'], ['Uint8Array', 'Int16Array'], ['Int16Array', 'Int16Array']])
+    for (const rel of T === U ? ['===', '!==', '<', '<=', '>', '>='] : ['===', '<']) {
+      const s = `const a = ${T}.from([${V[T]}, ${V[T]}]), b = ${U}.from([${V[U].split(', ').reverse()}, ${V[U]}]), N = 24\n` + K.map((k, j) =>
+        `export let f${j} = () => { const o = new Float64Array(N); for (let i = 0; i < N; i++) { const d = a[i]; o[i] = d ${rel} ${k} ? d * 0.5 : d + 0.25 } return o }`).join('\n')
+      const want = oracle(s), got = jz(s, { optimize: 'speed' }).exports
+      K.forEach((k, j) => is([...got[`f${j}`]()], [...want[`f${j}`]()], `${T} element ${rel} ${k === 'b[i]' ? U + ' element' : k}`))
+    }
+  const f = funcWatOf(`const a = new Uint32Array(64), o = new Float64Array(64)
+  export let go = () => { for (let i = 0; i < 64; i++) { const d = a[i]; o[i] = d === 0 ? 1 : d * 0.5 } }`, 'go')
+  ok(/i32x4\.eq/.test(f) && !/f64x2\.eq/.test(f), 'one comparison of four words')
 })

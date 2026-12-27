@@ -807,9 +807,11 @@ export function tryReduceBitExact(bl, fnLocals, freshIdRef) {
   // chain, where the lanes here would convert two elements and still add them in the loop's order,
   // a lane's extraction a round on top. Over an Int32Array the lift ran at 93 ns for 256 elements
   // where the loop as written runs at 72; with no wide accumulator the loop as written runs at 79.
+  // An f64 element's sum has no work for the lanes either: a load saved against a lane taken out ran
+  // 0.67 of the loop's time in one nest of rows and 1.17 in another.
   // (An f32 element's sum stays: its promotion in lanes ran at 86 ns at level 2 where 97 without.)
   const whole = (e) => isArr(e) && CONVERT_LOW[e[0]] != null && e.length === 2 && isArr(e[1]) && LOW_INT_LOAD[e[1][0]] != null
-  if (body.every(s => accSet.has(s[1]) && whole(s[2][2]))) return refusedFor('cost')
+  if (body.every(s => accSet.has(s[1]) && (whole(s[2][2]) || s[2][2]?.[0] === 'f64.load'))) return refusedFor('cost')
 
   // Address tees: locals that equal `ind << K`. f64 loads must be stride-8 (K=3) so one
   // f64x2.load (16 bytes) covers iterations j and j+1 — consecutive elements. BodyModel fact

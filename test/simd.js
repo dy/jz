@@ -960,10 +960,10 @@ test('SIMD gather - a secondary counter strides a read, bit-exact across strides
   }`
   const von = runVec(src, SIMD_OPT).main, voff = runVec(src, NOVEC).main
   for (const s of [0, 1, 2, 3, 7, 12]) is(von(s), voff(s), `stride ${(s & 7) + 1} bit-exact`)
-  const w = wat(src, AT2(SIMD_OPT))
-  is((w.match(/f64x2\.replace_lane/g) || []).length, 1, 'src[k] gathers two lanes')
+  const w = wat(src, AT2(SIMD_OPT)), loops = (t) => (t.match(/\(loop/g) || []).length
+  is((funcWat(w, 'main').match(/f64x2\.replace_lane/g) || []).length, 1, 'src[k] gathers two lanes')
   is((w.match(/i32\.lt_u/g) || []).length, 0, 'no checked read: the counter range bounds k')
-  is((w.match(/\(loop/g) || []).length, 5, 'two fills, the strip and its scalar tail, the hash: no versioned twin')
+  is(loops(w), loops(wat(src.replace(/for \(let j = 0[\s\S]*?\n    }/, ''), AT2(SIMD_OPT))) + 2, 'the strip and its scalar tail: no versioned twin')
 })
 
 test('SIMD gather - a lane reads through an index temporary at its own counter value', () => {
@@ -1712,8 +1712,13 @@ test('a word\'s magnitude and negation, however spelled, are taken in its lanes'
 })
 
 test('a typed map by a fraction computes in doubles, not in words', () => {
-  for (const [expr, op] of [['x * 1.5', 'i32x4.mul'], ['x + 1.5', 'i32x4.add']])
-    ok(!mapWat('Int32Array', expr).includes(op), `Int32Array ${expr}: no ${op}`)
+  // (the words `x + 1.5` would leave, in a lane of words: 1 for the 1.5, a wrap past 2^31 - 1 where the double keeps the half)
+  const V = '0, 1, -1, -2, -3, 7, 2147483647, -2147483648, 1431655765, -1431655766, 65536, -65537'
+  for (const [expr, op] of [['x * 1.5', 'f64x2.mul'], ['x + 1.5', 'f64x2.add'], ['x - 0.5', 'f64x2.sub']]) {
+    const src = `const u = Int32Array.from([${V}])\nexport let f = () => u.map(x => ${expr})`
+    ok(mapWat('Int32Array', expr).includes(op), `Int32Array ${expr}: ${op}`)
+    for (const optimize of [0, 2, 'speed']) is([...jz(src, { optimize }).exports.f()], [...oracle(src).f()], `${expr} at ${optimize}`)
+  }
 })
 
 test('a map of floats takes a lane operation of its own width', () => {
@@ -1794,12 +1799,11 @@ test('SIMD ramp-map - u8 bytebeat-shaped store (16-wide pack)', () => {
     return h
   }`
   is(runVec(src, SIMD_OPT).main(), runVec(src, NOVEC).main())
-  // i8 ramp stores take the 16-wide path: 4 offset ramps packed into ONE
-  // i8x16 v128.store, not the 4-wide narrowing i32.store. The value is masked
-  // to a byte, so two saturating narrows pack it exactly.
+  // sixteen passes a strip, their bytes in one v128.store. The value is masked to a byte, so the
+  // products run in half words, whose low bytes are the words' own.
   const w = wat(src, SIMD_OPT)
-  ok(/v128\.store/.test(w), 'expected 16-wide packed v128.store')
-  ok((w.match(/i16x8\.narrow_i32x4_u/g) || []).length === 2 && /i8x16\.narrow_i16x8_u/.test(w), 'expected narrowing 16-lane pack')
+  ok(/v128\.store/.test(w) && /i8x16\.shuffle/.test(w), 'sixteen bytes stored at once')
+  ok(/i16x8\.mul/.test(w) && !/i32x4\.mul/.test(w), 'the products in half words')
 })
 
 test('SIMD ramp-map - u8 store of lane temps (an inlined sample function) packs 16-wide', () => {
@@ -1819,7 +1823,7 @@ test('SIMD ramp-map - u8 store of lane temps (an inlined sample function) packs 
   }`
   is(runVec(src, SIMD_OPT).main(), runVec(src, NOVEC).main())
   const w = wat(src, SIMD_OPT)
-  ok(/v128\.store\b/.test(w) && /i8x16\.narrow_i16x8_u/.test(w), 'expected 16-wide narrowing pack')
+  ok(/v128\.store\b/.test(w) && /i8x16\.shuffle/.test(w), 'sixteen bytes stored at once')
   ok(!/i32x4\.extract_lane/.test(w), 'no 4-wide extract-and-store')
 })
 
@@ -1892,11 +1896,10 @@ test('SIMD widening byte-map - alpha blend (mul exceeds byte)', () => {
   }`
   is(runVec(src, SIMD_OPT).main(), runVec(src, NOVEC).main())
   const w = wat(src, SIMD_OPT)
-  // Goes 64-wide as four independent i16x8 groups (the alpha-blend shape: every intermediate fits u16 —
-  // 255*160+255*95+127 = 65152 < 65536 — and the result fits a byte): v128.load 16, extend_low/high,
-  // i16x8 arithmetic, byte pack, v128.store.
-  ok(/i16x8\.mul/.test(w) && /i8x16\.shuffle/.test(w) && /v128\.load\b/.test(w), 'expected 16-wide i16x8 widening map')
-  is((w.match(/i8x16\.shuffle/g) || []).length, 4, 'four-vector widening schedule')
+  // sixteen passes a strip in half words (every intermediate fits u16, 255*160+255*95+127 =
+  // 65152 < 65536, and the result a byte): the bytes' products widened as they are made, the high
+  // bytes of the sums packed, one v128.store
+  ok(/i16x8\.extmul_low_i8x16_u/.test(w) && /i8x16\.shuffle/.test(w) && /v128\.load\b/.test(w), 'sixteen bytes a strip, their products in half words')
 
   const tail = `export let main = () => {
     const a = new Uint8Array(67), b = new Uint8Array(67), out = new Uint8Array(67)
@@ -1904,11 +1907,10 @@ test('SIMD widening byte-map - alpha blend (mul exceeds byte)', () => {
     for (let i = 0; i < 67; i++) out[i] = (Math.imul(a[i], 160) + Math.imul(b[i], 95) + 127) >> 8
     let h = 0; for (let i = 0; i < 67; i++) h = (h + out[i]) | 0; return h
   }`
-  is(runVec(tail, SIMD_OPT).main(), runVec(tail, NOVEC).main(), '64-wide schedule keeps the scalar tail exact')
+  is(runVec(tail, SIMD_OPT).main(), runVec(tail, NOVEC).main(), 'the strips keep the scalar tail exact')
 
-  // When an intermediate would exceed u16, the 16-wide path is unsound — it must fall
-  // back to the bit-exact 4-wide (i32x4) widening map. `*200 + *200` peaks at
-  // 255*200+255*200 = 102000 > 65535, so i16x8 would wrap.
+  // An intermediate past u16 runs in words: `*200 + *200` peaks at 255*200+255*200 =
+  // 102000 > 65535, a sum half words would wrap ahead of the shift.
   const wide = `export let main = () => {
     const a = new Uint8Array(2048), b = new Uint8Array(2048), out = new Uint8Array(2048)
     for (let i = 0; i < 2048; i++) { a[i] = (i * 7) & 255; b[i] = (i * 13) & 255 }
@@ -1916,7 +1918,7 @@ test('SIMD widening byte-map - alpha blend (mul exceeds byte)', () => {
     let h = 0; for (let i = 0; i < 2048; i++) h = (h + out[i]) | 0; return h
   }`
   is(runVec(wide, SIMD_OPT).main(), runVec(wide, NOVEC).main(), 'u16-overflow map stays bit-exact')
-  ok(!/i16x8\.mul/.test(wat(wide, SIMD_OPT)), 'u16-overflow map must NOT take the i16x8 path')
+  ok(/i32x4\.shr_[su]/.test(wat(wide, SIMD_OPT)), 'the sums and their shift in words')
 })
 
 test('SIMD widening byte-map - IN-PLACE fixed-point fade (a[i] = (a[i]*k)>>8)', () => {
@@ -1936,7 +1938,7 @@ test('SIMD widening byte-map - IN-PLACE fixed-point fade (a[i] = (a[i]*k)>>8)', 
 })
 
 test('SIMD widening byte-map - MULTI-CHANNEL in-place fade (boids 4-channel u8 trail)', () => {
-  // N independent store8s in one loop — each its own WIDEN16-eligible byte map.
+  // four stores of bytes in one loop, each of its own array
   const src = `export let main = () => {
     const a = new Uint8Array(2048), b = new Uint8Array(2048), c = new Uint8Array(2048), d = new Uint8Array(2048)
     for (let i = 0; i < 2048; i++) { a[i] = (i*7)&255; b[i] = (i*11)&255; c[i] = (i*13)&255; d[i] = (i*17)&255 }
@@ -1946,8 +1948,10 @@ test('SIMD widening byte-map - MULTI-CHANNEL in-place fade (boids 4-channel u8 t
     let h = 0; for (let i = 0; i < 2048; i++) h = (h + a[i] + b[i] + c[i] + d[i]) | 0; return h
   }`
   is(runVec(src, SIMD_OPT).main(), runVec(src, NOVEC).main(), 'multi-channel fade bit-exact')
-  // 4 channels → 4 narrow stores in a single SIMD loop (one v128.store per channel).
-  is((wat(src, SIMD_OPT).match(/i8x16\.shuffle/g) || []).length, 4, 'one packed store per channel')
+  // each channel's strip: its sixteen bytes loaded, multiplied in half words, their high bytes packed
+  const w = wat(src, SIMD_OPT), ops = (re) => (w.match(re) || []).length
+  ok(ops(/i16x8\.extmul_low_i8x16_u/g) >= 4 && ops(/i16x8\.extmul_low_i8x16_u/g) === ops(/i16x8\.extmul_high_i8x16_u/g), 'every channel in lanes')
+  ok(!/x\d+\.extract_lane/.test(w.replace(/i32x4\.extract_lane/g, '')), 'no byte stored on its own')
 })
 
 test('SIMD channel-reduce - RGBA box-filter accumulation', () => {
@@ -2141,7 +2145,7 @@ for (const [arr, max] of [['Uint8Array', 255], ['Uint16Array', 65535]]) {
     const w = wat(TONE_DIST(64, arr, max), SPEED)
     ok(/f64x2\.convert_low_i32x4/.test(w), `${arr} tonemap lifts the narrow→f64 island (convert_low_i32x4)`)
     ok(/f64x2\.mul/.test(w), `${arr} tonemap lifts the lerp to f64x2`)
-    ok(/extend_low_i(8x16|16x8)/.test(w), `${arr} tonemap widens the narrow load (extend_low)`)
+    ok(/extend_low_i(8x16|16x8)|v128\.load16x4_u/.test(w), `${arr} tonemap widens the narrow load`)
     for (const n of [64, 63, 1, 2, 3, 5]) {   // even, odd tail, and the tiny widths at the bound-shrink edge
       const simd = runVec(TONE_DIST(n, arr, max), SPEED).main()
       const scal = runVec(TONE_DIST(n, arr, max), SPEED_SCALAR).main()
@@ -2176,9 +2180,9 @@ for (const [label, arm] of [
   for (const n of [64, 63, 7, 1]) is(runVec(TONE_RETEST(n, arm), SPEED).main(), oracle(TONE_RETEST(n, arm)).main(), `n=${n}: SIMD === host`)
 })
 
-// (d) A statement's three truncations test their lanes with one compare (the swarm exposure):
-// the OR of the channels' bits, its sign cleared, under 2^31's, else every channel takes the
-// scalar ToInt32 lane by lane.
+// (d) A pass's three truncations ask one question of their lanes (the swarm exposure): the words
+// are made first, and where any of them is one of the word's ends, which a value past the word
+// leaves, every channel takes the scalar ToInt32 lane by lane.
 const TONE_THEME = (n) => `
   let ink = new Float32Array(${n}), px = new Uint32Array(${n}), th = new Float64Array(6)
   export let theme = (a, b, c, d, e, f) => { th[0] = a; th[1] = b; th[2] = c; th[3] = d; th[4] = e; th[5] = f }
@@ -2199,12 +2203,13 @@ const TONE_THEME = (n) => `
     let s = 0; i = 0; while (i < ${n}) { s = (s + px[i] * (i + 1)) | 0; i++ }
     return s
   }`
-test('SIMD tonemap - a statement\'s truncations test their lanes with one compare, bit-exact', () => {
+test('SIMD tonemap - a pass\'s truncations test their words with one branch, bit-exact', () => {
   const built = new Map([64, 63, 2, 1].map(n => [n, [jzWat(TONE_THEME(n), SPEED), jzWat(TONE_THEME(n), SPEED_SCALAR)]]))
   const w = built.get(64)[0].wat
-  ok(/v128\.or/.test(w) && /i64x2\.lt_s/.test(w) && !/f64x2\.max/.test(w), 'the channels\' bits meet in one compare before the lane truncation')
-  // (where the compare holds no lane is NaN or past the word: the relaxed truncation, cheaper on x64)
-  ok(/i32x4\.relaxed_trunc_f64x2_s_zero/.test(w) && !/trunc_sat_f64x2/.test(w), 'the lanes the compare admits truncate relaxed')
+  is((funcWat(w, 'main').match(/v128\.any_true/g) || []).length, 1, 'the channels\' ends meet in one test')
+  // (a NaN's word is 0 or the lowest, one past the word an end of it: the relaxed truncation, cheaper on x64)
+  ok(/i32x4\.relaxed_trunc_f64x2_s_zero/.test(w) && !/trunc_sat_f64x2/.test(w), 'the lanes truncate relaxed')
+  is(unguardedSaturations(w), 0, 'and no word is kept unasked')
   for (const th of [[0, 0, 0, 235, 235, 235], [12, 18, 27, 1e10, -3e9, 240], [NaN, 0, 0, 5, 5, 5], [2147483647, -2147483648, 0, 1, 1, 1], [33554432, 16777216, 7, 33554432, 16777216, 7]])
     for (const n of [64, 63, 2, 1]) {
       const host = oracle(TONE_THEME(n)), simd = built.get(n)[0].fresh().exports, scal = built.get(n)[1].fresh().exports
@@ -2216,10 +2221,12 @@ test('SIMD tonemap - a statement\'s truncations test their lanes with one compar
 })
 // An engine without relaxed SIMD: the same compare admits the lanes, the saturating truncation takes them
 const SPEED_STRICT = { optimize: { level: 'speed', relaxedSimd: false } }
-test('SIMD tonemap - relaxedSimd:false truncates the admitted lanes saturating, bit-exact', () => {
+test('SIMD tonemap - relaxedSimd:false truncates the lanes saturating, bit-exact', () => {
   const built = new Map([64, 63, 1].map(n => [n, jzWat(TONE_THEME(n), SPEED_STRICT)]))
   const w = built.get(64).wat
-  ok(/v128\.or/.test(w) && /i64x2\.lt_s/.test(w) && /i32x4\.trunc_sat_f64x2_s_zero/.test(w) && !/relaxed_/.test(w), 'one compare, then trunc_sat: no relaxed opcode')
+  ok(/i32x4\.trunc_sat_f64x2_s_zero/.test(w) && !/relaxed_/.test(w), 'trunc_sat: no relaxed opcode')
+  is((funcWat(w, 'main').match(/v128\.any_true/g) || []).length, 1, 'one test of the words')
+  is(unguardedSaturations(w), 0, 'and no word is kept unasked')
   for (const th of [[12, 18, 27, 1e10, -3e9, 240], [NaN, 0, 0, 5, 5, 5], [2147483647, -2147483648, 0, 1, 1, 1]])
     for (const n of [64, 63, 1]) {
       const host = oracle(TONE_THEME(n)), strict = built.get(n).fresh().exports
@@ -2260,13 +2267,11 @@ const COMPLEX_FIELD = (d, guarded) => `
     let s = 0, i = 0; while (i < ${d * d}) { s = (s + (px[i] & 255)) | 0; i++ }
     return s
   }`
-test('SIMD per-pixel-color - guarded assign into a transcendental stays bit-exact (domain-color)', () => {
-  if (onKernel()) return  // per-pixel-color path + SIMD-mirror shape is a host-codegen assertion (kernel ignores the optimize level); value parity is the fuzz gate's job
-  // Positive control: the UNCONDITIONAL field really is a per-pixel-color candidate — it lifts to
-  // f64x2 through the hypot/atan2 mirrors. So the guarded variant below genuinely hits the hazard
-  // path (not a loop the vectorizer ignores), and the bail — not luck — is what keeps it correct.
+test('SIMD - a guarded assign into a transcendental stays bit-exact (domain-color)', () => {
+  if (onKernel()) return  // the SIMD-mirror shape is a host-codegen assertion (kernel ignores the optimize level); value parity is the fuzz gate's job
+  // Positive control: the UNCONDITIONAL field lifts to f64x2 through the hypot/atan2 mirrors, so the
+  // guarded variant below is a loop the vectorizer reads.
   const wu = wat(COMPLEX_FIELD(8, false), SPEED)
-  ok(/\$__ppc/.test(wu), 'unconditional field takes the per-pixel-color path')
   ok(/\$math\.hypot_2/.test(wu) && /\$math\.atan2_2/.test(wu), 'unconditional field lifts hypot/atan2 mirrors')
   for (const d of [8, 7, 3]) {     // even, odd-width tail, tiny
     is(runVec(COMPLEX_FIELD(d, false), SPEED).main(), runVec(COMPLEX_FIELD(d, false), SPEED_SCALAR).main(), `unconditional d=${d}: SIMD === scalar`)
@@ -3306,10 +3311,8 @@ test('vectorize: Uint16Array mul lifts to i16x8.mul', () => {
   ok(/i16x8\.mul/.test(wat(src, SIMD_OPT)), 'expected i16x8.mul')
 })
 
-test('vectorize: Uint8Array right shift lifts via the i16x8 widening path (bit-exact)', () => {
-  // The GENERIC i8 lane path still drops shr_* (i8x16.shr_u treats the byte as its narrow
-  // type — diverges from the i32 zero-extend-then-shift). (A signed byte load — load8_s —
-  // is NOT range-provable here and stays scalar.)
+test('vectorize: Uint8Array right shift lifts as a shift of bytes (bit-exact)', () => {
+  // The shifted word is a byte zero-extended, so the byte's own logical shift is it.
   const src = `
     export const main = () => {
       const N = 256
@@ -3321,8 +3324,7 @@ test('vectorize: Uint8Array right shift lifts via the i16x8 widening path (bit-e
     }
   `
   is(runVec(src, SIMD_OPT).main(), runVec(src).main())
-  ok(/i16x8\.shr_u/.test(wat(src, SIMD_OPT)) && /i8x16\.shuffle/.test(wat(src, SIMD_OPT)),
-    'expected the in-place byte shift to lift via i16x8 widen + narrow')
+  ok(/i8x16\.shr_u/.test(wat(src, SIMD_OPT)), 'sixteen bytes shifted at once')
 })
 
 // reduction (horizontal fold) cases
@@ -5036,29 +5038,23 @@ test('SIMD reduce - offset-indexed dot (matmul A[off+i]*B[off+i]) folds the inva
   ok(hasV128(wat(mm(16), ON)), 'offset-indexed dot must vectorize (INV folded into base)')
 })
 
-// Stencil vectorizer (tryStencil, experimental)
-// Neighbour loads `a[i±1]` / 2-D `a[c±1]`, a[rn+x] (c = rc+x derived IV). The lift is
-// address-preserving (each f64.load → v128.load at the SAME address ⇒ the δ-shifted
-// pair), so it's BIT-EXACT vs the scalar oracle (a lane-parallel map reorders nothing
-// within a lane — unlike a horizontal reduction).
-const STENCIL = { optimize: { level: 'speed', stencil: true } }
-// Oracle: SAME pipeline with the stencil pass OFF (its loop stays scalar) — so the
-// shared checksum-reduction vectorizes identically in both and cancels; only the
-// stencil loop differs. (vs optimize:false the checksum would reassociate ⇒ ulp noise.)
-const SCALAR = { optimize: 'speed' }
+// Neighbour reads: `a[i±1]`, 2-D `a[c±1]`, a[rn+x] (c = rc+x a derived counter). Each lane
+// computes what its pass does (a map reorders nothing within a pass), so the store is the host's
+// own: held to the JS oracle, the checksum's sum in the loop's order.
+const STENCIL = { optimize: { level: 'speed', relaxedFloat: false } }
 
 test('SIMD stencil - 3-point bit-exact + vectorized (incl. odd-width tail)', () => {
   if (belowOpt(2)) return
   const src = (k) => `
     let a = new Float64Array(320), b = new Float64Array(320)
     export let main = () => {
-      let i = 0; while (i < 320) { a[i] = Math.sin(i*0.1)*1.3 + i*0.001; i++ }
+      let i = 0; while (i < 320) { a[i] = ((i * 37) % 101) * 0.13 + i*0.001; i++ }
       for (let j = 1; j < ${k}; j++) b[j] = a[j-1] + a[j] + a[j+1]
       let s = 0.0, t = 0; while (t < ${k}) { s += b[t]; t++ }
       return s
     }`
   for (const k of [301, 300, 200, 17, 16, 3])
-    is(runVec(src(k), STENCIL).main(), runVec(src(k), SCALAR).main(), `3-point k=${k} bit-exact`)
+    is(runVec(src(k), STENCIL).main(), oracle(src(k)).main(), `3-point k=${k} bit-exact`)
   const w = wat(src(301), STENCIL)
   ok(hasV128(w), 'stencil vectorized')
   ok(/v128\.load offset/.test(w), 'a[j+1] folds onto a[j] tee via memarg offset')
@@ -5070,7 +5066,7 @@ test('SIMD stencil - 5-point with derived IV (c = rc + x) bit-exact', () => {
   const src = (n) => `
     let a = new Float64Array(${n*n}), b = new Float64Array(${n*n})
     export let main = () => {
-      let i = 0; while (i < ${n*n}) { a[i] = Math.sin(i*0.07)*2.0 + (i&15)*0.01; i++ }
+      let i = 0; while (i < ${n*n}) { a[i] = ((i * 37) % 101) * 0.07 - 3.0 + (i&15)*0.01; i++ }
       let w = ${n}, y = 1
       while (y < ${n-1}) {
         let rc = y * w, rn = rc - w, rs = rc + w, x = 1
@@ -5085,7 +5081,7 @@ test('SIMD stencil - 5-point with derived IV (c = rc + x) bit-exact', () => {
       return s
     }`
   for (const n of [24, 25, 16])
-    is(runVec(src(n), STENCIL).main(), runVec(src(n), SCALAR).main(), `5-point n=${n} bit-exact`)
+    is(runVec(src(n), STENCIL).main(), oracle(src(n)).main(), `5-point n=${n} bit-exact`)
   ok(hasV128(wat(src(24), STENCIL)), '5-point stencil with derived IV vectorized')
 })
 
@@ -5096,21 +5092,21 @@ test('SIMD stencil - inline row base (idx = y*w + x) bit-exact', () => {
   const src = (n) => `
     let a = new Float64Array(${n*n}), b = new Float64Array(${n*n})
     export let main = () => {
-      let i = 0; while (i < ${n*n}) { a[i] = Math.sin(i*0.07)*2.0; i++ }
+      let i = 0; while (i < ${n*n}) { a[i] = ((i * 37) % 101) * 0.07 - 3.0; i++ }
       let w = ${n}, h = ${n}, y = 1
       while (y < h-1) { let x = 1; while (x < w-1) { let idx = y*w + x; b[idx] = a[idx-1] + a[idx+1] - 2.0*a[idx]; x++ } y++ }
       let s = 0.0, t = 0; while (t < ${n*n}) { s += b[t]; t++ }
       return s
     }`
   for (const n of [24, 25])
-    is(runVec(src(n), STENCIL).main(), runVec(src(n), SCALAR).main(), `inline-row n=${n} bit-exact`)
+    is(runVec(src(n), STENCIL).main(), oracle(src(n)).main(), `inline-row n=${n} bit-exact`)
   ok(hasV128(wat(src(24), STENCIL)), 'inline y*w+x stencil vectorized')
 })
 
 test('SIMD stencil - in-place (a[i]=a[i-1]+a[i]) is loop-carried: bails, stays correct', () => {
   if (belowOpt(2)) return
   // Reading the WRITTEN array at a shifted index is loop-carried — SIMD would read
-  // stale data. tryStencil must bail; the result must equal the scalar oracle.
+  // stale data: the loop stays scalar.
   const src = `
     let a = new Float64Array(128)
     export let main = () => {
@@ -5119,14 +5115,10 @@ test('SIMD stencil - in-place (a[i]=a[i-1]+a[i]) is loop-carried: bails, stays c
       let s = 0.0, t = 0; while (t < 128) { s += a[t]; t++ }
       return s
     }`
-  is(runVec(src, STENCIL).main(), runVec(src, SCALAR).main(), 'in-place stays bit-exact (bailed)')
-  is(runVec(src, STENCIL).main(), oracle(src).main(), 'the dependent updates also match native JS')
-  // The store-back is the signature: an in-place stencil that vectorized would v128.store
-  // the computed lane back to `a`. The legit loops don't store-vectorize (the `i%7` init
-  // isn't lane-pure; the reduction accumulates in a local), so NO v128.store ⇒ the stencil
-  // bailed. (Was `!/v128.load offset/` — stale since the reduction's v128 loads now fold to
-  // `offset=` form via the v128 memarg fold, so a load-offset is no longer stencil-specific.)
-  ok(!/v128\.store/.test(wat(src, STENCIL)), 'in-place stencil not vectorized (no v128 store-back)')
+  is(runVec(src, STENCIL).main(), oracle(src).main(), 'the dependent updates match native JS')
+  // (the loop alone in its function: no lane of it is stored back)
+  const alone = `let a = new Float64Array(128)\nexport let f = () => { for (let j = 1; j < 120; j++) a[j] = a[j-1] + a[j] }`
+  ok(!/v128\.store/.test(wat(alone, STENCIL)), 'in-place stencil not vectorized (no v128 store-back)')
 })
 
 // Per-pixel-color vectorizer (tryPerPixelColor)
@@ -5164,7 +5156,6 @@ test('per-pixel-color f64x2 - trig kernel (chladni shape: cos→u32, bit-exact +
   on.render(0.7); no.render(0.7)
   is(on.cs() >>> 0, no.cs() >>> 0, 'trig per-pixel-color bit-exact vs scalar')
   const w = wat(src, PPC_ON)
-  ok(/__ppc/.test(w), 'trig kernel takes the per-pixel-color path')
   ok(/call \$math\.cos2/.test(w), 'per-pixel Math.cos vectorized to the f64x2 $math.cos2 mirror')
 })
 
@@ -5205,12 +5196,11 @@ const PPC_POW = `
   export let cs = () => { let h=0x811c9dc5|0; for(let i=0;i<W*H;i++) h=((h^mem[i])*0x01000193)|0; return h>>>0 }`
 
 test('per-pixel-color f64x2 - sin+sqrt+pow kernel (interference shape: bit-exact + pow2)', () => {
-  if (onKernel()) return  // per-pixel-color path + 2-wide trig/pow lowering is a host-codegen assertion (kernel ignores the optimize level); value parity is the fuzz gate's job
+  if (onKernel()) return  // 2-wide trig/pow lowering is a host-codegen assertion (kernel ignores the optimize level); value parity is the fuzz gate's job
   const on = runVec(PPC_POW, PPC_ON), no = runVec(PPC_POW, PPC_NO)
   on.render(0.5); no.render(0.5)
   is(on.cs() >>> 0, no.cs() >>> 0, 'sin+sqrt+pow per-pixel-color bit-exact vs scalar')
   const w = wat(PPC_POW, PPC_ON)
-  ok(/__ppc/.test(w), 'pow kernel takes the per-pixel-color path')
   ok(/call \$math\.sin2/.test(w) && /f64x2\.sqrt/.test(w), 'sin + sqrt vectorized 2-wide')
   ok(/call \$math\.pow2/.test(w), 'a**γ → per-lane $math.pow2: the scalar pow kernel on both lanes, bit-exact with the scalar loop')
   ok(!/call \$math\.log_v/.test(w) && !/call \$math\.exp_v/.test(w), 'no 2-wide exp∘log second algorithm')
@@ -5660,9 +5650,9 @@ ${pad}    }
   const laned = jzWat(src, SIMD_OPT), unlaned = jzWat(src, NOVEC)
   for (let k = 0; k <= 15; k++)
     is(laned.fresh().exports.main(k), unlaned.fresh().exports.main(k), `k=${k} bit-exact vs scalar`)
-  const w = jzWat(src, AT2(SIMD_OPT)).wat
+  const w = jzWat(src, AT2(SIMD_OPT)).wat, loops = (t) => (t.match(/\(loop/g) || []).length
   ok(hasV128(w), 'the large body vectorizes behind its guard')
-  is((w.match(/\(loop/g) || []).length, 4, 'the fill, the strip and its scalar tail, the hash: the loop is not copied')
+  is(loops(w), loops(wat(src.replace(/for \(let i = 0; i < n; i\+\+\)[\s\S]*?\n    }/, ''), AT2(SIMD_OPT))) + 2, 'the strip and its scalar tail: the loop is not copied')
 })
 
 // A recognizer reads two base expressions as two arrays, and they need not be: two parameters a
@@ -6431,11 +6421,9 @@ test('SIMD if-conversion safety - a second store hiding in an arm never runs unc
 // (tryGeneralMap/tryGeneralStencil/tryGeneralReduce; every idiom fuser above keeps its own
 // unconditional, separately-tuned behavior — see the shared header doc right before
 
-test('SIMD cost model - degenerate masked-store (constant value, cheap condition) correctly declines', () => {
-  // `out[i] = 7` (a bare constant — no load, no real per-element work) masked behind a condition
-  // on a DIFFERENT array's neighbour element, on `Int32Array` (only `tryGeneralStencil` — the
-  // general layer this gate targets — can reach this shape at all: `a[i-1]` is a neighbour read,
-  // which `tryStencil` itself declines for non-f64/f32 lanes).
+test('SIMD cost model - a masked store of a constant lifts, a copy through an index declines', () => {
+  // `out[i] = 7` behind a condition on another array's neighbour: four compares and a select of
+  // what `out` held against four tested stores.
   const src = `export const main = () => {
     const n = 64
     const a = new Int32Array(n), out = new Int32Array(n)
@@ -6447,12 +6435,23 @@ test('SIMD cost model - degenerate masked-store (constant value, cheap condition
     for (let i = 0; i < n; i++) h = (h ^ out[i]) | 0
     return h
   }`
-  const warnings = []
-  const w = compile(src, { optimize: { vectorizeLaneLocal: true, watr: true, whyNotSimd: true }, warnings: w => warnings.push(w), wat: true })
-  ok(!/v128\.bitselect/.test(w), 'no bitselect — cost model declines (vector cost/lane ≥ scalar cost)')
-  ok(warnings.some(e => e.code === 'simd-why-not' && /not profitable/.test(e.message)),
+  const built = (code) => { const warnings = []; return [compile(code, { optimize: { vectorizeLaneLocal: true, watr: true, whyNotSimd: true }, warnings: w => warnings.push(w), wat: true }), warnings] }
+  ok(/v128\.bitselect/.test(built(src)[0]), 'the store keeps by lane what its test leaves')
+  is(runVec(src, SIMD_OPT).main(), oracle(src).main(), 'bit-exact vs the host')
+
+  // `out[i] = a[(i * 7) & 63]`: each lane loaded on its own and put in its place, then one store. No work is
+  // shared, so the loop as written is as good.
+  const copy = `export const main = () => {
+    const n = 64, a = new Float64Array(n), out = new Float64Array(n)
+    for (let i = 0; i < n; i++) a[i] = i * 0.5
+    for (let i = 0; i < n; i++) out[i] = a[(i * 7) & 63]
+    let h = 0
+    for (let i = 0; i < n; i++) h = (h * 31 + out[i]) | 0
+    return h
+  }`
+  ok(built(copy)[1].some(e => e.code === 'simd-why-not' && /not profitable/.test(e.message)),
     '--why-not-simd reports the profitability decline, not a generic precondition failure')
-  is(runVec(src, SIMD_OPT).main(), runVec(src, NOVEC).main(), 'bit-exact vs scalar (declined loop still correct)')
+  is(runVec(copy, SIMD_OPT).main(), oracle(copy).main(), 'the declined loop as the host')
 })
 
 test('SIMD cost model - a real if-converted stencil (enough per-lane work) still vectorizes', () => {
@@ -6477,8 +6476,8 @@ test('SIMD cost model - a real if-converted stencil (enough per-lane work) still
 })
 
 test('vectorizer pass names: canonical keys switch their passes, retired experimental* keys are refused', () => {
-  // The four vectorizer passes dropped their experimental* names (stencil/outerStrip/
-  // toneMap/slp); an old key is an unknown optimize key now.
+  // The vectorizer's passes dropped their experimental* names, and the lifts of neighbour reads
+  // and tone maps their keys (one rule lifts a map): an old key is an unknown optimize key now.
   const src = `export const main = (n=64) => {
     const a = new Float64Array(n), out = new Float64Array(n)
     for (let i = 0; i < n; i++) a[i] = i * 0.5
@@ -6488,8 +6487,8 @@ test('vectorizer pass names: canonical keys switch their passes, retired experim
     return s
   }`
   const on = compile(src, { optimize: { level: 3 }, wat: true })
-  const canon = compile(src, { optimize: { level: 3, stencil: false, slp: false }, wat: true })
-  for (const key of ['experimentalStencil', 'experimentalOuterStrip', 'experimentalToneMap', 'experimentalSlp'])
+  const canon = compile(src, { optimize: { level: 3, vectorizeLaneLocal: false, slp: false }, wat: true })
+  for (const key of ['stencil', 'toneMap', 'experimentalStencil', 'experimentalOuterStrip', 'experimentalToneMap', 'experimentalSlp'])
     throws(() => compile(src, { optimize: { level: 3, [key]: false } }), /Unknown optimize key/, key)
   ok(canon !== on, 'the canonical keys switch the passes off')
   // Liveness proof for the plumbing itself: noSimd (which clears slp via the same

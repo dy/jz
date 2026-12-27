@@ -280,8 +280,13 @@ test('loop forms: two counters at speed (row 12)', () => {
   lifts('i++, k++', prog('Float64Array', 'let s = 0; for (let i = 0, k = 0; i < n; i++, k++) s += a[i] * c[k]; return s'), levels(3))
 })
 
-test('loop forms: a true dependence stays scalar (row 7b)', () => {
+test('loop forms: a true dependence (row 7b)', () => {
   if (belowOpt(2)) return
-  // iteration 0 stores b[0]; every later one reads the new b[0]
-  for (const T of TYPES) stays(`${T} b[i] = a[i] * b[0]`, prog(T, 'for (let i = 0; i < n; i++) b[i] = a[i] * b[0]; return 0'))
+  // iteration 0 stores b[0]; every later one reads the new b[0]: the first pass runs as written, and past it
+  // no store meets the read
+  // (an Int32Array's product is a double's, truncated: the cost declines it, wherever its factor is read)
+  lifts(`Float64Array b[i] = a[i] * b[0]`, prog('Float64Array', 'for (let i = 0; i < n; i++) b[i] = a[i] * b[0]; return 0'))
+  lifts(`Uint8Array b[i] = a[i] * b[0]`, prog('Uint8Array', 'for (let i = 0; i < n; i++) b[i] = a[i] * b[0]; return 0'))
+  // each pass reads what the last one stored: no pass is apart from the one before
+  for (const T of TYPES) stays(`${T} b[i + 1] = b[i] * 3 + a[i]`, prog(T, 'for (let i = 0; i < n; i++) b[i + 1] = b[i] * 3 + a[i]; return 0'))
 })
