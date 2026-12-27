@@ -14,6 +14,7 @@ import { numberValues, STORED, LOAD_AT, narrowByteLoads } from '../src/optimize/
 import { fusedRewrite } from '../src/optimize/peephole.js'
 const forwardStores = (fn, fx) => numberValues(fn, STORED, fx)
 const reuseLoads = (fn, fx) => numberValues(fn, LOAD_AT, fx)
+import { runEntered } from './_loop-ops.js'
 import { hoistInvariantLoop } from '../src/optimize/licm.js'
 import { earlyStores } from '../src/optimize/early-stores.js'
 import parseWat from 'watr/parse'
@@ -369,4 +370,37 @@ test('alias: a product read row by row answers what Node answers when the result
     const on = funcWat(wat(MULH, { optimize: 'speed' }), 'h'), off = funcWat(wat(MULH, { optimize: { level: 'speed', earlyStores: false } }), 'h')
     ok(between(on) >= between(off) + 12, `the reads of rows 2 to 4 follow the stores before them (${between(on)} reads between the stores, ${between(off)} without the pass)`)
   }
+})
+
+// Lanes over one array walked from both ends need the ranges they touch apart (vectorize/alias.js):
+// the halves of an array exchanged end for end meet in its middle and share no byte.
+const ENDS = (T, body) => `const a = new ${T}(256)
+export let f = (n, k) => {
+  let m = 0
+  for (let i = 0; i < 256; i++) a[i] = i * 7 % 101
+  for (let i = 0; i < n; i++) { ${body} }
+  let h = 0
+  for (let i = 0; i < 256; i++) h = (h * 31 + a[i]) % 1000003
+  return h
+}`
+test('alias: two halves of an array that meet in its middle run in lanes, ranges that share an element as written', () => {
+  const swap = 'const t = a[i]; a[i] = a[k - i]; a[k - i] = t'
+  for (const T of ['Float64Array', 'Int32Array', 'Uint8Array']) for (const [what, body] of [['swap', swap], ['copy', 'a[i] = a[k - i]'], ['late', 'm++; a[k + 1 - m] = a[i] + 1']]) {
+    const src = ENDS(T, body), js = oracle(src)
+    for (const optimize of levels(2, 'speed')) {
+      const { f } = run(src, { optimize })
+      for (const n of [1, 2, 7, 8, 9, 16, 17, 40, 64]) for (const d of [-3, -2, -1, 0, 1, 2, 30]) for (const k of [n + d, 2 * n + d])
+        if (k - n >= -1) is(f(n, k), js.f(n, k), `${T} ${what} at ${optimize}: ${n} from the ends of ${k + 1}`)
+    }
+  }
+  if (belowOpt(2)) return
+  // rounds of the loops that hold lanes and a store
+  const lanes = (n, k) => {
+    const { runs } = runEntered(parseWat(wat(ENDS('Int32Array', swap), { optimize: 'speed' })), [['f', [0, 200]], ['f', [n, k]]])
+    const count = ({ loops }) => { let c = 0; for (const [l, r] of loops) { const t = JSON.stringify(l); if (t.includes('"v128.store') && t.includes('i8x16.shuffle')) c += r } return c }
+    return count(runs[1]) - count(runs[0])
+  }
+  ok(lanes(64, 127) > 0, 'an array of 128 turned end for end')
+  ok(lanes(64, 128) > 0, 'and one of 129, its middle left')
+  is(lanes(64, 126), 0, 'two ranges that share the element between them')
 })

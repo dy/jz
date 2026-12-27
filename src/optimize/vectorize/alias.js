@@ -76,8 +76,9 @@ const isAccess = n => typeof n[0] === 'string' && /\.(load|store)/.test(n[0])
 /** The sites of a loop, each at its byte address, memarg included, and its place in the
  *  order an iteration runs them (`order`: an access after its operands, so a load in a
  *  store's value runs before the store). `at`: the address of a site as its pass reads it, where the
- *  lift says (`sites`: a neighbour that wraps at an end of the row, whose pass there no strip runs). */
-function memorySites(loop, at = null) {
+ *  lift says (`sites`: a neighbour that wraps at an end of the row, whose pass there no strip runs).
+ *  `wrote`: how many accesses of a pass run ahead of a local's write. */
+function memorySites(loop, at = null, wrote = new Map()) {
   const sites = [], open = []
   let order = 0
   walkAst(loop, { enter: n => {
@@ -87,7 +88,10 @@ function memorySites(loop, at = null) {
     const s = { node: n, store: n[0].includes('.store'), width: accessWidth(n[0]), ptr: at?.get(n) ?? n[i], addr: null }
     s.addr = off ? ['i32.add', s.ptr, ['i32.const', off]] : s.ptr
     sites.push(s); open.push(s)
-  }, exit: n => { if (isAccess(n)) open.pop().order = order++ } })
+  }, exit: n => {
+    if (isAccess(n)) open.pop().order = order++
+    else if (n[0] === 'local.set' || n[0] === 'local.tee') wrote.set(n[1], order)
+  } })
   return sites
 }
 
@@ -122,6 +126,16 @@ function addressFacts(node, loop, fnLocals) {
   return { defs, copies, pre, preWritten: new Set(preCount.keys()), steps, written: new Set(count.keys()) }
 }
 
+// The passes from which a strip reads the ends of the ranges it needs apart: their test is a dozen
+// instructions an entry, what lanes save over as many passes of a small body. An array of 9 turned
+// end for end in place, 2 to 9 of its elements at a time (bench/_loops/ends.mjs), took 1.4 to 1.6
+// times its time as written with the test at every entry, 0.96 to 1.2 with it past these.
+const RANGE_TRIPS = 8
+
+/** The passes a strip's loop has left (one counting down runs from `iv` to its low end, `bound` inclusive). */
+const passes = ({ iv, bound, dir = 1 }) => dir < 0 ? ['i32.add', ['i32.sub', ['local.get', iv], cloneNode(bound)], ['i32.const', 1]]
+  : ['i32.sub', cloneNode(bound), ['local.get', iv]]
+
 /** The test `D = 0 or |D| ≥ span`. */
 const apart = (d, span) => {
   const D = distanceExpr(d)
@@ -136,7 +150,7 @@ const apart = (d, span) => {
 export function gateStrips(r, node, fnLocals, distinct, pointerOf, globals, fresh = null) {
   const { wrapper } = r
   const loop = node.find(c => isArr(c) && c[0] === 'loop')
-  const sites = loop ? memorySites(loop, r.sites) : []
+  const wrote = new Map(), sites = loop ? memorySites(loop, r.sites, wrote) : []
   if (!sites.some(s => s.store)) return r
   const { defs, copies, pre, preWritten, steps, written } = addressFacts(node, loop, fnLocals)
   for (const [local, g] of globals ?? []) if (!copies.has(local) && !written.has(local)) copies.set(local, g)
@@ -227,6 +241,9 @@ export function gateStrips(r, node, fnLocals, distinct, pointerOf, globals, fres
         else if (by || !invariant(t.node)) { step = null; break }
       }
       s.step = step
+      // whether a pass reads every counter of the address ahead of its step
+      s.ahead = true
+      walkAst(s.at, { enter: n => { if (isLocalGet(n) && steps.has(n[1]) && s.order >= wrote.get(n[1])) s.ahead = false } })
     }
   }
   const separate = d => {
@@ -261,17 +278,19 @@ export function gateStrips(r, node, fnLocals, distinct, pointerOf, globals, fres
     }
   }
   if (!pairs.size && !unequal.size && !meets.length) return r
-  // A site's address with each counter stepped `tail` times: the iterations left, so the far
-  // end holds whether the counters step before the access or after it.
+  // A site's address with each counter stepped `tail` times, the iterations left: where the last
+  // of them reads it if the counters step before the access, one step past that if after (`ahead`).
   const last = (n, tail) => !isArr(n) ? n : isLocalGet(n) && steps.has(n[1])
     ? ['i32.add', n, ['i32.mul', cloneNode(tail), cloneNode(steps.get(n[1]))]] : n.map(c => last(c, tail))
   // `a` wholly below `b`: every address of `a` that can be its highest under every one of `b`
-  // that can be its lowest.
+  // that can be its lowest. Two ends of one array that meet in its middle (`a[i]`, `a[n - 1 - i]`
+  // over half of it) touch at no byte, and a step too many of either would say they do.
   const below = (a, b, tail) => {
-    const ends = (s, up) => s.step == null ? [s.at, last(s.at, tail)] : [s.step && (s.step > 0) === up ? last(s.at, tail) : s.at]
+    const ends = (s, up) => s.step == null ? [[s.at, 0], [last(s.at, tail), 0]] : [s.step && (s.step > 0) === up ? [last(s.at, tail), s.ahead ? -s.step : 0] : [s.at, 0]]
+    const plus = (n, k) => k ? ['i32.add', cloneNode(n), ['i32.const', k]] : cloneNode(n)
     let all = null
-    for (const hi of ends(a, true)) for (const lo of ends(b, false)) {
-      const t = ['i32.le_u', ['i32.add', cloneNode(hi), ['i32.const', a.width]], cloneNode(lo)]
+    for (const [hi, h] of ends(a, true)) for (const [lo, l] of ends(b, false)) {
+      const t = ['i32.le_u', plus(hi, h + a.width), plus(lo, l)]
       all = all ? ['i32.and', all, t] : t
     }
     return all
@@ -290,7 +309,7 @@ export function gateStrips(r, node, fnLocals, distinct, pointerOf, globals, fres
     // (two sites of one array: their distance is the program's, which may fail the test as it
     // runs, `own`; any other pair's test, `test`)
     // (a test two pairs share, as the pairs of one distance do, is made once)
-    let test = null, own = null
+    let test = null, own = null, ranged = false
     const made = new Set(), once = t => !made.has(nodeKey(t)) && made.add(nodeKey(t))
     const and = t => { if (once(t)) test = test ? ['i32.and', test, t] : t }
     for (const [p, q] of unequal.values()) and(['i32.ne', ['local.get', p], ['local.get', q]])
@@ -306,11 +325,13 @@ export function gateStrips(r, node, fnLocals, distinct, pointerOf, globals, fres
         continue
       }
       if (!bound) return null
-      // (a strip counting down runs from iv to its low end, `bound` inclusive)
-      const tail = dir < 0 ? ['i32.add', ['i32.sub', ['local.get', iv], cloneNode(bound)], ['i32.const', 1]] : ['i32.sub', cloneNode(bound), ['local.get', iv]]
-      and(['i32.or', below(s, st, tail), below(st, s, tail)])
+      const tail = passes({ iv, bound, dir })
+      // (either way round one test: a swap's two loads each meet the other's store)
+      const p = below(s, st, tail), q = below(st, s, tail)
+      and(nodeKey(p) < nodeKey(q) ? ['i32.or', p, q] : ['i32.or', q, p])
+      ranged = true
     }
-    return test || own ? { test, own } : true
+    return test || own ? { test, own, ranged } : true
   }
   // A test of two sites of one array, a distance the program sets and may fail as it runs (the
   // first stage of a butterfly, its pairs one element apart), skips the strip whole where it
@@ -330,7 +351,7 @@ export function gateStrips(r, node, fnLocals, distinct, pointerOf, globals, fres
       found = true
       if (o === true) continue
       if (at.block) parent[i] = ['if', both(o.own, o.test), ['then', c]]
-      else if (o.own && parent[0] === 'local.set' && i === 2 && typeof parent[1] === 'string') limits.push([parent, i, o, at])
+      else if ((o.own || o.ranged) && parent[0] === 'local.set' && i === 2 && typeof parent[1] === 'string') limits.push([parent, i, o, at])
       else parent[i] = ['select', c, shut(at), both(o.own, o.test)]
     }
     return true
@@ -338,6 +359,12 @@ export function gateStrips(r, node, fnLocals, distinct, pointerOf, globals, fres
   let found = false
   if (!gate(wrapper)) return null
   for (const [set, i, { own, test }, at] of limits) {
+    if (!own) {
+      set[i] = ['select', set[i], shut(at), test]
+      const from = wrapper[wrapper.length - 1] === node ? wrapper.indexOf(set) : -1
+      if (from > 0) wrapper.splice(from, wrapper.length - 1 - from, ['if', ['i32.ge_s', passes(at), ['i32.const', Math.max(at.lanes, RANGE_TRIPS)]], ['then', ...wrapper.slice(from, -1)]])
+      continue
+    }
     let loop = null
     walkAst(wrapper, { enter: (n, p, k) => { if (!loop && stripLoops.get(n) === set[1] && p) loop = [p, k] } })
     if (!loop) { set[i] = ['select', set[i], shut(at), both(own, test)]; continue }
