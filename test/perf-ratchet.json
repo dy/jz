@@ -17,16 +17,16 @@
       "entered": 587
     },
     "buf": {
-      "total": 32119,
-      "entered": 1810
+      "total": 32235,
+      "entered": 1818
     },
     "nest": {
       "total": 5273,
       "entered": 1910
     },
     "slice": {
-      "total": 234229,
-      "entered": 27645
+      "total": 236215,
+      "entered": 28061
     },
     "ring": {
       "total": 30840,
@@ -59,16 +59,16 @@
       "entered": 587
     },
     "buf": {
-      "total": 32119,
-      "entered": 1810
+      "total": 32235,
+      "entered": 1818
     },
     "nest": {
       "total": 5273,
       "entered": 1910
     },
     "slice": {
-      "total": 234213,
-      "entered": 27645
+      "total": 236199,
+      "entered": 28061
     },
     "ring": {
       "total": 30840,
