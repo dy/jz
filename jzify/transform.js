@@ -516,7 +516,8 @@ export function createTransform(opts) {
         }
       }
       // `Object.defineProperties(o, { k: d, … })` with a literal map is each
-      // property's `Object.defineProperty(o, 'k', d)` in order, and `o`.
+      // property's `Object.defineProperty(o, 'k', d)` in order, and `o`; with
+      // another, each of the keys the map has when the call runs.
       if (Array.isArray(callee) && callee[0] === '.' && callee[1] === 'Object' && callee[2] === 'defineProperties' && !shadowsBuiltin('Object')) {
         const a = rest.length === 1 && Array.isArray(rest[0]) && rest[0][0] === ',' ? rest[0].slice(1) : rest
         const entries = a.length === 2 && Array.isArray(a[1]) && a[1][0] === '{}' ? objectLiteralEntries(a[1].slice(1)) : null
@@ -526,7 +527,13 @@ export function createTransform(opts) {
             ...entries.map(e => ['()', ['.', 'Object', 'defineProperty'], [',', t, [null, e[1]], e[2]]]),
             ['return', t]]]], a[0]])
         }
-        err('jzify: `Object.defineProperties(o, map)` lowers to one `Object.defineProperty` per key, so `map` must be an object literal with literal keys – spell the calls out otherwise')
+        if (a.length === 2 && !a.some(x => Array.isArray(x) && x[0] === '...')) {
+          const t = names.genTemp('dps'), map = names.genTemp('dpm'), k = names.genTemp('dpk')
+          return transform(['()', ['=>', ['()', [',', t, map]], ['{}', [';',
+            ['for', ['of', ['const', k], ['()', ['.', 'Object', 'keys'], map]], ['()', ['.', 'Object', 'defineProperty'], [',', t, k, ['[]', map, k]]]],
+            ['return', t]]]], [',', ...a]])
+        }
+        err('jzify: `Object.defineProperties(o, map)` takes two arguments')
       }
       // A description no literal fixes rides the jz-source std module
       // `jz:symbol` (src/std/symbol.js), which makes the identity itself; a

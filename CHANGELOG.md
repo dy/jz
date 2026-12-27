@@ -26,6 +26,8 @@
 - `import * as host from "host"`, `export { log } from "host"`, `export * from "host"` and `log.call(…)` work for the host's modules; an export of one was dropped without a word, one of a builtin too (`export { sin } from "math"`, `const f = Math.sin; export { f }`).
 - Two bundled modules that import one name from two host modules each call their own; one host was called for both.
 - An export that only hands its argument on (`x => x`, `x => log(x)`, `(...r) => r`) takes arrays, objects and long strings: an array or an object arrived as null, and a long string threw.
+- `Object.defineProperties(o, map)` takes a map the program makes as it runs; only a literal one was taken.
+- A minifier's `C.prototype.a = 1, C.prototype.f = function () { … }` names two members of the class; stores in a comma sequence were refused.
 - `f.length` ends at an array pattern's default (`([a] = [1], b) => …` has a length of 0) and at a default ahead of one; both counted 2.
 - A class called on a receiver (`C.call(this, x)`) is refused, as JavaScript throws there: it made an instance of its own and left the receiver as it was.
 - A constant a mask, a shift or a narrow store reads the low bits of is spelled by those bits: `Math.imul(k, 0x9e3779b1) & 16383` multiplies by -1615, one instruction on arm64 for two (bench/hashjoin).

@@ -111,6 +111,10 @@ test('class members: a store to the class\'s prototype names a member', () => ag
   ['a method in a static block', `class V { static { V.prototype.twice = function () { return this.x * 2 } } constructor(x) { this.x = x } } export const f = () => new V(4).twice()`],
   ['a method over the class\'s own', `class V { k() { return 1 } }\nV.prototype.k = function () { return 2 }\nexport const f = () => new V().k()`],
   ['Object.assign of methods and a flag', `class V { constructor(x) { this.x = x } }\nObject.assign(V.prototype, { isV: true, twice: function () { return this.x * 2 }, thrice() { return this.x * 3 } })\nexport const f = () => { const v = new V(2); return v.isV ? v.twice() + v.thrice() : -1 }`],
+  // a minifier writes statements as one sequence
+  ['two in a comma sequence', `class V { constructor(x) { this.x = x } }\nV.prototype.isV = true, V.prototype.twice = function () { return this.x * 2 }\nexport const f = () => { const v = new V(3); return v.isV ? v.twice() : -1 }`],
+  ['in a sequence with other work', `const u = {}\nconst mk = (a) => { class V { constructor(x) { this.x = x } } V.prototype.code = a, u[a] = (x) => new V(x) }\nexport const f = () => { mk('E1'), mk('E2'); return u.E1(1).code + u.E2(2).code + u.E2(2).x }`],
+  ['in a sequence whose parts run in order', `let log = ''\nconst at = (k) => { log += k; return k }\nclass V {}\nat('a'), V.prototype.k = at('b'), at('c')\nexport const f = () => log + new V().k`],
   ['on an exported class', `export class V { static { V.prototype.isV = true } constructor() { this.x = 3 } }\nexport const f = () => new V().isV ? 1 : 0`],
   ['in a class declared inside a function', `export const f = () => { class V { static { V.prototype.isV = true } constructor() { this.x = 3 } } const v = new V(); return v.isV ? v.x : -1 }`],
 ]))

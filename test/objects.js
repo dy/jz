@@ -3057,10 +3057,13 @@ test('Object.defineProperties: a literal map of descriptors defines each propert
     export let f = () => { const o = new O(); return o.position.x * 10 + o.id }
     export let g = () => { const o = Object.defineProperties({ a: 1 }, { b: { value: 2 }, c: { value: 3, writable: true } }); return o.a + o.b * 10 + o.c * 100 + Object.keys(o).length * 1000 }`
   for (const optimize of levels(0, 2)) { const ex = jz(src, { optimize }).exports; is(ex.f(), 37, `O${optimize}`); is(ex.g(), 3321, `keys, O${optimize}`) }
-  // a map that is no literal has no keys to lower: rejected, not looked up as an unknown builtin
-  let msg = null
-  try { compile(`export let f = () => { const d = { a: { value: 1 } }; return Object.defineProperties({}, d).a }`) } catch (e) { msg = e.message }
-  ok(msg != null && /defineProperties.*literal/.test(msg), `a non-literal map is rejected: ${JSON.stringify(msg?.slice(0, 100))}`)
+  // a map that is no literal is walked where the call runs, as `Object.keys` answers it
+  for (const [label, body] of [
+    ['a map held in a name', 'const d = { a: { value: 1, enumerable: true }, b: { value: 2, enumerable: true } }; const o = Object.defineProperties({ z: 5 }, d); return [o.a, o.b, o.z, Object.keys(o).join()].join()'],
+    ['a map handed to a function', 'const def = (o, m) => Object.defineProperties(o, m); const o = def({}, { a: { value: 1, enumerable: true } }); def(o, { b: { value: 7, enumerable: true } }); return [o.a, o.b].join()'],
+    ['the target and the map evaluated once, in order', "let log = ''; const at = (k, v) => { log += k; return v }; const o = Object.defineProperties(at('o', {}), at('m', { a: { value: 3 } })); return log + o.a"],
+    ['a map of no keys', 'const m = {}; const o = { k: 4 }; return Object.defineProperties(o, m) === o ? o.k : 0'],
+  ]) for (const optimize of levels(0, 2)) is(jz(`export let f = () => { ${body} }`, { optimize }).exports.f(), new Function(body)(), `${label}, O${optimize}`)
 })
 
 // A binding that may be nullish holds no layout of its own (summary sidOf):

@@ -1364,6 +1364,9 @@ export function foldPrototypeStores(stmts) {
     return ['function', null, args.length > 1 ? [',', ...args] : args[0] ?? null, ['return', ['()', ['.', v, 'call'], args.length ? [',', 'this', ...args] : 'this']]]
   }
 
+  // A minifier's statement is a sequence: where a part of one stores on a prototype, each part is a statement of its own.
+  stmts = stmts.flatMap(st => Array.isArray(st) && st[0] === ',' && st.some((p, i) => i > 0 && storesOf(p, null)) ? st.slice(1) : [st])
+
   const isLiteral = (v) => Array.isArray(v) && (v[0] === 'bool' || v[0] == null && v.length === 2)
 
   // Every store of a name, in order; `early` where no instance precedes it: from the class's declaration on, only
