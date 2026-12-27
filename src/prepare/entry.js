@@ -45,6 +45,7 @@ import { fuseSparseMapReads } from './sparse-map.js'
 import { prepState, resetPrepState } from './state.js'
 import { splitReassigned } from './split-bindings.js'
 import { settleModules } from './module-eval.js'
+import { settleHostFunctions } from './host-functions.js'
 import { frameNode } from '../function.js'
 
 
@@ -237,6 +238,7 @@ export default function prepare(node) {
   // only once every module is prepared.
   if (ctx.features.resizable) for (const site of prepState.typedCtorSites) site[2] = [',', site[2], [, 0]]
   ast = wrapBuiltinValues(ast)
+  settleHostFunctions(ast)
   // Top-level functions referenced as first-class values (e.g. `let o = { fn: g }`,
   // `arr.push(g)`, `return g`) need trampoline emission, which depends on the fn
   // module's closure.table machinery. defFunc paths don't trigger fn-module load,

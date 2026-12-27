@@ -2163,9 +2163,8 @@ export const specializeFixedRestCalls = (programFacts) => {
 
   let changed = false
   for (const [key, sites] of sitesByKey) {
-    const [name, restNText] = key.split('/')
+    const name = sites[0].callee, restN = Number(key.slice(key.lastIndexOf('/') + 1))
     const func = ctx.funcs.map.get(name)
-    const restN = Number(restNText)
     const fixedParams = func.sig.params.slice(0, -1).map(p => ({ ...p }))
     const restName = func.rest
     const restParams = Array.from({ length: restN }, (_, i) => `${restName}${T}r${restN}_${i}`)

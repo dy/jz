@@ -283,7 +283,10 @@ export function pullStdlib(sec) {
   // A WASI host takes the module's memory export before it serves any call, one that
   // reads no memory too (`proc_exit`; wasmtime: "missing required memory export").
   const wasiImport = ctx.module.imports.some(i => i[1] === '"wasi_snapshot_preview1"')
-  const needsMemory = needsAlloc || explicitMemory || wasiImport || ctx.runtime.hostThrows || hostOps ||
+  // An export that takes a value of any kind is handed arrays, objects and long strings by the
+  // host, which writes them where the module could read them, one that only hands them on too.
+  const takesValues = ctx.transform.alloc !== false && ctx.funcs.list.some(f => f._exportI64?.p.length > 0)
+  const needsMemory = needsAlloc || explicitMemory || wasiImport || ctx.runtime.hostThrows || hostOps || takesValues ||
     dataLen() > (ctx.runtime.staticDataLen || 0) ||
     reachable.has('__ptr_type') ||
     [...reachable].some(n => MEM_OPS.test(realize(n))) ||

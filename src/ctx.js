@@ -526,10 +526,11 @@ export function reset(proto, globals, bridge) {
     rootExports: null,  // the program's export table while a nested module prepares (std host-boundary re-exports)
                         // Consulted by prepareModule before falling back to ctx.transform.parse(source).
     hostImports: null,
+    hostFns: new Map(),    // the host's functions the program imports, by its name for each: { mod, name, spec } (prepare/host-functions.js)
     hostImportValTypes: new Map(),
     keepsNothing: new Set(),   // `$name`s of runtime imports that keep nothing they are handed (bridge.js hostImport)
     callsNothing: new Set(),   // `$name`s of the runtime's own imports, which call no export (bridge.js hostImport)
-    ast: null,          // the module being prepared (root or bundled); host-import arity reads its call sites
+    ast: null,          // the module being prepared (root or bundled)
     resolvedModules: new Map(),
     importEdges: null,  // [importer spec (null: the entry), imported spec, lazy] (prepare/module-eval.js)
     nsValues: null,     // modules whose namespace a program reads as a value

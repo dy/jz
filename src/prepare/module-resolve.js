@@ -1,18 +1,17 @@
 /**
- * Host-import ABI, import.meta, module-init-fact recording, builtin-alias resolution,
+ * import.meta, module-init-fact recording, builtin-alias resolution,
  * namespace-import destructuring, namespace introspection, and module-source lookup
  * (moduleAstFor/isBundledModule) for prepareModule's recursive bundling.
  *
  * @module prepare/module-resolve
  */
 
-import { VAL } from '../reps.js'
 import { STD_SOURCES } from '../std/index.js'
 import { ctx, err, modOf, scopeKey } from '../ctx.js'
 import { isFuncRef } from '../ir.js'
 import { TIMER_NAMES, hasModule, includeForNamedCall, includeModule } from '../autoload.js'
 import { observeNodeFacts } from '../compile/program-facts.js'
-import { T, handlerArgs, walkAst } from '../ast.js'
+import { T, handlerArgs } from '../ast.js'
 import { shadowsBuiltin } from './closure-lift.js'
 import { stringValue } from './const-fold.js'
 import { patternItems } from './destructure.js'
@@ -21,57 +20,6 @@ import { isDeclared, resolveScope } from './scope.js'
 import { NS_CTORS, builtinMemberKey, scopes } from './state.js'
 
 
-
-const hostReturnValType = spec => {
-  if (!spec || typeof spec === 'function') return null
-  // Return type is the canonical string name ('number'/'string'/'bigint'/'f64').
-  // (Earlier this also accepted the constructor identity `ret === String` etc.,
-  // but that references host-only globals with no first-class value in jz — it
-  // broke self-compiling and was never used. String names are the portable form.)
-  const ret = spec.returns ?? spec.return ?? spec.result
-  if (ret === 'number' || ret === 'f64') return VAL.NUMBER
-  if (ret === 'string') return VAL.STRING
-  if (ret === 'bigint') return VAL.BIGINT
-  return null
-}
-
-/** Widest argument count `name(...)` is called with in the module being prepared; 0 when unknown. */
-const maxCallArity = (name) => {
-  let max = 0
-  walkAst(ctx.module.ast, { enter: (n) => {
-    if ((n[0] !== '()' && n[0] !== '?.()') || n[1] !== name) return
-    const raw = n[2]
-    const args = raw === undefined ? [] : Array.isArray(raw) && raw[0] === ',' ? raw.slice(1) : [raw]
-    if (args.some(a => Array.isArray(a) && a[0] === '...')) return
-    if (args.length > max) max = args.length
-  } })
-  return max
-}
-
-export const addHostImport = (mod, name, alias, spec) => {
-  // A numeric host constant (e.g. `Math.PI` via `{ imports: { math: Math } }`) has no callable
-  // ABI — record it so references fold to an f64 literal (see prep's identifier resolution) instead
-  // of emitting a 0-arg func import that can't be read as a value ("'PI' is not in scope").
-  if (typeof spec === 'number') {
-    if (!ctx.scope.hostConsts) ctx.scope.hostConsts = Object.create(null)  // name-keyed: prototype-less (see derive)
-    ctx.scope.hostConsts[alias] = spec
-    return
-  }
-  // Arity: the widest call site in the importing module, or the declared one when
-  // wider. `fn.length` alone drops arguments to variadic hosts (console.log is 0-ary).
-  const nParams = Math.max(typeof spec === 'function' ? spec.length : (spec?.params || 0), maxCallArity(alias))
-  // User-supplied imports carry NaN-boxed values via i64 (not f64) so V8 cannot
-  // canonicalize the NaN payload across the wasm↔JS function boundary —
-  // same hazard as env.print / __ext_*. Call sites wrap args with asI64()
-  // and unwrap the i64 return with f64.reinterpret_i64.
-  const params = Array(nParams).fill(['param', 'i64'])
-  if (!ctx.module.imports.some(i => i[3]?.[1] === `$${alias}`)) {
-    ctx.module.imports.push(['import', `"${mod}"`, `"${name}"`, ['func', `$${alias}`, ...params, ['result', 'i64']]])
-  }
-  ctx.scope.chain[alias] = alias
-  const vt = hostReturnValType(spec)
-  if (vt) ctx.module.hostImportValTypes.set(alias, vt)
-}
 
 export const isImportMeta = node => Array.isArray(node) && node[0] === '.' && node[1] === 'import' && node[2] === 'meta'
 export const isImportMetaProp = (node, prop) => Array.isArray(node) && node[0] === '.' && isImportMeta(node[1]) && node[2] === prop

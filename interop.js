@@ -2263,7 +2263,10 @@ const buildImports = (mod, opts, state) => {
     for (const name of Object.getOwnPropertyNames(fns)) {
       const spec = fns[name]
       const fn = typeof spec === 'function' ? spec : (spec && typeof spec === 'object' ? spec.fn : null)
-      if (typeof fn === 'function') imports[modName][name] = (...args) => hostRet(state, fn.call(fns, ...args.map(a => readHost(state, a))))
+      if (typeof fn !== 'function') continue
+      imports[modName][name] = (...args) => hostRet(state, fn.call(fns, ...args.map(a => readHost(state, a))))
+      // the same function handed its arguments as one list (src/prepare/host-functions.js)
+      imports[modName]['...' + name] = (list) => hostRet(state, fn.apply(fns, readHost(state, list)))
     }
   }
 

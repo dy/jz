@@ -29,6 +29,9 @@ export const keyName = (key) => {
  *  it for a helper), so one of the program's stands behind the mark. */
 export const liftedName = (name, id) => `${name.startsWith('__') ? T : ''}${keyName(name)}${T}lf${id}`
 
+/** The host's function an import calls, by the name the source imports (`log/env/2` is `log`: prepare/host-functions.js). */
+export const hostName = (name) => name.slice(name.startsWith(T) ? T.length : 0).split('/')[0]
+
 // Prepared, synthesized and specialized functions share one record layout.
 // Late result facts start empty; variants inherit them from their source.
 // `loc` is the body's source position when the record is made: a pass that

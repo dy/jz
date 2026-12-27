@@ -94,6 +94,7 @@
  */
 import { T, NONE, OP_NUM, intern, text, walk, node, str, num, push, clone, insertAfter, remove, fromWat } from '../ir/tape.js'
 import { T as MARK } from '../ast.js'
+import { hostName } from '../function.js'
 
 // JZ_DEBUG_POISON=1: a rewound frame overwrites what it frees, so a pointer
 // kept into it reads all ones where it would read what the freed block held
@@ -605,7 +606,7 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
         // imports keep nothing but a callback they schedule (`keepsNothing`,
         // bridge.js hostImport). A user import that takes an argument may
         // keep whatever it is handed.
-        if (imports.has(callee)) { if (T.next[T.a[id]] !== NONE && !EXT_READS.has(callee) && !keepsNothing.has(callee)) escapeAt(rec, id, 'calls ' + callee.slice(1) + ", the host's"); return }
+        if (imports.has(callee)) { if (T.next[T.a[id]] !== NONE && !EXT_READS.has(callee) && !keepsNothing.has(callee)) escapeAt(rec, id, 'calls ' + hostName(callee.slice(1)) + ", the host's"); return }
         rec.calls.add(callee)
         // A call that never returns (a throw helper, or one the code marks
         // unreachable after) allocates only on a path that leaves the frame
@@ -816,7 +817,7 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
         const callee = text(T.a[n])
         if (LOWERS.has(callee)) { why = 'lowers the flag'; return }
         if (callee === null || callee === ASKS || callee === MADE || callee === '$__alloc' || callee === '$__alloc_hdr' || callee === '$__alloc_hdr_n' || ARENA_SAFE.includes(callee) || CENSUS_SITED.test(callee)) return
-        if (imports.has(callee)) { if (T.next[T.a[n]] !== NONE && !EXT_READS.has(callee) && !keepsNothing.has(callee)) why = 'calls ' + callee.slice(1) + ", the host's"; return }
+        if (imports.has(callee)) { if (T.next[T.a[n]] !== NONE && !EXT_READS.has(callee) && !keepsNothing.has(callee)) why = 'calls ' + hostName(callee.slice(1)) + ", the host's"; return }
         const g = info.get(callee)
         if (g === undefined) why = 'calls ' + callee + ' (undefined)'
         else if (g.tapeUnsafe) why = 'calls ' + callee + ': ' + g.tapeWhy

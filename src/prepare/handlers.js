@@ -45,7 +45,8 @@ import { arrayLiteralItems, isDestructPattern, patternItems, simpleArrayPatternI
 import { mintLocal, moduleFunctions, reassignedNames } from './ident-purity.js'
 import { chainParts, logicalAssign, steppedTarget } from './conditionals.js'
 import { bindStaticConst, bindStaticGlobal, deleteStaticGlobal, hoistIndexedConstLiterals, invalidateMutatedArray, staticString, staticStringArrayValues, staticStringExpr, stringArrayValues } from './literals.js'
-import { INTRINSIC_CALLEES, addHostImport, builtinAliasKeyOf, bundledSource, foldImportMetaResolve, foldNamespaceIntrospection, importMetaUrl, isBundledModule, isImportMeta, isImportMetaProp, moduleAstFor, namespaceMemberAliases, namespaceMemberAssigns, namespaceModOf, recordModuleInitFacts, resolveImportMeta } from './module-resolve.js'
+import { addHostImport, hostCallee, hostMeta, hostNames, hostNamespace } from './host-functions.js'
+import { INTRINSIC_CALLEES, builtinAliasKeyOf, bundledSource, foldImportMetaResolve, foldNamespaceIntrospection, importMetaUrl, isBundledModule, isImportMeta, isImportMetaProp, moduleAstFor, namespaceMemberAliases, namespaceMemberAssigns, namespaceModOf, recordModuleInitFacts, resolveImportMeta } from './module-resolve.js'
 import { bindSchema, censusUnknownInitDecl, objLiteralSid } from './schema.js'
 import { importEdge, namespaceValue } from './module-eval.js'
 import { bindingNames, blockDeclNames, bodyCapturesName, declareGlobal, inlineArrayLen, isDeclared, namesAny, popScope, prescanBlockDecls, pushScope, resolveScope } from './scope.js'
@@ -327,7 +328,8 @@ function prepNode(node) {
     // Resolve through the live block scopes so a shadowing `let` of the same
     // name stays writable; module-level consts are guarded by emit's isConst.
     const target = scopes.length && isDeclared(name) ? resolveScope(name) : name
-    if (typeof target === 'string' && staticConstScopes.some(f => f[STATIC_CONSTS]?.has(target)))
+    if (typeof target === 'string' && (staticConstScopes.some(f => f[STATIC_CONSTS]?.has(target)) ||
+        target === name && !(scopes.length && isDeclared(name)) && (ctx.module.hostFns.has(ctx.scope.chain[name]) || ctx.scope.hostConsts?.[name] !== undefined)))
       err(`Assignment to constant '${name}' (TypeError in JS)`)
   }
   if (op == null) {
@@ -826,6 +828,10 @@ const handlers = {
         addHostImport(mod, 'default', specifiers, spec)
         return null
       }
+      if (Array.isArray(specifiers) && specifiers[0] === 'as' && specifiers[1] === '*') {
+        (ctx.module.namespaces ??= Object.create(null))[specifiers[2]] = hostNamespace(mod)
+        return null
+      }
       if (Array.isArray(specifiers) && specifiers[0] === '{}') {
         const inner = specifiers[1]
         if (inner == null) return null
@@ -917,11 +923,7 @@ const handlers = {
     // Register the binding and emit nothing; without this the name falls through
     // to `prep(decl)` below and compiles as a dead `global.get; drop` statement
     // while the export itself is silently lost.
-    if (typeof decl === 'string') {
-      const resolved = ctx.scope.chain[decl]
-      ctx.funcs.exports[exportName(decl)] = (resolved && resolved !== decl) ? resolved : decl
-      return null
-    }
+    if (typeof decl === 'string') return exportBinding(decl, decl)
     // export { name, name as alias } from './mod' or export * from './mod'
     if (Array.isArray(decl) && decl[0] === 'from') {
       const mod = decl[2]?.[1]
@@ -940,7 +942,7 @@ const handlers = {
         } else if (Array.isArray(decl[1]) && decl[1][0] === 'as' && decl[1][1] === '*') {
           // export * as ns from './mod' → the name is a namespace: an importer
           // binds it like `import * as ns` and resolves `ns.member` statically.
-          ctx.funcs.exports[exportName(moduleName(decl[1][2]))] = resolved.exports
+          return exportNamespace(moduleName(decl[1][2]), resolved.exports)
         } else if (Array.isArray(decl[1]) && decl[1][0] === '{}') {
           // export { a, b as c } from './mod'
           const inner = decl[1][1]
@@ -954,25 +956,36 @@ const handlers = {
             ctx.funcs.exports[exportName(alias)] = mangled
           }
         }
+        return null
       }
-      return null
+      // A module of the host's, or a builtin's: its names, imported and exported.
+      const host = !hasModule(mod) && ctx.module.hostImports?.[mod], ns = Array.isArray(decl[1]) && decl[1][0] === 'as' && decl[1][1] === '*'
+      if (!host && (ns || decl[1] === '*')) err(`\`export * from '${mod}'\`: ${hasModule(mod) ? 'name the exports taken of a built-in module (`export { a, b } from …`)' : `unknown module; provide it via { modules: { '${mod}': source } } or { imports: { '${mod}': {...} } }`}`)
+      if (ns) return exportNamespace(moduleName(decl[1][2]), hostNamespace(mod))
+      const inner = decl[1] === '*' ? null : decl[1]?.[1]
+      const items = decl[1] === '*' ? hostNames(mod).filter(name => name !== 'default' && !(name in ctx.funcs.exports)).map(name => [name, name])
+        : (Array.isArray(inner) && inner[0] === ',' ? inner.slice(1) : [inner]).filter(x => x != null)
+          .map(item => typeof item === 'string' || item[0] !== 'as' ? [item, moduleName(item)] : [item[1], moduleName(item[2])])
+      const out = [';']
+      for (const [name, alias] of items) {
+        const local = `${T}re${freshPrepareId()}`
+        handlers['from'](['{}', ['as', name, local]], decl[2])
+        const own = exportBinding(alias, local)
+        if (own != null) out.push(own)
+      }
+      return out.length > 1 ? out : null
     }
     // export { name1, name2 as alias } → register named exports
     if (Array.isArray(decl) && decl[0] === '{}') {
       const inner = decl[1]
       if (inner == null) return null
-      const items = Array.isArray(inner) && inner[0] === ',' ? inner.slice(1) : [inner]
+      const items = Array.isArray(inner) && inner[0] === ',' ? inner.slice(1) : [inner], out = [';']
       for (const item of items) {
-        if (typeof item === 'string') {
-          const resolved = ctx.scope.chain[item]
-          ctx.funcs.exports[exportName(item)] = (resolved && resolved !== item) ? resolved : item
-        } else if (Array.isArray(item) && item[0] === 'as') {
-          const source = item[1], alias = moduleName(item[2])
-          const resolved = ctx.scope.chain[source]
-          ctx.funcs.exports[exportName(alias)] = (resolved && resolved !== source) ? resolved : source
-        }
+        const own = typeof item === 'string' ? exportBinding(item, item)
+          : Array.isArray(item) && item[0] === 'as' ? exportBinding(moduleName(item[2]), item[1]) : null
+        if (own != null) out.push(own)
       }
-      return null
+      return out.length > 1 ? out : null
     }
     // export default expr → declare its captured value
     if (Array.isArray(decl) && decl[0] === 'default') {
@@ -1208,6 +1221,9 @@ const handlers = {
     // `Object.assign` of literals onto a literal written at the call makes one object: that literal.
     const assigned = callee === 'Object.assign' ? assignedLiteral(handlerArgs(args)) : null
     if (assigned) return prep(assigned)
+
+    // the host's function called with its arguments written out: its import of that many
+    if (ctx.module.hostFns.has(callee)) callee = hostCallee(callee, handlerArgs(args))
 
     const preppedArgs = args.filter(a => a != null).map(args.length === 1 ? prepSole : prep)
     for (const a of preppedArgs) {
@@ -1613,6 +1629,9 @@ const handlers = {
       return (promiseRecvNames.has(recv) && (obj[2] === 'then' || obj[2] === 'catch' || obj[2] === 'finally')) ||
         (withResolversRecvNames.has(recv) && (obj[2] === 'resolve' || obj[2] === 'reject'))
     })()
+    // what the host says of its own function
+    const meta = objKey === obj && typeof obj === 'string' ? hostMeta(ctx.scope.chain[obj], prop) : null
+    if (meta != null) { if (typeof meta === 'string') includeForStringValue(); return typeof meta === 'string' ? ['str', meta] : [, meta] }
     const isFuncValueRecv = obj === 'arguments' || hasFunc(objKey) || isFuncValueLocal(objKey) || isPromiseHelperPropRecv
     if (isFuncValueRecv && (prop === 'caller' || prop === 'callee'))
       err('`.caller`/`.callee` are prohibited: deprecated function stack introspection — jz has no equivalent; pass what you need as an explicit argument instead')
@@ -1624,6 +1643,13 @@ const handlers = {
     // A user binding named like a builtin namespace (`let Math = {…}`) shadows it
     // — read the property off the local value, not the builtin namespace table.
     if (shadowsBuiltin(obj)) { includeForProperty(prop); return ['.', prep(obj), prop] }
+    // A member of a host module named where it is read (`window.alert`), as its call resolves (resolveCallee).
+    if (typeof obj === 'string' && hasHostImport(obj, prop)) {
+      const spec = ctx.module.hostImports[obj][prop]
+      if (typeof spec === 'number') return [, spec]
+      includeForCallableValue()
+      return addHostImport(obj, prop, null, spec)
+    }
     // `.length`/`.name` of a function of the target, named bare (`Number.length`,
     // `parseInt.name`, a held `P.length`) or as a member of a namespace (`Math.max.length`,
     // `M.min.name`): jz has no function-object reflection. Before the namespace read below,
@@ -3074,9 +3100,7 @@ function resolveCallee(callee, args) {
     const key = typeof obj === 'string' && typeof prop === 'string' ? `${obj}.${prop}` : null
     if (key && hasHostImport(obj, prop)) {
       const spec = ctx.module.hostImports[obj][prop]
-      const alias = `${obj}$${prop}`
-      addHostImport(obj, prop, alias, spec)
-      return alias
+      return addHostImport(obj, prop, null, spec)
     }
     // (a name its module serves on this target: `process.exit` is WASI's, and a JS host's own `process` otherwise)
     if (key && includeForNamedCall(key) && ctx.core.emit[key] !== undefined) return sourceBuiltin(key)
@@ -3186,6 +3210,36 @@ function defFunc(name, node) {
   ctx.funcs.list.push(funcInfo)
   ctx.funcs.names.add(name)
   return true
+}
+
+/** `local`, a binding of the module or one it imports, exported as `name`. A builtin held under a
+ *  name (`const f = Math.sin; export { f }`, `export { sin } from 'math'`) and a number of the host's
+ *  have no storage of their own: the export is a constant of the module's that holds it, whose
+ *  declaration this returns. */
+function exportBinding(name, local) {
+  const bound = ctx.scope.chain[local], held = typeof bound === 'string' && bound !== local && !hasFunc(bound) ? heldName(bound) : null
+  if (ctx.module.namespaces?.[local]) return exportNamespace(name, ctx.module.namespaces[local])
+  const builtin = held != null ? held.includes('.') ? ctx.core.emit[held] !== undefined : namesTargetFn(held) : bound == null && ctx.scope.hostConsts?.[local] !== undefined
+  if (builtin) return exportHeld(name, local)
+  ctx.funcs.exports[exportName(name)] = bound || local
+  return null
+}
+
+/** `value` exported as `name`, held by a constant of the module's: its declaration. */
+function exportHeld(name, value) {
+  const exports = ctx.funcs.exports, key = exportName(name), own = `__ex${freshPrepareId()}`   // (a global: a T-named binding of the module's code is a local of its start)
+  exports[own] = true   // an exported alias is given storage (prepDecl)
+  const decl = prep(['const', ['=', own, value]])
+  exports[key] = typeof exports[own] === 'string' ? exports[own] : own
+  delete exports[own]
+  return decl
+}
+
+/** A module's namespace exported as `name`: a name importers read members of; from the entry, the object it is. */
+function exportNamespace(name, members) {
+  if (ctx.module.moduleStack.length === 0) return exportHeld(name, namespaceValue(members))
+  ctx.funcs.exports[exportName(name)] = members
+  return null
 }
 
 /** An export of a value binding (`export const K = 'abc'`, `export let n`,
@@ -3450,7 +3504,7 @@ function prepareModule(specifier, source) {
       // that other module's prefix (e.g. `__c$x`). Renaming it under our own
       // prefix would break in-module call sites that still reference the
       // original mangled name. Pass through verbatim.
-      if (val.includes('$') &&
+      if ((val.includes('$') || ctx.module.hostFns.has(val)) &&
           (ctx.funcs.list.some(f => f.name === val) || ctx.scope.globals.has(val))) {
         moduleExports.set(name, val); exported.set(name, val)
         continue
@@ -3470,7 +3524,7 @@ function prepareModule(specifier, source) {
     if (moduleExports.has(alias)) {
       // Already renamed as a named export
       moduleExports.set('default', moduleExports.get(alias)); exported.set('default', moduleExports.get(alias))
-    } else if (alias.startsWith(prefix + '$') || (alias.includes('$') &&
+    } else if (alias.startsWith(prefix + '$') || ((alias.includes('$') || ctx.module.hostFns.has(alias)) &&
         (ctx.funcs.list.some(f => f.name === alias) || ctx.scope.globals.has(alias)))) {
       // A module-level binding is declared under this module's prefix already, and
       // one imported from another module carries that module's: pass it through.

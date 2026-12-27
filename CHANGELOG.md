@@ -22,6 +22,10 @@
 - A callback runs in its walk whatever its shape: one that returns early, writes a parameter, takes it apart or gives it a default, makes a function, is handed over by its name, stands in another walk, walks a `Map` or a `Set`, or compares for `sort`. Those were calls through a table.
 - A loop over a `Float32Array` whose every step rounds to a single runs four lanes at a time, and `f32.map(x => x * 3)` with it.
 - `Math.abs(xs[i])` of an `Int32Array` runs in its own lanes, however the magnitude is spelled (`v < 0 ? -v : v`), and `-xs[i]` of any integer array does.
+- A host function hears the arguments the source gives it: held as a value (`xs.forEach(log)`, `const g = log`) it was called with none, `log(...args)` gave it the first alone, and after a wider call elsewhere in the program `log(1)` gave it `(1, undefined)`.
+- `import * as host from "host"`, `export { log } from "host"`, `export * from "host"` and `log.call(…)` work for the host's modules; an export of one was dropped without a word, one of a builtin too (`export { sin } from "math"`, `const f = Math.sin; export { f }`).
+- Two bundled modules that import one name from two host modules each call their own; one host was called for both.
+- An export that only hands its argument on (`x => x`, `x => log(x)`, `(...r) => r`) takes arrays, objects and long strings: an array or an object arrived as null, and a long string threw.
 - `f.length` ends at an array pattern's default (`([a] = [1], b) => …` has a length of 0) and at a default ahead of one; both counted 2.
 - A class called on a receiver (`C.call(this, x)`) is refused, as JavaScript throws there: it made an instance of its own and left the receiver as it was.
 - A constant a mask, a shift or a narrow store reads the low bits of is spelled by those bits: `Math.imul(k, 0x9e3779b1) & 16383` multiplies by -1615, one instruction on arm64 for two (bench/hashjoin).
