@@ -110,8 +110,8 @@ export function localsOf(list, bl) {
 }
 
 /** What is known of the values of a pass whose locals are `at` (localsOf). An environment is the
- *  locals set so far, the latest first. */
-export function facts({ defs, still }, types, consts) {
+ *  locals set so far, the latest first. `count()`: the loop's counter in a pass, { name, lo, hi }, or null. */
+export function facts({ defs, still }, types, consts, count = () => null) {
   // ---- values of the pass, one definition each ----
   // A cell is one definition of a local: its value `e` as of `env`, its lanes made where it stands
   // (`slot`) in each width asked for (`lanes`), its truth the same way (`masks`). `of`: another
@@ -132,6 +132,8 @@ export function facts({ defs, still }, types, consts) {
     if (op === 'call') return e[1] === '$__to_int32' ? 'i32' : 'f64'
     return COMPARE.test(op) || op.endsWith('.eqz') ? 'i32' : op.slice(0, 3)
   }
+  let counts
+  const counter = () => counts === undefined ? counts = count() : counts
   const fixed = new Map()
   const invariant = (e) => { let r = fixed.get(e); if (r === undefined) fixed.set(e, r = still(e)); return r }
 
@@ -159,6 +161,7 @@ export function facts({ defs, still }, types, consts) {
       const x = find(e[1], v)
       if (x) return rangeOfCell(x)
       if (defs.has(e[1])) return range(defs.get(e[1]), v)
+      if (types.get(e[1]) === 'i32' && counter()?.name === e[1]) return span(counter().lo, counter().hi)
       const k = consts?.get(e[1])
       return k != null ? k === k ? span(k, k, Number.isInteger(k)) : null : wordsOf().has(e[1]) ? LOCAL_WORD : null
     }
@@ -252,6 +255,16 @@ export function facts({ defs, still }, types, consts) {
     const p = choiceOf(e)
     return !!p && exact(p[0], under(v, p[2], true)) && exact(p[1], under(v, p[2], false))
   }
+  /** Whether a Number is +0 or above it: no -0, no NaN. */
+  const above = (e, v) => {
+    const op = e[0], f = op.slice(4), c = constValue(e)
+    if (c != null) return c > 0 || Object.is(c, 0)
+    if (op === 'local.get') { const x = find(e[1], v); return !!x && aboveCell(x) }
+    if (f === 'add' || f === 'mul') return above(e[1], v) && above(e[2], v) && whole53(range(e, v))
+    const r = f === 'sub' || f === 'convert_i32_s' || f === 'convert_i32_u' ? range(e, v) : null
+    return whole53(r) && r.lo >= 0 && (f !== 'sub' || above(e[1], v))
+  }
+  const aboveCell = (c) => c.serial ? false : c.of ? aboveCell(c.of) : c.cond ? aboveCell(c.a) && aboveCell(c.b) : above(c.e, c.env)
   const exactCell = (c) => c.exact ??= c.serial ? false : c.of ? exactCell(c.of) : c.cond ? exactCell(c.a) && exactCell(c.b) : exact(c.e, c.env)
   /** Whether a condition is 0 or 1 by its own form, a comparison or such joined. */
   const truth = (c, v) => {
@@ -264,17 +277,18 @@ export function facts({ defs, still }, types, consts) {
     const p = typeOf(c) === 'i32' ? choiceOf(c) : null
     return !!p && truth(p[0], v) && truth(p[1], v)
   }
-  return { cell, guardOf, guarding, find, bind, typeOf, invariant, rangeOfCell, wide, range, truncated, under, whole53, exact, truth }
+  return { cell, guardOf, guarding, find, bind, typeOf, invariant, rangeOfCell, wide, range, truncated, under, whole53, exact, above, truth }
 }
 
 // ---- The pass, settled ----
 
 /** The pass `list` with what its values decide taken: a comparison their ranges decide is its answer,
- *  a choice by it the arm it takes, the word of a Number that is whole its terms' own arithmetic, and
- *  a local nothing reads goes. `F`: the facts of the list; `from`: the accesses of the loop as written
+ *  a choice by it the arm it takes, the word of a Number that is whole its terms' own arithmetic, the
+ *  remainder of one not below zero by a power of two the low bits of that word, and a local nothing
+ *  reads goes. `F`: the facts of the list; `from`: the accesses of the loop as written
  *  each of the list's stands for, kept for the ones made here; `outside`: the locals read past the loop. */
 export function settled(list, F, from, outside) {
-  const { cell, find, bind, typeOf, wide, range, under, exact, truth, invariant } = F
+  const { cell, find, bind, typeOf, wide, range, under, exact, above, truth, invariant } = F
   const i32 = (k) => ['i32.const', k], answer = (n) => isI32Const(n) ? constNum(n) !== 0 : null
   // whether a condition holds in every pass (true), in none (false), or null
   const decided = (c, v) => {
@@ -331,6 +345,9 @@ export function settled(list, F, from, outside) {
     if (out && from.has(e)) from.set(out, from.get(e))
     const n = out ?? e, op = n[0]
     if (COMPARE.test(op) || op === 'i32.eqz') { const d = decided(n, v); return d == null ? n : i32(d ? 1 : 0) }
+    if (op === 'f64.copysign' && above(n[1], v) && above(n[2], v)) return n[1]
+    const k = op === 'f64.sub' ? dividesOut(n) : 0
+    if (k > 1 && k <= 2 ** 31 && Number.isInteger(Math.log2(k)) && exact(n[1], v) && above(n[1], v)) return ['f64.convert_i32_s', ['i32.and', word(n[1], v), i32(k - 1)]]
     if ((op === 'i32.and' || op === 'i32.or') && truth(n, v)) for (const k of [1, 2]) {
       const d = answer(n[k])
       if (d != null) return d === (op === 'i32.and') ? n[3 - k] : i32(d ? 1 : 0)

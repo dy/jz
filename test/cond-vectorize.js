@@ -43,6 +43,22 @@ test('cond-vectorize: a remainder by a constant holds its word, its lanes trunca
   is(f.match(/v128\.any_true/g), null, 'no strip asks whether a lane left the word')
 })
 
+test('cond-vectorize: a remainder by a power of two of what is not below zero is the low bits of its word', () => {
+  // (the first counts from a constant the code ahead of the loop sets, the last from below zero)
+  const src = `const o = new Float64Array(64)
+  export let made = (n) => Array.from({ length: n }, (_, i) => (i * 37 + 11) % 128).join()
+  export let down = (n, p) => { for (let i = p; i < n; i++) o[i + 8] = (i * 37) % 128; let h = ''; for (let i = 0; i < 64; i++) h += (Object.is(o[i], -0) ? '-0' : o[i]) + ','; return h }`
+  const want = oracle(src)
+  for (const optimize of ownedLevels(0, 2, 'speed')) {
+    const got = jz(src, { optimize }).exports
+    for (const n of [0, 1, 7, 40]) is(got.made(n), want.made(n), `made(${n}) at ${optimize}`)
+    for (const p of [0, 3, -8]) is(got.down(48, p), want.down(48, p), `from ${p} at ${optimize}`)
+  }
+  const f = (name) => funcWat(compile(src, { wat: true, optimize: 'speed' }), name, `${name}$exp`)
+  ok(/v128\.and/.test(f('made')) && !/f64x2\.(div|trunc)/.test(f('made')), 'the bits, no division')
+  ok(!/v128\.and\b/.test(f('down')), 'and a dividend that may be below zero keeps its sign')
+})
+
 test('cond-vectorize: clamp → i32x4', () => {
   pin('clamp', `export let run = () => {
     let a = new Int32Array(64); for (let i = 0; i < 64; i++) a[i] = (i * 5) & 127

@@ -38,6 +38,7 @@ import { tryPrefilter } from './prefilter.js'
 import { tryGeneralReduce, tryReduceBitExact, tryReduceReassoc } from './reduce.js'
 import { roots } from '../address.js'
 import { countsSigned, legal, localsHold } from './legality.js'
+import { constNum, isI32Const } from './addr-model.js'
 import { gateWaits, widenWaits, writesUnder } from './alias.js'
 import { canonicalizeIfBr, describeLoop, foldVecIdentities, matchBlockLoop, normalizeTransparentBlocks, stripScaffold, strips } from './scaffold.js'
 import { passCost } from './cost-model.js'
@@ -230,6 +231,27 @@ export function vectorizeLaneLocal(fn, opts = {}) {
     return live
   }
 
+  // What `name` holds where the last node of `chain` is entered, read off the statements ahead of
+  // it: the constant the nearest of them sets, a local's zero where none does; null for anything else.
+  const entryOf = (name, chain) => {
+    const sets = (n) => isArr(n) && (((n[0] === 'local.set' || n[0] === 'local.tee') && n[1] === name) || n.some(sets))
+    for (let d = chain.length - 1; d >= 0; d--) {
+      const [parent, idx] = chain[d]
+      for (let i = idx - 1; i > 0; i--) if (sets(parent[i])) return parent[i][0] === 'local.set' && isI32Const(parent[i][2]) ? constNum(parent[i][2]) : null
+      if (parent[0] === 'loop') return null
+    }
+    return fn.some(d => isArr(d) && d[0] === 'local' && d[1] === name) ? 0 : null
+  }
+  // The counter of the loop `desc` in a pass, { name, lo, hi }: as the emitter proved it, or from a
+  // constant start up to a signed bound; null where neither holds.
+  const countOf = (desc, bl, chain) => {
+    const h = desc.facts?.hull, name = desc.counter, x = desc.exit
+    if (h) return { name, lo: h.lo, hi: h.hi }
+    if (bl?.incVar !== name || bl.dir === -1 || x?.type !== 'i32' || !x.signed || x.rel !== '<' || x.shift) return null
+    const lo = entryOf(name, [...chain, [desc.blockNode, desc.blockNode.indexOf(desc.loopNode)]])
+    return lo == null ? null : { name, lo, hi: Math.max(lo, isI32Const(x.bound) ? constNum(x.bound) - 1 : 0x7ffffffe) }
+  }
+
   // Walk body recursively, inner loops first (post-order). A loop's lift waits until every
   // loop around it has been asked: a lowering of an enclosing loop (an outer strip over
   // pixels, an escape loop's pixels) reads its inner loop as written and takes the inner
@@ -349,7 +371,7 @@ export function vectorizeLaneLocal(fn, opts = {}) {
       }
       take('tryDivergentEscapeVectorize', tryDivergentEscapeVectorize(node, fnLocals, freshIdRef, op))
       take('tryMemCopyFill', of(tryMemCopyFill(bl, fnLocals, freshIdRef)))
-      take('tryMap', of(tryMap(getBlRun(), fnLocals, freshIdRef, { pure: pureFuncMap, consts: constLocals, singles: () => singles ??= singleLocals(fn) })))
+      take('tryMap', of(tryMap(getBlRun(), fnLocals, freshIdRef, { pure: pureFuncMap, consts: constLocals, singles: () => singles ??= singleLocals(fn), count: () => countOf(desc, bl, here) })))
       take('tryReduceReassoc', of(tryReduceReassoc(bl, fnLocals, freshIdRef, multiAcc)))
       take('tryReduceBitExact', of(tryReduceBitExact(bl, fnLocals, freshIdRef)))
       const loose = getBlLoose(), channels = channelScan(loose)

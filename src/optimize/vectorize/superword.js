@@ -1352,11 +1352,11 @@ const steady = (n, writes) => isI32Const(n) || (isLocalGet(n) && !writes.has(n[1
  * pass leaves in a local is its own, but for a flag (`if (…) found = 1`, landed past the strips) and
  * a value every pass sets, which the loop as written lands, the last pass left to it.
  */
-export function tryMap(bl, fnLocals, fresh, { pure = null, consts = null, singles = () => NONE } = {}) {
+export function tryMap(bl, fnLocals, fresh, { pure = null, consts = null, singles = () => NONE, count = undefined } = {}) {
   if (!bl || bl.hasGlobalSet || !steady(bl.bound, bl.writes)) return null
   const types = new Map(fnLocals), from = new Map(), flat = flatten(bl.body, types, fresh, pure, from)
   if (!flat?.length) return null
-  const list = settled(flat, facts(localsOf(flat, bl), types, consts), from, bl.outsideReads)
+  const list = settled(flat, facts(localsOf(flat, bl), types, consts, count), from, bl.outsideReads)
   const at = placesOf(list, localsOf(list, bl), bl)
   if (!at) return null
   const flags = new Map(), tails = new Set(), carried = new Set()
@@ -1377,7 +1377,7 @@ export function tryMap(bl, fnLocals, fresh, { pure = null, consts = null, single
   // The strips worth making: as many passes as the narrowest element fills a vector with, or fewer
   const widths = [...at.places.values()].map(p => BYTES[p.lane]), most = 16 / Math.min(8, ...widths)
   const gathers = [...at.places.values()].some(p => p.kind === 'each')
-  const F = facts(at, types, consts)
+  const F = facts(at, types, consts, count)
   let best = null
   for (let N = 2; N <= most; N *= 2) {
     for (const apart of gathers ? [false, true] : [false]) {
