@@ -219,7 +219,8 @@ test('field cse: the cursor and the buffer are read once an iteration', () => {
     do { const c = text[end++]; if (c === '(') depth++; else if (c === ')') depth-- } while (depth && end < text.length)
     loops.push(text.slice(at, end))
   }
-  const inner = loops.filter(l => !/\(loop/.test(l.slice(5)) && /f64\.store offset=16/.test(l))
+  // (not the walk that makes the bank)
+  const inner = loops.filter(l => !/\(loop/.test(l.slice(5)) && /f64\.store offset=16/.test(l) && !/\$__alloc/.test(l))
   ok(inner.length > 0, 'found the loop over the bank')
   for (const l of inner) ok((l.match(/f64\.load offset=8/g) || []).length === 1, `one read of the cursor, not ${(l.match(/f64\.load offset=8/g) || []).length}`)
 })

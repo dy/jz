@@ -143,22 +143,22 @@
  "watr/blocktype": {
   "typed_idx_tagged?": 1
  },
- "watr/~closure96": {
+ "watr/~closure95": {
   "typed_idx_tagged?": 2
  },
- "watr/~closure98": {
+ "watr/~closure97": {
+  "typed_idx_tagged?": 1
+ },
+ "watr/~closure99": {
   "typed_idx_tagged?": 1
  },
  "watr/~closure100": {
   "typed_idx_tagged?": 1
  },
- "watr/~closure101": {
+ "watr/~closure102": {
   "typed_idx_tagged?": 1
  },
- "watr/~closure103": {
-  "typed_idx_tagged?": 1
- },
- "watr/~closure107": {
+ "watr/~closure106": {
   "typed_idx_tagged?": 1
  },
  "watr/slebSize32": {
@@ -179,19 +179,19 @@
  "watr/shuffle": {
   "dyn_get_expr_t_h?": 1
  },
+ "watr/~closure175": {
+  "typed_idx_tagged?": 1
+ },
  "watr/~closure176": {
   "typed_idx_tagged?": 1
  },
- "watr/~closure177": {
+ "watr/~closure189": {
   "typed_idx_tagged?": 1
  },
- "watr/~closure190": {
+ "watr/~closure191": {
   "typed_idx_tagged?": 1
  },
  "watr/~closure192": {
-  "typed_idx_tagged?": 1
- },
- "watr/~closure193": {
   "typed_idx_tagged?": 1
  },
  "watr/~closure38": {
@@ -201,7 +201,7 @@
   "dyn_set?": 1,
   "to_num?": 1
  },
- "watr/~closure68": {
+ "watr/~closure67": {
   "typed_idx_tagged?": 1
  },
  "watr/pushRev.s0": {
@@ -231,20 +231,20 @@
  "watr/limits.s1": {
   "typed_idx_tagged?": 2
  },
- "watr/~closure103$s0": {
+ "watr/~closure102$s0": {
+  "typed_idx_tagged?": 2
+ },
+ "watr/~closure102$s1": {
   "typed_idx_tagged?": 2
  },
  "watr/~closure103$s1": {
-  "typed_idx_tagged?": 2
- },
- "watr/~closure104$s1": {
   "dyn_get_any?": 1,
   "typed_idx_tagged?": 1
  },
- "watr/~closure105$s0": {
+ "watr/~closure104$s0": {
   "typed_idx_tagged?": 2
  },
- "watr/~closure105$s1": {
+ "watr/~closure104$s1": {
   "typed_idx_tagged?": 1
  },
  "watr/normalize.s2": {
@@ -269,6 +269,9 @@
  },
  "watr/align.s6": {
   "typed_get_idx?": 2
+ },
+ "watr/metadataOffsets.s2": {
+  "to_num?": 1
  },
  "watr/try_table.s0": {
   "typed_idx_tagged?": 1
@@ -317,46 +320,46 @@
  "webaudio/AudioScheduledSourceNode._tick": {
   "typed_set_idx_tagged?": 19
  },
- "webaudio/~closure133": {
+ "webaudio/~closure121": {
   "typed_idx_tagged?": 5,
   "typed_set_idx_tagged?": 3
  },
- "webaudio/~closure136": {
+ "webaudio/~closure124": {
   "typed_idx_tagged?": 6,
   "typed_set_idx_tagged?": 3
  },
  "webaudio/i0": {
   "to_num?": 2
  },
- "webaudio/~closure135": {
+ "webaudio/~closure123": {
   "typed_idx_tagged?": 2,
   "typed_set_idx_tagged?": 1
  },
- "webaudio/~closure138": {
+ "webaudio/~closure126": {
   "typed_idx_tagged?": 8,
   "typed_set_idx_tagged?": 4
  },
- "webaudio/~closure139": {
+ "webaudio/~closure127": {
   "typed_idx_tagged?": 4,
   "typed_set_idx_tagged?": 1
  },
- "webaudio/~closure140": {
+ "webaudio/~closure128": {
   "typed_idx_tagged?": 8,
   "typed_set_idx_tagged?": 1
  },
- "webaudio/~closure141": {
+ "webaudio/~closure129": {
   "typed_idx_tagged?": 10,
   "typed_set_idx_tagged?": 3
  },
- "webaudio/~closure142": {
+ "webaudio/~closure130": {
   "typed_idx_tagged?": 10,
   "typed_set_idx_tagged?": 1
  },
- "webaudio/~closure143": {
+ "webaudio/~closure131": {
   "typed_idx_tagged?": 13,
   "typed_set_idx_tagged?": 3
  },
- "webaudio/~closure144": {
+ "webaudio/~closure132": {
   "typed_idx_tagged?": 10,
   "typed_set_idx_tagged?": 4
  },
@@ -523,6 +526,7 @@
  },
  "webaudio/OfflineAudioContext._continueRendering.s16": {
   "dyn_get_any?": 1,
+  "dyn_get_any_t_h?": 2,
   "typed_idx_tagged?": 1
  },
  "webaudio/OfflineAudioContext._continueRendering.s21": {

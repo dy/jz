@@ -278,6 +278,7 @@ const TESTS = [
   'exit-tests',
   'still-loads',
   'still-runs',
+  'walk-callbacks',
   'low-bits',
   'pair-tests',
   'carry-keys',

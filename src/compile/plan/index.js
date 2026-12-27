@@ -77,6 +77,7 @@ import { joinExitTests, exitTestCandidates } from './exit-tests.js'
 import { foldKindTests } from './fold-kind-tests.js'
 import { viewGuardedTyped } from './guard-views.js'
 import { inlineHotInternalCalls, inlineLocalLambdas, specializeFixedRestCalls } from './inline.js'
+import { callNamedCallbacks, plainCallbacks } from './callbacks.js'
 import { laneRecordParams } from './lanes.js'
 import { splitCharScanLoops, splitArrayScanLoops } from './loops.js'
 import { guardConstants, canonicalizeCountedLoops, adoptLoopCounters, unitWalks, wordStarts } from './counted-loops.js'
@@ -238,6 +239,8 @@ export default function plan(ast, profiler, summarize) {
       for (let round = 0; round < 8 && specializeCalledArgs(facts(), ast); round++) any = _dirty = true
       return any
     }),
+    // A walk handed a function by its name calls it, directly.
+    () => { if (optimized) resweep('callNamedCallbacks', () => callNamedCallbacks(ast)) },
     // A parameter called or read through, given different closures by different calls: a copy per set of
     // them, summarized at once: the passes below read each copy's parameter, result and loops by its kinds.
     () => resweep('splitByClosureArgs', () => splitByClosureArgs(facts())),
@@ -267,6 +270,8 @@ export default function plan(ast, profiler, summarize) {
     // captured: in its caller those are names for one value too.
     () => sweep('inlineLocalLambdas', () => (lambdas = inlineLocalLambdas())),
     () => { if (lambdas) joinSeams() },
+    // The callback of an array's walk, its early returns and the parameters it writes lowered: the walk runs it in place.
+    () => { if (optimized) resweep('plainCallbacks', () => plainCallbacks(ast)) },
     // A spliced method's body reads its tested receiver as the marker of the test: a member of
     // it is the receiver's own, read by the receiver's class as the caller's code reads one.
     () => { if (spliced || lambdas) sweep('settleTestedReceivers', settleTestedReceivers) },

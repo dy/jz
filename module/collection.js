@@ -36,7 +36,7 @@ import { sameValueZeroIdentityChain, mapHashStringArm, mapHashBigintArm } from '
 import { trySlotUpdate } from '../src/compile/slot-update.js'
 import { sitesOn } from './core/stub-log.js'
 import { provenTable, keyForm } from './collection/forms.js'
-import { captureCallback } from './array/callback.js'
+import { arrArg, makeCallback } from './array/callback.js'
 import { demandHostReceiver, mayHoldHostValue } from '../src/compile/func-exports.js'
 import { ENUM_DATA, ENUM_GET, ownKeys, presentKeys, inheritingSids, viewsOn, accessorTable, hasSchemaRow } from './schema.js'
 import { ACCESSOR_CALL } from '../src/compile/emit/accessor-call.js'
@@ -1173,13 +1173,10 @@ export default (ctx) => {
 
   // Map/Set forEach(cb): invoke cb(value, key) per live entry in insertion order.
   // Map yields (value=val@16, key=key@8); Set yields (value=key@8, key@8) — the
-  // spec passes the element as both value and key. The trailing collection arg is
-  // dropped (as array/typedarray forEach drop the array arg) so we never exceed
-  // the uniform closure width (forEach autoloads array → closure floor 2). Uses
-  // the closure-call path like typedarray:forEach — forEach isn't a hot path.
+  // spec passes the element as both value and key, and the collection third. An
+  // arrow of plain value runs in the walk (array/callback.js makeCallback).
   const collForEach = (stride, valOff, keyOff) => (expr, fn, thisArg) => {
-    const t = temp('fe'), cb = temp('fecb')
-    const callback = captureCallback(fn, cb, thisArg)
+    const t = temp('fe'), callback = makeCallback(fn, null, null, thisArg)
     const c = newCursor(), id = freshId(ctx), recv = () => typed(['local.get', `$${t}`], 'f64')
     // Live, as for…of: the cursor takes each entry the table holds as the walk
     // reaches it, so a callback's deletes and additions are seen.
@@ -1190,7 +1187,7 @@ export default (ctx) => {
       ['local.set', `$${c.s}`, ['i32.const', 0]],
       ['block', `$febrk${id}`, ['loop', `$feloop${id}`,
         ['br_if', `$febrk${id}`, ['i32.eqz', cursorCall(c, recv(), stride)]],
-        ['drop', asF64(callback.call([cursorField(c, valOff), cursorField(c, keyOff), recv()]))],
+        ...callback.run([cursorField(c, valOff), cursorField(c, keyOff), arrArg(callback, recv())]),
         ['br', `$feloop${id}`]]],
       undefExpr()], 'f64')
   }

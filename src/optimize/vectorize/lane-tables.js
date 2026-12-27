@@ -115,8 +115,8 @@ export const LANE_PURE = {
 // scalar as `f64.convert_i32_{s,u}(<intload>(addr))`; lift to: load `lanes` ints,
 // widen to i32x4 (`steps`, applied innermost-first, extend as the load does), then
 // convert as the scalar converts (CONVERT_LANES).
-// `lossy`: i32→f32 rounds (the scalar converts via exact f64 then demotes — double
-// rounding differs by ≤1 ulp), so it needs relaxedFloat; i8/i16 are exact in f32.
+// `lossy`: an i32 that f64 code reads on rounds in an f32 lane, so it needs relaxedFloat; i8/i16 are
+// exact in f32. (`f32.convert_i32_s`, the conversion a store rounds at once, rounds as its lane does.)
 export const INT_WIDEN_F32 = {
   'i32.load':     { load: 'v128.load',        steps: [],                                                  lossy: true },
   'i32.load16_s': { load: 'v128.load64_zero', steps: ['i32x4.extend_low_i16x8_s'],                        lossy: false },
@@ -130,7 +130,8 @@ export const INT_WIDEN_F32 = {
 // only how it widens to an i32 (the load's own extension above): a Uint32Array element loads as
 // the same `i32.load` an Int32Array's does, its value 0 to 2^32 - 1 the `_u` conversion's alone.
 export const CONVERT_LANES = {
-  f32: { 'f64.convert_i32_s': 'f32x4.convert_i32x4_s', 'f64.convert_i32_u': 'f32x4.convert_i32x4_u' },
+  f32: { 'f64.convert_i32_s': 'f32x4.convert_i32x4_s', 'f64.convert_i32_u': 'f32x4.convert_i32x4_u',
+    'f32.convert_i32_s': 'f32x4.convert_i32x4_s', 'f32.convert_i32_u': 'f32x4.convert_i32x4_u' },
   f64: { 'f64.convert_i32_s': 'f64x2.convert_low_i32x4_s', 'f64.convert_i32_u': 'f64x2.convert_low_i32x4_u' },
 }
 

@@ -158,9 +158,9 @@ const lambdaMembers = (body) => {
   return fold(body)
 }
 
-// `n` with every read of a key of `to` its value; a store of one to itself and a declarator of one are gone.
-// A node made over stands where the node it replaces stood.
-const substitute = (n, to) => {
+/** `n` with every read of a key of `to` its value; a store of one to itself and a declarator of one are gone.
+ *  A node made over stands where the node it replaces stood. */
+export const substitute = (n, to) => {
   if (typeof n === 'string') { const v = to.get(n); return v === undefined ? n : isArr(v) ? v.slice() : v }
   if (!isArr(n) || n[0] === 'str' || n[0] == null) return n
   const op = n[0]
@@ -203,7 +203,8 @@ const substitute = (n, to) => {
 // The nodes a declaration in is scoped to: a block, and a loop's head.
 const opens = (n) => n[0] === '{}' || n[0] === 'for'
 
-const aliasesIn = (f) => {
+/** The body of `f` with each such name read as what it stands for. */
+export const aliasesIn = (f) => {
   const body = f.body
   const params = new Set(f.sig.params.map(p => p.name))
   // a binding declared from a name under a guard that narrows it (a loop versioned on

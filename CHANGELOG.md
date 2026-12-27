@@ -19,6 +19,10 @@
 - An element taken by `xs.at(i)`, `pop` or `find` and stored through (`xs.at(-1).k = v`) is still the array's where some array holds a method of that name as its own: the store went unseen, and a Map read afterwards could be taken for a Set.
 - A name a guard proved keeps its kind past a store on one path: after `if (typeof x !== 'string') throw …`, `if (x[0] === '#') x = x.slice(1)` leaves a string, and what is read from it needs no test.
 - A source that is no string is named as one (`compile(readFileSync(p))`: "a source is a string; got bytes (read the file as text)"); it was reported as a bug in jz.
+- A callback runs in its walk whatever its shape: one that returns early, writes a parameter, takes it apart or gives it a default, makes a function, is handed over by its name, stands in another walk, walks a `Map` or a `Set`, or compares for `sort`. Those were calls through a table.
+- A loop over a `Float32Array` whose every step rounds to a single runs four lanes at a time, and `f32.map(x => x * 3)` with it.
+- `Math.abs(xs[i])` of an `Int32Array` runs in its own lanes, however the magnitude is spelled (`v < 0 ? -v : v`), and `-xs[i]` of any integer array does.
+- `f.length` ends at an array pattern's default (`([a] = [1], b) => …` has a length of 0) and at a default ahead of one; both counted 2.
 - A class called on a receiver (`C.call(this, x)`) is refused, as JavaScript throws there: it made an instance of its own and left the receiver as it was.
 - A constant a mask, a shift or a narrow store reads the low bits of is spelled by those bits: `Math.imul(k, 0x9e3779b1) & 16383` multiplies by -1615, one instruction on arm64 for two (bench/hashjoin).
 - Work every round of a loop repeats runs once, ahead of it: an inner loop from the same start over arrays the loop does not write, or a call that only computes. `for (…) h = mix(h, dot(a, b))` sums its product once (bench/dotprod, bench/poly). A loop that reads a clock beside the work keeps it.

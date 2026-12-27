@@ -20,11 +20,11 @@ export const registerEarlyExit = () => {
     const exit = `$exit${freshId(ctx)}`
     const reps = callbackArgReps(arr), mayMiss = visitMissing && (recv.len < 0 || !recv.dense)
     if (mayMiss) reps[0] = null
-    const cb = makeCallback(fn, reps, mayMiss ? null : callbackElem(arr), thisArg)
+    const cb = makeCallback(fn, reps, mayMiss ? null : callbackElem(arr), thisArg, 1)
     const loop = callbackLoop(recv, (_ptr, _len, i, item) => [
       ['if', test(cb, i, item, recv),
         ['then', ['local.set', `$${r}`, onMatch(cb, i, item)], ['br', exit]]]
-    ], undefined, undefined, reverse, { visitMissing })
+    ], undefined, undefined, reverse, { visitMissing }, cb)
     return typed(['block', ['result', 'f64'],
       recv.setup,
       cb.setup, cb.check,

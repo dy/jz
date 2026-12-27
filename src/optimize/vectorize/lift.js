@@ -2,7 +2,7 @@ import { cloneNode, isLeaf, nodeEqual, walkAst } from '../../ast.js'
 import { guardedInt32Operand } from '../../ir/numeric.js'
 import { constNum, hasBranchOrReturn, hasSideEffect, isI32Const, isLocalGet, matchMirrorAddr } from './addr-model.js'
 import { aosAddrPair, aosGather, aosStore, getOrAllocLanedLocal } from './aos.js'
-import { matchCanonBlock, matchCanonSelect } from './idioms.js'
+import { matchCanonBlock, matchCanonSelect, matchMagnitude } from './idioms.js'
 import { inlinePureCallExpr } from './inline-pure.js'
 import { CONVERT_LANES, INT_WIDEN_F32, LANE_COMPARE, LANE_INFO, LANE_PURE, LOAD_OPS, PPC_CALL2, STORE_OPS } from './lane-tables.js'
 import { isArr } from './node-utils.js'
@@ -866,12 +866,17 @@ export function liftExprV(expr, ctx) {
   // the f64 lane selected by floatLane.
   if (ctx.laneType === 'f32') {
     if (op === 'f64.promote_f32') return liftExprV(expr[1], ctx)
-    if (op === 'f32.demote_f64') return liftExprV(expr[1], ctx)
+    if (op === 'f32.demote_f64') {
+      // (a value every lane shares is rounded once)
+      const v = expr[1]
+      if (isArr(v) && v[0] === 'local.get' && ctx.localKind.get(v[1]) === 'invariant' && ctx.fnLocals?.get(v[1]) === 'f64') return ['f32x4.splat', expr]
+      return liftExprV(v, ctx)
+    }
     // int→f32 widening load: `f64.convert_i32_{s,u}(<intload>(addr))` → load 4 ints,
     // widen to i32x4, f32x4.convert. i8/i16 are exact in f32; i32 rounds (gated).
-    if ((op === 'f64.convert_i32_s' || op === 'f64.convert_i32_u') && isArr(expr[1]) && INT_WIDEN_F32[expr[1][0]]) {
+    if (CONVERT_LANES.f32[op] && isArr(expr[1]) && INT_WIDEN_F32[expr[1][0]]) {
       const ld = expr[1], w = INT_WIDEN_F32[ld[0]]
-      if (w.lossy && !vecState.relaxF32) return liftFail(ctx, `${ld[0]}→f32 SIMD rounds (i32 exceeds f32 mantissa) — needs relaxedFloat`)
+      if (w.lossy && op.startsWith('f64') && !vecState.relaxF32) return liftFail(ctx, `${ld[0]}→f32 SIMD rounds (i32 exceeds f32 mantissa) — needs relaxedFloat`)
       const addr = typeof ld[1] === 'string' && ld[1].startsWith('offset=') ? [w.load, ld[1], ld[2]] : [w.load, ld[1]]
       let v = addr
       for (const step of w.steps) v = [step, v]
@@ -881,7 +886,8 @@ export function liftExprV(expr, ctx) {
       // (a constant single precision holds is itself in the lane; another rounds there)
       const v = constValue(expr[1])
       if (!vecState.relaxF32 && !(v !== null && Math.fround(v) === v)) return liftFail(ctx, 'f64 constant in f32 lane needs relaxedFloat (f32 round of the constant)')
-      return ['f32x4.splat', ['f32.const', expr[1]]]
+      // (a NaN's payload, an undefined's, is no part of a lane's Number and does not fit its width)
+      return ['f32x4.splat', ['f32.const', typeof expr[1] === 'string' && expr[1].startsWith('nan:') ? 'nan' : expr[1]]]
     }
     if (op === 'f64.neg' || op === 'f64.abs') return ['f32x4.' + op.slice(4), liftExprV(expr[1], ctx)]
   }
@@ -1011,6 +1017,8 @@ export function liftExprV(expr, ctx) {
       const pv = peeled && liftAddSubOfConverts(peeled, ctx)
       if (pv) return pv
     }
+    const word = matchMagnitude(expr)
+    if (word) { const v = liftExprV(word, ctx); return ctx.fail ? null : ['i32x4.abs', v] }
   }
 
   // NaN-canonicalization wrapper (float lanes only; integer lanes never carry

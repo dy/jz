@@ -643,9 +643,10 @@ export function narrowInts(fn, assume = null, expand = true, words = 'wide', kno
     if (r && whole(r.x) && r.again.every(pure)) { const x = divisor(r.x, r.k); return as([x + '.rem_s', I(r.x, x), konst(r.k, x)], x, w) }
     if (op in ARITH) return whole(e[1]) && whole(e[2]) ? [w + '.' + ARITH[op], I(e[1], w), I(e[2], w)] : truncated(F(e), w, e)
     if (ROUND.has(op)) return whole(e[1]) ? I(e[1], w) : truncated(F(e), w, e)
-    if (op === 'f64.neg' && whole(e[1])) { const x = widthOf(e, e[1]); return as([x + '.sub', konst(0, x), I(e[1], x)], x, w) }
+    if (op === 'f64.neg' && whole(e[1])) return [w + '.sub', konst(0, w), I(e[1], w)]
     if (op === 'f64.abs' && whole(e[1])) {
-      const x = widthOf(e, e[1]), t = temp(x)
+      // a word's magnitude is its own low word, 2^31 among them
+      const x = widthOf(e[1]) === 'i32' ? w : 'i64', t = temp(x)
       return as(['select', ['local.tee', t, I(e[1], x)], [x + '.sub', konst(0, x), ['local.get', t]], [x + '.ge_s', ['local.get', t], konst(0, x)]], x, w)
     }
     if ((op === 'f64.min' || op === 'f64.max') && whole(e[1]) && whole(e[2])) {

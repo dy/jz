@@ -40,7 +40,7 @@ import { isNullable, receiverMayMiss } from '../src/summary/kind.js'
 import { activeBoundsAssumption, activeBoundsFrame } from '../src/type/canonical-bounds.js'
 import { frameNode } from '../src/function.js'
 import { requireReceiverWat, throwCodeName } from './core/error-object.js'
-import { captureCallback, makeCallback, callbackElem, idxArg, arrArg, sortComparator } from './array/callback.js'
+import { captureCallback, makeCallback, numberOf, callbackElem, idxArg, arrArg, roundsInside, sortComparator } from './array/callback.js'
 import { runsInPlace } from '../src/compile/in-place.js'
 import { typedStoreHeadWat } from './array.js'
 import { heapScratch, mergeSortIR } from './array/sort.js'
@@ -78,7 +78,6 @@ import { STRIDE, SHIFT, LOAD, STORE } from './typedarray/elem-tables.js'
 // narrower modulus. Plain `i32.trunc_f64_*` trapped out of range and the
 // saturating `asI32` clamped (4e9 must wrap to -294967296, not INT32_MAX).
 
-import { analyzeSimd, genSimdMap } from './typedarray/simd-map.js'
 import { dataAlign, dataPush, dataLen, dataRecord } from '../src/static-data.js'
 import { nonNegIntLiteral, int32 } from '../src/static.js'
 
@@ -2400,41 +2399,46 @@ export default (ctx) => {
     inc('__typed_sort')
     return typed(['call', '$__typed_sort', asI64(arrValIR)], 'f64')
   }
-  const emitTypedSort = (arrValIR, fn, r = null) => {
+  const emitTypedSort = (arr, arrValIR, fn, r = null) => {
     const cmp = sortComparator(fn)
     if (cmp == null) return defaultTypedSort(arrValIR, r)
     // With a comparator: the elements out into a scratch of doubles, merge
     // sorted stably by the comparator (module/array/sort.js), and written back.
     // One the summary cannot prove callable is tested first: undefined takes
     // the default order, any other non-function throws a TypeError.
-    inc('__len', '__typed_get_idx', '__typed_elem_arg', '__typed_set_idx')
-    const arrL = temp('tsa'), cbL = temp('tsf'), cb = captureCallback(cmp.fn, cbL)
-    const len = tempI32('tsn'), i = tempI32('tsi'), buf = tempI32('tsb'), tmp = tempI32('tst')
-    const get = (n) => ['local.get', `$${n}`]
+    const arrL = temp('tsa'), cb = cmp.callable ? typedCallback(arr, cmp.fn, temp('tsf')) : captureCallback(cmp.fn)
+    const len = tempI32('tsn'), i = tempI32('tsi'), buf = tempI32('tsb'), tmp = tempI32('tst'), data = tempI32('tsp')
+    const get = (n) => ['local.get', `$${n}`], recv = () => typed(get(arrL), 'f64')
     const ptr = () => ['i64.reinterpret_f64', get(arrL)]
+    // A receiver of one kind of Number reads and writes its elements where they lie (one a resizable buffer
+    // may shorten under the comparator by the runtime's accessors, as one of open kind).
+    const own = r && !r.isBigInt && !ctx.features.resizable
+    if (!own) inc('__len', '__typed_get_idx', '__typed_elem_arg', '__typed_set_idx')
     // The comparator's operands enter its slots as closure arguments (a BigInt boxed).
-    const argOf = v => typedElemArg(ptr(), v)
+    const argOf = a => { const v = typed(['f64.load', a], 'f64'); return own ? v : typedElemArg(ptr(), v) }
     const at = (k) => ['i32.add', get(buf), ['i32.shl', get(k), ['i32.const', 3]]]
+    const cell = () => ['i32.add', get(data), ['i32.shl', get(i), ['i32.const', SHIFT[r.et]]]]
+    const load = own ? staticElemArg(r, typed(elemLoadIR(r, cell()), 'f64')) : ['call', '$__typed_get_idx', ptr(), get(i)]
+    const store = own ? elemStoreIR(r, cell(), typed(['f64.load', at(i)], 'f64'))
+      : ['drop', ['call', '$__typed_set_idx', ptr(), get(i), ['f64.load', at(i)]]]
     const scratch = heapScratch(buf, ['i32.shl', get(len), ['i32.const', 4]])
     const each = (body) => walk(i, get(len), body)
-    const after = (a, b) => ['f64.gt',
-      asF64(ctx.closure.call(typed(get(cbL), 'f64'), [argOf(typed(['f64.load', a], 'f64')), argOf(typed(['f64.load', b], 'f64'))])),
-      ['f64.const', 0]]
+    const base = own ? [['local.set', `$${data}`, typedDataAddr(recv(), r.isView)]] : []
     const sorted = [
-      ['local.set', `$${len}`, ['call', '$__len', ptr()]],
+      ['local.set', `$${len}`, own ? typedLen(recv(), r.et, r.isView) : ['call', '$__len', ptr()]],
       ['if', ['i32.gt_s', get(len), ['i32.const', 1]], ['then',
         ...scratch.take,
         ['local.set', `$${tmp}`, ['i32.add', get(buf), ['i32.shl', get(len), ['i32.const', 3]]]],
-        ...each([['f64.store', at(i), ['call', '$__typed_get_idx', ptr(), get(i)]]]),
-        mergeSortIR(buf, tmp, len, 3, after),
-        ...each([['drop', ['call', '$__typed_set_idx', ptr(), get(i), ['f64.load', at(i)]]]]),
+        ...base, ...each([['f64.store', at(i), load]]),
+        mergeSortIR(buf, tmp, len, 3, (a, b) => ['f64.gt', cb.num([argOf(a), argOf(b)]), ['f64.const', 0]]),
+        ...base, ...each([store]),
         scratch.release]],
       get(arrL)]
     return typed(['block', ['result', 'f64'],
       ['local.set', `$${arrL}`, asF64(arrValIR)],
       cb.setup,
       ...(cmp.callable ? sorted : [['if', ['result', 'f64'], isUndef(cb.value),
-        ['then', defaultTypedSort(typed(get(arrL), 'f64'), r)],
+        ['then', defaultTypedSort(recv(), r)],
         ['else', cb.check, ...sorted]]])], 'f64')
   }
   // `a.subarray(lo, hi).sort()` as a statement: the view is made to be sorted
@@ -2463,7 +2467,7 @@ export default (ctx) => {
           ['i32.gt_s', ['local.get', `$${hi}`], ['local.get', `$${lo}`]]]]], 'void')
   }
   ctx.core.emit['.typed:sort'] = (arr, fn) => (fn == null && ctx.func._expect === 'void' ? sortRange(arr) : null) ??
-    emitTypedSort(emit(arr), fn, resolveElem(arr))
+    emitTypedSort(arr, emit(arr), fn, resolveElem(arr))
 
   // Type-aware TypedArray read: arr[i]. The DIRECT unchecked load is gated on the
   // structural in-bounds proof (inBoundsArrIdx — the same canonical `for (i=C≥0;
@@ -3254,92 +3258,23 @@ export default (ctx) => {
       undefExpr()], 'f64')
   }
 
-  // .map() on TypedArrays — SIMD auto-vectorization when pattern detected
+  // .map: the walk of the receiver's own kind, each value stored as `out[i] = v` stores it: the loop a source
+  // loop makes, for whatever reads one (the vectorizer among them). A BigInt element kind takes the run-time
+  // walk below, whose tagged store is right for its species.
   ctx.core.emit['.typed:map'] = (arr, fn, thisArg) => {
-    // Resolve element type + view-ness. `resolveElem` handles bare bindings AND
-    // chained method receivers (`xs.filter(…).map(…)`) by walking back to the
-    // root typedElem-tracked binding.
     const r = resolveElem(arr)
-    const elemType = r?.et
-    const isView = r?.isView
-    const elemName = r?.name
-
-    // Try SIMD: inline arrow with recognizable pattern (f16/clamped/BigInt
-    // decline — f16/clamped's element conversion is a call, not a lane op;
-    // BigInt lanes aren't a SIMD numeric kind at all. BigInt falls through
-    // past the scalar branch below too — see its own comment — down to the
-    // runtime aux-dispatch loop, which is species-correct for it. A build
-    // without SIMD, `simd: false`, takes the scalar branch.)
-    if (!ctx.transform.noSimd && thisArg === undefined && elemType != null && !r.isF16 && !r.isClamped && !r.isBigInt && Array.isArray(fn) && fn[0] === '=>') {
-      const [, rawParam, body] = fn
-      const param = Array.isArray(rawParam) && rawParam[0] === '()' ? rawParam[1] : rawParam
-      const pattern = analyzeSimd(body, param)
-
-      if (pattern) {
-        // One helper per (element type, op, constant), named by content: identical
-        // maps anywhere in the module share it and different ones never collide.
-        // (A per-function id — freshId counts per EmitFrame — named two functions'
-        // first maps both `__simd_map_0`, and the later registration replaced the
-        // earlier body: `a.map(x => x & 1.5)` computed `x & 33` from a sibling.)
-        const c = pattern.val
-        const constKey = c === undefined ? '' : '_' + (Object.is(c, -0) ? 'n0' : String(c).replaceAll('-', 'n').replaceAll('.', 'p'))
-        const funcName = `__simd_map_${elemType}_${pattern.op}${constKey}`
-        const wat = ctx.core.stdlib[funcName] || genSimdMap(funcName, elemType, pattern)
-        if (wat) {
-          ctx.core.stdlib[funcName] = wat
-          // __alloc_hdr_n: body-calls it directly (canonical 16-byte header
-          // alloc, replacing a prior hand-rolled 8-byte one — self-compile
-          // auto-scan can't be relied on for a dynamically-named factory
-          // function; see test/self-compile-includes.js).
-          inc(funcName, '__typed_data', '__len', '__alloc_hdr_n')
-          return typed(['call', `$${funcName}`, asI64(emit(arr))], 'f64')
-        }
-      }
-    }
-
-    // Scalar fallback: proper typed-array map (preserves element type).
-    // Excludes BigInt (r.isBigInt) — falls through to the runtime aux-dispatch
-    // loop below instead, the SAME species-correct path `.typed:filter`'s
-    // `!r || r.isBigInt` branch and typedLoop's dynamic fallback already use
-    // for BigInt: __typed_get_idx/__typed_set_idx roundtrip the raw i64 bits
-    // bit-exact (f64.reinterpret_i64), and that branch's aux mask already
-    // preserves TYPED_ELEM_BIGINT_FLAG when tagging the fresh result — so the
-    // output is correctly species'd as BigInt64Array/BigUint64Array (was:
-    // routed to generic Array.prototype.map above, which returns PTR.ARRAY —
-    // wrong species, even though the 8-byte payload itself survived unharmed).
-    if (elemType != null && !r.isBigInt) {
-      const av = temp('tma'), cb = temp('tmc'), tmr = temp('tmr')
-      const callback = typedCallback(arr, fn, cb, thisArg)
-      const va = typed(['local.get', `$${av}`], 'f64'), vr = typed(['local.get', `$${tmr}`], 'f64')
-      const len = tempI32('tml'), ptr = tempI32('tmp'), i = tempI32('tmi')
-      const stride = STRIDE[elemType], shift = SHIFT[elemType]
-      const dst = allocPtr({ type: PTR.TYPED, aux: typedAux(elemName),
-        len: ['i32.shl', ['local.get', `$${len}`], ['i32.const', shift]], stride: 1, tag: 'tmo' })
-      const out = dst.local
-
-      const loadElem = () => {
-        const off = ['i32.add', ['local.get', `$${ptr}`], ['i32.shl', ['local.get', `$${i}`], ['i32.const', shift]]]
-        return typed(elemLoadIR(r, off), 'f64')
-      }
-      const storeElem = (val) => {
-        const off = ['i32.add', ['local.get', `$${out}`], ['i32.shl', ['local.get', `$${i}`], ['i32.const', shift]]]
-        return elemStoreIR(r, off, val)
-      }
-
-      return typed(['block', ['result', 'f64'],
-        ['local.set', `$${av}`, asF64(emit(arr))],
-        callback.setup, callback.check,
-        ['local.set', `$${ptr}`, typedDataAddr(va, isView)],
-        ['local.set', `$${len}`, ['call', '$__len', ['i64.reinterpret_f64', asF64(va)]]],
-        dst.init,
-        ...walk(i, ['local.get', `$${len}`], [
-          // Callback receives (item, idx), matching the other non-reduce
-          // typed iteration emitters. Reduce alone uses the wider four-slot ABI.
-          // The result crosses the closure ABI as any value; the typed store
-          // coerces it (ToNumber: a boolean stores 1 or 0, not its atom).
-          ['local.set', `$${tmr}`, asF64(callback.call(itemArgs(callback, staticElemArg(r, loadElem()), i, va)))],
-          storeElem(asF64(ctx.core.stdlib['__to_num'] ? toNumF64(null, vr) : coerceAtomsToNum(vr)))]),
-        dst.ptr], 'f64')
+    if (r && !r.isBigInt) {
+      const callback = typedCallback(arr, fn, temp('tmc'), thisArg), shift = ['i32.const', SHIFT[r.et]]
+      let dst
+      const loop = typedLoop(arr, (load, i, len, _ptr, _exit, receiver, argOf) => {
+        // (every element is written before the view is anyone's to read: no zero fill)
+        dst ??= allocPtr({ type: PTR.TYPED, aux: typedAux(r.name), len: ['i32.shl', ['local.get', `$${len}`], shift], stride: 1, tag: 'tmo', fill: false })
+        const at = ['i32.add', ['local.get', `$${dst.local}`], ['i32.shl', ['local.get', `$${i}`], shift]]
+        return callback.into(itemArgs(callback, argOf(load()), i, receiver), (node, v) =>
+          [elemStoreIR(r, at, node != null && r.et >= 6 && !r.isF16 ? asF64(rawFloat(toNumF64(node, v))) : numberOf(node, v))])
+      }, false, callback)
+      const [recv, ptr, len, ...rounds] = loop.setup
+      return typed(['block', ['result', 'f64'], recv, callback.setup, callback.check, ptr, len, dst.init, ...rounds, dst.ptr], 'f64')
     }
 
     // Reached by TWO receiver shapes, both requiring the same runtime dance:
@@ -3465,7 +3400,7 @@ export default (ctx) => {
   // strings. `argOf(elemIR)` is the element's closure-argument form
   // (typedElemArg): a BigInt element boxes into the closure ABI's any slot, a
   // numeric one passes as itself.
-  const typedLoop = (arr, bodyFn, reverse = false) => {
+  const typedLoop = (arr, bodyFn, reverse = false, callback = null) => {
     const r = resolveElem(arr)
     const id = freshId(ctx)
     const exit = `$brk${id}`
@@ -3492,8 +3427,8 @@ export default (ctx) => {
         ['local.set', `$${arrLoc}`, asF64(va)],
         ['local.set', `$${ptr}`, typedDataAddr(arrValue, isView)],
         ['local.set', `$${len}`, known != null ? ['i32.const', known] : typedLen(arrValue, et, isView)],
-        ...walk(i, known != null ? ['i32.const', known] : ['local.get', `$${len}`],
-          visit(known, loadElem, i, len, ptr, exit, arrValue, argOf), { reverse, id })]
+        ...roundsInside(callback, ['local.get', `$${len}`], () => walk(i, known != null ? ['i32.const', known] : ['local.get', `$${len}`],
+          visit(known, loadElem, i, len, ptr, exit, arrValue, argOf), { reverse, id }))]
       return { setup, ptr, len, i, exit, et, isView, loadElem }
     }
     // Dynamic fallback: concrete element kind (or BigInt-ness) isn't provable
@@ -3563,7 +3498,7 @@ export default (ctx) => {
     const cbLoc = temp('tfc')
     const callback = typedCallback(arr, fn, cbLoc, thisArg)
     const loop = typedLoop(arr, (load, i, _len, _ptr, _exit, receiver, argOf) =>
-      callback.run(itemArgs(callback, argOf(load()), i, receiver)))
+      callback.run(itemArgs(callback, argOf(load()), i, receiver)), false, callback)
     if (!loop) return null
     return typed(['block', ['result', 'f64'],
       loop.setup[0], callback.setup, callback.check,
@@ -3595,7 +3530,7 @@ export default (ctx) => {
           : ['i32.eqz', ['local.get', `$${i}`]],
           ['then', ['local.set', `$${acc}`, argOf(load())]],
           ['else', step]]]
-    }, reverse)
+    }, reverse, callback)
     if (!loop) return null
     const out = typed(['block', ['result', 'f64'],
       loop.setup[0], // receiver before callback and initial-value arguments
@@ -3742,7 +3677,7 @@ export default (ctx) => {
             ...(returnIndex ? [] : [['local.set', `$${result}`, found(typed(['local.get', `$${itemLoc}`], 'f64'))]]),
             ['br', exit]]]
       ]
-    }, reverse)
+    }, reverse, callback)
     if (!loop) return null
     const out = typed(['block', ['result', 'f64'],
       loop.setup[0], callback.setup, callback.check,
@@ -3775,7 +3710,7 @@ export default (ctx) => {
         ['if', isEvery ? ['i32.eqz', test] : test,
           ['then', ['local.set', `$${result}`, ['i32.const', isEvery ? 0 : 1]], ['br', exit]]]
       ]
-    })
+    }, false, callback)
     if (!loop) return null
     return typed(['block', ['result', 'f64'],
       loop.setup[0], callback.setup, callback.check,
@@ -3860,7 +3795,7 @@ export default (ctx) => {
     const dst = allocPtr({ type: PTR.TYPED, aux: typedAux(r.name || ET_NAME[et]),
       len: ['i32.shl', ['local.get', `$${maxLen}`], ['i32.const', SHIFT[et]]],
       stride: 1, tag: 'tfd' })
-    const passes = truthyIR(callback.call(itemArgs(callback, staticElemArg(r, loadAt(srcPtr, srci)), srci, typed(['local.get', `$${arrLoc}`], 'f64'))))
+    const passes = () => truthyIR(callback.call(itemArgs(callback, staticElemArg(r, loadAt(srcPtr, srci)), srci, typed(['local.get', `$${arrLoc}`], 'f64'))))
     return typed(['block', ['result', 'f64'],
       ['local.set', `$${arrLoc}`, asF64(emit(arr))],
       callback.setup, callback.check,
@@ -3869,10 +3804,10 @@ export default (ctx) => {
       ['local.set', `$${maxLen}`, ['local.get', `$${srcLen}`]],
       dst.init,
       ['local.set', `$${count}`, ['i32.const', 0]],
-      ...walk(srci, ['local.get', `$${srcLen}`], [['if', passes,
+      ...roundsInside(callback, ['local.get', `$${srcLen}`], () => walk(srci, ['local.get', `$${srcLen}`], [['if', passes(),
         ['then',
           storeAt(dst.local, count, loadAt(srcPtr, srci)),
-          ['local.set', `$${count}`, ['i32.add', ['local.get', `$${count}`], ['i32.const', 1]]]]]]),
+          ['local.set', `$${count}`, ['i32.add', ['local.get', `$${count}`], ['i32.const', 1]]]]]])),
       // Patch byte-count header — __len reads from -8 then __typed_shift's by
       // the typed-elem stride, so we store `count * stride` bytes here.
       storeLen(['local.get', `$${dst.local}`],
@@ -3944,7 +3879,7 @@ export default (ctx) => {
   // The copy owns its data whether or not the receiver is a view.
   ctx.core.emit['.typed:toSorted'] = (arr, fn) => {
     const copy = ctx.core.emit['.typed:slice'](arr), r = resolveElem(arr)
-    return copy ? emitTypedSort(copy, fn, r && { ...r, isView: false }) : null
+    return copy ? emitTypedSort(arr, copy, fn, r && { ...r, isView: false }) : null
   }
 
   // .with(index, value) — a COPY with one element replaced (receiver unchanged). Negative

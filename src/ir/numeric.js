@@ -7,7 +7,7 @@
 
 import { ctx, err, inc, OPTF } from '../ctx.js'
 import { I32_MIN, I32_MAX, isLeaf, nodeEqual } from '../ast.js'
-import { typed } from './tag.js'
+import { typed, uncanonIR } from './tag.js'
 import { writesLocal } from './classify.js'
 import { ATOM, atomNanHex, TOMB_NAN } from '../../layout.js'
 import { temp, tempI32 } from './locals.js'
@@ -182,7 +182,7 @@ export const asI32 = n => {
   // mod-2^32 ring (narrowI32): the same value the wrap below yields, with no
   // conversion at all (`stream[r++]`'s index is `r − 1` over the incremented
   // local, not `wrap(trunc(f64(r) − 1))`).
-  const nw = narrowI32(n, true)
+  const nw = narrowI32(n, true, tempI32)
   if (nw) return nw.node
   // The i64 form throughout: exact for every value this boundary can carry,
   // and the fast one — V8's arm64 lowering of `i32.trunc_sat_f64_s` adds a
@@ -293,10 +293,15 @@ const wordMag = (x) => {
  * ToInt32 of the f64 quotient (error < ulp/2 < distance-to-integer for any i32
  * numerator); c ∈ {0,−1,1} are diverted (trap / INT_MIN trap / identity).
  *
+ * `local` names a fresh i32 local, for a form that reads an operand again (a
+ * magnitude); without one such an operand has to be a read of a local.
+ *
  * Returns {node (i32-typed), maxAbs, faithful} or null — callers use `.node`.
  */
-export const narrowI32 = (x, isRoot) => {
+export const narrowI32 = (x, isRoot, local = null) => {
   if (!Array.isArray(x)) return null
+  // A NaN brought to its one form (`canonOf`, the number before it): ToInt32 takes either to 0.
+  if (x.canonOf) return narrowI32(x.canonOf, isRoot, local)
   // `maskBound` (magnitude bound from `&`/`>>>` structure, defaulting to the full
   // i32 magnitude when it can't prove tighter) gives this leaf's REAL worst-case
   // value instead of the blanket i32 ceiling — so a masked leaf (bytebeat's
@@ -330,7 +335,7 @@ export const narrowI32 = (x, isRoot) => {
     const rem = x[1][1], sign = x[2][1]
     if (rem?.[0] === 'i32.rem_s' && rem[1]?.[0] === 'local.tee' &&
         sign?.[0] === 'local.get' && sign[1] === rem[1][1] &&
-        !writesLocal(rem[2], sign[1])) return narrowI32(x[1])
+        !writesLocal(rem[2], sign[1])) return narrowI32(x[1], false, local)
   }
   if (op === 'f64.convert_i32_s' || op === 'f64.convert_i32_u')
     // Peel — same as toI32's peephole. _u values ∈ [0, 2^32): the re-tag IS the
@@ -344,7 +349,7 @@ export const narrowI32 = (x, isRoot) => {
   if (op === 'f64.const' && typeof x[1] === 'number' && Number.isInteger(x[1]) && Math.abs(x[1]) < 2 ** 52)
     return { node: typed(['i32.const', x[1] | 0], 'i32'), maxAbs: Math.abs(x[1]), faithful: Math.abs(x[1]) < 2 ** 31 }
   if (op === 'f64.add' || op === 'f64.sub' || op === 'f64.mul') {
-    const a = narrowI32(x[1]), b = narrowI32(x[2])
+    const a = narrowI32(x[1], false, local), b = narrowI32(x[2], false, local)
     if (!a || !b) return null
     const maxAbs = op === 'f64.mul' ? a.maxAbs * b.maxAbs : a.maxAbs + b.maxAbs
     if (maxAbs >= 2 ** 53) return null
@@ -352,9 +357,23 @@ export const narrowI32 = (x, isRoot) => {
     return { node: typed([iop, a.node, b.node], 'i32'), maxAbs, faithful: false }
   }
   if (op === 'f64.neg') {
-    const a = narrowI32(x[1])
+    const a = narrowI32(x[1], false, local)
     if (!a) return null
     return { node: typed(['i32.sub', ['i32.const', 0], a.node], 'i32'), maxAbs: a.maxAbs, faithful: false }
+  }
+  // A word's magnitude: 0 less it where it is negative, 2^31 its own low word.
+  // A word never negative is its own.
+  if (op === 'f64.abs') {
+    const a = narrowI32(x[1], false, local)
+    if (!a || x[1][0] === 'f64.convert_i32_u' || a.node.unsigned || topBitClear(a.node)) return a
+    if (!a.faithful) return null
+    const again = Array.isArray(a.node) && a.node[0] === 'local.get' ? a.node[1] : null
+    if (again == null && !local) return null
+    const name = again ?? `$${local('mag')}`, get = () => ['local.get', name]
+    return {
+      node: typed(['select', again ? get() : ['local.tee', name, a.node], ['i32.sub', ['i32.const', 0], get()], ['i32.ge_s', get(), ['i32.const', 0]]], 'i32'),
+      maxAbs: a.maxAbs, faithful: a.maxAbs < 2 ** 31,
+    }
   }
   // ToInt32 distributes over conditionals of two ring values. Preserve
   // conditional evaluation for `if`; a `select` already evaluates both arms.
@@ -362,7 +381,7 @@ export const narrowI32 = (x, isRoot) => {
     x[3]?.[0] === 'then' && x[3].length === 2 && x[4]?.[0] === 'else' && x[4].length === 2
   if ((op === 'select' && x.length === 4) || cond) {
     const left = cond ? x[3][1] : x[1], right = cond ? x[4][1] : x[2]
-    const a = narrowI32(left), b = narrowI32(right)
+    const a = narrowI32(left, false, local), b = narrowI32(right, false, local)
     if (!a || !b) return null
     const node = typed(cond ? ['if', ['result', 'i32'], x[2], ['then', a.node], ['else', b.node]] : ['select', a.node, b.node, x[3]], 'i32')
     // two uint32 arms join to a uint32: the i32 bits keep their unsigned magnitude
@@ -371,7 +390,7 @@ export const narrowI32 = (x, isRoot) => {
     return { node, maxAbs: Math.max(a.maxAbs, b.maxAbs), faithful: a.faithful && b.faithful }
   }
   if (op === 'f64.div' && isRoot) {
-    const a = narrowI32(x[1])
+    const a = narrowI32(x[1], false, local)
     if (!a || !a.faithful) return null
     const c = Array.isArray(x[2]) && x[2][0] === 'f64.const' && typeof x[2][1] === 'number' ? x[2][1] : null
     if (c == null || !Number.isInteger(c) || c === 0 || c === 1 || Math.abs(c) >= 2 ** 31) return null
@@ -629,7 +648,7 @@ export const i32Narrowed = n => {
   }
   // General int-arithmetic narrowing: an exact-int f64 tree of {+,−,×,neg,/C}
   // computes in i32 (mod-2^32 ring) — no trunc/guard at all.
-  const nw = narrowI32(n, true)
+  const nw = narrowI32(n, true, tempI32)
   if (nw) return nw.node
   // Value-range narrowing: a NON-integer f64 tree (e.g. `10 + 200·(u8[i]/255)`) the ring
   // path rejects, but whose numeric values are bounded — so the +∞ guard is dead.
@@ -762,6 +781,7 @@ const wordQuotient = n => {
  *  branchless `select`. For non-leaf inputs `n` is stashed in a temp f64 local so it's
  *  evaluated exactly once (avoid side-effect re-execution and bytecode duplication). */
 export const toI32 = n => {
+  n = uncanonIR(n) // any NaN is 0
   const narrowed = i32Narrowed(n)
   if (narrowed) return narrowed
   const quotient = wordQuotient(n)
@@ -790,6 +810,7 @@ export const toI32 = n => {
  *  (module/core.js), which recovers the low word from the significand beyond
  *  the i64 range. Same compile-time lowerings; the call evaluates `n` once. */
 export const toInt32 = n => {
+  n = uncanonIR(n) // any NaN is 0
   const narrowed = i32Narrowed(n)
   if (narrowed) return narrowed
   inc('__to_int32')

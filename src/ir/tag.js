@@ -12,3 +12,8 @@
 
 /** Tag a WASM node with its result type. */
 export const typed = (node, type) => (node.type = type, node)
+
+/** `v` without the canonical-NaN step the emitter put on a value that may mint a NaN (`canonOf`: a minimum,
+ *  a maximum, a root, a negation): what a consumer that reads every NaN alike takes, a math call's
+ *  argument or a float slot of raw storage. */
+export const uncanonIR = (v) => v && v.canonOf != null ? typed(v.canonOf, 'f64') : v

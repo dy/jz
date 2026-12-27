@@ -24,9 +24,8 @@ export const CORPUS = {
   eqzero: EQ_ZERO_KERNEL,
   // Self-compile miscompile #4 (audit re-hunt, 2026-07-30): a helper whose return
   // tails mix a NUMBER with a bare `false` literal, tested via `=== false` /
-  // `!== false` at the call site — module/typedarray.js's `isConst` is this
-  // shape (SIMD-pattern-detection: `typeof node === 'number' ? node : …
-  // return false`), and its call sites in analyzeSimd gate on `!== false`.
+  // `!== false` at the call site (`typeof node === 'number' ? node : …
+  // return false`, a shape a typed map's pattern test had).
   // Compiling THIS SOURCE (not running it) is what exposed the bug: native
   // jz never runs typedarray.js's own JS through jz's compiler, only the
   // kernel build does (dist/jz.wasm = jz compiling its own source) — so a

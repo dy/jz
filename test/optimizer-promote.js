@@ -382,7 +382,7 @@ test('promoteIntArrayLiterals: .map promotes (.typed:map emits TYPED result; dow
   `
   const body = compileMain(src)
   ok(!/\(local \$xs f64\)/.test(body), 'xs is consumed as static data; no f64 local')
-  ok(/\(local \$ys i32\)/.test(body), 'ys is unboxed i32 TYPED ptr')
+  ok(!/reinterpret/.test(body), 'ys is its address: nothing boxes it')
   const { main } = run(src)
   is(main(), 9)
 })

@@ -4,12 +4,7 @@
  * (index order: i8,u8,i16,u16,i32,u32,f32,f64 — see layout.js's
  * TYPED_ELEM_CODE, the canonical index assignment).
  *
- * Pure move out of module/typedarray.js (stdlib-generators minimality
- * pass): a dependency-free leaf so both typedarray.js and
- * typedarray/simd-map.js can import these tables without typedarray.js's
- * own resolveModuleGraph (self-compile) seeing a circular import — simd-map.js
- * imports analyzeSimd/genSimdMap INTO typedarray.js, so these tables can't
- * flow the other way through typedarray.js itself.
+ * A leaf without imports: whatever reads an element may take it.
  *
  * @module typedarray/elem-tables
  */

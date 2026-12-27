@@ -138,6 +138,114 @@ export let sum = () => { let t = 0; for (let i = 0; i < N; i++) t += y[i]; retur
       'step first, use old q': ringBody('', 'q', 'const q = p; p = (p + 1) % M; '),
     },
   },
+  // A callback is its loop: whatever shape the function takes, the walk runs its body in place.
+  callback: {
+    pre: `const N = 1024
+const u = new Float64Array(N), w = Float64Array.from({ length: N }, (_, i) => i + 1)
+export let init = () => { for (let i = 0; i < N; i++) u[i] = (i % 7 - 3) * 0.5 }
+const gain = (x, i) => x < 0 ? 0 : x * w[i]
+`,
+    calls: ['init', 'run'],
+    spellings: {
+      'loop': `const o = new Float64Array(N); for (let i = 0; i < N; i++) { const x = u[i]; o[i] = x < 0 ? 0 : x * w[i] } return o[5] + o[N - 1]`,
+      'map': `const o = u.map((x, i) => x < 0 ? 0 : x * w[i]); return o[5] + o[N - 1]`,
+      'map, a function by name': `const o = u.map(gain); return o[5] + o[N - 1]`,
+      'map, a local function': `const f = (x, i) => x < 0 ? 0 : x * w[i]; const o = u.map(f); return o[5] + o[N - 1]`,
+      'map, a function expression': `const o = u.map(function (x, i) { return x < 0 ? 0 : x * w[i] }); return o[5] + o[N - 1]`,
+      'map, an early return': `const o = u.map((x, i) => { if (x < 0) return 0; return x * w[i] }); return o[5] + o[N - 1]`,
+      'map, a parameter written': `const o = u.map((x, i) => { x = x < 0 ? 0 : x * w[i]; return x }); return o[5] + o[N - 1]`,
+      'map, a function made inside': `const o = u.map((x, i) => { const by = v => v * w[i]; return x < 0 ? 0 : by(x) }); return o[5] + o[N - 1]`,
+      'map, the array by its parameter': `const o = u.map((x, i, all) => all[i] < 0 ? 0 : all[i] * w[i]); return o[5] + o[N - 1]`,
+      'forEach': `const o = new Float64Array(N); u.forEach((x, i) => { o[i] = x < 0 ? 0 : x * w[i] }); return o[5] + o[N - 1]`,
+    },
+  },
+  // An array of Numbers summed: a pushed one has no holes, so its walks visit what its loop reads.
+  callbackSum: {
+    pre: `const N = 256
+const xs = []
+export let init = () => { for (let i = 0; i < N; i++) xs.push((i % 7 - 3) * 0.5) }
+`,
+    calls: ['init', 'run'],
+    spellings: {
+      'for-of': `let s = 0; for (const x of xs) s += x * x; return s`,
+      'forEach': `let s = 0; xs.forEach(x => { s += x * x }); return s`,
+      'forEach, a value answered': `let s = 0; xs.forEach(x => s += x * x); return s`,
+      'reduce': `return xs.reduce((s, x) => s + x * x, 0)`,
+      'reduce, a block': `return xs.reduce((s, x) => { s += x * x; return s }, 0)`,
+      'reduceRight': `return xs.reduceRight((s, x) => s + x * x, 0)`,
+    },
+  },
+  // Pairs taken apart by the callback's own pattern.
+  callbackPairs: {
+    pre: `const N = 256
+const ps = []
+export let init = () => { for (let i = 0; i < N; i++) ps.push([i * 0.5, i + 1]) }
+`,
+    calls: ['init', 'run'],
+    spellings: {
+      'for-of': `let s = 0; for (const p of ps) s += p[0] * p[1]; return s`,
+      'for-of, a pattern': `let s = 0; for (const [a, b] of ps) s += a * b; return s`,
+      'forEach': `let s = 0; ps.forEach(p => { s += p[0] * p[1] }); return s`,
+      'forEach, a pattern': `let s = 0; ps.forEach(([a, b]) => { s += a * b }); return s`,
+      'reduce, a pattern': `return ps.reduce((s, [a, b]) => s + a * b, 0)`,
+    },
+  },
+  // Rows of rows: the inner callback reads the outer one's parameters and the sum outside both.
+  callbackNest: {
+    pre: `const N = 24
+const rows = []
+export let init = () => { for (let j = 0; j < N; j++) { const r = []; for (let i = 0; i < N; i++) r.push(i * 0.5 + j); rows.push(r) } }
+`,
+    calls: ['init', 'run'],
+    spellings: {
+      'for-of': `let s = 0; for (const r of rows) for (const x of r) s += x; return s`,
+      'forEach': `let s = 0; rows.forEach(r => { r.forEach(x => { s += x }) }); return s`,
+      'forEach in for-of': `let s = 0; for (const r of rows) r.forEach(x => { s += x }); return s`,
+      'reduce in reduce': `return rows.reduce((s, r) => r.reduce((t, x) => t + x, s), 0)`,
+    },
+  },
+  // A Map walked: its own forEach is the loop over it.
+  callbackMap: {
+    pre: `const N = 64
+const m = new Map()
+export let init = () => { for (let i = 0; i < N; i++) m.set(i, i * 0.5) }
+`,
+    calls: ['init', 'run'],
+    spellings: {
+      'for-of, a pattern': `let s = 0; for (const [k, v] of m) s += k * v; return s`,
+      'forEach': `let s = 0; m.forEach((v, k) => { s += k * v }); return s`,
+      'forEach, a value answered': `let s = 0; m.forEach((v, k) => s += k * v); return s`,
+    },
+  },
+  // Single precision: every step rounds, so four lanes to the vector, however the rounding is spelled.
+  single: {
+    pre: `const N = 1024
+const u = new Float32Array(N), o = new Float32Array(N)
+export let init = () => { for (let i = 0; i < N; i++) u[i] = (i % 97 - 48) / 7 }
+`,
+    calls: ['init', 'run'],
+    spellings: {
+      'loop': `for (let i = 0; i < N; i++) o[i] = u[i] * 3; return o[5] + o[N - 1]`,
+      'an element by name': `for (let i = 0; i < N; i++) { const x = u[i]; o[i] = x * 3 } return o[5] + o[N - 1]`,
+      'fround': `for (let i = 0; i < N; i++) o[i] = Math.fround(u[i] * 3); return o[5] + o[N - 1]`,
+      'fround, a factor by name': `const g = Math.fround(3); for (let i = 0; i < N; i++) o[i] = g * u[i]; return o[5] + o[N - 1]`,
+      'forEach': `u.forEach((x, i) => { o[i] = x * 3 }); return o[5] + o[N - 1]`,
+    },
+  },
+  // A word's magnitude: a call or a test, one lane operation.
+  magnitude: {
+    pre: `const N = 1024
+const u = new Int32Array(N), o = new Int32Array(N)
+export let init = () => { for (let i = 0; i < N; i++) u[i] = i * 7 - 3000 }
+`,
+    calls: ['init', 'run'],
+    spellings: {
+      'Math.abs': `for (let i = 0; i < N; i++) o[i] = Math.abs(u[i]); return o[5] + o[N - 1]`,
+      'a test': `for (let i = 0; i < N; i++) o[i] = u[i] < 0 ? -u[i] : u[i]; return o[5] + o[N - 1]`,
+      'a test, by name': `for (let i = 0; i < N; i++) { const x = u[i]; o[i] = x >= 0 ? x : -x } return o[5] + o[N - 1]`,
+      'forEach': `u.forEach((x, i) => { o[i] = Math.abs(x) }); return o[5] + o[N - 1]`,
+    },
+  },
 }
 
 // What each call answers: its return and its array arguments after it.

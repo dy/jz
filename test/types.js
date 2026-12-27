@@ -884,8 +884,8 @@ test('typed-narrow: codegen — .map receiver is i32 + static load', () => {
   `, { wat: true, optimize: { watr: false, coalesceLocals: false } })
   const body = funcWat(w, 'f')
   ok(body, '$f present')
-  // multi-use receiver so the local survives propagateLocals — exercises the unbox decision on the surviving slot
-  ok(/\(local \$b i32\)/.test(body), '$b unboxed to i32 (.map receiver)')
+  // the walk stands in line and names the array it fills: `b` is its address, whatever slot holds it
+  ok(!/\(local \$b [fi]64\)/.test(body), '$b is an address (.map receiver)')
   ok(!/__is_str_key/.test(body), '$f has no __is_str_key after .map receiver unbox')
 })
 

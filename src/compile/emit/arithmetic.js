@@ -293,6 +293,7 @@ const emitNeg = (a, self) => {
     // positive counterpart without a NaN-canonicalization guard.
     return typed(['f64.neg', asF64(v)], 'f64')
   }
+  if (v[0] === 'f64.convert_i32_s' || v[0] === 'f64.convert_i32_u') return typed(['f64.neg', v], 'f64')
   // f64.neg flips the sign bit, so negating a NaN yields 0xFFF8.. — a non-canonical
   // number-NaN that overlaps the NaN-boxed value space (jz reserves 0x7FF8.. as THE
   // number-NaN). `__is_truthy`/`__eq` compare against that exact pattern, so a sign-

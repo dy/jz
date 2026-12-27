@@ -109,6 +109,8 @@ const HASH = `
   for (let i = 0; i < u.length; i++) h = (h * 31 + u[i]) | 0
   return h`
 const SEEDS = [1, 7, 123456789]
+// The single products of the fill alone (24 bits of a word over a power of two, exact in a single).
+const filled = () => count(wat(`export function f(n, seed) { const a = new Float32Array(n), out = new Float32Array(n)${FILL}${HASH} }`), 'f32.mul')
 
 test('float32: a projection in f32, its scale applied and stored', () => {
   const src = `const fround = Math.fround
@@ -161,7 +163,7 @@ test('float32: a value whose rounding would show stays f64', () => {
   for (let i = 0; i < n; i++) { const y = a[i] * 3; const z = y + 1; out[i] = z }${HASH}
 }`
   shapes(src, w => {
-    is(count(w, 'f32.mul'), 0, 'the product stays f64: its sum reads it before the store rounds')
+    is(count(w, 'f32.mul'), filled(), 'the product stays f64: its sum reads it before the store rounds')
     is(count(w, 'f32.add'), 0, 'the sum stays f64')
   })
   const srcBuilt = jzWat(src)
@@ -215,7 +217,7 @@ export function f(n, seed) {
   for (let i = 0; i < n; i++) { out[i] = fround(prev * a[i]); prev = a[i] * 3 + 0.5 }${HASH}
 }`
   shapes(src, w => {
-    is(count(w, 'f32.mul'), 0, 'the carried product is f64 at the head of the next iteration')
+    is(count(w, 'f32.mul'), filled(), 'the carried product is f64 at the head of the next iteration')
   })
   const srcBuilt = jzWat(src)
   for (const n of [0, 1, 2, 5, 64]) for (const seed of SEEDS) agree(srcBuilt, 'f', [n, seed])
@@ -317,4 +319,57 @@ export function f(n, k) {
 }`
   const srcBuilt = jzWat(src)
   for (const [n, k] of [[4, 0], [4, 1], [4, 3], [4, 4], [8, 5]]) agree(srcBuilt, 'f', [n, k])
+})
+
+// A loop over a Float32Array computes in doubles and rounds where it stores. Where every step's
+// rounding could as well come early (one operator over singles, a whole number of 24 bits, a power of
+// two), the loop is one of singles and takes four lanes (singleForm); where it could not, it stays two.
+const SINGLE = {
+  'a product': ['u[i] * 3', 4],
+  'a sum with a constant': ['u[i] + 1.5', 4],
+  'a quotient': ['u[i] / 3', 4],
+  'a root': ['Math.sqrt(u[i])', 4],
+  'a floor': ['Math.floor(u[i])', 4],
+  'two arrays': ['u[i] * v[i]', 4],
+  'a rounding at each step': ['Math.fround(u[i] * v[i]) + 1', 4],
+  'arms': ['u[i] < 0 ? u[i] * 2 : v[i] + 1', 4],
+  'an extreme': ['Math.max(u[i], v[i])', 4],
+  'a 16-bit sample': ['s[i] / 32768', 4],
+  'a byte': ['b[i] / 255', 4],
+  'a word': ['w[i]', 4],
+  'a word over a power of two': ['w[i] / 65536', 4],
+  'neighbours': ['u[i] - u[i + 1]', 4],
+  'two steps': ['u[i] * u[i] + 1', 2],
+  'a double beside': ['u[i] * g', 2],
+  'a word by three': ['w[i] * 3', 2],
+  'a constant no single holds': ['u[i] * 0.1', 2],
+}
+const SINGLE_HEAD = `const N = 67
+const u = new Float32Array(N + 1), v = new Float32Array(N), s = new Int16Array(N), b = new Uint8Array(N), w = new Int32Array(N), o = new Float32Array(N)
+const S = [${EDGES.map(x => Object.is(x, -0) ? '-0' : x)}]
+for (let i = 0; i < N; i++) { u[i] = S[i % ${EDGES.length}]; v[i] = S[(i * 5 + 3) % ${EDGES.length}]; s[i] = i * 977 - 32768; b[i] = i * 31; w[i] = i * 64000113 - 2147483648 }
+`
+const singleLoop = (e) => `${SINGLE_HEAD}export let f = (g) => { for (let i = 0; i < N; i++) o[i] = ${e}; return o }`
+
+test('float32: a loop of singles answers what the loop of doubles rounded answers', () => {
+  for (const [name, [e]] of Object.entries(SINGLE)) {
+    const want = oracle(singleLoop(e)).f(0.3)
+    for (const optimize of levels(0, 2, 3)) {
+      const got = run(singleLoop(e), { optimize }).f(0.3)
+      for (let i = 0; i < 67; i++) ok(Object.is(got[i], want[i]), `${name}, element ${i} at ${optimize}: ${got[i]}, the host ${want[i]}`)
+    }
+  }
+})
+
+test('float32: a loop of singles takes four lanes, one that needs a double two', () => {
+  for (const [name, [e, lanes]] of Object.entries(SINGLE)) {
+    const f = funcWat(wat(singleLoop(e), { optimize: 2 }), 'f')
+    is([/f32x4\.(?!demote)/.test(f), /f64x2\.(?!promote)/.test(f)], [lanes === 4, lanes === 2], `${name}: ${lanes} lanes`)
+  }
+})
+
+test('float32: undefined stored through a lane of singles is NaN', () => {
+  const src = `const u = Float32Array.from({ length: 16 }, (_, i) => i), o = new Float32Array(16)
+export let f = () => { for (let i = 0; i < 16; i++) o[i] = u[i] > 7 ? undefined : u[i]; return o }`
+  for (const optimize of levels(0, 2, 3, 'speed')) is([...run(src, { optimize }).f()], [...oracle(src).f()], `at ${optimize}`)
 })

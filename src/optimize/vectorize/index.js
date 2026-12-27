@@ -71,6 +71,7 @@ import { gateWaits, widenWaits, writesUnder } from './alias.js'
 import { canonicalizeIfBr, describeLoop, foldVecIdentities, matchBlockLoop, normalizeTransparentBlocks, stripScaffold, strips } from './scaffold.js'
 import { passCost } from './cost-model.js'
 import { STORE_OPS } from './lane-tables.js'
+import { singleForm, singleLocals } from '../float32.js'
 import { irSize } from '../../growth.js'
 import { tryGeneralStencil, tryStencil } from './stencil.js'
 import { tryStrengthReduceIV } from './strength-reduce.js'
@@ -168,7 +169,7 @@ export function vectorizeLaneLocal(fn, opts = {}) {
   // (a static one's entry write is the address every call passes, compile/emit-func.js).
   const distinctParams = fn.distinctParams ? new Set(fn.distinctParams) : null
   if (distinctParams) for (const n of writtenLocals(fn)) distinctParams.delete(n)
-  let pointerOf = null, globals = null, writes = null
+  let pointerOf = null, globals = null, writes = null, singles = null
 
   // Build local-name → wasm-type map.
   const fnLocals = new Map()
@@ -378,6 +379,12 @@ export function vectorizeLaneLocal(fn, opts = {}) {
       take('tryDivergentEscapeVectorize', tryDivergentEscapeVectorize(node, fnLocals, freshIdRef, op))
       take('tryMemCopyFill', of(tryMemCopyFill(bl, fnLocals, freshIdRef)))
       take('tryVectorize', of(tryVectorize(bl, fnLocals, freshIdRef, pureFuncMap, constLocals)))
+      // (a loop whose every step is one of single precision runs four lanes wide: its lowerings read it so written)
+      const single = bl && singleForm(bl.body, fnLocals, name => outsideReads.has(name), () => singles ??= singleLocals(fn)), sbl = single && { ...bl, body: single.body }
+      if (single) take('single:tryVectorize', of(tryVectorize(sbl, single.types, freshIdRef, pureFuncMap, constLocals)))
+      if (single && !down) take('single:tryStencil', of(tryStencil(node, single.types, freshIdRef, stencil, sbl)))
+      if (single && !down) take('single:tryGeneralMap', of(tryGeneralMap(node, single.types, freshIdRef, sbl)))
+      if (single && !down) take('single:tryGeneralStencil', of(tryGeneralStencil(node, single.types, freshIdRef, stencil, sbl)))
       take('tryReduceReassoc', of(tryReduceReassoc(bl, fnLocals, freshIdRef, multiAcc)))
       take('tryReduceBitExact', of(tryReduceBitExact(bl, fnLocals, freshIdRef)))
       take('tryStencil', of(tryStencil(node, fnLocals, freshIdRef, stencil, up)))

@@ -718,7 +718,7 @@ test('call boundary: the helpers an export shares with the module are the module
     export function outer(v, n) { return inner(v, n) + mid(v, n) + tally(...v) + third(n) + count(...v) + cube(v[0]) + edge(v) }
     const seed = [3, 1, 4, 1, 5, 9, 2, 6]
     const first = head(seed)
-    export let run = (k) => norm(seed, 8) * k + inner(seed, 4) + half(k) + tally(...seed) + count(...seed) + [1, 2, 3].map(sq)[1] + [1, 2, 3].map(cube)[2] + first`
+    export let run = (k) => norm(seed, 8) * k + inner(seed, 4) + half(k) + tally(...seed) + count(...seed) + [1, 2, 3].map(k < 0 ? cube : sq)[1] + first`
   {
     // (each function as written: nothing spliced, nothing the tail merges, and no copy for the kind of
     // array a call hands, which is another pass's: test/array-kinds.js)

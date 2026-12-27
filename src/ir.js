@@ -33,7 +33,7 @@
 
 export { I32_MIN, I32_MAX, isLiteralStr, isFuncRef } from './ast.js'
 
-export { typed } from './ir/tag.js'
+export { typed, uncanonIR } from './ir/tag.js'
 export { freshId, temp, tempI32, tempI64, block64, withTemp } from './ir/locals.js'
 export { mkPtrIR, ptrOffsetIR, fwdOffsetIR, lenWord, capWord, storeLen, valKindToPtr, extractF64Bits, ptrTypeEq, boxedPtrTypeEq, dispatchByPtrType } from './ir/pointers.js'
 export { MAX_CLOSURE_ARITY, MEM_OPS, WASM_OPS, BOXED_MUTATORS, isLit, litVal, isPureIR, hasExpensiveOp, dataDependentFlag, isNumericIR, resolveValType, emitNum } from './ir/classify.js'
@@ -43,5 +43,5 @@ export { bigintStrict, bigintEraseErr, boxBigInt, rawBigInt, deferBigintBox, mat
 export { flatSlotNumber, flatSlotOf, flatSlotRaw } from './compile/flat-slots.js'
 export { usesDynProps, needsDynShadow, isBoundName, isGlobal, isConst, boxedAddr, dollar, clearDollar, readVar, writeVar, bindingCarrierIR, capturedCellSave, cellSnap } from './ir/vars.js'
 export { slotAddr, elemLoad, elemStore, walk, arrayLoop, allocPtr, staticArrayPtr, arrayValue } from './ir/arrays.js'
-export { NULL_NAN, UNDEF_NAN, TOMB_NAN, FALSE_NAN, TRUE_NAN, NULL_WAT, UNDEF_WAT, FALSE_IR, TRUE_IR, nullExpr, undefExpr, boolBoxIR, nullableBoolBoxIR, carrierF64, carrierF64Narrow, unboxBoolIR, isNullish, isUndef, isNull, materializeErrorIR, throwErrorIR, throwCodeIR, throwTypeErrorIR, isBoolAtom, valueTruthyIR, truthyIR, numberNanIR, isNumberIR, canonicalNumberIR, uncanonIR, numberOfCanonIR, numberCarrierIR } from './ir/sentinels.js'
+export { NULL_NAN, UNDEF_NAN, TOMB_NAN, FALSE_NAN, TRUE_NAN, NULL_WAT, UNDEF_WAT, FALSE_IR, TRUE_IR, nullExpr, undefExpr, boolBoxIR, nullableBoolBoxIR, carrierF64, carrierF64Narrow, unboxBoolIR, isNullish, isUndef, isNull, materializeErrorIR, throwErrorIR, throwCodeIR, throwTypeErrorIR, isBoolAtom, valueTruthyIR, truthyIR, numberNanIR, isNumberIR, canonicalNumberIR, numberOfCanonIR, numberCarrierIR } from './ir/sentinels.js'
 export { cloneIR, coerceNullishToNum, coerceAtomsToNum, mayYieldUndef, mayYieldUndefOf, mayMissValue, missToNaN, isErrorIR, objectToPrimitive, storedElement, toNumF64, TO_PRIMITIVE, toStrI64 } from './ir/coerce.js'

@@ -17,15 +17,15 @@
       "entered": 587
     },
     "buf": {
-      "total": 32131,
-      "entered": 1816
+      "total": 32119,
+      "entered": 1810
     },
     "nest": {
       "total": 5273,
       "entered": 1910
     },
     "slice": {
-      "total": 234250,
+      "total": 234229,
       "entered": 27645
     },
     "ring": {
@@ -59,15 +59,15 @@
       "entered": 587
     },
     "buf": {
-      "total": 32131,
-      "entered": 1816
+      "total": 32119,
+      "entered": 1810
     },
     "nest": {
       "total": 5273,
       "entered": 1910
     },
     "slice": {
-      "total": 234234,
+      "total": 234213,
       "entered": 27645
     },
     "ring": {

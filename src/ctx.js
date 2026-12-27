@@ -982,6 +982,7 @@ export function reset(proto, globals, bridge) {
     start: null,                  // synthetic __start identity, planned before body emission
     loweringLinks: new WeakMap(), // src/ir/control.js, keyed on the WAT loop-block node: { plan, lowering }
     compoundOf: new WeakMap(),    // an emitter-rebuilt node → the slot it lands in: a binding name, a member reference, or true for a tagged slot (emit/assignment.js, module/array/callback.js)
+    inPlace: new WeakSet(),       // the arrows a walk of a callback run in place calls: in place as well (compile/in-place.js)
     keptKernels: new Set(),       // the loops a full caller took no splice of (plan/inline.js): functions of their own through the generic optimizer too
     paramGrowth: new WeakMap(),   // a function record → per parameter, whether the function may grow the array it holds (emit/call.js paramGrows)
   }

@@ -16,7 +16,7 @@
  * @module array/callback
  */
 import { DBG_INVARIANTS } from '../../src/debug.js'
-import { arrayLoop, typed, asF64, UNDEF_NAN, temp, throwTypeErrorIR, ptrTypeEq, undefExpr } from '../../src/ir.js'
+import { arrayLoop, fwdOffsetIR, lenWord, typed, asF64, asI32, toNumF64, coerceAtomsToNum, UNDEF_NAN, temp, tempI32, throwTypeErrorIR, ptrTypeEq, undefExpr } from '../../src/ir.js'
 import { emit, emitVoid, storedValue } from '../../src/bridge.js'
 import { bodyParts, declaredNames, runsInPlace } from '../../src/compile/in-place.js'
 import { withControlFrame } from '../../src/compile/flow-state.js'
@@ -24,11 +24,14 @@ import { valTypeOf } from '../../src/kind.js'
 import { typedCtorElemValType } from '../../src/kind-traits.js'
 import { plannedTypedStorageCtor } from '../../src/compile/typed-storage-plan.js'
 import { representationProgramHasBigint } from '../../src/compile/representation-plan.js'
-import { extractParams, isUndefinedLiteral, refsName, REFS_IN_EXPR, T } from '../../src/ast.js'
+import { extractParams, isReassigned, isUndefinedLiteral, refsName, REFS_IN_EXPR, T, walkAst } from '../../src/ast.js'
 import { VAL, lookupValType } from '../../src/reps.js'
 import { ctx, PTR } from '../../src/ctx.js'
 import { valOf as summaryValOf } from '../../src/summary/index.js'
-import { K, hasTag } from '../../src/summary/kind.js'
+import { K, hasTag, isNullable } from '../../src/summary/kind.js'
+import { typedStorageNameCtor } from '../../src/typed-context.js'
+import { heldThroughCalls } from '../../src/type/loop-versioning.js'
+import { idxKey, preservesLoopBounds } from '../../src/type/canonical-bounds.js'
 import { withRefinements } from '../../src/compile/flow-types.js'
 
 // Callback methods retain the initial bound and observe receiver mutations.
@@ -36,9 +39,16 @@ import { withRefinements } from '../../src/compile/flow-types.js'
 // summary fixes none), as a source loop's body sees its counter
 // (compile/loop-model.js counterRefinements).
 const SKIP_MISSING = {}
-export const callbackLoop = (recv, body, len, ptr, reverse, options = SKIP_MISSING) =>
-  arrayLoop(recv.value, (...a) => withRefinements(new Map([[a[2], { rlo: 0, rhi: Math.max(0, (recv.len >= 0 ? recv.len : 0x7fffffff) - 1) }]]), null, () => body(...a)),
-    len, ptr, reverse, undefined, { ...options, fixed: recv.len >= 0, dense: recv.dense })
+// `callback`: the one the body runs, whose rounds are taken apart where it reads typed arrays at its index
+// (roundsInside), and which may leave every array as long as it was.
+export const callbackLoop = (recv, body, len, ptr, reverse, options = SKIP_MISSING, callback = null) => {
+  const rounds = count => arrayLoop(recv.value, (...a) => withRefinements(new Map([[a[2], { rlo: 0, rhi: Math.max(0, (recv.len >= 0 ? recv.len : 0x7fffffff) - 1) }]]), null, () => body(...a)),
+    count, ptr, reverse, undefined, { ...options, fixed: recv.len >= 0, kept: callback?.kept, dense: recv.dense })
+  if (!callback?.arrays?.length) return rounds(len)
+  const count = len ?? tempI32('al')
+  return [...(len ? [] : [['local.set', `$${count}`, lenWord(fwdOffsetIR(recv.value))]]),
+    ...roundsInside(callback, ['local.get', `$${count}`], () => rounds(count))]
+}
 
 export function hoistArrayValue(arr) {
   const recv = temp('ar')
@@ -51,6 +61,15 @@ export function hoistArrayValue(arr) {
   }
 }
 
+/** A callback's value as the Number ToNumber makes of it: `node` its source, null where a closure gave it,
+ *  its result crossing the closure's ABI as any value. */
+export const numberOf = (node, v) => {
+  if (node != null) return asF64(toNumF64(node, v))
+  const t = temp('cbn'), held = typed(['local.get', `$${t}`], 'f64')
+  return typed(['block', ['result', 'f64'], ['local.set', `$${t}`, asF64(v)],
+    asF64(ctx.core.stdlib['__to_num'] ? toNumF64(null, held) : coerceAtomsToNum(held))], 'f64')
+}
+
 // Capture first; check only after the caller has evaluated its other arguments.
 // Even an empty loop must reject a non-callable callback.
 export function captureCallback(fn, name = temp('af'), thisArg) {
@@ -61,6 +80,8 @@ export function captureCallback(fn, name = temp('af'), thisArg) {
   const receiver = thisArg === undefined ? null : temp('cbthis')
   const call = args => ctx.closure.call(value, args, false, false,
     receiver && typed(['local.get', `$${receiver}`], 'f64'))
+  // (what a call of the name gives is what the closure's does)
+  const result = typeof fn === 'string' ? ['()', fn] : null
   let setup = ['local.set', `$${name}`, fn == null ? undefExpr() : storedValue(fn)]
   if (receiver) setup = ['block', setup, ['local.set', `$${receiver}`, storedValue(thisArg)]]
   return {
@@ -69,6 +90,7 @@ export function captureCallback(fn, name = temp('af'), thisArg) {
       ['f64.ne', value, value], ptrTypeEq(value, PTR.CLOSURE)]],
       ['then', ['drop', throwTypeErrorIR('call')]]],
     value, dynamic: true, call, stored: call, run: args => [['drop', call(args)]],
+    num: args => numberOf(result, call(args)), into: (args, put) => put(result, call(args)),
   }
 }
 
@@ -98,22 +120,6 @@ function isPureExpr(node) {
   return true
 }
 
-// Substitution rebuilds nodes without their frozen representation-plan facts.
-// Only inline values whose settled kinds exclude BigInt; the normal closure
-// path retains the plan for every nested storage and join edge.
-function hasInlineCarriers(node, view) {
-  if (node == null || typeof node === 'number') return true
-  if (!view) return false
-  if (Array.isArray(node) && node[0] === ':') return hasInlineCarriers(node[2], view)
-  const kind = view.kindOfExpr(node)
-  if (!kind || hasTag(kind, K.BIGINT)) return false
-  if (!Array.isArray(node) || node[0] == null || node[0] === 'str') return true
-  if (node[0] === '.') return hasInlineCarriers(node[1], view)
-  for (let i = node[0] === '()' && typeof node[1] === 'string' ? 2 : 1; i < node.length; i++)
-    if (!hasInlineCarriers(node[i], view)) return false
-  return true
-}
-
 // Substitute variable references: a node no name of `mapping` reaches is kept
 // as it is, with what the plan knows of it. Skips literals, property names on
 // `.` / `?.` and object-literal keys on `:`.
@@ -129,6 +135,7 @@ function substExpr(node, mapping) {
     const c = substExpr(node[i], mapping)
     if (c !== node[i]) (out ??= node.slice())[i] = c
   }
+  if (out && op === '=>' && ctx.plans.inPlace.has(node)) ctx.plans.inPlace.add(out)
   return out ?? node
 }
 
@@ -136,12 +143,39 @@ function exprUses(node, name) {
   return refsName(node, name, REFS_IN_EXPR)
 }
 
+// What the word of a converted integer is known to hold: its load's range, its sign.
+const LOAD_RANGE = { 'i32.load8_s': [-128, 127], 'i32.load8_u': [0, 255], 'i32.load16_s': [-32768, 32767], 'i32.load16_u': [0, 65535] }
+const wordFacts = ([convert, [load]]) => {
+  const range = LOAD_RANGE[load]
+  return range ? { rlo: range[0], rhi: range[1] } : { unsigned: convert === 'f64.convert_i32_u' }
+}
 // The local an argument is a bare read of, else null.
 const localRead = (ir) => Array.isArray(ir) && ir[0] === 'local.get' && typeof ir[1] === 'string' ? ir[1].slice(1) : null
 
-// Callback factory: returns { setup, call, stored, run, usedParams } where
-// call(argExprs) emits the invocation and run(argExprs) its statements, the
-// value dropped. An arrow runs inline, its parameters substituted by the walk's
+// The typed arrays a callback's body reads or writes at its index, each the same array on every round.
+const indexedArrays = (body, index, own) => {
+  if (index == null || ctx.transform.optimize?.versionTypedBounds === false) return []
+  const view = ctx.summary?.at(ctx.func.current), names = new Set(), held = heldThroughCalls([body])
+  walkAst(body, { enter: n => { if (n[0] === '[]' && n[2] === index && typeof n[1] === 'string') names.add(n[1]) } })
+  return [...names].filter(name => !own.has(name) && view != null && typedStorageNameCtor(ctx, name) != null &&
+    !isNullable(view.kindOfExpr(name)) && !isReassigned(body, name) && held(name))
+}
+
+/** A walk's rounds, `rounds()`, for the first `count` indices (an i32 read): where the callback reads other
+ *  typed arrays at its index, twice, the first where each is as long, its reads with no test of their own
+ *  (as a source loop over them is versioned, type/loop-versioning.js), the second for any other. */
+export const roundsInside = (callback, count, rounds) => {
+  if (!callback?.arrays?.length) return rounds()
+  const tests = callback.arrays.map(name => ['i32.le_u', count, asI32(emit(['.', name, 'length']))])
+  const inside = callback.inside(rounds), checked = ['else', ...rounds()]
+  checked.checkedTwin = true
+  return [['if', tests.reduce((a, b) => ['i32.and', a, b]), ['then', ...inside], checked]]
+}
+
+// Callback factory: returns { setup, call, stored, num, run, into, usedParams } where
+// call(argExprs) emits the invocation, num(argExprs) its value as a Number, run(argExprs) its statements, the value
+// dropped, and into(argExprs, put) its statements and those `put(node, ir)`
+// makes of the value there, its source beside it (null where a closure's is of no known kind). An arrow runs inline, its parameters substituted by the walk's
 // locals or fresh ones: no closure, no call_indirect, no argument array, its
 // captures the function's own locals. It does where its body is a pure
 // expression, and where it runs in place (compile/in-place.js): then its
@@ -154,27 +188,33 @@ const localRead = (ir) => Array.isArray(ir) && ir[0] === 'local.get' && typeof i
 // reduceResult, arrayFrom). elem: `{ index, expr }`, the parameter position
 // that receives the array's element and the read it stands for
 // (callbackElem): where no call bound that parameter, its local reads as
-// that element instead.
-export function makeCallback(fn, argReps, elem = null, thisArg) {
+// that element instead. index: the position that receives the walk's index.
+export function makeCallback(fn, argReps, elem = null, thisArg, index = elem ? elem.index + 1 : null) {
   if (Array.isArray(fn) && fn[0] === '=>') {
     const raw = extractParams(fn[1])
     const body = fn[2]
-    if (runsInPlace(fn) || raw.every(p => typeof p === 'string') && isPureExpr(body) &&
-        (!representationProgramHasBigint(ctx) || hasInlineCarriers(body, ctx.summary?.at(fn[1])))) {
+    const nested = [], placed = runsInPlace(fn, nested)
+    if (placed) for (const n of nested) ctx.plans.inPlace.add(n)
+    if (placed || raw.every(p => typeof p === 'string') && isPureExpr(body) && !representationProgramHasBigint(ctx)) {
       const usedParams = raw.map(p => exprUses(body, p))
       const { stmts: run, value } = bodyParts(body)
       // (each round declares the body's own bindings anew, in its statements or
       // in its value where a splice left one: the walk's function holds them)
       const declared = declaredNames(body)
+      const at = index == null ? null : raw[index] ?? null
+      const arrays = indexedArrays(body, at, new Set([...raw, ...declared]))
+      // (nothing it runs makes an array shorter: the walk asks its length once)
+      const kept = preservesLoopBounds(body, ctx.summary?.at(ctx.func.current), [])
+      let inside = false
       // `call` yields the body's value in its own form (an i32 boolean stays
       // i32 for a test); `stored` yields the container store's form (a
       // boolean its atom, a BigInt its planned box), for a result kept as a
       // value: stored into an array, handed to another callback, folded;
       // a null `produce` its statements alone, the value dropped.
-      const inline = (argExprs, produce) => {
+      const inline = (argExprs, produce, sunk = false) => {
           const stmts = []
           const mapping = new Map()
-          const freshNames = []
+          const freshNames = [], words = new Map()
           const view = ctx.summary?.at(ctx.func.current), held = [], overlaid = []
           for (let i = 0; i < raw.length; i++) {
             if (!usedParams[i]) { freshNames.push(null); continue }  // skip dead local + arg evaluation
@@ -195,13 +235,16 @@ export function makeCallback(fn, argReps, elem = null, thisArg) {
               }
               view.unalias(local)
             }
-            const fresh = temp('inl')
-            mapping.set(raw[i], fresh)
-            freshNames.push(fresh)
             const ae = i < argExprs.length && argExprs[i] != null
               ? asF64(argExprs[i])
               : typed(['f64.reinterpret_i64', ['i64.const', UNDEF_NAN]], 'f64')
-            stmts.push(['local.set', `$${fresh}`, ae])
+            // (an integer element is its word, as `const x = a[i]` holds it)
+            const word = ae[0] === 'f64.convert_i32_s' || ae[0] === 'f64.convert_i32_u' ? ae[1] : null
+            const fresh = word ? tempI32('inl') : temp('inl')
+            mapping.set(raw[i], fresh)
+            freshNames.push(fresh)
+            if (word) words.set(fresh, wordFacts(ae))
+            stmts.push(['local.set', `$${fresh}`, word ?? ae])
           }
           // Emission-minted temp seeds → transient overlay (slice 3c-a class):
           // these `inl_i` names didn't exist at analysis time. The argReps hints
@@ -232,18 +275,25 @@ export function makeCallback(fn, argReps, elem = null, thisArg) {
             if (view?.aliasDeclared(name, fn[1] ?? fn[2])) held.push(name)
           }
           let effects = [], result
+          const bounds = ctx.types.assumedBounds
+          if (inside) {
+            ctx.types.assumedBounds = new Map(bounds ?? [])
+            for (const name of arrays) ctx.types.assumedBounds.set(idxKey(name, mapping.get(at)), fn)
+          }
           try {
             // (a frame on the control stack: the body, its value too, runs once a round, as a loop body's does)
-            withControlFrame({ brk: null, repeats: true }, () => {
-              if (run.length) effects = emitVoid(['{}', [';', ...run.map(s => substExpr(s, mapping))]])
+            withControlFrame({ brk: null, repeats: true, bodyNode: fn }, () => withRefinements(words, null, () => {
+              const sink = v => { result = produce ? produce(v) : value == null ? [] : emitVoid(v); return [] }
               const v = value == null ? [null, undefined] : substExpr(value, mapping)
-              result = produce ? produce(v) : value == null ? [] : emitVoid(v)
-            })
+              if (run.length) effects = emitVoid(['{}', [';', ...run.map(s => substExpr(s, mapping))]], v, sink)
+              else sink(v)
+            }))
           } finally {
+            ctx.types.assumedBounds = bounds
             for (const t of held.reverse()) view.unalias(t)
             for (const [t, was] of overlaid.reverse()) { if (was === undefined) ctx.func.localValTypesOverlay.delete(t); else ctx.func.localValTypesOverlay.set(t, was) }
           }
-          if (!produce) return [...stmts, ...effects, ...result]
+          if (!produce || sunk) return [...stmts, ...effects, ...result]
           // Preserve i32 result type so callers (truthyIR, etc.) can skip f64↔i32 round-trips.
           const ty = result.type === 'i32' ? 'i32' : 'f64'
           const wrapped = typed(['block', ['result', ty], ...stmts, ...effects, result], ty)
@@ -266,9 +316,14 @@ export function makeCallback(fn, argReps, elem = null, thisArg) {
         setup: thisArg === undefined ? ['nop'] : ['drop', asF64(storedValue(thisArg))],
         check: ['nop'],
         usedParams,
+        arrays,
+        kept,
+        inside: rounds => { inside = true; try { return rounds() } finally { inside = false } },
         call: (argExprs) => inline(argExprs, emit),
         stored: (argExprs) => inline(argExprs, stored),
+        num: (argExprs) => inline(argExprs, node => numberOf(node, emit(node))),
         run: (argExprs) => inline(argExprs, null),
+        into: (argExprs, put) => inline(argExprs, node => put(node, emit(node)), true),
       }
     }
   }

@@ -81,7 +81,8 @@ export function walk(i, len, visit, { reverse = false, start, id = freshId(ctx) 
  *  Optional `ptrLocal`: caller already has the resolved ARRAY data pointer in
  *  an i32 local. Reuses it instead of calling __ptr_offset again.
  *  `callbacks` refreshes storage and presence per step while keeping the
- *  initial length. Missing indices are skipped, visited as undefined, or
+ *  initial length (`kept`: the step makes no array shorter, so every index of
+ *  the walk is present; `fixed`: it moves none either). Missing indices are skipped, visited as undefined, or
  *  passed to onMissing (map preserves its result length). */
 export function arrayLoop(arrExpr, bodyFn, lenLocal, ptrLocal, reverse, from, callbacks) {
   const refresh = callbacks && !callbacks.fixed
@@ -114,15 +115,15 @@ export function arrayLoop(arrExpr, bodyFn, lenLocal, ptrLocal, reverse, from, ca
     const read = [load, ...(callbacks.dense ? body : [['if',
       ['i64.ne', ['i64.reinterpret_f64', ['local.get', `$${item}`]], ['i64.const', TOMB_NAN]],
       ['then', ...body], ...(callbacks.onMissing ? [['else', ...callbacks.onMissing(i)]] : [])]])]
-    const present = ['i32.lt_u', ['local.get', `$${i}`],
+    const present = callbacks.kept ? null : ['i32.lt_u', ['local.get', `$${i}`],
       lenWord(['local.get', `$${ptr}`])]
     if (callbacks.visitMissing) {
       const value = callbacks.dense ? elemLoad(ptr, i) : arrayValue(elemLoad(ptr, i))
-      visit = [...(refresh ? [resolve()] : []), ['local.set', `$${item}`, refresh
+      visit = [...(refresh ? [resolve()] : []), ['local.set', `$${item}`, refresh && present
         ? ['if', ['result', 'f64'], present, ['then', value], ['else', ['f64.reinterpret_i64', ['i64.const', UNDEF_NAN]]]]
         : value], ...body]
     } else visit = refresh
-      ? [resolve(), ['if', present, ['then', ...read], ...(callbacks.onMissing ? [['else', ...callbacks.onMissing(i)]] : [])]]
+      ? [resolve(), ...(present ? [['if', present, ['then', ...read], ...(callbacks.onMissing ? [['else', ...callbacks.onMissing(i)]] : [])]] : read)]
       : read
   } else visit = [['local.set', `$${item}`, arrayValue(elemLoad(ptr, i))], ...body]
   setup.push(...walk(i, ['local.get', `$${len}`], visit, { reverse, start: from, id }))

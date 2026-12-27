@@ -347,7 +347,7 @@ const isLiteral = (e) => typeof e === 'number' || (Array.isArray(e) && (e[0] == 
 // every path through it returns (a labeled block's `break` is a path that does not);
 // a block that declares nothing is its statements. A return in a try or another
 // statement is left alone (false).
-const lowerReturns = (func) => {
+export const lowerReturns = (func) => {
   const stmts = funcStmts(func.body)
   if (!stmts) return false
   // A tuple result (prepare's multi-value signature) is one value per lane at
@@ -2051,6 +2051,20 @@ export const inlineLocalLambdas = () => {
         changed = true
       }
       if (Array.isArray(func.body) && func.body[0] === '{}' && Array.isArray(func.body[1]) && inlineLambdasInLists(func.body[1], func.body, func)) changed = true
+      // A closure's own helpers are its body's as a function's are, innermost first.
+      walkAst(func.body, { exit: n => {
+        if (n[0] !== '=>' || !isBlockBody(n[2]) || !some(n[2], x => x[0] === '=>')) return
+        const view = callerView, stable = callerStable
+        callerView = ctx.summary?.at(n[1]) ?? null
+        inClosure = true
+        for (let round = 0; round < LAMBDA_ROUNDS; round++) {
+          callerStable = closureStable(n, func)
+          if (!inlineLocalLambdasInBody(() => n[2], b => { n[2] = b }, func)) break
+          changed = true
+        }
+        inClosure = false
+        callerView = view; callerStable = stable
+      } })
     }
   } finally { releaseRun() }
   return changed

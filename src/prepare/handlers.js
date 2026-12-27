@@ -2181,10 +2181,11 @@ function expandDestruct(pattern, source, out, decls = null, srcLen = null) {
   // assignment form preps its whole lowering afterwards.
   const prepped = (node) => decls ? node : prep(node)
   const temp = () => { const t = `${T}d${freshPrepareId()}`; if (decls) decls.push(t); return t }
-  // A computed key `[e]: target`, unless it folds to a constant.
+  // A computed key `[e]: target`, unless it folds to a constant (a function's own string constant is one).
+  const knownKey = (key) => staticPropertyKey(key) ?? (typeof key[1] === 'string' ? staticStringExpr(key[1]) : null)
   const computedOf = (item) => {
     const key = Array.isArray(item) && item[0] === ':' ? item[1] : null
-    return Array.isArray(key) && key[0] === '[]' && key.length === 2 && staticPropertyKey(key) == null ? key[1] : null
+    return Array.isArray(key) && key[0] === '[]' && key.length === 2 && knownKey(key) == null ? key[1] : null
   }
   // RequireObjectCoercible (ES BindingInitialization of an object pattern):
   // the read of a named key throws on a nullish source by itself; a pattern
@@ -2227,9 +2228,9 @@ function expandDestruct(pattern, source, out, decls = null, srcLen = null) {
       }
       read = ['[]', source, computed]
     } else if (Array.isArray(key) && key[0] === '[]') {
-      includeForArrayAccess()
-      excluded.push([null, staticPropertyKey(key)])
-      read = ['[]', source, key[1]]
+      const known = knownKey(key)
+      excluded.push([null, known])
+      read = isArrayIndexKey(known) ? (includeForArrayAccess(), ['[]', source, key[1]]) : ['.', source, known]
     } else {
       // A quoted or numeric key is a literal node `[null, k]` (a raw number in
       // synthesized shapes). A number or an array index reads by index

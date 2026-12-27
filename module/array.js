@@ -2629,7 +2629,7 @@ export default (ctx) => {
     // Reuse the precomputed len local in arrayLoop (skip its internal load).
     const loop = callbackLoop(recv, (_ptr, _len, i, item) => [
       elemStore(out.local, i, asF64(cb.stored([item, idxArg(cb, i), arrArg(cb, recv.value)])))
-    ], len, base, false, { onMissing: i => [elemStore(out.local, i, ['f64.const', `nan:${TOMB_NAN}`])] })
+    ], len, base, false, { onMissing: i => [elemStore(out.local, i, ['f64.const', `nan:${TOMB_NAN}`])] }, cb)
     inc('__ptr_offset')
     return typed(['block', ['result', 'f64'],
       recv.setup,
@@ -2676,7 +2676,7 @@ export default (ctx) => {
         ['then',
           ['f64.store', ['i32.add', ['local.get', `$${out.local}`], ['i32.shl', ['local.get', `$${count}`], ['i32.const', 3]]], item],
           ['local.set', `$${count}`, ['i32.add', ['local.get', `$${count}`], ['i32.const', 1]]]]]
-    ], maxLen, base)
+    ], maxLen, base, false, undefined, cb)
     inc('__ptr_offset')
     return typed(['block', ['result', 'f64'],
       recv.setup,
@@ -2776,7 +2776,7 @@ export default (ctx) => {
     // and next iteration. Its kind can change during the fold.
     const reps = callbackArgReps(arr)
     const accRep = { tagged: true }
-    const cb = makeCallback(fn, [accRep, reps[0], { val: VAL.NUMBER }, reps[2]])
+    const cb = makeCallback(fn, [accRep, reps[0], { val: VAL.NUMBER }, reps[2]], null, undefined, 2)
     // No initial value: JS seeds the accumulator with the first present element
     // and folds over later present elements. A 0 seed is invisible for `+`
     // (additive identity) but wrong for `*` and non-numeric folds.
@@ -2788,7 +2788,7 @@ export default (ctx) => {
         : ['if', ['i32.eqz', ['local.get', `$${seeded || i}`]],
             ['then', ['local.set', `$${acc}`, asF64(item)], ...(seeded ? [['local.set', `$${seeded}`, ['i32.const', 1]]] : [])],
             ['else', fold(item, i)]]]
-    })
+    }, null, null, false, undefined, cb)
     return typed(['block', ['result', 'f64'],
       recv.setup,
       cb.setup,
@@ -2809,7 +2809,7 @@ export default (ctx) => {
     const acc = temp('ra')
     const seeded = init === undefined && !recv.dense ? tempI32('rs') : null
     const reps = callbackArgReps(arr)
-    const cb = makeCallback(fn, [{ tagged: true }, reps[0], { val: VAL.NUMBER }, reps[2]])
+    const cb = makeCallback(fn, [{ tagged: true }, reps[0], { val: VAL.NUMBER }, reps[2]], null, undefined, 2)
     // No-init: reverse walk seeds with the last present element, then folds down.
     const fold = (item, i) => ['local.set', `$${acc}`, asF64(cb.stored([typed(['local.get', `$${acc}`], 'f64'), item, idxArg(cb, i, 2), arrArg(cb, recv.value, 3)]))]
     let inputLen
@@ -2819,7 +2819,7 @@ export default (ctx) => {
         : ['if', seeded ? ['i32.eqz', ['local.get', `$${seeded}`]] : ['i32.eq', ['local.get', `$${i}`], ['i32.sub', ['local.get', `$${len}`], ['i32.const', 1]]],
             ['then', ['local.set', `$${acc}`, asF64(item)], ...(seeded ? [['local.set', `$${seeded}`, ['i32.const', 1]]] : [])],
             ['else', fold(item, i)]]]
-    }, null, null, true)
+    }, null, null, true, undefined, cb)
     return typed(['block', ['result', 'f64'],
       recv.setup,
       cb.setup,
@@ -2855,9 +2855,9 @@ export default (ctx) => {
       return typed(['block', ['result', 'f64'], recv.setup, filterCb.setup, forCb.setup, forCb.check, ...loop, undefExpr()], 'f64')
     }
     const recv = hoistArrayValue(arr)
-    const cb = makeCallback(fn, callbackArgReps(arr), null, thisArg)
+    const cb = makeCallback(fn, callbackArgReps(arr), null, thisArg, 1)
     const loop = callbackLoop(recv, (_ptr, _len, i, item) =>
-      cb.run([item, idxArg(cb, i), arrArg(cb, recv.value)]))
+      cb.run([item, idxArg(cb, i), arrArg(cb, recv.value)]), null, null, false, undefined, cb)
     return typed(['block', ['result', 'f64'], recv.setup, cb.setup, cb.check, ...loop, undefExpr()], 'f64')
   }
 
@@ -2939,7 +2939,7 @@ export default (ctx) => {
     if (cmp == null) after = byKey
     else {
       const cb = makeCallback(cmp.fn, [])
-      const byFn = (a, b) => ['f64.gt', asF64(cb.call([typed(['f64.load', a], 'f64'), typed(['f64.load', b], 'f64')])), ['f64.const', 0]]
+      const byFn = (a, b) => ['f64.gt', cb.num([typed(['f64.load', a], 'f64'), typed(['f64.load', b], 'f64')]), ['f64.const', 0]]
       if (byDefault) {
         cmpSetup = ['block', cb.setup, ['local.set', `$${byDefault}`, isUndef(cb.value)], ['if', ['i32.eqz', get(byDefault)], ['then', cb.check]]]
         after = (a, b) => ['if', ['result', 'i32'], get(byDefault), ['then', byKey(a, b)], ['else', byFn(plus8(a), plus8(b))]]

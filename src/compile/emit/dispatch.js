@@ -1190,8 +1190,11 @@ export function emitDecl(...inits) {
     // elements may be null or undefined themselves (`[undefined]` beside
     // `[{ b0 }]`) holds whatever the element holds.
     if (localType === 'f64' && !ctx.func.boxed?.has(name) &&
-        (presentElement(val) || val.presentRead === true || val.ptrKind != null || val.srcPtrKind != null) && mayBeUndefined(name) &&
-        !hasTag(ctx.summary?.at(ctx.func.current)?.kindOfExpr(name) ?? 0, K.NULLISH)) (ctx.func.presentInits ??= []).push(name)
+        (presentElement(val) || val.numberCanonical === true || val.presentRead === true || val.ptrKind != null || val.srcPtrKind != null)) {
+      // (a name of a callback run in place has no rep of its own: the summary alone tells its absence)
+      const k = ctx.summary?.at(ctx.func.current)?.kindOfExpr(name) ?? 0
+      if ((mayBeUndefined(name) || repOf(name) == null && hasTag(k, K.ABSENT)) && !hasTag(k, K.NULLISH)) (ctx.func.presentInits ??= []).push(name)
+    }
     // ptrKind inheritance for alias-init decls is predicted at PLAN time
     // (inheritPtrAliases — slice-4 P1); emit only asserts parity here.
     // Miss (val carries a ptrKind the plan didn't predict) means the predictor
@@ -1291,8 +1294,8 @@ export function emitDecl(...inits) {
 export const foldsDrop = (v) => Array.isArray(v) && typeof v[0] === 'string'
 
 /** Emit node in void context: emit + drop any value. Block bodies route through emitBlockBody. */
-export function emitVoid(node) {
-  if (isBlockBody(node)) return emitBlockBody(node)
+export function emitVoid(node, value, sink) {
+  if (isBlockBody(node)) return emitBlockBody(node, value, sink)
   const ir = emit(node, 'void')
   const items = flat(ir)
   if (!(ir?.type && ir.type !== 'void')) return items
@@ -1499,11 +1502,14 @@ const filledName = (s, view) => {
   return name
 }
 
-export function emitBlockBody(node) {
+// `sink`: the block ends in the value `value`, an expression run after its statements, which the block's
+// facts hold over: `sink(value)` emits it and gives its statements (a walk's callback, module/array/callback.js).
+export function emitBlockBody(node, value, sink) {
   const inner = node[1]
   const stmts = Array.isArray(inner) && inner[0] === ';' ? inner.slice(1) : [inner]
   // Adjacent statements that probe one Set or Map key and store it probe once (fuse-probes.js).
   fuseProbePairs(stmts)
+  const valueAt = sink ? stmts.push(value) - 1 : -1
   const out = []
   const accumulated = []
   const frame = ctx.func
@@ -1558,6 +1564,7 @@ export function emitBlockBody(node) {
     if (saves.has(-1)) save(saves.get(-1))
     for (let i = 0; i < stmts.length; i++) {
       const s = stmts[i]
+      if (i === valueAt) break
       if (s == null || typeof s === 'number') continue
       // Each cell is allocated at its first dominating use (placePreboxedLocalInits).
       const cellInits = frame.preboxInits?.get(s)
@@ -1665,6 +1672,7 @@ export function emitBlockBody(node) {
         if (!reassigned) prove(filled, PRESENT_INIT)
       }
     }
+    if (sink) out.push(...sink(value))
   } finally {
     frame.localValTypesOverlay = prevValOverlay
     frame.flowValBlocked = prevFlowBlocked

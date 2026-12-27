@@ -162,20 +162,27 @@ function prependParamDeclsTo(decl, body) {
   return ['{}', [';', decl, ['return', body]]]
 }
 
-// Keep array-pattern arguments positional. Patterns and defaults initialize in
-// order inside the body (or in a generator's factory), without a rest array.
+// A parameter list with a pattern keeps its arguments positional: the pattern's
+// place takes the argument whole, and the patterns and the defaults after the
+// first of them initialize in order inside the body (or in a generator's
+// factory), without a rest array. A name before that is the parameter itself; a
+// pattern's own default leaves its place one (a function's `length` ends there).
+const patterned = (p) => isDestructurePat(p) || hasArrayPattern(p) || p?.[0] === '...' && patterned(p[1])
 function lowerPatterns(params, temp) {
   const raw = extractParams(params)
-  if (!raw.some(hasArrayPattern)) return [params, []]
-  const prefix = [], bound = collectParamNames(raw), args = []
+  if (!raw.some(patterned)) return [params, []]
+  const inits = [], args = []
   for (const p of raw) {
-    const arg = temp('pa'), rest = Array.isArray(p) && p[0] === '...'
-    args.push(rest ? ['...', arg] : arg)
-    const def = Array.isArray(p) && p[0] === '='
-    prefix.push(['=', rest || def ? p[1] : p,
-      def ? ['?:', ['===', arg, [null, undefined]], p[2], arg] : arg])
+    const rest = p?.[0] === '...', def = Array.isArray(p) && p[0] === '='
+    if (typeof p === 'string' || !patterned(p) && (rest || !inits.length)) { args.push(p); continue }
+    const arg = temp('pa')
+    args.push(rest ? ['...', arg] : def ? ['=', arg, [null, undefined]] : arg)
+    // each binding stands where the parameter was written
+    inits.push(withLoc(['=', rest || def ? p[1] : p, def ? ['?:', ['===', arg, [null, undefined]], p[2], arg] : arg], p))
   }
-  return [['()', [',', ...args]], [['let', ...bound], ...prefix]]
+  const list = ['()', args.length > 1 ? [',', ...args] : args[0]]
+  // (an array pattern reads the protocol's steps as statements: its names are declared ahead)
+  return [list, raw.some(hasArrayPattern) ? [['let', ...collectParamNames(inits.map(d => d[1]))], ...inits] : [withLoc(['let', ...inits], inits[0])]]
 }
 
 /** @param {ReturnType<import('./names.js').createNames>} names */
@@ -215,9 +222,8 @@ export function createArgumentsLowering(names) {
     if (bindsArguments(body)) body = stripArgumentsVarDecl(body)
     const lowered = lowerPatterns(params, names.genTemp), init = lowered[1]
     params = lowered[0]
-    const paramsNeedLowering = extractParams(params).some(isDestructurePat)
     const usesArgsObj = usesArguments(params) || usesArguments(body) || init.some(usesArguments)
-    if (!paramsNeedLowering && !usesArgsObj) return finish(params, body, init)
+    if (!usesArgsObj) return finish(params, body, init)
     const name = names.arg()
     const decls = []
     // each parameter's binding stands where the parameter was written
@@ -237,13 +243,13 @@ export function createArgumentsLowering(names) {
       }
       bind(param, ['[]', name, [null, idx]], param)
     }
-    let renamed = usesArgsObj ? renameArguments(body, name) : body
-    if (usesArgsObj && writesArguments(renamed, name)) {
+    let renamed = renameArguments(body, name)
+    if (writesArguments(renamed, name)) {
       const len = names.genTemp('alen')
       renamed = prependParamDecls(['let', ['=', len, ['.', name, 'length']]], argumentsLength(renamed, name, len, names.genTemp))
     }
     const initializers = decls.length ? [withLoc(['let', ...decls], decls[0])] : []
-    for (const st of init) initializers.push(usesArgsObj ? renameArguments(st, name) : st)
+    for (const st of init) initializers.push(renameArguments(st, name))
     return finish(['()', ['...', name]], renamed, initializers)
   }
 
