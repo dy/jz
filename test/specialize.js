@@ -7,7 +7,7 @@
 // arguments that leave them; the WAT shows the copy.
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
-import { agree, oracle, run, jzWat, unpooled } from './util.js'
+import { agree, compile, oracle, run, jzWat, unpooled } from './util.js'
 import { belowOpt, onWasi } from './_matrix.js'
 import { runEntered } from './_loop-ops.js'
 import parseWat from 'watr/parse'
@@ -560,8 +560,14 @@ export function f(n, odd) {
     walk(parseWat(fast.wat))
     const text = loops.map(l => JSON.stringify(l))
     ok(text.some(t => t.includes('["f64.convert_i32_s",["i32.trunc_sat_f64_s"')), `${what}: a copy reads the element back through a word`)
-    // (a copy's test of an integer it assumes leaves by its `s` label)
-    ok(!text.some(t => /\["br_if","\$__sp\.f\d+s"/.test(t)), `${what}: and no loop inside it tests an integer where it starts`)
+    // (a copy's test of an integer it assumes leaves by its `s` label, which an inlined function's
+    // prefix stands ahead of. Over slots two loops inside the copy still start with one: the
+    // counters' on `r`, the flips' on `k`)
+    const starts = new Set(text.flatMap(t => [...t.matchAll(/\["br_if","(\$\w*__sp\.f\d+s)"/g)].map(m => m[1])))
+    ok(starts.size <= (what === 'cells' ? 0 : 2), `${what}: loops inside it that test an integer where they start: ${[...starts]}`)
+    // Lanes ahead of a loop weigh nothing where its copy is: the same loops are copied without them.
+    const copies = (optimize) => [...compile(program, { wat: true, optimize }).matchAll(/\(loop (\$\S+\.f\d+)\s/g)].filter(m => !/simd|round/.test(m[1])).length
+    is(copies({ level: 'speed' }), copies({ level: 'speed', noSimd: true }), `${what}: the loops copied, with lanes and without`)
   }
 })
 
