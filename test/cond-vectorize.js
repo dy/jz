@@ -247,6 +247,34 @@ test('cond-vectorize: an arm that calls runs only where a lane takes it', () => 
   agree('x > 100 ? sin(x) : x / 2', src('x[i] > 100 ? Math.sin(x[i]) : x[i] * 0.5'), args)
 })
 
+// A choice every pass makes alike, by what no pass changes, is a branch over the strip's lanes: what an arm
+// gathers from places of each pass's own is addressed in that arm, whatever reads by them past it.
+test('cond-vectorize: a gather in an arm every pass takes alike', () => {
+  const s = `const t = new Float64Array(16), u = new Int32Array(16), x = new Float64Array(64), k = new Int32Array(64)
+  export let set = () => { for (let i = 0; i < 16; i++) { t[i] = i * 1.25 - 3; u[i] = i * 7 - 20 } for (let i = 0; i < 64; i++) { x[i] = (i * 37 % 23) * 0.5; k[i] = i * 5 & 15 } }
+  const pack = (y) => { let h = 0; for (let i = 0; i < 64; i++) h = (h * 31 + y[i] * 8) % 1000003; return h }
+  export let dither = (mode, row) => { const y = new Float64Array(64)
+    for (let i = 0; i < 61; i++) { const thr = mode === 2 ? (t[row + (i & 3)] + 0.5) * 0.25 : mode === 3 ? u[row + (i & 7)] * 0.5 : 1; y[i] = x[i] >= thr ? x[i] * thr : thr }
+    return pack(y) }
+  export let before = (mode) => { const y = new Float64Array(64)
+    for (let i = 0; i < 61; i++) { const j = k[i], a = mode === 1 ? t[j] * 2 : x[i]; y[i] = a * x[i] + t[j] + t[j ^ 1] }
+    return pack(y) }
+  export let after = (mode) => { const y = new Float64Array(64)
+    for (let i = 0; i < 61; i++) { const j = k[i], b = t[j] * x[i]; y[i] = mode === 1 ? b + t[j] * 2 + u[j] : b - x[i] }
+    return pack(y) }`
+  const want = oracle(s)
+  want.set()
+  for (const optimize of [2, 'speed']) {
+    const got = jz(s, { optimize }).exports
+    got.set()
+    for (const mode of [0, 1, 2, 3]) {
+      for (const row of [0, 4, 8]) is(got.dither(mode, row), want.dither(mode, row), `a table by mode ${mode}, row ${row}, at ${optimize}`)
+      is(got.before(mode), want.before(mode), `read in the arm, then by every pass: mode ${mode} at ${optimize}`)
+      is(got.after(mode), want.after(mode), `read by every pass, then in the arm: mode ${mode} at ${optimize}`)
+    }
+  }
+})
+
 // `d === 0` over an element of words, `d` a double wherever else it is read: the words are compared,
 // signed or unsigned as both are read, in the lanes the elements are loaded in.
 test('cond-vectorize: a comparison of numbers that are words is a comparison of words', () => {

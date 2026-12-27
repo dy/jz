@@ -347,13 +347,14 @@ function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial,
     return Array.from({ length: N }, (_, L) => { const t = temp('i32', 'at'); emit(['local.set', t, ['i32x4.extract_lane', L % 4, cloneNode(v[L >> 2])]]); return t })
   }
   const addresses = (p) => {
-    const under = guardOf(env)
-    if (under || p.key == null) {
+    const under = guardOf(env), g = groups.get('0|' + p.key)
+    // (in an arm every pass takes alike, ahead of any statement of its own that reads by the place: laid there)
+    if (under || p.key == null || !g.slot) {
       // (under a condition a pass that does not take reads the first bytes of memory, whatever its address)
       const m = under && p.off <= 0xff00 ? inArm(under, 'i32') : null, names = under && !m ? null : laid(p.at, m)
       return names && ((L) => [p.off, get(names[L])])
     }
-    const g = groups.get('0|' + p.key), low = g.p
+    const low = g.p
     g.each ??= within(g.slot, env, () => laid(low.at, null))
     return g.each && ((L) => [p.k - low.k + low.off, get(g.each[L])])
   }
