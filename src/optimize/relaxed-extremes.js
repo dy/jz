@@ -117,13 +117,25 @@ const sum = (n, s = fresh()) => {
 const meets = (a, b) => { for (const x of a) if (b.has(x)) return true; return false }
 const some = (n, f) => isArr(n) && (f(n) || n.some((c, i) => i > 0 && some(c, f)))
 
-/** The first tree statement `s` evaluates and what it evaluates before it: { parent, at, before }, or null. */
+/** The first tree statement `s` evaluates and what it evaluates before it: { parent, at, before }, or null.
+ *  A tree's operand that is a tree named as it is taken (`min(tee m (min r g), b)`, a part two trees share)
+ *  is one of its own, ahead of the tree about it, where nothing before it writes a local. */
+const copied = (s) => ({ reads: new Set(s.reads), writes: new Set(s.writes), stores: s.stores, control: s.control, loads: s.loads })
+const named = (tree, before) => {
+  for (const k of [1, 2]) {
+    const c = tree[k]
+    if (isTree(c)) { const f = named(c, before); if (f || before.writes.size) return f; continue }
+    if (isArr(c) && c[0] === 'local.tee' && isTree(c[2])) return named(c[2], copied(before)) ?? { parent: c, at: 2, before }
+    if (sum(c, before).writes.size) return null
+  }
+  return null
+}
 const firstTree = (s) => {
   const before = fresh()
   let found = null
   const visit = (n, parent, at) => {
     if (found || !isArr(n)) return
-    if (isTree(n)) { found = { parent, at, before }; return }
+    if (isTree(n)) { found = named(n, copied(before)) ?? { parent, at, before }; return }
     if (LABELLED.has(n[0])) { before.control = true; return }
     for (let i = 1; i < n.length; i++) { visit(n[i], n, i); if (found) return }
     own(n, before)
@@ -262,12 +274,22 @@ function relaxLoop(loop, names, relaxed) {
     x.carrier = keep
   }
   for (const x of seq) if (!x.tree) x.at[x.k] = ['local.get', x.carrier]
+  // (`same`: the leaves that name a root and no more. `again`: those made of a root, taken again after it)
+  const same = new Set(), late = new Set(roots), again = new Set()
+  for (const x of seq) {
+    if (x.tree || !x.set) continue
+    let v = x.set[2]
+    if (v[0] === 'local.tee') v = v[2]
+    if (v[0] === 'local.get' && (roots.has(v[1]) || same.has(v[1]))) same.add(x.carrier)
+    const s = sum(x.set)
+    if (meets(s.reads, late)) { again.add(x); for (const w of s.writes) late.add(w) }
+  }
 
   // (a NaN reaches a tree's root along its chain of second operands where the engine answers the
   // second, as x64's minpd does, and of first operands where it answers the first: the chains part
   // at the root, each ordered to end at a leaf, so that a leaf one tree's chain covers under one
   // answer another's covers under the other)
-  const second = new Set(trees.map(e => e.root)), first1 = new Set(second), keys = []
+  const second = new Set([...trees.map(e => e.root), ...same]), first1 = new Set(second), keys = []
   const leafKeys = (n, acc = []) => { for (const k of [1, 2]) isTree(n[k]) ? leafKeys(n[k], acc) : acc.push(n[k][1]); return acc }
   const side = (n) => isTree(n) ? leafKeys(n) : [n[1]]
   const chain = (n, key, k) => {
@@ -306,7 +328,7 @@ function relaxLoop(loop, names, relaxed) {
     for (const k of keys) odd = ['v128.or', odd, ['i64x2.eq', ['local.get', k], ['v128.const', 'i64x2', '-9223372036854775808', '-9223372036854775808']]]
     const fix = ['i32.or', ['local.get', names.fix], ['i64x2.bitmask', odd]]
     return ['if', ['i32.or', ['local.get', names.fix], bad], ['then',
-      ['if', fix, ['then', ...trees.map(e => ['local.set', e.root, exact(e.tree)])]]]]
+      ['if', fix, ['then', ...seq.flatMap(x => x.tree ? [['local.set', x.root, exact(x.tree)]] : again.has(x) ? [clone(x.set)] : [])]]]]
   }
   const region = []
   for (const x of seq) if (x.tree) region.push(['local.set', x.root, relax(x.tree)]); else if (x.set) region.push(x.set)

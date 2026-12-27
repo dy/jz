@@ -50,6 +50,23 @@ test('relaxExtremes: a round\'s tree takes the relaxed operators, its test and t
   ok(find(fn, n => n[0] === 'f64x2.replace_lane' && n[3]?.[1] === '$__rnz').length === 2, 'and asked of zeros of two signs, each order a lane')
 })
 
+test('relaxExtremes: a part two trees share is a tree of its own, and what is made of a root is made again after it', () => {
+  // m = min(r, g), named as the first tree takes it; the second reads it
+  const { fn } = one(['loop', '$L', ['local.set', '$lo', ['f64x2.min', ['local.tee', '$m', ['f64x2.min', g('$r'), g('$g')]], g('$b')]],
+    ['local.set', '$hi', ['f64x2.max', ['f64x2.max', g('$m'), g('$b')], g('$a')]], ['v128.store', g('$p'), ['f64x2.sub', g('$hi'), g('$lo')]], latch, ...stir('$r', '$g', '$b', '$a')])
+  const L = loopOf(fn), sets = (list) => list.filter(n => n[0] === 'local.set'), root = L[2][1]
+  is(L[2], ['local.set', root, ['f64x2.relaxed_min', g('$r'), g('$g')]], 'the shared minimum first')
+  is(L[3], ['local.set', '$m', g(root)], 'its name after it')
+  ok(!find(L, n => /^f64x2\.(min|max)$/.test(n[0]) && !find(L, x => x[0] === 'then' && find(x, y => y === n).length).length).length, 'no full operator outside the retake')
+  is(sets(find(L, n => n[0] === 'then' && sets(n).length)[0]).map(n => n[1]), [root, '$m', '$lo', '$hi'], 'taken again in order, the name with it')
+  // h = max(max(lo + a, r), g): the sum is made of a root
+  const { fn: made } = one(['loop', '$L', ['local.set', '$lo', ['f64x2.min', ['f64x2.min', g('$r'), g('$g')], g('$b')]],
+    ['local.set', '$hi', ['f64x2.max', ['f64x2.max', ['f64x2.add', g('$lo'), g('$a')], g('$r')], g('$g')]], ['v128.store', g('$p'), ['f64x2.sub', g('$hi'), g('$lo')]], latch, ...stir('$r', '$g', '$b', '$a')])
+  const retake = sets(find(loopOf(made), n => n[0] === 'then' && sets(n).length)[0])
+  is(retake.length, 3, 'two trees and the sum between them')
+  is(retake[1][2], ['f64x2.add', g('$lo'), g('$a')], 'of the minimum taken again')
+})
+
 test('relaxExtremes: a minimum and a maximum of the same leaves cover each other\'s chains, one leaf left to sum', () => {
   const T = (op) => [op, [op, g('$r'), g('$g')], g('$b')]
   const { fn } = one(['loop', '$L', ['local.set', '$lo', T('f64x2.min')], ['local.set', '$hi', T('f64x2.max')], ['v128.store', g('$p'), ['f64x2.sub', g('$hi'), g('$lo')]], latch, ...stir('$r', '$g', '$b')])
@@ -163,9 +180,9 @@ export let run = (mode, n) => {
     a[i] = mode === 0 ? r - 30 : mode === 1 ? V[r & 7] : mode === 2 ? (r < 8 ? V[r & 7] : r - 30) : mode === 3 ? r + 1 : r & 3 ? r - 30 : 0
   }
   for (let i = 0; i < n; i++) {
-    const j = 3 * i, r = a[j], g = a[j + 1], b = a[j + 2]
+    const r = a[i], g = a[i + n], b = a[i + 2 * n]
     const lo = Math.min(r, g, b), hi = Math.max(r, g, b)
-    out[j] = lo; out[j + 1] = hi; out[j + 2] = Math.max(Math.min(r, g), b) - lo
+    out[i] = lo; out[i + n] = hi; out[i + 2 * n] = Math.max(Math.min(r, g), b) - lo
   }
   let t = ''
   for (let i = 0; i < 3 * n; i++) t += (Object.is(out[i], -0) ? '-0' : String(out[i])) + ','
