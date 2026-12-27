@@ -155,9 +155,9 @@ test('slp: bails on a buffer-backed view (the watr self-compile class)', () => {
       for (let i = 0; i < 64; i += 2) { o[i] = a[i] * 2.0 + 1.0; o[i+1] = a[i+1] * 3.0 + 1.0 }
       let s = 0.0; for (let i = 0; i < 64; i++) s = s + o[i]; return s
     }`
-  const m = packed(src)
-  is(stores(m.wat), 0, 'buffer-backed view → SLP bails (no v128 store)')
-  bitExact('buffer-backed view', src, m)
+  // (alone: the loops themselves take lanes, behind a test of the two arrays)
+  is(stores(compile(src, { wat: true, optimize: { ...speed, vectorizeLaneLocal: false } })), 0, 'buffer-backed view → SLP bails (no v128 store)')
+  bitExact('buffer-backed view', src, packed(src))
 })
 
 // mat4 multiply the way vector libraries write it: every lane leaf is a local loaded

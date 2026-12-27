@@ -930,6 +930,7 @@ function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial,
       const m = test(c[1], W)
       return m && m.map(p => ['v128.not', p])
     }
+    if (op === 'i64.eqz') { const v = value(c[1], 'i64'); return v && remask(v.map(x => ['i64x2.eq', x, zero()]), 'i64', W) }
     const p = choiceOf(c)
     if (p && truth(p[0], env) && truth(p[1], env)) {
       const known = (x, k) => isI32Const(x) && constNum(x) === k

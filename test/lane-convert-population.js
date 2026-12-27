@@ -52,7 +52,7 @@ const REDUCTIONS = [
   ['a minimum', `let m = Infinity; for (let i = 0; i < n; i++) m = Math.min(m, a[i]); return m`],
   ['a count past 2^7', `let s = 0; for (let i = 0; i < n; i++) s += a[i] > 128 ? 1 : 0; return s`],
 ]
-// into pixels (vectorize/tone-map.js: an element to an f64 island and back)
+// into pixels (an element to a Number and back)
 const TONES = [
   ['a tone map', `let i = 0
   while (i < n) {

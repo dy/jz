@@ -1,6 +1,6 @@
 // Float → integer quantization loops: a cursor beside the counter is rewritten
 // over the counter (vectorize/counter-run.js), and a lane the body's clamps
-// bound within i32 truncates as a vector (vectorize/map.js rangedTruncations).
+// bound within i32 truncates as a vector (vectorize/values.js range).
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
 import encodeWat from 'watr/compile'

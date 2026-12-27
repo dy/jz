@@ -1,50 +1,24 @@
 
 /**
- * Lane-local SIMD-128 vectorizer.
+ * The SIMD-128 vectorizer: loops over typed arrays taken several passes at a time.
  *
- *   Recognizes inner loops of shape:
- *     for (let i = 0; i < N; i++) arr[i] = f(arr[i], …)
- *   where every body op is "lane-pure" — its k-th lane output depends only
- *   on k-th lane inputs. Lifts the body to SIMD-128, prefixed before the
- *   original (now tail) loop. Original loop runs the remainder.
+ * A loop is described once (scaffold.js), and every lowering is asked of it: the map, any loop whose
+ * passes are independent (superword.js); the reductions (reduce.js, dot-slp.js); a bulk copy or fill
+ * (memcpy.js); a box filter's channels (blur-channel.js); and those of a loop about another, whose
+ * passes hold the inner loop side by side (outer-strip.js, per-pixel-color.js, divergent-escape.js).
+ * A lift each makes passes one legality (legality.js, alias.js) and one cost (cost-model.js), and the
+ * cheapest is emitted. A lowering that is not sure of a loop answers null, and the loop stays as written.
  *
- * Design:
- *   • Lane-purity is a structural property, not a benchmark match. The op
- *     whitelist is the single source of truth (one entry per (lane-type, op)).
- *   • Lift is mechanical. The recognizer either matches the structure — in
- *     which case lifting is unambiguous — or skips. No bench-specific
- *     heuristics.
- *   • Tail loop is the original WAT, untouched. If anything regresses the
- *     SIMD recognizer just doesn't match, never miscompiles.
- *
- * Match conditions:
- *   1. (block $brk (loop $L (br_if $brk !cond) BODY (i = i+1) (br $L)))
- *   2. cond is `(i32.lt_s i BOUND)` or `i32.lt_u`; BOUND is loop-invariant.
- *   3. All loads/stores in BODY use address `(add base (shl i K))` where
- *      base is loop-invariant and K matches the elem stride. Optional
- *      enclosing `local.tee` is allowed (and reused).
- *   4. All loads share the same opcode → defines lane type.
- *   5. All other ops in BODY are in the lane-pure whitelist for that type.
- *   6. Each non-induction local in BODY is either purely loop-invariant
- *      (only read) or purely lane-local (first action is a write). Never
- *      both — that's a loop-carried scalar (a reduction) → bail.
- *
- * Lift produces, before the original block:
- *     (local.set $__simd_bound{N} (i32.and BOUND (i32.const ~(LANES-1))))
+ * A lift stands ahead of the loop as written, which runs the passes the strips leave:
+ *     (local.set $__simd_bound{N} …)      the counter past the last whole strip
  *     (block $__simd_brk{N}
  *       (loop $__simd_loop{N}
- *         (br_if $__simd_brk{N} (i32.eqz (i32.lt_s i $__simd_bound{N})))
- *         <body lifted op-by-op; lane-local locals routed to v128 shadows>
- *         (local.set $i (i32.add i (i32.const LANES)))
+ *         (br_if $__simd_brk{N} (i32.eqz (i32.lt_s $i (local.get $__simd_bound{N}))))
+ *         …                               the passes i, i + 1, … of a strip at once
+ *         (local.set $i (i32.add (local.get $i) (i32.const LANES)))
  *         (br $__simd_loop{N})))
- *
- * The original block runs immediately after with i pre-advanced; its own
- * `i < BOUND` guard handles the tail.
+ *     (block $brk (loop $L …))
  */
-
-
-
-
 import { DBG_INVARIANTS } from '../../debug.js'
 import { findBodyStart, writtenLocals } from '../../ir.js'
 import { walkAst } from '../../ast.js'

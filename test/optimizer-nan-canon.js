@@ -273,7 +273,8 @@ test('a float array stores a minimum, a maximum, a root or a negation without it
     is(m.read(12), want, `every read at ${JSON.stringify(optimize)}`)
   }
   if (onKernel()) return
-  for (const optimize of [2, 'speed']) ok(!/\b(f64|f64x2|f32x4)\.ne\b/.test(funcWat(compile(src, { wat: true, optimize }), 'fill')), `no NaN test on a store at ${optimize}`)
+  // (relaxed extremes ask the engine what it answers for a NaN: no test of a store)
+  for (const optimize of [2, { level: 'speed', relaxExtremes: false }]) ok(!/\b(f64|f64x2|f32x4)\.ne\b/.test(funcWat(compile(src, { wat: true, optimize }), 'fill')), `no NaN test on a store at ${optimize.level ?? optimize}`)
 })
 
 // An undefined test (ir/coerce.js missToNaN) whose value a comparison reads,

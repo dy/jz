@@ -51,7 +51,7 @@ export let f = (src, n, e) => { const dst = new Float64Array(n); for (let i = 0;
 
 test('value numbering: a helper inlined twice with one argument runs once', () => {
   const on = funcWat(wat(SPOW, ON), 'f'), off = funcWat(wat(SPOW, OFF), 'f')
-  eachLoopCalls(off, 'math.pow2', 2, 'without the pass: two lane calls')
+  eachLoopCalls(off, 'math.pow2', 1, 'the lift lowers a value once, with the pass or without')
   eachLoopCalls(off, 'math.pow', 2, 'without the pass: two scalar calls per scalar loop copy')
   eachLoopCalls(on, 'math.pow2', 1, 'the lane loop calls the kernel once')
   eachLoopCalls(on, 'math.pow', 1, 'each scalar loop copy calls the kernel once')

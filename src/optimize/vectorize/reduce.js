@@ -771,8 +771,7 @@ const INT_LANE_BIN = { 'i32.add': 'i32x4.add', 'i32.sub': 'i32x4.sub', 'i32.mul'
 const INT_LANE_SHIFT = { 'i32.shl': 'i32x4.shl', 'i32.shr_s': 'i32x4.shr_s', 'i32.shr_u': 'i32x4.shr_u' }
 // The mirrors (lane-tables.js PPC_CALL2) that run both lanes through the scalar kernel's own
 // operations in one evaluation (module/math/simd.js), bit for bit with the scalar call; the
-// others take each lane out and call the scalar kernel, no work saved. A call weighs what an
-// evaluation of the kernel does, against the ops the weights count: tens of them.
+// others take each lane out and call the scalar kernel, no work saved.
 const TWO_WIDE = new Set(['$math.sin2', '$math.cos2', '$math.pow2', '$math.pow_b_v', '$math.pow_fold_v', '$math.log_v', '$math.exp_v', '$math.exp2_v'])
 export function tryReduceBitExact(bl, fnLocals, freshIdRef) {
   if (!bl) return null

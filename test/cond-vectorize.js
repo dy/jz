@@ -25,6 +25,24 @@ function pin(name, src, { bitselect = false } = {}) {
   ok(a === b && a === c, `${name}: bit-exact opt0/noSimd/speed (${a})`)
 }
 
+test('cond-vectorize: a remainder by a constant holds its word, its lanes truncated with no test', () => {
+  const src = `const a = new Int32Array(64), o = new Int32Array(64), b = new Uint8Array(64)
+  export let init = () => { for (let i = 0; i < 64; i++) a[i] = i < 8 ? [0, -1, 1, 2147483647, -2147483648, 299, -300, 300][i] : Math.imul(i * 2654435761, i + 7) >> (i & 15) }
+  export let whole = () => { for (let i = 0; i < 64; i++) o[i] = (a[i] * 13) % 300; return o.join() }
+  export let byte = () => { for (let i = 0; i < 64; i++) b[i] = (a[i] * 4096) % -7; return b.join() }
+  export let wide = () => { for (let i = 0; i < 64; i++) o[i] = (a[i] * 4194301) % 4294967296; return o.join() }`
+  const want = oracle(src)
+  want.init()
+  for (const optimize of ownedLevels(0, 2, 'speed')) {
+    const got = jz(src, { optimize }).exports
+    got.init()
+    for (const f of ['whole', 'byte', 'wide']) is(got[f](), want[f](), `${f} at ${optimize}`)
+  }
+  const f = funcWat(compile(src, { wat: true, optimize: 'speed' }), 'whole', 'whole$exp')
+  ok(/f64x2\.trunc/.test(f), 'the remainder takes lanes')
+  is(f.match(/v128\.any_true/g), null, 'no strip asks whether a lane left the word')
+})
+
 test('cond-vectorize: clamp → i32x4', () => {
   pin('clamp', `export let run = () => {
     let a = new Int32Array(64); for (let i = 0; i < 64; i++) a[i] = (i * 5) & 127

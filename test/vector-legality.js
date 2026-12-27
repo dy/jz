@@ -89,7 +89,7 @@ test('vector legality: unsigned', () => {
 export let f = () => { for (let k = 0; k < 256; k++) { a[k] = k + 1; b[k] = 0 }
   for (let x = -3; x >= 0 && x < a.length; x++) b[x] = a[x]
   let h = 0; for (let k = 0; k < 256; k++) h = (h * 31 + b[k]) % 1000003; return h }`)
-  agree("U-map tryVectorize", `const a = new Int32Array(256), b = new Int32Array(256)
+  agree("U-map", `const a = new Int32Array(256), b = new Int32Array(256)
 export let f = () => { for (let k = 0; k < 256; k++) { a[k] = k + 1; b[k] = 0 }
   for (let x = -3; x >= 0 && x < a.length; x++) b[x] = a[x] * 2
   let h = 0; for (let k = 0; k < 256; k++) h = (h * 31 + b[k]) % 1000003; return h }`)

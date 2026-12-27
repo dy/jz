@@ -13,8 +13,8 @@ import { belowOpt } from './_matrix.js'
 // (optimize/split-funcs.js loopPasses: `$f$exp$s0`, ...), where its loop may land.
 const shapes = (built, check) => {
   if (belowOpt(2)) return
-  const w = built.wat, passes = [...w.matchAll(/\(func \$(f(?:\$exp)?\$s\d+)[\s)]/g)].map(m => funcWat(w, m[1]))
-  check([funcWat(w, 'f$exp', 'f'), ...passes].join('\n'))
+  const w = built.wat
+  check([...w.matchAll(/\(func \$(f(?:\$exp)?(?:\$s\d+)?)[\s)]/g)].map(m => funcWat(w, m[1])).join('\n'))
 }
 // The loops that hold no other loop, as text.
 const innermost = (fn) => {

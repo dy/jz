@@ -9,7 +9,8 @@
  *   …
  *   … (f64x2.promote_low_f32x4 (f32x4.replace_lane 1 (local.get $g) B)) …
  *
- * and alike for `f64.convert_i32_s` and `f64.convert_i32_u` over an i32x4. The lane conversion is
+ * and alike for `f64.convert_i32_s` and `f64.convert_i32_u` over an i32x4, and where the splat stands
+ * in the pair itself, `(f64x2.replace_lane 1 (f64x2.splat (CONV A)) (CONV B))`. The lane conversion is
  * the scalar's own, lane by lane, so the pair is the same two numbers.
  *
  * A lift that reads what no lane can load (vectorize/superword.js) computes each lane's value as
@@ -134,6 +135,17 @@ function packLocals(fn) {
   return (loop, g) => !bad.has(g) && !odd.get(loop)?.has(g)
 }
 
+/** The pairs under `n` whose splat stands in them. */
+const inPlace = (n) => {
+  if (!isArr(n)) return
+  for (const c of n) inPlace(c)
+  if (n[0] !== 'f64x2.replace_lane' || n.length !== 4 || Number(n[1]) !== 1 || !isArr(n[2]) || n[2][0] !== 'f64x2.splat') return
+  const conv = convOf(n[2][1])
+  if (!conv || convOf(n[3]) !== conv) return
+  const [raw, lanes] = CONV[conv]
+  n.splice(0, 4, lanes, [`${raw}.replace_lane`, 1, [`${raw}.splat`, bare(n[2][1])], bare(n[3])])
+}
+
 /** Pack the scalars and convert the lanes, over every loop of `module`'s functions. */
 export function packRawLanes(module) {
   if (!isArr(module)) return module
@@ -143,6 +155,7 @@ export function packRawLanes(module) {
     const peek = (n) => { if (!isArr(n) || any) return; if (n[0] === 'f64x2.replace_lane') any = true; else for (const c of n) peek(c) }
     peek(fn)
     if (!any) continue
+    inPlace(fn)
     const ok = packLocals(fn)
     const visit = (n) => {
       if (!isArr(n)) return

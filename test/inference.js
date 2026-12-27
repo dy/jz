@@ -1426,16 +1426,16 @@ test('bare-escape scan: Math.imul multi-arg list passes idx-mode through its com
         if (comp[i] === 0) { for (let j = i * i; j < LIMIT; j += i) comp[j] = 1 }
       }
     }
-    export let f = (n) => { const comp = new Uint8Array(n); sieve(comp); return comp[0] }
+    export let f = (n) => { const comp = new Uint8Array(n | 0); sieve(comp); return comp[0] }
   `
   const wat = compile(src, { wat: true, optimize: 'speed' })
   // Absolute ratchet (perf-ratchet.js's own style), in crossings from a number to
-  // its word whatever lowering takes them (foldWords): 4 at the fix; 8 where `i`
+  // its word whatever lowering takes them (foldWords): 1 at the fix; 5 where `i`
   // is widened to f64 (measured with `loopSquare: false`, the shape of the
   // regression, where loop-square's `i` was blamed post-rewrite and a truncation
   // returned per inner-loop iteration: 21 against 34 trunc/wrap tokens then).
   const words = (foldWords(wat).match(/\(word /g) || []).length
-  ok(words <= 5, `sieve kernel's i*i-guarded index chain must stay i32 (got ${words} number-to-word crossings, expected <=5; the fixed compiler measures 4, a widened i 8)`)
+  ok(words <= 2, `sieve kernel's i*i-guarded index chain must stay i32 (got ${words} number-to-word crossings, expected <=2; the fixed compiler measures 1, a widened i 5)`)
 })
 
 // MODULE-GLOBAL SIBLING (fixed 2026-08-03): `plan/scope.js`'s

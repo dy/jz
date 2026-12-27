@@ -65,6 +65,14 @@ export function conversion(e) {
   return held ? { x: held, how: 'call' } : null
 }
 
+/** The whole constant k of `x - trunc(x / k) * k`, by its magnitude, or 0. */
+const dividesOut = (e) => {
+  const m = e[2], t = isArr(m) && m[0] === 'f64.mul' ? m[1] : null, q = isArr(t) && t[0] === 'f64.trunc' ? t[1] : null
+  if (!isArr(q) || q[0] !== 'f64.div' || !nodeEqual(q[1], e[1]) || !nodeEqual(q[2], m[2])) return 0
+  const k = constValue(m[2])
+  return k != null && Number.isInteger(k) ? Math.abs(k) : 0
+}
+
 /** A choice as `[then, else, condition]`, a `select` or an `if` of values, or null. */
 export const choiceOf = (e) => !isArr(e) ? null : e[0] === 'select' && e.length === 4 ? [e[1], e[2], e[3]]
   : e[0] === 'if' && e.length === 5 && e[3][0] === 'then' && e[3].length === 2 ? [e[3][1], e[4][1], e[2]] : null
@@ -176,7 +184,16 @@ export function facts({ defs, still }, types, consts) {
       case 'min': return a || b ? { lo: Math.min(a?.lo ?? -Infinity, b?.lo ?? -Infinity), hi: Math.min(a?.hi ?? Infinity, b?.hi ?? Infinity), int: !!a?.int && !!b?.int, nan: (a?.nan ?? true) || (b?.nan ?? true) } : null
       case 'max': return a || b ? { lo: Math.max(a?.lo ?? -Infinity, b?.lo ?? -Infinity), hi: Math.max(a?.hi ?? Infinity, b?.hi ?? Infinity), int: !!a?.int && !!b?.int, nan: (a?.nan ?? true) || (b?.nan ?? true) } : null
       case 'add': return a && b ? span(a.lo + b.lo, a.hi + b.hi, a.int && b.int, a.nan || b.nan || (endless(a.hi) && endless(b.lo)) || (endless(a.lo) && endless(b.hi))) : null
-      case 'sub': return a && b ? span(a.lo - b.hi, a.hi - b.lo, a.int && b.int, a.nan || b.nan || (endless(a.hi) && endless(b.hi)) || (endless(a.lo) && endless(b.lo))) : null
+      case 'copysign': {
+        const m = a ? Math.max(Math.abs(a.lo), Math.abs(a.hi)) : Infinity
+        return a && { lo: b && !b.nan && b.lo > 0 ? 0 : -m, hi: b && !b.nan && b.hi < 0 ? 0 : m, int: a.int, nan: a.nan }
+      }
+      case 'sub': {
+        // (a whole Number less the multiples of a whole constant in it is its remainder)
+        const k = a && dividesOut(e)
+        if (k && whole53(a) && whole53(span(0, k))) return span(a.lo >= 0 ? 0 : Math.max(a.lo, 1 - k), a.hi <= 0 ? 0 : Math.min(a.hi, k - 1))
+        return a && b ? span(a.lo - b.hi, a.hi - b.lo, a.int && b.int, a.nan || b.nan || (endless(a.hi) && endless(b.hi)) || (endless(a.lo) && endless(b.lo))) : null
+      }
       case 'mul': { const p = a && b ? extremes(a, b, (x, y) => x * y) : null; return p && span(p[0], p[1], a.int && b.int, a.nan || b.nan || endless(a.lo) || endless(a.hi) || endless(b.lo) || endless(b.hi)) }
     }
     if (!op.startsWith('i32.')) return null

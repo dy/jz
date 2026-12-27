@@ -1881,8 +1881,8 @@ test('SIMD ramp-map - tail (length not a multiple of 4) stays correct', () => {
   ok(hasV128(wat(src, SIMD_OPT)), 'expected v128 ops')
 })
 
-// u8 loads feeding i32 arithmetic that overflows a byte — tryVectorize can't (no
-// i8x16.mul; shifts excluded on narrow lanes). Checked against the scalar
+// u8 loads feeding i32 arithmetic that overflows a byte — a byte lane can't (no
+// i8x16.mul), a wider one does. Checked against the scalar
 // (NOVEC) oracle.
 
 test('SIMD widening byte-map - alpha blend (mul exceeds byte)', () => {
@@ -1924,7 +1924,7 @@ test('SIMD widening byte-map - alpha blend (mul exceeds byte)', () => {
 test('SIMD widening byte-map - IN-PLACE fixed-point fade (a[i] = (a[i]*k)>>8)', () => {
   // The universal trail-fade: a single Uint8Array read AND written in place. The shared
   // address is CSE'd to one `(local.tee $A (base + i))` in the load, reused as `(local.get
-  // $A)` in the store — which tryRampMap now resolves (addrLocals), so the in-place map
+  // $A)` in the store — one address to the lift, so the in-place map
   // lifts 16-wide just like the separate-array alpha blend. (a[i]*234)>>8 ∈ [0,233] ⇒ exact.
   const src = `export let main = () => {
     const a = new Uint8Array(2048)
@@ -2064,7 +2064,7 @@ test('SIMD u32x4 - map multiply', () => {
   }`).main(), 72)
 })
 
-// Mixed-lane log-tonemap (tryToneMap)
+// Mixed-lane log-tonemap
 //
 // The fern/bifurcation/attractors tail: i32 dens[i] → f64 log → i32 pack → px[i], an i32 loop with an f64
 // island. Must be BIT-EXACT vs the scalar oracle — incl. the odd-width scalar tail, the clamp saturation
@@ -4967,7 +4967,7 @@ test('SIMD multi-pixel - soundness guards bail on non-canonical blurs', () => {
 })
 
 test('SIMD vectorize - LICM preamble before the loop: pure lifts, impure bails', () => {
-  // tryVectorize accepts a PURE LICM-hoisted invariant `(local.set $__liN …)` ahead of
+  // The map accepts a PURE LICM-hoisted invariant `(local.set $__liN …)` ahead of
   // the inner loop (the particle integrator's G*DT) — cloning it before the SIMD block —
   // and f64x2-lifts the SoA update, bit-exact. It must NOT be lured into vectorizing a
   // loop whose block preamble carries a SIDE EFFECT (a for-in's `$__inl_ptr = (call
@@ -5486,7 +5486,7 @@ test('SIMD general-map i32 - two-array combine, one array at runtime shift (out[
 })
 
 // Negative/safety cases: a genuine same-array cross-iteration dependence must NEVER vectorize
-// (the alias gate, ported from tryStencil, must decline these — a false-positive here would be
+// (the alias gate must decline these — a false-positive here would be
 // a real miscompile, not a missed-optimization). Scoped v128 check: only the memset-shaped fill
 // loop (`a[i]=1`, unrelated to the recurrence) is allowed to show i32x4.splat; the recurrence
 // loop itself must show no v128 lane op at all.
@@ -5914,7 +5914,7 @@ test('SIMD map over a plain array of Numbers - the hop hoisted ahead of the loop
   ok(/f64x2\.add/.test(funcWat(wat(src, SIMD_OPT), 'bump') ?? ''), 'the map lifts to f64x2.add')
 })
 
-// Runs LAST in the dispatch chain (after tryGeneralMap), only when the shape-specific `tryReduce`
+// Runs LAST in the dispatch chain (after the map), only when the shape-specific `tryReduce`
 // (tryReduceReassoc/tryReduceBitExact) above it already declined.
 //
 // Each case sums/xors/maxes over a RUNTIME-offset window (`off = (offIn|0) & 7`, masked so the
@@ -6241,7 +6241,7 @@ test('SIMD general-stencil i32 - multiple input arrays (2-D row-base combine + a
 })
 
 test('SIMD general-stencil i32 - in-place 2-D row window at a RUNTIME row width, versions: SIMD when W ≥ lanes, scalar fallback when W < lanes', () => {
-  // Reuses layer 3's (f2012e2c) runtime alias-versioning for tryStencil's own elemKey in-place
+  // Reuses layer 3's (f2012e2c) runtime alias-versioning for the in-place
   // hazard: a[c]=a[c-W]^a[c+W]^a[c] writes and reads the SAME array at a row-stride delta of ±W.
   // W is a genuine function-parameter (not a compile-time literal), so the delta can't fold — it
   // versions: the hoisted `i32.or` disjointness guard picks the unchanged SIMD path when W ≥
@@ -6322,14 +6322,8 @@ test('SIMD general-stencil safety - true loop-carried recurrence across rows (ro
   ok(!/v128\.xor/.test(w), 'no v128.xor lift of the row-recurrence (W=2 < lanes=4 is compile-time-provably unsafe, not a runtime-unknown case to version)')
 })
 
-// This suite exercises that path through loops shaped so ONLY the general layer (not
-// `tryStencil`, f64/f32-only) can reach them — integer-lane neighbour stencils — proving the
-// "declines in the general layers" gap this session's own two fixes below close.
-//
-// Trap safety (division/mod in a speculated arm) needs no new gate: `LANE_PURE` (this file,
-// ~line 620) never included integer `div`/`rem` for ANY lane width (only `f32.div`/`f64.div`,
-// which are IEEE trap-free) — an arm containing integer division fails `liftExprV` closed
-// (`liftFail`), declining the WHOLE loop, never speculating a trapping op. Confirmed below.
+// Neighbour stencils of whole numbers, a condition choosing what each pass stores. Lanes run both
+// arms, and an integer division traps by a zero: a loop with one in an arm stays as written.
 
 const ifConvStencil = (body, arr = 'Int32Array', ctor = '') => `export const main = (${ctor}) => {
     const n = 64
@@ -6417,9 +6411,6 @@ test('SIMD if-conversion safety - a second store hiding in an arm never runs unc
   }`
   is(runVec(src, SIMD_OPT).main(), runVec(src, NOVEC).main(), 'bit-exact vs scalar (out2 only set where a[i] > 0)')
 })
-
-// (tryGeneralMap/tryGeneralStencil/tryGeneralReduce; every idiom fuser above keeps its own
-// unconditional, separately-tuned behavior — see the shared header doc right before
 
 test('SIMD cost model - a masked store of a constant lifts, a copy through an index declines', () => {
   // `out[i] = 7` behind a condition on another array's neighbour: four compares and a select of

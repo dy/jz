@@ -2125,6 +2125,7 @@ test('closure-heavy parser: behavior behind the size pin', () => {
 // takes it as i64 (Safari NaN-canonicalization dodge) and a `jz:i64exp` custom section records
 // the carrier map for interop.js. Custom-section metadata + the i64 param signature — zero
 // runtime cost (sections aren't executed); the numeric result still rides plain f64.
+// 1725→1938: the sum's products are taken two at a time, its adds in the loop's own order.
 // 1111→1466: TypedArray(typedArray) COPY semantics (c8c75d2) — `new Float64Array(arr)`
 // on a boundary-unknown arg now carries the 3-way source dispatch (ARRAY→from,
 // TYPED→element-converting copy loop, else→size alloc). JS-correct construction;
@@ -2136,7 +2137,7 @@ golden('typed-array loop', `export let f = (arr) => {
   let s = 0
   for (let i = 0; i < buf.length; i++) s += buf[i] * 2
   return s
-}`, 1725)
+}`, 1938)
 // 1729→1532: a typed copy already owns its source kind and extent; its dynamic
 // element reader needs only aux/view dispatch, not generic Array/missing checks.
 // 1545→1645: the array arm converts each element (a nullish or boolean atom to

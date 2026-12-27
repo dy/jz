@@ -382,7 +382,7 @@ test('warnings: simd-aos-stride names its cause; a float sum over records wider 
       .find(w => w.code === 'simd-aos-stride')
     if (optimize === 'speed') ok(!wide, wide?.message)
     else ok(wide && /stride 12/.test(wide.message) && /another order than the loop/.test(wide.message) && /optimize: 'speed'/.test(wide.message), wide?.message)
-    const three = simdFor('const a = new Float64Array(300), b = new Float64Array(100); export let f = () => { for (let i = 0; i < 100; i++) b[i] = a[i * 3] + a[i * 3 + 1] * a[i * 3 + 2]; return b[7] }', optimize)
+    const three = simdFor('const a = new Float64Array(300), b = new Float64Array(100); export let f = () => { for (let i = 0; i < 100; i++) b[i] = a[i * 3] ^ a[i * 3 + 2]; return b[7] }', optimize)
     ok(three.length === 1 && /cost more than the loop as written$/.test(three[0].message), three[0]?.message)
   }
 })
@@ -411,9 +411,9 @@ test('warnings: the SIMD advisories leave the bytes as a compile without a sink 
 // opts.whyNotSimd (CLI --why): per-loop diagnostic naming the op that blocked
 // vectorization.
 const remMap = `
-  export let f = (n) => {
+  export let f = (n, k) => {
     let a = new Int32Array(n)
-    for (let i = 0; i < n; i++) a[i] = a[i] % 3
+    for (let i = 0; i < n; i++) a[i] = a[i] % (k | 0)
     return a[0]
   }
 `

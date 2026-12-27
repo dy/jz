@@ -643,6 +643,19 @@ test('LICM: self-referential tee induction in loop condition is not hoisted (rff
   is(main(1), 0)                        // 1 >>> 1 = 0 → zero iterations
 })
 
+// The text of `fn` inside its loops, and what stands before the first of them.
+const loopsOf = (fn) => {
+  let inside = '', before = null
+  for (let at = fn.indexOf('(loop'); at >= 0; at = fn.indexOf('(loop', at)) {
+    before ??= fn.slice(0, at)
+    let depth = 0, end = at
+    for (; end < fn.length; end++) { if (fn[end] === '(') depth++; else if (fn[end] === ')' && --depth === 0) break }
+    inside += fn.slice(at, end + 1)
+    at = end + 1
+  }
+  return { inside, before: before ?? fn }
+}
+
 test('param-distinctness LICM: invariant load from a proven-distinct param hoists across a store', () => {
   // proc reads src[0]/src[1] (invariant) and writes dst[i]. Large (non-scalarizable) arrays + 3 call
   // sites keep proc a standalone function to inspect.
@@ -659,9 +672,9 @@ test('param-distinctness LICM: invariant load from a proven-distinct param hoist
   let fn = funcWat(wat, 'proc')
   // fast arm only: the versioned checked twin keeps in-loop checked loads by design
   if (fn.includes('(else')) fn = fn.slice(0, fn.indexOf('(else'))
-  const li = fn.indexOf('(loop')   // the dst-store loop
-  is(/f64\.load/.test(fn.slice(li)), false, 'invariant src loads hoisted OUT of the loop (alias-distinct from dst)')
-  ok(/f64\.load/.test(fn.slice(0, li)), 'the src loads moved to the pre-header')
+  const { inside, before } = loopsOf(fn)   // the dst-store loop, its strips and what they leave
+  is(/f64\.load/.test(inside), false, 'invariant src loads hoisted OUT of the loop (alias-distinct from dst)')
+  ok(/f64\.load/.test(before), 'the src loads moved to the pre-header')
   const ref = (() => { const src = [], dst = []; for (let k = 0; k < 256; k++) src[k] = k + 0.5
     const p = (s, d, n) => { for (let i = 0; i < n; i++) d[i] = s[0] + s[1] * i + s[2] - s[3] }
     p(src, dst, 256); p(src, dst, 256); p(src, dst, 256); return (dst[255] * 1000) | 0 })()
@@ -699,7 +712,7 @@ test('param-distinctness: a function returning what it allocates hands each call
     const wat = compile(src, { wat: true, optimize: { level: 'speed', loopCells: false } })
     let fn = funcWat(wat, 'proc')
     if (fn.includes('(else')) fn = fn.slice(0, fn.indexOf('(else'))
-    return !/f64\.load/.test(fn.slice(fn.indexOf('(loop')))
+    return !/f64\.load/.test(loopsOf(fn).inside)
   }
   for (const [mk, fresh] of [
     ['const mk = (n) => { const a = new Float64Array(n); return a }', true],

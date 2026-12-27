@@ -342,7 +342,7 @@ test('array scan: a descending counter stays inside the length', () => {
 // own (emit-assign.js storeFixedElement), and the vectorizer took that local for lane data: a
 // strip then stored through the local's scalar, which only the loop as written sets (through
 // zero, or an earlier call's base). The descending counter's span made such stores of every
-// descending fill (optimize/vectorize/map.js readsLaneScalar refuses the lift). Each form
+// descending fill (optimize/vectorize/superword.js reads an address through its locals' definitions). Each form
 // answers what Node answers from every start, counting down and up.
 test('array scan: a counted loop over an array of fixed length stores where the array is, either way', () => {
   const zeros = Array.from({ length: 64 }, () => 0).join(', ')
