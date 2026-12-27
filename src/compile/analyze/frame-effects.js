@@ -275,7 +275,7 @@ const SHRINK_METHODS = new Set(['delete', 'clear', 'pop', 'shift'])
 // phase checkpoint's protocol before its verdict (module/core.js `__park_mark`
 // to `__park_end`, scripts/self.js) read and set the arena's own globals,
 // and keep nothing.
-const READS_POINTER = /^__(ptr_offset|ptr_type|ptr_aux|mkptr|box_bigint|unbox_bigint|object_toString|heap_mark|heap_large|heap_since|hide_member|park_(mark|enter|low_enter|base_enter|safe|worth|end)|durable_state|esc_get|gc_phase)$/
+const READS_POINTER = /^__(ptr_offset|ptr_type|ptr_aux|mkptr|box_bigint|unbox_bigint|object_toString|heap_mark|heap_large|heap_since|hide_member|holds_member|park_(mark|enter|low_enter|base_enter|safe|worth|end)|durable_state|esc_get|gc_phase)$/
 // The park lane's writers and readers (module/core.js, scripts/self.js park,
 // unpark): a value's bits copied into scratch above the heap and read back at
 // once, a pointer from before the phase kept by its bits; the rewinds to a
@@ -285,7 +285,7 @@ const PARK_LANE = /^__park_(begin|finish|write_(u8|u32|f64|i64|str|ref|bytes)|re
 // A builtin's namespace: a call under it the census lists nowhere may do anything with its arguments.
 const STATICS = /^(Object|Reflect|Atomics|Array\.prototype|Function|Promise)\./
 // Builtins that write into their first argument.
-const WRITES_FIRST = /^(Object\.(assign|defineProperty|defineProperties|setPrototypeOf)|Reflect\.(set|defineProperty|setPrototypeOf)|__slot_put)$/
+const WRITES_FIRST = /^(Object\.(assign|defineProperty|defineProperties|setPrototypeOf)|Reflect\.(set|defineProperty|setPrototypeOf)|__slot_put|__error_text)$/
 
 // Functions of the runtime whose member stores into their own locals lend a
 // value for a time they end themselves: the binding records of std/iter.js,

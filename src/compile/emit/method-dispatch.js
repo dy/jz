@@ -692,8 +692,8 @@ function trySchemaClosureCall(c) {
         guard = guard ? ['i32.or', guard, match] : match
       }
       if (mayDelete) {
-        includeModule('object')
-        guard = ['i32.and', guard, asI32(ctx.core.emit['Object.hasOwn'](recv, ['str', method]))]
+        includeModule('collection')
+        guard = ['i32.and', guard, asI32(ctx.core.emit.__holds_member(recv, ['str', method]))]
       }
       const fallback = runTyped({ ...c, obj: recv, skipOwn: true })
       call = typed(['if', ['result', 'f64'], guard, ['then', call],

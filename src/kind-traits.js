@@ -117,6 +117,7 @@ const CALLEE_VAL = {
   'Number.isSafeInteger': VAL.BOOL,
   'Object.is': VAL.BOOL,
   'Object.hasOwn': VAL.BOOL,
+  __holds_member: VAL.BOOL,
   'Object.isFrozen': VAL.BOOL,
   'Object.isSealed': VAL.BOOL,
   'Object.isExtensible': VAL.BOOL,

@@ -66,7 +66,7 @@ export const holdsImplicitCode = () => ctx.transform.accessorNames?.size > 0 || 
 
 /** The builtins that call none of their arguments: they read numbers and strings, or print
  *  (an implicit conversion aside). */
-export const QUIET_CALLEES = /^([Mm]ath\.\w+|Number(\.\w+)?|String(\.fromCharCode|\.fromCodePoint)?|Boolean|isNaN|isFinite|parseInt|parseFloat|Date\.now|performance\.now|console\.\w+|Atomics\.\w+|Array\.isArray|ArrayBuffer\.isView|Object\.(is|hasOwn))$/
+export const QUIET_CALLEES = /^([Mm]ath\.\w+|Number(\.\w+)?|String(\.fromCharCode|\.fromCodePoint)?|Boolean|isNaN|isFinite|parseInt|parseFloat|Date\.now|performance\.now|console\.\w+|Atomics\.\w+|Array\.isArray|ArrayBuffer\.isView|Object\.(is|hasOwn)|__holds_member)$/
 /** Whether a host function is one of those: imported under a standard global's name
  *  (`imports: { performance: { now } }`, spelled `performance$now`), it is that global. Any other
  *  may call an export back. */

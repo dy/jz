@@ -25,7 +25,7 @@ export let __it_open = (v) => {
     w = method.call(w)
     if (w == null || typeof w !== 'object' && typeof w !== 'function') throw new TypeError('iterator is not an object')
   } else {
-    if (Object.hasOwn(v, '@@iterator')) throw new TypeError('value is not iterable')
+    if (__holds_member(v, '@@iterator')) throw new TypeError('value is not iterable')
     // Native collection methods expose snapshot views (see README.md).
     if (v instanceof Map) w = v.entries()
     else if (v instanceof Set) w = v.values()
@@ -107,7 +107,7 @@ export let __it_drain = (v) => {
   return a
 }
 
-const nativeIterable = v => !Object.hasOwn(v, '@@iterator') &&
+const nativeIterable = v => !__holds_member(v, '@@iterator') &&
   (Array.isArray(v) || v instanceof Map || v instanceof Set || typeof v === 'string' ||
     ArrayBuffer.isView(v) && !(v instanceof DataView))
 export let __it_map = (source) => {

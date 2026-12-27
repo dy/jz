@@ -106,7 +106,7 @@ const wrapBuiltinValues = (ast) => {
     if (!families) return null
     const name = `${T}br${methodReaders.size}_${prop}`, recv = `${T}receiver`
     const reader = { name, sites: [] }; methodReaders.set(prop, reader)
-    const body = [['if', ['()', 'Object.hasOwn', [',', recv, ['str', prop]]], ['return', ['__data_prop', recv, ['str', prop]]]]]
+    const body = [['if', ['()', '__holds_member', [',', recv, ['str', prop]]], ['return', ['__data_prop', recv, ['str', prop]]]]]
     for (const ctor of families) body.push(['if', receiverIs(recv, ctor), ['return', methodFor(ctor, prop)]])
     body.push(['return', ['__data_prop', recv, ['str', prop]]])
     declare(name, recv, ['{}', [';', ...body]])

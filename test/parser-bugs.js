@@ -894,7 +894,7 @@ test('a declaration ends at its body, and a statement that ended takes no sign (
         ['let t = `${function f() { return 1 }()}`', '["let",["=","t",["`",[null,""],["()",["function","f",null,["return",[null,1]]],null],[null,""]]]]'],
         ['export const e = function () {}\n(1)', '["export",["const",["=","e",["()",["function","",null,null],[null,1]]]]]'],
         ['let c = class {}\n(1)', '["let",["=","c",["()",["class",null,null,null],[null,1]]]]'],
-        ['let v = async function () {}\n(1)', '["let",["=","v",["async",["()",["function","",null,null],[null,1]]]]]'],
+        ['let v = async function () {}\n(1)', '["let",["=","v",["()",["async",["function","",null,null]],[null,1]]]]'],
         ['for (let k in o) {}', '["for",["in",["let","k"],"o"],null]'],
     ]) is(tree(src), want, JSON.stringify(src))
     // what runs: the function written after a declaration is called, and the answer is the host's

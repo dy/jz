@@ -3333,10 +3333,15 @@ export default (ctx) => {
     return ['call', '$__own_lacks', ['i64.reinterpret_f64', obj], ['i64.reinterpret_f64', key]]
   }
 
+  // `__holds_member(o, 'k')`, the runtime's own question: whether the object itself holds `k`, a class's member its
+  // instance carries included, which JavaScript has on the prototype and `Object.hasOwn` answers no for.
+  ctx.core.emit.__holds_member = (obj, key) => ctx.core.emit['in'](key, obj, 'held')
+
   // === `in` operator: key in obj → HASH key existence check ===
   // `own` is the own-property probe of Object.hasOwn/hasOwnProperty: its
   // receiver passes through ToObject, so only a nullish one throws and a
-  // primitive answers for itself (a string its indices and length).
+  // primitive answers for itself (a string its indices and length). `'held'`
+  // is that of __holds_member.
   ctx.core.emit['in'] = (key, obj, own = false) => {
     const objType = typeof obj === 'string' ? lookupValType(obj) : valTypeOf(obj)
     // A literal name may be held elsewhere than among the receiver's own keys:
@@ -3497,11 +3502,12 @@ export default (ctx) => {
     // lacks: a literal key's layouts by their ids, any other key by the
     // layout's own-name view (__own_lacks).
     const layoutIs = (sid) => ['i64.eq', ['i64.and', ['i64.reinterpret_f64', objVal], ['i64.const', OBJECT_SCHEMA_HI_MASK]], ['i64.const', objectSchemaGuardHex(sid)]]
-    const sids = own && Array.isArray(key) && key[0] === 'str' ? inheritingSids(key[1]) : null
-    const lacks = !own ? null : sids ? (sids.length ? sids.map(layoutIs).reduce((a, b) => ['i32.or', a, b]) : null)
+    const strict = own && own !== 'held'
+    const sids = strict && Array.isArray(key) && key[0] === 'str' ? inheritingSids(key[1]) : null
+    const lacks = !strict ? null : sids ? (sids.length ? sids.map(layoutIs).reduce((a, b) => ['i32.or', a, b]) : null)
       : ctx.schema.inherited.size ? ownLacks(objVal, keyVal) : null
     // (nor is a class's member the instance holds beside its layout one: __hide_member)
-    const hides = own && ctx.transform.hidesMembers ? (inc('__hides_member'), ['call', '$__hides_member', ['i64.reinterpret_f64', objVal], ['i64.reinterpret_f64', keyVal]]) : null
+    const hides = strict && ctx.transform.hidesMembers ? (inc('__hides_member'), ['call', '$__hides_member', ['i64.reinterpret_f64', objVal], ['i64.reinterpret_f64', keyVal]]) : null
     const none = lacks && hides ? ['i32.or', lacks, hides] : lacks ?? hides
     const answer = none ? ['if', ['result', 'i32'], ['local.get', `$${outTmp}`], ['then', ['i32.eqz', none]], ['else', ['i32.const', 0]]] : ['local.get', `$${outTmp}`]
 
