@@ -662,7 +662,7 @@ function coerceRest(node, v, vt, nullable = false) {
     // A proven decimal digit uses the existing inline-string encoding and
     // needs neither a formatter nor an allocation. Evaluate the value once.
     if (range && range[0] >= 0 && range[1] <= 9)
-      return typed(['i64.add', ssoStrI64('0'), ['i64.extend_i32_u', v]], 'i64')
+      return typed(['i64.or', ssoStrI64('0'), ['i64.extend_i32_u', v]], 'i64')
     inc('__i32_to_str')
     return typed(['i64.reinterpret_f64', ['call', '$__i32_to_str', v]], 'i64')
   }
