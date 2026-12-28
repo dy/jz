@@ -1131,8 +1131,8 @@ function lowerClass(name, heritage, body, hoists, trailers) {
   const dynamicBase = heritage != null && typeof heritage !== 'string'
   // the base a name the class does not hold reads through: a class, or a value an expression or a binding holds
   const linked = heritage != null && (dynamicBase || (baseStatics ? !!baseStatics.chainStatics : !!classBindingScope(heritage)))
-  // (Array counts its arguments: of one Number it makes the length)
-  const passes = ctorParams != null || heritage == null ? null : baseStatics ? baseStatics.takes : linked || heritage === 'Array' ? TAKES_ANY : BUILTIN_TAKES
+  // (Array and Date count their arguments: of one Number the first makes the length, the second the time)
+  const passes = ctorParams != null || heritage == null ? null : baseStatics ? baseStatics.takes : linked || heritage === 'Array' || heritage === 'Date' ? TAKES_ANY : BUILTIN_TAKES
   const info = { staticMembers, staticAccessors, chainStatics: statics.length > 0 || storedOn(cls) || linked,
     takes: passes ?? takesOf(extractParams(ctorParams)) }
   if (atModuleScope() && heritage != null) {

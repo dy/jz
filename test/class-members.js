@@ -187,6 +187,8 @@ test('class members: a constructor left out passes its base what it is given', (
     `return [${news('C')}, ${news('D')}, ${news('F')}, ${news('H')}]`))
   agrees([
     ['an array\'s', `class A extends Array { } class C extends A { } export const f = () => [new C().length, new C(3).length, new C(1, 2, 3).join('-'), new C('x').length, new A('x').length]`],
+    ['a date\'s', `class D extends Date { twice() { return this.getTime() * 2 } } class C extends D { }
+      export const f = () => [new D(5).getTime(), new D(5) * 1, new D(2020, 1, 3, 4, 5, 6, 7).getMilliseconds(), new D().getTime() > 5, new D('2020-01-02').getUTCDate(), new C(7).twice(), new D(new Date(3)).getTime()]`],
     ['a base given at run time', `const mixed = (X) => class extends X { m() { return this.n } }; class A { constructor(...a) { this.n = a.length } }
       export const f = () => { const M = mixed(A); return [new M().m(), new M(1, 2).m()] }`],
     ['an error\'s', `class E extends Error { } class F extends E { } export const f = () => [new F('m').message, new F().message, String(new F('m')), new F('m') instanceof E]`],
