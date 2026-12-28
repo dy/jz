@@ -29,7 +29,7 @@ import { ARRAY_METHODS, K, MAP_METHODS, PROTO_NAMES, SET_METHODS, TYPED_MEMBERS 
 import { HOST_GLOBALS, isNamedCallee, COLLECTION_CTORS, CTORS, hasModule, includeForArrayAccess, includeForArrayLiteral, includeForCallableValue, includeForGenericMethod, includeForNamedCall, includeForNumericCoercion, includeForObjectLiteral, includeForObjectPattern, includeForOp, includeForProperty, includeForRuntimeCtor, includeForStringOnly, includeForStringValue, includeMods, includeModule } from '../autoload.js'
 import { censusShapedNode } from '../kind.js'
 import { anyMethod } from '../kind/methods.js'
-import { REJECT_IDENTS, rejectHandlers } from '../op-policy.js'
+import { REJECT_IDENTS, deletedBuiltin, rejectHandlers } from '../op-policy.js'
 import { recordGlobalRep } from '../compile/infer.js'
 import { definitelyAssigned } from '../summary/definite.js'
 import { NO_VALUE, staticObjectProps, staticPropertyKey, staticValue } from '../static.js'
@@ -353,10 +353,10 @@ function prepNode(node) {
       err(`Cannot reassign '${name}' — builtin namespace aliases have no runtime storage`)
     // Assignment to a const binding is a compile error (ES: runtime TypeError).
     // Resolve through the live block scopes so a shadowing `let` of the same
-    // name stays writable; module-level consts are guarded by emit's isConst.
-    const target = scopes.length && isDeclared(name) ? resolveScope(name) : name
-    if (typeof target === 'string' && (staticConstScopes.some(f => f[STATIC_CONSTS]?.has(target)) ||
-        target === name && !(scopes.length && isDeclared(name)) && (ctx.module.hostFns.has(ctx.scope.chain[name]) || ctx.scope.hostConsts?.[name] !== undefined)))
+    // name stays writable; a module-level const no pattern declares is guarded by emit's isConst too.
+    const local = scopes.length > 0 && isDeclared(name), target = local ? resolveScope(name) : name
+    if (typeof target === 'string' && !prepState.binding?.has(target) && (staticConstScopes.some(f => f[STATIC_CONSTS]?.has(target)) ||
+        !local && (prepState.constants?.has(name) || ctx.module.hostFns.has(ctx.scope.chain[name]) || ctx.scope.hostConsts?.[name] !== undefined)))
       err(`Assignment to constant '${name}' (TypeError in JS)`)
   }
   if (op == null) {
@@ -480,6 +480,10 @@ const handlers = {
     // are names, of properties the global object keeps (19.1).
     if (Array.isArray(place) && !isMemberRef(place))
       return prep([',', target, [null, place.length > 0 && place[0] !== 'nan' && !(place[0] == null && place[1] === Infinity)]])
+    // A name the program binds stays bound, and the answer is no (9.1.1.1.7); strict code has no such delete (early-errors.js).
+    if (typeof place === 'string') return prep([null, !(isDeclared(place) || hasFunc(place) || ctx.scope.userGlobals.has(place) || ctx.scope.globals.has(place))])
+    if (typeof place[1] === 'string' && (NS_CTORS.has(place[1]) || NS_OBJECTS.has(place[1])) && !shadowsBuiltin(place[1]) && !isDeclared(place[1]))
+      err(deletedBuiltin(place[1]))
     if (hasOptionalChain(place)) return prepChain(place, () => prep([null, true]), (rest) => ['delete', rest])
     ctx.types.anyDelete = true
     const key = place[0] === '.' ? ['str', place[2]] : prep(place[2])
@@ -1533,7 +1537,7 @@ const handlers = {
       // var-hoisted heads) must assign the EXISTING target — a `let` wrap
       // shadowed it, so after-loop reads saw the stale outer value.
       const bindStmt = isDeclHead
-        ? ['let', ['=', varName, ['[]', arrVar, idx]]]
+        ? [decl[0], ['=', varName, ['[]', arrVar, idx]]]
         : ['=', varName, ['[]', arrVar, idx]]
       const inner = [';', bindStmt, body]
       r = prep(['for', [';', decls, cond, step], inner])
@@ -1601,7 +1605,7 @@ const handlers = {
       // reads saw the stale value. Only decl heads take a fresh binding.
       const bindEach = isMemberTarget || !isDecl
         ? ['=', target, ['[]', ks, ix]]              // x.y = key / k = key (existing binding)
-        : ['let', ['=', target, ['[]', ks, ix]]]     // let k = key  (fresh per-iteration binding)
+        : [decl[0], ['=', target, ['[]', ks, ix]]]   // let k = key  (fresh per-iteration binding)
       const forNode = ['for', [';', decls, ['<', ix, lenV], ['++', ix]],
         [';', bindEach, body]]
       // Run the dropped sequence prefix (earlier comma elements) once for side effects, before
@@ -2527,10 +2531,17 @@ function preRegisterBuiltinAliases(stmts) {
 
 /** Prepare let/const declaration. */
 function prepDecl(op, ...inits) {
-  if (inits.some(i => Array.isArray(i) && i[0] === '=' && hasArrayPattern(i[1]) && !(arrayLiteralItems(i[2]) && simpleArrayPatternItems(i[1]))))
-    return prep([';', ...inits.flatMap(i => Array.isArray(i) && i[0] === '=' && hasArrayPattern(i[1])
-      ? [['let', ...collectParamNames([i[1]])], ['=', i[1], i[2]]]
-      : [[op, i]])])
+  if (inits.some(i => Array.isArray(i) && i[0] === '=' && hasArrayPattern(i[1]) && !(arrayLiteralItems(i[2]) && simpleArrayPatternItems(i[1])))) {
+    const stmts = [], names = new Set(), outer = prepState.binding
+    for (const i of inits) if (Array.isArray(i) && i[0] === '=' && hasArrayPattern(i[1])) {
+      const own = collectParamNames([i[1]])
+      stmts.push(['let', ...own], ['=', i[1], i[2]])
+      if (op === 'const') for (const n of own) names.add(resolveScope(n))
+    } else stmts.push([op, i])
+    // (its constants take their values by assignment here, and by no other)
+    prepState.binding = outer ? new Set([...outer, ...names]) : names
+    try { return prep([';', ...stmts]) } finally { prepState.binding = outer }
+  }
   const rest = [], declLoc = ctx.error.loc
   for (const item of inits) {
     // (`let yield;` in sloppy code: the parser's operator with no operand is the name it binds)
@@ -3506,15 +3517,17 @@ function prepareModule(specifier, source) {
   if (!specifier.startsWith('jz:')) ast = liftCalled(ast)
   ast = hoistIndexedConstLiterals(ast)
   const savedDepth = prepState.depth; prepState.depth = 0
-  const savedReassigned = prepState.reassignedTopLevel, savedFunctions = prepState.functions
+  const savedReassigned = prepState.reassignedTopLevel, savedFunctions = prepState.functions, savedConstants = prepState.constants
   prepState.reassignedTopLevel = reassignedNames(ast)
   prepState.functions = moduleFunctions(ast, prepState.reassignedTopLevel)
+  prepState.constants = blockDeclNames(ast, new Set(), 'const')
   const savedAst = ctx.module.ast
   ctx.module.ast = ast
   const moduleInit = prepStatement(ast)
   ctx.module.ast = savedAst
   prepState.reassignedTopLevel = savedReassigned
   prepState.functions = savedFunctions
+  prepState.constants = savedConstants
   prepState.depth = savedDepth
 
   // Collect exports: rename exported funcs with prefix. `moduleExports` is the

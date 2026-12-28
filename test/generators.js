@@ -415,7 +415,7 @@ test('iterator helpers: spec callbacks and terminals', () => {
         export let f = () => '' + g().reduce((a, b) => a + b) + '|' + g().find((x) => x > 3) +
           '|' + g().some((x) => x > 5) + '|' + g().every((x) => x % 2 === 0)`), '12|4|true|true')
   is(j(`function* g() { yield 1 }
-        export let f = () => { try { g().take(-1); return 'no' } catch (e) { return e.includes('RangeError') ? 'range' : e } }`), 'range')
+        export let f = () => { try { g().take(-1); return 'no' } catch (e) { return e instanceof RangeError ? 'range' : e } }`), 'range')
 })
 
 test('iterator helpers: instanceof Iterator, protocol interplay', () => {
@@ -819,3 +819,25 @@ test('generators: the bindings a machine splits live in one frame record', () =>
   ok(!out.includes('[":","k",'), 'a statement that never suspends keeps its binding')
   is(jz(src).exports.f(), oracle(src).f())
 })
+
+// A fused chain evaluates each stage's argument once, before the first pull, and converts a count as the helper does:
+// `take(f())` asked f each round, `take(NaN)` answered [] and a wrong one threw a string.
+test('iterator helpers: a chain evaluates its callbacks and counts once, and throws the errors the helpers do', () => agreeAll(`let log = []
+  function* g(n = 3) { log.push('g'); for (let i = 1; i <= n; i++) yield i }
+  const mk = (f, t) => { log.push(t); return f }
+  const go = (fn) => { log = []; let r; try { r = fn() } catch (e) { r = e instanceof Error ? e.name : 'raw ' + e } return JSON.stringify([r, log.join()]) }
+  export let once = () => go(() => [...g().take(mk(2, 't'))]) + go(() => [...g().map(mk((x) => x * 2, 'm')).drop(mk(1, 'd'))]) + go(() => g().map(mk((x) => x * 2, 'm')).reduce(mk((a, b) => a + b, 'r'), mk(10, 'i')))
+  export let looped = () => go(() => { let s = 0; for (const x of g().take(mk(2, 't')).map(mk((x) => x + 1, 'm'))) s += x; return s })
+  export let counts = () => go(() => [...g().take(NaN)]) + go(() => [...g().take(-1)]) + go(() => [...g().drop(-1)]) + go(() => [...g().take(1.9)]) + go(() => [...g().take('2')]) + go(() => [...g().drop('x')]) + go(() => [...g().take()])
+  export let objects = () => go(() => [...g().take({ valueOf: () => 1 })]) + go(() => [...g().drop([1])]) + go(() => [...g().take({ valueOf() { throw new RangeError('x') } })])
+  export let kinds = () => go(() => g(0).reduce((a, b) => a + b)) + go(() => [...g().map(5)]) + go(() => [...g().filter()]) + go(() => [...g().flatMap((x) => 5)]) + go(() => g().some(null)) + go(() => [...g().take(Infinity)])`))
+
+// A pattern closes the iterator it leaves early, and what `return()` answers must be an object (ECMA-262 7.4.11).
+test('generators: a pattern that yields closes its iterator, whose return() must answer an object', () => agreeAll(`const it = (log, ret) => ({ [Symbol.iterator]() { return { next() { log.push('n'); return { done: false, value: undefined } }, return() { log.push('r'); return ret } } } })
+  function* g(s) { let a; [a = yield 3] = s; yield a }
+  const go = (ret, how) => { const log = [], i = g(it(log, ret)); try { log.push(i.next().value); log.push(how ? i.throw(new RangeError('x')).value : i.next(4).value) } catch (e) { log.push(e.name) } return log.join() }
+  export let nextNull = () => go(null, false)
+  export let nextNumber = () => go(5, false)
+  export let nextObject = () => go({}, false)
+  export let nextFunction = () => go(() => 1, false)
+  export let thrown = () => go(null, true) + go({}, true)`))

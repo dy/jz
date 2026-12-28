@@ -46,7 +46,7 @@
  * @module jzify/generators
  */
 
-import { walkAst, some, TDZ_VALUE, withLoc, noted, collectParamName, extractParams, CLASS_T } from '../src/ast.js'
+import { MUTATE_OPS, walkAst, some, TDZ_VALUE, withLoc, noted, collectParamName, extractParams, CLASS_T } from '../src/ast.js'
 import { ctx } from '../src/ctx.js'
 import { isResourceDecl, resourceScope, resourceSteps } from './using.js'
 
@@ -189,6 +189,8 @@ const ownStmts = (n) => n == null ? [] : Array.isArray(n) && n[0] === '{}' ? (n[
   : Array.isArray(n) && n[0] === ';' ? n.slice(1) : [n]
 /** The names a binding pattern binds. */
 const patternNames = (p) => { const out = new Set(); collectParamName(p, out); return [...out] }
+/** Whether a value is no object: what an iterator's `next()` and `return()` may not answer. Fresh nodes at each use: a node stands in one place in the tree. */
+const notObject = (v) => ['||', ['==', v, [null, null]], ['&&', ['!==', ['typeof', v], [null, 'object']], ['!==', ['typeof', v], [null, 'function']]]]
 /** A loop under its labels, outermost first. */
 export const labeled = (labels, loop) => labels ? labels.reduceRight((l, name) => [':', name, l], loop) : loop
 
@@ -254,14 +256,14 @@ export function createGeneratorLowering({ transform, transformStatement, transfo
       s.names.set(name, b)
       if (b.machine) (b.top ? tops : nested).push(b)
     }
-    const bindPattern = (s, p) => { for (const n of patternNames(p)) bind(s, n) }
+    const bindPattern = (s, p, constant = false) => { for (const n of patternNames(p)) { bind(s, n); if (constant && s.names.has(n)) s.names.get(n).constant = true } }
     // a list's declarations bind where the list begins, as JS hoists them in their scope
     const declare = (list, s) => {
       for (let st of list) {
         if (!Array.isArray(st)) continue
         if (st[0] === ';') { declare(st.slice(1), s); continue }
         if (st[0] === 'async' && Array.isArray(st[1])) st = st[1]
-        if (st[0] === 'let' || st[0] === 'const') for (let i = 1; i < st.length; i++) bindPattern(s, Array.isArray(st[i]) && st[i][0] === '=' ? st[i][1] : st[i])
+        if (st[0] === 'let' || st[0] === 'const') for (let i = 1; i < st.length; i++) bindPattern(s, Array.isArray(st[i]) && st[i][0] === '=' ? st[i][1] : st[i], st[0] === 'const')
         else if ((st[0] === 'function' || st[0] === 'function*' || st[0] === 'class') && typeof st[1] === 'string') bind(s, st[1])
       }
     }
@@ -387,7 +389,7 @@ export function createGeneratorLowering({ transform, transformStatement, transfo
       if (op === 'if') return ['if', expr(n[1], s), block(n[2], s, inner), ...(n.length > 3 ? [block(n[3], s, inner)] : [])]
       if (op === 'while') return ['while', expr(n[1], s), block(n[2], s, inner, true)]
       if (op === 'do') return ['do', block(n[1], s, inner, true), expr(n[2], s)]
-      if (op === 'for') return forStmt(n, s, inner)
+      if (op === 'for' || op === 'for await') return forStmt(n, s, inner)
       if (op === 'try') return ['try', block(n[1], s, inner), ...n.slice(2).map(c => {
         if (!Array.isArray(c)) return c
         if (c[0] === 'finally') return ['finally', block(c[1], s, inner)]
@@ -427,8 +429,8 @@ export function createGeneratorLowering({ transform, transformStatement, transfo
       if (Array.isArray(head) && (head[0] === 'of' || head[0] === 'in' || head[0] === 'of-idx')) {
         // the source reads outside the loop's scope, the binding and the body inside it
         const decl = head[1], isDecl = Array.isArray(decl) && (decl[0] === 'let' || decl[0] === 'const')
-        if (!emitting && isDecl) bindPattern(h, decl[1])
-        return ['for', [head[0], isDecl ? [decl[0], target(decl[1], h, false)] : expr(decl, s), expr(head[2], s)], block(n[2], h, inner, true)]
+        if (!emitting) if (isDecl) bindPattern(h, decl[1], decl[0] === 'const'); else assigned(decl, s)
+        return [n[0], [head[0], isDecl ? [decl[0], target(decl[1], h, false)] : expr(decl, s), expr(head[2], s)], block(n[2], h, inner, true)]
       }
       const [, init, cond, step] = Array.isArray(head) && head[0] === ';' ? head : [';', head, null, null]
       if (!emitting && init != null) declare([init], h)
@@ -491,8 +493,15 @@ export function createGeneratorLowering({ transform, transformStatement, transfo
       if (!Array.isArray(n) || n[0] == null) return n
       return withLoc(noted(n, exprAt(n, s)), n)
     }
+    // A constant the machine keeps among its variables is no constant to what lowers after it: a write of one is refused here.
+    const assigned = (t, s) => {
+      if (typeof t === 'string') { if (lookup(t, s)?.constant) err(`Assignment to constant '${t}' (TypeError in JS)`) }
+      else if (Array.isArray(t) && t[0] != null && t[0] !== '.' && !(t[0] === '[]' && t.length === 3))
+        for (const c of t[0] === ':' ? [t[2]] : t[0] === '=' ? [t[1]] : t.slice(1)) assigned(c, s)
+    }
     const exprAt = (n, s) => {
       const op = n[0]
+      if (!emitting && MUTATE_OPS.has(op)) assigned(n[1], s)
       if (op === 'str' || op === '//' || op === 'break' || op === 'continue') return n.slice()
       if (op === '.' || op === '?.') return [op, expr(n[1], s), n[2]]
       if (isAccessor(n)) { const f = scope(n, 'f', s, { fn: true }); return [op, key(n[1], s), fnParams(n[2], f), block(n[3], f, false)] }
@@ -803,8 +812,6 @@ export function createGeneratorLowering({ transform, transformStatement, transfo
       const NULL = [null, null]
       const settled = (e) => agen ? ['await', e] : e
       const typeError = (msg) => ['throw', ['new', ['()', 'TypeError', [null, msg]]]]
-      // fresh nodes at each use: a node stands in one place in the tree
-      const notObject = () => ['||', ['==', r, NULL], ['&&', ['!==', ['typeof', r], [null, 'object']], ['!==', ['typeof', r], [null, 'function']]]]
       // the value of a return() the delegate cannot answer (an async one awaits it)
       const returns = (v) => agen ? [['=', value, ['await', v]], ['return', value]] : [['return', v]]
       const call = (name, args) => ['=', r, settled(['()', ['.', it, name], args])]
@@ -818,13 +825,13 @@ export function createGeneratorLowering({ transform, transformStatement, transfo
               // IteratorClose before the TypeError: return()'s own error stands
               ['if', ['==', ['.', it, 'throw'], NULL], ['{}', [';',
                 ['if', ['!=', ['.', it, 'return'], NULL], ['{}', [';', call('return', null),
-                  ['if', notObject(), typeError('iterator return result is not an object')]]]],
+                  ['if', notObject(r), typeError('iterator return result is not an object')]]]],
                 noThrow()]]],
               call('throw', sent)]],
             ['{}', [';',
               ['if', ['==', ['.', it, 'return'], NULL], ['{}', [';', ...returns(sent)]]],
               call('return', sent)]]]],
-          ['if', notObject(), typeError('iterator result is not an object')],
+          ['if', notObject(r), typeError('iterator result is not an object')],
           ['if', ['.', r, 'done'], ['{}', [';', ['if', ['===', kind, [null, 2]], ['return', ['.', r, 'value']]], ['break']]]],
           ['=', kind, [null, 0]],
           ['=', sent, ['yield', ['.', r, 'value'], kind]],
@@ -1207,12 +1214,14 @@ export function createGeneratorLowering({ transform, transformStatement, transfo
         }
         // the pattern's own exception closes the iterator and stands; a
         // completion leaving it unfinished closes it
-        const body = out.splice(0), error = genTemp('de')
-        locals.add(error)
+        const body = out.splice(0), error = genTemp('de'), closed = genTemp('dc')
+        locals.add(error); locals.add(closed)
         out.push(...outer, ['try', ['{}', [';', ...body]],
           ['catch', error, ['{}', [';', ['if', open, ['{}', [';', ['=', open, [null, false]],
             ['try', ['{}', [';', ['if', ['!=', ['.', w, 'return'], NULL], ['()', ['.', w, 'return'], null]]]], ['catch', genTemp('dq'), ['{}', null]]]]]], ['throw', error]]]],
-          ['finally', ['{}', [';', ['if', open, ['{}', [';', ['=', open, [null, false]], ['if', ['!=', ['.', w, 'return'], NULL], ['()', ['.', w, 'return'], null]]]]]]]]])
+          ['finally', ['{}', [';', ['if', open, ['{}', [';', ['=', open, [null, false]], ['if', ['!=', ['.', w, 'return'], NULL], ['{}', [';',
+            ['=', closed, ['()', ['.', w, 'return'], null]],
+            ['if', notObject(closed), typeError('iterator return result is not an object')]]]]]]]]]]])
       }
       bind(pat, value)
       return out
@@ -1473,6 +1482,27 @@ export function createGeneratorLowering({ transform, transformStatement, transfo
     return { root: cur, stages }
   }
 
+  // What a chain is built with is evaluated once, as it is built: a callback that is no function written there and no
+  // name, a limit that is no whole number written there. The statements that hold them go to `out`.
+  const heldCallback = (fn, temp, out) => {
+    if (Array.isArray(fn) && (fn[0] === '=>' || fn[0] === 'function')) return fn
+    const t = temp('sf')
+    out.push(['const', ['=', t, fn ?? [null, undefined]]],
+      ['if', ['!==', ['typeof', t], ['str', 'function']], ['throw', ['new', ['()', 'TypeError', ['str', 'the callback of an iterator helper is no function']]]]])
+    return t
+  }
+  const isCount = (n) => Array.isArray(n) && n[0] == null && Number.isInteger(n[1]) && n[1] >= 0
+  // (ECMA-262 27.1.4.9, 27.1.4.2: ToNumber, a RangeError for NaN, and for what ToIntegerOrInfinity makes negative or no safe integer)
+  const heldLimit = (n, h, temp, out) => {
+    if (isCount(n)) return n
+    const t = temp('sl')
+    out.push(['const', ['=', t, ['+', n ?? [null, undefined]]]],
+      ['if', ['!', ['||', ['&&', ['>', t, [null, -1]], ['<', t, [null, 2 ** 53]]], ['===', t, [null, Infinity]]]], ['throw', ['new', ['()', 'RangeError', ['+', t, [null, ` is no limit of ${h}`]]]]]])
+    return t
+  }
+  const heldStages = (stages, temp, out) => stages.map(({ h, args }) =>
+    ({ h, args: [h === 'take' || h === 'drop' ? heldLimit(args[0], h, temp, out) : heldCallback(args[0], temp, out)] }))
+
   // Compose the per-item body: stage transforms wrap `emit(x)` — the innermost
   // callback receives the final item statements.
   // Returns statements for the while body given (xName, emitStmts).
@@ -1503,7 +1533,7 @@ export function createGeneratorLowering({ transform, transformStatement, transfo
       } else if (h === 'drop') {
         const n = args[0], c = temp('dp')
         build = () => [
-          ['if', ['<', c, n], ['{}', [';', ['=', c, ['+', c, [null, 1]]], ['continue']]]],
+          ['if', isCount(n) ? ['<', c, n] : ['<=', c, ['-', n, [null, 1]]], ['{}', [';', ['=', c, ['+', c, [null, 1]]], ['continue']]]],
           ...inner()]
         build.decls = [[c, [null, 0]]].concat(inner.decls || [])
       }
@@ -1516,13 +1546,13 @@ export function createGeneratorLowering({ transform, transformStatement, transfo
   // Fused loop skeleton: declares it/r (+stage counters), loops next(). A
   // stage callback, the body or a terminal leaving early closes the generator.
   function fusedLoop(root, stages, temp, x, emitStmts, prologue = [], epilogue = []) {
-    const it = temp('gi'), r = temp('gr'), closes = closesGenerator(root)
-    const build = stageBody(stages, x, temp, emitStmts)
-    // a take() at its limit stops before another pull, closing the source
+    const it = temp('gi'), r = temp('gr'), closes = closesGenerator(root), held = []
+    const build = stageBody(heldStages(stages, temp, held), x, temp, emitStmts)
+    // a take() at its limit, a whole part of it, stops before another pull, closing the source
     const limits = (build.limits || []).map(([c, n]) =>
-      ['if', ['>=', c, n], ['{}', [';', ...(closes ? closeGenerator(it) : []), ['break']]]])
+      ['if', isCount(n) ? ['>=', c, n] : ['>', c, ['-', n, [null, 1]]], ['{}', [';', ...(closes ? closeGenerator(it) : []), ['break']]]])
     return ['{}', [';',
-      ['const', ['=', it, root]],
+      ['const', ['=', it, root]], ...held,
       ['let', ['=', x, [null, undefined]], ['=', r, [null, undefined]],
         ...(build.decls || []).map(([n, init]) => ['=', n, init])],
       ...prologue,
@@ -1538,7 +1568,7 @@ export function createGeneratorLowering({ transform, transformStatement, transfo
     if (!TERMINAL_HELPERS.has(last.h)) return null
     const mid = stages.slice(0, -1)
     const x = temp('gx'), acc = temp('ga'), cn = temp('gc')
-    const T = last.h, A = last.args
+    const T = last.h, held = [], A = T === 'toArray' ? [] : [heldCallback(last.args[0], temp, held), ...last.args.slice(1)]
     const ret = (v) => ['return', v]
     const bump = ['=', cn, ['+', cn, [null, 1]]]
     // spec: every terminal callback receives (…, value, counter)
@@ -1560,7 +1590,7 @@ export function createGeneratorLowering({ transform, transformStatement, transfo
           ['{}', [';', ['=', acc, ['()', A[0], [',', acc, x, cn]]]]]],
         bump]
       epilogue = [
-        ...(noInit ? [['if', first, ['throw', [null, 'Reduce of empty iterator with no initial value']]]] : []),
+        ...(noInit ? [['if', first, ['throw', ['new', ['()', 'TypeError', [null, 'Reduce of empty iterator with no initial value']]]]]] : []),
         ret(acc)]
     } else if (T === 'forEach') {
       prologue = [['let', ['=', cn, [null, 0]]]]
@@ -1579,7 +1609,7 @@ export function createGeneratorLowering({ transform, transformStatement, transfo
       emit = () => [['if', ['()', A[0], [',', x, cn]], ['{}', [';', ret(x)]]], bump]
       epilogue = [ret([null, undefined])]
     } else return null
-    const body = fusedLoop(root, mid, temp, x, emit, prologue, epilogue)
+    const body = fusedLoop(root, mid, temp, x, emit, [...held, ...prologue], epilogue)
     const iife = ['()', ['=>', ['()', null], body], null]
     // a loop-bearing arrow with multiple boolean returns loses bool kind
     // (stringifies as '1') — !! restores it for the predicate terminals
@@ -1635,7 +1665,7 @@ export function createGeneratorLowering({ transform, transformStatement, transfo
     // non-callable return() throws its TypeError by the call.
     const close = [['if', ['!=', ['.', w, 'return'], NULL], ['{}', [';',
       ['=', result, ['()', ['.', w, 'return'], null]],
-      ['if', ['||', ['==', result, NULL], ['&&', ['!==', ['typeof', result], [null, 'object']], ['!==', ['typeof', result], [null, 'function']]]],
+      ['if', notObject(result),
         ['throw', ['new', ['()', 'TypeError', [null, 'iterator return result is not an object']]]]]]]]]
     const abort = [['try', ['{}', [';', ['if', ['!=', ['.', w, 'return'], NULL], ['()', ['.', w, 'return'], null]]]],
       ['catch', temp('ge'), ['{}', null]]]]

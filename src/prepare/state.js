@@ -72,6 +72,8 @@ export const prepState = {
   ownerUniq: undefined,
   reassignedTopLevel: undefined,  // see rationale above
   functions: undefined,           // the names the module's level binds to a function for good (ident-purity.js)
+  constants: undefined,           // the names the module's level declares by `const` (scope.js blockDeclNames)
+  binding: undefined,             // the constants a pattern being lowered binds, by the assignments it lowers to
   typedCtorSites: undefined,      // one-argument typed-array constructions (`new Uint8Array(x)`), which a
                                   // program that resizes buffers views from offset 0 (prepare/entry.js)
   moduleDecls: undefined,         // module AST → every name a declaration of it binds (handlers.js moduleDeclares)
@@ -135,6 +137,7 @@ export const resetPrepState = () => {
   withResolversRecvNames = new Set()
   prepState.reassignedTopLevel = new Set()
   prepState.functions = new Set()
+  prepState.constants = prepState.binding = null
   assignSid = new Map()
   declInitUnknown = new Set()
   ownerStack = [0]

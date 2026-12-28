@@ -9,7 +9,7 @@
 import { REFS_THROUGH_ARROWS, T, refsName } from '../ast.js'
 import { ctx, declGlobal, err } from '../ctx.js'
 import { mintLocal } from './ident-purity.js'
-import { prepState, scopes, staticConstScopes } from './state.js'
+import { STATIC_CONSTS, prepState, scopes, staticConstScopes } from './state.js'
 
 
 
@@ -29,7 +29,8 @@ export function isDeclared(name) {
  *  read: a closure standing ahead of a declaration captures the block's binding, not
  *  an outer one of the name (`let x = 100; { let f = () => x; let x = 5; f() }` is 5).
  *  The declaration then takes the name given here. (Read ahead of its declaration
- *  outside a closure, such a name is an error in JavaScript.) */
+ *  outside a closure, such a name is an error in JavaScript.) A constant is one to
+ *  what is written above it too: a function the block hoists. */
 export function prescanBlockDecls(node) {
   const top = scopes[scopes.length - 1]
   if (!top) return
@@ -38,17 +39,18 @@ export function prescanBlockDecls(node) {
     // (the module's own blocks hold no name twice: module-code.js)
     top.set(name, prepState.depth !== 0 ? mintLocal(name) : name)
   }
+  for (const name of blockDeclNames(node, new Set(), 'const')) if (!name.includes(T)) (staticConstScopes.at(-1)[STATIC_CONSTS] ||= new Set()).add(top.get(name))
 }
 
 /** The names a block or a module declares for itself, in source order: its immediate
- *  plain `let`/`const` bindings, a module's exported ones among them. */
-export function blockDeclNames(node, out = new Set()) {
+ *  plain `let`/`const` bindings, a module's exported ones among them; of `only` one kind, where given. */
+export function blockDeclNames(node, out = new Set(), only = null) {
   if (!Array.isArray(node)) return out
   // a nested bare [';' …] list is the SAME block scope (only {} creates one) —
   // the for-of lowering wraps bodies as [';', bindStmt, origBody]
-  if (node[0] === ';') for (let i = 1; i < node.length; i++) blockDeclNames(node[i], out)
-  else if (node[0] === 'export') blockDeclNames(node[1], out)
-  else if (node[0] === 'let' || node[0] === 'const') for (let i = 1; i < node.length; i++) {
+  if (node[0] === ';') for (let i = 1; i < node.length; i++) blockDeclNames(node[i], out, only)
+  else if (node[0] === 'export') blockDeclNames(node[1], out, only)
+  else if (only !== null ? node[0] === only : node[0] === 'let' || node[0] === 'const') for (let i = 1; i < node.length; i++) {
     const d = node[i]
     bindingNames(Array.isArray(d) && d[0] === '=' ? d[1] : d, out)
   }

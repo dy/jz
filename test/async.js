@@ -1130,3 +1130,11 @@ test('async: a record of a closed layout settles without a then lookup', () => {
   const wat = compile('const r = async (x) => ({ a: x }); export const f = async () => (await r(1)).a', { wat: true })
   ok(/\(i64\.shr_u\s*\(i64\.const 0x[0-9a-f]+\)/.test(wat), 'a mask of the layouts answers')
 })
+
+// The binding of a `for await` head is the loop's own: one named as a function's outside it wrote that one.
+test('async: a for await head declares its own binding', async () => {
+  const src = `export let f = async () => { let c = 0; const r = []; const g = async () => { for await (let c of [8]) { c++; r.push(c) } for await (const c of [7]) r.push(c) }; await g(); return [c, ...r].join() }
+export let h = async () => { let c = null; const r = []; const g = async () => { for await ([c] of [[1]]) r.push(c) }; await g(); return [c, ...r].join() }`
+  const want = oracle(src), got = jz(src).exports
+  for (const name of ['f', 'h']) is(await got[name](), await want[name](), name)
+})

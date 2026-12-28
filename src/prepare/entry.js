@@ -37,6 +37,7 @@ import { TIMER_NAMES, includeForCallableValue, includeForTimerRuntime, includeMo
 import { T, MUTATE_OPS, walkAst } from '../ast.js'
 import { MAP_METHODS, SET_METHODS } from '../summary/kind.js'
 import { MUTATING_ARRAY_METHODS } from './const-fold.js'
+import { blockDeclNames } from './scope.js'
 import { defineValueExports, definer, prep, prepStatement } from './handlers.js'
 import { moduleFunctions, reassignedNames } from './ident-purity.js'
 import { hoistIndexedConstLiterals, seedStaticGlobalAssignments } from './literals.js'
@@ -227,6 +228,7 @@ export default function prepare(node) {
   node = hoistIndexedConstLiterals(node)
   prepState.reassignedTopLevel = reassignedNames(node)
   prepState.functions = moduleFunctions(node, prepState.reassignedTopLevel)
+  prepState.constants = blockDeclNames(node, new Set(), 'const')
   let ast = prepStatement(node)
   settleModules(prep)
   defineValueExports()

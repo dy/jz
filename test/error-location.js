@@ -86,7 +86,7 @@ test('error location: a message shows the names the source wrote', () => {
   let error
   // a function-local binding and a module binding are minted internally (rf64 + U+E000 + f1_2, __m_js$K)
   try { compile('import { g } from "./m.js"\nexport let f = () => g()', { modules: { './m.js': 'const K = 1\nexport let g = () => {\n  K = 2\n  return K\n}' } }) } catch (e) { error = e }
-  ok(error?.message.startsWith("Assignment to const 'K'"), error?.message)
+  ok(error?.message.startsWith("Assignment to constant 'K'"), error?.message)
   ok(!error?.message.includes(PRIVATE_USE), 'no minted suffix')
 })
 

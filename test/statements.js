@@ -1992,3 +1992,39 @@ test('aliases: a function declaration reads a const that holds a class or a func
     for (let i = 0; i < 12; i++) is(got['t' + i](3), want['t' + i](3), `t${i} @${optimize}`)
   }
 })
+
+// A `const` is written by no one, wherever the write stands: a function declared above it, a pattern, a loop's head,
+// the frame of a machine (prepare/scope.js prescanBlockDecls, jzify/generators.js). Each was silently assigned.
+test('const: a write is refused where a function above it, a pattern, a loop or a machine makes it', () => {
+  for (const src of [
+    `function g() { c = 1 } const c = null; export const f = () => { g(); return c }`,
+    `export const f = () => { const g = () => { c = 1 }; const c = null; g(); return c }`,
+    `function g() { c = 5 } const [c, y] = [1, 2].map(q => q); export const f = () => { g(); return c }`,
+    `export const f = () => { const { c } = { c: 1 }; const g = () => { c = 3 }; g(); return c }`,
+    `const { c } = { c: 1 }; export const f = () => { [c] = [3]; return c }`,
+    `export const f = () => { for (const [c, v] of [[1, 2]]) { const g = () => { c = 4 }; g() } }`,
+    `export const f = () => { for (const c of [1, 2]) c = 4 }`,
+    `export const f = () => { for (const c in { a: 1 }) c += 'b' }`,
+    `export const f = () => { for (const c = 0; c < 2; c++) ; }`,
+    `export const f = async () => { const c = 1; await 0; c++; return c }`,
+    `export const f = async () => { for (const c of [1, 2]) { await 0; ({ c } = { c: 4 }) } }`,
+    `export const f = async () => { const c = null; for await ([c] of [[1]]) ; }`,
+    `const c = 0; export function* f() { c = yield 1 }`,
+  ]) throws(() => compile(src), /Assignment to constant 'c'/, src)
+})
+test('const: a name shadowed, read above its declaration or bound by a pattern is no write', () => {
+  const src = `const [x] = [1].map(q => q)
+export let shadowed = () => { { let x = 1; x = 2 } return x }
+export let above = () => { const g = () => h(); function h() { return a + b.c + d } const a = 1, b = { c: 2 }, [d] = [3]; { let a = 1; a++ } for (const k of [1, 2]) { let w = k; w++ } return g() }
+export let patterns = () => { const [a, [b, c = 2], ...d] = [1, [2], 3, 4].map(q => q); const g = () => a + b + c; { const [a] = [9].map(q => q); let q = a; q++ } return [g(), ...d].join() }
+export let rounds = () => { let t = 0; for (let i = 0; i < 7; i++) { const [x, y] = [i, 2].map(q => q); t += x * 10 + y } return t }`
+  const want = oracle(src), got = run(src)
+  for (const name of Object.keys(want)) is(got[name](), want[name](), name)
+})
+
+// `delete` of a name takes nothing away: false for one declared, true for one that is not (ECMA-262 13.5.1.2, a sloppy
+// program's). A builtin's own member is not kept as a property, so its delete is refused.
+test('delete: a name, and a builtin\'s member', () => {
+  is(run(`var v = 1; function g() {} export let f = (p) => { let q = 2; return [delete p, delete q, delete v, delete g, delete nowhere].join() + v + q }`).f(1), 'false,false,false,false,true12')
+  throws(() => compile(`export let f = () => delete Math.max`), /delete/)
+})

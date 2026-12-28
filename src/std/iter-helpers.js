@@ -13,14 +13,13 @@
 export const ITER_RECORD_KEYS = ['next', 'return', 'throw', '@@iterator', 'map', 'filter', 'take', 'drop', 'flatMap', 'toArray', 'reduce', 'forEach', 'some', 'every', 'find']
 
 export default `
-export let __it_fn = (f, name) => { if (f == null || typeof f !== 'function') throw 'TypeError: ' + name + ' callback must be callable' }
+export let __it_fn = (f, name) => { if (f == null || typeof f !== 'function') throw new TypeError(name + ' callback must be callable') }
 export let __it_cl = (it) => { if (typeof it.return === 'function') it.return(undefined) }
 export let __it_lim = (n, name) => {
-  if (typeof n === 'object') throw 'TypeError: ' + name + ' limit is an object (with valueOf/toString) – jz has no general ToPrimitive dynamic dispatch for a value received through an untyped parameter; call .valueOf()/.toString() (or Number()) yourself before passing the result'
   let lim = +n
-  if (lim !== lim) throw 'RangeError: ' + name + ' limit must not be NaN'
+  if (lim !== lim) throw new RangeError(name + ' limit must not be NaN')
   lim = Math.trunc(lim)
-  if (lim < 0) throw 'RangeError: ' + name + ' limit must be non-negative'
+  if (lim < 0 || lim > Number.MAX_SAFE_INTEGER && lim !== Infinity) throw new RangeError(name + ' limit must be a non-negative safe integer or Infinity')
   return lim
 }
 export let __it_mk = (nx, rt, th) => {
@@ -71,6 +70,7 @@ export let __it_mk = (nx, rt, th) => {
         if (r.done) return r
         let m = f(r.value, c)
         c++
+        if (m === null || typeof m !== 'object' && typeof m !== 'function') throw new TypeError('flatMap mapper must return an iterable')
         inner = __it_from(m)
       }
     }, (rv) => {
@@ -87,7 +87,7 @@ export let __it_mk = (nx, rt, th) => {
     let acc = init, c = 0
     if (init === undefined) {
       let r0 = it.next()
-      if (r0.done) throw 'TypeError: Reduce of empty iterator with no initial value'
+      if (r0.done) throw new TypeError('Reduce of empty iterator with no initial value')
       acc = r0.value
       c = 1
     }
@@ -102,18 +102,19 @@ export let __it_mk = (nx, rt, th) => {
   return it
 }
 export let __it_from = (v) => {
-  if (v == null) throw 'TypeError: value is not iterable'
+  if (v == null) throw new TypeError('value is not iterable')
   // Native collection methods expose snapshot views (README.md), as __it_open.
   if (v instanceof Map) v = v.entries()
   else if (v instanceof Set) v = v.values()
   let w = v
   if (typeof w === 'object' && w[Symbol.iterator] != null) {
-    if (typeof w[Symbol.iterator] !== 'function') throw 'TypeError: [Symbol.iterator] is not callable'
+    if (typeof w[Symbol.iterator] !== 'function') throw new TypeError('[Symbol.iterator] is not callable')
     w = w[Symbol.iterator]()
   }
   if (typeof w === 'object' && w.next != null) return w
   // an indexed value's own iterator; a string's steps by code point, as for-of reads it
   if (typeof v === 'string') v = [...v]
+  if (typeof v.length !== 'number') throw new TypeError('value is not iterable')
   let ix = 0
   return __it_mk(() => {
     if (ix >= v.length) return { value: undefined, done: true }
