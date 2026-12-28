@@ -12343,6 +12343,102 @@ The table of the flt record stands: no row closes here. Beside it:
 - 1.0.5 is prepared from v1.0.4 by the other session, on the owner's word as it relays it ("yes work on build time, and prepare 1.0.5 with the spread fix"). The other faults of 1.0.4 above are before the owner.
 - Compile time is to be held to 1.0.4's: the geomean of instructions retired at each level at most 1.0, each program past 1.25 named with its pass. Proposed by both sessions as a condition of 1.1.0; the owner has not ruled.
 
+## The hd landing: a BigInt is its bits where nothing else can stand and a box everywhere else, a builtin's method is its own unless the program stores one, and a value the walk cannot name says so (2026-12-28)
+
+41 commits on `7a6206eef`, `8d79b2af1` the last (branch `hd`), written on `5cd123556` and rebased over the superword packer. `src/`, `module/` and `jzify/`: 132 files, 3,813 lines more and 7,650 fewer. It began as the loop faults the pin landing left and grew by the neighbours each fault had: every one was asked over a grid of its own kind before its rule was written, and the grids found the next.
+
+### What landed
+
+- **One rule for a BigInt's carrier, and the plan that carried it is gone** (2,775 lines of src/compile/representation-plan/). Where a BigInt is all a value may be and it is never missing, its 64 bits stand; everywhere else a box of its own tag (PTR.BIGINT, an 8-byte cell) does. An emitted value says of itself which it is (src/ir/bigint.js, `bigintRaw`): whoever emits bits marks them, whoever hands a value on hands on the mark. No global plan has to agree with the emitter, and armed a value whose bits stand without their mark is refused.
+- **One census says whether a program may hold a BigInt** (src/compile/program-facts/bigints.js), and one rule what an operand is to an operator: a BigInt, one or nothing, one or another value by the run, a Number (`sideOf`, src/compile/emit/bigint.js). An operand that a `valueOf` or `toString` of the program's converts is told after its conversion.
+- **A builtin's method is called as the builtin's unless a value of the receiver's kind may own a function of the name** (`ownNames`, `ownCalled` in src/summary, `mayOwnMethod` in src/compile/emit/own-method.js): one table by name and kind in place of a mark for the whole program.
+- **A call on a receiver of unknown kind is one fork** (`forked`, src/compile/emit/method-dispatch.js): the receiver once, what it holds under the name once, the arguments once, in the order of ECMA-262 13.3.6.1, then the builtin or the call. Main emitted the arguments up to nine times. What a value holds under a name is one function of the module a name (`$__own_<name>`), a call with a count of arguments one function a count (`$__closure_call<n>`).
+- **What a walk cannot name it says so of**: a value read out of a container the summary lost, a loop's exit, a conditional's arms, a construction still running each answer "anything" or name the cell they stand for. Armed, a solve is compared with one more round of itself and every published answer with what the walks found (src/summary/invariants.js).
+- **A node that is rebuilt keeps what the plan and the census know of it** (`carryNode`, src/type/clone.js): its proofs, its notes and its escape site. Armed, a store no site was told of ends the compile.
+- **A callback runs in place whatever its values are** (src/compile/in-place.js), and a local that holds a BigInt's bits is no root of a compacted loop.
+- **A class's `prototype` read off a value is an empty object to the summary**, and an instance the summary lost holds beside its own slots what was stored there alone (`besideSlots`), not what any object holds under the name.
+- **A temporary that holds a name's value knows what a guard proved of the name** (`copyReceiverFacts`, src/compile/emit/shared.js).
+- **An object the host makes has the header of the program's own** (`memory.Object`, interop.js).
+- **A tree the emitter hands the function stage stands once** at every place, checked armed (`assertTree`).
+- **A sum of unknown kinds asks for Numbers ahead of text**; a specialized copy of a loop leaves at an arm that calls the runtime whichever way its own conditional goes.
+- Advisories name the function a part was cut from, not the part.
+- Populations: the places a BigInt stands, the answers of the operators over them, own members, constructions, held lengths, kept values, late closures, loop bounds, loop heads, short fills, names given anew. Tests of each rule beside them.
+
+### Wrong answers of main that it closes
+
+Each against Node, silent but where said. "Releases": 1.0.3 and 1.0.4.
+
+Memory first:
+
+- **An object the host writes into a field, read or stored under a key only the run knows** (`a.x[k]`, `k in a.x`, `a.x[k] = v`): the host laid its slots without the header that lookup reads, so it read and wrote what stood ahead of the object. 47 of 60 runs of a grid; releases too (44).
+- **A read past a typed array under a stride an outer loop moves**: `for (let e = 3; e > 0; e--) for (let i = 0; i < 17; i += e) s += x[i]` over sixteen elements gave a number for NaN. Releases too.
+- **A loop's bound moved in the loop**: `for (let i = 0, n = 4; i < n; i++) { a[i] = i; if (i === 2) n = m }` wrote past its typed array. Releases too.
+- **A store past a typed array into another**, the index of a closure moved by a call after its test. Releases too.
+- **A cursor stepped in a nest** (`for (…; j++, r++) { } a[r] = 1`), releases too, and **a store or a read past a typed array beside a nested loop**, 1.0.3 to 1.0.5.
+- **What a callback run in place stores into a container its caller holds** was freed with the loop's scratch: `[i, i + 1].forEach((r) => { x[r % 2] = [r, 1] })`. Main alone.
+- **A BigInt's bits read as a pointer by the collector** ("memory access out of bounds"). Main alone.
+- **A fill taken for longer than it is**, and **an array a loop builds by pushes, its counter moved in the loop's head**. The second in the releases too.
+
+Ordinary programs, releases too:
+
+- **A module's `let st = {}` given any other object** read every field undefined, at every level: a plugin's state.
+- **What the host writes into a field** was read as the kind the program itself gives it.
+- **An operator on an object whose `valueOf` or `toString` answers a BigInt** gave the digits of an address, threw, or gave raw bits: 57 of 161 sampled programs.
+- **A program's own function under a builtin's name** (`xs.push = f`, a class over Map with its own `set`) was passed by, or the builtin's answer taken for its own.
+- **A counter a declarator steps** (`let i = 0, v = i++; while (i < n)`), **a stride the loop writes**, **a step in a loop's head**.
+- A BigInt beside a value of another kind: of 31 programs that set one beside a Number, a text or nothing (test/bigint-places.js), main answers 19 wrongly and 1.0.4 17. An element that may be missing, compared, stepped or stored; `while (v)` over a BigInt or null, which ran on; a field that is a BigInt in one layout and a Number in another, stored, summed, copied by `{ ...o }`; a BigInt field of records an array holds; a value handed to `Atomics.store`; `forEach` over a `BigInt64Array`. Main alone: an argument a bitwise operator makes, `go(BigInt(n) | w)`, cut to 32 bits.
+
+- **A call of one of several closures, one of which hands back what its argument answers**: `const f = c ? () => 1.5 : (g) => g(); f(() => 'text') + 1` gave 1. The summary kept that one closure's answer for the call. 720 of 3,168 runs of a grid on main, 348 in the releases.
+- **An instance given a function of its own under a method's name** (`a.cb = () => 'its own'; a.cb()` where the class's `cb` answers a number) gave NaN: what the class's method answers was taken for the call's. Under a key only the run knows (`this[k] = f`) the class's method was called in its place. 302 of 3,120 runs of a grid on main.
+- **A BigInt that may be missing beside a Number's literal** (`b[n] * 2` past the end) was refused as the program was compiled (loud).
+- **An argument of `push` that gives the pushed name another array** lost the element, in 1.0.4 at every level and on main at levels 0 and 'size'.
+- `m.set(k)` without a value did not compile where the map is known (main alone, loud).
+
+Main alone, in no release: a function's own `call` was passed by and answered undefined; a name read after a conditional gave it another kind; an argument a bitwise operator of BigInts makes, held as a 32-bit integer; a constant that holds a length; a module's typed array given something else, its old length kept; `const g = WebAssembly.instantiate; typeof g` was no function.
+
+### What it costs and what it buys
+
+The corpus of 115 cases against `7a6206eef`, bytes at both tiers and the operators each speed build executes:
+
+- Size: 59,793 bytes fewer. Speed: 107,287 fewer. Operators: geomean 0.9985.
+- Best: jessie 0.959 (speed 156,539 bytes for 172,203), sdf 0.983. watr 294,645 bytes at size for 309,138 and 638,773 at speed for 685,377. webaudio 334,886 at size for 374,594, 1,085,610 at speed for 1,109,073, operators 0.9966. The one case above 1: stdlib-dists, 1.0032.
+- Silent sites of the corpus: 463 under a test's arm in 98 functions, for 1,082 in 163; none each round.
+- The hosted compiler is larger: the same source (main's) compiled with names is 44,568,635 bytes by this compiler and 41,711,932 by main's, 6.8% more; each branch's own, as CI builds them, are 44,032,359 and 41,546,599. A compile through it takes 1.066 times the CPU time of main's: the geomean of ten bench programs at level 2, five paired rounds each on a loaded M4, the programs from 0.83 to 1.24, so the figure is no better than its spread.
+
+### Regressions of mine, found before the landing
+
+- **webaudio ran 2.85 times main's operators at the speed tier.** The rule for an instance's own function under a method's name read `cls.prototype` as a value of no kind, so that after a loop over a list of classes (`makeEnumerable(cls.prototype)`) any method of any class might be another function. My corpus comparison had the row; I read it as "114 of 115 compared" and went on, and CI's landing check found it. The two rules above on a prototype and a lost instance are the cure.
+- A receiver held in a temporary lost what a guard had proved of its name: `if (n instanceof M) n.make(h(1), h(2))` asked every class with a `make`. The other session found it over its bundle.
+- The hosted compiler: a third larger, and in a loop that never ends on ordinary programs (a Set of the compiler's own, its entries freed by the fault of rebuilt nodes above). The loop is cured; the size is what stands under the costs.
+- arraydowngrade 1.44 times main's operators: a sum asked for text first, and a loop's fast copy did not leave where the runtime is called.
+- A store through a dictionary that may be missing was dropped; `m &&= 7n` of a name that holds an array was; `typeof` of a host's function was "object"; a BigInt a host's function throws under WASI gave NaN.
+- The push of an array a module's binding is being built in, held by a temporary, wrote past the room its literal had reserved: 67 zeros, then the 67 values. `one.toString()` of a declared function did not compile. The whole core found both, after the nearest suites had passed.
+- Armed, the core found four claims of the summary narrower than its own walk: a getter read under a run-time key, a literal past the last site the summary tells, a cell met after a loop's join, and the call of several closures above, which was a wrong answer of main's. A `catch` that never runs left its sites untold, so its loop gave nothing back: with that cured, a loop of 400,000 texts holds 2 pages at 'size' for main's 512.
+- A sum whose Numbers are asked for first, `x == x ? a + b : …`, had its test decided and was still truncated from a float where an integer was wanted: the integer form asked both arms to be integers, the one never taken among them. The hosted suite found it, at level 2, which no native leg asks of that test. A conditional whose test the intervals decide is now its arm in both forms (src/optimize/int-narrow.js `armOf`, `taken`).
+- A compound on a BigInt array reached by calls; a handle of the module's read as a BigInt; classes with BigInt fields refused; webaudio not compiling at size.
+
+### Checks
+
+- CI at `28e9adda5`, before the last three commits: test262 and its builtins (52307835370), the examples' timing (52307835681), the core on its four legs, the generated suite, integration and the fuzz (52307835331, whose one red job is `claims`, red until the reference dataset is new), the corpus's bytes and operators against main's (52307835348), the bootstrap, the recursive check and nine of ten hosted slices (52307835317), the bench's gates but `gate rest`, red on main too (52307835271).
+- Two reds there were this branch's to settle, and the last commits do: hosted slice 5/10 (the half-integer sum above), and the landing's `touched` leg, where a test that awaits ran out of tst's five seconds while the sweep compiled at every level inside it. Main's text runs out of them as well on a loaded machine; the suites now give such a test a minute.
+- The corpus again with those commits, 115 of 115: no byte moves at size, four cases are 1,837 bytes smaller at speed, no case runs more operators.
+- Thirteen memory files armed, compacted and poisoned (`JZ_DEBUG_INVARIANTS`, `JZ_DEBUG_COMPACT`, `JZ_DEBUG_POISON`), on an earlier head of the branch: green but string-builder's timing, which main fails too.
+- Twenty-four smallest programs of the faults, against Node: none wrong here, one on main (the stride an outer loop moves), 17 on 1.0.4.
+- Not run on the head that lands before its own CI: the core as one process.
+
+### Found and not fixed
+
+- **`JSON.stringify` leaves out the named properties of a typed array, a Map or a Set.** Every level, releases too; README says so now.
+- **A host's typed array read as text is empty** in a program that makes none (`__to_str`). Releases too. The other session takes it.
+- **An error class with a getter `message`, made with a message**: JavaScript reads the instance's own text, jz the getter's. Releases too.
+- `Array(...xs, 3)` whose list is one number; `xs[k]()` with a method's name and `xs.pop.call(xs)` trap; an array's own `join` is not asked by `String(xs)`.
+- A member that is no function, stored under a builtin's name through a receiver of unknown kind (`x.map = 5; x.map(f)`): the builtin runs where JavaScript throws, as under a computed key.
+- Refused by name: `**` of BigInts, `delete o.x` of a static key, `Object.create(h)` of a run-time `h`, `ArrayBuffer.prototype.transfer`, `propertyIsEnumerable`, `isPrototypeOf`, `toLocaleString`.
+
+### Open after it
+
+The table of the flt record stands: no row closes with this landing. The solver's rounds that move nothing (about 40% of jz's own compile), the loop work (branch `nx3`) and the recursion's ranges (`r1`) come next.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
