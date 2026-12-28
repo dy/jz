@@ -10,7 +10,7 @@
 import print from 'watr/print'
 import { T, walkAst } from '../../ast.js'
 import { ctx, exprText, inc, strictCode, warnDeopt } from '../../ctx.js'
-import { asF64, mintsBigint, typed } from '../../ir.js'
+import { asF64, isInPieces, mintsBigint, typed } from '../../ir.js'
 import { storedValue } from '../../bridge.js'
 import { isPresentNumber, valTypeOf } from '../../kind.js'
 import { VAL } from '../../reps.js'
@@ -30,7 +30,7 @@ export const laidApart = () => !ctx.transform.optimize?.inlineDynCalls || openOb
 /** Whether an operation's own emitter is run in one here. */
 export const isApart = () => laidApart() && !strictCode() && !ctx.func.current?.apart && !ctx.func.current?.dispatcher
 /** Whether nothing is known of what `node` holds but that it may be there. */
-export const isAnything = (node) => valTypeOf(node) == null && unboundedPresent(kindOf(node))
+export const isAnything = (node) => valTypeOf(node) == null && unboundedPresent(kindOf(node)) && !isInPieces(node)
 
 // The kinds of an argument the function is told, with a literal of each: what it does beside them is the same for any value.
 const TOLD = new Map([[NUMBER, [VAL.NUMBER, 0]], [STRING, [VAL.STRING, ['str', '']]], [BOOL, [VAL.BOOL, ['bool', 0]]]])

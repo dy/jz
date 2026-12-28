@@ -3343,3 +3343,19 @@ test('delete: a member named where it is deleted', () => {
     for (const name of Object.keys(want)) is(got[name](), want[name](), `${name} at ${optimize}`)
   }
 })
+// The binding of a `for…of` or a `for…in` declared by `const` or by `let` is one thing to the compiler: no reader of the
+// lowered loop may ask for the word.
+test('for-of and for-in: a loop\'s const compiles to the code of its let', () => {
+  for (const [name, src] of [
+    ['a string\'s characters', `(n) => { let r = 0, s = 'ba' + 'nana'; for (K c of s) r += c.charCodeAt(0) * n; return r }`],
+    ['an array', `(n) => { const xs = [1, 2, n]; let s = 0; for (K x of xs) s += x; return s }`],
+    ['a map\'s pairs', `(n) => { const m = new Map([[1, n], [2, 3]]); let s = 0; for (K [k, v] of m) s += k * v; return s }`],
+    ['records', `(n) => { const m = [{ x: 1, y: n }, { x: 2, y: 3 }]; let s = 0; for (K { x, y } of m) s += x * y; return s }`],
+    ['an object\'s keys', `(n) => { const o = { a: 1, b: n }; let s = 0; for (K k in o) s += o[k]; return s }`],
+    ['closures', `(n) => { const fs = []; for (K x of [1, 2, n]) fs.push(() => x); let s = 0; for (K f of fs) s += f(); return s }`],
+  ]) {
+    const of = (word) => `export let f = ${src.replaceAll('(K ', `(${word} `)}`
+    is(compile(of('const'), { wat: true }), compile(of('let'), { wat: true }), name)
+    is(jz(of('const')).exports.f(5), oracle(of('const')).f(5), name)
+  }
+})

@@ -14,7 +14,7 @@ isArrayIndexKey, RELATIONAL_OPS, nodeKey, callNode,
 } from '../../ast.js'
 import { HEAP, LAYOUT, ctx, err, inc, getFactStore } from '../../ctx.js'
 import {
-  asF64, asI32, freshId, isBoundName, isGlobal, isLit, isNullish, litVal, ptrOffsetIR, readVar, temp, tempI32, tempI64, truthyIR, typed, undefExpr,
+  asF64, asI32, freshId, isBoundName, isGlobal, isInPieces, isLit, isNullish, litVal, ptrOffsetIR, readVar, temp, tempI32, tempI64, truthyIR, typed, undefExpr,
 } from '../../ir.js'
 import { durableArrSnapNode, hasDurableReset, madeByCall } from '../../../module/collection/durable.js'
 import { markHeader } from '../../ir/mem-alias.js'
@@ -452,12 +452,12 @@ function unrollForIn(init, cond, step, body) {
   if (!Array.isArray(cond) || cond[0] !== '<') return null
   const ixVar = cond[1]
   if (!Array.isArray(step) || step[0] !== '++' || step[1] !== ixVar) return null
-  // body = [';', ['let', ['=', target, ['[]', ksVar, ixVar]]], ...realBody] — or,
+  // body = [';', ['let' | 'const', ['=', target, ['[]', ksVar, ixVar]]], ...realBody] — or,
   // for a target declared outside the loop (`for (s in o)` over a `var s`),
   // the bare assignment, whose last key stays readable after the loop.
   if (!Array.isArray(body) || body[0] !== ';') return null
   const bind = body[1]
-  const decl = Array.isArray(bind) && bind[0] === 'let' ? bind[1] : bind
+  const decl = Array.isArray(bind) && (bind[0] === 'let' || bind[0] === 'const') ? bind[1] : bind
   if (!Array.isArray(decl) || decl[0] !== '=' || typeof decl[1] !== 'string') return null
   const target = decl[1]
   const acc = decl[2]
@@ -758,6 +758,7 @@ export const controlFlowOps = {
       // closure is the guard. Speculating here clones the body into two
       // identical packed arms behind a redundant runtime tag check.
       if (spec && ctx.schema.inlineUnionCursors?.get(ctx.func.current)?.has(spec.name)) spec = null
+      if (spec && isInPieces(spec.name)) spec = null
       // (a function's own name holds no object: `F.kind` reads what the program stored on F)
       if (spec && ctx.funcs.names.has(spec.name) && !isBoundName(spec.name)) spec = null
       // The fast arm is a second copy of the body. A guard pays for itself over

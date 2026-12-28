@@ -80,6 +80,11 @@ const isParam = name => {
 export const isBoundName = name =>
   ctx.func.locals?.has(name) || isParam(name)
 
+/** Whether `name` stands for no value of its own: an object kept as its fields' locals, a rest list as the call's arguments,
+ *  a string as its bytes. A read of one of them is each reader's; the name is nothing to hand over or to test. */
+export const isInPieces = name => typeof name === 'string' &&
+  (ctx.func.flatObjects?.has(name) || ctx.func.restView?.has(name) || ctx.func.concatBufs?.has(name)) === true
+
 /** Check if name is a module-scope global (not shadowed by local/param). */
 export function isGlobal(name) {
   return ctx.scope.globals.has(name) && !ctx.func.locals?.has(name) && !isParam(name)

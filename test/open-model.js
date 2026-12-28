@@ -413,3 +413,13 @@ export let f = () => { const h = held.get(1); return [g(), h()] }`,
   `const _P = (C) => Reflect.getPrototypeOf(C), _z = _P(class {}); class A { get x() { return 1 } } class B extends A { m() { try { return delete super.x } catch (e) { return e.name } } }
 export let f = () => [new B().m(), new B().x]`,
 ]))
+
+// A function the program names and never calls has no kinds, and is compiled all the same: an object it keeps as its fields'
+// locals, or a rest list as its arguments, is a name with no value to hand to a function or to test the layout of.
+test('open model: a function nothing calls compiles, whatever it keeps in pieces', () => answers(
+  ['return p.r + p.s', 'if (p.r === void 0) return 0; return p.r + p.s', 'if (p.r > 1) { p.s = 2; p.r = 3 } else p.s = p.r; return p.s', 'return p.r.slice(1) + p.s.toString()', 'return new Uint8Array(p.r, p.s)'].map((use) =>
+    `const _P = (C) => Reflect.getPrototypeOf(C), _z = _P(class {});
+function both(e, ...more) { const p = { r: e.r, s: e.s }; if (more.length > 1) return more[0]; ${use} }
+function never(e) { return [both(e, 1, 2), both(e.x)] }
+const held = { never, one: () => 1 }
+export let f = () => held.one() + Object.keys(held).length`)))

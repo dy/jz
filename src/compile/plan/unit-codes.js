@@ -79,7 +79,7 @@ const walkStrings = (body, isString, codes) => {
     if (!Array.isArray(i) || i[0] !== '=' || typeof i[1] !== 'string' || !intLit(i[2]) || i[2][1] !== 0) return
     const A = a[1], I = i[1], S = a[2][2], len = Array.isArray(cond) && cond[0] === '<' && cond[1] === I && Array.isArray(cond[2]) && cond[2][0] === '|' ? cond[2][1] : null
     if (!Array.isArray(len) || len[0] !== '.' || len[1] !== A || len[2] !== 'length' || update(step) !== I || step[0] !== '++' || !isString(S)) return
-    const d = Array.isArray(inner[1]) && inner[1][0] === 'let' && inner[1].length === 2 ? inner[1][1] : inner[1]
+    const d = Array.isArray(inner[1]) && (inner[1][0] === 'let' || inner[1][0] === 'const') && inner[1].length === 2 ? inner[1][1] : inner[1]
     if (!Array.isArray(d) || d[0] !== '=' || d.length !== 3 || !Array.isArray(d[2]) || d[2][0] !== '[]' || d[2][1] !== A || d[2][2] !== I) return
     // (nothing else reads the array or its counter)
     if (names(d[1], A) || names(d[1], I)) return
