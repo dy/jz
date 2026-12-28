@@ -15,8 +15,7 @@
  * writes none of its parameters (they are the walk's locals), and nothing it
  * declares outlives its round: a function it makes is the callback of a walk of
  * its own that runs in place (`xs.forEach(x => ys.forEach(y => { s += x * y }))`),
- * a loop in a loop. A program with a BigInt plans each node's carrier, which the
- * walk's rebuilt nodes would lose: there no value the body reads may be one.
+ * a loop in a loop.
  *
  * @module compile/in-place
  */
@@ -24,7 +23,7 @@ import { ctx } from '../ctx.js'
 import { blockStmts, callArgs, collectAssignedNames, collectParamNames, extractParams, isBlockBody, some } from '../ast.js'
 import { TYPED_ELEM_NAMES } from '../../layout.js'
 import { VAL } from '../reps.js'
-import { K, NUMBER, hasTag, typedElemKind } from '../summary/kind.js'
+import { NUMBER, typedElemKind } from '../summary/kind.js'
 
 // (what an arrow's body may not hold to run in place: a receiver of its own, a function no walk calls)
 const OWN = new Set(['function', 'class', 'this', 'yield', 'await'])
@@ -72,23 +71,6 @@ export const declaredNames = (body) => {
   return out
 }
 
-// The operand slots that name nothing a body reads: a member's name, a literal's key, a label, a caught name's binding.
-const NAMED = { '.': 2, '?.': 2, ':': 1, 'break': 1, 'continue': 1, 'label': 1, 'catch': 2 }
-const READS = new Set(['.', '?.', '[]', '?.[]', '()', '?.()'])
-
-/** Whether nothing `node` reads can be a BigInt: no name, member, element or call result of a kind with one, and no
- *  literal. (An operator makes one of nothing else.) `view`: the summary's of the arrow `node` is in. */
-export const readsNoBigint = (node, view) => {
-  if (typeof node === 'string') return !hasTag(view.kindOfExpr(node), K.BIGINT)
-  if (!Array.isArray(node) || node[0] == null || node[0] === 'str') return true
-  const [op] = node
-  if (op === 'bigint' || READS.has(op) && hasTag(view.kindOfExpr(node), K.BIGINT)) return false
-  if (op === '=>') return readsNoBigint(node[2], ctx.summary.at(node[1] ?? node[2]))
-  for (let i = op === '()' && typeof node[1] === 'string' ? 2 : 1; i < node.length; i++)
-    if (i !== NAMED[op] && !readsNoBigint(node[i], view)) return false
-  return true
-}
-
 /** Whether a walk runs the callback `fn` in place. `nested` takes the arrows
  *  of the walks its body holds, each run in place with it: the emitter keeps
  *  them (ctx.plans.inPlace), as it emits their calls from rebuilt nodes. */
@@ -109,5 +91,5 @@ export const runsInPlace = (fn, nested = null) => {
   const stmts = isBlockBody(fn[2]) ? blockStmts(fn[2]) : null
   if (returns > (stmts && stmts[stmts.length - 1]?.[0] === 'return' ? 1 : 0)) return false
   const written = collectAssignedNames(fn[2], new Set())
-  return !params.some(p => written.has(p)) && (!ctx.plans.bigint || view != null && readsNoBigint(fn[2], view))
+  return !params.some(p => written.has(p))
 }

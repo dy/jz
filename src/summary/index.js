@@ -2323,6 +2323,14 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       escapeToHost(sideWild.get(sid) ?? K.NONE, seen)
     }
   }
+  // The host writes a field of an object it holds by the contract of the object's layout, which says what any object of
+  // the layout may hold there (compile/index.js fieldContracts): so may one the program reads again. An array or a
+  // dictionary it writes is one of its own; it writes no function.
+  const hostWrites = (sid) => {
+    for (const site of sitesByLayout.get(layouts[sid]) ?? []) if (site !== sid) slots(site).forEach((k, i) => {
+      if (tagOf(k) !== K.CLOSURE && k !== K.NONE) raiseSlot(sid, i, celled(k) ? k & TAGS | UNKNOWN : k)
+    })
+  }
   // Returning a fresh local array cannot change its earlier reads. Only a
   // retained alias (or an import, which may mutate during the call) opens its
   // element proof. Walk aggregate edges too; arrays have no host element ABI.
@@ -5401,22 +5409,21 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   const literalShapes = new Map()   // `{}` node → its static shape, or null, read once
   const literalShapeOf = (n) => { let shape = literalShapes.get(n); if (shape === undefined) literalShapes.set(n, shape = literalShape(n)); return shape }
   const coversShape = (props, shape) => { for (const p of shape.props) if (!props.includes(p)) return false; return true }
-  // A `{}` assigned is one too: into a global named by its writes, or into a
-  // function's own binding (a closure's included), as module/object.js
-  // allocates it; a declared module binding is a dictionary only where the
-  // plan publishes it as one (classifyHashDictGlobals), which this solve cannot see.
+  // A `{}` assigned is one too, into a function's own binding (a closure's
+  // included) or a module's: one the module declares where dictionaries are all
+  // it holds (`dictGlobals`), one named by its writes alone at each such literal.
   const dictLiteral = (name, value) => {
-    if (!Array.isArray(value) || value[0] !== '{}' || value.length !== 1) return null
+    if (!emptyLit(value)) return null
     const key = keyOf(name)
-    if (key === null || !dictKeys.has(key) || !writtenGlobals.has(key) && key === keyIn(MODULE, name)) return null
-    const bound = boundSchema(name)
-    return bound == null || !schemas[bound].length ? cellOf(value, K.HASH, K.NONE) : null
+    if (key === null || !dictKeys.has(key) || !layoutless(name) || key === keyIn(MODULE, name) && !writtenGlobals.has(key) && !dictGlobals.has(name)) return null
+    return cellOf(value, K.HASH, K.NONE)
   }
   const literalInto = (name, value) => {
     const shape = Array.isArray(value) && value[0] === '{}' ? literalShapeOf(value) : null
     if (!shape) return expr(value)
+    const dict = dictLiteral(name, value)
+    if (dict !== null) return dict
     const bound = boundSchema(name), props = bound == null ? null : schemas[bound]
-    if (value.length === 1 && !props?.length && dictKeys.has(keyOf(name))) return cellOf(value, K.HASH, K.NONE)
     if (props && coversShape(props, shape)) return staticLiteral(value, bound)
     return expr(value)
   }
@@ -5453,7 +5460,8 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // The stores of a binding by their syntax, in every body, walked or not: a
   // body no walk reaches keeps no kind, and its bindings answer by these
   // (`storeBits`): 1 a store that may be a Boolean, 2 one that may be another
-  // value (a declaration without one holds undefined; a parameter what a call passes).
+  // value (a declaration without one holds undefined; a parameter what a call passes),
+  // 4 one of anything but an empty literal or nothing (`dictGlobals`).
   // A Boolean by its syntax: a literal, a comparison, a predicate builtin (`Array.isArray`).
   const bool = (e) => e[0] === 'bool' || (e[0] == null && typeof e[1] === 'boolean') || BOOL_OPS.has(e[0]) ||
     (e[0] === '()' && e.length === 3 && typeof e[1] === 'string' && builtinCalleeVal(e[1]) === VAL.BOOL)
@@ -5465,7 +5473,9 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   const onlyBool = (e) => Array.isArray(e) && (bool(e) ||
     ((e[0] === '&&' || e[0] === '||' || e[0] === '??') && onlyBool(e[1]) && onlyBool(e[2])) || (e[0] === '=' && onlyBool(e[2])) ||
     (e[0] === '?:' && onlyBool(e[2]) && onlyBool(e[3])) || ((e[0] === ',' || e[0] === '()' && e.length === 2) && onlyBool(e[e.length - 1])))
-  const storeBitsOf = (e) => e === undefined ? 2 : (boolish(e) ? 1 : 0) | (onlyBool(e) ? 0 : 2)
+  const emptyLit = (e) => Array.isArray(e) && e[0] === '{}' && e.length === 1
+  const layoutless = (name) => { const bound = boundSchema(name); return bound == null || !schemas[bound].length }
+  const storeBitsOf = (e) => e === undefined ? 2 : (boolish(e) ? 1 : 0) | (onlyBool(e) ? 0 : 2) | (emptyLit(e) || isNullishLit(e) ? 0 : 4)
   const declareIn = (scope, name) => {
     let d = declared.get(scope)
     if (!d) declared.set(scope, d = new Map())
@@ -5516,7 +5526,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     }
     else if (op === 'catch' && typeof n[2] === 'string') declareIn(scope, n[2])
     if (MUTATE_OPS.has(op) && typeof n[1] === 'string') writes.push(scope, n[1], straight && scope === MODULE && op === '=' ? n[2] : null, false,
-      op === '=' ? storeBitsOf(n[2]) : 2)
+      op === '=' ? storeBitsOf(n[2]) : 6)
     // Writes make an empty literal a dictionary unless it has a materialized schema.
     if (MUTATE_OPS.has(op) && Array.isArray(n[1]) && (n[1][0] === '[]' || n[1][0] === '.')) { let root = n[1][1]; while (Array.isArray(root) && root[0] === '[]') root = root[1]; if (typeof root === 'string') dictUses.push(scope, root) }
     if (op === '()' && n[1] === 'Object.assign') { const t = args(n[2])[0]; if (typeof t === 'string') dictUses.push(scope, t) }
@@ -5612,11 +5622,17 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   for (let i = 0; i < dictUses.length; i += 2) { const scope = dictUses[i]; current = scope === MODULE ? null : scope; const key = keyOf(dictUses[i + 1]); if (key !== null) dictKeys.add(key) }
   current = null
   const storeBits = []               // dense binding id → the bits of its stores by syntax
-  for (const key of paramKeys) storeBits[key] = 2
+  for (const key of paramKeys) storeBits[key] = 6
   for (let i = 0; i < writes.length; i += 5) {
     const key = keyOf(writes[i + 1], writes[i])
     if (key !== null) storeBits[key] = (storeBits[key] ?? 0) | writes[i + 4]
   }
+  // The module's own bindings that hold dictionaries alone (module/object.js `{}`): keys are written into them, no
+  // layout is bound to them, and an empty literal is all the program ever gives them, null and undefined apart. The
+  // declaration alone does not say so: `let st = {}` given `{ x: 1 }` by a function holds that object, no table of keys.
+  const dictGlobals = new Set()
+  for (const [name, key] of declared.get(MODULE) ?? [])
+    if (dictKeys.has(key) && !writtenGlobals.has(key) && !(storeBits[key] & 4) && layoutless(name)) dictGlobals.add(name)
   // The module bindings a function assigns. Any call may run that function, so
   // within a function's walk such a binding holds no straight-line fact and no
   // proof a guard gave, as one a closure assigns holds none (`closureAssigned`):
@@ -6913,7 +6929,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     hostUnseen: false, // `hostUnseen`, at the freeze below
     mapKeys, heldKeys, absentStored,
     held, recast,
-    boolKeys, storeBits, paramKeys, fnAssigned,
+    boolKeys, storeBits, paramKeys, fnAssigned, dictGlobals,
     cellTags: 0,       // the tags of the containers the program makes, at the freeze below
     contracts: null,   // the result contracts, built at the freeze below
     throws: null,      // the statements every walk of the last round found throwing (missingReads), at the freeze below
@@ -7399,6 +7415,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     const seen = new Set()
     for (const key of declared.get(MODULE)?.values() ?? []) retain(kinds[key] ?? K.NONE, seen)
     for (const id of hostClosures) for (const key of captures.get(id) ?? []) retain(kinds[key] ?? K.NONE, seen)
+    for (const sid of hostSchemas) if (retainedSchemas.has(sid)) hostWrites(sid)
     // (an accessor's slot escaped with its shape, loseShape: only data slots are left to a read)
     if (lostFieldsRead) for (const prop of byProp.keys()) if (lostFieldsRead & 2 || canonicalNumeric(prop)) escapeLostReads(prop)
     settleArgs()

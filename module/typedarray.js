@@ -3406,7 +3406,7 @@ export default (ctx) => {
     const srcPtr64 = ['i64.reinterpret_f64', ['local.get', `$${arrLoc}`]]
     const dstPtr64 = ['i64.reinterpret_f64', ['local.get', `$${dstLoc}`]]
     // The element enters the callback's slot as a closure argument (a BigInt boxed).
-    const mapped = asF64(callback.call(
+    const mapped = asF64(callback.stored(
       [typedElemArg(srcPtr64, typed(['call', '$__typed_get_idx', srcPtr64, ['local.get', `$${i}`]], 'f64')),
        typed(['f64.convert_i32_s', ['local.get', `$${i}`]], 'f64'), typed(['f64.reinterpret_i64', srcPtr64], 'f64')]))
     return typed(['block', ['result', 'f64'],
@@ -3576,7 +3576,7 @@ export default (ctx) => {
   // to left) seeds acc and the callback skips it.
   const reduceCommon = (arr, fn, init, reverse) => {
     const cbLoc = temp('trc'), acc = temp('trv'), seeded = init !== undefined
-    const callback = typedCallback(arr, fn, cbLoc, undefined, [{ tagged: true }])
+    const callback = typedCallback(arr, fn, cbLoc, undefined, [null])
     // The accumulator lives in the closure ABI's any slot the whole loop (the
     // seed as a closure argument, a BigInt element boxed, the callback's own
     // boxed result), so the callback sees each value as the kind it is, and
@@ -3729,7 +3729,7 @@ export default (ctx) => {
       if (ptr == null && ctx.plans.bigint) elemArg = argOf
       return [
         ['local.set', `$${itemLoc}`, load()],
-        ['if', truthyIR(callback.call(itemArgs(callback, argOf(typed(['local.get', `$${itemLoc}`], 'f64')), i, receiver))),
+        ['if', callback.test(itemArgs(callback, argOf(typed(['local.get', `$${itemLoc}`], 'f64')), i, receiver)),
           ['then',
             ...(returnIndex || elemArg ? [['local.set', `$${foundIdx}`, ['local.get', `$${i}`]]] : []),
             ...(returnIndex ? [] : [['local.set', `$${result}`, found(typed(['local.get', `$${itemLoc}`], 'f64'))]]),
@@ -3759,7 +3759,7 @@ export default (ctx) => {
     const cbLoc = temp('tac'), result = tempI32('tar')
     const callback = typedCallback(arr, fn, cbLoc, thisArg)
     const loop = typedLoop(arr, (load, i, _len, _ptr, exit, receiver, argOf) => {
-      const test = truthyIR(callback.call(itemArgs(callback, argOf(load()), i, receiver)))
+      const test = callback.test(itemArgs(callback, argOf(load()), i, receiver))
       // every: exit on falsy with result=0. some: exit on truthy with result=1.
       return [
         ['if', isEvery ? ['i32.eqz', test] : test,
@@ -3806,8 +3806,8 @@ export default (ctx) => {
       const dstPtr64 = ['i64.reinterpret_f64', ['local.get', `$${dstLoc}`]]
       const loadAt = () => typed(['call', '$__typed_get_idx', srcPtr64, ['local.get', `$${srci}`]], 'f64')
       // The element enters the callback's slot as a closure argument (a BigInt boxed).
-      const passes = truthyIR(callback.call(
-        [typedElemArg(srcPtr64, loadAt()), typed(['f64.convert_i32_s', ['local.get', `$${srci}`]], 'f64'), typed(['f64.reinterpret_i64', srcPtr64], 'f64')]))
+      const passes = callback.test(
+        [typedElemArg(srcPtr64, loadAt()), typed(['f64.convert_i32_s', ['local.get', `$${srci}`]], 'f64'), typed(['f64.reinterpret_i64', srcPtr64], 'f64')])
       return typed(['block', ['result', 'f64'],
         ['local.set', `$${arrLoc}`, asF64(emit(arr))],
         callback.setup, callback.check,
@@ -3850,7 +3850,7 @@ export default (ctx) => {
     const dst = allocPtr({ type: PTR.TYPED, aux: typedAux(r.name || ET_NAME[et]),
       len: ['i32.shl', ['local.get', `$${maxLen}`], ['i32.const', SHIFT[et]]],
       stride: 1, tag: 'tfd' })
-    const passes = () => truthyIR(callback.call(itemArgs(callback, staticElemArg(r, loadAt(srcPtr, srci)), srci, typed(['local.get', `$${arrLoc}`], 'f64'))))
+    const passes = () => callback.test(itemArgs(callback, staticElemArg(r, loadAt(srcPtr, srci)), srci, typed(['local.get', `$${arrLoc}`], 'f64')))
     return typed(['block', ['result', 'f64'],
       ['local.set', `$${arrLoc}`, asF64(emit(arr))],
       callback.setup, callback.check,

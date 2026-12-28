@@ -8,7 +8,7 @@
 import { ctx, err, inc } from '../../ctx.js'
 import { isNullishLit, isReassigned } from '../../ast.js'
 import {
-  boundValue, asF64, asI32, block64, isBoundName, isConst, isLit, isNullish, litVal, temp, throwTypeErrorIR, toStrI64, typed, writeVar,
+  behind, boundValue, asF64, asI32, block64, isBoundName, isConst, isLit, isNullish, litVal, temp, throwTypeErrorIR, toStrI64, typed, writeVar,
 } from '../../ir.js'
 import { storedValue } from '../../bridge.js'
 import { hasAmbiguousBoolMerge, valTypeOf, boolTagged, isPresentNumber } from '../../kind.js'
@@ -157,7 +157,7 @@ function stagedReference(name, update = true, rhs) {
   if (writeback) (ctx.func.externalFieldRefs ??= new Map()).set(recv, writeback)
   return pre.length ? { ref: [name[0], recv, key], pre, held } : null
 }
-const afterStaging = (pre, out) => out?.type ? typed(['block', ['result', out.type], ...pre, out], out.type) : ['block', ...pre, ...(out ? [out] : [])]
+const afterStaging = (pre, out) => out ? behind(pre, out) : ['block', ...pre]
 export const putReference = (ref, value, source = ref) => ref[0] === '[]'
   ? emitElementAssign(ref[1], ref[2], value, source) : emitPropertyAssign(ref[1], ref[2], value)
 // The write through a staged reference, after the staging's own statements.

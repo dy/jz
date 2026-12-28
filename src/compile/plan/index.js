@@ -47,7 +47,7 @@ import { adviseProgram } from './advise.js'
 import { scanInplaceStores } from '../inplace-store.js'
 import {
   moduleGlobalKinds, unboxConstTypedGlobals, inferModuleIntGlobals, moduleNumbers, dropUnreadGlobals, dropUnreachedStores,
-  flattenFuncNamespaces, devirtGlobalCalls, devirtClassCalls, devirtHeldCalls, settleTestedReceivers, classifyHashDictGlobals,
+  flattenFuncNamespaces, devirtGlobalCalls, devirtClassCalls, devirtHeldCalls, settleTestedReceivers,
   resolveClosureWidth, canSkipWholeProgramNarrowing,
   holdModuleNumbers, resolveHeldMethods, holdModuleRegexes,
 } from './scope.js'
@@ -163,16 +163,6 @@ export default function plan(ast, profiler, summarize) {
     // A call the sweeps below inline leaves no site for the boundary check after
     // narrowing; the sources' own call sites are checked here too.
     () => t('strictBoundaryTypeCheck', () => strictBoundaryTypeCheck(facts())),
-    // Receiver-HASH global classification (.work/archive/todo.md §deletion-sweep):
-    // fill `ctx.scope.globalValTypes` with VAL.HASH for module-level `{}`-decl
-    // dict globals module/object.js's allocator already tags HASH at the
-    // pointer level (identical predicate: target's merged schema empty +
-    // dynWriteVars or literal-key write membership), a pure FILL (`.has()`-guarded, see
-    // classifyHashDictGlobals doc), so it can run this early: before
-    // flattenFuncNamespaces/devirtGlobalCalls, using the just-collected
-    // programFacts.dynWriteVars directly (`ctx.types.dynWriteVars` isn't
-    // published until this function's later `programFacts` fan-out below).
-    () => t('classifyHashDictGlobals', () => classifyHashDictGlobals(ast, facts())),
     // Function-namespace SROA — dissolve reassigned `f.prop` slots into module
     // globals before inlining/narrowing, so all downstream passes see plain
     // globals instead of the dynamic property machinery.

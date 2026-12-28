@@ -18,7 +18,7 @@
  * @module array
  */
 
-import { throwCodeIR, flatSlotRead, numberCarrierIR, canonicalNumberIR, isNumberIR, typed, asF64, asI64, asI32, keyIndex, exactWord, UNDEF_NAN, TOMB_NAN, temp, tempI32, tempI64, allocPtr, staticArrayPtr, walk, arrayLoop, arrayValue, behind, elemStore, throwTypeErrorIR, truthyIR, extractF64Bits, slotAddr, isLiteralStr, resolveValType, isGlobal, undefExpr, ptrTypeEq, boxedPtrTypeEq, isPureIR, freshId, isNullish, isUndef, toStrI64, fwdOffsetIR, ptrOffsetIR, cloneIR, lenWord, capWord, storeLen } from '../src/ir.js'
+import { throwCodeIR, flatSlotRead, numberCarrierIR, canonicalNumberIR, isNumberIR, typed, asF64, asI64, asI32, keyIndex, exactWord, UNDEF_NAN, TOMB_NAN, temp, tempI32, tempI64, allocPtr, staticArrayPtr, walk, arrayLoop, arrayValue, behind, elemStore, throwTypeErrorIR, extractF64Bits, slotAddr, isLiteralStr, resolveValType, isGlobal, undefExpr, ptrTypeEq, boxedPtrTypeEq, isPureIR, freshId, isNullish, isUndef, toStrI64, fwdOffsetIR, ptrOffsetIR, cloneIR, lenWord, capWord, storeLen } from '../src/ir.js'
 import { inBoundsArrIdx, typedIdxProven, wholeKey, idxKey } from '../src/type.js'
 import { emit, spread, deps, idx as emitIndex, storedValue, storedFieldValue, storedValueNarrow, positionArgs } from '../src/bridge.js'
 import { numericArrayExpr, numericArraysOn, builtCount } from '../src/compile/numeric-arrays.js'
@@ -2593,7 +2593,7 @@ export default (ctx) => {
       const filterCb = makeCallback(up.fn, upReps, callbackElem(up.source)), mapCb = makeCallback(fn, upReps, callbackElem(up.source))
       const out = allocPtr({ type: PTR.ARRAY, len: 0, cap: ['local.get', `$${maxLen}`], tag: 'fm' })
       const loop = callbackLoop(recv, (_p, _l, i, item) => [
-        ['if', truthyIR(filterCb.call([item, idxArg(filterCb, i), arrArg(filterCb, recv.value)])),
+        ['if', filterCb.test([item, idxArg(filterCb, i), arrArg(filterCb, recv.value)]),
           ['then',
             elemStore(out.local, count, asF64(mapCb.stored([item, idxArg(mapCb, count)]))),
             ['local.set', `$${count}`, ['i32.add', ['local.get', `$${count}`], ['i32.const', 1]]]]]
@@ -2639,7 +2639,7 @@ export default (ctx) => {
       const out = allocPtr({ type: PTR.ARRAY, len: 0, cap: ['local.get', `$${maxLen}`], tag: 'mf' })
       const loop = callbackLoop(recv, (_p, _l, i, item) => [
         ['local.set', `$${mapped}`, asF64(mapCb.stored([item, idxArg(mapCb, i), arrArg(mapCb, recv.value)]))],
-        ['if', truthyIR(filterCb.call([typed(['local.get', `$${mapped}`], 'f64'), idxArg(filterCb, i)])),
+        ['if', filterCb.test([typed(['local.get', `$${mapped}`], 'f64'), idxArg(filterCb, i)]),
           ['then',
             ['f64.store', ['i32.add', ['local.get', `$${out.local}`], ['i32.shl', ['local.get', `$${count}`], ['i32.const', 3]]], ['local.get', `$${mapped}`]],
             ['local.set', `$${count}`, ['i32.add', ['local.get', `$${count}`], ['i32.const', 1]]]]]
@@ -2659,7 +2659,7 @@ export default (ctx) => {
     const cb = makeCallback(fn, callbackArgReps(arr), callbackElem(arr), thisArg)
     const out = allocPtr({ type: PTR.ARRAY, len: 0, cap: ['local.get', `$${maxLen}`], tag: 'fo' })
     const loop = callbackLoop(recv, (_ptr, _len, i, item) => [
-      ['if', truthyIR(cb.call([item, idxArg(cb, i), arrArg(cb, recv.value)])),
+      ['if', cb.test([item, idxArg(cb, i), arrArg(cb, recv.value)]),
         ['then',
           ['f64.store', ['i32.add', ['local.get', `$${out.local}`], ['i32.shl', ['local.get', `$${count}`], ['i32.const', 3]]], item],
           ['local.set', `$${count}`, ['i32.add', ['local.get', `$${count}`], ['i32.const', 1]]]]]
@@ -2695,7 +2695,7 @@ export default (ctx) => {
       const acc = temp('ra'), mapped = temp('mv')
       const seeded = init === undefined && !recv.dense ? tempI32('rs') : null
       const upReps = callbackArgReps(up.source)
-      const mapCb = makeCallback(up.fn, upReps, callbackElem(up.source)), redCb = makeCallback(fn, [{ tagged: true }])
+      const mapCb = makeCallback(up.fn, upReps, callbackElem(up.source)), redCb = makeCallback(fn)
       const mget = typed(['local.get', `$${mapped}`], 'f64')
       // map preserves indices → the reduce callback's index is the loop counter.
       const fold = i => ['local.set', `$${acc}`, asF64(redCb.stored([typed(['local.get', `$${acc}`], 'f64'), mget, idxArg(redCb, i, 2)]))]
@@ -2728,7 +2728,7 @@ export default (ctx) => {
       const upReps = callbackArgReps(up.source)
       const filterCb = makeCallback(up.fn, upReps, callbackElem(up.source))
       // reduce cb signature: (acc, item, idx). Item rep mirrors upstream's item rep.
-      const redCb = makeCallback(fn, [{ tagged: true }, upReps[0], { val: VAL.NUMBER }], callbackElem(up.source, 1))
+      const redCb = makeCallback(fn, [null, upReps[0], { val: VAL.NUMBER }], callbackElem(up.source, 1))
       // filter renumbers: the reduce index counts *passing* elements, not the
       // source position, so track a dedicated filtered-position counter (only when
       // the callback actually reads its index — else idxArg drops the arg anyway).
@@ -2744,7 +2744,7 @@ export default (ctx) => {
           : fold(item),
         ...bump]
       const loop = callbackLoop(recv, (_p, _l, i, item) => [
-        ['if', truthyIR(filterCb.call([item, idxArg(filterCb, i), arrArg(filterCb, recv.value)])),
+        ['if', filterCb.test([item, idxArg(filterCb, i), arrArg(filterCb, recv.value)]),
           ['then', accumulate(item)]]
       ])
       return typed(['block', ['result', 'f64'],
@@ -2759,11 +2759,10 @@ export default (ctx) => {
     const acc = temp('ra')
     const seeded = init === undefined && !recv.dense ? tempI32('rs') : null
     // reduce cb signature: (acc, item, idx). Item rep mirrors recv's elem val type.
-    // The accumulator is a tagged value across the seed, callback result,
+    // The accumulator is a value of any kind across the seed, callback result,
     // and next iteration. Its kind can change during the fold.
     const reps = callbackArgReps(arr)
-    const accRep = { tagged: true }
-    const cb = makeCallback(fn, [accRep, reps[0], { val: VAL.NUMBER }, reps[2]], null, undefined, 2)
+    const cb = makeCallback(fn, [null, reps[0], { val: VAL.NUMBER }, reps[2]], null, undefined, 2)
     // No initial value: JS seeds the accumulator with the first present element
     // and folds over later present elements. A 0 seed is invisible for `+`
     // (additive identity) but wrong for `*` and non-numeric folds.
@@ -2796,7 +2795,7 @@ export default (ctx) => {
     const acc = temp('ra')
     const seeded = init === undefined && !recv.dense ? tempI32('rs') : null
     const reps = callbackArgReps(arr)
-    const cb = makeCallback(fn, [{ tagged: true }, reps[0], { val: VAL.NUMBER }, reps[2]], null, undefined, 2)
+    const cb = makeCallback(fn, [null, reps[0], { val: VAL.NUMBER }, reps[2]], null, undefined, 2)
     // No-init: reverse walk seeds with the last present element, then folds down.
     const fold = (item, i) => ['local.set', `$${acc}`, asF64(cb.stored([typed(['local.get', `$${acc}`], 'f64'), item, idxArg(cb, i, 2), arrArg(cb, recv.value, 3)]))]
     let inputLen
@@ -2826,7 +2825,7 @@ export default (ctx) => {
       const upReps = callbackArgReps(up.source)
       const mapCb = makeCallback(up.fn, upReps), forCb = makeCallback(fn)
       const loop = callbackLoop(recv, (_p, _l, i, item) => [
-        ['local.set', `$${mapped}`, asF64(mapCb.call([item, idxArg(mapCb, i), arrArg(mapCb, recv.value)]))],
+        ['local.set', `$${mapped}`, asF64(mapCb.stored([item, idxArg(mapCb, i), arrArg(mapCb, recv.value)]))],
         ...forCb.run([typed(['local.get', `$${mapped}`], 'f64'), idxArg(forCb, i)])
       ])
       return typed(['block', ['result', 'f64'], recv.setup, mapCb.setup, forCb.setup, forCb.check, ...loop, undefExpr()], 'f64')
@@ -2836,7 +2835,7 @@ export default (ctx) => {
       const upReps = callbackArgReps(up.source)
       const filterCb = makeCallback(up.fn, upReps), forCb = makeCallback(fn, upReps)
       const loop = callbackLoop(recv, (_p, _l, i, item) => [
-        ['if', truthyIR(filterCb.call([item, idxArg(filterCb, i), arrArg(filterCb, recv.value)])),
+        ['if', filterCb.test([item, idxArg(filterCb, i), arrArg(filterCb, recv.value)]),
           ['then', ...forCb.run([item, idxArg(forCb, i)])]]
       ])
       return typed(['block', ['result', 'f64'], recv.setup, filterCb.setup, forCb.setup, forCb.check, ...loop, undefExpr()], 'f64')

@@ -1000,7 +1000,7 @@ export function summaryQueries(facts, internal = false) {
       // A module binding a function assigns: any call may run that function.
       fnAssigns: name => { const key = keyOfAnywhere(name); return key !== null && fnAssigned != null && (typeof key === 'number' ? fnAssigned.has(key) : key.some(k => fnAssigned.has(k))) },
       boolStores: name => {
-        const key = keyOfAnywhere(name), bits = k => (boolKeys?.has(k) ? 1 : 0) | (storeBits?.[k] ?? 0)
+        const key = keyOfAnywhere(name), bits = k => (boolKeys?.has(k) ? 1 : 0) | (storeBits?.[k] ?? 0) & 3
         if (key === null) return 0
         if (typeof key === 'number') return bits(key)
         let b = 0
@@ -1179,6 +1179,8 @@ export function summaryQueries(facts, internal = false) {
     holdsKind: tag => hasTag(kindUnion, tag),
     // The names that hold one number for good: name → the number.
     held: facts.held,
+    // Whether dictionaries are all the module's binding `name` holds: each is allocated as one and read as one.
+    dictGlobal: name => facts.dictGlobals.has(name),
     // The names a builtin stores into its target object (`Object.assign`).
     assignedProps: facts.assignedProps,
     opaqueSchema: sid => opaqueLayouts.has(sid),

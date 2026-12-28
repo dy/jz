@@ -106,7 +106,7 @@ export default (ctx) => {
       const writtenAsRecord = target && ctx.types.literalWriteKeys?.get(target)?.size
       // A module binding is read by every function, each by the kind the summary
       // gives it (summary/index.js dictLiteral): one the program declares holds a
-      // dictionary only where the plan published it as one (classifyHashDictGlobals),
+      // dictionary only where dictionaries are all it holds (plan/scope.js settleDictGlobals),
       // and one it names only by its writes (a function's property flattened to a
       // module global, `W.b = {}`) holds one where keys are written into it, as
       // the summary types it. A function's binding is allocated as its plan reads
@@ -116,7 +116,7 @@ export default (ctx) => {
       const planned = repOf(target)?.val
       const keyed = ctx.types.dynWriteVars?.has(target) || writtenAsRecord
       if (target && !merged?.length && (isGlobal(target)
-        ? (ctx.scope.globalValTypes?.get(target) === VAL.HASH || !ctx.scope.userGlobals?.has(target)) && keyed
+        ? ctx.scope.userGlobals?.has(target) ? ctx.scope.globalValTypes?.get(target) === VAL.HASH : keyed
         : planned === VAL.HASH || planned == null && keyed)) {
         ctx.module.include('collection')
         const domain = ctx.func.leanHashDomains?.get(target)

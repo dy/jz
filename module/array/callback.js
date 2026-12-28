@@ -16,8 +16,8 @@
  * @module array/callback
  */
 import { DBG_INVARIANTS } from '../../src/debug.js'
-import { arrayLoop, fwdOffsetIR, lenWord, typed, asF64, mintsBigint, passedOn, asI32, toNumF64, coerceAtomsToNum, UNDEF_NAN, temp, tempI32, throwTypeErrorIR, ptrTypeEq, undefExpr } from '../../src/ir.js'
-import { emit, emitVoid, storedValue } from '../../src/bridge.js'
+import { arrayLoop, fwdOffsetIR, lenWord, typed, asF64, mintsBigint, passedOn, taggedBigint, asI32, toNumF64, truthyIR, coerceAtomsToNum, UNDEF_NAN, temp, tempI32, throwTypeErrorIR, ptrTypeEq, undefExpr } from '../../src/ir.js'
+import { emit, emitVoid, storedValue, toBool } from '../../src/bridge.js'
 import { bodyParts, declaredNames, runsInPlace } from '../../src/compile/in-place.js'
 import { withControlFrame } from '../../src/compile/flow-state.js'
 import { valTypeOf } from '../../src/kind.js'
@@ -27,7 +27,7 @@ import { extractParams, isReassigned, isUndefinedLiteral, refsName, REFS_IN_EXPR
 import { VAL, lookupValType } from '../../src/reps.js'
 import { ctx, PTR } from '../../src/ctx.js'
 import { valOf as summaryValOf } from '../../src/summary/index.js'
-import { K, hasTag, isNullable } from '../../src/summary/kind.js'
+import { BIGINT, isNullable } from '../../src/summary/kind.js'
 import { typedStorageNameCtor } from '../../src/typed-context.js'
 import { heldThroughCalls } from '../../src/type/loop-versioning.js'
 import { idxKey, preservesLoopBounds } from '../../src/type/canonical-bounds.js'
@@ -88,7 +88,7 @@ export function captureCallback(fn, name = temp('af'), thisArg) {
     check: known ? ['nop'] : ['if', ['i32.eqz', ['i32.and',
       ['f64.ne', value, value], ptrTypeEq(value, PTR.CLOSURE)]],
       ['then', ['drop', throwTypeErrorIR('call')]]],
-    value, dynamic: true, call, stored: call, run: args => [['drop', call(args)]],
+    value, dynamic: true, stored: call, test: args => truthyIR(call(args)), run: args => [['drop', call(args)]],
     num: args => numberOf(result, call(args)), into: (args, put) => put(result, call(args)),
   }
 }
@@ -171,8 +171,9 @@ export const roundsInside = (callback, count, rounds) => {
   return [['if', tests.reduce((a, b) => ['i32.and', a, b]), ['then', ...inside], checked]]
 }
 
-// Callback factory: returns { setup, call, stored, num, run, into, usedParams } where
-// call(argExprs) emits the invocation, num(argExprs) its value as a Number, run(argExprs) its statements, the value
+// Callback factory: returns { setup, stored, test, num, run, into, usedParams } where
+// stored(argExprs) emits the invocation, its value as a slot of any kind holds it, test(argExprs) whether it is truthy
+// (an i32), num(argExprs) it as a Number, run(argExprs) its statements, the value
 // dropped, and into(argExprs, put) its statements and those `put(node, ir)`
 // makes of the value there, its source beside it (null where a closure's is of no known kind). An arrow runs inline, its parameters substituted by the walk's
 // locals or fresh ones: no closure, no call_indirect, no argument array, its
@@ -194,22 +195,19 @@ export function makeCallback(fn, argReps, elem = null, thisArg, index = elem ? e
     const body = fn[2]
     const nested = [], placed = runsInPlace(fn, nested)
     if (placed) for (const n of nested) ctx.plans.inPlace.add(n)
-    if (placed || raw.every(p => typeof p === 'string') && isPureExpr(body) && !ctx.plans.bigint) {
+    if (placed || raw.every(p => typeof p === 'string') && isPureExpr(body)) {
       const usedParams = raw.map(p => exprUses(body, p))
       const { stmts: run, value } = bodyParts(body)
       // (each round declares the body's own bindings anew, in its statements or
       // in its value where a splice left one: the walk's function holds them)
-      const declared = declaredNames(body)
+      const declared = declaredNames(body), own = ctx.summary?.at(fn[1] ?? fn[2])
       const at = index == null ? null : raw[index] ?? null
       const arrays = indexedArrays(body, at, new Set([...raw, ...declared]))
       // (nothing it runs makes an array shorter: the walk asks its length once)
       const kept = preservesLoopBounds(body, ctx.summary?.at(ctx.func.current), [])
       let inside = false
-      // `call` yields the body's value in its own form (an i32 boolean stays
-      // i32 for a test); `stored` yields the container store's form (a
-      // boolean its atom, a BigInt its planned box), for a result kept as a
-      // value: stored into an array, handed to another callback, folded;
-      // a null `produce` its statements alone, the value dropped.
+      // `produce` makes of the body's value what the walk wants of it; null: its
+      // statements alone, the value dropped.
       const inline = (argExprs, produce, sunk = false) => {
           const stmts = []
           const mapping = new Map()
@@ -220,22 +218,18 @@ export function makeCallback(fn, argReps, elem = null, thisArg, index = elem ? e
             // An argument a local already holds is the parameter: the body reads
             // that local, as a source loop's body reads its own (`s + x`, with no
             // copy between the fold and its accumulator). The summary binds the
-            // parameter (aliasParam); a tagged carrier stays in a local of its
-            // own mark wherever the value may be a BigInt.
+            // parameter (aliasParam).
             const local = localRead(argExprs[i])
             if (local && view?.aliasParam(local, fn[1], raw[i])) {
-              if (!argReps?.[i]?.tagged || !hasTag(view.kindOfExpr(local), K.BIGINT)) {
-                mapping.set(raw[i], local)
-                freshNames.push(null)
-                held.push(local)
-                const val = argReps?.[i]?.val
-                if (val) { overlaid.push([local, ctx.func.localValTypesOverlay.get(local)]); ctx.func.localValTypesOverlay.set(local, val) }
-                continue
-              }
-              view.unalias(local)
+              mapping.set(raw[i], local)
+              freshNames.push(null)
+              held.push(local)
+              const val = argReps?.[i]?.val
+              if (val) { overlaid.push([local, ctx.func.localValTypesOverlay.get(local)]); ctx.func.localValTypesOverlay.set(local, val) }
+              continue
             }
             const ae = i < argExprs.length && argExprs[i] != null
-              ? asF64(argExprs[i])
+              ? asF64(taggedBigint(argExprs[i]))
               : typed(['f64.reinterpret_i64', ['i64.const', UNDEF_NAN]], 'f64')
             // (an integer element is its word, as `const x = a[i]` holds it)
             const word = ae[0] === 'f64.convert_i32_s' || ae[0] === 'f64.convert_i32_u' ? ae[1] : null
@@ -250,17 +244,15 @@ export function makeCallback(fn, argReps, elem = null, thisArg, index = elem ? e
           // (caller knows recv elem val type) ride the overlay so emit(subst)
           // sees `inl_i.val=NUMBER` and elides __to_num/__is_str_key; durable
           // reps stay clean. Every producer (callbackArgReps, upReps) is
-          // val (and the tagged-carrier mark) only — a future hint needs its
-          // own transient channel, not a durable write, so fail loud rather
-          // than drop it silently.
+          // val only — a future hint needs its own transient channel, not a
+          // durable write, so fail loud rather than drop it silently.
           if (argReps) {
             for (let i = 0; i < raw.length && i < argReps.length; i++) {
               const fresh = freshNames[i]
               if (!fresh || !argReps[i]) continue
-              if (DBG_INVARIANTS && Object.keys(argReps[i]).some(k => k !== 'val' && k !== 'tagged'))
+              if (DBG_INVARIANTS && Object.keys(argReps[i]).some(k => k !== 'val'))
                 throw new Error(`inline argReps hint carries non-val fields: ${Object.keys(argReps[i])}`)
               if (argReps[i].val) ctx.func.localValTypesOverlay.set(fresh, argReps[i].val)
-              if (argReps[i].tagged || argReps[i].val === VAL.BIGINT) mintsBigint(fresh, argReps[i].tagged === true)
             }
           }
           if (view) for (let i = 0; i < raw.length; i++) {
@@ -272,6 +264,7 @@ export function makeCallback(fn, argReps, elem = null, thisArg, index = elem ? e
           for (const name of declared) {
             if (!ctx.func.locals.has(name)) ctx.func.locals.set(name, 'f64')
             if (view?.aliasDeclared(name, fn[1] ?? fn[2])) held.push(name)
+            if (ctx.plans.bigint) mintsBigint(name, own?.bindingKindOf(name) !== BIGINT)
           }
           let effects = [], result
           const bounds = ctx.types.assumedBounds
@@ -304,8 +297,8 @@ export function makeCallback(fn, argReps, elem = null, thisArg, index = elem ? e
         arrays,
         kept,
         inside: rounds => { inside = true; try { return rounds() } finally { inside = false } },
-        call: (argExprs) => inline(argExprs, emit),
         stored: (argExprs) => inline(argExprs, storedValue),
+        test: (argExprs) => inline(argExprs, toBool),
         num: (argExprs) => inline(argExprs, node => numberOf(node, emit(node))),
         run: (argExprs) => inline(argExprs, null),
         into: (argExprs, put) => inline(argExprs, node => put(node, emit(node)), true),
@@ -348,8 +341,7 @@ export function callbackArgReps(arr) {
       // callbacks that skip holes must preserve its undefined alternative.
       const ek = ctx.summary?.at(ctx.func.current)?.elemKindOf(arr)
       const elemVt = ek != null ? summaryValOf(ek) : null
-      // An element is a tagged slot: a BigInt item arrives boxed.
-      if (elemVt) itemRep = elemVt === VAL.BIGINT ? { val: elemVt, tagged: true } : { val: elemVt }
+      if (elemVt) itemRep = { val: elemVt }
     }
   } else {
     const vt = valTypeOf(arr)

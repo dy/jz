@@ -148,7 +148,7 @@ export function foldModuleConstants(ast) {
  *  global assigned nowhere keeps the declaration's claim. A typed-array kind
  *  names its constructor (`let mem; init = n => { mem = new Float64Array(n) }`);
  *  a const bound to an object of one schema names the schema. A hash kind is
- *  not claimed: classifyHashDictGlobals decides the dictionaries. An exported
+ *  claimed for the dictionaries alone (`settleDictGlobals`). An exported
  *  global keeps its kind: the host can
  *  store only a number through its export (src/summary). An array global's
  *  element facts are its cell's, the join of every store in the program (a
@@ -158,6 +158,7 @@ export function foldModuleConstants(ast) {
 const VALUE_TAGS = new Set([K.NUMBER, K.STRING, K.BOOL])
 export const moduleGlobalKinds = (summary) => {
   if (!summary || !ctx.scope.userGlobals?.size) return
+  settleDictGlobals(summary)
   for (const name of ctx.scope.userGlobals) {
     if (ctx.funcs.names?.has(name)) continue
     const k = summary.kindOf(name)
@@ -170,10 +171,12 @@ export const moduleGlobalKinds = (summary) => {
     // once), and a BigInt, whose comparison with a Number the claim alone compiles.
     const vt = isNullable(k) && VALUE_TAGS.has(tagOf(core(k))) ? null : valOf(core(k))
     const vts = ctx.scope.globalValTypes ||= new Map()
+    // (the constructor and the length its declaration gave it are those of a name that holds typed arrays alone)
+    if (vt !== VAL.TYPED) { ctx.scope.globalTypedElem?.delete(name); ctx.scope.globalTypedLen?.delete(name) }
     // HASH and payload-less OBJECT are semantic object-family answers, not
     // physical allocation proofs. Leave them to the dictionary/schema plan.
     if (vt === VAL.HASH || (vt === VAL.OBJECT && summary.sidOf(name) == null)) continue
-    if (vt == null) { vts.delete(name); ctx.scope.globalTypedElem?.delete(name); continue }
+    if (vt == null) { vts.delete(name); continue }
     vts.set(name, vt)
     if (vt === VAL.ARRAY) {
       const e = summary.elemKindOf(name)
@@ -202,31 +205,14 @@ export const moduleGlobalKinds = (summary) => {
   }
 }
 
-// A module `{}` the program writes keys into is the dictionary the literal
-// allocates (module/object.js `{}`: a computed or a literal key write).
-export const classifyHashDictGlobals = (ast, programFacts) => {
-  const dynWriteVars = programFacts?.dynWriteVars, literalWriteKeys = programFacts?.literalWriteKeys
-  if ((!dynWriteVars?.size && !literalWriteKeys?.size) || !ctx.scope.userGlobals?.size) return
-  const mark = (name, init) => {
-    if (typeof name !== 'string' || !ctx.scope.userGlobals.has(name)) return
-    if (ctx.scope.globalValTypes?.has(name)) return                 // fill only — never overwrite
-    if (!Array.isArray(init) || init[0] !== '{}' || init.length !== 1) return
-    if (!dynWriteVars?.has(name) && !literalWriteKeys?.get(name)?.size) return
-    if (ctx.schema.resolve?.(name)?.length) return                  // non-empty merged schema — not dict-mode
-    ;(ctx.scope.globalValTypes ||= new Map()).set(name, VAL.HASH)
+/** The module's names that hold dictionaries alone (the summary's `dictGlobal`) are read as one wherever they are read, as
+ *  module/object.js allocates each `{}` they are given. Asked of the program's first summary, and of its last, the one
+ *  emission reads: a rewrite between them may give such a name something else, or leave it nothing else. */
+export const settleDictGlobals = (summary) => {
+  for (const name of ctx.scope.userGlobals) {
+    if (summary.dictGlobal(name)) (ctx.scope.globalValTypes ||= new Map()).set(name, VAL.HASH)
+    else if (ctx.scope.globalValTypes?.get(name) === VAL.HASH) ctx.scope.globalValTypes.delete(name)
   }
-  const enter = (node) => {
-    const op = node[0]
-    if (op === '=>') return false
-    if (op === 'let' || op === 'const') {
-      for (let i = 1; i < node.length; i++) {
-        const decl = node[i]
-        if (Array.isArray(decl) && decl[0] === '=' && typeof decl[1] === 'string') mark(decl[1], decl[2])
-      }
-    }
-  }
-  walkAst(ast, { enter })
-  if (ctx.module.moduleInits) for (const mi of ctx.module.moduleInits) walkAst(mi, { enter })
 }
 
 export const unboxConstTypedGlobals = () => {

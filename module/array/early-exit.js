@@ -8,7 +8,7 @@
  *
  * @module array/early-exit
  */
-import { typed, temp, freshId, truthyIR, UNDEF_NAN } from '../../src/ir.js'
+import { typed, temp, freshId, UNDEF_NAN } from '../../src/ir.js'
 import { ctx } from '../../src/ctx.js'
 import { callbackLoop, hoistArrayValue, makeCallback, callbackArgReps, callbackElem, idxArg, arrArg } from './callback.js'
 
@@ -36,35 +36,35 @@ export const registerEarlyExit = () => {
   ctx.core.emit['.some'] = earlyExitMethod({
     tag: 'sr',
     init: ['f64.const', 0],
-    test: (cb, i, item, recv) => truthyIR(cb.call([item, idxArg(cb, i), arrArg(cb, recv.value)])),
+    test: (cb, i, item, recv) => cb.test([item, idxArg(cb, i), arrArg(cb, recv.value)]),
     onMatch: () => ['f64.const', 1],
   })
 
   ctx.core.emit['.every'] = earlyExitMethod({
     tag: 'ev',
     init: ['f64.const', 1],
-    test: (cb, i, item, recv) => ['i32.eqz', truthyIR(cb.call([item, idxArg(cb, i), arrArg(cb, recv.value)]))],
+    test: (cb, i, item, recv) => ['i32.eqz', cb.test([item, idxArg(cb, i), arrArg(cb, recv.value)])],
     onMatch: () => ['f64.const', 0],
   })
 
   ctx.core.emit['.findIndex'] = earlyExitMethod({
     tag: 'fi', visitMissing: true,
     init: ['f64.const', -1],
-    test: (cb, i, item, recv) => truthyIR(cb.call([item, idxArg(cb, i), arrArg(cb, recv.value)])),
+    test: (cb, i, item, recv) => cb.test([item, idxArg(cb, i), arrArg(cb, recv.value)]),
     onMatch: (_cb, i) => ['f64.convert_i32_s', ['local.get', `$${i}`]],
   })
 
   ctx.core.emit['.find'] = earlyExitMethod({
     tag: 'ff', visitMissing: true,
     init: ['f64.reinterpret_i64', ['i64.const', UNDEF_NAN]],
-    test: (cb, i, item, recv) => truthyIR(cb.call([item, idxArg(cb, i), arrArg(cb, recv.value)])),
+    test: (cb, i, item, recv) => cb.test([item, idxArg(cb, i), arrArg(cb, recv.value)]),
     onMatch: (_cb, _i, item) => item,
   })
 
   ctx.core.emit['.findLastIndex'] = earlyExitMethod({
     tag: 'fli', visitMissing: true,
     init: ['f64.const', -1],
-    test: (cb, i, item, recv) => truthyIR(cb.call([item, idxArg(cb, i), arrArg(cb, recv.value)])),
+    test: (cb, i, item, recv) => cb.test([item, idxArg(cb, i), arrArg(cb, recv.value)]),
     onMatch: (_cb, i) => ['f64.convert_i32_s', ['local.get', `$${i}`]],
     reverse: true,
   })
@@ -72,7 +72,7 @@ export const registerEarlyExit = () => {
   ctx.core.emit['.findLast'] = earlyExitMethod({
     tag: 'fl', visitMissing: true,
     init: ['f64.reinterpret_i64', ['i64.const', UNDEF_NAN]],
-    test: (cb, i, item, recv) => truthyIR(cb.call([item, idxArg(cb, i), arrArg(cb, recv.value)])),
+    test: (cb, i, item, recv) => cb.test([item, idxArg(cb, i), arrArg(cb, recv.value)]),
     onMatch: (_cb, _i, item) => item,
     reverse: true,
   })

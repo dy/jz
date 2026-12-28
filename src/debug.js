@@ -30,6 +30,27 @@ export function assertTree(module) {
   for (const n of module) if (Array.isArray(n) && n[0] === 'func') walk(n, n[1])
 }
 
+/** The emitted value `ir`, which says nothing of a BigInt's bits (ir/bigint.js), hands on none: no value it passes on as
+ *  it comes is marked, or a 64-bit operator's word (a box is put together by `i64.or`). */
+export function assertUnmarked(ir) {
+  const words = ['add', 'sub', 'mul', 'div_s', 'div_u', 'rem_s', 'rem_u', 'xor', 'and', 'shl', 'shr_s', 'shr_u', 'extend_i32_s', 'extend_i32_u']
+  const fail = (n) => { throw new Error(`[ir verify] a BigInt's bits come without their mark: ${nodeKey(n).slice(0, 200)}`) }
+  const met = (n) => {
+    if (!Array.isArray(n)) return
+    if (n !== ir && n.bigintRaw === true) fail(n)
+    const [op] = n
+    if (op === 'block' || op === 'then' || op === 'else') met(n[n.length - 1])
+    else if (op === 'if') for (const arm of n) { if (Array.isArray(arm) && (arm[0] === 'then' || arm[0] === 'else')) met(arm) }
+    else if (op === 'local.tee') met(n[2])
+    else if (op === 'select') { met(n[1]); met(n[2]) }
+    else if (op === 'f64.reinterpret_i64' && Array.isArray(n[1])) {
+      if (n[1][0] === 'i64.reinterpret_f64') met(n[1][1])
+      else if (typeof n[1][0] === 'string' && n[1][0].slice(0, 4) === 'i64.' && words.includes(n[1][0].slice(4))) fail(n)
+    }
+  }
+  met(ir)
+}
+
 export function resetInvariants(bridge) {
   sessionPhase = null
   _featureSnapshot = null

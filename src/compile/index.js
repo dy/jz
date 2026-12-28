@@ -64,7 +64,7 @@ import {
   MAX_CLOSURE_ARITY,
 } from '../ir.js'
 import plan from './plan/index.js'
-import { foldModuleConstants } from './plan/scope.js'
+import { foldModuleConstants, settleDictGlobals } from './plan/scope.js'
 import { foldStaticConstAggregates } from './plan/literals.js'
 import {
   buildStartFn, devirtClosureCalls, closureCallSlots, dedupClosureBodies, finalizeClosureTable, closureTableExport,
@@ -377,6 +377,7 @@ export function assemble(ast, profiler) {
   // The plan rewrote the program (inlined calls, scalar-replaced literals,
   // specialized variants with their own scopes): summarize what emission sees.
   ctx.summary = summarizeProgram()
+  settleDictGlobals(ctx.summary)
   ctx.plans.soleCalls = soleCalls([ast, ...(ctx.module.moduleInits ?? []), ...ctx.funcs.list.map(f => f.body)])
   // The record layouts of arrays' named properties, fixed before any site emits.
   planArrayRecords()

@@ -17,6 +17,7 @@
  */
 
 import { censusMaybeUndefined, valTypeOf } from '../kind.js'
+import { DBG_INVARIANTS, assertUnmarked } from '../debug.js'
 import { ERR } from '../../err-codes.js'
 import { ctx, inc, PTR } from '../ctx.js'
 import { VAL } from '../reps.js'
@@ -69,6 +70,7 @@ export const asIs = (v) => v
 export function forkBigint(ir, hit, other, type) {
   if (forks(ir)) return ir.bigintFork(hit, other, type)
   if (isBits(ir)) return hit(asI64(ir))
+  if (DBG_INVARIANTS) assertUnmarked(ir)
   const t = temp('bigV'), v = typed(['local.get', `$${t}`], 'f64')
   return typed(['if', ['result', type], isBigIntBox(['local.tee', `$${t}`, asF64(ir)], t),
     ['then', hit(unboxBigInt(v))], ['else', other(v)]], type)
@@ -83,6 +85,7 @@ export function flagBigint(ir, flag) {
 export function holdBigint(ir, wrap = asIs) {
   const t = temp('bigV'), f = tempI32('bigF'), value = typed(['local.get', `$${t}`], 'f64')
   const big = typed(['local.get', `$${f}`], 'i32'), told = forks(ir) || isBits(ir)
+  if (DBG_INVARIANTS && !told) assertUnmarked(ir)
   // (one its box tells is kept in it: its bits are read where they are asked)
   const steps = told ? [['local.set', `$${t}`, wrap(flagBigint(ir, f))]]
     : [['local.set', `$${t}`, wrap(asF64(ir))], ['local.set', `$${f}`, isBigIntBox(value, t)]]
@@ -106,11 +109,17 @@ export const behind = (steps, ir) => passedOn(ir, (v) =>
 // The two forms a place takes a value in.
 
 /** An emitted value as a place of any kind takes it: a BigInt that comes in bits in a box, any other value as it is. */
-export const taggedBigint = (ir) => ir?.bigintRaw !== true ? ir
-  : forks(ir) ? ir.bigintFork(boxBigInt, asIs, 'f64') : boxBigInt(asI64(ir))
+export const taggedBigint = (ir) => {
+  if (ir?.bigintRaw === true) return forks(ir) ? ir.bigintFork(boxBigInt, asIs, 'f64') : boxBigInt(asI64(ir))
+  if (DBG_INVARIANTS) assertUnmarked(ir)
+  return ir
+}
 /** An emitted BigInt as a place that holds bits takes it (an f64): as it comes, or out of its box. */
-export const bitsOf = (ir) => ir.bigintRaw === true ? ir
-  : rawBigInt(forks(ir) ? ir.bigintFork(fromI64, asIs, 'f64') : fromI64(unboxBigInt(asF64(ir))))
+export const bitsOf = (ir) => {
+  if (ir.bigintRaw === true) return ir
+  if (DBG_INVARIANTS && !forks(ir)) assertUnmarked(ir)
+  return rawBigInt(forks(ir) ? ir.bigintFork(fromI64, asIs, 'f64') : fromI64(unboxBigInt(asF64(ir))))
+}
 /** The bits (i64) of `node`, a BigInt, emitted as `ir`: where it may be missing, a TypeError, for nothing else is made of a
  *  missing one where a BigInt is wanted (7.1.13; 13.15.3 step 5). */
 export const readI64 = (node, ir) => ctx.summary?.at(ctx.func.current)?.mayBeNullishExpr(node) === true

@@ -3223,15 +3223,10 @@ test('dict-mode alloc: statically-provable domain still sizes the preallocation 
 })
 
 // receiver-HASH global classification
-// module/object.js's `{}`-literal emitter already allocates a module-level dict
-// global (computed-key writes only, no static prop, empty merged schema) as a
-// real HASH pointer — but every OTHER function's read/write site was blind to it
-// (recordGlobalRep leaves the name's globalValTypes verdict null by construction:
-// VT['{}'] answers null for the empty-literal case). plan/index.js's
-// classifyHashDictGlobals fills `ctx.scope.globalValTypes` with the IDENTICAL
-// predicate the allocator uses, so `lookupValType`'s tier-4 fallback
-// (ctx.scope.globalValTypes) now resolves the receiver's kind at every OTHER call
-// site too.
+// A module's name that only empty literals are ever given, and that keys are written into, is a
+// dictionary (src/summary/index.js dictGlobals): its literal allocates one, and
+// ctx.scope.globalValTypes says so to every function that reads or writes it (plan/scope.js
+// settleDictGlobals). Given any other object it is none: test/given-names-population.js.
 
 test('receiver-HASH: module-global dict receiver (subscript\'s prec shape) gets VAL.HASH on globalValTypes', () => {
   if (onKernel()) return  // white-box: ctx.scope.globalValTypes (see section note above)
@@ -3259,10 +3254,9 @@ test('receiver-HASH: consumer wiring — the classified receiver reads through t
 })
 
 // A module `{}` whose keys functions add is the dictionary its literal
-// allocates (plan/scope.js classifyHashDictGlobals): no box binds a schema onto
-// it from the keys the program writes, so a dot-write beside a computed-key
-// write, or a dot-write alone, keeps it a dictionary, and its keys, `in` and
-// JSON are the ones JavaScript reports.
+// allocates: no box binds a schema onto it from the keys the program writes, so
+// a dot-write beside a computed-key write, or a dot-write alone, keeps it a
+// dictionary, and its keys, `in` and JSON are the ones JavaScript reports.
 test('receiver-HASH: a module literal whose keys functions add is a dictionary, dot-written or not', () => {
   const cases = [
     [`export let rec = {}

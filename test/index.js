@@ -414,6 +414,7 @@ const TESTS = [
   'short-fills-population',
   'kept-values-population',
   'late-closures-population',
+  'given-names-population',
   'compact-stress',
   'unswitch-typed-param',
   'wide-accumulator',
