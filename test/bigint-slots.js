@@ -215,3 +215,19 @@ export let h = () => { let b = 3n; for (let i = 0; i < 3; i++) b = b ** 2n; retu
   const want = oracle(src)
   for (const optimize of levels(0, 2, 3)) { const got = run(src, { optimize }); for (const k of ['f', 'g', 'h']) is(got[k](), want[k](), `${k} at ${optimize}`) }
 })
+
+// Where a BigInt meets another kind on its way: a Map's entry taken apart, an argument gathered into a rest parameter,
+// a text it is joined with, the arm of a held function that answers one.
+test('bigint slots: through a Map, a rest parameter, a text and the arms of a held function', () => {
+  const rows = [
+    `const m = new Map([[1n, 10n], [2n, -3n], ['k', 4n]]), s = new Set([5n, 6n, 5n])
+export let f = () => { let t = 0n, r = []; for (const [k, v] of m) { if (typeof k === 'bigint') t += k; t += v; r.push(typeof k, v + 1n) } for (const x of s) t = t * 2n + x; m.forEach((v, k) => { r.push(k === 2n ? v * v : typeof v) }); return [t, ...r, [...m.keys()].length, [...s].map(x => x + 1n)].join() }`,
+    `export let f = (a = 3) => { const m = new Map(); for (let i = 0; i < a; i++) m.set(BigInt(i), BigInt(i) * 7n); let t = 0n; for (const [k, v] of m) t += k * v; for (const v of m.values()) t -= v; for (const [i, k] of [...m.keys()].entries()) t += BigInt(i) * k; return String(t) + m.get(2n) }`,
+    `export let f = (a = 255) => { const h = BigInt(a), w = 'n', p = (x) => x.toString(16) + w; return [h.toString(16) + w, h.toString() + h, w + h.toString(2), p(h), p(a), h.toString(16).padStart(6, '0') + 1] }`,
+    `const sum = (...xs) => { let t = 0n; for (const x of xs) t += x; return t }, kinds = (h, ...xs) => xs.map(x => typeof x).join() + h
+export let f = (a = 3) => { const b = BigInt(a); return [sum(b, b * 2n, b - 9n, 1n), sum(), kinds(b * b, b + 1n, a + 1, null, -b), sum(...[b, b * b])].join('|') }`,
+    `const V = [3n, 2, 'x', -(1n << 20n), 0n, null], F = { a: function (a) { return typeof a === 'bigint' ? a * a : typeof a }, b: (a) => typeof a === 'bigint' && a * a, c: (a) => { let r = 1; r = (typeof a === 'bigint' ? null : 7) ?? 5n * 3n; const o = { r }; return o.r }, d: (a) => typeof a === 'bigint' ? ~a : a ? 1 : 'z', e: (a) => typeof a === 'bigint' ? (a > 2n ? a << 2n : 'small') : false }
+export let f = () => { const r = []; for (const k of Object.keys(F)) for (const v of V) { const h = F[k], x = h(v); r.push(typeof x + x) } return r.join() }`,
+  ]
+  for (const src of rows) for (const optimize of levels(0, 2, 3)) is(run(src, { optimize }).f(), oracle(src).f(), `at ${optimize} of ${src}`)
+})

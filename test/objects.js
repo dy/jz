@@ -3306,3 +3306,9 @@ export let f = () => { put(() => 1, 'q', 1); return given({ b: 2 }, { a: 1 }).zz
 export let f = (i = 0) => { put(S[1], () => 1, 'q'); const o = { b: 2 }; put(S[i], o, 'zz'); return o.zz }`,
   ]) for (const optimize of levels(0, 1, 2, 3, 'size')) is(jz(src, { optimize }).exports.f(), oracle(src).f(), `at ${optimize} of ${src}`)
 })
+
+test('objects: literals whose names are indices beside a read of one by name', () => {
+  const src = `const dead = { a: 1, b: 2 }; let q = (x) => ({ c: x }), one = (o) => o['1'] + Object.keys(o).join()
+export let f = (x = 4) => [one({ 1: 5 }), ({ 1: x })[1], [{ y: x, z: 1 }, { 2: x }, { 0: x }].map(o => Object.keys(o).join() + JSON.stringify(o)).join()]`
+  for (const optimize of levels(0, 2, 3)) is(jz(src, { optimize }).exports.f(), oracle(src).f(), `at ${optimize}`)
+})

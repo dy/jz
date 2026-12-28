@@ -24,7 +24,7 @@ import { lowerIteratorPattern, hasArrayPattern } from '../iterator-pattern.js'
 import { addSource, ctx, declGlobal, emitArity, err, here, holds, modKey, modOf, scopeKey, setFeature, warn } from '../ctx.js'
 import { INTRINSIC_ARITY } from '../builtin-signatures.js'
 import { createFunction } from '../function.js'
-import { CLASS_OF, copyLoc, markSource, MUTATE_OPS, PARAM_DEFAULT, PARAM_KIND, PARAM_NAME, PARAM_PATTERN, REFS_THROUGH_ARROWS, T, TYPEOF, accessorOf, argList, isAccessorSlot, alwaysReturns, blockList, classifyParam, isBlockBody, cloneNode, collectAllBoundNames, collectParamNames, extractParams, handlerArgs, hasOptionalChain, isBrand, isSpread, placedArgs, refsName, regexGroups, some, walkAst, withLoc, isArrayIndexKey, nodeEqual } from '../ast.js'
+import { BUILTIN_MEMBER, CLASS_OF, copyLoc, markSource, MUTATE_OPS, PARAM_DEFAULT, PARAM_KIND, PARAM_NAME, PARAM_PATTERN, REFS_THROUGH_ARROWS, T, TYPEOF, accessorOf, argList, isAccessorSlot, alwaysReturns, blockList, classifyParam, isBlockBody, cloneNode, collectAllBoundNames, collectParamNames, extractParams, handlerArgs, hasOptionalChain, isBrand, isSpread, placedArgs, refsName, regexGroups, some, walkAst, withLoc, isArrayIndexKey, nodeEqual } from '../ast.js'
 import { ARRAY_METHODS, K, MAP_METHODS, PROTO_NAMES, SET_METHODS, TYPED_MEMBERS } from '../summary/kind.js'
 import { HOST_GLOBALS, isNamedCallee, COLLECTION_CTORS, CTORS, hasModule, includeForArrayAccess, includeForArrayLiteral, includeForCallableValue, includeForGenericMethod, includeForNamedCall, includeForNumericCoercion, includeForObjectLiteral, includeForObjectPattern, includeForOp, includeForProperty, includeForRuntimeCtor, includeForStringOnly, includeForStringValue, includeMods, includeModule } from '../autoload.js'
 import { censusShapedNode } from '../kind.js'
@@ -2917,12 +2917,16 @@ function foldPrototypeBorrow(callee, args) {
   const rest = callee[2] === 'apply' ? given.map(list => ['...', list]) : given
   if (PRIMITIVE_CTORS.has(ctor)) includeForGenericMethod(method[2])
   let base = recv
+  // (an array's text is its `join`, by whatever name of its own: ECMA-262 23.1.3.36, 23.2.3.31)
+  if (method[2] === 'toString' && TYPED_ELEM_NAMES.includes(ctor)) return prep(['()', ['.', base, 'join'], null])
   if (ctor === 'Array') {
     if (ARRAY_COPY_SAFE.has(method[2])) base = ['()', ['.', 'Array', 'from'], recv]
     // (named: read twice)
     else if (ARRAY_WRITERS.has(method[2]) && typeof recv === 'string') base = ['?', ['()', ['.', 'Array', 'isArray'], recv], recv, [, undefined]]
     else return undefined
   }
+  // (the builtin's own, whatever the receiver holds under the name: src/member-uses.js settleBorrowed)
+  if (!PRIMITIVE_CTORS.has(ctor) && !(ctor === 'Array' && ARRAY_COPY_SAFE.has(method[2]))) { ctx.transform.borrows = true; base = ['()', BUILTIN_MEMBER, base] }
   return prep(['()', ['.', base, method[2]], rest.length === 0 ? null : rest.length === 1 ? rest[0] : [',', ...rest]])
 }
 // A builtin's method lent to the value it is read from (`list.push.apply( list, items )`) is its call: a builtin's

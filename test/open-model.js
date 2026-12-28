@@ -7,6 +7,7 @@ import test from 'tst'
 import { is } from 'tst/assert.js'
 import { levels } from './_matrix.js'
 import { jz, oracle } from './util.js'
+import { STATICS } from '../jzify/open-builtins.js'
 
 const said = (f) => { try { const v = f(); return typeof v === 'string' ? v : JSON.stringify(v) } catch (e) { return `${e.name}: ${e.message}` } }
 // Every export of every program, at a level each in turn: the levels meet the programs over the list.
@@ -279,3 +280,75 @@ export let f = () => { const o = { q: 1 }; bc(o, 'z', { get() { return this.q * 
 export let f = () => { const a = [3, 1]; return [min(a[0], a[1]), mx(...a)] }`,
   `export let f = () => { const o = { a: 1 }; Object.defineProperty(o, 'x', { get() { return 1 }, enumerable: true }); Object.defineProperty(o, 'h', { get() { return 5 } }); return Object.getOwnPropertyNames(o).join() }`,
 ]))
+
+test('open model: `Reflect`, `Symbol.hasInstance`, classes held and tested, methods lent', () => answers([
+  `function A() { } const o = { t(n, a) { return Function.prototype[Symbol.hasInstance].call(n, a) } }
+export let f = () => [o.t(A, new A()), o.t(A, {})]`,
+  `class A { constructor(x) { this.x = x } get y() { return this.x + 1 } }
+export let f = () => { const o = { a: 1, b: 2 }, d = Reflect.defineProperty(o, 'c', { value: 3, enumerable: true })
+  return [Reflect.ownKeys(o), Reflect.has(o, 'a'), Reflect.has(o, 'z'), Reflect.get(o, 'b'), Reflect.set(o, 'a', 9), o.a, Reflect.deleteProperty(o, 'b'), Object.keys(o), d, o.c, Reflect.getOwnPropertyDescriptor(o, 'c').value,
+    Reflect.construct(A, [4]).y, Reflect.apply(Math.max, null, [1, 5, 2]), Reflect.getPrototypeOf(new A(1)) === A.prototype, Reflect.get(new A(2), 'y'), [1, 2].map(k => Reflect.has({ 1: 1 }, k))] }`,
+  `const lib = { Buffer: Buffer }
+const { Buffer: B } = lib
+function Legacy() {}
+Object.setPrototypeOf(Legacy.prototype, { z: 1 })
+const u = new Uint8Array([97, 98]), b = Buffer.from('ab')
+export let f = () => [u instanceof B, b instanceof B, u instanceof Buffer, b instanceof Buffer, B.isBuffer(u), B.isBuffer(b), u instanceof Uint8Array, b instanceof Uint8Array, new Legacy().z, typeof B, B === Buffer].join()
+export let g = (o = 0) => { let x = o ? lib : { Buffer: Legacy }; return [u instanceof x.Buffer, b instanceof x.Buffer].join() }
+export let h = () => { let { Buffer: x } = lib; return [u instanceof x, b instanceof x, x.from(u) instanceof x].join() }
+function Plain() {}
+class K2 { m() {} }
+const all = [Plain, K2, () => 1, Map, Buffer, Uint8Array]
+const vals = [1, null, {}, [], u, b, new K2, new Plain, new Map, Object.create(Plain.prototype)]
+export let k = () => all.map((F) => { let r = ''; for (const v of vals) { try { r += v instanceof F ? 1 : 0 } catch (e) { r += 'T' } } return r }).join(' ')`,
+  `const slice = Array.prototype.slice, has = Object.prototype.hasOwnProperty, ts = Object.prototype.toString, L = { cc: String.prototype.charCodeAt, push: Array.prototype.push }
+function args() { return slice.call(arguments, 1).join() }
+export let f = (k = 'a') => { const o = { a: 1 }, xs = [1]; L.push.apply(xs, [2, 3]); return [args(1, 2, 3), has.call(o, k), has.call(o, 'q'), ts.call([]), ts.call(null), ts.call(new Date(0)), L.cc.call('abc', 1), xs.join(), Array.prototype.map.call('abc', c => c + c).join(), Array.prototype.concat.apply([], [[1], [2, 3]]).length] }`,
+]))
+
+test('open model: a builtin held as a value has its static members', () => answers([
+  `const _P = (C) => Reflect.getPrototypeOf(C), _z = _P(class {});
+const T = [Uint8Array, Float32Array]; export let f = () => T.map(C => [C.from([1, 2]).length, C.BYTES_PER_ELEMENT, C.of(1).length, C.name])`,
+  `const _P = (C) => Reflect.getPrototypeOf(C), _z = _P(class {});
+const T = { A: Array }; export let f = () => [T.A.isArray([]), T.A.from('ab').join(), T.A.of(1, 2).length]`,
+  `const _P = (C) => Reflect.getPrototypeOf(C), _z = _P(class {});
+const T = { O: Object }; export let f = () => [T.O.keys({ a: 1 }).join(), T.O.assign({}, { b: 1 }).b]`,
+  `const _P = (C) => Reflect.getPrototypeOf(C), _z = _P(class {});
+const T = { N: Number, S: String, D: Date }; export let f = () => [T.N.isInteger(3), T.S.fromCharCode(65), T.D.now() > 0, T.N.MAX_SAFE_INTEGER, T.D.UTC(2000, 1)]`,
+  `const _P = (C) => Reflect.getPrototypeOf(C), _z = _P(class {});
+const T = { P: Promise }; export let f = () => [typeof T.P.resolve(3).then, typeof T.P.all]`,
+  `const _P = (C) => Reflect.getPrototypeOf(C), _z = _P(class {});
+class D extends Date { y() { return this.getUTCFullYear() } } export let f = () => [new D(0).y(), D.UTC(2000, 1), typeof D.now()]`,
+]))
+test('open model: the array a method makes is of its receiver\'s class', () => answers([
+  `const _P = (C) => Reflect.getPrototypeOf(C), _z = _P(class {});
+class V extends Uint8Array { k() { return this.length } }
+export let f = () => { const a = V.from([1, 2, 3]), b = V.of(4, 5), c = a.map(x => x * 2), d = a.slice(1), e = a.filter(x => x > 1), g = a.subarray(1); return [a, b, c, d, e, g].map(x => x instanceof V ? x.k() + ':' + x.join('/') : 'no') }`,
+  `const _P = (C) => Reflect.getPrototypeOf(C), _z = _P(class {});
+class L extends Array { last() { return this[this.length - 1] } }
+export let f = () => { const a = L.from([1, 2, 3]), b = L.of(4, 5), c = a.map(x => x * 2), d = a.slice(1), e = a.filter(x => x > 1), g = a.concat([9]); return [a, b, c, d, e, g].map(x => x instanceof L ? x.last() + ':' + x.join('/') : 'no') }`,
+  `const _P = (C) => Reflect.getPrototypeOf(C), _z = _P(class {});
+class L extends Array { last() { return this[this.length - 1] } } export let f = () => { const a = new L(1, 2, 3); a.push(4); return [a.last(), a.length, Array.isArray(a), a instanceof L, a.join(), a.map(x => x + 1).join()] }`,
+  `const _P = (C) => Reflect.getPrototypeOf(C), _z = _P(class {});
+class V extends Uint8Array { k() { return this.length } } export let f = () => { const v = new V(3); v[1] = 300; return [v.k(), v[1], v.BYTES_PER_ELEMENT, V.BYTES_PER_ELEMENT, v.slice(1).length] }`,
+  `const _P = (C) => Reflect.getPrototypeOf(C), _z = _P(class {});
+class V extends Uint8Array { static get [Symbol.species]() { return Uint8Array } } class W extends Float64Array { constructor(...a) { super(...a); this.made = 1 } }
+const mix = (B) => class extends B { sum() { return this.reduce((a, b) => a + b, 0) } }, X = mix(Int16Array)
+export let f = () => { const v = new V(4), w = new W([1, 2, 3]).subarray(1), x = new X([1, 2, 3]); return [v.slice(1) instanceof V, v.map(a => a).length, w.made, w[0], x.map(a => a * 2).sum(), x.filter(a => a > 1).sum(), x.slice(1).sum()] }`,
+]))
+test('open model: a private name is of the objects its class made', () => answers([
+  `const _P = (C) => Reflect.getPrototypeOf(C), _z = _P(class {});
+class A { #x = 1; static r(o) { try { return o.#x } catch (e) { return e.message } } static w(o) { try { o.#x = 2; return 'w' + o.#x } catch (e) { return e.message } } static i(o) { return #x in o } static q(o) { return o?.#x } }
+export let f = () => [A.r(new A()), A.r({}), A.w({}), A.w(new A()), A.i({}), A.i(new A()), A.q(null), A.q(new A()), A.r([]), A.r(5)]`,
+  `const _P = (C) => Reflect.getPrototypeOf(C), _z = _P(class {});
+class A { #m(k) { return 5 + k } get #g() { return 7 } eq(o) { return this.#m(1) === o.#m(1) && o.#g } } class B extends A { }
+export let f = () => { const r = [new A().eq(new B())]; try { r.push(new A().eq({})) } catch (e) { r.push(e.name) } return r }`,
+  `const _P = (C) => Reflect.getPrototypeOf(C), _z = _P(class {});
+class A { #n = 1; add(o) { o.#n += 2; o.#n++; ++o.#n; return this.#n + o.#n } }
+export let f = () => [new A().add(new A())]`,
+]))
+test('open model: every static member a held builtin is given is one jz has', () => {
+  const src = `const _P = (C) => Reflect.getPrototypeOf(C), _z = _P(class {}), T = { ${Object.keys(STATICS).join()} }
+export let f = () => [${Object.entries(STATICS).flatMap(([n, of]) => Object.keys(of).map(m => `typeof T.${n}.${m}`)).join()}]`
+  is(jz(src, { optimize: false }).exports.f(), oracle(src).f())
+})

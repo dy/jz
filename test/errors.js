@@ -1668,3 +1668,17 @@ test('an Error at the host is the host\'s, its cause and one held in a value too
     ok(b instanceof Error && b.message === 'b' && !('cause' in b), `in an object @${optimize}`)
   }
 })
+
+test('errors: what a module throws while it starts reaches the host as the error it is', () => {
+  for (const src of [
+    "export let f = () => 1; const o = { a: 1 }; throw new TypeError('no ' + o.a)",
+    "const g = (x) => { if (x) throw new RangeError('deep') }; g(1); export let f = () => 1",
+    "export let f = () => 1; throw 'text'",
+    'export let f = () => 1; const u = undefined; u.x',
+  ]) for (const optimize of levels(0, 2, 3)) {
+    let got, want
+    try { jz(src, { optimize }) } catch (e) { got = e }
+    try { oracle(src) } catch (e) { want = e }
+    is([got?.name, got instanceof Error, got?.message?.slice(0, 5) ?? got], [want?.name, want instanceof Error, want?.message?.slice(0, 5) ?? want], `at ${optimize} of ${src}`)
+  }
+})

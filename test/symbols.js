@@ -361,3 +361,12 @@ test('Symbol: console.log prints the description under the JS host and WASI', ()
   exps.f()
   is(out.join(''), 'Symbol(d) Symbol() Symbol(k) xSymbol(e)\n')
 })
+
+test('Symbol.for: a key the run makes, by the function\'s own name or a held one', () => {
+  for (const src of [
+    `const k = (s) => Symbol.for('a.' + s), lit = Symbol.for('a.b')
+export let f = () => [k('b') === lit, k('c') === k('c'), k('c') === k('d'), k('c').description, String(k('q')), k('b').toString(), Symbol.for(3) === Symbol.for('3')]`,
+    `const P = { SymbolFor: Symbol.for, has: typeof Symbol.for }, K = Symbol.for('ab')
+export let f = (s = 'b') => [P.SymbolFor('a' + s) === K, P.has, P.SymbolFor('zz') === Symbol.for('z' + 'z'), Symbol.for('qq') === Symbol.for('qq')]`,
+  ]) for (const optimize of levels(0, 2, 3)) is(jz(src, { optimize }).exports.f(), oracle(src).f(), `at ${optimize} of ${src}`)
+})

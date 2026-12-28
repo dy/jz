@@ -35,7 +35,7 @@ import { dataLen, dataBytes, strPoolLen, strPoolBytes } from '../static-data.js'
  * @module compile
  */
 
-import { collectMemberUses, definesToPrimitive } from '../member-uses.js'
+import { collectMemberUses, definesToPrimitive, settleBorrowed } from '../member-uses.js'
 import { buildsOn, sealBuilds } from './string-builder.js'
 import { ctx, checkpointed, err, PTR, HEAP, getFactStore, declGlobal, inc } from '../ctx.js'
 import { createFunction, frameNode, frameRoots } from '../function.js'
@@ -220,6 +220,7 @@ export function assemble(ast, profiler) {
   // reads `cfg && cfg.x === false`, so a null cfg silently runs every pass.
   // Populate known function names + lookup map on ctx.func for direct call detection
   ctx.module.entryInit = ast   // the entry module's own statements, beside `moduleInits`
+  settleBorrowed()
   const typedSites = writeTypedClassSites(ast)   // whether a receiver is an instance of a class over a typed array, where its members are named
   synthesizeClassExports()       // an exported class's members as exports of their own, before the census the dispatchers take
   synthesizeToPrimitive()        // OrdinaryToPrimitive for user toString/valueOf, called by the coercion kernels

@@ -12,7 +12,7 @@
  * @module compile/plan/site-receivers
  */
 import { ctx } from '../../ctx.js'
-import { T, ASSIGN_OPS, isBlockBody } from '../../ast.js'
+import { T, ASSIGN_OPS, BUILTIN_MEMBER, isBlockBody } from '../../ast.js'
 import { freshId } from '../../ir.js'
 
 // The receiver methods the census counts as stores (frame-effects.js
@@ -57,11 +57,17 @@ const firstStore = (e) => {
   return e.length > 1 ? firstStore(e[1]) : null
 }
 
-/** The member of the store a statement runs first whose receiver is read into a local, or null. */
+/** The node whose operand is the receiver of the store a statement runs first, where that is read into a local, or
+ *  null: the member, or the mark that has the builtin's own method called (ast.js BUILTIN_MEMBER). */
 const hoistable = (st) => {
   const member = firstStore(st)
-  return member !== null && Array.isArray(member[1]) && !readable(member[1]) ? member : null
+  if (member === null || !Array.isArray(member[1])) return null
+  const at = member[1][0] === '()' && member[1][1] === BUILTIN_MEMBER ? member[1] : member
+  return Array.isArray(receiver(at)) && !readable(receiver(at)) ? at : null
 }
+const receiver = (at) => at[0] === '.' ? at[1] : at[2]
+/** `at`'s receiver, a local in its place. */
+const hoisted = (at, local) => { const r = receiver(at); at[at[0] === '.' ? 1 : 2] = local; return r }
 /** Read every unreadable receiver of a store at a statement's head into a local before it; whether any was. */
 export function hoistSiteReceivers(ast) {
   let changed = false
@@ -69,22 +75,20 @@ export function hoistSiteReceivers(ast) {
     if (!Array.isArray(node) || node[0] === 'str' || node[0] == null) return
     if (node[0] === ';') {
       for (let i = 1; i < node.length; i++) {
-        const member = hoistable(node[i])
-        if (member === null) continue
+        const at = hoistable(node[i])
+        if (at === null) continue
         const local = `${T}site${freshId(ctx)}`
-        node.splice(i, 0, ['const', ['=', local, member[1]]])
-        member[1] = local
+        node.splice(i, 0, ['const', ['=', local, hoisted(at, local)]])
         i++
         changed = true
       }
     }
     // an arrow's expression body is its one statement: it takes a block
     if (node[0] === '=>' && !isBlockBody(node[2])) {
-      const member = hoistable(node[2])
-      if (member !== null) {
+      const at = hoistable(node[2])
+      if (at !== null) {
         const local = `${T}site${freshId(ctx)}`
-        node[2] = ['{}', [';', ['const', ['=', local, member[1]]], ['return', node[2]]]]
-        member[1] = local
+        node[2] = ['{}', [';', ['const', ['=', local, hoisted(at, local)]], ['return', node[2]]]]
         changed = true
       }
     }

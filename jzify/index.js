@@ -17,6 +17,7 @@ import { linkCommonJS } from './link-cjs.js'
 import { runOnce } from '../src/prepare/run-once.js'
 import { createSwitchLowering, normalizeCaseBody } from './switch.js'
 import { createOpenModel } from './open-model.js'
+import { openBuiltins } from './open-builtins.js'
 import { dropAttributes } from './attributes.js'
 import { createClassLowering, foldPrototypeStores, classBodyItems, constStringKey } from './classes.js'
 import { bindReceivers, foldConstructors, linksPrototypes } from './es5.js'
@@ -533,7 +534,7 @@ transformSwitch = createSwitchLowering(transform, transformStatement, names)
 
 const WELL_KNOWN = new Map([['iterator', '@@iterator'], ['dispose', '@@dispose'], ['asyncDispose', '@@asyncDispose'], ['asyncIterator', '@@asyncIterator'], ['toPrimitive', '@@toPrimitive']])
 // (what only the open model's objects are asked for, src/std/open.js)
-const OPEN_KNOWN = new Map([['hasInstance', '@@hasInstance'], ['toStringTag', '@@toStringTag']])
+const OPEN_KNOWN = new Map([['hasInstance', '@@hasInstance'], ['toStringTag', '@@toStringTag'], ['species', '@@species']])
 const symbolProp = n => Array.isArray(n) && n[0] === '.' && n[1] === 'Symbol' && (WELL_KNOWN.get(n[2]) ?? (ctx.transform.open ? OPEN_KNOWN.get(n[2]) : undefined))
 // Iterator-helper method names (ES2025) — a CALL of one of these on any
 // receiver, in a program that mints iterators, gates decorated generator
@@ -839,7 +840,7 @@ export default function jzify(ast, { structs = true, importedBinding = null, std
   // One handed its receiver where it is written reads it by name (es5.js bindReceivers).
   const noReceiver = (member) => member ? 'this' : [null, undefined]
   const open = ctx.transform.open && !std
-  if (open) { activeBuiltinScope = null; builtinScopes = buildBuiltinScopes(ast); ast = openModel(ast, ctx.transform.openMembers ??= new Set()) }
+  if (open) { activeBuiltinScope = null; builtinScopes = buildBuiltinScopes(ast); ast = openModel(ast, ctx.transform.openMembers ??= new Set(), ctx.transform.openBuiltins ??= openBuiltins()) }
   else if (!std) ast = dropAttributes(ast)
   ast = bindReceivers(ast, () => names.genTemp('rv'))
   ast = receiverless(renameThis(forUsing(ast), noReceiver), noReceiver)

@@ -97,8 +97,10 @@ export function writeTypedClassSites(ast) {
     if (op === '=>') { walk(n[1], self); n[2] = bodied(n[2], () => walk(n[2], self)); return }
     if (op === '.' && isArr(n[1]) && n[1][0] === BUILTIN_MEMBER) { n[1] = n[1][1]; return }
     if (op === '()' && n.length > 2 && isArr(n[1])) {
-      const name = memberOf(n[1]), recv = n[1][1], own = isArr(recv) && recv[0] === BUILTIN_MEMBER
-      if (name === null) walk(n[1], self); else { if (own) n[1][1] = recv[1]; else walk(recv, self) }
+      // (`super.toString()` is the array's own, whose text is `this.join()`: ECMA-262 23.1.3.36, 23.2.3.31)
+      if (memberOf(n[1]) === 'toString' && n[2] == null && isArr(n[1][1]) && n[1][1][0] === BUILTIN_MEMBER) n[1] = ['.', n[1][1][1], 'join']
+      const name = memberOf(n[1]), recv = n[1][1], own = isArr(recv) && (recv[0] === BUILTIN_MEMBER || recv[0] === '()' && recv[1] === BUILTIN_MEMBER)
+      if (name === null) walk(n[1], self); else { if (own && recv[0] === BUILTIN_MEMBER) n[1][1] = recv[1]; else walk(recv, self) }
       for (let i = 2; i < n.length; i++) walk(n[i], self)
       if (name !== null && !own && names.has(name)) access(n, recv, name, 'call', commaList(n[2]), self, (r, list) => callOf([n[1][0], r, n[1][2]], list))
       return

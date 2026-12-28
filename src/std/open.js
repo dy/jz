@@ -54,6 +54,30 @@ export let __o_native = (name, make, test, base) => {
   }
   return n.ctor
 }
+/** A member of the builtin \`name\`, or of what inherits from it (jzify/open-builtins.js). */
+export let __o_given = (name, k, v, inherited) => {
+  const n = native(name)
+  if (typeof v === 'function') unlisted(v, 'name', k)
+  unlisted(inherited ? n.proto : n.ctor, k, v)
+}
+// the elements of \`made\` in an array \`C\` makes, handed \`args\`
+const filled = (C, args, made) => {
+  const out = __o_make(C, args, C)
+  if (Array.isArray(out)) { for (let i = 0; i < made.length; i++) out[i] = made[i]; out.length = made.length } else out.set(made)
+  return out
+}
+const builtin = (C) => typeof C !== 'function' || __o_own(C, '@@native') !== undefined
+/** What \`from\` or \`of\` of an array's constructor gives, \`C\` the one it is called on. */
+export let __o_filled = (C, made) => builtin(C) ? made : filled(C, Array.isArray(made) ? [] : [made.length], made)
+/** A method \`f\` of an array's prototype that makes another, as what derives from the array calls it: the constructor of its class makes that. */
+export let __o_species = (f, how) => function (...a) {
+  const made = f.apply(this, a)
+  if (!Array.isArray(this) && !ArrayBuffer.isView(this)) return made
+  let C = this.constructor
+  if (isObject(C)) { const S = C['@@species']; if (S !== undefined) C = S }
+  if (builtin(C)) return made
+  return how === 2 ? __o_make(C, [made.buffer, made.byteOffset, made.length], C) : filled(C, [how === 1 ? 0 : made.length], made)
+}
 const nativeOf = (o) => {
   if (typeof o === 'function') return 'Function'
   if (Array.isArray(o)) return 'Array'
@@ -159,6 +183,12 @@ export let __o_in = (k, o) => {
   if (k in o) return true
   for (let p = linked(o); p !== undefined && p !== null; p = linked(p)) if (k in p) return true
   return false
+}
+/** \`o\`, which a private name is read off or written to: an object of its class. */
+export let __o_branded = (o, k, writes) => {
+  if (o === undefined || o === null || isObject(o) && __o_in(k, o)) return o
+  const name = k.slice(1, k.lastIndexOf(' '))
+  throw new TypeError(writes ? 'Cannot write private member ' + name + ' to an object whose class did not declare it' : 'Cannot read private member ' + name + ' from an object whose class did not declare it')
 }
 /** The names \`for (k in o)\` walks. */
 export let __o_names = (o) => {

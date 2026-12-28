@@ -49,6 +49,9 @@ export let sp = () => Math.max(Number(big(1n << 40n, 1n << 40n)), 3) + String(bi
 const wide = 1n << 64n`, `f(3); f(40); sp()`],
   [`export let f = (n) => { let h = 0xcbf29ce484222325n; for (let i = 0; i < n; i++) { h ^= BigInt(i & 255); h = BigInt.asUintN(64, h * 0x100000001b3n) } return h.toString(16) + BigInt.asIntN(64, h) }
 export let g = (n) => { let c = 1n << 65n, r = ''; for (let i = 0; i < n; i++) { c = i & 1 ? c >> 1n : c * 3n; r += c % 10n } return r }`, `f(1000); f(3); g(50)`],
+  // (a field of a layout, moved by a splice and by the arena's growth)
+  [`const S = []
+export let f = (n) => { for (let i = 0; i < n; i++) { const o = { b: (1n << 99n) * BigInt(i + 1), i, s: 'x' + i }; S.push(o); if (S.length > 7) S.splice(0, 3) } return S.map(o => o.b.toString(16) + o.i + o.s).join() }`, `f(40); f(3); f(2000)`],
 ]
 
 test('wide BigInt: programs', () => {

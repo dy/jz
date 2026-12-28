@@ -28,6 +28,7 @@ import { BUILTIN_MEMBER, MUTATE_OPS, withLoc } from '../src/ast.js'
 import { ARRAY_METHODS, MAP_METHODS, OBJECT_PROTO_METHODS, SET_METHODS, TYPED_MEMBERS } from '../src/summary/kind.js'
 import { TYPED_CTORS } from '../src/std/typed.js'
 import { err } from '../src/ctx.js'
+import { givenMembers, isArrays, openBuiltins } from './open-builtins.js'
 
 const str = (s) => [null, s]
 const call = (fn, ...args) => ['()', fn, args.length === 0 ? null : args.length === 1 ? args[0] : [',', ...args]]
@@ -101,6 +102,14 @@ export function createOpenModel({ genTemp, enterScope, leaveScope, isBound }) {
   // The builtins the module names as values, each by the constant that holds it; the private names met: a property
   // under a name no program writes (` #x 1`), which no listing shows (std/open.js `__o_owns`).
   let natives = new Map(), privates = 0
+  // What the program's modules hold of them and read off values (open-builtins.js); the names one is bound to here, and those of
+  // its classes: a base of any other name may be whichever the program holds.
+  let builtins = openBuiltins(), bound = new Map(), classes = new Set()
+  const held = (name) => { builtins.held.add(name); return nativeRef(name) }
+  const derives = (base) => {
+    const name = isGlobal(base) ? base : bound.get(base)
+    if (name !== undefined) { if (heldBuiltin(name)) builtins.derived.add(name) } else if (base !== null && !classes.has(base)) builtins.mixed = true
+  }
   const nativeRef = (name) => {
     let ref = natives.get(name)
     if (!ref) {
@@ -133,6 +142,8 @@ export function createOpenModel({ genTemp, enterScope, leaveScope, isBound }) {
   const privateName = (name) => { for (let p = code.privates; p; p = p.up) if (p.names.has(name)) return p.names.get(name); return name }
 
   const self = () => code.self ?? 'this'
+  // What a private name is read off or written to: an object of its class (ECMA-262 7.3.31), `this` taken to be one.
+  const branded = (obj, o, name, writes) => unparen(obj) === 'this' ? o : call('__o_branded', o, str(name), ['bool', writes])
   const each = (n, from = 1) => {
     let out = n
     for (let i = from; i < n.length; i++) {
@@ -191,6 +202,8 @@ export function createOpenModel({ genTemp, enterScope, leaveScope, isBound }) {
     for (const m of items) stores(m.key)
     for (const m of items) if (isPrivate(m.key)) names.set(m.key, names.get(m.key) ?? ` ${m.key} ${++privates}`)
     const above = derived ? expr(heritage) : null
+    if (derived) derives(unparen(heritage))
+    if (called) classes.add(called)
     const value = within({ privates: { names, up: code.privates } }, () => {
       const own = items.filter(m => m.kind === 'field' && !m.isStatic), written = items.find(m => m.kind === 'method' && !m.isStatic && (m.key === 'constructor' || literal(m.key) === 'constructor'))
       const out = [], pre = []
@@ -331,7 +344,7 @@ export function createOpenModel({ genTemp, enterScope, leaveScope, isBound }) {
     if (typeof base === 'string' && isGlobal(base)) {
       const served = SERVED[base]?.[prop]
       if (served) return served
-      if (prop === 'prototype' && heldBuiltin(base)) return call('__o_prototype', nativeRef(base))
+      if (prop === 'prototype' && heldBuiltin(base)) { builtins.derived.add(base); return call('__o_prototype', nativeRef(base)) }
       if ((prop === 'call' || prop === 'apply' || prop === 'bind') && heldBuiltin(base)) return withLoc(['.', nativeRef(base), prop], n)
       return n   // (a builtin's own member, by the name the compiler resolves)
     }
@@ -340,8 +353,9 @@ export function createOpenModel({ genTemp, enterScope, leaveScope, isBound }) {
     const o = expr(obj)
     const asked = LINKS.indexOf(prop)
     if (asked >= 0) return withLoc(op === '?.' ? ['?.[]', call('__o_link', o, [null, asked]), [null, 0]] : call(LINK_READS[asked], o), n)
-    const name = typeof prop === 'string' && prop[0] === '#' ? privateName(prop) : prop
-    return o === obj && name === prop ? n : withLoc([op, o, name], n)
+    if (isPrivate(prop)) return withLoc([op, branded(obj, o, privateName(prop), false), privateName(prop)], n)
+    builtins.asked.add(prop)
+    return o === obj ? n : withLoc([op, o, prop], n)
   }
   /** The place a write names, kept a place. */
   const place = (t) => {
@@ -349,8 +363,8 @@ export function createOpenModel({ genTemp, enterScope, leaveScope, isBound }) {
     if (!Array.isArray(t)) return t
     if (t[0] === '.') {
       stores(t[2])
-      const o = unparen(t[1]) === 'super' ? self() : expr(t[1]), name = t[2][0] === '#' ? privateName(t[2]) : t[2]
-      return withLoc(['.', o, name], t)
+      const o = unparen(t[1]) === 'super' ? self() : expr(t[1])
+      return withLoc(isPrivate(t[2]) ? ['.', branded(t[1], o, privateName(t[2]), true), privateName(t[2])] : ['.', o, t[2]], t)
     }
     if (t[0] === '[]' && t.length === 3) return withLoc(['[]', unparen(t[1]) === 'super' ? self() : expr(t[1]), expr(t[2])], t)
     if (t[0] === '()' && t.length === 2) return withLoc(['()', place(t[1])], t)
@@ -361,15 +375,17 @@ export function createOpenModel({ genTemp, enterScope, leaveScope, isBound }) {
     if (!Array.isArray(t)) return t
     const op = t[0]
     if (op === '=') return withLoc(['=', place(t[1]), valueFor(t[1], t[2])], t)
-    if (op === ':') return withLoc([':', Array.isArray(t[1]) ? expr(t[1]) : t[1], place(t[2])], t)
+    if (op === ':') { builtins.asked.add(literal(t[1]) ?? t[1]); return withLoc([':', Array.isArray(t[1]) ? expr(t[1]) : t[1], place(t[2])], t) }
     if (op === '...') return withLoc(['...', place(t[1])], t)
-    if (op === '{}' || op === ',' || op === '[]' && t.length === 2) { const out = t.map((c, i) => i ? op === '{}' && typeof c === 'string' ? c : pattern2(c) : c); return withLoc(out, t) }
+    if (op === '{}' || op === ',' || op === '[]' && t.length === 2) { const out = t.map((c, i) => i ? op === '{}' && typeof c === 'string' ? c : pattern2(c) : c); if (op === '{}') askedOf(t); return withLoc(out, t) }
     return place(t)
   }
+  const askedOf = (t) => { for (const p of argsOf(t[1])) if (typeof p === 'string') builtins.asked.add(p); else if (Array.isArray(p) && p[0] === '=' && typeof p[1] === 'string') builtins.asked.add(p[1]) }
   const pattern2 = (c) => Array.isArray(c) && (c[0] === '.' || c[0] === '[]' && c.length === 3) ? place(c) : pattern(c)
   const binding = (p) => pattern(p)
   // (a class or a function with no name takes the name it is bound to)
-  const valueFor = (to, v) => isClass(v) && !v[1] && typeof to === 'string' ? enterFor(v, () => classOf(v, to)) : expr(v)
+  const valueFor = (to, v) => typeof to === 'string' && typeof v === 'string' && isGlobal(v) && heldBuiltin(v) ? (bound.set(to, v), expr(v))
+    : isClass(v) && !v[1] && typeof to === 'string' ? enterFor(v, () => classOf(v, to)) : expr(v)
 
   const callOf = (n) => {
     const callee = n[1], written = unparen(callee)
@@ -386,8 +402,11 @@ export function createOpenModel({ genTemp, enterScope, leaveScope, isBound }) {
       const called = (f) => withLoc(['()', ['.', f, 'call'], [',', self(), ...argsOf(args)]], n)
       if (written[0] === '[]' || !METHODS.has(written[2])) return called(upper)
       // (a base's, or past every object of the program's the builtin's)
-      const m = genTemp('upper')
-      return withLoc(['()', ['()', ['=>', ['()', m], ['?', ['===', m, 'undefined'], withLoc(['()', ['.', ['()', BUILTIN_MEMBER, self()], written[2]], args], n), called(m)]]], upper], n)
+      const m = genTemp('upper'), builtin = withLoc(['()', ['.', ['()', BUILTIN_MEMBER, self()], written[2]], args], n), isArray = (f) => ['()', f, self()]
+      // (an array's text is its `join`, by whatever name of its own: ECMA-262 23.1.3.36, 23.2.3.31)
+      const above = written[2] !== 'toString' || !builtins.mixed && ![...builtins.derived].some(isArrays) ? builtin
+        : ['?', ['||', isArray(['.', 'Array', 'isArray']), isArray(['.', 'ArrayBuffer', 'isView'])], withLoc(['()', ['.', self(), 'join'], null], n), builtin]
+      return withLoc(['()', ['()', ['=>', ['()', m], ['?', ['===', m, 'undefined'], above, called(m)]]], upper], n)
     }
     if (Array.isArray(written) && written[0] === '.' && written[2] === 'isPrototypeOf' && args != null) return withLoc(call('__o_above', expr(written[1]), args), n)
     if (Array.isArray(written) && written[0] === '.' && written[2] === 'call' && lent(written[1])?.join() === 'Object,toString') return withLoc(call('__o_tag', ...argsOf(args).slice(0, 1)), n)
@@ -402,7 +421,7 @@ export function createOpenModel({ genTemp, enterScope, leaveScope, isBound }) {
 
   /** An expression's node, a scope of its own entered around it. */
   const expr = (n) => {
-    if (typeof n === 'string') return n === 'this' ? self() : heldBuiltin(n) && isGlobal(n) ? nativeRef(n) : n
+    if (typeof n === 'string') return n === 'this' ? self() : heldBuiltin(n) && isGlobal(n) ? held(n) : n
     if (!Array.isArray(n)) return n
     const prior = enterScope(n)
     try { return node(n) } finally { leaveScope(prior) }
@@ -423,9 +442,12 @@ export function createOpenModel({ genTemp, enterScope, leaveScope, isBound }) {
       case '[]':
         if (n.length === 3 && unparen(n[1]) === 'super') return withLoc(call('__o_upper', code.home, expr(n[2]), self()), n)
         if (n.length === 3 && LINKS.includes(literal(n[2]))) return memberOf(withLoc(['.', n[1], literal(n[2])], n))
+        builtins.asked.add(literal(n[2]))
         return each(n)
-      case '?.[]': return LINKS.includes(literal(n[2])) ? memberOf(withLoc(['?.', n[1], literal(n[2])], n)) : each(n)
+      case '?.[]': builtins.asked.add(literal(n[2])); return LINKS.includes(literal(n[2])) ? memberOf(withLoc(['?.', n[1], literal(n[2])], n)) : each(n)
       case '{}': return objectLiteral(n)
+      // (a builtin compared goes nowhere)
+      case '===': case '!==': case '==': case '!=': return withLoc([op, ...n.slice(1).map(c => typeof c === 'string' && heldBuiltin(c) && isGlobal(c) ? nativeRef(c) : expr(c))], n)
       // (what derives from an Error or an Object is linked to it, or is one)
       case 'instanceof': return typeof n[2] === 'string' && isGlobal(n[2]) && (n[2] === 'Object' || n[2] === 'Function' || ERR_CLASS_NAMES.includes(n[2])) ? withLoc(call('__o_is', expr(n[1]), nativeRef(n[2])), n)
         : resolved(n[2]) ? withLoc(['instanceof', expr(n[1]), n[2]], n) : withLoc(call('__o_is', expr(n[1]), expr(n[2])), n)
@@ -538,14 +560,18 @@ export function createOpenModel({ genTemp, enterScope, leaveScope, isBound }) {
     })
   }
 
-  /** The module in the open model, the names it stores a member under added to `names`. */
-  return (ast, names) => {
+  /** The module in the open model, the names it stores a member under added to `names`; `shared`: `openBuiltins`' of the program. */
+  return (ast, names, shared) => {
     natives = new Map()
+    builtins = shared
+    bound = new Map()
+    classes = new Set()
     stored = names
     privates = 0
     const out = statements(ast)
     const isImport = (s) => Array.isArray(s) && (s[0] === 'import' || s[0] === ',' && Array.isArray(s[1]) && s[1][0] === 'import')
     const stmts = Array.isArray(out) && out[0] === ';' ? out.slice(1) : [out]
-    return [';', ...stmts.filter(isImport), ...[...natives].map(nativeDecl), ...stmts.filter(s => !isImport(s))]
+    const given = givenMembers(builtins, SERVED, borrowed, (m) => stored.add(m))
+    return [';', ...stmts.filter(isImport), ...[...natives].map(nativeDecl), ...given, ...stmts.filter(s => !isImport(s))]
   }
 }

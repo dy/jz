@@ -9,7 +9,7 @@
  */
 import { ctx } from './ctx.js'
 import { frameRoots } from './function.js'
-import { ACCESSOR_GET, ACCESSOR_SET, MUTATE_OPS, commaList, isAccessorSlot } from './ast.js'
+import { ACCESSOR_GET, ACCESSOR_SET, BUILTIN_MEMBER, MUTATE_OPS, commaList, isAccessorSlot, walkAst } from './ast.js'
 
 const define = (defined, name) => {
   defined.add(name)
@@ -48,9 +48,21 @@ export function usesIn(roots) {
   return { called, read, written, defined, passed }
 }
 
+const roots = () => [...ctx.funcs.list.flatMap(frameRoots), ctx.module.entryInit, ...(ctx.module.moduleInits ?? [])]
+
+/** `Array.prototype.push.call(o, x)` is the builtin's `push` whatever `o` holds under the name (src/prepare/handlers.js
+ *  foldPrototypeBorrow): where no object of the program holds one, the plain call of the member. */
+export function settleBorrowed() {
+  if (!ctx.transform.borrows) return
+  const { written, defined } = collectMemberUses()
+  for (const root of roots()) walkAst(root, { enter: (n) => {
+    if (n[0] === '.' && Array.isArray(n[1]) && n[1][0] === '()' && n[1][1] === BUILTIN_MEMBER && !written.has(n[2]) && !defined.has(n[2])) n[1] = n[1][2]
+  } })
+}
+
 /** The census of the program as it stands. */
 export function collectMemberUses() {
-  const uses = usesIn([...ctx.funcs.list.flatMap(frameRoots), ctx.module.entryInit, ...(ctx.module.moduleInits ?? [])])
+  const uses = usesIn(roots())
   for (const props of ctx.schema.list) for (const prop of props) define(uses.defined, prop)
   for (const entry of ctx.transform.classes?.values() ?? []) for (const name of (entry.members ?? entry.methods).keys()) define(uses.defined, name)
   for (const name of ctx.transform.openMembers ?? []) define(uses.defined, name)

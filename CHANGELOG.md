@@ -16,6 +16,8 @@
 - A function's own property is read where an object literal holds the same names (`F.kind … F.size` in one branch): the compiler stopped at "'F' is not in scope".
 - A copy of a parameter a guard proves a BigInt (`if (typeof v !== 'bigint') throw …; let b = v; return b * b`) is its value: the address of its box was read as the BigInt.
 - `x.m.apply(x, list)` calls a builtin's method; it threw.
+- In a program whose prototypes are values, a builtin held as a value has its static functions (`T.from`, `T.isArray`), the array `slice`, `map`, `filter`, `subarray` make is of the receiver's class, and `o.#x` throws where `o` is no object of the class.
+- `Array.prototype.push.call(this, x)`, `Uint8Array.prototype.fill.call(this, x)` and `super.toString()` inside a method of the same name call the builtin's; they called themselves without end.
 - A declaration under a builtin's name read above its own line (`let g = () => new Map(); class Map { … }`) is the program's.
 - A constructor that may be called without `new` (`if (!(this instanceof F)) return new F(x)`, `!new.target`), one whose prototype is made from a base's (`Object.create(B.prototype)`, `Object.setPrototypeOf`, `inherits`, with `B.call(this, …)`), a prototype given as one literal and an accessor defined on it are the class they spell. What no class says is refused with the reason: the base's call after `this`, or none.
 - A function handed its receiver where it is written reads it: `function () { … this.k … }.call(o)`, `.apply(this, arguments)`, `.bind(this)`, a generator and an async function among them.

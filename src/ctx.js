@@ -842,6 +842,8 @@ export function reset(proto, globals, bridge) {
     describes: false,    // the program asks for a property's descriptor: a class's or a literal's accessor then needs the open model (jzify/index.js settle)
     constructs: 0,       // what the module's `new` meets: a value that may be any function, a function that makes instances (jzify/transform.js HELD, MAKER)
     openMembers: null,   // and the Set of names it stores one under
+    borrows: false,      // a builtin's method is called on a receiver handed it (src/member-uses.js settleBorrowed)
+    openBuiltins: null,  // the builtin constructors its modules hold as values, and the members they read off any (jzify/open-builtins.js)
     hostNames: true,     // `typeof process` is asked of the host (src/prepare/handlers.js hostNamed); false, settled as of a host without one
     heldAny: false,      // and whether it may give one to a name only the run knows (evaluation-effects.js heldAccessor)
     literalAccessorNames: null, // the subset an object literal defines (jzify/classes.js lowerObjectLiteralAccessors):

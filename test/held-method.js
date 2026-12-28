@@ -152,3 +152,48 @@ test('held builtin: a bare function of the target through a chain of names', () 
     is(local('21'), 42, `local at ${optimize}`)
   }
 })
+
+// A call of nine arguments and more hands them on in memory: to a method an array holds of its own as to any other.
+test('held method: a call of more arguments than its slots', () => {
+  for (const src of [
+    `const a = [], b = []; a.push = (...xs) => xs.length * 100
+export let f = (k = 1) => { const t = k ? b : a; t.push(1, 2, 3, 4, 5, 6, 7, 8, 9); return b.length + ':' + a.push(1, 2, 3, 4, 5, 6, 7, 8, 9, 10) }`,
+    `const put = (o, f) => { o.push = f }; const a = [], b = []; put(a, function () { return arguments.length * 100 })
+export let f = (k = 1) => { const t = k ? b : a; t.push(1, 2, 3, 4, 5, 6, 7, 8, 9); return b.length + ':' + a.push(1, 2, 3, 4, 5, 6, 7, 8, 9, 10) }`,
+    `const g = [(...xs) => xs.length, (a, b, c, d, e, f, g, h, i, j) => j]; export let f = (k = 1) => g[k](1, 2, 3, 4, 5, 6, 7, 8, 9, 10) + g[0](1, 2, 3, 4, 5, 6, 7, 8, 9)`,
+  ]) for (const optimize of levels(0, 2, 3)) is(jz(src, { optimize }).exports.f(), oracle(src).f(), `at ${optimize} of ${src}`)
+})
+
+// `Array.prototype.push.call(this, x)` in a `push` of the array's own: the builtin's, not the one that calls it.
+test('held method: a builtin\'s method borrowed for an object that holds one of its name', () => {
+  for (const src of [
+    `class V extends Uint8Array { slice(a, b) { return Uint8Array.prototype.slice.call(this, a, b).length + 100 } fill(x) { Uint8Array.prototype.fill.call(this, x + 1); return this } }
+export let f = () => { const v = new V(3); v.fill(4); return [v.slice(1), v[0]] }`,
+    `const a = []; a.push = function (x) { return Array.prototype.push.call(this, x * 2) }
+export let f = () => { a.push(3); a.push(4); return a.join() }`,
+    `const a = [], add = (o) => { const old = o.push; o.push = function (...xs) { return Array.prototype.push.apply(o, xs.map(x => x + 1)) }; return o }
+export let f = () => { add(a); a.push(3, 4); return a.join() }`,
+    `function B(n) { const b = new Uint8Array(n); Object.setPrototypeOf(b, B.prototype); return b }
+Object.setPrototypeOf(B.prototype, Uint8Array.prototype)
+B.prototype.fill = function (x) { return Uint8Array.prototype.fill.call(this, x + 1) }
+B.prototype.toString = function () { return 'B' + Uint8Array.prototype.toString.call(this) }
+export let f = () => { const b = B(3); b.fill(1); return [String(b), b.fill(7) === b, b[0]] }`,
+    `const a = [1, 2]; a.join = function (s) { return '<' + Array.prototype.join.call(this, s) + '>' }
+export let f = () => a.join('-')`,
+    `export let f = (s = 'abcd') => String.prototype.slice.call(s, 1) + Array.prototype.map.call(s, c => c + c).join('')`,
+    `const a = [1, 2]; a.toString = function () { return 'A' + Array.prototype.toString.call(this) }
+export let f = () => a.toString()`,
+    `function B(n) { const b = new Uint8Array(n); Object.setPrototypeOf(b, B.prototype); return b }
+Object.setPrototypeOf(B.prototype, Uint8Array.prototype)
+B.prototype.fill = function (x) { return Uint8Array.prototype.fill.call(this, x + 1) }
+export let f = () => { const b = B(3); b.fill(1); return b[0] }`,
+    `function B(n) { const b = new Uint8Array(n); Object.setPrototypeOf(b, B.prototype); return b }
+Object.setPrototypeOf(B.prototype, Uint8Array.prototype)
+B.prototype.toString = function () { return 'B' + Uint8Array.prototype.toString.call(this) }
+export let f = () => { const b = B(3); return b.toString() + b }`,
+    `class V extends Uint8Array { toString() { return 'V' + super.toString() } } export let f = () => { const b = new V(3); return b.toString() + b }`,
+    `function B(n) { const b = new Uint8Array(n); Object.setPrototypeOf(b, B.prototype); return b }
+Object.setPrototypeOf(B.prototype, Uint8Array.prototype)
+class V extends Uint8Array { toString() { return 'V' + super.toString() } } export let f = () => { const b = new V(3); return b.toString() + b }`,
+  ]) for (const optimize of levels(0, 2, 3)) is(JSON.stringify(jz(src, { optimize }).exports.f()), JSON.stringify(oracle(src).f()), `at ${optimize} of ${src}`)
+})
