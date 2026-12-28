@@ -11,7 +11,7 @@ import {
 import { valTypeOf } from '../../kind.js'
 import { VAL } from '../../reps.js'
 import { typedIdxProven } from '../../type.js'
-import { REP_EDGE_REJECT, representationProgramHasBigint, representationUnaryUpdateAction } from '../representation-plan.js'
+import { representationProgramHasBigint } from '../representation-plan.js'
 import { plannedTypedStorageInfo } from '../typed-storage-plan.js'
 import { emit, markInstrumented, siteFlag, whereNew } from './dispatch.js'
 import { numericStep, hasBigintDomain, bigintResult } from './bigint.js'
@@ -63,11 +63,7 @@ export const incdecOps = {
       }
     }
     const old = temp('post')
-    const step = ref => {
-      const value = [update[2][0], ref, old]
-      ctx.plans.compoundOf.set(value, ref)
-      return value
-    }
+    const step = ref => [update[2][0], ref, old]
     // The update is the census's site (compile/analyze/frame-effects.js): it
     // is emitted here through its reference or as a node of its own, never
     // through `emit`, so it is marked and flagged here as emitSite would
@@ -84,7 +80,7 @@ export const incdecOps = {
       : emit([update[0], update[1], old])
     const stored = flag ? whereNew(asF64(next), flag) : next
     const result = typed(['block', ['result', 'f64'], ['drop', asF64(stored)], ['local.get', `$${old}`]], 'f64')
-    if (valTypeOf(update) === VAL.BIGINT) return bigintResult(asI64(result), self)
+    if (valTypeOf(update) === VAL.BIGINT) return bigintResult(asI64(result))
     return representationProgramHasBigint(ctx) ? ownBigintBox(result) : result
   },
   // === Increment/Decrement ===
@@ -101,13 +97,7 @@ export const incdecOps = {
     // Same shape as the binary '+'/'-' BIGINT arm: asI64, i64.add/sub by the i64 constant
     // 1, fromI64. `name` is always a bare identifier here (prepare only routes '.'/'[]'
     // targets through '=' + '+'/'-', never through this table entry).
-    // A covered reassigned param may have no local valType even though its
-    // frozen RepresentationPlan proved every incoming value BigInt and
-    // materialized the binding. The compound-action query is that proof; a
-    // non-REJECT action puts ++/-- on the same i64 path as +=/>>= instead of
-    // silently f64-adding the box pointer bits.
-    const repAction = representationUnaryUpdateAction(ctx, name)
-    if (valTypeOf(name) === VAL.BIGINT || repAction !== REP_EDGE_REJECT) {
+    if (valTypeOf(name) === VAL.BIGINT) {
       const stepped = [`i64.${fn}`, saveBigint(readI64(name, v), old), ['i64.const', 1]]
       return writeVar(name, holdsBits(name) ? fromI64(stepped) : boxBigInt(stepped), void_)
     }
@@ -120,11 +110,7 @@ export const incdecOps = {
     // The step takes the binding's number: one that may hold a missing value
     // steps from NaN, not from the payload of its undefined.
     // A Number's step is its sum written back, the one emitter of a binding's own write (emit/assignment.js).
-    if (!old && valTypeOf(name) === VAL.NUMBER) {
-      const bin = [op === '++' ? '+' : '-', name, [null, 1]]
-      ctx.plans.compoundOf.set(bin, name)
-      return emit(['=', name, bin], ctx.func._expect)
-    }
+    if (!old && valTypeOf(name) === VAL.NUMBER) return emit(['=', name, [op === '++' ? '+' : '-', name, [null, 1]]], ctx.func._expect)
     if (old || v.type !== 'i32') return writeVar(name, typed([`f64.${fn}`, saveNumber(toNumF64(name, v), old), ['f64.const', 1]], 'f64'), void_)
     return writeVar(name, typed([`i32.${fn}`, v, ['i32.const', 1]], 'i32'), void_)
   }])),

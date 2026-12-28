@@ -10,7 +10,7 @@ import { asF64, asI32, emitNum, isLit, litVal, toI32, toInt32, toNumF64, typed }
 import { intExprRange, intLiteralValue, int32 } from '../../static.js'
 import { exprType, isUnsignedI32Expr } from '../../type.js'
 import {
-  bigIntDomainsCanMix, bigIntJointDispatch, bigIntNumericOperand, bigIntOperand, bigIntShiftIR, bigIntUnary, bigintMixReject, bigintResult, computedBoxOf, hasBigintDomain,
+  bigIntDomainsCanMix, bigIntJointDispatch, bigIntNumericOperand, bigIntOperand, bigIntShiftIR, bigIntUnary, bigintMixReject, bigintResult, hasBigintDomain,
 } from './bigint.js'
 import { emit } from './dispatch.js'
 import { isI32Num } from './shared.js'
@@ -77,13 +77,13 @@ export const bitwiseOps = {
   // `~~x` is the idiomatic int32 truncation: the two xor-with-(-1) cancel, leaving
   // a single toI32 (whose NaN/Infinity guard runs once, unchanged). Fold it here so
   // DSP/bytebeat `~~` doesn't emit a dead double-xor watr won't remove.
-  '~':   (a, self) => {
+  '~':   (a) => {
     if (Array.isArray(a) && a[0] === '~') {
       const inner = a[1]
       // BigInt keeps its payload; every Number-domain value takes ToInt32.
       // Use the unary domain join for nullable and mixed operands too.
       if (hasBigintDomain(inner))
-        return bigIntUnary(inner, v => v, v => ['f64.convert_i32_s', toInt32(v)], computedBoxOf(self))
+        return bigIntUnary(inner, v => v, v => ['f64.convert_i32_s', toInt32(v)])
       const iv = emit(inner)
       if (isLit(iv)) return emitNum(int32(litVal(iv)))
       // (a word that reads as a uint32, `x >>> 0` or a Uint32Array's element, holds ToInt32's
@@ -98,12 +98,12 @@ export const bitwiseOps = {
     // UNDEF_NAN sentinel bits (see emitNeg's identical substitution above).
     // The full summary kind keeps nullable BigInt producers on this branch.
     if (hasBigintDomain(a))
-      return bigIntUnary(a, i64v => ['i64.xor', i64v, ['i64.const', -1]], v => ['f64.convert_i32_s', ['i32.xor', toInt32(v), ['i32.const', -1]]], computedBoxOf(self))
+      return bigIntUnary(a, i64v => ['i64.xor', i64v, ['i64.const', -1]], v => ['f64.convert_i32_s', ['i32.xor', toInt32(v), ['i32.const', -1]]])
     const v = emit(a); return isLit(v) ? emitNum(~int32(litVal(v))) : typed(['i32.xor', toI32(isI32Num(v) ? v : toNumF64(a, v, true)), typed(['i32.const', -1], 'i32')], 'i32')
   },
   ...Object.fromEntries([
     ['&', 'and'], ['|', 'or'], ['^', 'xor'], ['<<', 'shl'], ['>>', 'shr_s'],
-  ].map(([op, fn]) => [op, (a, b, self) => {
+  ].map(([op, fn]) => [op, (a, b) => {
     // §14 point 4: joint runtime-domain dispatch — see '-'s identical comment
     // above. Number-domain branch mirrors the generic i32 fast path below
     // (`toI32`/`i32.${fn}`) exactly, widened back to f64 via `asF64`.
@@ -111,15 +111,15 @@ export const bitwiseOps = {
       bigintMixReject(op, a, b)
       return bigIntJointDispatch(a, b,
         op === '<<' || op === '>>' ? (ia, ib) => bigIntShiftIR(op, ia, ib) : (ia, ib) => [`i64.${fn}`, ia, ib],
-        (fa, fb) => asF64(typed([`i32.${fn}`, toI32(fa), toI32(fb)], 'i32')), computedBoxOf(self))
+        (fa, fb) => asF64(typed([`i32.${fn}`, toI32(fa), toI32(fb)], 'i32')))
     }
     if (hasBigintDomain(a) || hasBigintDomain(b)) {
       bigintMixReject(op, a, b)
       // `<<`/`>>` need the sign-aware direction flip (bigIntShiftIR) — see its
       // own doc comment. `&`/`|`/`^` have no such hazard (bitwise ops are
       // direction-symmetric; only a shift COUNT's sign is meaningful).
-      if (op === '<<' || op === '>>') return bigintResult(bigIntShiftIR(op, bigIntOperand(a), bigIntOperand(b)), self)
-      return bigintResult([`i64.${fn}`, bigIntOperand(a), bigIntOperand(b)], self)
+      if (op === '<<' || op === '>>') return bigintResult(bigIntShiftIR(op, bigIntOperand(a), bigIntOperand(b)))
+      return bigintResult([`i64.${fn}`, bigIntOperand(a), bigIntOperand(b)])
     }
     if (op === '|') {  // `(x / y) | 0` integer-division idiom → i32.div_s
       const divN = intLiteralValue(b) === 0 ? a : intLiteralValue(a) === 0 ? b : null

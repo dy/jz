@@ -20,7 +20,7 @@ import { PTR, ctx, err, inc, emitArity, setLinkDemand, here } from '../../ctx.js
 import {
   keyIndex, callWithArgs, bindingCarrierIR, FALSE_NAN, MAX_CLOSURE_ARITY, NULL_NAN, TRUE_NAN, UNDEF_NAN, WASM_OPS, applyBigintRepresentationAction, applyBindingWriteAction, taggedBigint, asF64, asI32, asI64, asParamType, asPtrOffset, behind, block64, boolBoxIR, carrierF64, numberCarrierIR, emitNum, extractF64Bits, flat, fromI64, isBoundName, isGlobal, boxedAddr, boxedPtrTypeEq, isLit, isNullish, isPlanRawBigint, isPresentBigint, litVal, factsOf, materializeDeferredBigint, ownBigintBox, passedOn, sameFacts, mayYieldUndefOf, maybeUnboxBigInt, mkPtrIR, nullExpr, nullableBoolBoxIR, ptrOffsetIR, readI64, readVar, resolveValType, temp, tempI32, tempI64, toI32, toNumF64, toStrI64, truthyIR, typed, unboxBoolIR, undefExpr, valKindToPtr,
 } from '../../ir.js'
-import { BIGINT_JOINT_BINARY_OPS, isPresentNumber, isPresentString, hasAmbiguousBoolMerge, valTypeOf, boolTagged, takesRawBool, mixedBoolKind } from '../../kind.js'
+import { isPresentNumber, isPresentString, hasAmbiguousBoolMerge, valTypeOf, boolTagged, takesRawBool, mixedBoolKind } from '../../kind.js'
 import { VAL, lookupValType, repOf, repOfGlobal, numericStorage, mayBeUndefined, builderCapacity } from '../../reps.js'
 import { constIntExpr, staticArrayElems, staticObjectProps, intExprRange } from '../../static.js'
 import { functionLength, isHostField } from '../../function.js'
@@ -48,17 +48,10 @@ import { noteFieldCacheGuard } from './field-caches.js'
 import { methodRead, passesMethod } from './method-presence.js'
 
 
-// Ops whose own table handler needs its OUTER node (`self`) to ask the plan
-// "should my own value be boxed" — JOIN_OPS (C5b precedent) plus, funded-
-// deletion item 4, the unary '-'/'~' and joint-binary census-shaped ops
-// (kind.js's canonical BIGINT_JOINT_BINARY_OPS + the two unary op names).
-// Threaded through the generic dispatch below exactly like JOIN_OPS
-// already was — an opt-in Set, not a blanket `handler(...args, node)` for
-// every op, because SOME handlers (variadic ones) take a REST-shaped `args`
-// where an appended trailing element would corrupt the operand list.
-// `[]` hands its node to the element read: an access node carries its own
-// occurrence's bounds proof (type/interval-proof.js).
-const SELF_AWARE_OPS = new Set(['u-', '~', '[]', '[', 'postfix', ...BIGINT_JOINT_BINARY_OPS, ...JOIN_OPS])
+// The operators whose emitter takes its own node after the operands: a choice asks what its value holds,
+// an element read its occurrence's bounds proof (type/interval-proof.js). (Not all: a variadic one takes every
+// argument for an operand.)
+const SELF_AWARE_OPS = new Set(['[]', '[', 'postfix', ...JOIN_OPS])
 
 // Host globals auto-imported as `(import "env" "name" (global … i64))` when
 // referenced as a value. Drained from ctx.core.hostGlobals at assembly.

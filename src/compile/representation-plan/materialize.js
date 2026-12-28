@@ -1,11 +1,8 @@
-import { valTypeOf } from '../../kind.js'
-import { VAL } from '../../reps.js'
 import {
-  BOXED_BIGINT, JOIN_OPS, NO_BIGINT, RAW_BIGINT, REP_EDGE_BOX, REP_EDGE_KEEP, REP_EDGE_REJECT, REP_EDGE_TAG_BOX,
-  REP_EDGE_UNBOX, callContractOf, canBeBigint, contractRep,
+  BOXED_BIGINT, JOIN_OPS, NO_BIGINT, RAW_BIGINT, REP_EDGE_REJECT, REP_EDGE_TAG_BOX,
+  callContractOf, canBeBigint, contractRep,
   definiteBigint, edgeAction, isBigintOrigin, programPlanRecord, representationGlobalCarrier, returnEdgeAction, valueSource,
 } from './common.js'
-import { memberStorageRep } from './body-data.js'
 import { boundaryDataOf } from './boundaries.js'
 
 export function representationPlanOf(ctx, identity) {
@@ -181,37 +178,6 @@ export function representationHostBoxesParam(ctx, identity, index) {
   return record?.body?.hostBoxParams?.has(index) === true
 }
 
-/** Frozen action for one materialized census-shaped unary '-'/'~' or
- *  joint-binary result node. Unlike a JOIN_OPS node, there is no separate
- *  "arm" to ask about: the node's own single
- *  computed value IS the thing that may need boxing (bigIntUnary/
- *  bigIntJointDispatch in emit.js build the "real bigint" branch fresh from
- *  the operand's raw i64 bits, not from some other already-typed operand),
- *  so join and arm collapse to the same node. */
-export function representationComputedExprAction(ctx, node) {
-  const body = activeBody(ctx, 'representationComputedExprAction')
-  // An emitter-rebuilt node (`n += v` as `n = n + v`, an inline callback
-  // body) names the slot it lands in: a binding, a member, or a tagged slot.
-  // A definite BigInt result stays raw for the slot's own write edge
-  // (activeStorageSourceRep); only a mixed result normalizes itself here.
-  const compound = ctx.plans.compoundOf.get(node)
-  if (compound === true || Array.isArray(compound)) {
-    if (valTypeOf(node) === VAL.BIGINT) return REP_EDGE_REJECT
-    return edgeAction(RAW_BIGINT, compound === true ? BOXED_BIGINT : memberStorageRep(ctx, compound))
-  }
-  if (compound != null) return representationCompoundAssignAction(ctx, compound)
-  const target = activeRep(ctx, node, true)
-  // Some emitter wrappers rebuild an equivalent arithmetic node and therefore
-  // cannot share the planner's WeakSet identity. The retained nodeFacts entry
-  // is the stable fallback: only a BOXED target licenses materialization.
-  if (!body?.materializedJoins?.has(node) && target !== BOXED_BIGINT) return REP_EDGE_REJECT
-  // This emitter branch computes a fresh raw i64 result even though the
-  // expression's planned value is materialized. Name the actual producer
-  // carrier explicitly; consulting activeEmittedRep(node) would become KEEP
-  // if generic materialized-expression lookup later learns this node shape.
-  return edgeAction(RAW_BIGINT, target)
-}
-
 /** Frozen action for one return edge: the tail converts to the result's
  *  carrier (the contract's). A tail the plan retained no carrier for (a
  *  checked read's deferred box, a producer outside the retained facts)
@@ -226,62 +192,6 @@ export function representationReturnAction(ctx, source) {
   if (current === NO_BIGINT)
     return target === BOXED_BIGINT && canBeBigint(body.resultSemantic) ? REP_EDGE_TAG_BOX : edgeAction(current, target)
   return returnEdgeAction(current, target)
-}
-
-// A write of a module binding converts to its carrier. KEEP is no action
-// there: on a deferred producer it would materialize the boxed alternate.
-const globalWriteAction = (sourceRep, carrier) => {
-  const action = edgeAction(sourceRep, carrier)
-  return action === REP_EDGE_BOX || action === REP_EDGE_UNBOX || (action === REP_EDGE_KEEP && carrier === BOXED_BIGINT) ? action : REP_EDGE_REJECT
-}
-
-/** Frozen action for one materialized arithmetic compound write (`n += v`,
- *  `n *= v`, …) — shape #6's emission-side companion to layer 4's
- *  plan-side readiness gate. Mirrors representationComputedExprAction's own
- *  reasoning for JOIN_OPS/census-unary nodes, applied to a NAME. The arithmetic
- *  compoundAssign handler unboxes the CURRENT value via readI64 (already
- *  plan-aware — isPlanTaggedBigint), runs ONE i64 op, and re-wraps with
- *  fromI64 — the result is RAW_BIGINT by
- *  construction, never anything else, so (unlike representationBindingWriteAction,
- *  whose source can be any expression shape) there is no per-node fact to
- *  look up: no AST node to key nodeFacts by even exists inside these
- *  handlers (they receive `name`/`val`, never the wrapping compound node
- *  collectDefs recorded as `def[DEF_RHS]`). Without this action, layer 4 letting
- *  such a def into materializedNames just moves the corruption: the WRITE
- *  back into a now-BOXED-target binding stored the raw i64 bits unboxed
- *  (readVar's next isPlanTaggedBigint-gated read would then unbox THOSE
- *  bits again, misreading a raw payload as a box pointer — the exact
- *  box-pointer-bits-as-value disease this fixpoint exists to close). */
-export function representationCompoundAssignAction(ctx, name) {
-  const body = activeBody(ctx, 'representationCompoundAssignAction')
-  const carrier = representationGlobalCarrier(ctx, name)
-  if (carrier !== NO_BIGINT) return globalWriteAction(RAW_BIGINT, carrier)
-  if (!body?.materializedNames?.has(name)) return REP_EDGE_REJECT
-  return edgeAction(RAW_BIGINT, activeRep(ctx, name, true))
-}
-
-/** ++/-- have no RHS operand whose local valType can select the BigInt path.
- * Admit a covered binding only when its frozen semantic is definitely BigInt;
- * return the raw-result write action for that binding's planned target. */
-export function representationUnaryUpdateAction(ctx, name) {
-  activeBody(ctx, 'representationUnaryUpdateAction')
-  const handle = ctx.plans.representations.get(ctx.func.current)
-  const record = handle && ctx.plans.representationData.get(handle)
-  const body = record && record.body, boundary = body && body.boundary
-  if (!body || !boundary) return REP_EDGE_REJECT
-  let semantic = body.semanticNames ? body.semanticNames.get(name) : null
-  let target = body.targetNames ? body.targetNames.get(name) : null
-  if (semantic == null || target == null) {
-    const func = boundary.func
-    const params = func && func.sig ? func.sig.params : null
-    const k = paramIndex(params, name)
-    if (k >= 0) {
-      if (semantic == null) semantic = boundary.params[k] ? boundary.params[k].semantic : null
-      if (target == null) target = boundary.params[k] ? boundary.params[k].target : null
-    }
-  }
-  if (semantic == null || !definiteBigint(semantic) || target == null) return REP_EDGE_REJECT
-  return edgeAction(RAW_BIGINT, target)
 }
 
 export const activeEmittedRep = (ctx, node) => {
@@ -299,14 +209,7 @@ export const activeEmittedRep = (ctx, node) => {
 export const activeStorageSourceRep = (ctx, node) => {
   const rep = activeEmittedRep(ctx, node)
   if (rep !== NO_BIGINT) return rep
-  // A mixed node its producer boxes (bigintResult, bigIntJointDispatch: the plan's
-  // computed action) arrives boxed; taken for a raw origin, the edge boxed the box.
-  if (Array.isArray(node) && ctx.plans.representations?.get(ctx.func?.current) && representationComputedExprAction(ctx, node) === REP_EDGE_BOX) return BOXED_BIGINT
   if (isBigintOrigin(node, ctx.summary?.at(ctx.func.current))) return RAW_BIGINT
-  // An emitter-rebuilt node has no retained facts (ctx.plans.compoundOf): a
-  // definite BigInt result of one is the raw i64 the arithmetic emitters
-  // compute; a mixed one normalized itself (representationComputedExprAction).
-  if (Array.isArray(node) && ctx.plans.compoundOf.has(node) && valTypeOf(node) === VAL.BIGINT) return RAW_BIGINT
   return rep
 }
 

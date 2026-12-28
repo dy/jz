@@ -14,9 +14,7 @@ import {
 import { censusMaybeUndefined, censusMaybeUndefinedKind, givenNull, valTypeOf } from '../../kind.js'
 import { VAL } from '../../reps.js'
 import { K, core, hasTag, tagOf, tagsOf, bitOf, NULL_BITS } from '../../summary/kind.js'
-import {
-  REP_EDGE_BOX, representationBodyBuilt, representationComputedExprAction, representationProgramHasBigint,
-} from '../representation-plan.js'
+import { representationBodyBuilt, representationProgramHasBigint } from '../representation-plan.js'
 import { unbounded } from '../../summary/contract.js'
 import { emit } from './dispatch.js'
 
@@ -321,23 +319,12 @@ function domainsCanMix(domA, domB, allowUnresolved) {
 // expression). Both receive the operand ALREADY evaluated into a temp local
 // (`local.get`) — `emit(a)`/`emit(b)` run exactly once each, here.
 
-// Plan query for census-shaped unary/joint results. REJECT preserves the raw
-// carrier; BOX materializes only the runtime BigInt branch.
-export const computedBoxOf = (self) => self != null && representationComputedExprAction(ctx, self) === REP_EDGE_BOX
+/** A BigInt an operator computed, `raw` its i64 IR: its bits, marked as such (ir/bigint.js rawBigInt). */
+export const bigintResult = (raw) => rawBigInt(fromI64(raw))
 
-/** A BigInt-domain result (`raw` its i64 IR): the plan's materialized joint
- *  (representation-plan body-data.js: a mixed node the emitter resolves in
- *  the i64 domain) boxes it at the producer; every other one is the raw
- *  carrier, marked as such (ir/bigint.js rawBigInt) so a carrier edge on it
- *  acts without a kind gate. */
-export const bigintResult = (raw, self) => computedBoxOf(self) ? boxBigInt(raw) : rawBigInt(fromI64(raw))
-
-// `box` is true when RepresentationPlan proved the OUTER node needs a tagged
-// mixed result. Box only the runtime BigInt arm; the Number arm must remain a
-// genuine f64 (not a BigInt box containing the Number's bit pattern).
 // An operator-specific fallback owns unresolved operands before the numeric
 // fork: addition may concatenate even when its other operand is a BigInt.
-export function bigIntJointDispatch(a, b, i64Compute, numCompute, box, generic) {
+export function bigIntJointDispatch(a, b, i64Compute, numCompute, generic) {
   const domA = bigIntDomain(a), domB = bigIntDomain(b)
   // An unresolved partner carries no flag of its own: it takes the flagged side's.
   const partnerA = isFlagged(domB) && isUnresolved(domA), partnerB = isFlagged(domA) && isUnresolved(domB)
@@ -391,17 +378,11 @@ export function bigIntJointDispatch(a, b, i64Compute, numCompute, box, generic) 
   // A DEFINITE side (no runtime flag) needn't be re-checked once flagA===flagB
   // holds — the equal flag already tells us which domain BOTH sides share.
   const definite = domA === 'bigint' || domA === 'number' ? domA : domB === 'bigint' || domB === 'number' ? domB : null
-  // Boxing is safe here even though `bothBranch`'s runtime-forked `if` is
-  // control flow, not a `select` — unlike bigIntUnary's arm, boxBigInt's own
-  // $__alloc call is gated by THIS if (only the taken branch's code runs), so
-  // no wasted-allocation hazard exists at this level.
   // With no definite side and no operand typed a BigInt the result is a Number
   // or a BigInt by the run (numericByRun): a value of any kind, its BigInt a
-  // box, and marked so: an edge of the plan that boxes takes it as it is
-  // (ir/bigint.js applyBigintRepresentationAction). Over an operand typed a
-  // BigInt the fork stays (the operand may be missing) and its BigInt arm raw.
+  // box, and marked so. Beside a BigInt for certain it is one, or the operator throws: its bits.
   const byRun = !definite && valTypeOf(a) !== VAL.BIGINT && valTypeOf(b) !== VAL.BIGINT
-  const bigResult = box || byRun ? boxBigInt(rawBigIR) : rawBigInt(fromI64(rawBigIR))
+  const bigResult = byRun ? boxBigInt(rawBigIR) : fromI64(rawBigIR)
   const bothBranch = definite ? (definite === 'bigint' ? bigResult : numResult)
     : typed(['if', ['result', 'f64'], flagA ?? flagB, ['then', bigResult], ['else', numResult]], 'f64')
   const emitOperand = (dom, node) => dom === 'census' || dom === 'tagged'
@@ -415,7 +396,7 @@ export function bigIntJointDispatch(a, b, i64Compute, numCompute, box, generic) 
     ...(ftb ? [['local.set', `$${ftb}`, flagIR(domB, getB)]] : []),
     partnerA || partnerB ? bothBranch
       : typed(['if', ['result', 'f64'], ['i32.eq', flagA, flagB], ['then', bothBranch], ['else', throwIR]], 'f64')], 'f64')
-  return byRun ? ownBigintBox(out) : out
+  return byRun ? ownBigintBox(out) : definite === 'number' ? out : rawBigInt(out)
 }
 
 // The runtime twin of bigintMixReject's compile-time literal proof.
@@ -491,21 +472,19 @@ function bigIntPayload(node, ir) {
  *  one operand, so nothing to mix and nothing to throw). `mkI64` makes the BigInt's result of its bits,
  *  `mkNumber` a Number's of the operand converted: a missing one is NaN, null 0. An operand that is a
  *  BigInt for certain takes `mkI64` alone. One of no type is a Number or a BigInt by the run, and so is the
- *  result (numericByRun): a value of any kind, its BigInt a box, and marked so, an edge of the plan that
- *  boxes taking it as it is (ir/bigint.js applyBigintRepresentationAction). One typed a BigInt gives a
- *  BigInt, raw, but where the plan has the result boxed (`box`): raw bits hold no NaN, so a missing one,
- *  an element past a typed array's end, throws there as its sum with a BigInt would. */
-export function bigIntUnary(node, mkI64, mkNumber, box) {
+ *  result (numericByRun): a value of any kind, its BigInt a box, and marked so. One typed a BigInt gives
+ *  its bits: they hold no NaN, so a missing one throws there as its sum with a BigInt would. */
+export function bigIntUnary(node, mkI64, mkNumber) {
   const tagged = bigIntDomain(node) === 'tagged', ir = emit(node), byRun = numericByRun(node, null, valTypeOf(node))
-  if (!byRun && !box || !tagged && !mayMiss(node, ir)) return rawBigInt(fromI64(mkI64(bigIntPayload(node, ir))))
+  if (!byRun || !tagged && !mayMiss(node, ir)) return bigintResult(mkI64(bigIntPayload(node, ir)))
   const t = temp('unaryBig'), get = typed(['local.get', `$${t}`], 'f64')
   const held = ['local.set', `$${t}`, asF64(materializeDeferredBigint(ir))], bits = mkI64(maybeUnboxBigInt(get))
   const out = typed(['block', ['result', 'f64'], held,
     ['if', ['result', 'f64'], tagged ? isBigIntBox(get, t) : ['i32.eqz', isNullish(get)],
-      ['then', box || byRun ? boxBigInt(bits) : rawBigInt(fromI64(bits))],
+      ['then', boxBigInt(bits)],
       // (no BigInt here: the operand's kind must not make its Number a conversion error)
       ['else', mkNumber(toNumF64(null, coerceNullishToNum(get)))]]], 'f64')
-  return byRun ? ownBigintBox(out) : out
+  return ownBigintBox(out)
 }
 
 // JS division/remainder by zero throw a catchable RangeError, not a wasm trap

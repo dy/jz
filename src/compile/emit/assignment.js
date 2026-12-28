@@ -175,24 +175,13 @@ const staged = (name, update, rhs, write) => {
 export function throughReference(name, rhs, build) {
   return staged(name, true, rhs, build) ?? build(name)
 }
-/** `ref op= val` as `ref = ref op val`: the rebuilt binary keeps the plan's
- *  compound identity, so its BigInt arm is boxed for the tagged slot it
- *  lands in (representationComputedExprAction). */
-const memberCompound = (op, name, val) => throughReference(name, val, ref => {
-  const bin = [op, ref, val]
-  ctx.plans.compoundOf.set(bin, ref)
-  return putReference(ref, bin)
-})
+/** `ref op= val` as `ref = ref op val`. */
+const memberCompound = (op, name, val) => throughReference(name, val, ref => putReference(ref, [op, ref, val]))
 
 /** `name op= val` of a binding: the binary operator's value written back, one emitter for the two
- *  spellings of a binding's own write (`x += v`, `x = x + v`). The rebuilt node keeps the plan's
- *  compound identity (ctx.plans.compoundOf), so a tagged binding's BigInt arm is boxed on the way
- *  back; a statement stays one, as the spelled-out assignment is. */
-const ownWrite = (op, name, val) => {
-  const bin = [op, name, val]
-  ctx.plans.compoundOf.set(bin, name)
-  return emit(['=', name, bin], ctx.func._expect)
-}
+ *  spellings of a binding's own write (`x += v`, `x = x + v`); a statement stays one, as the
+ *  spelled-out assignment is. */
+const ownWrite = (op, name, val) => emit(['=', name, [op, name, val]], ctx.func._expect)
 export const assignmentOps = {
   // === Assignment ===
 

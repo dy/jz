@@ -16,7 +16,7 @@
  * @module array/callback
  */
 import { DBG_INVARIANTS } from '../../src/debug.js'
-import { arrayLoop, fwdOffsetIR, lenWord, typed, asF64, mintsBigint, asI32, toNumF64, coerceAtomsToNum, UNDEF_NAN, temp, tempI32, throwTypeErrorIR, ptrTypeEq, undefExpr } from '../../src/ir.js'
+import { arrayLoop, fwdOffsetIR, lenWord, typed, asF64, mintsBigint, passedOn, asI32, toNumF64, coerceAtomsToNum, UNDEF_NAN, temp, tempI32, throwTypeErrorIR, ptrTypeEq, undefExpr } from '../../src/ir.js'
 import { emit, emitVoid, storedValue } from '../../src/bridge.js'
 import { bodyParts, declaredNames, runsInPlace } from '../../src/compile/in-place.js'
 import { withControlFrame } from '../../src/compile/flow-state.js'
@@ -295,22 +295,8 @@ export function makeCallback(fn, argReps, elem = null, thisArg, index = elem ? e
           }
           if (!produce || sunk) return [...stmts, ...effects, ...result]
           // Preserve i32 result type so callers (truthyIR, etc.) can skip f64↔i32 round-trips.
-          const ty = result.type === 'i32' ? 'i32' : 'f64'
-          const wrapped = typed(['block', ['result', ty], ...stmts, ...effects, result], ty)
-          // An i32 result carrying ptrKind is an UNBOXED POINTER (a narrowed-return
-          // callee: the caller must rebox via this metadata) — the block wrapper must
-          // carry it through or downstream asF64 numeric-converts the raw offset
-          // (map stored [1104,1128] instead of the objects a named ctor fn returned).
-          if (result.ptrKind != null) { wrapped.ptrKind = result.ptrKind; wrapped.ptrAux = result.ptrAux }
-          // (an unsigned word, `x >>> 0`, converts as one: -1 is 4294967295)
-          if (result.unsigned) wrapped.unsigned = true
-          return wrapped
-      }
-      // The inlined value has no plan facts in this function: for a store it
-      // names the tagged slot it lands in (representationComputedExprAction).
-      const stored = node => {
-        if (Array.isArray(node)) ctx.plans.compoundOf.set(node, true)
-        return storedValue(node)
+          // (with every fact of it: a bare pointer's kind and class, a word's sign, a BigInt's carrier)
+          return passedOn(result, v => { const ty = v.type === 'i32' ? 'i32' : 'f64'; return typed(['block', ['result', ty], ...stmts, ...effects, v], ty) })
       }
       return {
         setup: thisArg === undefined ? ['nop'] : ['drop', asF64(storedValue(thisArg))],
@@ -320,7 +306,7 @@ export function makeCallback(fn, argReps, elem = null, thisArg, index = elem ? e
         kept,
         inside: rounds => { inside = true; try { return rounds() } finally { inside = false } },
         call: (argExprs) => inline(argExprs, emit),
-        stored: (argExprs) => inline(argExprs, stored),
+        stored: (argExprs) => inline(argExprs, storedValue),
         num: (argExprs) => inline(argExprs, node => numberOf(node, emit(node))),
         run: (argExprs) => inline(argExprs, null),
         into: (argExprs, put) => inline(argExprs, node => put(node, emit(node)), true),
