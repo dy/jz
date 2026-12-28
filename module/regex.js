@@ -1307,6 +1307,9 @@ export default (ctx) => {
     if (was[1] === re[1] && (was[2] ?? '') === (re[2] ?? '')) return
     r.leave(name)
   }
+  /** The literal an expression is, or a name is known to hold: the program's, or a temporary of the function emitted. */
+  ctx.runtime.regex.literalOf = (e) => Array.isArray(e) ? e[0] === '//' ? e : null
+    : typeof e === 'string' ? ctx.func.heldRegexes?.get(e) ?? ctx.runtime.regex.vars.get(e) ?? null : null
   ctx.runtime.regex.leave = (name) => {
     ctx.runtime.regex.vars.delete(name)
     ctx.runtime.regex.open.add(name)
@@ -1392,12 +1395,8 @@ export default (ctx) => {
 
   /** Resolve regex ID from AST node (inline regex or variable) */
   const resolveRegex = (obj) => {
-    if (Array.isArray(obj) && obj[0] === '//') return compileRegexToStdlib(obj[1], obj[2])
-    if (typeof obj === 'string' && ctx.runtime.regex.vars.has(obj)) {
-      const ast = ctx.runtime.regex.vars.get(obj)
-      return compileRegexToStdlib(ast[1], ast[2])
-    }
-    return null
+    const re = regexAstOf(obj)
+    return re && compileRegexToStdlib(re[1], re[2])
   }
 
 
@@ -1621,11 +1620,7 @@ export default (ctx) => {
   // added to core's `.` handler — registered with arity ≤ 1 (receiver only).
 
   /** Resolve a regex-typed operand to its `['//', pattern, flags]` literal AST. */
-  const regexAstOf = (obj) => {
-    if (Array.isArray(obj) && obj[0] === '//') return obj
-    if (typeof obj === 'string' && ctx.runtime.regex.vars.has(obj)) return ctx.runtime.regex.vars.get(obj)
-    return null
-  }
+  const regexAstOf = ctx.runtime.regex.literalOf
   const flagsOf = (obj) => { const a = regexAstOf(obj); return (a && a[2]) || '' }
 
   // A direct literal's metadata has no observable instance; other receivers

@@ -1033,3 +1033,17 @@ test('regex: a regex held in a container converts to its source and flags', () =
   const wat = compile(`const ps = [{ x: 1 }]\nexport const f = () => String(ps[0])`, { optimize: 2, wat: true })
   is(/\$__is_regexp\b/.test(wat), false, 'no regex test without regexes')
 })
+
+// The temporary a function holds a regex in ahead of the arms of a call is that function's own: one of the same name in
+// another function held a string, and `s.replace(p, …)` there replaced what the first one's regex matches.
+test('regex: a temporary that holds one is known in its own function alone', () => {
+  const some = (n, f) => Array.from({ length: n }, (_, i) => f(i)).join('')
+  const src = `let n = 0; const f = (x) => { n++; return x }
+const own = { replace(p, q) { return 'own' + q }, replaceAll(p, q) { return 'all' + q } }
+const pick = new Map([['o', own], ['s', 'abcb']])
+${some(4, m => `export const held${m} = (k) => { const s = pick.get(k); return ''${some(m + 1, () => ` + s.replace(/b/, f('X'))`)} }\n`)}
+${some(10, i => `export const b${i} = (k, p) => { const s = pick.get(k); let u = 0; ${some(i, j => `u += [k, ${j}].length; `)}return s.replace(p, f('Y')) + u }
+export const c${i} = (k, p) => { const s = pick.get(k); let u = 0; ${some(i, j => `u += (f(k) + ${j}).length; `)}return s.replaceAll(p, f('Z')) + u }\n`)}
+export const run = (p) => { let r = ''; for (const k of ['s', 'o']) r += ''${some(4, m => ` + held${m}(k)`)}${some(10, i => ` + b${i}(k, p) + c${i}(k, p)`)}; return r + n }`
+  for (const optimize of levels(0, 2, 3)) is(jz(src, { optimize }).exports.run('c'), oracle(src).run('c'), `level ${optimize}`)
+})
