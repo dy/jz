@@ -27,7 +27,8 @@
  * and a loop reading a closure named before it is defined reads it there
  * alone. Left out, a Map that closure's calls grew in the loop lost its table
  * to the first walk: the stub below the floor forwarded into the freed run, and
- * no root but the cell led to it. And the receivers the escape log names below
+ * no root but the cell led to it. A local that holds a BigInt's bits is no root:
+ * they may spell any block's box (ir/tag.js bitLocals). And the receivers the escape log names below
  * the floor (`__gc_begin`): memory older than the loop that a store gave a value
  * of its iterations, which no local may name by the time it walks (a record the
  * loop took the receiver from and deleted; a caller alone holds it). The loop
@@ -79,13 +80,19 @@
  * @module optimize/loop-compact
  */
 import { T as MARK } from '../ast.js'
-import { localsWritten } from '../ir.js'
+import { bitLocals, localsWritten } from '../ir.js'
 import { liveSeq } from './liveness.js'
 import { scalarOp } from './op-sets.js'
 
 const HEADER = new Set(['export', 'param', 'result', 'local'])
 const written = (label) => typeof label === 'string' ? label.replace(/(?:\.f\d+)+$/, '') : label
 const clone = (n) => Array.isArray(n) ? n.map(clone) : n
+// The locals of `fn` that hold a BigInt's bits: those it was emitted with, in a specialized path's copy too, and what the passes made of them.
+const bitsOf = (fn, emitted) => {
+  const held = new Set()
+  for (const h of fn) if (Array.isArray(h) && (h[0] === 'local' || h[0] === 'param') && emitted.has(written(h[1]))) held.add(h[1])
+  return bitLocals(fn, held)
+}
 // An expression asked twice answers the same and changes nothing: reads of locals, globals and
 // memory and arithmetic over them (op-sets.js scalarOp), the memory's size, a null test; no write
 // of a local (`while (--n)` tees what it reads), call, store or branch.
@@ -141,10 +148,10 @@ export function insertLoopCompacts(funcs, owners, { shared, memoryMax, globals, 
     if (!own?.labels?.size) continue
     // the roots of a loop: the f64 parameters and f64 locals live at it, and
     // the raw addresses by kind among them
-    const params = [], f64Locals = []
+    const params = [], f64Locals = [], bits = own.bits && bitsOf(fn, own.bits)
     for (let i = 1; i < fn.length; i++) {
       const h = fn[i]
-      if (!Array.isArray(h) || (h[0] !== 'local' && h[0] !== 'param') || h[2] !== 'f64') continue
+      if (!Array.isArray(h) || (h[0] !== 'local' && h[0] !== 'param') || h[2] !== 'f64' || bits?.has(h[1])) continue
       ;(h[0] === 'param' ? params : f64Locals).push(h[1])
     }
     // the raw addresses by kind among the i32 locals, a specialized path's
@@ -162,7 +169,7 @@ export function insertLoopCompacts(funcs, owners, { shared, memoryMax, globals, 
     // written: every parameter, whatever its type (a raw address or a box
     // comes in as one), and every local some instruction sets
     const writes = new Set(), i64Locals = []
-    for (let i = 1; i < fn.length; i++) { const h = fn[i]; if (!Array.isArray(h)) continue; if (h[0] === 'param') writes.add(h[1]); if ((h[0] === 'local' || h[0] === 'param') && h[2] === 'i64') i64Locals.push(h[1]) }
+    for (let i = 1; i < fn.length; i++) { const h = fn[i]; if (!Array.isArray(h)) continue; if (h[0] === 'param') writes.add(h[1]); if ((h[0] === 'local' || h[0] === 'param') && h[2] === 'i64' && !bits?.has(h[1])) i64Locals.push(h[1]) }
     // what each i32 and i64 local derives from: the f64 locals read in its
     // definitions, and what the i32 and i64 locals read there derive from
     // (a closure's environment address from its `$__env`, a hoisted data
@@ -172,7 +179,7 @@ export function insertLoopCompacts(funcs, owners, { shared, memoryMax, globals, 
     const defs = []
     const noteWrites = (n) => {
       if (!Array.isArray(n)) return
-      if (n[0] === 'local.set' || n[0] === 'local.tee') { writes.add(n[1]); if (!f64Set.has(n[1])) defs.push(n) }
+      if (n[0] === 'local.set' || n[0] === 'local.tee') { writes.add(n[1]); if (!f64Set.has(n[1]) && !bits?.has(n[1])) defs.push(n) }
       for (let i = 1; i < n.length; i++) noteWrites(n[i])
     }
     noteWrites(fn)

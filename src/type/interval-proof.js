@@ -27,7 +27,7 @@ import { typedElemAux, intElemSpan } from '../../layout.js'
 import { nrBinary, nrUnary, nrMath, nrInts, nrPoint, nrValue, nrJoin, nrEqual, nrSpan, nrWord, NR_WHOLE } from '../summary/num-range.js'
 import { exprType } from './expr-type.js'
 import { idxKey, collectRedeclared, collectDecls, maxAdvanceBudget, mostRounds, stepsWord, scanBoundedLoops } from './canonical-bounds.js'
-import { K, NUMBER, core } from '../summary/kind.js'
+import { K, NUMBER, core, hasTag } from '../summary/kind.js'
 import { VAL, lookupValType, repOfGlobal } from '../reps.js'
 import { propValType } from '../kind-traits.js'
 import { runsImplicitly, ranImplicitly, runsCode, holdsImplicitCode } from '../evaluation-effects.js'
@@ -404,6 +404,10 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     return null
   }
   const ARITH = new Set(['+', '-', '*', '/', '<<', '>>', '>>>', '&', '%', '|', '^'])
+  // A bitwise operator makes a word of any Numbers, and a BigInt of BigInts (13.15.3): no number the table holds.
+  const WORDED = new Set(['<<', '>>', '&', '|', '^', '~'])
+  const mayBeBigint = (e) => hasTag(view?.kindOfExpr(e) ?? K.NONE, K.BIGINT)
+  const ofBigints = (op, x, y) => ctx.plans.bigint && WORDED.has(op) && mayBeBigint(x) && (op === '~' || mayBeBigint(y))
   // Past a node that ran code where no call stands, a shared name holds what a callee may have left.
   const implicit = holdsImplicitCode()
   const ev = (e) => {
@@ -450,7 +454,8 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     // Load-CSE uses unary plus when its temporary needs a Number carrier.
     if (e.length === 2 && op === '()') return ev(x)
     if (e.length === 2 && (op === 'u+' || op === 'u-' || op === '-' || op === '~')) {
-      return nrUnary(op === '-' ? 'u-' : op, ev(x))
+      const v = ev(x)
+      return ofBigints(op, x) ? null : nrUnary(op === '-' ? 'u-' : op, v)
     }
     // prepare's member step (`++o.k` stores `+1 o.k`): the number one past, or before, it
     if (e.length === 2 && (op === '+1' || op === '-1')) return nrBinary(op[0], ev(x), nrPoint(1))
@@ -524,7 +529,7 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
       const q = nrBinary('/', A, B)
       return nrValue(q.lo, q.hi, true, q.nz, false)
     }
-    return nrBinary(op, A, B)
+    return ofBigints(op, x, y) ? null : nrBinary(op, A, B)
   }
   // A quotient's operand only this flow writes: its own locals and parameters
   // (a closure walked alone holds its function's parameters as captures), no closure's.

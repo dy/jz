@@ -7,7 +7,7 @@ import { typedElemAux, TYPED_ELEM_VIEW_FLAG } from '../../layout.js'
 import { STRIDE } from '../../module/typedarray/elem-tables.js'
 import {
   typed, asF64, asI32, undefExpr,
-  isUndef, isGlobal, boxedAddr, dollar, returnsBits, tcoTailRewrite, writeVar,
+  isUndef, isGlobal, boxedAddr, dollar, localsInBits, returnsBits, tcoTailRewrite, writeVar,
 } from '../ir.js'
 import { core, isNullable, K, tagOf } from '../summary/kind.js'
 import { restoreActiveFunction, publishLoopRewinds } from './active-function.js'
@@ -308,7 +308,7 @@ export function emitFunc(func, functionPlan, programFacts, arrayGlobals) {
     if (plannedTypedStorageInfo(ctx, l)?.isView) views.add(dollar(l))
   if (views.size) fn.viewNames = views
   if (ctx.func.boundsMotion) fn.hasBoundsOwners = true
-  publishLoopRewinds(ctx, name)
+  publishLoopRewinds(ctx, name, () => localsInBits(fn))
   return fn
   } finally {
     ctx.closure.emitting = prevEmitting

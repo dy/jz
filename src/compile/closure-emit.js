@@ -4,7 +4,7 @@ import { T, isBlockBody, isReassigned, withLoc } from '../ast.js'
 import { VAL, updateRep } from '../reps.js'
 import {
   MAX_CLOSURE_ARITY, asF64, boxedAddr, isUndef, undefExpr,
-  freshId, mintsBigint,
+  freshId, localsInBits, mintsBigint,
 } from '../ir.js'
 import { restoreActiveFunction, publishLoopRewinds } from './active-function.js'
 import { enterPreparedFunction, publishPreparedFunctionPlan } from './function-plan.js'
@@ -357,7 +357,7 @@ export function emitClosureBody(cb, functionPlan) {
   // Implicit fall-through return is `undefined` per JS spec, not 0.
   if (block && !(bodyIR.at(-1)?.[0] === 'return' || bodyIR.at(-1)?.[0] === 'return_call')) fn.push(undefExpr())
   if (ctx.func.boundsMotion) fn.hasBoundsOwners = true
-  publishLoopRewinds(ctx, cb.name)
+  publishLoopRewinds(ctx, cb.name, () => localsInBits(fn))
   return fn
   } finally {
     // typedElem/typedLen are members of previousFrame, so restoring the one

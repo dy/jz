@@ -23,7 +23,7 @@ import { ctx, inc, PTR } from '../ctx.js'
 import { VAL } from '../reps.js'
 import { CARRIER } from '../summary/contract.js'
 import { BIGINT } from '../summary/kind.js'
-import { factsOf, rawBigInt, typed } from './tag.js'
+import { bitLocals, factsOf, rawBigInt, typed } from './tag.js'
 import { temp, tempI32, blockTyped } from './locals.js'
 import { mkPtrIR, ptrOffsetIR } from './pointers.js'
 import { asF64, asI64, fromI64 } from './numeric.js'
@@ -142,6 +142,15 @@ export const holdsBits = (name) => {
   const view = ctx.summary?.at(ctx.func.current)
   const param = ctx.scope.globals?.has(name) ? undefined : ctx.func.current?.params?.find(p => p.name === name)
   return param !== undefined ? param.bits === true : view?.bindingKindOf(name) === BIGINT
+}
+/** The locals (by `$name`) of the frame's emitted function `fn` that hold a BigInt's bits: what a reader of the frame that
+ *  tells a pointer by its tag leaves alone (optimize/loop-compact.js). Null where the program makes no BigInt. */
+export const localsInBits = (fn) => {
+  if (!ctx.plans.bigint) return null
+  const held = new Set()
+  for (const { name } of ctx.func.current?.params ?? []) if (holdsBits(name)) held.add(`$${name}`)
+  for (const names of [ctx.func.locals, ctx.func.boxed]) for (const name of names?.keys() ?? []) if (holdsBits(name)) held.add(`$${name}`)
+  return bitLocals(fn, held)
 }
 /** Whether `func` hands a BigInt back in its bits: a function called by its name alone, every completion of which is one
  *  (summary/contract.js). Any other callable answers as a slot of any kind holds a value. */

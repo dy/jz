@@ -1212,3 +1212,36 @@ test('compact: a for-in key cache a reset left is no root of the next round\'s c
   ok(compactions >= 1, `compacted after the reset (${compactions})`)
   is(exports.keys(), fresh.keys(), 'enumerates as before')
 })
+
+// A BigInt that is all a binding holds is its 64 bits (ir/bigint.js), and those may spell any block's box: the walk of a
+// loop's compaction followed one to the block it spelled (a trap), and the move rewrote it.
+const SPELLS = '0x7ff8800000000000n | BigInt(base)', SPELT = (e) => `Number(${e} & 0xffffffffn) === base`
+const MK = 'const mk = (a, b) => { const r = []; for (let k = 0; k < a; k++) r.push(k + b); return r }\n'
+const ROUND = 'const junk = mk(9, i); keep = mk(3, junk[1] + (keep[2] & 7))'
+const kept = (pre, body, said) => `${MK}export let f = (base, m) => { ${pre}; let keep = mk(3, 1); for (let i = 0; i < m; i++) { ${ROUND}; ${body} } return ${said} ? keep[2] : -1 }`
+const WORDS = {
+  'a local': kept(`let h = ${SPELLS}`, 'if (h === 0n) return -2', SPELT('h')),
+  'a local each round steps': kept(`let h = ${SPELLS}`, 'h = h ^ 1n; h = h ^ 1n', SPELT('h')),
+  'a binding a closure shares': kept(`let h = ${SPELLS}; const g = () => { h = h + 0n; return h }`, 'g()', SPELT('h')),
+  'a captured constant': kept(`const h = ${SPELLS}; const g = (q) => h + q`, 'if (g(0n) === 0n) return -2', SPELT('g(0n)')),
+  'a module binding': 'let h = 0n\n' + kept(`h = ${SPELLS}`, 'h += 0n', SPELT('h')),
+  'a parameter': `${MK}const go = (h, base, m) => { let keep = mk(3, 1); for (let i = 0; i < m; i++) { ${ROUND} } return ${SPELT('h')} ? keep[2] : -1 }
+    export let f = (base, m) => go(${SPELLS}, base, m)`,
+  'a word no round changes': kept('const h = 0x7ff8800000000001n ^ BigInt(base); let s = 0n', 's = s ^ (h ^ 1n)', `${SPELT('(h ^ 1n)')} && (m & 1 ? s !== 0n : s === 0n)`),
+  'an element no round changes': kept(`const a = new BigInt64Array(2); a[0] = ${SPELLS}; let s = 0n`, 's = s ^ a[0]', `${SPELT('a[0]')} && (m & 1 ? s !== 0n : s === 0n)`),
+  'two that change places': kept(`let p = ${SPELLS}, q = p, t = 0n`, 't = p; p = q; q = t', `${SPELT('p')} && ${SPELT('q')}`),
+  'a tuple\'s lane': `${MK}const two = (b) => [b | 0x7ff8800000000000n, 1]
+    export let f = (base, m) => { const [h, n] = two(BigInt(base)); let keep = mk(3, n); for (let i = 0; i < m; i++) { ${ROUND} } return ${SPELT('h')} ? keep[2] : -1 }`,
+  'a dissolved field': kept(`const o = { h: ${SPELLS} }`, 'if (o.h === 0n) return -2', SPELT('o.h')),
+  'a view\'s read': kept(`const w = new DataView(new ArrayBuffer(8)); w.setBigInt64(0, ${SPELLS}, true); const h = w.getBigInt64(0, true)`, 'if (h === 0n) return -2', SPELT('h')),
+  'beside a text the move forwards': kept(`let h = ${SPELLS}, s = 'x'`, "s = 'y' + s; if (s.length > 9) s = 'x' + i; h ^= 0n", `${SPELT('h')} && s.charCodeAt(0) !== 0`),
+}
+test('compact: a word that spells a block\'s box is no root of a loop\'s compaction', () => {
+  const rows = [8, 1024, 1200, 2048, 4096].flatMap(base => [[base, 0], [base, 41], [base, 300]])
+  for (const level of levels(0, 2, 3)) for (const [name, src] of Object.entries(WORDS)) {
+    const optimize = level ? { level, compactSlack: 1024 } : level, want = oracle(src).f
+    const { f } = jz(src, { optimize }).exports
+    for (const args of rows) is(f(...args), want(...args), `O${level}: ${name}, f(${args})`)
+    if (level && !onKernel()) ok(/\$__gc_begin/.test(compile(src, { optimize, wat: true })), `O${level}: ${name}: the loop compacts`)
+  }
+})

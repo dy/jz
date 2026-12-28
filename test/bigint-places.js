@@ -104,6 +104,14 @@ test('bigint places: an assignment\'s own value, and a compound through calls', 
   ['handed to Atomics', show + 'const b = new BigInt64Array(2), m = new Map([[1, 5n], [4, 9n]]); export let f = (n) => { const g = m.get(n); if (g === undefined) return "none"; const s = Atomics.store(b, 0, g); return show(s) + show(Atomics.add(b, 0, 1n)) + show(b[0]) }', ALL],
 ], levels(0, 2, true, 'size', 3)))
 
+// (a bitwise operator makes a 32-bit word of Numbers alone, 13.15.3: the parameter it fed was held as one)
+test('bigint places: an argument a bitwise operator makes', () => beside(
+  ['BigInt(n) | w', 'w & (BigInt(n) << 45n)', 'BigInt(n) ^ w', '~(w ^ BigInt(n))', 'BigInt(n) << 40n', 'w >> 3n'].map(arg => [arg,
+    `const go = (h, m) => { let s = 0; for (let i = 0; i < m; i++) s += i; return String(h ^ 1n) + Number(h & 0xffffffffn) + s }
+     const rec = (h, m) => m > 0 ? rec(h, m - 1) : String(h)
+     export let f = (n, m) => { const w = BigInt(n + 7) * 0x1234567890n; return go(${arg}, m) + rec(${arg}, m) }`,
+    [[1, 0], [3, 2], [70000, 5]]]), levels(0, 2, 'size', 3)))
+
 test('bigint places: what a callback is handed, declares and answers', () => beside([
   ['walked', show + 'let g = 3n; export let f = (n) => { g = 3n; let w = 1n, r = ""; const xs = [5n, 7n, BigInt(n)]; xs.forEach((v) => { const u = v * 2n; w += u; g = g * 2n + v }); for (const y of xs.map((v) => v > 5n ? v : "t")) r += show(y); return r + show(w) + show(g) + show(xs.reduce((a, v) => a * (v + 1n), 1n)) }', ALL],
   ['of a typed array', show + 'export let f = (n) => { const xs = new BigInt64Array([5n, -7n, BigInt(n)]); let r = ""; xs.forEach((v, i) => { r += show(v * BigInt(i)) }); return r + show(xs.find((v) => v > 5n)) + show(xs.some((v) => !v)) + show(xs.reduce((a, v) => a + v)) }', ALL],

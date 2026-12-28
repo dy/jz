@@ -196,7 +196,7 @@ export function isInactiveFunction(ctx) {
 // module reaches ctx.js, which reaches this one).
 const RAW_TAG = { array: PTR.ARRAY, object: PTR.OBJECT, set: PTR.SET, map: PTR.MAP, closure: PTR.CLOSURE, typed: PTR.TYPED, buffer: PTR.BUFFER, date: PTR.OBJECT, regex: PTR.OBJECT }
 
-export function publishLoopRewinds(ctx, name) {
+export function publishLoopRewinds(ctx, name, inBits) {
   const labels = ctx.func.loopRewinds
   if (labels?.size) (ctx.plans.rewindLoopLabels ??= new Map()).set(`$${name}`, labels)
   // A compacting loop's roots beside the function's f64 locals (which the pass
@@ -207,6 +207,7 @@ export function publishLoopRewinds(ctx, name) {
   // And the locals holding the cell of a binding closures share (ir/vars.js boxedAddr: the
   // function's own, or one it captured), each with whether its cell holds a value or an i32
   // (`cellTypes`): the binding's value lies in the cell, which no other root of the loop may name.
+  // Last, what holds a BigInt's bits (`inBits`, ir/bigint.js localsInBits), which may spell any block's box: no root.
   const compacts = ctx.func.loopCompacts
   if (!compacts?.size) return
   const raw = []
@@ -219,7 +220,7 @@ export function publishLoopRewinds(ctx, name) {
     // its cells inside the array's, no header before them to read: a loop it is live at does not compact
     raw.push([`$${nm}`, tag, aux, rep.ptrKind === 'object' && !!ctx.schema.inlineArray?.has(aux)])
   }
-  const cells = []
-  for (const [nm, cell] of ctx.func.boxed ?? []) cells.push([`$${cell}`, ctx.func.cellTypes?.has(nm) ? 0 : 1])
-  ;(ctx.plans.compactLoopLabels ??= new Map()).set(`$${name}`, { labels: new Set(compacts), raw, cells, logs: new Set(ctx.func.loopLogs ?? []) })
+  const cells = [], bits = inBits()
+  for (const [nm, cell] of ctx.func.boxed ?? []) cells.push([`$${cell}`, ctx.func.cellTypes?.has(nm) || bits?.has(`$${nm}`) ? 0 : 1])
+  ;(ctx.plans.compactLoopLabels ??= new Map()).set(`$${name}`, { labels: new Set(compacts), raw, cells, bits, logs: new Set(ctx.func.loopLogs ?? []) })
 }
