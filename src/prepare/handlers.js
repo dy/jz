@@ -398,6 +398,13 @@ const choiceOfCalls = (callee, args) => {
   return call(c)
 }
 
+/** A member read off a value of the program's own. */
+const ownMember = (obj, prop) => {
+  includeForProperty(prop)
+  if (prop === 'prototype') ctx.schema.register([])   // the empty object a function's reads as (module/core.js `.closure:prototype`)
+  return ['.', prep(obj), prop]
+}
+
 const handlers = {
   ...rejectHandlers(err),
   // Spread operator: [...expr] in arrays, f(...args) in calls, {...obj} in objects
@@ -1615,7 +1622,7 @@ const handlers = {
     if (prop === 'url' && isImportMeta(obj)) return staticString(importMetaUrl())
     // A user binding named like a builtin namespace (`let Math = {…}`) shadows it
     // — read the property off the local value, not the builtin namespace table.
-    if (shadowsBuiltin(obj)) { includeForProperty(prop); return ['.', prep(obj), prop] }
+    if (shadowsBuiltin(obj)) return ownMember(obj, prop)
     // A member of a host module named where it is read (`window.alert`), as its call resolves (resolveCallee).
     if (typeof obj === 'string' && hasHostImport(obj, prop)) {
       const spec = ctx.module.hostImports[obj][prop]
@@ -1656,8 +1663,7 @@ const handlers = {
     // Source module namespace: import * as X → X.prop resolved to mangled name
     if (typeof obj === 'string' && ctx.module.namespaces?.[obj])
       return ctx.module.namespaces[obj].get(prop) ?? [, undefined]
-    includeForProperty(prop)
-    return ['.', prep(obj), prop]
+    return ownMember(obj, prop)
   },
 
   // new - auto-import modules, resolve constructors

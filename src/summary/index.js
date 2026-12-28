@@ -692,6 +692,8 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   const sideWild = new Map()     // sid → kind stored under an unknown name
   const sideByProp = new Map()   // name → kind stored beside any shape's slots
   const sideOf = (sid, prop) => merge(sideProps.get(sid)?.get(prop) ?? K.NONE, sideWild.get(sid) ?? K.NONE)
+  // (a lost shape's object holds there besides what a receiver the summary cannot name stored, under the name or a key only the run knows)
+  const besideSlots = (sid, prop) => { const k = sideOf(sid, prop); return lostSchema(sid) ? merge(k, merge(wildProps.get(prop) ?? K.NONE, wildStore.values)) : k }
   const anySideOf = (sid) => { let k = lostSchema(sid) ? merge(wildStore.any, sideWild.get(sid) ?? K.NONE) : sideWild.get(sid) ?? K.NONE; for (const pk of sideProps.get(sid)?.values() ?? []) k = merge(k, pk); return k }
   const sideLost = (sid, k) => { if (hostSchemas.has(sid)) { if (retainedSchemas.has(sid)) retain(k); escapeToHost(k) } if (lostSchema(sid)) losingAs('stored into an object whose shape is lost', escape, k) }
   const raiseSide = (sid, prop, k) => {
@@ -4007,15 +4009,10 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       const r = callWith(classFn, core(recv), base, n)
       if (!memberMayBeOwn(name)) return r
       // Some object holds its own under the name (`this._tick = fn` on a disposed node, `a.cb = f` from outside the
-      // class): this shape's slot, or what was stored beside its slots, says whether one shadows the member here. A lost
-      // shape holds there besides what a receiver the summary cannot name stored.
-      const sid = sidOf(recv), i = schemas[sid].indexOf(name), own = core(i >= 0 ? slots(sid)[i] : sideOf(sid, name)), lost = i < 0 && lostSchema(sid)
-      if (tagOf(own) === K.NONE && !lost) return r
-      if (knownClosure(own)) {
-        const held = callClosure(paramOf(own), base, n, node, recv)
-        if (!lost) return merge(r, held)
-        escape(held)
-      }
+      // class): this shape's slot, or what was stored beside its slots, says whether one shadows the member here.
+      const sid = sidOf(recv), i = schemas[sid].indexOf(name), own = core(i >= 0 ? slots(sid)[i] : besideSlots(sid, name))
+      if (tagOf(own) === K.NONE) return r
+      if (knownClosure(own)) return merge(r, callClosure(paramOf(own), base, n, node, recv))
       escapeArgs(base, n)
       return orAny(r)
     }
@@ -4303,6 +4300,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // registry's silence) is looked up once per node. A literal with a spread
   // or a computed key is shaped by its sources, each round.
   const NO_SID = -1, DYNAMIC_LITERAL = -2
+  const EMPTY_PROTO = ['{}']
   const literalSids = new Map()   // `{}` node → sid, NO_SID (its own shape, unregistered) or DYNAMIC_LITERAL
   const unnamed = new Map()       // schema key → the names of a spread's layout no literal registers
   const literalSid = (n) => {
@@ -4657,6 +4655,9 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     // A primitive holds no own property: a name outside its prototypes reads undefined.
     if (primitiveLacks(t, prop)) return ABSENT
     if (t === K.CLOSURE && closureOwn(recv) && !FUNCTION_MEMBERS.has(prop)) return closureRead(recv, prop)
+    // The prototype of a class held as a value, where the program stores none: an empty object the read makes
+    // (module/core.js `.closure:prototype`), or nothing where the run alone knows the value for a function.
+    if (t === K.CLOSURE && prop === 'prototype' && !mayOwnMember(recv, prop) && literalSid(EMPTY_PROTO) !== NO_SID) return orAbsent(staticLiteral(EMPTY_PROTO, literalSid(EMPTY_PROTO)))
     // A function's `call`, `apply` and `bind` are Function.prototype's
     // (module/function.js protoMember): functions, a call of which with this
     // function as its receiver calls it with arguments the summary does not follow.

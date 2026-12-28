@@ -968,6 +968,30 @@ export const through = () => keep[0]({ sr: 'x' }, 3) + ':' + keep[0]({ y: 1, sr:
   }
 })
 
+// A prototype read off a class a value holds is an empty object of the read's own (module/core.js `.closure:prototype`):
+// what is defined on it under a name the run picks reaches no instance. Read as a value of no kind, the descriptor stored
+// there could be a function under any class's method: webaudio's nodes, whose getters its index makes enumerable so, gave
+// every sample array of theirs up for a value of any kind (2.85 times the operators a render runs).
+test('call boundary: what a loop defines on the prototypes of a list of classes leaves their instances known', () => {
+  const src = `class Node { constructor(n) { this.buf = new Float32Array(n); this.k = 0.5 } get gain() { return this.k } tick() { return this.buf } drop() { this.tick = () => new Float32Array(2) } }
+class Gain extends Node { constructor(n) { super(n); this.src = null } tick() { const s = this.src.tick(), b = this.buf; for (let i = 0; i < b.length; i++) b[i] = s[i] * this.k; return b } }
+class Osc extends Node { constructor(n) { super(n); this.at = 0 } get rate() { return 2 } tick() { const b = this.buf; for (let i = 0; i < b.length; i++) b[i] = this.at++ % 7; return b } }
+const shown = (proto) => { for (const name of Object.getOwnPropertyNames(proto)) { const d = Object.getOwnPropertyDescriptor(proto, name); if (d.get && !d.enumerable) Object.defineProperty(proto, name, { ...d, enumerable: true }) } }
+for (const C of [Gain, Osc]) shown(C.prototype)
+const nodes = []
+export const make = () => { const g = new Gain(64); g.src = new Osc(64); nodes.push(g); return nodes.length }
+export const run = (n) => { const g = nodes[0]; let s = 0; for (let r = 0; r < n; r++) { const b = g.tick(); for (let i = 0; i < b.length; i++) s += b[i] } return s }
+export const drop = () => { nodes[0].drop(); return nodes[0].tick().length }`
+  for (const optimize of levels(2, 3, 'speed', 'size')) {
+    const own = String(compile(src, { wat: true, optimize })).split(/\n(?= {2}\(func \$)/).filter(f => /^ {2}\(func \$(?!__)/.test(f)).join('\n')
+    ok(!/call \$__(arr_typed_obj_set_idx|typed_idx_tagged)\b/.test(own), `${optimize}: the nodes' arrays are read and written as Float32Arrays`)
+  }
+  for (const optimize of levels(0, 1, 2, 3, 'speed', 'size')) {
+    const got = jz(src, { optimize }).exports, want = oracle(src)
+    for (const [fn, ...args] of [['make'], ['run', 3], ['run', 1], ['drop'], ['run', 2]]) is(got[fn](...args), want[fn](...args), `${optimize}: ${fn}(${args})`)
+  }
+})
+
 // What is not copied keeps its one body, held and called by name. A function with a rest parameter: above. A
 // raw function is none a program writes: its body is the runtime's WAT text (emit-func.js), no source a copy
 // could be made of. One whose result the summary answers at the call is of jz's own modules, and no program
