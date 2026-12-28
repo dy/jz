@@ -3,7 +3,7 @@ import { is, ok, throws, almost } from 'tst/assert.js'
 import { onWasi, onKernel, levels } from './_matrix.js'
 import math from '../module/math.js'
 import { scalarCase } from './_scalar-core-cases.js'
-import { cases, run, oracle, jz, compile } from './util.js'
+import { cases, run, oracle, jz, compile, wat } from './util.js'
 
 
 function runScalarCase(id, opts) {
@@ -2027,4 +2027,34 @@ export let rounds = () => { let t = 0; for (let i = 0; i < 7; i++) { const [x, y
 test('delete: a name, and a builtin\'s member', () => {
   is(run(`var v = 1; function g() {} export let f = (p) => { let q = 2; return [delete p, delete q, delete v, delete g, delete nowhere].join() + v + q }`).f(1), 'false,false,false,false,true12')
   throws(() => compile(`export let f = () => delete Math.max`), /delete/)
+})
+
+// An expression in a statement's place is the statements it stands for (prepare/steps.js): a minifier's spelling compiles
+// to the code of the one written out.
+test('steps: a comma, a choice and a short circuit whose value nobody reads are statements', () => {
+  for (const [name, small, whole] of [
+    ['a sequence', `(xs, n) => { let s = 0, i = 0, w; for (; i < n; i++) w = xs[i], s += w * w; return s }`,
+      `(xs, n) => { let s = 0, i = 0, w; for (; i < n; i++) { w = xs[i]; s += w * w } return s }`],
+    ['what a return ends', `(a, b) => { let s = 0; return s = a * 3, s + b }`, `(a, b) => { let s = 0; s = a * 3; return s + b }`],
+    ['what a test ends', `(a, b) => { let n; if (n = a - b, n > 1) return n; return 0 }`, `(a, b) => { let n; n = a - b; if (n > 1) return n; return 0 }`],
+    ['a short circuit', `(a, b) => { let s = 0, t = 0; a > b && (s = 1, t = a); a < b || (t += 2); return s + t }`,
+      `(a, b) => { let s = 0, t = 0; if (a > b) { s = 1; t = a } if (!(a < b)) t += 2; return s + t }`],
+    ['a choice', `(a, b) => { let s = 0; a > b ? s = a : a < 0 ? (s = b, s++) : s--; return s }`,
+      `(a, b) => { let s = 0; if (a > b) s = a; else if (a < 0) { s = b; s++ } else s--; return s }`],
+    ['a throw', `(a) => { try { let e; throw e = a + 1, e * 2 } catch (e) { return e } }`, `(a) => { try { let e; e = a + 1; throw e * 2 } catch (e) { return e } }`],
+  ]) is(wat(`export let f = ${small}`), wat(`export let f = ${whole}`), name)
+})
+test('steps: each runs once, in order, and takes its scope with it', () => {
+  const src = `let log = []; const t = (x) => (log.push(x), x), done = (r) => { const out = [r, ...log].join(); log = []; return out }
+export const seq = (a) => { t(1), t(2), a && t(3), a || t(4), a ? t(5) : (t(6), t(7)); return done(0) }
+export const nested = (a) => { a && (t(1), a > 1 ? (t(2), t(3)) : t(4)) || t(5); return done(0) }
+export const heads = (a) => { if (t(1), a) t(2); else t(3), t(4); while (t(5), a-- > 0) t(6), t(7); do t(8), a++; while (a < 1); return t(9), done(a) }
+export const bodies = (a) => { for (let i = 0; i < a; i++) t(i), i === 1 && t('one'); for (const k of [1, 2]) t(k), t(-k); for (const k in { p: 1, q: 2 }) t(k), t(k + k); out: for (;;) { t('l'); if (a) break out; a = 1 } return done(a) }
+export const closures = (a) => { const fs = []; for (let i = 0; i < 3; i++) fs.push(() => i), a && fs.push(() => i * 10); return done(fs.map((f) => f()).join('-')) }
+export const objects = (a) => { let o; ({ o } = { o: a }), t(o); [o] = [a + 1], t(o); (function () { t('f') })(), (() => t('g'))(); return done(o) }
+export const missing = (a) => { let u, r = 0; try { a ? u.x : t(1), t(2) } catch (e) { r = e.name } return done(r) }
+export const last = (a) => (t(1), a && t(2), a ? t(3) : t(4))
+export const directive = (a) => { 'x', t(1), 'y'; ({}), t(2); return done(a) }`
+  const want = oracle(src), got = run(src)
+  for (const name of Object.keys(want)) for (const a of [0, 1, 2]) is(got[name](a), want[name](a), `${name}(${a})`)
 })
