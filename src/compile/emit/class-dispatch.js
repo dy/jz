@@ -144,7 +144,9 @@ const VIA = '\0dispatcher'   // `fnOf`'s answer for a class whose access is its 
 // is one the index does not reach: an access the program writes names its member where the census and the reach read
 // it (member-uses.js, compile/program-index.js), and a read the emitter writes itself asks no class (module/core.js
 // `__stored_prop`).
+// (null: an access none is made for)
 const there = (dispatcher, fnOf) => {
+  if (dispatcher === null) return false
   if (!ctx.funcs.names.has(dispatcher)) {
     if (DBG_INVARIANTS && [...classes().values()].some(e => fnOf(e) != null))
       throw new Error(`class dispatch: '${dispatcher}' was not made, though a class answers the access`)
@@ -254,9 +256,10 @@ export function classMethodCall(obj, method, args, rest) {
   // an own property is called as the closure it holds, a spread through the ordinary path
   const own = ctx.closure.call && count >= 0
     ? (v, recv) => ctx.closure.call(local(v), args, false, true, local(recv)) : (v, recv) => rest(recv)
-  // (a class whose `method` is a getter is called through what the getter answers: the dispatcher's arm)
+  // (a class whose `method` is a getter is called through what the getter answers: the dispatcher's arm; an accessor's
+  // slot is called by name in a constructor alone, for its error's text, jzify/classes.js givesText)
   const r = dispatch(obj, method, e => e.methods.get(method) ?? (e.methods.has(method + ACCESSOR_GET) ? VIA : null),
-    (fn, recv) => carried(node, callNode(fn, recv, ...args)), rest, callDispatcher(method, count), undefined, own)
+    (fn, recv) => carried(node, callNode(fn, recv, ...args)), rest, isAccessorSlot(method) ? null : callDispatcher(method, count), undefined, own)
   return typeof r === 'string' ? emit(callNode(r, obj, ...(count < 0 ? [['[', ...args]] : args))) : r
 }
 

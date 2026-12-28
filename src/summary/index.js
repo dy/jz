@@ -3298,18 +3298,19 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // argument returns. At a return that passes the caller's own parameter on,
   // that position is the caller's to forward, not a result here; the read
   // layer still sees the whole value at the site.
-  const resultAt = (id, base, n, node) => {
-    let r = results.get(id) ?? K.NONE
+  // (`alone`: the one function the call runs; of several closures the call notes the site once, callClosure)
+  let whole = K.NONE   // the whole value the last `resultAt` found
+  const resultAt = (id, base, n, node, alone = true) => {
+    let r = whole = results.get(id) ?? K.NONE
     const l = forwards.get(id)
     if (!l?.size) return r
     const site = node ? fwdSites.get(node) : undefined
-    let full = r
     for (const j of l) {
       const arg = j < n ? ks[base + j] : NULLISH, p = site?.argParams.get(j)
-      if (p === undefined) { const y = forwardedOf(arg, false); r = merge(r, y); full = join(full, y) }
-      else { addForward(site.fn, p); full = join(full, forwardedOf(arg, true)) }
+      if (p === undefined) { const y = forwardedOf(arg, false); r = merge(r, y); whole = join(whole, y) }
+      else { addForward(site.fn, p); whole = join(whole, forwardedOf(arg, true)) }
     }
-    if (node) siteResult(node, full)
+    if (node && alone) siteResult(node, whole)
     return r
   }
   // A call through a value binds the callee's own keys. A class's factory or initializer the
@@ -3321,16 +3322,21 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // `args`: the call's argument list where it aligns with the parameters (the
   // call node's own), null where it does not (`.call`, `.apply`, a callback).
   const callClosure = (param, base, n, node = null, recv = NULLISH, args = node ? node[2] : null) => {
-    let r = K.NONE
-    for (const id of membersOf(param)) {
+    const ids = membersOf(param), alone = ids.length === 1
+    let r = K.NONE, all = K.NONE, hands = false
+    for (const id of ids) {
       if (receiverScopes.has(id)) {
         const prev = receivers.get(id) ?? K.NONE, next = merge(prev, recv)
         if (prev !== next) { receivers.set(id, next); changed = true }
       }
       valueCallee(id)
       bind(id, callableParams(id), base, n, callableDefaults(id), null, args)
-      r = merge(r, resultAt(id, base, n, node))
+      r = merge(r, resultAt(id, base, n, node, alone))
+      if (alone) return r
+      all = join(canon(all), canon(whole))
+      if (forwards.get(id)?.size) hands = true
     }
+    if (node && hands) siteResult(node, all)
     return r
   }
   // What a function answers under a name, and what a store of the name does: the

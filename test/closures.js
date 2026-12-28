@@ -3172,3 +3172,30 @@ test('closures: a table of arrows called by index, two of them with one body', (
     }
   }
 })
+
+// A call that may run any of several closures answers what the one it runs returns (ECMA-262 13.3.6.2 EvaluateCall), where
+// one of them hands back what its argument answers: the summary kept that one's answer for the call and left the others'
+// out, so `f(h) + 1` read a number as text (v1.0.3, v1.0.4 too, silently).
+test('closures: a call of one of several closures, one of which hands back what its argument answers', () => {
+  const hand = '(g) => g()', kinds = { num: '() => 1.5', str: `() => 'text of many'`, bool: '() => true', arr: '() => [7, 8]' }
+  const places = {
+    chosen: (a, b) => [`const f = c ? ${a} : ${b}`, 'f(h)'],
+    'of a table': (a, b) => [`const t = [${a}, ${b}], f = t[c ? 0 : 1]`, 'f(h)'],
+    'a parameter': (a, b) => [`const run = (f) => f(h), p = c ? ${a} : ${b}`, 'run(p)'],
+    assigned: (a, b) => [`let f = ${a}; if (!c) f = ${b}`, 'f?.(h)'],
+  }
+  const uses = [e => `${e} + 1`, e => `typeof ${e}`, e => `${e} ? 'yes' : 'no'`, e => `String(${e})`, e => `${e} === 1.5`, e => `${e}.length`]
+  const programs = []
+  for (const [place, of] of Object.entries(places)) for (const [k, answer] of Object.entries(kinds)) for (const [g, handed] of Object.entries(kinds)) {
+    if (k === g) continue
+    const text = [[answer, hand], [hand, answer]].flatMap(([a, b], side) => uses.map((use, u) => {
+      const [setup, call] = of(a, b)
+      return `export let f${side}${u} = (c) => { const h = ${handed}; ${setup}; return ${use(call)} }`
+    })).join('\n')
+    programs.push([`${place}, ${k} beside ${g}`, text])
+  }
+  for (const [name, src] of programs) {
+    const node = oracle(src), names = Object.keys(node), answers = (e) => names.map(n => `${e[n](true)} ${e[n](false)}`).join(' | '), want = answers(node)
+    for (const optimize of levels(0, 2, 'size')) is(answers(jz(src, { optimize }).exports), want, `${name}, at ${optimize}`)
+  }
+})
