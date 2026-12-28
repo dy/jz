@@ -15,12 +15,22 @@ import { strHashLiteral } from '../../../module/collection.js'
 import { BOX_TAG0 } from '../../../layout.js'
 import { K, hasTag } from '../../summary/kind.js'
 import { unbounded } from '../../summary/contract.js'
+import { BUILTIN_MEMBER } from '../../ast.js'
+import { heldMember, openObjects } from './open-objects.js'
+
+let builtins = false
+/** What `dispatch` emits asks for no member the program put before a builtin's: the call is of the builtin's own. */
+export const builtinOnly = (dispatch) => {
+  const was = builtins
+  builtins = true
+  try { return dispatch() } finally { builtins = was }
+}
 
 /** Whether an expression's value, of kind `k` (summary/kind.js), may own a function under the name of a builtin's method: one of the
  *  program's stores gives such a value one, or a slot of some object's layout. The modules its lookup reads come with the
  *  answer: a program that holds no text has not asked for them, and their stubs find nothing. */
 export function mayOwnMethod(name, k) {
-  const may = ctx.module.demanded.has('fn') && (ctx.summary.mayCallOwn(name, k) || hasTag(k, K.OBJECT) && ctx.summary.slotMayCall(name))
+  const may = !builtins && ctx.module.demanded.has('fn') && (ctx.summary.mayCallOwn(name, k) || hasTag(k, K.OBJECT) && ctx.summary.slotMayCall(name))
   if (may) for (const module of ['core', 'string', 'collection']) ctx.module.include(module)
   return may
 }
@@ -55,10 +65,11 @@ export function heldFunction(bits, name, { own = true, hosts = false } = {}) {
 
 // A Number or a string owns no property (string writes drop, module/collection.js), nor does an array whose word before
 // its header is zero, here or in the global table (`__dyn_get_t_h` reads the same word). A record's layout that holds the
-// key says where its value stands (the layouts are all known by the time the text is asked for); the rest look it up.
+// key says where its value stands (the layouts are all known by the time the text is asked for); the rest look it up,
+// as every one does where a prototype may hold the member behind a slot (jzify/open-model.js).
 function heldFunctionWat(fn, name, key, own, hosts) {
   const none = '(return (i64.const 0))', is = (tag) => `(i32.eq (local.get $t) (i32.const ${tag}))`
-  const rows = own && !ctx.transform.optimize?.leanRuntime ? ctx.schema._byProp?.get(name) ?? [] : []
+  const rows = own && !ctx.transform.optimize?.leanRuntime && !openObjects() ? ctx.schema._byProp?.get(name) ?? [] : []
   const holds = ({ id }) => { const k = ctx.summary?.fieldKind(id, name); return k == null || hasTag(k, K.CLOSURE) || unbounded(k) }
   const lo = rows[0]?.id, span = rows.length ? rows[rows.length - 1].id - lo + 1 : 0
   const slots = [...new Set(rows.filter(holds).map(r => r.slot))], to = new Array(span).fill('$rest')
@@ -86,6 +97,8 @@ function heldFunctionWat(fn, name, key, own, hosts) {
 }
 
 export function defineOwnMethodOps() {
+  // (a receiver alone, no method of it called: itself)
+  ctx.core.emit[BUILTIN_MEMBER] = (r) => asF64(emit(r))
   // `r`'s own property `name`, TOMB where it has none
   ctx.core.emit.__own_get = (r, name) => {
     ctx.module.include('collection')
@@ -93,8 +106,8 @@ export function defineOwnMethodOps() {
     ctx.runtime.schemaTblConsumed = true
     inc('__dyn_get_t_hm', '__ptr_type')
     const bits = asI64(emit(r))
-    return typed(['f64.reinterpret_i64', ['call', '$__dyn_get_t_hm', bits, asI64(emit(name)),
-      ['call', '$__ptr_type', bits], ['i32.const', strHashLiteral(name[1])]]], 'f64')
+    return heldMember(r, name, typed(['f64.reinterpret_i64', ['call', '$__dyn_get_t_hm', bits, asI64(emit(name)),
+      ['call', '$__ptr_type', bits], ['i32.const', strHashLiteral(name[1])]]], 'f64'))
   }
   ctx.core.emit.__own_missing = (v) => typed(['i64.eq', asI64(emit(v)), ['i64.const', TOMB_NAN]], 'i32')
   ctx.core.emit.__own_callable = (v) => ptrTypeEq(asF64(emit(v)), PTR.CLOSURE)

@@ -13,7 +13,7 @@ import { valTypeOf } from '../kind.js'
 import { VAL } from '../reps.js'
 import { TYPED_ELEM_CODE } from '../../layout.js'
 import { exportNamesOf, isExported } from './func-exports.js'
-import { QUIET_CALLEES, quietImport } from '../evaluation-effects.js'
+import { QUIET_CALLEES, holdsAccessors, quietImport } from '../evaluation-effects.js'
 import { runtimeGraph } from './func-inspect.js'
 import {
   scanBindingUses, USE, BINDING_USE_DECLS, BINDING_USE_INIT, BINDING_USE_USES,
@@ -313,7 +313,7 @@ export function planStaticLocals() {
   const opt = ctx.transform.optimize
   if (ctx.memory.fixed || ctx.memory.shared || !opt || opt.staticLocals === false) return
   // an implicit conversion or accessor runs code of the program's no call names
-  if (ctx.transform.userConversions !== false || ctx.transform.accessorNames?.size) return
+  if (ctx.transform.userConversions !== false || ctx.transform.accessorNames?.size || holdsAccessors()) return
   const fn = name => { const f = typeof name === 'string' ? ctx.funcs.map.get(name) : null; return f && !f.raw && f.body ? f : null }
   // The program's direct calls, read off the bodies as they stand, and the
   // functions named anywhere but as a callee (a value: any call may reach them).

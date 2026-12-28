@@ -1,0 +1,281 @@
+// The open model of classes and prototypes (jzify/open-model.js, src/std/open.js): a program whose prototypes are values
+// (a class made in a function, a base a variable holds, `Object.create`, `Object.setPrototypeOf`, `new` of a held
+// function, `new.target`) answers what the host answers. The closed model takes a program first where it can, so every
+// one is compiled as it comes; whether a member is inherited, listed or an accessor is a fact of the whole program, so
+// each stands alone.
+import test from 'tst'
+import { is } from 'tst/assert.js'
+import { levels } from './_matrix.js'
+import { jz, oracle } from './util.js'
+
+const said = (f) => { try { const v = f(); return typeof v === 'string' ? v : JSON.stringify(v) } catch (e) { return `${e.name}: ${e.message}` } }
+// Every export of every program, at a level each in turn: the levels meet the programs over the list.
+const answers = (programs) => {
+  const at = levels(0, 2, 3)
+  programs.forEach((src, i) => {
+    const want = oracle(src), got = jz(src, { optimize: at[i % at.length] }).exports
+    for (const name of Object.keys(want)) is(said(got[name]), said(want[name]), `${name} at ${at[i % at.length]} of ${src}`)
+  })
+}
+
+test('open model: classes, constructor functions and what derives from either', () => answers([
+  `class A { constructor(x) { this.x = x } m() { return this.x + 1 } }
+export let f = () => { const a = new A(3); return [a.m(), a instanceof A, a.x] }`,
+  `class A { constructor(x) { this.x = x } m() { return 'A' + this.x } get g() { return this.x * 2 } set g(v) { this.x = v } static s(q) { return q + this.t } static t = 5 }
+class B extends A { constructor(x) { super(x + 1); this.y = 1 } m() { return super.m() + 'B' } get g() { return super.g + 100 } }
+export let f = () => { const b = new B(3); return [b.m(), b.g, b.x, b.y, B.s(1), b instanceof A, b instanceof B, new A(1) instanceof B, Object.keys(b).join()] }`,
+  `class A { y = 1; z; #p = 3; get p() { return this.#p } inc() { this.#p++; return this } static of() { return new this() } static { this.k = 9 } }
+export let f = () => { const a = A.of().inc().inc(); return [a.y, a.z === undefined, a.p, A.k, Object.keys(a).join(), JSON.stringify(a)] }`,
+  `class A { #x = 1; ax() { return this.#x } } class B extends A { #x = 2; bx() { return this.#x + this.ax() * 10 } has(o) { return #x in o } }
+export let f = () => { const b = new B(); return [b.bx(), b.has(b), b.has(new A())] }`,
+  `function F(a) { if (!(this instanceof F)) return new F(a); this.a = a } F.prototype.get = function () { return this.a }
+export let f = () => [F(3).get(), new F(4).get(), F(1) instanceof F]`,
+  `function Base(n) { this.n = n } Base.prototype.hi = function () { return 'hi ' + this.n }
+function D(n) { Base.call(this, n); this.d = 1 } D.prototype = Object.create(Base.prototype); D.prototype.constructor = D
+D.prototype.lo = function () { return this.hi() + this.d }
+export let f = () => { const d = new D(7); return [d.lo(), d instanceof Base, d instanceof D, d.constructor === D, Object.getPrototypeOf(d) === D.prototype] }`,
+  `function Base(n) { this.n = n } Base.prototype.hi = function () { return 'hi ' + this.n }
+function D(n) { Base.call(this, n) } Object.setPrototypeOf(D.prototype, Base.prototype); Object.setPrototypeOf(D, Base); Base.st = 4
+export let f = () => { const d = new D(7); return [d.hi(), d instanceof Base, D.st] }`,
+  `const mk = (C, v) => new C(v)
+function P(x) { this.x = x }
+class K { constructor(x) { this.x = x } g() { return this.x * 2 } }
+export let f = () => [mk(P, 3).x, mk(K, 4).g(), mk(function (q) { return { q } }, 5).q]`,
+  `const mixin = (S) => class extends S { ext() { return 'e' + this.base() } }
+class A { base() { return 'b' } } class B extends mixin(A) { own() { return this.ext() + 'o' } }
+export let f = () => { const b = new B(); return [b.own(), b instanceof A, b.constructor === B, B.name] }`,
+  `const mixin = () => class { m() { return 1 } }
+export let f = () => { const X = mixin(), Y = mixin(); X.prototype.k = 5; return [new X().k, new Y().k === undefined, new X() instanceof Y] }`,
+  `class E extends Error { constructor(m) { super(m); this.name = 'E'; this.code = 'X1' } }
+export let f = () => { try { throw new E('boom') } catch (e) { return [e.message, e.name, e.code, e instanceof E, e instanceof Error, String(e)] } }`,
+  `class E extends TypeError { constructor(m, o) { super('E: ' + m); this.o = o } get what() { return this.o + '!' } }
+export let f = () => { const e = new E('a', 3); return [e.message, e.what, e instanceof TypeError, e instanceof RangeError, e instanceof E, e.name] }`,
+  `const make = (B, code) => class extends B { constructor(...a) { super(a.join('-')); this.code = code } toString() { return code + ':' + this.message } }
+const T = make(TypeError, 'T1'), R = make(RangeError, 'R1')
+export let f = () => { const t = new T('a', 'b'), r = new R('c'); return [t.toString(), r.toString(), t instanceof TypeError, r instanceof TypeError, r instanceof RangeError, r.code] }`,
+  `class V extends Uint8Array { sum() { let s = 0; for (let i = 0; i < this.length; i++) s += this[i]; return s } slice() { return 'mine' } }
+export let f = () => { const v = new V(3); v[0] = 5; v[2] = 7; return [v.sum(), v.length, v instanceof Uint8Array, v instanceof V, v.slice()] }`,
+  `function Buf(n) { const b = new Uint8Array(n); Object.setPrototypeOf(b, Buf.prototype); return b }
+Object.setPrototypeOf(Buf.prototype, Uint8Array.prototype); Object.setPrototypeOf(Buf, Uint8Array)
+Buf.prototype.toString = function () { return 'buf' + this.length } ; Buf.prototype.write = function (v) { this[0] = v; return this }
+export let f = () => { const b = Buf(4); return [b.write(9)[0], b.toString(), b.length, b instanceof Buf, b instanceof Uint8Array] }`,
+  `function T() { return new.target === undefined ? 'call' : new.target === T ? { k: 'new' } : { k: 'sub' } }
+class S extends T {}
+export let f = () => [T(), new T().k, new S().k]`,
+  `class Abs { constructor() { if (new.target === Abs) throw new TypeError('abstract'); this.t = new.target.name } } class Con extends Abs {}
+export let f = () => { let m; try { new Abs() } catch (e) { m = e.message } return [m, new Con().t] }`,
+  `class A { constructor() { this.v = 1 } }
+export let f = () => { try { A(); return 'no' } catch (e) { return [e instanceof TypeError, e.message] } }`,
+  `const p = { hi() { return 'hi ' + this.n } }, o = Object.create(p); o.n = 3
+export let f = () => [o.hi(), Object.getPrototypeOf(o) === p, 'hi' in o, Object.hasOwn(o, 'hi'), Object.keys(o).join()]`,
+  `const p = { a: 1 }, o = { __proto__: p, b: 2 }
+export let f = () => { let s = ''; for (const k in o) s += k; return [o.a, o.b, s, Object.keys(o).join(), o.__proto__ === p] }`,
+  `const o = Object.create({ a: 1 }, { b: { value: 2, enumerable: true }, c: { get() { return this.a + 5 } } })
+export let f = () => [o.a, o.b, o.c, Object.keys(o).join()]`,
+  `export let f = () => { const o = { n: 1, get d() { return this.n * 2 }, set d(v) { this.n = v }, z: 4 }; o.d = 5; const c = Object.create(o); c.n = 7; return [o.d, o.n, c.d, Object.keys(o).join()] }`,
+  `var Q = function () { this.l = {} }, e = Q.prototype = {}; e.on = function (k, f) { (this.l[k] = this.l[k] || []).push(f); return this }; e.emit = function (k, ...a) { for (const f of this.l[k] || []) f.apply(this, a); return this }
+export let f = () => { const q = new Q(); let s = 0; q.on('x', function (a, b) { s += a * b + (this === q ? 1 : 0) }).on('x', (a) => { s += a }).emit('x', 3, 4); return s }`,
+  `class A { ['k' + 1]() { return 1 } static ['s' + 1] = 3; ['f' + 1] = 4; [Symbol.iterator]() { let i = 0; return { next: () => ({ done: i > 2, value: i++ }) } } *gen() { yield this.f1; yield 2 } }
+export let f = () => { const a = new A(); return [a.k1(), A.s1, a.f1, [...a].join(), [...a.gen()].join()] }`,
+  `class A { static #c = 0; static make() { A.#c++; return A.#c } static get count() { return A.#c } #priv() { return 'p' + this.v } v = 2; pub() { return this.#priv() } }
+export let f = () => { A.make(); A.make(); return [A.count, new A().pub()] }`,
+  `class A { m() { return this === undefined ? 'u' : 'd' } }
+export let f = () => { const a = new A(), m = a.m; return [m(), a.m(), m.call(a), Object.getPrototypeOf(a) === A.prototype] }`,
+  `class N { constructor(v, n) { this.v = v; this.n = n } sum() { return this.v + (this.n ? this.n.sum() : 0) } }
+export let f = () => { let l = null; for (let i = 0; i < 100; i++) l = new N(i, l); return l.sum() }`,
+  `const reg = {}; class A { constructor(k) { this.k = k } clone() { return new this.constructor(this.k + 1) } } class B extends A { b() { return 'b' + this.k } }
+reg.B = B
+export let f = () => [new reg.B(1).clone().b(), new reg['B'](5).b(), Reflect.construct(B, [9]).b(), Reflect.getPrototypeOf(B) === A]`,
+  `class M extends Map { get2(k) { return this.get(k) * 2 } set(k, v) { return super.set(k, v + 1) } }
+export let f = () => { const m = new M(); m.set('a', 3); return [m.get2('a'), m.size, m instanceof Map, m.has('a')] }`,
+  `class P2 extends Promise { }
+export let f = () => [typeof P2, Object.getPrototypeOf(P2) === Promise]`,
+  `export let f = () => { const F = Error, G = TypeError; const e = new F('a'), g = new G('b'), h = F('c'); return [e.message, g.message, h.message, e instanceof F, g instanceof F, e instanceof G, F.prototype.isPrototypeOf(g), G.prototype.isPrototypeOf(e), F.name, G.name] }`,
+  `export let f = () => { const o = {}, a = [], fn = () => 1; return [Object.getPrototypeOf(o) === Object.prototype, Object.getPrototypeOf(a) === Array.prototype, Object.getPrototypeOf(fn) === Function.prototype, Object.getPrototypeOf(Object.prototype) === null, o.constructor === Object, a.constructor === Array] }`,
+  `export let f = () => { const o = { __proto__: { a: 1 }, b: 2 }; return Object.keys(o).join() }`,
+  `export let f = () => { const o = { b: 2 }; Object.setPrototypeOf(o, { a: 1 }); return Object.keys(o).join() }`,
+  `export let f = () => { const o = {}; Object.setPrototypeOf(o, { a: 1 }); o.b = 2; return Object.keys(o).join() }`,
+  `class A { constructor() { this.x = 1 } }
+export let f = () => { const o = new A(); return Object.keys(o).join() + JSON.stringify(o) + Object.values(o).join() }`,
+  `export let f = () => { const F = Error, G = TypeError; const e = new F('a'); return [e instanceof G, e instanceof TypeError, e instanceof F] }`,
+  `export let f = () => { const G = TypeError; return [new RangeError('b') instanceof G, ({}) instanceof G, new TypeError('q') instanceof G] }`,
+]))
+
+test('open model: prototypes, descriptors and members by name', () => answers([
+  'export let f = () => { const o = { __proto__: { a: 1 }, b: 2 }; return o.a }',
+  'export let f = () => { const o = { __proto__: { a: 1 }, b: 2 }, { a, b } = o; return [a, b, typeof o.a, Object.keys(o)] }',
+  'const g = (x) => x.a, mk = (i) => i ? { a: 3, z: 1 } : Object.create({ a: 1 }); export let f = () => [g(mk(1)), g(mk(0)), g({ q: 1 })]',
+  `const p = { hi() { return 'p' + this.n } }
+export const a = () => { const o = Object.create(p); o.n = 3; return o.hi() }`,
+  `const p = { hi() { return 'p' + this.n }, k: 5 }
+export const a = () => { const o = { n: 4 }; Object.setPrototypeOf(o, p); return o.hi() + o.k }`,
+  `function F(n) { if (!(this instanceof F)) return new F(n); this.n = n }
+F.prototype.g = function () { return this.n + 1 }
+export const a = () => F(3).g() + new F(4).g()`,
+  `const mk = (T) => class extends T { x() { return 'x' + this.y() } }
+class B { y() { return 1 } }
+export const a = () => { const C = mk(B); return new C().x() }`,
+  `const mk = () => { function Foo(a) { this.a = a } Foo.prototype.get = function () { return this.a }; return Foo }
+const F = mk()
+export const a = () => new F(3).get()`,
+  `const mk = () => { function Foo(a) { this.a = a } Foo.prototype.get = function () { return this.a }; return { Foo } }
+const m = mk()
+export const a = () => new m.Foo(3).get()`,
+  `const mt = (cb, mod) => () => (mod || cb((mod = { exports: {} }).exports, mod), mod.exports)
+const r1 = mt((exports, module) => { function Foo(a) { this.a = a } Foo.prototype.get = function () { return this.a }; module.exports = Foo })
+const r2 = mt((exports, module) => { const F = r1(); class G extends F { constructor(a) { super(a); this.b = 1 } sum() { return this.get() + this.b } } exports.G = G })
+export const a = () => { const { G } = r2(); return new G(3).sum() }`,
+  `export const a = () => { const o = {}; Object.defineProperty(o, 'x', { get: function () { return 5 }, enumerable: true }); return o.x }`,
+  `export const a = () => { const o = { q: 1 }; let v = 0; Object.defineProperty(o, 'x', { get: function () { return v }, set: function (n) { v = n * 2 }, enumerable: true }); o.x = 4; return o.x + Object.keys(o).join() }`,
+  `const ex = (e, t) => { for (var r in t) Object.defineProperty(e, r, { get: t[r], enumerable: !0 }) }
+const ns = {}
+ex(ns, { one: () => one, two: () => two })
+let one = 1, two = 2
+export const a = () => ns.one + ns.two
+export const b = () => { one = 5; return ns.one }`,
+  `export const a = () => { const o = { get v() { return 3 } }; const d = Object.getOwnPropertyDescriptor(o, 'v'); return typeof d.get + d.get() }`,
+  `export const a = () => { const o = { v: 3 }; const d = Object.getOwnPropertyDescriptor(o, 'v'); return d.value + '' + d.enumerable }`,
+  `class A { get z() { return this.q + 1 } constructor() { this.q = 1 } }
+export const a = () => { const k = 'z'; return new A()[k] }`,
+  `class A { m() { return 7 } }
+export const a = () => { const k = 'm'; return new A()[k]() }`,
+  `class A { m() { return 7 } }
+export const a = () => 'm' in new A() && typeof A.prototype.m`,
+  `class E extends Error { constructor(m) { super(m); this.code = 'X' } }
+export const a = () => { try { throw new E('boo') } catch (e) { return e.code + e.message + (e instanceof E) + (e instanceof Error) } }`,
+  `const mk = (T, c) => class extends T { constructor(m) { super(m); this.code = c } }
+export const a = () => { const E = mk(RangeError, 'K'); try { throw new E('boo') } catch (e) { return e.code + e.message + (e instanceof RangeError) } }`,
+  `export const a = () => { const w = new WeakMap(); const k = {}; w.set(k, 3); return w.get(k) }`,
+  `export const a = () => { const s = Symbol('q'); const o = {}; o[s] = 4; return o[s] }`,
+  `export const a = () => { const o = { a: 1, b: 2 }; delete o.a; return Object.keys(o).join() }`,
+  `export const a = () => { const f = () => 1; f.x = 3; return f.x + f() }`,
+  `function F() {} F.prototype.m = function () { return 1 }
+export const a = () => typeof F.prototype.m + (Object.getPrototypeOf(new F()) === F.prototype)`,
+  `export const a = () => { const b = new Uint8Array(4); b.tag = 3; return b.tag }`,
+  `const h = function () { return h.n++ }; h.n = 1
+export const a = () => h() + h()`,
+  `export const a = () => { const o = {}; const k = ['x', 'y']; for (const i of k) Object.defineProperty(o, i, { value: i + 1, enumerable: true }); return o.x + o.y }`,
+  `export const a = () => { class Q { static s = 4; static m() { return this.s } } return Q.m() }`,
+  `export const a = () => { const c = { f() { return this === undefined } }; const g = c.f; return g() }`,
+  `export let f = () => { const o = { a: 1 }; const g = (o, k, v) => { o[k] = v }; g(o, 'x', 2); return Object.getOwnPropertyNames(o).join() }`,
+  `export let f = () => { const o = {}; const g = (o, k, v) => { o[k] = v }; g(o, 'x', 2); return Object.getOwnPropertyNames(o).join() }`,
+  `const s = Symbol('q'); let n = 0
+export let f = () => { const o = { a: 1, get b() { return this.a + 1 }, c: 3, set b(v) { this.a = v }, get d() { return this.b * 2 }, [s]: 5 }; o.b = 7; return [o.a, o.b, o.d, Object.keys(o).join(), o[s], JSON.stringify(o)] }`,
+  `export let f = () => { const o = { get x() { return 1 }, x: 2, get y() { return 3 }, ...{ y: 9, z: 4 } }; return [o.x, o.y, o.z, Object.keys(o).join()] }`,
+  `function MyErr(m) { this.name = 'MyErr'; const e = Error.call(this, m); this.message = m; this.same = e === this } MyErr.prototype = Object.create(Error.prototype); MyErr.prototype.constructor = MyErr
+export let f = () => { const e = new MyErr('q'); return [e.message, e.name, e.same, e instanceof MyErr, e instanceof Error, e.constructor === MyErr] }`,
+  `const has = Object.prototype.hasOwnProperty, ts = Object.prototype.toString, sl = Array.prototype.slice, push = Array.prototype.push
+export let f = () => { const o = { a: 1 }, l = [1, 2, 3]; push.call(l, 4, 5, 6); push.apply(l, [7, 8]); return [has.call(o, 'a'), has.call(o, 'b'), ts.call([]), ts.call(o), sl.call(l, 1, 3), sl.call(l), sl.call(l, 2), l.length] }`,
+  `const { hasOwnProperty: h2, toString: t2 } = Object.prototype
+export let f = () => [h2.call({ q: 1 }, 'q'), t2.call(null), t2.call(new Date(0)), t2.call(1)]`,
+  `const fns = { slice: Array.prototype.slice, join: Array.prototype.join, call: Function.prototype.call }
+export let f = () => [fns.slice.call([1, 2, 3], 1), fns.join.call([1, 2], '-'), typeof fns.call]`,
+  `const uncurry = (f) => (self, ...a) => f.apply(self, a); const S = uncurry(String.prototype.startsWith), M = uncurry(Array.prototype.map), R = uncurry(RegExp.prototype.test), G = uncurry(Map.prototype.get)
+export let f = () => [S('abc', 'ab'), M([1, 2], x => x * 2), R(/a+/, 'caat'), G(new Map([['k', 4]]), 'k')]`,
+  `class A { static make() { return new this() } get [Symbol.toStringTag]() { return 'Aa' } } 
+export let f = () => [Object.prototype.toString.call(new A()), String(A.make())]`,
+]))
+
+test('open model: conversions through an inherited member', () => answers([
+  `class A { toString() { return 'A!' } } class B extends A { get valueOf() { return () => 5 } }
+export let f = () => { const a = new A(), b = new B(); return ['' + a, \`\${a}\`, String(b), b * 2, b + 1, [a, b].join(), a == 'A!'] }`,
+  `class T { [Symbol.toPrimitive](h) { return h === 'number' ? 7 : h } } const o = Object.create(new T())
+export let f = () => [+o, \`\${o}\`, o + '', o * 2]`,
+  `class J { constructor() { this.x = 1 } toJSON(k) { return { k, y: this.x } } } class K2 extends J { }
+export let f = () => JSON.stringify({ a: new J(), b: [new K2()] })`,
+  `class E2 extends Error { toString() { return 'E2:' + this.message } }
+export let f = () => { const e = new E2('q'); return [String(e), e + '', \`\${e}\`] }`,
+  `class V extends Uint8Array { toString() { return 'V(' + this.length + ')' } }
+export let f = () => { const v = new V(2); return ['' + v, String(v), \`\${v}\`] }`,
+  `const p = { toString: undefined }; const q = Object.create({ valueOf() { return 3 } })
+export let f = () => { let t = 0; try { \`\${p}\` } catch (e) { t = e instanceof TypeError ? 1 : 2 } return [t, q + 1, \`\${q}\`] }`,
+  `class I { constructor(n) { this.n = n } *[Symbol.iterator]() { for (let i = 0; i < this.n; i++) yield i } } class I2 extends I { }
+export let f = () => { const out = []; for (const x of new I2(3)) out.push(x); return [out, [...new I(2)], Array.from(new I2(4)), Math.max(...new I2(5))] }`,
+  `class Th { then(r) { r(4) } } class Th2 extends Th { }
+export let f = () => { let got = 0; Promise.resolve(new Th2()).then(v => { got = v }); return typeof new Th2().then }`,
+  `export let f = () => { const o = { __proto__: null, a: 1 }; return [Object.keys(o).join(), o.a, '__proto__' in o] }`,
+  `export let f = () => { const o = { ['__proto__']: 3, a: 1 }; return [Object.keys(o).join(), o.a] }`,
+  `export let f = () => { const o = { __proto__: null }; o.x = 1; return [Object.keys(o).join(), o.x] }`,
+  `class A { m() { return 1 } } export let f = () => { const a = new A(); return a.__proto__ === A.prototype }`,
+]))
+
+test('open model: what a program that names prototypes keeps of the rest', () => answers([
+  `function f0() { return this === undefined ? 1 : 2 }
+const g = f0
+export let f = () => g()`,
+  `function f0() { return this === undefined ? 1 : 2 }
+export let f = () => f0.call(undefined)`,
+  `function F() { return this === undefined ? 1 : 2 }
+export let f = () => { F(); return typeof new F() }`,
+  `export function f() { return this === undefined ? 1 : 2 }`,
+  `function f0() { return this === undefined ? 1 : 2 }
+export let f = () => { const o = { f0: 3 }; return f0() + o.f0 }`,
+  `function f0() { return this.x }
+export let f = () => { try { return f0() } catch (e) { return e instanceof TypeError } }`,
+  `function P() { this.x = 1 }
+P.prototype.m = () => 5
+export let f = () => { const p = new P(); return p.x + p.m() }`,
+  `function P() { this.x = 1 }
+Object.assign(P.prototype, { m: function () { return this.x }, k: 5 })
+export let f = () => { const p = new P(); return p.m() + p.k }`,
+  `function Base(x) { this.x = x }
+function Derived(x) { Base.call(this, x); this.y = 1 }
+export let f = () => { const d = new Derived(4); return d.x + d.y }`,
+  `function P(x) { this.x = x }
+const mk = (C, v) => new C(v)
+export let f = () => mk(P, 3).x + new P(1).x`,
+  `function P(x) { this.x = x }
+P.prototype.g = function () { return this.x * 2 }
+const mk = (C, v) => new C(v)
+export let f = () => mk(P, 3).g() + new P(1).g()`,
+  `class K { constructor(x) { this.x = x } g() { return this.x * 2 } }
+const mk = (C, v) => new C(v)
+export let f = () => mk(K, 3).g() + new K(1).g()`,
+]))
+
+test('open model: accessors defined and inherited', () => answers([
+  `export let f = () => { const o = {}; let n = 0; Object.defineProperty(o, 'x', { get() { n++; return 41 + n } }); return [o.x, o.x, n] }`,
+  `export let f = () => { const o = { a: 1 }; Object.defineProperty(o, 'x', { get: function () { return this.a + 1 }, set: function (v) { this.a = v }, enumerable: true }); o.x = 10; return [o.x, o.a, Object.keys(o).join()] }`,
+  `export let f = () => { const o = { a: 1 }; Object.defineProperty(o, 'x', { get() { return this.a }, configurable: true }); return [Object.keys(o).join(), 'x' in o, o.hasOwnProperty('x'), JSON.stringify(o)] }`,
+  `export let f = (k) => { const o = { a: 1 }; Object.defineProperty(o, 'x', { get() { return this.a + 5 } }); const g = (o, k) => o[k]; return [g(o, 'x'), g(o, 'a'), g(o, k)] }`,
+  `export let f = () => { const o = {}; Object.defineProperty(o, 'x', { get() { return 1 } }); try { o.x = 5; return 'no' } catch (e) { return [e instanceof TypeError, o.x] } }`,
+  `export let f = () => { const o = { x: 3 }; Object.defineProperty(o, 'x', { get() { return 9 } }); return [o.x, o['x']] }`,
+  `export let f = () => { const o = { b: 2 }; for (const k of ['p', 'q']) Object.defineProperty(o, k, { get: () => k + '!', enumerable: true }); let s = ''; for (const k in o) s += k + '=' + o[k] + ';'; return s }`,
+  `export let f = () => { const fn = () => 1; Object.defineProperty(fn, 'v', { get() { return 7 }, set(v) { fn.w = v } }); fn.v = 3; return [fn.v, fn.w] }`,
+  `export let f = () => { const o = {}; Object.defineProperty(o, 'x', { get() { return 1 }, set(v) {}, configurable: true }); Object.defineProperty(o, 'x', { value: 5, configurable: true, writable: true }); const a = o.x; o.x = 6; return [a, o.x] }`,
+  `export let f = () => { const o = {}; let s = 1; Object.defineProperty(o, 'x', { get() { return s }, configurable: true }); Object.defineProperty(o, 'x', { set(v) { s = v }, configurable: true }); o.x = 8; return o.x }`,
+  `export let f = () => { const o = {}; Object.defineProperty(o, 'x', { get() { return { m(a) { return a * 2 } } } }); return o.x.m(4) }`,
+  `export let f = () => { const o = { k: 3 }; Object.defineProperty(o, 'add', { get() { return function (a) { return a + this.k } } }); return o.add(4) }`,
+  `export let f = () => { const o = {}; Object.defineProperty(o, 'x', { get() { return 1 }, enumerable: true }); const d = Object.getOwnPropertyDescriptor(o, 'x'); return [typeof d.get, d.get(), d.set === undefined, d.enumerable, d.configurable] }`,
+  `export let f = () => { const o = { a: 1 }; Object.defineProperty(o, 'x', { get() { return this.a + 1 }, enumerable: true }); return [JSON.stringify(o), Object.values(o).join(), JSON.stringify(Object.entries(o))] }`,
+  `export let f = () => { const o = { a: 1 }; Object.defineProperty(o, 'x', { get() { return this.a + 1 }, enumerable: true }); const p = { ...o }, q = Object.assign({ z: 0 }, o); o.a = 9; return [p.x, q.x, o.x, JSON.stringify(p), JSON.stringify(q)] }`,
+  `export let f = () => { const o = { a: 1 }; Object.defineProperty(o, 'x', { get() { return this.a + 1 }, enumerable: true }); const { x, ...rest } = o; const { a, ...r2 } = o; return [x, JSON.stringify(rest), JSON.stringify(r2)] }`,
+  `export let f = () => { let n = 0; const o = {}; Object.defineProperty(o, 'x', { get() { return n }, set(v) { n = v * 2 } }); o.x = 1; o.x += 3; o.x++; return [o.x, n] }`,
+  `export let f = () => { const o = {}; Object.defineProperties(o, { a: { get() { return 1 }, enumerable: true }, b: { value: 2, enumerable: true } }); return [o.a, o.b, o.a + o.b] }`,
+  `const gi = (t, all) => { for (var n in all) Object.defineProperty(t, n, { get: all[n], enumerable: true, configurable: true, set: (v) => all[n] = () => v }) }
+let ex = {}; gi(ex, { one: () => 1, two: () => g }); let g = (x) => x * 3
+export let f = () => { ex.one = 5; return [ex.one, ex.two(4), Object.keys(ex).join()] }`,
+  `var { defineProperty: bc, getOwnPropertyDescriptor: gd, keys: ks } = Object
+export let f = () => { const o = { q: 1 }; bc(o, 'z', { get() { return this.q * 7 }, enumerable: !0 }); return [o.z, ks(o).join(), gd(o, 'z').enumerable, gd(o, 'nope') === undefined] }`,
+  `class A { constructor() { this.v = 4; Object.defineProperty(this, 'dbl', { get: () => this.v * 2, set: (x) => { this.v = x } }) } m() { return this.dbl } }
+export let f = () => { const a = new A(); a.dbl = 6; return [a.dbl, a.m(), a.v] }`,
+  `function E() { this.l = {}; this.n = 2 } E.prototype.on = function (k, f) { this.l[k] = f; return this }
+export let f = () => { const e = new E(); Object.defineProperty(e, 'size', { get() { return this.n } }); e.n = 5; e.on('a', () => 1); return [e.size, Object.keys(e.l).join()] }`,
+  `export let f = () => { const a = [1, 2, 3]; Object.defineProperty(a, 'last', { get() { return this[this.length - 1] } }); a.push(9); return [a.last, a.length] }`,
+  `export let f = () => { const o = {}; Object.defineProperty(o, 'x', { get() { return undefined } }); return [o.x === undefined, o.x ?? 'd', o?.x, 'x' in o] }`,
+  `export let f = () => { const m = {}; const h = (name, get) => { Object.defineProperty(m, name, { get, enumerable: true }) }; h('aa', () => 1); h('bb', () => 2); return m.aa + m.bb + m['a' + 'a'] }`,
+  `export let f = () => { const o = { n: 0 }; Object.defineProperty(o, 'next', { get() { this.n++; return this.n } }); let s = 0; for (let i = 0; i < 5; i++) s += o.next; return [s, o.n] }`,
+  `export let f = () => { const o = {}; Object.defineProperty(o, 'x', { get() { throw new Error('boom') } }); try { return o.x } catch (e) { return e.message } }`,
+  `export let f = () => { const o = {}; Object.defineProperty(o, 'x', { get() { return 1 }, configurable: true }); delete o.x; o.x = 3; return [o.x, Object.keys(o).join()] }`,
+  `export let f = () => { const o = { deep: {} }; Object.defineProperty(o.deep, 'x', { get() { return 1 } }); const r = o.deep.x; const { deep: { x } } = o; return [r, x] }`,
+  `export let f = () => { const o = { a: 1 }; Object.defineProperty(o, 'x', { get() { return this.a + 1 }, enumerable: true }); Object.defineProperty(o, 'h', { get() { return 5 } }); const p = { ...o }; o.a = 9; return [p.x, p.h, o.h, Object.keys(p).join(), 'h' in p] }`,
+  `export let f = () => { const o = { a: 1, x: 2 }; Object.defineProperty(o, 'x', { get() { return this.a + 1 } }); const p = { ...o, z: 4 }; o.a = 9; return [p.x, o.x, p.z, JSON.stringify(p)] }`,
+  `export let f = () => { const o = { a: 1 }; const g = (o, k, v) => { o[k] = v }; g(o, 'x', 2); return [Object.values(o).join(), Object.entries(o).join(), Object.keys(o).join()] }`,
+  `export let f = () => { const o = { a: 1 }; Object.defineProperty(o, 'x', { value: 2, enumerable: true }); return [Object.values(o).join(), Object.entries(o).join(), Object.keys(o).join()] }`,
+  `var Bc = Object.create, { getPrototypeOf: gp, defineProperty: bc, getOwnPropertyNames: Mc } = Object
+export let f = () => { const o = { q: 1 }; bc(o, 'z', { get() { return this.q * 7 }, enumerable: !0 }); return [o.z, Mc(o).join()] }`,
+  `export let f = () => { const fs = [Object.defineProperty]; const o = { q: 1 }; fs[0](o, 'z', { get() { return this.q * 7 } }); return o.z }`,
+  `var { min, max: mx } = Math
+export let f = () => { const a = [3, 1]; return [min(a[0], a[1]), mx(...a)] }`,
+  `export let f = () => { const o = { a: 1 }; Object.defineProperty(o, 'x', { get() { return 1 }, enumerable: true }); Object.defineProperty(o, 'h', { get() { return 5 } }); return Object.getOwnPropertyNames(o).join() }`,
+]))

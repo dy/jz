@@ -18,7 +18,6 @@ const REJECTS = [
   ['with', 'export let f = (o) => {\n  with (o) { return x }\n}', 'line 2:3'],
   ['eval call', 'export let f = () => {\n  return eval("1")\n}', 'line 2:14'],
   ['const reassignment', 'const K = 1\nexport let f = () => {\n  K = 2\n  return K\n}', 'line 3:5'],
-  ['static-key delete', 'let obj = { x: 1 }\nexport let f = () => {\n  delete obj.x\n}', 'line 3:3'],
   ['strict dynamic key', 'export let f = (k) => {\n  let p = { x: 1 }\n  p[k] = 2\n  return p[k]\n}', 'line 3:8', { strict: true }],
   // the parser and the early errors
   ['syntax error', 'export let f = () => {\n  let x = 1 +\n}', 'line 2:13'],
@@ -29,13 +28,13 @@ const REJECTS = [
   ['export without binding', 'let a = 1\nexport { y }', 'line 2:1'],
   // a construct a lowering rewrote: class, generator, async, parameters, switch, loop
   ['class method', 'class A {\n  m(o) {\n    with (o) { return 1 }\n  }\n}\nexport let f = () => new A().m({})', 'line 3:5'],
-  ['generator body', 'let obj = { x: 1 }\nfunction* g() {\n  yield 1\n  delete obj.x\n}\nexport let f = () => g().next().value', 'line 4:3'],
-  ['async body', 'let obj = { x: 1 }\nexport let f = async () => {\n  await 1\n  delete obj.x\n  return 1\n}', 'line 4:3'],
+  ['generator body', 'let obj = { x: 1 }\nfunction* g() {\n  yield 1\n  with (obj) { return x }\n}\nexport let f = () => g().next().value', 'line 4:3'],
+  ['async body', 'let obj = { x: 1 }\nexport let f = async () => {\n  await 1\n  with (obj) { return x }\n}', 'line 4:3'],
   ['across an await', 'export let f = async (o) => {\n  await 1\n  with (o) { return 1 }\n}', 'line 3:3'],
   ['destructured parameter', 'export let f = ({ a, b }) => {\n  var x = a\n  return x + b\n}', 'line 2:3', { strict: true }],
   ['parameter default', 'export let f = (a = eval("1")) => a', 'line 1:25'],
   ['switch case', 'export let f = (k, o) => {\n  switch (k) {\n    case 1: with (o) { return 1 }\n  }\n  return 0\n}', 'line 3:13'],
-  ['for-of body', 'let obj = { x: 1 }\nexport let f = (xs) => {\n  for (const v of xs) {\n    delete obj.x\n  }\n}', 'line 4:5'],
+  ['for-of body', 'let obj = { x: 1 }\nexport let f = (xs) => {\n  for (const v of xs) {\n    with (obj) { return v }\n  }\n}', 'line 4:5'],
   // after the async runtime (jz:async) joined the program: never a position inside it
   ['after the runtime, prepare', 'export let f = async (x) => await x + 1\nexport let g = (o) => {\n  with (o) { return 1 }\n}', 'line 3:3'],
   ['after the runtime, emit', 'export let g = async (x) => await x\nexport let f = () => {\n  let a = [() => f32x4.splat(1.0)]\n  return f32x4.lane(a[0](), 0)\n}', 'line 3:29'],
@@ -49,7 +48,7 @@ const REJECTS = [
   ['a module a module imports', 'import { h } from "./a.js"\nexport let f = () => h()', './b.js:3:5',
     { modules: { './a.js': 'import { g } from "./b.js"\nexport let h = () => g() + 1', './b.js': 'const K = 1\nexport let g = () => {\n  K = 2\n  return K\n}' } }],
   ['a module with the runtime', 'import { g } from "./m.js"\nexport let f = () => g()', './m.js:4:3',
-    { modules: { './m.js': 'export let h = async () => 1\nexport let g = () => {\n  let obj = { x: 1 }\n  delete obj.x\n}' } }],
+    { modules: { './m.js': 'export let h = async () => 1\nexport let g = () => {\n  let obj = { x: 1 }\n  with (obj) { return x }\n}' } }],
   ['the program beside a module', 'import { g } from "./m.js"\nexport let f = (o) => {\n  with (o) { return g() }\n}', 'line 3:3',
     { modules: { './m.js': 'export let g = () => 1' } }],
   // text the compiler puts before the program

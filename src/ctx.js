@@ -837,6 +837,13 @@ export function reset(proto, globals, bridge) {
                          // reader and the property store dispatch these names on OBJECT/unknown
                          // receivers (module/core.js, src/compile/emit-assign.js).
     dynamicAccessorNames: null, // the subset a derived class installs dynamically (jzify/classes.js recordAccessor)
+    heldNames: null,     // Set of the names `Object.defineProperty` gives an accessor, a value in its property's place (src/std/objects.js),
+    open: false,         // the program is compiled in the open model: its prototypes are values (jzify/open-model.js, src/std/open.js),
+    describes: false,    // the program asks for a property's descriptor: a class's or a literal's accessor then needs the open model (jzify/index.js settle)
+    constructs: 0,       // what the module's `new` meets: a value that may be any function, a function that makes instances (jzify/transform.js HELD, MAKER)
+    openMembers: null,   // and the Set of names it stores one under
+    hostNames: true,     // `typeof process` is asked of the host (src/prepare/handlers.js hostNamed); false, settled as of a host without one
+    heldAny: false,      // and whether it may give one to a name only the run knows (evaluation-effects.js heldAccessor)
     literalAccessorNames: null, // the subset an object literal defines (jzify/classes.js lowerObjectLiteralAccessors):
                          // own enumerable properties, which enumeration lists by name (module/schema.js enumView)
     classMembers: null,  // a class kept as closures: its instance brand → the member slots enumeration hides (jzify/classes.js)
@@ -864,6 +871,7 @@ export function reset(proto, globals, bridge) {
     sso: true,        // Short ASCII string packing. Default on; flip off to A/B the heap-only path.
 
     // PROGRAM
+    wideBigint: false, // the source computes past 64 bits: its BigInts take any size (prepare/handlers.js needsWide)
     error: false,     // A jz Error/TypeError/…/EvalError value ever gets constructed
                       // (`new X(...)` or bare `X(...)`, any of the 7 built-in classes)
                       // anywhere in the program — prep()'s universal per-node scan sets

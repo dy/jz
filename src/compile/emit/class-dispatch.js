@@ -443,7 +443,8 @@ const closureInstanceof = () => {
         test = `(if (result i32) (call $__is_object (local.get $v))
         (then (i64.eq (call $__dyn_get_any (local.get $v) (i64.reinterpret_f64 ${print(ctx.core.emit['str'](mark))})) (i64.const ${ONE_BITS})))
         (else (i32.const 0)))`
-      } else if (method || (top ? ctx.funcs.noProto.has(fn) : ctx.closure.noProto?.has(idx))) {
+      } else if (method && !ctx.transform.openMembers || (top ? ctx.funcs.noProto.has(fn) : ctx.closure.noProto?.has(idx))) {
+        // (in the open model a function that reads its receiver may be a constructor's: std/open.js `__o_has` has asked its prototype)
         ctx.runtime.throws = true
         noProto ??= ctx.core.throwCode(ERR.INSTANCEOF_PROTOTYPE)
         deps.add('__is_object').add(noProto)

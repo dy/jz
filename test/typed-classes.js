@@ -92,6 +92,9 @@ class F extends Float64Array { sum() { let s = 0; for (const x of this) s += x; 
 export let f = () => { const l = [300, -7, 1.5, 4e9]; return [new A(l), new B(l), new C(l), new D(l), new E(l), new F(l)].map(x => x.sum() + ':' + x.slice(1).sum()).join() }`,
   'over a view of a resizable buffer': `class S extends Uint8Array { size() { return this.length } }
 export let f = () => { const b = new ArrayBuffer(4, { maxByteLength: 16 }), s = new S(b), t = new S(b, 1, 2); b.resize(12); s[11] = 5; const r = [s.size(), t.size(), s[11]]; b.resize(2); return [...r, s.size(), t.size()].join() }`,
+  // (`new` of a class over Buffer answers a Buffer, no instance of the class)
+  'over Buffer': `class M extends Buffer { first() { return this[0] } static twice(x) { return x * 2 } }
+export let f = () => { const m = new M(3); let e = ''; try { m.first() } catch (x) { e = x.name } return [m.length, m instanceof M, m instanceof Buffer, e, M.twice(4), M.from([1, 2]).length].join() }`,
   'three classes deep': `class A extends Uint8Array { a() { return 1 } z() { return 'A' } get n() { return this.length } }
 class B extends A { b() { return this.a() + 1 } z() { return 'B' + super.z() } }
 class C extends B { c() { return this.b() + this.n } z() { return 'C' + super.z() } }
@@ -128,6 +131,3 @@ test('class over a typed array: the host reads the typed array, over the instanc
   is([e.of(new Float32Array(3)), e.both().map(x => x.length)], ['false|3', [1, 2]])
 })
 
-test('class over a typed array: what is refused says why', () => {
-  throws(() => jz('class Mine extends Buffer { first() { return this[0] } }\nexport let f = () => new Mine(3).first()'), /class over Buffer/)
-})

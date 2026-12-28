@@ -32,6 +32,7 @@ import { typed, asF64, asI64, isErrorIR, ptrTypeEq, boxedPtrTypeEq, isNullish, U
 import { emit } from '../../bridge.js'
 import { errorCodeLiteral, ERR } from '../../../err-codes.js'
 import { stringHash } from '../../string-data.js'
+import { heldMember, openFn } from './open-objects.js'
 import { memberUses, definesToPrimitive, definesExoticToPrimitive, typedClassDefines, TO_PRIMITIVE_METHODS } from '../../member-uses.js'
 
 const T = '__jz_tp_'
@@ -68,6 +69,7 @@ export function synthesizeToPrimitive() {
     inc('__dyn_get_t_hm', '__dyn_get_t_h', '__ptr_type')
     const recv = asI64(emit(r))
     const args = [recv, asI64(emit(propLit)), ['call', '$__ptr_type', recv], ['i32.const', stringHash(propLit[1])]]
+    if (ctx.transform.open) return heldMember(r, propLit, typed(['f64.reinterpret_i64', ['call', '$__dyn_get_t_hm', ...args]], 'f64'))
     // Presence preserves an absent method separately from an own undefined.
     // The value lookup must then invoke any accessor, exactly once.
     return typed(['f64.reinterpret_i64', ['if', ['result', 'i64'],
@@ -129,7 +131,7 @@ export function synthesizeToPrimitive() {
   const step = (prop) => {
     // Only absence reaches inherited methods. A non-callable own slot skips
     // this method; an object result proceeds to the next lookup, after effects.
-    let inherited = prop === 'toString' ? ['return', ['str', '[object Object]']] : block()
+    let inherited = prop !== 'toString' ? block() : ['return', ctx.transform.openMembers?.has('@@toStringTag') ? callNode(openFn('__o_tag'), R) : ['str', '[object Object]']]
     if (regex && prop === 'toString') inherited = ['if', ['__tp_isregex', R], ['return', call('__tp_regex_string', R)], inherited]
     if (error && prop === 'toString') inherited = ['if', ['__tp_iserror', R], ['return', call('__tp_error_string', R)], inherited]
     if (date) inherited = ['if', ['__tp_isdate', R],

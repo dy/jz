@@ -78,6 +78,7 @@ function setupSelf(strict, optJSON, modulesJSON, host, buildJSON) {
   // own build graph into a later user compile.
   if (modulesJSON) ctx.module.importSources = JSON.parse(modulesJSON)
   if (build) {
+    if (build.open) ctx.transform.open = ctx.transform.heldAny = true
     configureDiagnostics(build)
     configureMemory(build)
     configureFixedMemory(build.fixedMemory)
@@ -460,6 +461,10 @@ function compileModule(source, strict, optJSON, modulesJSON, host, sourceType, b
 export default function compileSelf(source, strict, optJSON, modulesJSON, host, sourceType, buildJSON) {
   return watrCompile(compileModule(source, strict, optJSON, modulesJSON, host, sourceType, buildJSON))
 }
+
+/** Whether the source the last entry refused with `message` is to be compiled again with `buildJSON`'s `open`
+ *  (src/compiler.js compileInProcess does it for its caller; a refusal leaves this module by the host's catch). */
+export function reopens(message) { return jzify.reopens(message) }
 
 /**
  * Compile-time advisories variant: runs the same pipeline with the advisory sink

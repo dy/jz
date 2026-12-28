@@ -45,9 +45,11 @@ console.log('resolved self-compile graph…', Object.keys(profile.graph.modules)
 // The bootstrap profile's flags (collection compaction, helper counters) are internal ones.
 const wasm = compileInternal(profile.graph.code, {
   host: 'js', // The compiler artifact's host is independent of the test matrix.
+  _open: false, // (closed classes: source the closed model refuses is an error here, not a slower compiler)
   modules: profile.graph.modules,
   memory: profile.memory,
   optimize: profile.optimize,
+  _hostNames: false, // it is run without imports: no `process` to ask of (src/prepare/handlers.js hostNamed)
   _compactCollections: profile.compactCollections,
   helperCounters: profile.helperCounters,
   helperCallsites: profile.helperCallsites,

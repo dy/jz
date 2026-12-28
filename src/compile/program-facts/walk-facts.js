@@ -9,6 +9,7 @@
  */
 import { commaList, siteArgs, isFuncRef, isLiteralStr, MUTATE_OPS, extractParams, classifyParam, PARAM_KIND, PARAM_NAME, walkAst, STATIC_BASE } from '../../ast.js'
 import { ctx, getFactStore } from '../../ctx.js'
+import { accessorName } from '../../evaluation-effects.js'
 import { VAL } from '../../reps.js'
 import { nullishArm } from '../../kind.js'
 import { staticObjectProps } from '../../static.js'
@@ -292,7 +293,7 @@ const storesIntoLinked = (target, linked) => linked.size > 0 && Array.isArray(ta
   typeof target[1] === 'string' && linked.has(target[1]) && target[2] !== STATIC_BASE
 
 // Whether a store through `target` may call an accessor of the function it names (a class's static setter).
-const storeCalls = (target) => isFuncRef(target[1], ctx.funcs.names) && ctx.transform.accessorNames?.has(target[2]) === true
+const storeCalls = (target) => isFuncRef(target[1], ctx.funcs.names) && accessorName(target[2])
 
 /** Walk one AST root and accumulate program facts. Function bodies are WeakMap-cached
  *  so plan-phase rescans skip unchanged bodies after inlining/scalarization passes.

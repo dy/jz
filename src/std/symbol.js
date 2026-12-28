@@ -23,4 +23,13 @@ export let __sym_new = (description) => {
 }
 
 export let __sym_desc = (key) => descriptions.get(key)
+
+// \`Symbol.for(key)\` of a key only the run knows: the identity a literal call of the program has, else one made once.
+const registry = new Map()
+export let __sym_for = (key) => {
+  const text = \`\${key}\`
+  let symbol = __sym_interned(text) ?? registry.get(text)
+  if (symbol === undefined) registry.set(text, symbol = __sym_new(text))
+  return symbol
+}
 `

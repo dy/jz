@@ -24,6 +24,15 @@ const TYPED_ARRAYS = new Set(['Float64Array','Float32Array','Float16Array','Int3
 // Keep them in prepare/emit instead of folding them by broad object shape.
 const CORE_INSTANCEOF_ALLOW = new Set(['Array', 'Map', 'Set', 'ArrayBuffer', 'DataView', 'RegExp', ...TYPED_ELEM_NAMES, 'Float16Array', 'Uint8ClampedArray', ...ERR_CLASS_NAMES])
 
+// What the program constructs (ctx.transform.constructs): a value that may be any function, and a function a `new` of
+// which makes an instance. One of each and the closed model, where `new` of a value calls it, is not the program's.
+export const HELD = 1, MAKER = 2
+// Whether the code stores to a member of its `this` (its arrows' too).
+const storesThis = (n) => Array.isArray(n) && (MUTATE_OPS.has(n[0]) && Array.isArray(n[1]) && (n[1][0] === '.' || n[1][0] === '[]') && n[1][1] === 'this' ||
+  n[0] !== 'function' && n[0] !== 'function*' && n[0] !== 'class' && n.some((c, i) => i > 0 && storesThis(c)))
+// `2n`, `BigInt(x)`, and an operator's value over one.
+const writesBigInt = (n) => Array.isArray(n) && (n[0] === 'bigint' || n[0] === '()' && (n.length === 2 ? writesBigInt(n[1]) : n[1] === 'BigInt') ||
+  (n[0] === '+' || n[0] === '-' || n[0] === '*' || n[0] === '/' || n[0] === '%' || n[0] === '**' || n[0] === 'u-') && (writesBigInt(n[1]) || writesBigInt(n[2])))
 const isProto = n => Array.isArray(n) && n[0] === '.' && Array.isArray(n[1]) && n[1][0] === '.' && n[1][2] === 'prototype'
 // Builtins `new` rejects (builtinNonCtor in createTransform): the namespaces
 // themselves are no functions at all.
@@ -87,6 +96,7 @@ const arrowParams = params => Array.isArray(params) && params[0] === '()' ? para
  * @param {(prior:any) => void} opts.leaveBuiltinScope
  */
 let _gen = null
+const isNamePath = (n) => typeof n === 'string' || Array.isArray(n) && n[0] === '.' && typeof n[2] === 'string' && isNamePath(n[1])
 export const bindGenerators = (g) => { _gen = g }
 
 export function createTransform(opts) {
@@ -238,7 +248,8 @@ export function createTransform(opts) {
   // A function that reads `this` takes what its call hands it, as an object's method does (classes.js methodValue)
   const receives = (params, body) => usesThis(params) || usesThis(body)
   function hoistFnDecl(name, params, body, fn) {
-    if (receives(params, body)) return Object.assign(bindFn(name, withLoc(opts.receiving(params, body), fn), fn), { _hoisted: true })
+    if (receives(params, body)) maker(params, body)
+    if (receives(params, body)) return Object.assign(bindFn(name, withLoc(opts.receiving(params, body, 'function'), fn), fn), { _hoisted: true })
     const [p2, b2] = lowerArguments(params, functionBodyBlock(body))
     const decl = bindFn(name, ['=>', transformParams(p2), withLoc(wrapArrowBody(b2), fn)], fn)
     decl._hoisted = true
@@ -313,7 +324,7 @@ export function createTransform(opts) {
       const hoisted = [], rest = []
       // a function's statements fold their classes' prototype stores as the module's do (jzify/index.js)
       // (and their constructor functions fold to classes first, as the module's: es5.js)
-      const stmts = fnDepth > 0 ? foldPrototypeStores(foldConstructors(args)) : args
+      const stmts = fnDepth > 0 && (!ctx.transform.open || _gen?.iterProto?.std) ? foldPrototypeStores(foldConstructors(args)) : args
       // A class folded from a function declaration is declared where the function was, above
       // the list's statements: a `new` of it ahead of its declaration finds it. (The module's
       // is a schema, declared above already, or a function prepare lifts.)
@@ -444,10 +455,24 @@ export function createTransform(opts) {
     const read = prototypeRead(n)
     if (read) return read[1] === 'constructor' ? read[0] : opts.prototypeMember(read[0], read[1])
     if (prototypeOf(n)) return ['{}', null]
+    if ((n[0] === '.' || n[0] === '?.') && n[2] === 'prototype' && !opts.builtinRoot(n[1])) opts.outside(JC.prototypeValue)
+    if ((n[0] === '.' || n[0] === '?.') && n[2] === '__proto__') opts.outside(JC.protoValue)
+    if (n[0] === '.' && n[1] === 'Reflect' && !ctx.transform.open && !shadowsBuiltin('Reflect')) opts.outside(JC.reflect)
   }
+  // `{ __proto__: p }` names what the literal inherits from, no property of its own (ECMA-262 B.3.1): null is nothing.
+  const withoutProto = (args) => {
+    const items = Array.isArray(args[0]) && args[0][0] === ',' ? args[0].slice(1) : args
+    const at = items.findIndex(p => Array.isArray(p) && p[0] === ':' && p[1] === '__proto__')
+    if (at < 0) return args
+    if (!(Array.isArray(items[at][2]) && items[at][2][0] == null && items[at][2][1] === null)) opts.outside(JC.protoValue)
+    const rest = items.filter((_, i) => i !== at)
+    return rest.length > 1 ? [[',', ...rest]] : rest.length ? rest : [null]
+  }
+  // A function that stores to its `this` may be a constructor: one that only its name's `new` or a value's tells.
+  const maker = (params, body) => { if (storesThis(params) || storesThis(body)) ctx.transform.constructs |= MAKER }
 
   const handlers = {
-    '.'(obj, prop) { return member(['.', obj, prop]) },
+    '.'(obj, prop) { return obj === 'Symbol' && prop === 'for' && _gen && !_gen.iterProto?.std && !shadowsBuiltin('Symbol') ? '__sym_for' : member(['.', obj, prop]) },
     '?.'(obj, prop) { return member(['?.', obj, prop]) },
     '?.[]'(obj, key) { return member(['?.[]', obj, key]) ?? prototypeAsked(obj) },
     'in'(key, obj) { prototypeAsked(obj) },
@@ -514,6 +539,15 @@ export function createTransform(opts) {
           return [',', ['()', '__job', [',', fn, [null, 0], extra.length ? [',', ...extra, 'undefined'] : 'undefined']], 'undefined']
         }
       }
+      // `x.nextTick(f, …args)` where `x` may be the host's `process` is the runtime's (src/std/tick.js): the ticks
+      // run ahead of the promise jobs, and an argument stays the program's own value, not the host's copy of it.
+      if (_gen && !_gen.iterProto?.std && opts.hostTicks() && Array.isArray(callee) && callee[0] === '.' && callee[2] === 'nextTick' && isNamePath(callee[1]) && rest.length) {
+        const named = callee[1] === 'process', own = named && !shadowsBuiltin('process'), items = rest[0] == null ? [] : Array.isArray(rest[0]) && rest[0][0] === ',' ? rest[0].slice(1) : [rest[0]]
+        if (own || !named && !(Array.isArray(items[0]) && items[0][0] === '...')) {
+          const [fn = [null, undefined], ...given] = items.map(transform), at = transform(callee[1])
+          return ['()', '__tick', [',', own ? [null, true] : ['===', at, 'process'], own ? [null, null] : at, fn, ['[]', given.length === 0 ? null : given.length === 1 ? given[0] : [',', ...given]]]]
+        }
+      }
       // `Object.defineProperties(o, { k: d, … })` with a literal map is each
       // property's `Object.defineProperty(o, 'k', d)` in order, and `o`; with
       // another, each of the keys the map has when the call runs.
@@ -542,6 +576,14 @@ export function createTransform(opts) {
         if (first != null && first !== 'undefined' && !(Array.isArray(first) && first[0] == null && first.length === 2))
           return ['()', '__sym_new', ...rest.map(a => a == null ? a : transform(a))]
       }
+      // A key only the run knows is interned there too.
+      if (Array.isArray(callee) && callee[0] === '.' && callee[1] === 'Symbol' && callee[2] === 'for' && _gen && !_gen.iterProto?.std && !shadowsBuiltin('Symbol')) {
+        const first = Array.isArray(rest[0]) && rest[0][0] === ',' ? rest[0][1] : rest[0]
+        return Array.isArray(first) && first[0] === 'str' || Array.isArray(first) && first[0] == null && typeof first[1] === 'string' ? ['()', callee, ...rest]
+          : ['()', '__sym_for', ...rest.map(a => a == null ? a : transform(a))]
+      }
+      // `RegExp(x)` makes a pattern as `new` does (22.2.4.1)
+      if (callee === 'RegExp' && !shadowsBuiltin('RegExp')) return ['new', ['()', 'RegExp', ...rest.map(a => a == null ? a : transform(a))]]
       // URLSearchParams rides the jz-source std module `jz:usp` (src/std/usp.js);
       // `new URLSearchParams(x)` unwraps to this same call via the `new` handler.
       if (callee === 'URLSearchParams' && !shadowsBuiltin('URLSearchParams') && _gen) {
@@ -619,7 +661,8 @@ export function createTransform(opts) {
     'function'(name, params, body) {
       const own = receives(params, body), [p2, b2] = own ? [] : lowerArguments(params, functionBodyBlock(body))
       // (a method's shorthand parses with no name: it has no `prototype`)
-      const arrow = own ? opts.receiving(params, body) : ['=>', transformParams(p2), wrapArrowBody(b2)]
+      if (own && name !== null) maker(params, body)
+      const arrow = own ? opts.receiving(params, body, 'function') : ['=>', transformParams(p2), wrapArrowBody(b2)]
       if (name === null) prototypeless(arrow, params)
       // The name of a named function expression binds only inside its body. A
       // body that never mentions it (`fn.coefs = function coefs () {}`, named
@@ -718,13 +761,20 @@ export function createTransform(opts) {
     'new'(ctor, ...cargs) {
       const name = Array.isArray(ctor) && ctor[0] === '()' && ctor.length > 2
         ? groupedName(ctor[1]) : groupedName(ctor)
+      // A URL the run gives the text of is the host's to read; `new URL('./x', import.meta.url)` is a text of the build.
+      if (name === 'URL' && !shadowsBuiltin('URL') && ctx.transform.targetProfile?.envImports && !ctx.transform.strict) {
+        const given = Array.isArray(ctor) && ctor[0] === '()' ? ctor[2] : null, args = given == null ? [] : Array.isArray(given) && given[0] === ',' ? given.slice(1) : [given]
+        const base = args[1]
+        if (!(Array.isArray(base) && base[0] === '.' && base[2] === 'url' && Array.isArray(base[1]) && base[1][0] === '.' && base[1][1] === 'import' && base[1][2] === 'meta'))
+          return ['()', '__host_new', [',', transform(['.', 'globalThis', 'URL']), ...args.map(transform)]]
+      }
       // Preserve `new` for native constructors the compiler resolves under its own
       // `new` handler (prepare/index.js): typed arrays/Array/RegExp need the `new`
       // form, and `new URL(rel, import.meta.url)` lowers to a static href string there.
       // User classes (lowered to factory arrows by jzify) become plain calls below.
       if (typeof name === 'string' && (TYPED_ARRAYS.has(name) || name === 'Array' ||
           name === 'SharedArrayBuffer' || name === 'RegExp' || name === 'URL'))
-        return ['new', transform(ctor), ...cargs.map(transform)]
+        return ['new', name === 'RegExp' && Array.isArray(ctor) ? ['()', 'RegExp', ...ctor.slice(2).map(a => a == null ? a : transform(a))] : transform(ctor), ...cargs.map(transform)]
       // paren-less `new URLSearchParams` (ctor arrives as a bare string —
       // the call-node form unwraps through the '()' handler below)
       if (name === 'URLSearchParams' && !shadowsBuiltin('URLSearchParams') && typeof ctor === 'string' && _gen) {
@@ -754,10 +804,12 @@ export function createTransform(opts) {
       // its frame (generators.js `frames`): read twice, which reads nothing else.
       const field = Array.isArray(callee) && callee[0] === '.' && callee.length === 3 && typeof callee[2] === 'string' && _gen?.isFrame?.(callee[1]) ? callee[2] : null
       if ((typeof callee === 'string' && opts.isValue?.(callee) && !opts.programCallable?.(callee) || field != null) && !opts.classBrand(field ?? callee)
-          && ctx.transform.targetProfile?.envImports && !ctx.transform.strict)
+          && ctx.transform.targetProfile?.envImports && !ctx.transform.strict && (ctx.transform.constructs |= HELD))
         return ['?', ['__ptr_is', callee, [null, PTR.EXTERNAL]],
           ['()', '__host_new', [',', callee, ...items.map(transform)]],
           ['()', callee, items.length ? [',', ...items.map(transform)] : null]]
+      if (typeof name === 'string' && opts.makesInstance(name)) opts.outside(JC.newOrdinary)
+      if (typeof name !== 'string' || opts.isValue?.(name) && !opts.classBrand(name) && !opts.ordinaryFunction(name)) ctx.transform.constructs |= HELD
       if (Array.isArray(ctor) && ctor[0] === '()') return transform(ctor)
       return ['()', transform(ctor), ...(cargs.length ? cargs.map(transform) : [null])]
     },
@@ -801,6 +853,10 @@ export function createTransform(opts) {
       // Prepare owns namespace aliases and rejects unsupported constructor values.
       return ['instanceof', t, transform(ctor)]
     },
+
+    // A power of BigInts, told by what is written: a multiplication a bit of the exponent (src/std/bigint.js)
+    '**'(a, b) { if (writesBigInt(a) || writesBigInt(b)) return ['()', '__big_pow', [',', transform(a), transform(b)]] },
+    '**='(a, b) { if (typeof a === 'string' && writesBigInt(b)) return ['=', a, ['()', '__big_pow', [',', a, transform(b)]]] },
 
     'if'(cond, then, els) {
       const out = ['if', transform(cond), transformStatement(then)]
@@ -886,6 +942,7 @@ export function createTransform(opts) {
 
     // Braces in an expression's position: an object literal (a statement's go to transformBlock).
     '{}'(...args) {
+      args = withoutProto(args)
       const withAccessors = opts.lowerObjectLiteralAccessors?.()(args)
       if (withAccessors) args = withAccessors
       const loweredObject = lowerObjectLiteralThis(args)

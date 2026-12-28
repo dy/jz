@@ -134,7 +134,8 @@ export function ptrOffsetIR(valIR, valType) {
       valIR[1][2]?.[0] === 'i64.extend_i32_u') return valIR[1][2][1]
   if ((valIR.ptrKind === VAL.ARRAY || GROWABLE_KINDS.has(valType)) && !ctx.transform.optimize?.leanRuntime) return fwdOffsetIR(valIR)
   inc('__ptr_offset')
-  return ['call', '$__ptr_offset', ['i64.reinterpret_f64', valIR]]
+  // (a number an arm the class test never takes hands on may stand in an i32)
+  return ['call', '$__ptr_offset', ['i64.reinterpret_f64', valIR.type === 'i32' && valIR.ptrKind == null ? ['f64.convert_i32_s', valIR] : valIR]]
 }
 
 /** The words of a container's header, below its data at `base`: its length or size at -8 (a typed

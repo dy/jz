@@ -13,8 +13,8 @@ import { fold } from 'watr/optimize'
 import { ERR } from '../../../err-codes.js'
 import { ctx, err, inc } from '../../ctx.js'
 import {
-  asF64, asI64, asIs, boxBigInt, canonicalNumberIR, coerceAtomsToNum, forkBigint, fromI64, holdBigint, isBigIntBox,
-  rawBigInt, readI64, taggedBigint, temp, tempI64, throwCodeIR, toldBigint, toNumF64, typed, unboxBigInt,
+  asF64, asI64, asIs, boxBigInt, canonicalNumberIR, coerceAtomsToNum, forkBigint, fromI64, holdBigint, isBigIntBox, payloadOp,
+  rawBigInt, readI64, taggedBigint, temp, tempI64, throwCodeIR, toldBigint, toNumF64, typed, unboxBigInt, wideBig,
 } from '../../ir.js'
 import { ACCESSOR_GET } from '../../ast.js'
 import { mayConvert } from '../../kind-traits.js'
@@ -195,7 +195,7 @@ export function numericStep(node, fn, old) {
     ['local.set', `$${t}`, asF64(taggedBigint(emit(node)))],
     ...(converts(node) ? [['local.set', `$${t}`, primitiveOf(value)]] : []),
     ['if', ['result', 'f64'], isBigIntBox(value, t),
-      ['then', ...(old ? [['local.set', `$${old}`, value]] : []), boxBigInt([`i64.${fn}`, unboxBigInt(value), ['i64.const', 1]])],
+      ['then', ...(old ? [['local.set', `$${old}`, value]] : []), boxBigInt(payloadOp(fn, unboxBigInt(value), ['i64.const', 1]))],
       ['else', [`f64.${fn}`, old ? ['local.tee', `$${old}`, number] : number, ['f64.const', 1]]]]], 'f64')
 }
 
@@ -203,6 +203,7 @@ export function numericStep(node, fn, old) {
 // (which an optimizer may remove when unused). Capture both operands before
 // checking. Division by -1 negates in the signed-i64 lane, including INT64_MIN.
 export function bigIntDivIR(op, av, right) {
+  if (wideBig()) return payloadOp(op === '/' ? 'div_s' : 'rem_s', av, right)
   // Ask the shared folder before demanding runtime: even -1n lowers through
   // subtraction. Later DCE cannot undo data/schema registration.
   const bv = fold(right)
@@ -233,6 +234,7 @@ export function bigIntDivIR(op, av, right) {
 // INT64_MIN still counts as a far shift. Capture both operands in source order,
 // including when the result is zero or the RHS writes the LHS binding.
 export function bigIntShiftIR(op, av, bv) {
+  if (wideBig()) return payloadOp(op === '<<' ? 'shl' : 'shr', av, bv)
   const a = tempI64('bshiftA'), b = tempI64('bshiftN')
   const getA = ['local.get', `$${a}`], getB = ['local.get', `$${b}`]
   const shift = (fn, count) => {

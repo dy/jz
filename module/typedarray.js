@@ -17,7 +17,7 @@ import print from 'watr/print'
  * @module typed
  */
 
-import { typed, asF64, asI32, asI32Sat, asI64, toInt32, i32Narrowed, i32Word, f64Range, toNumF64, coerceNullishToNum, coerceAtomsToNum, numberNanIR, canonicalNumberIR, numberOfCanonIR, uncanonIR, NULL_NAN, UNDEF_NAN, TOMB_NAN, TRUE_NAN, FALSE_NAN, allocPtr, walk, rawBigInt, toldBigint, behind, isBigIntBox, mkPtrIR, ptrOffsetIR, ptrTypeEq, boxedPtrTypeEq, temp, tempI32, tempI64, undefExpr, throwTypeErrorIR, throwCodeIR as throwCodeCall, truthyIR, isLit, isConst, isPureIR, litVal, freshId, readI64, unboxBigInt, fromI64, isNullish, isUndef, lenWord, storeLen } from '../src/ir.js'
+import { typed, asF64, asI32, asI32Sat, asI64, toInt32, i32Narrowed, i32Word, f64Range, toNumF64, coerceNullishToNum, coerceAtomsToNum, numberNanIR, canonicalNumberIR, numberOfCanonIR, uncanonIR, NULL_NAN, UNDEF_NAN, TOMB_NAN, TRUE_NAN, FALSE_NAN, allocPtr, walk, rawBigInt, toldBigint, behind, isBigIntBox, mkPtrIR, ptrOffsetIR, ptrTypeEq, boxedPtrTypeEq, temp, tempI32, tempI64, undefExpr, throwTypeErrorIR, throwCodeIR as throwCodeCall, truthyIR, isLit, isConst, isPureIR, litVal, freshId, readI64, unboxBigInt, fromI64, isNullish, isUndef, lenWord, storeLen, payloadOf, payloadWord, wideBig } from '../src/ir.js'
 import { isReassigned, T, ASSIGN_OPS, walkAst, some, every, REFS_THROUGH_ARROWS, nodeKey, callNode } from '../src/ast.js'
 import { emit, storedValue, idx, deps, call, positionArgs } from '../src/bridge.js'
 import { markTyped, markHeader } from '../src/ir/mem-alias.js'
@@ -581,11 +581,15 @@ export default (ctx) => {
     : typed(['if', ['result', 'f64'], isUndef(typed(['local.get', `$${t}`], 'f64')),
       ['then', ['local.get', `$${t}`]], ['else', indexArg(t, kind)]], 'f64')
 
+  // (its elements are 64-bit words, read and stored as payloads: not yet where a payload may be a handle)
+  const refuseWide = (name) => { if (name.startsWith('Big') && wideBig()) err(`${name} is not supported in a program whose BigInts pass 64 bits: read and write its words through a DataView`) }
+
   // Constructor: new Float64Array(len) | new F64Array(arr) | new F64Array(buf) | new F64Array(buf, off, len)
   for (const [name, elemType] of Object.entries(TYPED_ELEM_CODE)) {
     const aux = typedAux(name)
     const stride = STRIDE[elemType]
     ctx.core.emit[`new.${name}`] = (lenExpr, offsetExpr, lenExpr2, ofClass) => {
+      refuseWide(name)
       // a class's constructor: the view, then the class it is an instance of
       if (ofClass != null) {
         inc('__view_of_class')
@@ -1449,6 +1453,7 @@ export default (ctx) => {
           ctx.module.include('number'); ctx.runtime.throws = true; inc('__to_bigint_strict')
           v = ['i64.reinterpret_f64', ['call', '$__to_bigint_strict', asI64(input.value)]]
         }
+        v = payloadWord(v)
       } else {
         const number = asF64(toNumF64(input.node, input.value))
         if (half) { inc('__f64_to_f16'); v = ['call', '$__f64_to_f16', number] }
@@ -1511,7 +1516,7 @@ export default (ctx) => {
       const toF64 = (raw) => {
         if (rt === 'f64') return canonNaN(raw)
         if (rt === 'f32') return canonNaN(typed(['f64.promote_f32', raw], 'f64'))
-        if (rt === 'i64') return typed(['f64.reinterpret_i64', raw], 'f64')
+        if (rt === 'i64') return typed(['f64.reinterpret_i64', payloadOf(raw, !sg)], 'f64')
         return typed(sg ? ['f64.convert_i32_s', raw] : ['f64.convert_i32_u', raw], 'f64')
       }
 
@@ -1537,7 +1542,7 @@ export default (ctx) => {
         if (rt === 'f64') {
           return toF64(typed(['f64.reinterpret_i64', bswap64I64(typed(['i64.load', addr], 'i64'))], 'f64'))
         }
-        return typed(['f64.reinterpret_i64', bswap64I64(typed(['i64.load', addr], 'i64'))], 'f64')
+        return toF64(typed(bswap64I64(typed(['i64.load', addr], 'i64')), 'i64'))
       }
 
       const le = staticLE(leNode)
@@ -1568,7 +1573,7 @@ export default (ctx) => {
             if (rt === 'f64') {
               return toF64(typed(['f64.reinterpret_i64', bswap64I64(typed(['i64.load', a], 'i64'))], 'f64'))
             }
-            return typed(['f64.reinterpret_i64', bswap64I64(typed(['i64.load', a], 'i64'))], 'f64')
+            return toF64(typed(bswap64I64(typed(['i64.load', a], 'i64')), 'i64'))
           })())]]], 'f64'))
     }
   }

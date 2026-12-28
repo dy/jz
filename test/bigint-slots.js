@@ -182,3 +182,36 @@ test('BigInt: an element a spliced function reads last keeps its value', () => {
   const want = oracle(src)
   for (const optimize of levels(0, 2, 3)) { const got = run(src, { optimize }); is(got.f(), want.f(), `O${optimize}`); is(got.g(), want.g(), `O${optimize}`) }
 })
+
+// A parameter a guard proves a BigInt holds a box: what is copied from it (`let b = v`) or handed back is the word where the
+// plan keeps words. The box's address was read as the BigInt.
+test('bigint slots: a copy of a parameter a guard proves', () => {
+  const rows = [
+    ['a power', `const pw = (base, exponent) => { if (typeof base !== 'bigint') throw 1; let out = 1n, b = base, e = exponent; while (e > 0n) { if ((e & 1n) === 1n) out = out * b; e = e >> 1n; if (e > 0n) b = b * b } return out }; export let f = (b = 3n) => { let c = b; c = pw(c, 5n); return String(c) }`],
+    ['an operator', `const pw = (base) => { if (typeof base !== 'bigint') throw 1; let b = base; return b * b }; export let f = (b = 3n) => { let c = pw(b); return String(c) }`],
+    ['a negation', `const pw = (base) => { if (typeof base !== 'bigint') throw 1; let b = base; return -b }; export let f = (b = 3n) => { let c = pw(b); return String(c) }`],
+    ['by a binding', `const pw = (base) => { if (typeof base !== 'bigint') throw 1; let b = base; const q = b * b; return q }; export let f = (b = 3n) => { let c = pw(b); return String(c) }`],
+    ['bits', `const pw = (base) => { if (typeof base !== 'bigint') throw 1; let b = base; return b & b }; export let f = (b = 3n) => String(pw(b))`],
+    ['under the guard', `const pw = (base) => { if (typeof base === 'bigint') { let b = base; return b * b } return 0n }; export let f = (b = 3n) => String(pw(b))`],
+    ['handed on by a name', `const h = (x) => x * 2n, pw = (base) => { if (typeof base !== 'bigint') throw 1; let b = base; const q = b * b; return h(q) }; export let f = (b = 3n) => { let c = pw(b); return String(c) }`],
+    ['into a module binding', `let G = 0n; const pw = (base) => { if (typeof base !== 'bigint') throw 1; let b = base; G = b * b; return 1 }; export let f = (b = 3n) => { pw(b); return String(G + 1n) }`],
+    ['handed on', `const h = (x) => x * 2n, pw = (base) => { if (typeof base !== 'bigint') throw 1; let b = base; return h(b * b) }; export let f = (b = 3n) => { let c = pw(b); return String(c) }`],
+    ['a second store', `const pw = (base) => { if (typeof base !== 'bigint') throw 1; let b = base; let o = 5n; o = b * b; return o }; export let f = (b = 3n) => { let c = pw(b); return String(c) }`],
+    ['into a field', `const pw = (base) => { if (typeof base !== 'bigint') throw 1; let b = base; const o = { k: 1n }; o.k = b * b; return o.k + 1n }; export let f = (b = 3n) => { let c = pw(b); return String(c) }`],
+    ['stepped', `const pw = (base) => { if (typeof base !== 'bigint') throw 1; let b = base; let s = b * b; s += 1n; s++; return s }; export let f = (b = 3n) => { let c = pw(b); return String(c) }`],
+    ['into a typed array', `const pw = (base) => { if (typeof base !== 'bigint') throw 1; let b = base; const a = new BigInt64Array(1); a[0] = b * b; return a[0] }; export let f = (b = 3n) => { let c = pw(b); return String(c) }`],
+    ['compared', `const pw = (base) => { if (typeof base !== 'bigint') throw 1; let b = base; const q = b * b; return q > 8n ? q : 0n }; export let f = (b = 3n) => { let c = pw(b); return String(c) }`],
+    ['in a loop, of a binding stored twice', `const pw = (base) => { if (typeof base !== 'bigint') throw 1; let b = base, i = 0; while (i < 2) { b = b * b; i++ } return b }; export let f = (b = 3n) => { let c = b; c = pw(c); return String(c) }`],
+    ['an operator, of a binding stored twice', `const pw = (base) => { if (typeof base !== 'bigint') throw 1; let b = base; return b * b }; export let f = (b = 3n) => { let c = b; c = pw(c); return String(c) }`],
+    ['handed back', `const pw = (base) => { if (typeof base !== 'bigint') throw 1; return base }; export let f = (b = 3n) => { let c = b; c = pw(c); return String(c) }`],
+  ]
+  for (const optimize of levels(0, 2, 3)) for (const [name, src] of rows) is(run(src, { optimize }).f(), oracle(src).f(), `${name} at ${optimize}`)
+})
+
+test('bigint slots: a power', () => {
+  const src = `export let f = (b = 3n) => { let c = b; c **= 5n; return String(c) + String(b ** 2n) }
+export let g = (b = 3) => { try { return String(b ** 5n) } catch (e) { return e.name + ': ' + e.message } }
+export let h = () => { let b = 3n; for (let i = 0; i < 3; i++) b = b ** 2n; return String(b) }`
+  const want = oracle(src)
+  for (const optimize of levels(0, 2, 3)) { const got = run(src, { optimize }); for (const k of ['f', 'g', 'h']) is(got[k](), want[k](), `${k} at ${optimize}`) }
+})

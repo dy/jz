@@ -72,9 +72,11 @@ export function schemaSections(root, { schemas, fieldContracts, namedUses, error
   const custom = (name, payload) => { const c = push(root, node(intern('@custom'))); push(c, str(`"${name}"`)); push(c, bytes(payload)) }
   if (used.size) {
     const out = []
+    // (a layout nothing makes keeps its place under its number, a name no other layout of the module may have: `{ 1: x }` has it)
+    const alone = new Set(schemas.filter((props, id) => used.has(id) && props.length === 1).map(props => props[0]))
     varint(out, schemas.length)
     schemas.forEach((props, id) => {
-      const live = used.has(id) ? props : [String(id)]
+      const live = used.has(id) ? props : [(alone.has(String(id)) ? '\0' : '') + id]
       varint(out, live.length)
       for (const p of live) encProp(out, p)
     })
@@ -118,7 +120,7 @@ export function schemaSections(root, { schemas, fieldContracts, namedUses, error
   if (regexes.length) {
     const out = []
     varint(out, regexes.length)
-    for (const [sid, [pattern, flags]] of regexes) { varint(out, sid); encStr(out, JSON.stringify(pattern)); encStr(out, flags) }
+    for (const [sid, [pattern, flags]] of regexes) { varint(out, sid); encStr(out, JSON.stringify(pattern)); encStr(out, flags ?? '') }
     custom('jz:regexp', out)
   }
   // A layout with an object literal's accessor (src/ast.js layoutView): the

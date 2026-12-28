@@ -397,10 +397,8 @@ test('a mixed Boolean and Number binding used for truthiness only keeps the raw 
   ok(result, 'should produce output')
 })
 
-test('error: unknown op produces readable message', () => {
-  let error
-  try { compile('export let f = () => new.target') } catch (e) { error = e }
-  ok(error, 'should throw')
+test('error: new.target outside a function is an early error (ECMA-262 16.2.1.1)', () => {
+  for (const src of ['export let f = () => new.target', 'let x = new.target; export let f = () => x']) throws(src, 'new.target outside a function', src)
 })
 
 test('error: invalid host option', () => {
@@ -792,10 +790,6 @@ test('generators: empty generator runs (immediately done)', () => {
 })
 test('prohibited: yield* (v1)', () =>
   throws('let g = () => { let x = yield* a; return x }; export let f = () => 1', 'yield*', 'yield* should error cleanly'))
-test('prohibited: new.target', () =>
-  throws('function C() { return new.target ? 1 : 0 }; export let f = () => C()', 'new.target', 'new.target should error cleanly'))
-test('prohibited: #field in obj brand check', () =>
-  throws('class A { #x = 1; static has(o) { return #x in o } }; export let f = () => A.has(new A()) ? 1 : 0', 'brand', 'brand check should error cleanly'))
 test('prohibited: String.raw (parser keeps only cooked strings)', () =>
   throws('export let f = () => String.raw`a\\nb`.length', 'String.raw', 'String.raw should error, not fold cooked-as-raw'))
 test('strict rejects: switch', () =>
@@ -1180,17 +1174,15 @@ test('instanceof: primitive wrapper probes include nullish values and primitive 
 
 // A binding that holds a constructor (`var OBJECT = Object`, `const Q = K`)
 // names none by its spelling: `({}) instanceof OBJECT` folded to false. An
-// alias of a builtin constructor rejects: its instances are not told apart by a
-// run-time test, as an ordinary function's (`new` of one calls it) are not.
+// alias of a builtin constructor, and an ordinary function, tell their
+// instances apart in the open model (jzify/open-model.js).
 test('instanceof: a binding holding a constructor is not told apart by its spelling', () => {
-  for (const [src, want] of [
-    [`export let f = () => { const O = Object; return 'o' instanceof O }`, false],
-    [`var OBJECT = Object\nexport let f = () => ({}) instanceof OBJECT`, true],
-    [`export let f = () => { var OBJECT = Object; var OBJECT = Object; return ({}) instanceof OBJECT }`, true],
-    [`class K { constructor() { this.a = 1 } }\nconst Q = K\nexport let f = () => new K() instanceof Q`, true],
-    [`const E = 4\nexport let f = () => { try { return 1 instanceof E } catch (e) { return e.name } }`, 'TypeError'],
-  ]) for (const optimize of levels(0, 2, 3)) is(jz(src, { optimize }).exports.f(), want, `${src.split('\n').pop()} O${optimize}`)
   for (const src of [
+    `export let f = () => { const O = Object; return 'o' instanceof O }`,
+    `var OBJECT = Object\nexport let f = () => ({}) instanceof OBJECT`,
+    `export let f = () => { var OBJECT = Object; var OBJECT = Object; return ({}) instanceof OBJECT }`,
+    `class K { constructor() { this.a = 1 } }\nconst Q = K\nexport let f = () => new K() instanceof Q`,
+    `const E = 4\nexport let f = () => { try { return 1 instanceof E } catch (e) { return e.name } }`,
     `const E = TypeError\nexport let f = () => new E('x') instanceof E`,
     `const E = TypeError\nexport let f = () => 1 instanceof E`,
     `const A = Array\nexport let f = () => [1] instanceof A`,
@@ -1198,7 +1190,7 @@ test('instanceof: a binding holding a constructor is not told apart by its spell
     `function C() { return {} }\nexport let f = () => new C() instanceof C`,
     `const C = function () {}\nexport let f = () => ({}) instanceof C`,
     `export let f = () => { class N {}\nreturn new N() instanceof N }`,
-  ]) throws(src, 'instanceof: unsupported right-hand side', src.split('\n').pop())
+  ]) for (const optimize of levels(0, 2, 3)) is(jz(src, { optimize }).exports.f(), oracle(src).f(), `${src} O${optimize}`)
 })
 
 // A function value answers as OrdinaryHasInstance does with its `prototype`
@@ -1634,6 +1626,9 @@ test('errors: a reference nothing resolves names the function it stands in', () 
   is(askerOf(module, 'f')?.[1], '$h', 'the caller, not the function itself')
   is(askerOf(module, 'k')?.[1], '$t', 'a reference by value')
   is(askerOf(module, 'nope'), null, 'no function asks')
+  module.push(['func', '$u', ['local', '$y', 'f64'], ['local.set', '$y', ['local.get', '$x']]])
+  is(askerOf(module, 'x', 'local')?.[1], '$u', 'a local of another function\'s name')
+  is(askerOf(module, 'y', 'local'), null, 'a local the function declares')
 })
 
 

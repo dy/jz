@@ -1458,7 +1458,7 @@ const validateClass = (node, cx, walk, source) => {
     }
     if (m.kind === 'static-block') {
       const staticCx = { ...cx, strict: true, staticBlock: true, privateNames: privateSet,
-        functionDepth: 0, loop: 0, switchDepth: 0, labels: new Map() }
+        newTarget: true, functionDepth: 0, loop: 0, switchDepth: 0, labels: new Map() }
       validateScopeNames(m.member[1], staticCx, 'block')
       walk(m.member[1], staticCx, true)
       continue
@@ -1467,7 +1467,7 @@ const validateClass = (node, cx, walk, source) => {
       fail("class field initializer cannot contain 'arguments'")
     if (m.value) {
       const value = sourceAsync && isNode(m.value) && m.value[0] === '=>' ? ['async', m.value] : m.value
-      walk(value, { ...cx, strict: true, classBody: true, privateNames: privateSet })
+      walk(value, { ...cx, strict: true, classBody: true, newTarget: true, privateNames: privateSet })
     }
   }
 }
@@ -1781,6 +1781,8 @@ export function validateEarlyErrors(ast, source, sourceType = 'jz', sourceBase =
     if (op === 'await' && node[1] == null && (cx.async || cx.staticBlock))
       fail("'await' cannot be used as an identifier in this context")
     if (op === 'return' && cx.functionDepth === 0) fail('return outside a function')
+    // (an arrow has the one of the code around it: ECMA-262 16.1.1, 16.2.1.1)
+    if (op === 'new.target' && !cx.newTarget) fail('new.target outside a function')
     if (op === 'break') {
       const label = node[1]
       if (label != null ? !cx.labels.has(label) : !(cx.loop || cx.switchDepth))
@@ -1849,14 +1851,14 @@ export function validateEarlyErrors(ast, source, sourceType = 'jz', sourceBase =
       for (let i = 0; i < params.length; i++) {
         const p = params[i]
         if (isNode(p) && p[0] === '...' && i !== params.length - 1) fail('rest parameter must be last')
-        const paramCx = { ...cx, strict, generator, inGeneratorParams: generator }
+        const paramCx = { ...cx, strict, generator, inGeneratorParams: generator, newTarget: true }
         names.push(...checkPattern(p, { ...paramCx, unique: false }))
         visitPatternInitializers(p, paramCx, walk)
       }
       const dup = duplicateName(names)
       if (dup && (strict || !simple)) fail(`duplicate parameter '${dup}'`)
       const fnBody = body
-      const fnCx = { ...cx, strict, generator, async: false, functionDepth: cx.functionDepth + 1,
+      const fnCx = { ...cx, strict, generator, async: false, newTarget: true, functionDepth: cx.functionDepth + 1,
         loop: 0, switchDepth: 0, labels: new Map() }
       validateScopeNames(fnBody, fnCx, 'function', names)
       walk(fnBody, fnCx, true)
@@ -1914,7 +1916,7 @@ export function validateEarlyErrors(ast, source, sourceType = 'jz', sourceBase =
       const params = paramsOf(fn[2]), names = []
       if (params.some(hasRest)) needsLexical = true
       for (let i = 0; i < params.length; i++) {
-        const paramCx = { ...cx, strict, async: true, generator, inAsyncParams: true, inGeneratorParams: generator }
+        const paramCx = { ...cx, strict, async: true, generator, inAsyncParams: true, inGeneratorParams: generator, newTarget: true }
         names.push(...checkPattern(params[i], { ...paramCx, unique: false }))
         visitPatternInitializers(params[i], paramCx, walk)
       }
@@ -1923,7 +1925,7 @@ export function validateEarlyErrors(ast, source, sourceType = 'jz', sourceBase =
       if (ownStrict) validateStrictDirectivePrologue(source, functionBodyOpen(source, fn))
       if (dup && (strict || !isSimpleParams(params))) fail(`duplicate parameter '${dup}'`)
       const fnBody = body
-      const fnCx = { ...cx, strict, async: true, generator, functionDepth: cx.functionDepth + 1,
+      const fnCx = { ...cx, strict, async: true, generator, newTarget: true, functionDepth: cx.functionDepth + 1,
         loop: 0, switchDepth: 0, labels: new Map() }
       validateScopeNames(fnBody, fnCx, 'function', names)
       walk(fnBody, fnCx, true)
@@ -1935,7 +1937,7 @@ export function validateEarlyErrors(ast, source, sourceType = 'jz', sourceBase =
       const ownStrict = isUseStrict(body), strict = cx.strict || ownStrict
       if (ownStrict && !isSimpleParams(params)) fail("'use strict' is forbidden with non-simple parameters")
       if (ownStrict) validateStrictDirectivePrologue(source, functionBodyOpen(source, node))
-      const fnCx = { ...cx, strict, async: false, generator: false,
+      const fnCx = { ...cx, strict, async: false, generator: false, newTarget: true,
         functionDepth: cx.functionDepth + 1, loop: 0, switchDepth: 0, labels: new Map() }
       for (const p of params) {
         names.push(...checkPattern(p, { ...fnCx, unique: false }))

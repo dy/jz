@@ -50,6 +50,7 @@ test('effects: a callee\'s row joins its caller\'s, the host does everything, a 
 // The programs whose runtime the hand facts are held to: strings, arrays and their growth,
 // typed arrays, records, a throw, the math runtime, the durable log and the escape flags.
 const PROGRAMS = [
+  `export let f = (n) => { let r = 1n; for (let i = 0; i < n; i++) r = r * 3n + (1n << 90n); return [r / 7n, r % 5n, r & 255n, r | 1n, r ^ 3n, -r, r - 1n, r >> 3n, r << 5n, r === 5n, r < 6n, Number(r)].length + String(r).length }`,
   `export let f = (s, n) => { let t = ''; for (let i = 0; i < n; i++) t += s[i % s.length] + i; return t.indexOf('3') + t.lastIndexOf('1') + (t === s ? 1 : 0) + t.length }`,
   `export let f = (n) => { const a = []; for (let i = 0; i < n; i++) a.push(Math.sin(i) * Math.exp(i / n) + Math.log(i + 1)); return a.length + a[n >> 1] }`,
   `export let f = (n) => { const t = new Float64Array(n), u = new Int32Array(n); for (let i = 0; i < n; i++) { t[i] = Math.pow(i, 1.5); u[i] = i * 3 } return t.reduce((s, x) => s + x, 0) + u[n - 1] }`,

@@ -121,7 +121,7 @@
  */
 import { ASSIGN_OPS, ACCESSOR_GET, ACCESSOR_SET, RELATIONAL_OPS, isFunctionNode, isBlockBody, returnExprs, walkAst, extractParams, isReassigned, lazyWrite, takeScratchMap, releaseScratchMap, takeScratchSet, releaseScratchSet } from '../../ast.js'
 import { K, tagOf, hasTag, tagsOf, valOf, core, kindOfVal, bitOf, NULL_BITS, NUMBER_OPS } from '../../summary/kind.js'
-import { TO_PRIMITIVE, runsImplicitly, runsHeldAccessor, runsConversion, runsNothing, primitiveKind, primitiveElements, mayBeTyped } from '../../evaluation-effects.js'
+import { TO_PRIMITIVE, accessorName, holdsAccessors, runsImplicitly, runsHeldAccessor, runsConversion, runsNothing, primitiveKind, primitiveElements, mayBeTyped } from '../../evaluation-effects.js'
 import { ctx } from '../../ctx.js'
 import { frameRoots } from '../../function.js'
 import { viewsOn } from '../../../module/schema.js'
@@ -196,11 +196,11 @@ function rebinds(n, name) {
 // plus the numeric/string globals whose results are fresh values or scalars,
 // and the lane operations (module/simd.js), which compute on values wasm
 // holds outside the heap. `math.` is the prepared spelling of `Math.`.
-const PURE_CALLEES = /^(\uE000key|__to_property_key|Function|readStdin|process\.exit|(f32x4|f64x2|i32x4|v128)\.\w+|crypto\.(getRandomValues|randomUUID)|fs\.(readSync|writeSync)|Object\.(keys|values|entries|isFrozen|isSealed|isExtensible|freeze|seal|preventExtensions|create|getOwnPropertyDescriptor|getOwnPropertyNames|getPrototypeOf|hasOwn|is|fromEntries|groupBy)|Map\.groupBy|JSON\.(stringify|parse)|Array\.(isArray|of|from)|ArrayBuffer\.isView|((Int|Uint|Float|BigInt|BigUint)(8|16|32|64)(Clamped)?Array|Float16Array)\.(from|fromBase64|fromHex)|console\.\w+|[Mm]ath\.\w+|Number(\.\w+)?|String(\.\w+)?|Boolean|BigInt(\.\w+)?|Symbol(\.\w+)?|__sym_key|__gen_mark|__tdz|__p_is|__p_cast|__p_plain|__escaping|__typed_apart|Atomics\.\w+|RegExp\.escape|Date\.now|performance\.now|isNaN|isFinite|parseInt|parseFloat|structuredClone|Date\.UTC|Date\.parse|atob|btoa|(en|de)codeURI(Component)?)$/
+const PURE_CALLEES = /^(\uE000key|__to_property_key|__object_rest|Function|readStdin|process\.exit|(f32x4|f64x2|i32x4|v128)\.\w+|crypto\.(getRandomValues|randomUUID)|fs\.(readSync|writeSync)|Object\.(keys|values|entries|isFrozen|isSealed|isExtensible|freeze|seal|preventExtensions|create|getOwnPropertyDescriptor|getOwnPropertyNames|getPrototypeOf|hasOwn|is|fromEntries|groupBy)|Map\.groupBy|JSON\.(stringify|parse)|Array\.(isArray|of|from)|ArrayBuffer\.isView|((Int|Uint|Float|BigInt|BigUint)(8|16|32|64)(Clamped)?Array|Float16Array)\.(from|fromBase64|fromHex)|console\.\w+|[Mm]ath\.\w+|Number(\.\w+)?|String(\.\w+)?|Boolean|BigInt(\.\w+)?|Symbol(\.\w+)?|__sym_key|__sym_interned|__keys_own|__o_own|__opaque|__is_host|__re_make|__re_unit|__gen_mark|__tdz|__p_is|__p_cast|__p_plain|__escaping|__typed_apart|Atomics\.\w+|RegExp\.escape|Date\.now|performance\.now|isNaN|isFinite|parseInt|parseFloat|structuredClone|Date\.UTC|Date\.parse|atob|btoa|(en|de)codeURI(Component)?)$/
 // Pure callees that read a literal's getters (module/schema.js viewsOn) while
 // they list its properties; JSON.stringify also calls toJSON (emit/to-json.js).
-const ENUMERATING = /^(Object\.(values|entries)|JSON\.stringify|structuredClone)$/
-const runsGetters = (name) => viewsOn() && ENUMERATING.test(name) || name === 'JSON.stringify' && !!ctx.funcs.runtimeRoots?.has(TO_JSON)
+const ENUMERATING = /^(__object_rest|Object\.(values|entries)|JSON\.stringify|structuredClone)$/
+const runsGetters = (name) => (viewsOn() || holdsAccessors()) && ENUMERATING.test(name) || name === 'JSON.stringify' && !!ctx.funcs.runtimeRoots?.has(TO_JSON)
 
 // A Set's or a Map's for…of cursor (module/collection.js `__coll_next`): reads of its table.
 // So are a statement's fused find and reads (compile/emit/fuse-probes.js `__slot_*`,
@@ -247,7 +247,7 @@ const callbackArg = (name) => name === 'Array.from' || name === 'Object.groupBy'
 const TYPED_FROM = /^((Int|Uint|Float|BigInt|BigUint)(8|16|32|64)(Clamped)?Array|Float16Array)\.from$/
 
 // Pure callees that convert no argument.
-const NON_CONVERTING = /^(Array\.(isArray|of|from)|Object\.(is|getPrototypeOf|isFrozen|keys|values|entries|getOwnPropertyNames)|Boolean|Date\.now|performance\.now)$/
+const NON_CONVERTING = /^(__object_rest|__keys_own|__o_own|__opaque|__is_host|__re_make|__re_unit|Array\.(isArray|of|from)|Object\.(is|getPrototypeOf|isFrozen|keys|values|entries|getOwnPropertyNames)|Boolean|Date\.now|performance\.now)$/
 // Constructors that convert their arguments (a typed array each element of an array source).
 const CONVERTING_CTORS = /^(Date|String|Number|BigInt|(Int|Uint|Float|BigInt|BigUint)(8|16|32|64)(Clamped)?Array|Float16Array)$/
 const TYPED_CTORS = /^((Int|Uint|Float|BigInt|BigUint)(8|16|32|64)(Clamped)?Array|Float16Array)$/
@@ -285,7 +285,7 @@ const PARK_LANE = /^__park_(begin|finish|write_(u8|u32|f64|i64|str|ref|bytes)|re
 // A builtin's namespace: a call under it the census lists nowhere may do anything with its arguments.
 const STATICS = /^(Object|Reflect|Atomics|Array\.prototype|Function|Promise)\./
 // Builtins that write into their first argument.
-const WRITES_FIRST = /^(Object\.(assign|defineProperty|defineProperties|setPrototypeOf)|Reflect\.(set|defineProperty|setPrototypeOf)|__slot_put|__error_text)$/
+const WRITES_FIRST = /^(Object\.(assign|defineProperty|defineProperties|setPrototypeOf)|Reflect\.(set|defineProperty|setPrototypeOf)|__slot_put|__error_text|__o_drop)$/
 
 // Functions of the runtime whose member stores into their own locals lend a
 // value for a time they end themselves: the binding records of std/iter.js,
@@ -1261,7 +1261,7 @@ function returnsFound(body, params, defaults, view) {
   // read as a value is a closure made there, as are a string's character, a typed array's
   // buffer and what a key of another kind may name.
   const tag = (e) => { try { const k = view.kindOfExpr(e); return k == null ? K.NONE : tagOf(k) } catch { return K.NONE } }
-  const loads = (e) => e[0] === '.' ? fixedSlot(view, e[1], e[2]) && !ctx.transform?.accessorNames?.has(e[2])
+  const loads = (e) => e[0] === '.' ? fixedSlot(view, e[1], e[2]) && !accessorName(e[2])
     : tag(e[1]) === K.ARRAY && tag(e[2]) === K.NUMBER
   const proving = new Set()
   const found = (e) => {

@@ -738,13 +738,6 @@ test('new RegExp() with literal flags', () => {
   is(r.exports.f(m.String('BAR')), false)
 })
 
-test('new RegExp(dynamic) errors clearly', () => {
-  throws(
-    () => jz(`export let f = (s) => { let re = new RegExp(s); return re.test("abc") }`),
-    /string-literal pattern|dynamic regex/i
-  )
-})
-
 test('regex: exec /g loop collects all matches', () => {
   // JS oracle: while ((m = /ab/g.exec(s))) loop → 3 matches in 'ab cd ab ef ab'
   // Before fix: lastIndex never advanced → infinite loop (count hit safety limit)

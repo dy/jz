@@ -480,6 +480,7 @@ const methodValue = (params, body, kind, receiver) => {
   : kind === 'async'
     ? transform(['async', ['=>', arrowParams(mparams ?? null), block(renameThis(mbody, to))]])
     : transform(['=>', arrowParams(mparams ?? null), block(renameThis(mbody, to))])
+  if (kind === 'function' && Array.isArray(fn[1])) fn[1].noProto = false   // a function's receiver, not a method's: it has a prototype
   // Read at invocation, outside the suspended generator/async body. Nested
   // arrows and iterator continuations capture this local lexically.
   if (receiver == null) {
@@ -548,8 +549,7 @@ const importedClass = (name) => {
     if (exported !== undefined) { mangled = bound; break }
   }
   if (typeof mangled !== 'string') return null   // no such export, or a namespace re-export
-  const at = mangled.indexOf('$'), module = mangled.slice(0, at), local = mangled.slice(at + 1)
-  for (const e of ctx.transform.classes?.values() ?? []) if (e.module === module && e.name === local) return e.members ? { ...e, methods: e.members } : e
+  for (const e of ctx.transform.classes?.values() ?? []) if (e.factory === mangled) return e.members ? { ...e, methods: e.members } : e
   return null
 }
 const methodFn = (cls, m) => `${cls}${CLASS_T}${keyName(m)}`

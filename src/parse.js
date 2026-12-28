@@ -805,8 +805,14 @@ const digitWrapper = (a, b) => {
   const radix = prefixLetter === 120 ? 16 : prefixLetter === 111 ? 8 : prefixLetter === 98 ? 2 : 10
   const digitsStart = radix === 10 ? start : start + 2
   const digits = cur.slice(digitsStart, idx - 1).replace(/_/g, '')
-  const magnitude = truncateLimbs(fromRadixDigits(digits, radix), 64)
-  return ['bigint', toDecimalString(magnitude)]
+  const written = fromRadixDigits(digits, radix), kept = truncateLimbs(written, 64)
+  const node = ['bigint', toDecimalString(kept)]
+  // One past 64 bits has all its digits besides: the program may need them (prepare/handlers.js needsWide).
+  if (kept !== written) {
+    const whole = toDecimalString(written)
+    if (whole !== node[1]) node.push(whole)
+  }
+  return node
 }
 for (let c = 48; c <= 57; c++) lookup[c] = digitWrapper
 

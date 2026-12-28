@@ -119,17 +119,23 @@ test('std: a declared name shadows the std global; a sync program links nothing'
   ok(!/\$jz_\w+\$/.test(wat), 'no std module in a program that references none')
 })
 
-test('reflection: C.prototype is empty, descriptors are data descriptors, defineProperty stores', () => {
-  is(run(`class G { get gain() { return 1 } }
+test('reflection: a prototype of the program, descriptors, defineProperty', () => {
+  for (const [src, why] of [
+    [`class G { get gain() { return 1 } }
     const makeEnumerable = (proto) => { let n = 0; for (let name of Object.getOwnPropertyNames(proto)) { let desc = Object.getOwnPropertyDescriptor(proto, name); if (desc.get && !desc.enumerable) n++ } return n }
-    export let f = () => { let n = 0; for (let cls of [G]) n += makeEnumerable(cls.prototype); const d = Object.getOwnPropertyDescriptor({ a: 5 }, 'a'); return n * 10 + d.value + (Object.getOwnPropertyDescriptor({ a: 5 }, 'b') === undefined ? 100 : 0) + (d.writable && d.enumerable && d.configurable ? 1000 : 0) }`), 1105)
-  is(run(`const def = (o, k, d) => Object.defineProperty(o, k, d)
-    export let f = () => { const o = {}; def(o, 'a', { value: 5, enumerable: true }); const d = Object.getOwnPropertyDescriptor(o, 'a'); def(o, 'b', { ...d, enumerable: false }); return o.a * 10 + o.b }`), 55)
-  is(run(`const def = (o, k, d) => Object.defineProperty(o, k, d)
-    export let f = () => { const o = { a: 1 }; def(o, 'a', { writable: false }); def(o, 'b', { value: 7 }); return o.a * 10 + o.b }`), 17, 'a descriptor without value leaves the property')
-  is(run(`const def = (o, k, d) => Object.defineProperty(o, k, d)
-    export let f = () => { try { def({}, 'x', { get() { return 1 } }); return '' } catch (e) { return e.name } }`), 'TypeError', 'a runtime accessor descriptor is a TypeError')
-  throws(() => compile(`export let f = () => Object.defineProperty({}, 'x', { get() { return 1 } })`), /accessor descriptor/)
+    export let f = () => { let n = 0; for (let cls of [G]) n += makeEnumerable(cls.prototype); const d = Object.getOwnPropertyDescriptor({ a: 5 }, 'a'); return n * 10 + d.value + (Object.getOwnPropertyDescriptor({ a: 5 }, 'b') === undefined ? 100 : 0) + (d.writable && d.enumerable && d.configurable ? 1000 : 0) }`, 'a class\'s accessors by its prototype'],
+    [`const def = (o, k, d) => Object.defineProperty(o, k, d)
+    export let f = () => { const o = {}; def(o, 'a', { value: 5, enumerable: true }); const d = Object.getOwnPropertyDescriptor(o, 'a'); def(o, 'b', { ...d, enumerable: false }); return o.a * 10 + o.b }`, 'a descriptor read and written back'],
+    [`const def = (o, k, d) => Object.defineProperty(o, k, d)
+    export let f = () => { const o = { a: 1 }; def(o, 'a', { writable: false }); def(o, 'b', { value: 7 }); return o.a * 10 + o.b }`, 'a descriptor without value leaves the property\'s'],
+    [`const def = (o, k, d) => Object.defineProperty(o, k, d)
+    export let f = () => { const o = def({ n: 2 }, 'x', { get() { return this.n + 1 } }); return o.x * 10 + Object.keys(o).length }`, 'a descriptor of an accessor the run hands on'],
+    [`export let f = () => Object.defineProperty({}, 'x', { get() { return 1 } }).x`, 'one written out'],
+    [`function g() {}
+    g.prototype.z = 4
+    const z = (x) => x?.prototype.z, c = (x) => x?.constructor, p = (x) => x?.__proto__
+    export let f = () => [z(g), z(null), ((x) => x?.['prototype'].z)(g), ((x) => x['prototype'].z)(g), c({}) === Object, c(null), p(new g()) === g.prototype, p(undefined)].join()`, 'an optional chain through them'],
+  ]) is(run(src), oracle(src).f(), why)
 })
 
 test('accessors: `in` sees accessor slots; a literal receiver stores plainly; a derived accessor probes', () => {

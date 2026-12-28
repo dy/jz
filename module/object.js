@@ -23,11 +23,12 @@ import { NUMBER } from '../src/summary/kind.js'
 import { isPresentNumber, valTypeOf, conditionalSpreadGroup, spreadSchema, spreadSourceSchemas } from '../src/kind.js'
 import { VAL, lookupValType, repOf } from '../src/reps.js'
 import { ctx, err, inc, PTR, LAYOUT, declGlobal, setLinkDemand } from '../src/ctx.js'
+import { objectsFn, openObjects } from '../src/compile/emit/open-objects.js'
 import { isReassigned, MUTATE_OPS, some, isBrand, canonicalKeyOrder, spreadExclusions, accessorOf, callNode, literalProps } from '../src/ast.js'
 import { staticObjectProps, dictCapacity } from '../src/static.js'
 import { errorCodeLiteral, ERR, ERR_CLASS_NAMES } from '../err-codes.js'
 import { errorCallProps } from '../src/kind/shape.js'
-import { deletedMaskIR, deletedSlotIR, HEAP, DATA_VIEW_FLAG, nanPrefixHex, OBJECT_SCHEMA_HI_MASK, objectSchemaGuardHex } from '../layout.js'
+import { deletedMaskIR, deletedSlotIR, HEAP, DATA_VIEW_FLAG, TYPED_ELEM_NAMES, TYPED_ELEM_F16_FLAG, TYPED_ELEM_CLAMPED_FLAG, TYPED_ELEM_BIGINT_FLAG, nanPrefixHex, OBJECT_SCHEMA_HI_MASK, objectSchemaGuardHex } from '../layout.js'
 import { schemaValueIR, slotStored, enumView, enumKeys, ownKeys, inheritingSids, viewsOn, enumViewsOn, ownViewsOn, ENUM_DATA, ENUM_GET, schemaRows } from './schema.js'
 import { ACCESSOR_CALL } from '../src/compile/emit/accessor-call.js'
 import { demandHostReceiver } from '../src/compile/func-exports.js'
@@ -37,7 +38,7 @@ import { noteProbeKeyOf } from './collection/identity.js'
 import { RECORD_HI } from './collection/record.js'
 import { recordsOn } from '../src/compile/array-records.js'
 import { runsOnce } from '../src/compile/flow-state.js'
-import { runsImplicitly } from '../src/evaluation-effects.js'
+import { heldAccessor, runsImplicitly } from '../src/evaluation-effects.js'
 
 // An array's record (collection/record.js) enumerates as the dictionary of its
 // properties, made for the walk and dropped after it: `props` an i64 local.
@@ -65,8 +66,8 @@ const OBJECT_TO_STRING_TAGS = {
   [VAL.REGEX]:   '[object RegExp]',
   [VAL.DATE]:    '[object Date]',
   [VAL.BUFFER]:  '[object ArrayBuffer]',
-  [VAL.TYPED]:   '[object Object]',
 }
+// (a typed array's names its constructor, which the pointer says)
 
 const objectToStringTagForVal = (obj) => {
   const val = typeof obj === 'string' ? lookupValType(obj) : valTypeOf(obj)
@@ -463,6 +464,11 @@ export default (ctx) => {
     return typed(['block', ['result', 'f64'], ['local.set', `$${t}`, asF64(emit(obj))], objectKeysFromTemp(t, !ctx.memory.shared, true)], 'f64')
   }
   ctx.core.emit['Object.getOwnPropertyNames'] = obj => emitKeysGeneric(obj, false, true)
+  // The own enumerable keys, the Symbols among them (src/std/open.js): what `Object.assign` copies (ECMA-262 20.1.2.1).
+  ctx.core.emit.__keys_own = (obj) => {
+    const t = temp('ko')
+    return typed(['block', ['result', 'f64'], ['local.set', `$${t}`, asF64(emit(obj))], requireEnumReceiver(t), runtimeKeysFromTemp(t, 'ko', false, true)], 'f64')
+  }
 
   // for-in's read-only key enumeration (src/prepare for…in lowering). Identical to
   // Object.keys EXCEPT: when the receiver is a bare variable with a complete static
@@ -592,14 +598,24 @@ export default (ctx) => {
     for (const [sid, t] of tags) objectTag = ['if', ['result', 'f64'],
       ['i64.eq', ['i64.and', bits, ['i64.const', OBJECT_SCHEMA_HI_MASK]], ['i64.const', objectSchemaGuardHex(sid)]],
       ['then', emitTag(t)], ['else', objectTag]]
-    const byType = dispatchByPtrType(type, [
+    const arms = [
       [PTR.STRING,  emitTag('[object String]')],
       [PTR.ARRAY,   emitTag('[object Array]')],
       [PTR.BUFFER,  emitTag('[object ArrayBuffer]')],
       [PTR.CLOSURE, emitTag('[object Function]')],
       [PTR.SET,     emitTag('[object Set]')],
       [PTR.MAP,     emitTag('[object Map]')],
-    ], objectTag)
+    ]
+    if (ctx.module.demanded.has('typedarray')) {
+      // %TypedArray%.prototype[@@toStringTag] (ECMA-262 23.2.3.38), a DataView's (25.3.4.25): the element type is the pointer's
+      inc('__ptr_aux')
+      const aux = tempI32('otaga'), get = ['local.get', `$${aux}`], named = (test, name, rest) => ['if', ['result', 'f64'], test, ['then', emitTag(`[object ${name}]`)], ['else', rest]]
+      const flagged = [[DATA_VIEW_FLAG, 'DataView'], [TYPED_ELEM_F16_FLAG, 'Float16Array'], [TYPED_ELEM_CLAMPED_FLAG, 'Uint8ClampedArray'], [TYPED_ELEM_BIGINT_FLAG, 'BigInt64Array']]
+      const plain = TYPED_ELEM_NAMES.reduceRight((rest, name, k) => rest ? named(['i32.eq', ['i32.and', get, ['i32.const', 7]], ['i32.const', k]], name, rest) : emitTag(`[object ${name}]`), null)
+      arms.push([PTR.TYPED, block64(['local.set', `$${aux}`, ['call', '$__ptr_aux', bits]],
+        flagged.reduceRight((rest, [bit, name]) => named(['i32.and', get, ['i32.const', bit]], name, rest), plain))])
+    }
+    const byType = dispatchByPtrType(type, arms, objectTag)
     const pointerTag = block64(['local.set', `$${type}`, ['call', '$__ptr_type', bits]], byType)
     const is = (k) => ['i64.eq', bits, ['i64.const', k]]
     const nonNumericTag = ['if', ['result', 'f64'], is(NULL_NAN),
@@ -631,6 +647,7 @@ export default (ctx) => {
   ctx.core.emit['Object.values'] = (obj) => {
     const nullish = requireCoercible(obj)
     if (nullish) return nullish
+    if (openObjects()) return asF64(emit(callNode(objectsFn('__o_values'), obj)))
     refuseFunction(obj, 'Object.values')
     if (stringValType(obj)) {
       inc('__str_idx', '__str_len', '__dense_check')
@@ -647,7 +664,7 @@ export default (ctx) => {
     }
     if (arrayValType(obj)) return emitIndexed(obj, 1)
     if (isHashTyped(obj)) return emitHashValues(obj)
-    const schema = resolveSchema(obj)
+    const schema = runtimePresence(obj) ? null : resolveSchema(obj)
     if (!schema || hasOutOfSchemaWrites(obj, schema) || mayHaveDynProps(obj)) return emitRuntimeValues(obj)
     const va = asF64(emit(obj))
     const entries = enumEntries(schema)
@@ -664,6 +681,7 @@ export default (ctx) => {
   ctx.core.emit['Object.entries'] = (obj) => {
     const nullish = requireCoercible(obj)
     if (nullish) return nullish
+    if (openObjects()) return asF64(emit(callNode(objectsFn('__o_entries'), obj)))
     refuseFunction(obj, 'Object.entries')
     if (stringValType(obj)) {
       inc('__str_idx', '__str_len', '__to_str', '__dense_check')
@@ -685,7 +703,7 @@ export default (ctx) => {
     }
     if (arrayValType(obj)) return emitIndexed(obj, 2)
     if (isHashTyped(obj)) return emitHashEntries(obj)
-    const schema = resolveSchema(obj)
+    const schema = runtimePresence(obj) ? null : resolveSchema(obj)
     if (!schema || hasOutOfSchemaWrites(obj, schema) || mayHaveDynProps(obj)) return emitRuntimeEntries(obj)
     const va = asF64(emit(obj))
     const entries = enumEntries(schema)
@@ -779,6 +797,14 @@ export default (ctx) => {
     const vi = props ? props.names.indexOf('value') : -1
     // the store and the `in` below are the emitter's own, on a temp: their helpers are not prepare's to include
     for (const m of ['array', 'collection', 'string']) ctx.module.include(m)
+    // (where a property may be an accessor, the value takes its place: no setter runs)
+    if (openObjects() && props && vi >= 0) {
+      inc('__dyn_set_any')
+      return typed(['block', ['result', 'f64'],
+        ['local.set', `$${t}`, asF64(emit(obj))],
+        ['drop', ['call', '$__dyn_set_any', ['i64.reinterpret_f64', ['local.get', `$${t}`]], asI64(storedValue(key)), asI64(storedValue(props.values[vi]))]],
+        ['local.get', `$${t}`]], 'f64')
+    }
     if (k != null && props && vi >= 0) return typed(['block', ['result', 'f64'],
       ['local.set', `$${t}`, asF64(emit(obj))],
       ['drop', asF64(emit(['=', ['.', t, k], props.values[vi]]))],
@@ -1199,7 +1225,13 @@ function emitObjectSpread(props, _target = takeLiteralTarget()) {
     if (ctx.summary?.at(ctx.func.current).spreadCloneOfExpr(props[0][1], props[0]) == null) return emitDynamicSpread(props)
     inc('__obj_clone')
     if (!ctx.scope.globals.has('__schema_tbl')) declGlobal('__schema_tbl', 'i32')
-    return typed(['call', '$__obj_clone', asF64(emit(props[0][1]))], 'f64')
+    if (!openObjects()) return typed(['call', '$__obj_clone', asF64(emit(props[0][1]))], 'f64')
+    // (the copy holds data: an accessor's value, and nothing a listing passes over)
+    const from = temp('osf'), copy = temp('osc')
+    return typed(['block', ['result', 'f64'],
+      ['local.set', `$${from}`, asF64(emit(props[0][1]))],
+      ['local.set', `$${copy}`, ['call', '$__obj_clone', ['local.get', `$${from}`]]],
+      asF64(emit(callNode(objectsFn('__o_settle'), copy, from)))], 'f64')
   }
   if (!allKnown) {
     if (ctx.transform.literalAccessorNames?.size && props.some(p => Array.isArray(p) && p[0] === ':' && accessorOf(p[1], ctx.transform.literalAccessorNames)))
@@ -1215,6 +1247,7 @@ function emitObjectSpread(props, _target = takeLiteralTarget()) {
   const schema = ctx.schema.list[schemaId]
   const t = tempI32('obj')
   const src = tempI32('osp')
+  if (openObjects()) inc('__held_value')
 
   const body = [['local.set', `$${t}`, ['call', '$__alloc_hdr', ['i32.const', 0], ['i32.const', ctx.abi.object.ops.allocSlots(schema.length)]]]]
 
@@ -1241,9 +1274,9 @@ function emitObjectSpread(props, _target = takeLiteralTarget()) {
       for (let si = 0; si < sSchema.length; si++) {
         const ti = skip?.includes(sSchema[si]) ? -1 : schema.indexOf(sSchema[si])
         if (ti < 0) continue
-        const value = ctx.abi.object.ops.load(['local.get', `$${src}`], si)
-        body.push(ctx.abi.object.ops.store(['local.get', `$${t}`], ti,
-          slotStored(schemaId, sSchema[si], ctx.summary?.fieldKind(schemaId, sSchema[si]) === NUMBER ? value : schemaValueIR(['local.get', `$${sv}`], si, value))))
+        const value = ctx.abi.object.ops.load(['local.get', `$${src}`], si), own = ctx.summary?.fieldKind(schemaId, sSchema[si]) === NUMBER ? value : schemaValueIR(['local.get', `$${sv}`], si, value)
+        body.push(ctx.abi.object.ops.store(['local.get', `$${t}`], ti, slotStored(schemaId, sSchema[si], own === value || !openObjects() || !heldAccessor(sSchema[si]) ? own
+          : ['f64.reinterpret_i64', ['call', '$__held_value', ['i64.reinterpret_f64', ['local.get', `$${sv}`]], asI64(emit(['str', sSchema[si]])), ['i64.reinterpret_f64', own]]])))
       }
     } else if (Array.isArray(p) && p[0] === ':') {
       const ti = schema.indexOf(p[1])
@@ -1421,8 +1454,11 @@ function emitHashEntries(obj) {
 // the static-HASH path and the runtime-dispatch path so both produce the same
 // IR shape from the same source — only difference is whether they enter from
 // a static type guard or a runtime ptr-type check.
-function hashKeysFromTemp(t, symbols = false) {
-  const order = symbols ? '__own_order' : '__prop_order'
+// The order of a table's entries a listing takes (core.js): an own-name reflection's holds those no enumeration lists.
+const orderFor = (symbols, own) => symbols ? '__own_order' : own && (ctx.linkDemand.hiddenMembers || ctx.transform.open) ? '__name_order' : '__prop_order'
+
+function hashKeysFromTemp(t, symbols = false, own = false) {
+  const order = orderFor(symbols, own)
   inc('__ptr_offset', '__cap', order)
   const off = tempI32('hko'), cap = tempI32('hkc'), n = tempI32('hkn')
   const i = tempI32('hki'), ord = tempI32('hkr'), slot = tempI32('hks')
@@ -1561,21 +1597,21 @@ function runtimeKeysFromTemp(t, tag, ro, symbols = false, own = false) {
       ['then', ro
         ? (inc('__hash_keys_ro'), declEnumcGlobals(),
           ['call', '$__hash_keys_ro', ['i64.reinterpret_f64', ['local.get', `$${t}`]]])
-        : hashKeysFromTemp(t, symbols)],
+        : hashKeysFromTemp(t, symbols, own)],
       ['else', ['if', ['result', 'f64'],
         ['i32.eq', ['local.get', `$${tt}`], ['i32.const', PTR.OBJECT]],
         ['then', objectKeysFromTemp(t, ro, false, null, symbols, own)],
-        ['else', idxEnum(t, 0, symbols)]]]]]
+        ['else', idxEnum(t, 0, symbols, own)]]]]]
 }
 
 // An index-keyed receiver's keys, values or entries (__idx_enum): what a
 // runtime enumeration lists for a kind neither a layout nor a dictionary holds.
 // Collections append their named properties through the shared property walk.
-const idxEnum = (t, mode, symbols = false) => {
+const idxEnum = (t, mode, symbols = false, listed = false) => {
   ctx.module.include('string')
   ctx.module.include('collection')
   inc('__idx_enum', '__enum_type', '__ptr_aux')
-  const named = mode === 0 ? objectKeysFromTemp(t, false, true, mode, symbols)
+  const named = mode === 0 ? objectKeysFromTemp(t, false, true, mode, symbols, listed)
     : mode === 1 ? objectValuesFromTemp(t, mode) : objectEntriesFromTemp(t, mode)
   const own = ['if', ['result', 'f64'],
     [PTR.ARRAY, PTR.TYPED, PTR.SET, PTR.MAP, PTR.BUFFER].map(type =>
@@ -1754,7 +1790,7 @@ export function walkObjectProperties(env, onStatic, onDynamic, local) {
 // sidecar properties. Arrays have a header even in static data; typed views
 // and buffers have no sidecar and keep named properties in the global table.
 function emitEnumerateObject(t, emitStaticStore, emitDynStore, ro, dynOnly = false, indexed = null, symbols = false, own = false) {
-  const order = symbols ? '__own_order' : '__prop_order'
+  const order = orderFor(symbols, own)
   inc('__alloc_hdr', '__ptr_offset', order, '__str_index_key', '__key_eq')
   if (symbols) inc('__is_str_key')
   ctx.module.include('string')

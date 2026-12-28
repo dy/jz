@@ -526,17 +526,17 @@ test('class members: a body no call rewrite changes is the node it was, a folded
   for (const optimize of [0, ...levels(2, 3)]) for (const [label, src] of rows) agree(src, 'f', [3], { optimize }, `${label} at ${optimize}`)
 })
 
-test('class members: a prototype store the class cannot take is rejected at compile time', () => {
-  rejects(`class V {}\nconst patch = () => { V.prototype.k = 1 }\nexport const f = () => { patch(); return new V().k }`, /prototype/, 'inside a function')
-  rejects(`class V {}\nV.prototype.k = function () { return 1 }\nV.prototype.k = 5\nexport const f = () => new V().k`, /prototype/, 'a function and a value under one name')
-  rejects(`class V {}\nconst n = 'k' + 1\nV.prototype[n] = 1\nexport const f = () => 1`, /prototype/, 'a computed name')
-  rejects(`class V {}\nif (Math.random() > 2) V.prototype.k = 1\nexport const f = () => 1`, /prototype/, 'inside a branch')
-  rejects(`class V {}\nV.prototype.m = function () { return 1 }\nconst v = new V()\nconst early = v.m()\nV.prototype.m = function () { return 2 }\nexport const f = () => early * 10 + v.m()`, /prototype/, 'a method stored again once an instance exists')
-  rejects(`export const f = () => { class V {} const patch = () => { V.prototype.k = 1 }; patch(); return new V().k }`, /prototype/, 'inside a function, on a class of a function')
-  rejects(`const V = class {}\nV.prototype.k = 1\nexport const f = () => new V().k`, /prototype/, 'on a class expression\'s binding')
-  rejects(`export const f = () => { let C = class {}; C = class {}; C.prototype.m = function () { return 1 }; return new C().m() }`, /prototype/, 'on a reassigned class binding')
-  rejects(`export default class V {}\nconst patch = () => { V.prototype.k = 1 }\nexport const f = () => { patch(); return new V().k }`, /prototype/, 'on a default-exported class')
-})
+test('class members: a store to a prototype wherever the program makes it', () => agrees([
+  ['inside a function', `class V {}\nconst patch = () => { V.prototype.k = 1 }\nexport const f = () => { patch(); return new V().k }`],
+  ['a function and a value under one name', `class V {}\nV.prototype.k = function () { return 1 }\nV.prototype.k = 5\nexport const f = () => new V().k`],
+  ['a computed name', `class V {}\nconst n = 'k' + 1\nV.prototype[n] = 1\nexport const f = () => new V().k1`],
+  ['inside a branch', `class V {}\nif (Math.random() > 2) V.prototype.k = 1\nexport const f = () => typeof new V().k`],
+  ['a method stored again once an instance exists', `class V {}\nV.prototype.m = function () { return 1 }\nconst v = new V()\nconst early = v.m()\nV.prototype.m = function () { return 2 }\nexport const f = () => early * 10 + v.m()`],
+  ['inside a function, on a class of a function', `export const f = () => { class V {} const patch = () => { V.prototype.k = 1 }; patch(); return new V().k }`],
+  ['on a class expression\'s binding', `const V = class {}\nV.prototype.k = 1\nexport const f = () => new V().k`],
+  ['on a reassigned class binding', `export const f = () => { let C = class {}; C = class {}; C.prototype.m = function () { return 1 }; return new C().m() }`],
+  ['on a default-exported class', `export default class V {}\nconst patch = () => { V.prototype.k = 1 }\nexport const f = () => { patch(); return new V().k }`],
+]))
 
 test('class members: `constructor` is the instance\'s class', () => agrees([
   // three.js clone()
@@ -793,17 +793,28 @@ test('classes: a prototype handed on as a value is an empty object', () => agree
     export let f = () => { const g = new A().m; return [seen.join(), g()] }`],
 ]))
 
-test('classes: a prototype asked for a member it would be said not to have is refused, and a method of an instance compared with one', () => {
-  const none = /jz makes no prototype object/, A = 'class A { m() {} get g() { return 1 } } '
-  for (const [label, body] of [['a key known only at run time', 'return A.prototype[k]'], ['the same, optional', 'return A.prototype?.[k]'],
+const ASKED = 'class A { m() { return 2 } get g() { return 1 } } '
+test('classes: a prototype asked for a member, and a method of an instance compared with one', () => agrees([
+  ...[['a key known only at run time', 'return A.prototype[k]'], ['the same, optional', 'return A.prototype?.[k]'],
     ['`in`', "return 'm' in A.prototype"], ['hasOwn', "return Object.hasOwn(A.prototype, 'm')"], ['hasOwnProperty', "return A.prototype.hasOwnProperty('m')"],
-    ['an accessor', 'return A.prototype.g'], ['a member of Object.prototype', 'return A.prototype.toString'], ['called on the prototype', 'return A.prototype.m()'], ['no method of the name, called', 'return A.prototype.none.call(1)']])
-    rejects(`${A}export let f = (k) => { ${body} }`, none, label)
-  rejects('export let f = () => { class A { m() {} } return A.prototype.m.call(1) }', none, 'a class of a function')
-  rejects('class E extends Error { m() {} } export let f = () => E.prototype.m', none, 'a class of closures')
-  rejects(`${A}export let f = () => { A.prototype = {} }`, /a store to a class's prototype/, 'replaced')
-  rejects(`${A}export let f = (o) => o.m === A.prototype.m`, /tells nothing of an override/, 'compared with an instance\'s')
-})
+    ['an accessor', 'return A.prototype.g'], ['a member of Object.prototype', 'return typeof A.prototype.toString'], ['called on the prototype', 'return A.prototype.m()'],
+    ['no method of the name, called', 'try { return A.prototype.none.call(1) } catch (e) { return e instanceof TypeError }'],
+  ].map(([label, body]) => [label, `${ASKED}export let f = (k = 'g') => { ${body} }`]),
+  ['a class of a function', 'export let f = () => { class A { m() { return 3 } } return A.prototype.m.call(1) }'],
+  ['a class of closures', 'class E extends Error { m() {} } export let f = () => typeof E.prototype.m'],
+  ['compared with an instance\'s', `${ASKED}export let f = () => { const o = new A(); return o.m === A.prototype.m }`],
+]))
+test('classes: a class\'s prototype is not replaced', () => agrees([
+  ['in a function', `class A { m() { return 1 } }; export let f = () => { try { A.prototype = {}; return 'replaced' } catch (e) { return e.name + new A().m() } }`],
+  ['at the top', `class A { m() { return 1 } }; let r = 'no'; try { A.prototype = { m() { return 2 } } } catch (e) { r = e.name }; export let f = () => r + new A().m()`],
+  ['an ordinary function\'s is', `function A() {}; export let f = () => { A.prototype = { k: 3 }; return new A().k }`],
+]))
+test('classes: a class keeps its name', () => agrees([
+  ['its own, by an instance and in a list', `class A { n() { return this.constructor.name } } class B extends A {}; const L = [A, B]; export let f = () => A.name + new B().n() + L.map(c => c.name).join()`],
+  ['a name of its own giving', `class A { static name = 'zz' } class B { static name() { return 'yy' } }; export let f = () => A.name + B.name()`],
+  ['over an Error', `class E extends Error {}; export let f = () => E.name + new E('x').constructor.name + new E('x').name`],
+  ['of an expression', `const B = class {}, C = class Q {}; export let f = () => { class D {}; return B.name + C.name + D.name }`],
+]))
 
 // Arguments that compute stand once, ahead of the arms of a call whose method an instance may hold its own of: the
 // receiver is held in a temporary meanwhile, which knows the class a guard proved of the name.

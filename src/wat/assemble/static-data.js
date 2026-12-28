@@ -206,6 +206,8 @@ export function stripStaticDataPrefix(sec) {
   }
   const prefix = ctx.runtime.staticDataLen
   const SHIFTABLE = new Set([PTR.STRING, PTR.OBJECT, PTR.ARRAY, PTR.HASH, PTR.SET, PTR.MAP, PTR.BUFFER, PTR.TYPED, PTR.CLOSURE])
+  // (a BigInt literal's cell; a program of 64 bits has none, and a word of its own may spell the tag)
+  if (ctx.features.wideBigint) SHIFTABLE.add(PTR.BIGINT)
   const buf = dataBytes()
   const dv = new DataView(buf.buffer)
   if (ctx.runtime.staticPtrSlots) {

@@ -278,6 +278,7 @@ function builtinMethodValType(method, obj, objType, ctx) {
   }
   // an array's or typed array's text (the summary's solver rule for `join`, summary/index.js)
   if ((method === 'join' || method === 'toString' || method === 'toLocaleString') && (objType === VAL.ARRAY || objType === VAL.TYPED)) return VAL.STRING
+  if (method === 'toString' && (objType === VAL.NUMBER || objType === VAL.BIGINT)) return VAL.STRING
   if (BOOL_METHODS.has(method)) return VAL.BOOL
   if ((method === 'has' || method === 'delete') && (objType === VAL.MAP || objType === VAL.SET)) return VAL.BOOL
   if (STRING_METHODS.has(method)) return VAL.STRING

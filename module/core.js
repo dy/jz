@@ -22,7 +22,7 @@ import print from 'watr/print'
  * @module core
  */
 
-import { typed, asF64, asI32, asI64, NULL_NAN, UNDEF_NAN, TOMB_NAN, FALSE_NAN, TRUE_NAN, temp, tempI32, usesDynProps, ptrOffsetIR, ptrTypeEq, boxedPtrTypeEq, isNullish, isUndef, valKindToPtr, undefExpr, cloneIR, boxBigInt, unboxBigInt, rawBigInt, taggedBigint, behind, flatSlotRead, throwTypeErrorIR, throwCodeIR, valueTruthyIR, numberNanIR, numberCarrierIR, lenWord, capWord } from '../src/ir.js'
+import { typed, asF64, asI32, asI64, NULL_NAN, UNDEF_NAN, TOMB_NAN, FALSE_NAN, TRUE_NAN, temp, tempI32, usesDynProps, ptrOffsetIR, ptrTypeEq, boxedPtrTypeEq, isNullish, isUndef, valKindToPtr, undefExpr, cloneIR, boxBigInt, unboxBigInt, rawBigInt, taggedBigint, behind, flatSlotRead, throwTypeErrorIR, throwCodeIR, valueTruthyIR, numberNanIR, numberCarrierIR, lenWord, capWord, payloadEqWat, wideBig } from '../src/ir.js'
 import { emit, storedValue, deps, general, wat } from '../src/bridge.js'
 import { valTypeOf } from '../src/kind.js'
 import { ACCESSOR_GET, COMPARE_OPS, isBrand, isArrayIndexKey, callNode } from '../src/ast.js'
@@ -36,7 +36,7 @@ import { inlineArraySid, inlineArrayUnion } from '../src/static.js'
 import { packedI32, structInline } from '../src/abi/index.js'
 import { VAL, lookupValType, repOf, keptLen } from '../src/reps.js'
 import { ctx, err, inc, warnDeopt, exprText, PTR, LAYOUT, HEAP, FORWARDING_MASK, emitArity, followForwardingWat, declGlobal, registerGetter, setLinkDemand } from '../src/ctx.js'
-import { ptrOffsetFwdWat, deletedMaskWat, SYMBOL_MIN, UNLISTED_PROPERTY_SEQ, ssoBitI64Hex, numTypedWat, numTypedBytesWat, numTypedBytesRzWat, numTypedElemWat, ptrIsWat, ptrTagWat } from '../layout.js'
+import { ptrOffsetFwdWat, deletedMaskWat, SYMBOL_MIN, HIDDEN_PROPERTY_SEQ, UNLISTED_PROPERTY_SEQ, ssoBitI64Hex, numTypedWat, numTypedBytesWat, numTypedBytesRzWat, numTypedElemWat, ptrIsWat, ptrTagWat } from '../layout.js'
 import { nanPrefixHex, nanPrefixMaskHex, OBJECT_SCHEMA_HI_MASK, objectSchemaGuardHex, TYPED_ELEM_BIGINT_FLAG, DATA_VIEW_FLAG, i64Hex, ARRAY_RAW } from '../layout.js'
 import { schemaValueIR, initSchema } from './schema.js'
 import { strHashLiteral, heapResetWat, durableLenLogIR, durableArrSnapIR, LENGTH_SSO_I64, MAP_ENTRY, collectionLaneBytes, stringIndexWat } from './collection.js'
@@ -57,6 +57,7 @@ import { unbounded, unboundedPresent } from '../src/summary/contract.js'
 import { kindInBounds } from '../src/type/canonical-bounds.js'
 import { sidecarOverride } from '../src/compile/emit/own-method.js'
 import { markField } from '../src/ir/mem-alias.js'
+import { heldRead } from '../src/compile/emit/open-objects.js'
 
 const NAN_BITS = nanPrefixHex()
 // The RangeError of an allocation linear memory cannot hold: the code goes to
@@ -218,6 +219,7 @@ export default (ctx) => {
     __hash_keys_ro: ['__ptr_offset', '__prop_order', '__alloc_hdr', '__mkptr'],
     __coll_order: ['__alloc'],
     __own_order: () => ['__alloc', '__order_sort', '__is_str_key', ...(ctx.core.stdlib['__char_at'] ? ['__str_index_key'] : [])],
+    __name_order: () => ['__alloc', '__order_sort', '__is_str_key', ...(ctx.core.stdlib['__char_at'] ? ['__str_index_key'] : [])],
     __prop_order: () => ['__alloc', '__order_sort', '__is_str_key', ...(ctx.core.stdlib['__char_at'] ? ['__str_index_key'] : [])],
     __order_sort: ['__alloc'],
     __str_index_key: ['__str_length'],
@@ -399,7 +401,7 @@ export default (ctx) => {
             ;; pointer bits — the content-compare REF_EQ_KINDS' own comment
             ;; (src/compile/emit.js) already documents as the intent, closing
             ;; the gap where the promised fallback never existed.
-            ${eqIdentityChain()}))))))))`
+            ${eqIdentityChain(payloadEqWat())}))))))))`
 
   // IsStrictlyEqual for the fully-dynamic case emitStrictEq delegates to:
   // identical bits (unless the number NaN), two Numbers by value (-0 is +0),
@@ -425,7 +427,7 @@ export default (ctx) => {
             (local.set $tb (i32.wrap_i64 (i64.and (i64.shr_u (local.get $b) (i64.const ${LAYOUT.TAG_SHIFT})) (i64.const ${LAYOUT.TAG_MASK}))))${ctx.plans.bigint ? `
             (if ${oneBox()} (then (return (i32.const 0))))` : ''}
             ${sameRefArm()}
-            ${eqIdentityChain()})))))`
+            ${eqIdentityChain(payloadEqWat())})))))`
 
   // Loose `==` of a Number $n against a carrier the lowering could not kind:
   // a Number by value, a boolean as its ToNumber, a boxed BigInt
@@ -896,7 +898,8 @@ export default (ctx) => {
   ctx.core.stdlib['__is_bigint_box'] = `(func $__is_bigint_box (param $v i64) (result i32)
     (i32.and (f64.ne (f64.reinterpret_i64 (local.get $v)) (f64.reinterpret_i64 (local.get $v)))
       (i32.eq (call $__ptr_type (local.get $v)) (i32.const ${PTR.BIGINT}))))`
-  ctx.core.stdlib['__cmp_i64'] = `(func $__cmp_i64 (param $x i64) (param $y i64) (result f64)
+  ctx.core.stdlib['__cmp_i64'] = () => wideBig() ? `(func $__cmp_i64 (param $x i64) (param $y i64) (result f64)
+    (f64.convert_i32_s (call $__big_cmp (local.get $x) (local.get $y))))` : `(func $__cmp_i64 (param $x i64) (param $y i64) (result f64)
     (if (result f64) (i64.lt_s (local.get $x) (local.get $y)) (then (f64.const -1))
       (else (f64.convert_i32_u (i64.gt_s (local.get $x) (local.get $y))))))`
   // A BigInt's payload `x` against a primitive that is no BigInt (ES2024 7.2.13
@@ -915,7 +918,8 @@ export default (ctx) => {
   // A BigInt against a number, exactly (ES2024 7.2.13 step 4): NaN is unordered, a
   // number past the i64 range is beyond every BigInt jz holds, else the integer
   // parts compare and then the number's fraction.
-  ctx.core.stdlib['__cmp_i64_num'] = `(func $__cmp_i64_num (param $x i64) (param $y f64) (result f64)
+  ctx.core.stdlib['__cmp_i64_num'] = () => wideBig() ? `(func $__cmp_i64_num (param $x i64) (param $y f64) (result f64)
+    (call $__big_cmp_num (local.get $x) (local.get $y)))` : `(func $__cmp_i64_num (param $x i64) (param $y f64) (result f64)
     (local $t f64) (local $k i64)
     (if (f64.ne (local.get $y) (local.get $y)) (then (return (f64.const nan))))
     (if (f64.ge (local.get $y) (f64.const 9223372036854775808)) (then (return (f64.const -1))))
@@ -965,7 +969,7 @@ export default (ctx) => {
       (global.set $__jz_last_err_bits (i64.reinterpret_f64 (f64.const ${errorCodeLiteral(ERR.BIGINT_UNDEF_MIX)})))
       (throw $__jz_err (f64.const ${errorCodeLiteral(ERR.BIGINT_UNDEF_MIX)}))))
     (if (local.get $ab) (then (return (call $__box_bigint (f64.reinterpret_i64
-      (i64.add (i64.load (call $__ptr_offset (local.get $a)))
+      (${wideBig() ? 'call $__big_add' : 'i64.add'} (i64.load (call $__ptr_offset (local.get $a)))
         (i64.load (call $__ptr_offset (local.get $b)))))))))` : ''}
     (f64.add ${atomNumWat('(local.get $a)')} ${atomNumWat('(local.get $b)')}))`
 
@@ -1504,7 +1508,8 @@ export default (ctx) => {
       (br $each)))
     (global.set $__coll_order_n (local.get $n))
     (local.get $buf))`
-  for (const [name, propKeys, symbols] of [['__prop_order', true, false], ['__own_order', true, true]])
+  // `__name_order` lists the names own-name reflection sees too: a property defined with no enumeration
+  for (const [name, propKeys, symbols, names] of [['__prop_order', true, false], ['__own_order', true, true], ['__name_order', true, false, true]])
   ctx.core.stdlib[name] = () => `(func $${name} (param $off i32) (param $cap i32) (param $stride i32) (result i32)
     (local $i i32) (local $n i32) (local $slot i32) (local $buf i32) (local $rk i32) ${propKeys ? '(local $ix i32)' : ''}
     (local $j i32) (local $k i32) (local $cur i32) (local $rank i64)
@@ -1522,10 +1527,10 @@ export default (ctx) => {
       (if ${propKeys && !symbols ? '(i32.and (call $__is_str_key (i64.load offset=8 (local.get $slot)))' : ''}(i32.and
             (i64.ne (i64.load (local.get $slot)) (i64.const 0))
             ;; skip healed zombie entries (durable-slot heal: key = TOMB sentinel)
-            ${ctx.linkDemand.hiddenMembers ? `(i32.and (i32.lt_u (i32.load offset=4 (local.get $slot)) (i32.const ${UNLISTED_PROPERTY_SEQ}))` : ''}
+            ${!ctx.linkDemand.hiddenMembers ? '' : `(i32.and ${names ? `(i32.ne (i32.load offset=4 (local.get $slot)) (i32.const ${HIDDEN_PROPERTY_SEQ | 0}))` : '(i32.ge_s (i32.load offset=4 (local.get $slot)) (i32.const 0))'}`}
             (i64.ne (i64.load (i32.add (local.get $slot) (i32.const 8))) (i64.const ${TOMB_NAN}))${ctx.linkDemand.hiddenMembers ? ')' : ''})${propKeys && !symbols ? ')' : ''}
         (then
-          ${propKeys ? `(local.set $rank (i64.or ${symbols ? '(select (i64.const 0x100000000) (i64.const 0x200000000) (call $__is_str_key (i64.load offset=8 (local.get $slot))))' : '(i64.const 0x100000000)'} (i64.shr_u (i64.load (local.get $slot)) (i64.const 32))))
+          ${propKeys ? `(local.set $rank (i64.or ${symbols ? '(select (i64.const 0x100000000) (i64.const 0x200000000) (call $__is_str_key (i64.load offset=8 (local.get $slot))))' : '(i64.const 0x100000000)'} ${names ? `(i64.extend_i32_u (i32.and (i32.load offset=4 (local.get $slot)) (i32.const ${~UNLISTED_PROPERTY_SEQ})))` : '(i64.shr_u (i64.load (local.get $slot)) (i64.const 32))'}))
           ${indexRank()}` : ''}
           (i32.store (i32.add (local.get $buf) (i32.shl (local.get $n) (i32.const 2))) (local.get $slot))
           ${propKeys ? '(i64.store (i32.add (local.get $rk) (i32.shl (local.get $n) (i32.const 3))) (local.get $rank))' : ''}
@@ -3013,7 +3018,7 @@ export default (ctx) => {
     if (ctx.transform.targetProfile.envImports && hasExternalIngress()) setLinkDemand('external')
     return emitDynGetAnyTyped(storedValue(obj), asI64(storedValue(key)), null)
   }
-  ctx.core.emit['.'] = (obj, prop) => dotRead(obj, prop, false)
+  ctx.core.emit['.'] = (obj, prop) => heldRead(obj, prop, (recv) => dotRead(recv, prop, false))
   const dotRead = (obj, prop, raw, symbolRead) => {
     // A rest slot view's length is its argument count (compile/rest-view.js).
     if (prop === 'length' && typeof obj === 'string' && ctx.func.restView?.has(obj))
@@ -3063,7 +3068,7 @@ export default (ctx) => {
     // Functions carry no name (prepare rejects `.name` of a function it can
     // name): a read the summary finds on a function value (a static, a method,
     // a function's property) rejects the same way, where it read undefined.
-    if (prop === 'name' && (summaryTagOf(receiverKind) === K.CLOSURE || typeof obj === 'string' && repOf(obj)?.val === VAL.CLOSURE))
+    if (prop === 'name' && !ctx.transform.open && (summaryTagOf(receiverKind) === K.CLOSURE || typeof obj === 'string' && repOf(obj)?.val === VAL.CLOSURE))
       err('.name is not supported on a function value: jz has no general function-object reflection')
     const missable = kindInBounds(ctx, obj, receiverKind)
     // A name a statement of this block already checked is present (dispatch.js emitBlockBody).

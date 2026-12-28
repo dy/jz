@@ -28,21 +28,29 @@ export function foldStaticExportHelpers(ast) {
   }
   if (!helperNames.size) return ast
 
-  const rewrites = new Map()
-  const removable = new Set()
-  for (const stmt of body) {
-    const ex = staticExportCall(stmt, helperNames)
-    if (!ex) continue
-    for (const [key, value] of ex.props) rewrites.set(`${ex.target}.${key}`, value)
-    removable.add(stmt)
+  const folds = new Map()   // the namespace's statement -> { target, props }
+  for (const stmt of body) { const ex = staticExportCall(stmt, helperNames); if (ex) folds.set(stmt, ex) }
+  // A namespace the program holds for more than its exports' reads (hands on, lists the keys of) stays the object the helper makes.
+  while (folds.size) {
+    const rewrites = new Map()
+    for (const { target, props } of folds.values()) for (const [key, value] of props) rewrites.set(`${target}.${key}`, value)
+    const live = new Set(), rewritten = [], helpers = []
+    for (const stmt of body) {
+      if (folds.has(stmt)) continue
+      const out = replaceStaticExportReads(stmt, rewrites), b = bindingOf(out)
+      rewritten.push(out)
+      if (isExportHelperAssign(out, helperNames)) helpers.push(b)
+      else collectBareRefs(b && isEmptyObject(b[1]) ? b[1] : out, live)
+    }
+    for (const [name, init] of helpers) if (live.has(name)) collectBareRefs(init, live)
+    const held = [...folds].filter(([, { target }]) => live.has(target))
+    if (!held.length) return listed(rewritten.filter(stmt => !(isDefPropAliasAssign(stmt, defPropAliases) || isExportHelperAssign(stmt, helperNames)) || live.has(bindingOf(stmt)[0])))
+    for (const [stmt] of held) folds.delete(stmt)
   }
-  if (!rewrites.size) return ast
-
-  const rewritten = body
-    .filter(stmt => !removable.has(stmt) && !isDefPropAliasAssign(stmt, defPropAliases) && !isExportHelperAssign(stmt, helperNames))
-    .map(stmt => replaceStaticExportReads(stmt, rewrites))
-  return rewritten.length === 0 ? null : rewritten.length === 1 ? rewritten[0] : [';', ...rewritten]
+  return ast
 }
+const isEmptyObject = (n) => Array.isArray(n) && n[0] === '{}' && n.length === 2 && n[1] == null
+const listed = (stmts) => stmts.length === 0 ? null : stmts.length === 1 ? stmts[0] : [';', ...stmts]
 
 // Esbuild's CommonJS/ESM interop helpers alias Object reflection built-ins into
 // locals (`var __create = Object.create`, `var __getOwnPropNames =
@@ -91,9 +99,9 @@ export function foldStaticBundlerHelpers(ast) {
       if (args.length) interopBindings.set(b[0], args[0])
     }
 
-  let out = body.map(stmt => rewriteBundlerAliases(stmt, aliases, interopBindings))
+  let out = body.map(stmt => rewriteBundlerAliases(stmt, aliases, interopBindings, true))
   if (interopBindings.size) out = out.map(stmt => replaceInteropReads(stmt, interopBindings))
-  out = out.map(stmt => rewriteBundlerAliases(stmt, aliases, interopBindings)).filter(s => s != null)
+  out = out.map(stmt => rewriteBundlerAliases(stmt, aliases, interopBindings, true)).filter(s => s != null)
 
   // Drop synthetic alias/helper bindings nothing references after rewriting.
   const synthetic = n => aliases.has(n) || copyHelpers.has(n) || interopHelpers.has(n) || interopBindings.has(n)
@@ -107,7 +115,7 @@ export function foldStaticBundlerHelpers(ast) {
     return !(b && synthetic(b[0]) && !live.has(b[0]))
   })
 
-  return out.length === 0 ? null : out.length === 1 ? out[0] : [';', ...out]
+  return listed(out)
 }
 
 const isArrow = node => Array.isArray(node) && node[0] === '=>'
@@ -131,8 +139,9 @@ const containsCall = (node, ok) =>
   someDeep(node, n => Array.isArray(n) && n[0] === '()' && typeof n[1] === 'string' && ok(n[1]))
 
 // What a node rewrites to stands at its source position (ast.js withLoc).
-function rewriteBundlerAliases(node, aliases, interopBindings) { return withLoc(rewriteBundlerAliasesNode(node, aliases, interopBindings), node) }
-function rewriteBundlerAliasesNode(node, aliases, interopBindings) {
+// `alone`: a statement, whose value nothing reads.
+function rewriteBundlerAliases(node, aliases, interopBindings, alone = false) { return withLoc(rewriteBundlerAliasesNode(node, aliases, interopBindings, alone), node) }
+function rewriteBundlerAliasesNode(node, aliases, interopBindings, alone) {
   if (!Array.isArray(node)) return node
   const rec = n => rewriteBundlerAliases(n, aliases, interopBindings)
 
@@ -142,7 +151,7 @@ function rewriteBundlerAliasesNode(node, aliases, interopBindings) {
   if (node[0] === ';') {
     const out = [';']
     for (let i = 1; i < node.length; i++) {
-      const child = rec(node[i])
+      const child = rewriteBundlerAliases(node[i], aliases, interopBindings, true)
       if (child != null) out.push(child)
     }
     return out.length === 1 ? null : out.length === 2 ? out[1] : out
@@ -154,7 +163,7 @@ function rewriteBundlerAliasesNode(node, aliases, interopBindings) {
     if (typeof callee === 'string') {
       const key = aliases.get(callee)
       if (key === 'Object.defineProperty') {
-        const define = staticDefineProperty(args)
+        const define = alone ? staticDefineProperty(args) : undefined   // (a call's value is the object)
         if (define !== undefined) return define
       }
       if (key === 'Object.getOwnPropertyNames' || key === 'Object.create') {
@@ -216,11 +225,9 @@ function staticDefineProperty(args) {
   const props = descriptorProps(desc)
   if (typeof key !== 'string' || !props) return undefined
   if (key === '__esModule') return null
-  const prop = name => props.find(p => Array.isArray(p) && p[0] === ':' && p[1] === name)?.[2]
-  const value = prop('value')
-  if (value !== undefined) return ['=', ['.', obj, key], value]
-  const got = getterReturnExpr(prop('get'))
-  return got !== null ? ['=', ['.', obj, key], got] : undefined
+  // (a getter stays one: src/std/objects.js)
+  const value = props.find(p => Array.isArray(p) && p[0] === ':' && p[1] === 'value')?.[2]
+  return value !== undefined ? ['=', ['.', obj, key], value] : undefined
 }
 
 function isObjectDefineProperty(node) {

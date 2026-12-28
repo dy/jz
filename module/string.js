@@ -22,14 +22,14 @@
  */
 
 import print from 'watr/print'
-import { T } from '../src/ast.js'
-import { typed, asF64, asI32Sat, asI64, asPtrOffset, toInt32, NULL_NAN, UNDEF_NAN, FALSE_NAN, TRUE_NAN, mkPtrIR, temp, tempI32, walk, toNumF64, toStrI64, fromI64, numberNanIR, ptrTypeEq } from '../src/ir.js'
+import { isUndefinedLiteral, T } from '../src/ast.js'
+import { typed, wideBig, asF64, asI32Sat, asI64, asPtrOffset, toInt32, NULL_NAN, UNDEF_NAN, FALSE_NAN, TRUE_NAN, mkPtrIR, temp, tempI32, walk, toNumF64, toStrI64, fromI64, numberNanIR, ptrTypeEq } from '../src/ir.js'
 import { emit, argIR, storedValue, positionArgs, withIgnoredArgs, bool, method, deps, general, wat, bind } from '../src/bridge.js'
 import { valTypeOf, hasAmbiguousBoolMerge, censusMaybeUndefined } from '../src/kind.js'
 import { intExprRange } from '../src/static.js'
 import { VAL } from '../src/reps.js'
 import { K, core, hasTag, isNullable, tagOf } from '../src/summary/kind.js'
-import { ctx, inc, PTR, LAYOUT, err, declGlobal } from '../src/ctx.js'
+import { ctx, inc, PTR, LAYOUT, declGlobal } from '../src/ctx.js'
 import { dataAlign, dataPush, dataLen, dataRecord, strPoolPush } from '../src/static-data.js'
 import { ssoBitI64Hex, sliceBitI64Hex, hcacheBitI64Hex, ptrNanHex, encodePtrHi, STR_INTERN_BIT, STR_HCACHE_BIT, STR_CAP_BIT, i64Hex } from '../layout.js'
 import { errorCodeLiteral, ERR } from '../err-codes.js'
@@ -1221,7 +1221,7 @@ export default (ctx) => {
         (i64.reinterpret_f64 (call $__mkptr (i32.const ${PTR.STRING}) (i32.const ${ssoAux(1)}) (i32.const 44))))))))
     ${ctx.plans.bigint && ctx.core.stdlib['__radix_str'] ? `;; A boxed BigInt: its payload in decimal
     (if (i32.eq (local.get $type) (i32.const ${PTR.BIGINT}))
-      (then (return (i64.reinterpret_f64 (call $__radix_str (i64.load (call $__ptr_offset (local.get $val))) (i32.const 10))))))` : ''}
+      (then (return (i64.reinterpret_f64 (call $${wideBig() ? '__big_str' : '__radix_str'} (i64.load (call $__ptr_offset (local.get $val))) (i32.const 10))))))` : ''}
     ${ctx.module.required.has('typedarray') ? `;; A typed array joins like an Array (its @@toStringTag is not consulted by %TypedArray%.prototype.toString)
     (if (i32.eq (local.get $type) (i32.const ${PTR.TYPED}))
       (then (return (i64.reinterpret_f64 (call $__str_join (local.get $val)
@@ -2110,15 +2110,20 @@ export default (ctx) => {
 
   // Search args go through ToString per spec — coerce non-string-typed args
   // via __to_str so the underlying code-unit comparison receives an actual string.
+  // A position asks the text from it on (`startsWith`), or up to it (`endsWith`, all of it where undefined): 22.1.3.24, 22.1.3.7.
   const stringSearchMethod = (name) => (str, sfx, pos) => {
-    // The position argument was silently DROPPED (compiled as position 0) —
-    // silent wrong beats loud missing, so reject until the helper threads an
-    // offset (self-compile hit this: powResolvePool's startsWith(s, i-10)
-    // classified nothing). Slice first, or use indexOf.
-    if (pos !== undefined) err(`${name === '__str_startswith' ? 'startsWith' : 'endsWith'} position argument not supported — slice the receiver first`)
     const guard = regexpSearchGuard(sfx); if (guard) return guard
     inc(name)
-    return typed(['f64.convert_i32_s', ['call', `$${name}`, asI64(emit(str)), searchArg(sfx)]], 'f64')
+    if (pos === undefined || isUndefinedLiteral(pos)) return typed(['f64.convert_i32_s', ['call', `$${name}`, asI64(emit(str)), searchArg(sfx)]], 'f64')
+    inc('__str_substring', '__str_length')
+    const text = temp('searched'), part = temp('sought'), at = positionArgs([pos])
+    const length = () => ['call', '$__str_length', ['i64.reinterpret_f64', ['local.get', `$${text}`]]]
+    return typed(['block', ['result', 'f64'],
+      ['local.set', `$${text}`, asF64(emit(str))], ['local.set', `$${part}`, ['f64.reinterpret_i64', searchArg(sfx)]], ...at.setup,
+      ['f64.convert_i32_s', ['call', `$${name}`,
+        ['i64.reinterpret_f64', ['call', '$__str_substring', ['i64.reinterpret_f64', ['local.get', `$${text}`]],
+          ...name === '__str_startswith' ? [at.index(0), length()] : [['i32.const', 0], at.index(0, length())]]],
+        ['i64.reinterpret_f64', ['local.get', `$${part}`]]]]], 'f64')
   }
   bind('.startsWith', stringSearchMethod('__str_startswith'))
   bind('.endsWith', stringSearchMethod('__str_endswith'))

@@ -10,7 +10,7 @@ import { ACCESSOR_GET, T, TYPEOF, isNullishLit } from '../../ast.js'
 import { LAYOUT, PTR, ctx, inc, setLinkDemand, ssoBitI64Hex } from '../../ctx.js'
 import { mayHoldHostValue } from '../func-exports.js'
 import {
-  asF64, asI32, asI64, carrierF64, cloneIR, emitNum, freshId, isBoolAtom, isLit, isLiteralStr, isNull, isNullish, isPresentBigint, isPureIR, isUndef, litVal, forkBigint, holdBigint, nullableBoolBoxIR, numberNanIR, ptrTypeEq, boxedPtrTypeEq, readI64, resolveValType, taggedBigint, temp, tempI32, tempI64, throwTypeErrorIR, toNumF64, truthyIR, typed,
+  asF64, asI32, asI64, carrierF64, cloneIR, emitNum, freshId, isBoolAtom, isLit, isLiteralStr, isNull, isNullish, isPresentBigint, isPureIR, isUndef, litVal, forkBigint, holdBigint, payloadEq, wideBig, wideCall, nullableBoolBoxIR, numberNanIR, ptrTypeEq, boxedPtrTypeEq, readI64, resolveValType, taggedBigint, temp, tempI32, tempI64, throwTypeErrorIR, toNumF64, truthyIR, typed,
 } from '../../ir.js'
 import { hasAmbiguousBoolMerge, valTypeOf } from '../../kind.js'
 import { K, NUMBER, core, hasTag, isNullable, tagOf } from '../../summary/kind.js'
@@ -380,7 +380,7 @@ function emitBigintEq(a, b, va, vb, vta, vtb, negate, strict) {
     return typed(sets.length ? ['block', ['result', 'i32'], ...sets, v] : v, 'i32')
   }
   const missA = nullableOperand(a), missB = nullableOperand(b)
-  const eq = (x, y) => typed(['i64.eq', x, y], 'i32'), no = () => typed(['i32.const', 0], 'i32')
+  const eq = (x, y) => typed(payloadEq(x, y), 'i32'), no = () => typed(['i32.const', 0], 'i32')
   const choose = (test, then, other) => ['if', ['result', 'i32'], test, ['then', then], ['else', other]]
   if (bigA && bigB && !missA && !missB) return answer([], eq(readI64(a, va), readI64(b, vb)))
   const alike = bigA && bigB || strict
@@ -395,7 +395,7 @@ function emitBigintEq(a, b, va, vb, vta, vtb, negate, strict) {
   }
   const x = hold(a, va, bigA, missA), y = hold(b, vb, bigB, missB), steps = [...x.steps, ...y.steps]
   if (alike) return answer(steps, !x.big || !y.big ? choose(x.big ?? y.big, eq(x.bits, y.bits), no())
-    : choose(['i32.eq', x.big, y.big], choose(x.big, eq(x.bits, y.bits), strict ? eq(asI64(x.value), asI64(y.value)) : ['i32.const', 1]), no()))
+    : choose(['i32.eq', x.big, y.big], choose(x.big, eq(x.bits, y.bits), strict ? ['i64.eq', asI64(x.value), asI64(y.value)] : ['i32.const', 1]), no()))
   const one = bigA ? x : y, o = (bigA ? y : x).value, other = bigA ? b : a, vt = bigA ? vtb : vta
   const present = () => {
     if (vt === VAL.NUMBER || vt === VAL.BOOL) { inc('__bigint_eq_num'); return ['call', '$__bigint_eq_num', one.bits, toNumF64(other, o)] }
@@ -837,9 +837,9 @@ function bigintOrder(a, b, va, vb, vta, vtb, i32op, f64op) {
   if (!bigA && !number(a) || !bigB && !number(b) || lateA && hasTag(kind(a), K.NULLISH) || lateB && hasTag(kind(b), K.NULLISH)) return null
   const integer = (v) => isLit(v) && !v.unsigned && Number.isSafeInteger(litVal(v)) ? typed(['i64.const', litVal(v) || 0], 'i64') : null
   const wordA = bigA ? null : integer(va), wordB = bigB ? null : integer(vb), words = (bigA || wordA !== null) && (bigB || wordB !== null)
-  const op = bigintUnsignedBound(a) || bigintUnsignedBound(b) ? i32op.replace('_s', '_u') : i32op
+  const wide = words && wideBig(), op = !wide && (bigintUnsignedBound(a) || bigintUnsignedBound(b)) ? i32op.replace('_s', '_u') : i32op
   if (!words) { ctx.module.include('number'); inc('__cmp_i64_num') }
-  const order = (x, y) => typed(words ? [`i64.${op}`, x, y]
+  const order = (x, y) => typed(wide ? [`i32.${op}`, wideCall('__big_cmp', 'i32', x, y), ['i32.const', 0]] : words ? [`i64.${op}`, x, y]
     : [`f64.${f64op}`, bigA ? ['call', '$__cmp_i64_num', x, y] : ['f64.neg', ['call', '$__cmp_i64_num', y, x]], ['f64.const', 0]], 'i32')
   const plain = (n, v, big, word) => big ? readI64(n, v) : word ?? asF64(v), never = () => typed(['i32.const', 0], 'i32')
   const left = () => plain(a, va, bigA, wordA), right = () => plain(b, vb, bigB, wordB)

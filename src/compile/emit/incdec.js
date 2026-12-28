@@ -6,7 +6,7 @@
 
 import { ctx, err } from '../../ctx.js'
 import {
-  asF64, asI32, asI64, boxBigInt, fromI64, rawBigInt, isConst, holdsBits, readI64, readVar, temp, tempI32, toNumF64, typed, writeVar,
+  asF64, asI32, asI64, boxBigInt, fromI64, payloadOp, rawBigInt, isConst, holdsBits, readI64, readVar, temp, tempI32, toNumF64, typed, writeVar,
 } from '../../ir.js'
 import { valTypeOf } from '../../kind.js'
 import { VAL } from '../../reps.js'
@@ -95,7 +95,7 @@ export const incdecOps = {
     // 1, fromI64. `name` is always a bare identifier here (prepare only routes '.'/'[]'
     // targets through '=' + '+'/'-', never through this table entry).
     if (valTypeOf(name) === VAL.BIGINT) {
-      const stepped = [`i64.${fn}`, saveBigint(readI64(name, v), old), ['i64.const', 1]]
+      const stepped = payloadOp(fn, saveBigint(readI64(name, v), old), ['i64.const', 1])
       return writeVar(name, holdsBits(name) ? fromI64(stepped) : boxBigInt(stepped), void_)
     }
     if (mayBeBigint(name)) return writeVar(name, numericStep(name, fn, old), void_)
@@ -111,7 +111,7 @@ export const incdecOps = {
   // may change (Boolean/String → Number), while BigInt stays exact.
   ...Object.fromEntries([['+1', 'add'], ['-1', 'sub']].map(([op, fn]) => [op, (n, old) => {
     if (valTypeOf(n) === VAL.BIGINT)
-      return rawBigInt(fromI64([`i64.${fn}`, saveBigint(readI64(n, emit(n)), old), ['i64.const', 1]]))
+      return rawBigInt(fromI64(payloadOp(fn, saveBigint(readI64(n, emit(n)), old), ['i64.const', 1])))
     if (ctx.plans.bigint && (valTypeOf(n) == null || valTypeOf(n) === VAL.OBJECT) && !noBigintStep(n)) return numericStep(n, fn, old)
     // Self-referential typed-int-element increment (`count[d]++` — the
     // histogram/bucket-fill idiom): `n` is ALWAYS the exact same '[]' member

@@ -37,7 +37,7 @@ import { TIMER_NAMES, includeForCallableValue, includeForTimerRuntime, includeMo
 import { T, MUTATE_OPS, walkAst } from '../ast.js'
 import { MAP_METHODS, SET_METHODS } from '../summary/kind.js'
 import { MUTATING_ARRAY_METHODS } from './const-fold.js'
-import { defineValueExports, prep, prepStatement } from './handlers.js'
+import { defineValueExports, definer, prep, prepStatement } from './handlers.js'
 import { moduleFunctions, reassignedNames } from './ident-purity.js'
 import { hoistIndexedConstLiterals, seedStaticGlobalAssignments } from './literals.js'
 import { validateCoalesceMixing } from './module-resolve.js'
@@ -142,13 +142,13 @@ const wrapBuiltinValues = (ast) => {
     let w = wrappers.get(name)
     if (w) return w
     w = `${T}bw${wrappers.size}_${name.replace(/\W/g, '_')}`
-    const n = emitArity(ctx.core.emit[name], name)
+    const n = emitArity(ctx.core.emit[name], name), served = definer(name, Array.from({ length: n }, () => `${T}a`))
     const params = restValue(name) ? [['...', `${T}a`]] : Array.from({ length: n }, (_, i) => `${T}a${i}`)
     const args = params.length === 1 ? params[0] : [',', ...params]
-    const decl = prep(['const', ['=', w, ['=>', ['()', args], ['()', name, args]]]])
+    const decl = prep(['const', ['=', w, ['=>', ['()', args], ['()', served ?? name, args]]]])
     if (decl != null) inits.push(decl)
     wrappers.set(name, w)
-    ;(ctx.funcs.builtinWrapped ||= new Map()).set(w, name)
+    ;(ctx.funcs.builtinWrapped ||= new Map()).set(w, served ?? name)
     return w
   }
   const visit = (n, reference = false, scope = '') => {
@@ -347,5 +347,6 @@ export default function prepare(node) {
   if (ctx.transform.optimize?.splitBindings !== false)
     for (const f of ctx.funcs.list) if (f.body && !f.raw) f.body = splitReassigned(f)
 
+  ctx.transform.jzify?.settle?.()
   return ast
 }

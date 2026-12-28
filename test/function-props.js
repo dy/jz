@@ -290,3 +290,14 @@ test('function properties: a record one module keeps on a function, written agai
     for (const optimize of levels(0, 1, 2, 3, 'speed', 'size')) is(jz(main, { modules, optimize }).exports.f(), want, `given ${how}, then ${what}, at ${optimize}`)
   }
 })
+
+// A branch that reads several properties of one name is copied for the one layout that has them all
+// (compile/emit/control-flow.js): a function's own name holds no object, and the copy read a local nobody declared.
+test('function properties: several read in one branch, an object of the program holding the same names', () => {
+  const src = `function F(x) { return x }
+F.kind = 'f'; F.size = 3; F.from = (x) => x + 1
+const o = (n) => ({ kind: 'o', size: n, from: (x) => x * 2 })
+const g = (r, n) => { if (n > 2) { return r.kind + r.size + r.from(n) } return '-' }
+export let f = (n = 5) => { let s = ''; if (n > 3) { s += F.kind; s += F.size; s += F.from(n) } return s + g(F, n) + g(o(4), n) }`
+  for (const optimize of levels(0, 1, 2, 3, 'speed', 'size')) is(jz(src, { optimize }).exports.f(), oracle(src).f(), `at ${optimize}`)
+})

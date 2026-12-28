@@ -13,7 +13,7 @@
  */
 
 import print from 'watr/print'
-import { typed, asF64, asI32, asI64, toI32, toNumF64, toStrI64, TO_PRIMITIVE, NULL_NAN, UNDEF_NAN, FALSE_NAN, TRUE_NAN, temp, tempI32, tempI64, fromI64, rawBigInt, readI64, isPresentBigint, coerceAtomsToNum, forkBigint, throwCodeIR, isNullish, isUndef, numberNanIR, isNumberIR, mayMissValue } from '../src/ir.js'
+import { typed, asF64, asI32, asI64, toI32, toNumF64, toStrI64, TO_PRIMITIVE, NULL_NAN, UNDEF_NAN, FALSE_NAN, TRUE_NAN, temp, tempI32, tempI64, fromI64, rawBigInt, readI64, isPresentBigint, coerceAtomsToNum, forkBigint, throwCodeIR, isNullish, isUndef, numberNanIR, isNumberIR, mayMissValue, payloadEqWat, payloadNum, payloadText, wideBig, wideCall } from '../src/ir.js'
 import { ssoBitI64Hex, ptrNanHex, encodePtrHi, ptrIsWat } from '../layout.js'
 import { TO_PRIMITIVE_METHODS, typedClassDefines } from '../src/member-uses.js'
 import { emit, storedValue, toBool, bool, deps, reg } from '../src/bridge.js'
@@ -27,6 +27,7 @@ import { K, core, hasTag, tagOf, isNullable } from '../src/summary/kind.js'
 import { unbounded } from '../src/summary/contract.js'
 import { inc, PTR, LAYOUT, declGlobal, err } from '../src/ctx.js'
 import { errorCodeLiteral, ERR } from '../err-codes.js'
+import wide from './number/wide.js'
 
 // ─── Shared decimal-number parsing fragments ────────────────────────────────
 // Number, parseFloat and JSON.parse share decimal accumulation and rounding.
@@ -331,6 +332,7 @@ const DEC_TO_F64_WAT = `(func $__dec_to_f64
             (i64.ne (i64.or (i64.or (local.get $prodLo) (local.get $p2lo)) (i64.and (local.get $kept) (i64.const 1))) (i64.const 0)))))))))`
 
 export default (ctx) => {
+  wide(ctx)
   // The size tier renders a digit a step inside __itoa, as it always has, and a
   // fraction by Ryu alone (no exact short-decimal path, __ftoa_short).
   const lean = !!ctx.transform.optimize?.leanRuntime
@@ -1899,7 +1901,7 @@ export default (ctx) => {
     (if ${print(numberNanIR(['local.get', '$f']))} (then (return (local.get $f))))
     (local.set $t (call $__ptr_type (local.get $v)))
     (if (i32.eq (local.get $t) (i32.const ${PTR.BIGINT}))
-      (then (return (f64.convert_i64_s (i64.load (call $__ptr_offset (local.get $v)))))))
+      (then (return (${wideBig() ? 'call $__big_num' : 'f64.convert_i64_s'} (i64.load (call $__ptr_offset (local.get $v)))))))
     (call $__to_num (local.get $v)))`
 
   ctx.core.stdlib['__to_num'] = () => `(func $__to_num (param $v i64) (result f64)
@@ -2021,12 +2023,26 @@ export default (ctx) => {
   // equal to its own truncation. NaN fails the f64.eq integrality test;
   // ±Infinity fails the finite test. Non-integers (1.1, .5, …) fail integrality.
   // The throw rides $__jz_err so `assert.throws`/try-catch observe it.
-  ctx.core.stdlib['__num_to_bigint'] = `(func $__num_to_bigint (param $n f64) (result f64)
+  ctx.core.stdlib['__num_to_bigint'] = () => `(func $__num_to_bigint (param $n f64) (result f64)
     (if (i32.eqz (i32.and
           (f64.eq (local.get $n) (f64.trunc (local.get $n)))
           (f64.lt (f64.abs (local.get $n)) (f64.const inf))))
       (then (global.set $__jz_last_err_bits (i64.reinterpret_f64 (f64.const ${errorCodeLiteral(ERR.NUMBER_TO_BIGINT_RANGE)}))) (throw $__jz_err (f64.const ${errorCodeLiteral(ERR.NUMBER_TO_BIGINT_RANGE)}))))
-    (f64.reinterpret_i64 (i64.trunc_sat_f64_s (local.get $n))))`
+    (f64.reinterpret_i64 (${wideBig() ? 'call $__big_of_num' : 'i64.trunc_sat_f64_s'} (local.get $n))))`
+
+  // The digits read since the last flush, fewer than 32 bits of them (`by` their radix power), taken into the limbs.
+  const flushDigits = `(local.set $t (local.get $result)) (local.set $j (i32.const 0))
+        (block $fe (loop $fl
+          (br_if $fe (i32.ge_u (local.get $j) (local.get $n)))
+          (local.set $t (i64.add (i64.mul (i64.load32_u offset=12 (i32.add (local.get $p) (i32.shl (local.get $j) (i32.const 2)))) (local.get $by)) (local.get $t)))
+          (i64.store32 offset=12 (i32.add (local.get $p) (i32.shl (local.get $j) (i32.const 2))) (local.get $t))
+          (local.set $t (i64.shr_u (local.get $t) (i64.const 32)))
+          (local.set $j (i32.add (local.get $j) (i32.const 1)))
+          (br $fl)))
+        (if (i64.ne (local.get $t) (i64.const 0)) (then
+          (i64.store32 offset=12 (i32.add (local.get $p) (i32.shl (local.get $n) (i32.const 2))) (local.get $t))
+          (local.set $n (i32.add (local.get $n) (i32.const 1)))))
+        (local.set $result (i64.const 0)) (local.set $by (i64.const 1))`
 
   // StringToBigInt (ES2024 7.1.14): the whole trimmed string must be a single
   // integer literal. Returns the payload and a status: 0 for a parse, else the
@@ -2037,10 +2053,10 @@ export default (ctx) => {
   // are recognised only when no sign precedes them, so `-0x1` surfaces its `x`
   // as an invalid decimal digit, as the spec wants. (jz's BigInt is i64-
   // backed, so values past 2^63 wrap.)
-  ctx.core.stdlib['__str_to_bigint'] = `(func $__str_to_bigint (param $v i64) (result i64 i32)
+  ctx.core.stdlib['__str_to_bigint'] = () => `(func $__str_to_bigint (param $v i64) (result i64 i32)
     (local $len i32) (local $i i32) (local $end i32) (local $c i32)
     (local $neg i32) (local $sign i32) (local $radix i32) (local $digit i32)
-    (local $seen i32) (local $result i64)
+    (local $seen i32) (local $result i64)${wideBig() ? ' (local $p i32) (local $n i32) (local $j i32) (local $t i64) (local $by i64)' : ''}
     (local.set $len (call $__str_length (local.get $v)))
     (local.set $end (local.get $len))
     ;; Trim leading whitespace (any byte <= 32).
@@ -2076,6 +2092,9 @@ export default (ctx) => {
         (if (i32.eq (local.get $c) (i32.const 120)) (then (local.set $radix (i32.const 16))))
         (if (i32.ne (local.get $radix) (i32.const 10))
           (then (local.set $i (i32.add (local.get $i) (i32.const 2)))))))
+    ${wideBig() ? `;; the limbs grow in a cell of the room the digits take at most, 4 bits each
+    (local.set $p (call $__big_new (i32.add (i32.shr_u (i32.sub (local.get $end) (local.get $i)) (i32.const 3)) (i32.const 2))))
+    (local.set $by (i64.const 1))` : ''}
     ;; Strict scan — every remaining char must be a valid radix digit.
     (block $done (loop $lp
       (br_if $done (i32.ge_s (local.get $i) (local.get $end)))
@@ -2095,12 +2114,15 @@ export default (ctx) => {
           (i64.mul (local.get $result) (i64.extend_i32_s (local.get $radix)))
           (i64.extend_i32_s (local.get $digit))))
       (local.set $i (i32.add (local.get $i) (i32.const 1)))
+      ${wideBig() ? `(local.set $by (i64.mul (local.get $by) (i64.extend_i32_s (local.get $radix))))
+      (if (i64.ge_u (local.get $by) (i64.const 0x8000000)) (then ${flushDigits}))` : ''}
       (br $lp)))
     ;; A sign or radix prefix with no digits ("-", "0x", "0b") is a SyntaxError.
     (if (i32.eqz (local.get $seen)) (then (return (i64.const 0) (i32.const ${ERR.BIGINT_PARSE_EMPTY}))))
-    (if (result i64) (local.get $neg)
+    ${wideBig() ? `${flushDigits}
+    (call $__big_done (local.get $p) (local.get $n) (local.get $neg))` : `(if (result i64) (local.get $neg)
       (then (i64.sub (i64.const 0) (local.get $result)))
-      (else (local.get $result)))
+      (else (local.get $result)))`}
     (i32.const 0))`
 
   // ToBigInt (ES2024 7.1.13) for `BigInt(x)`: a Number must be integral, a
@@ -2174,7 +2196,8 @@ export default (ctx) => {
   // __bigint_eq is the dynamic form the static lowering reaches for a
   // partner it cannot kind; $__eq (module/core.js) takes it for a box it
   // meets beside another tag.
-  ctx.core.stdlib['__bigint_eq_num'] = `(func $__bigint_eq_num (param $b i64) (param $n f64) (result i32)
+  ctx.core.stdlib['__bigint_eq_num'] = () => wideBig() ? `(func $__bigint_eq_num (param $b i64) (param $n f64) (result i32)
+    (f64.eq (call $__big_cmp_num (local.get $b) (local.get $n)) (f64.const 0)))` : `(func $__bigint_eq_num (param $b i64) (param $n f64) (result i32)
     ;; Integral and inside the i64 range: its truncation is exact, and the
     ;; payload converted back must give the same f64 (a payload past 2^53 that
     ;; only rounds to n is unequal). The range test rejects NaN and ±Infinity.
@@ -2186,14 +2209,14 @@ export default (ctx) => {
         (i64.eq (local.get $b) (i64.trunc_sat_f64_s (local.get $n)))
         (f64.eq (f64.convert_i64_s (local.get $b)) (local.get $n)))))`
 
-  ctx.core.stdlib['__bigint_eq_str'] = `(func $__bigint_eq_str (param $b i64) (param $s i64) (result i32)
+  ctx.core.stdlib['__bigint_eq_str'] = () => `(func $__bigint_eq_str (param $b i64) (param $s i64) (result i32)
     (local $status i32) (local $result i64)
     (call $__str_to_bigint (local.get $s))
     (local.set $status)
     (local.set $result)
-    (i32.and (i32.eqz (local.get $status)) (i64.eq (local.get $b) (local.get $result))))`
+    (i32.and (i32.eqz (local.get $status)) (${payloadEqWat()} (local.get $b) (local.get $result))))`
 
-  ctx.core.stdlib['__bigint_eq'] = `(func $__bigint_eq (param $b i64) (param $v i64) (result i32)
+  ctx.core.stdlib['__bigint_eq'] = () => `(func $__bigint_eq (param $b i64) (param $v i64) (result i32)
     (local $f f64) (local $t i32)
     ;; The partner uses the tagged-value contract. Equal raw bits do not
     ;; prove equality: an integer payload can spell a subnormal Number.
@@ -2205,7 +2228,7 @@ export default (ctx) => {
     (if (i64.eq (local.get $v) (i64.const ${FALSE_NAN})) (then (return (i64.eqz (local.get $b)))))
     (local.set $t (call $__ptr_type (local.get $v)))
     (if (i32.eq (local.get $t) (i32.const ${PTR.BIGINT}))
-      (then (return (i64.eq (local.get $b) (i64.load (call $__ptr_offset (local.get $v)))))))
+      (then (return (${payloadEqWat()} (local.get $b) (i64.load (call $__ptr_offset (local.get $v)))))))
     (if (i32.eq (local.get $t) (i32.const ${PTR.STRING}))
       (then (return (call $__bigint_eq_str (local.get $b) (local.get $v)))))
     (if (call $__is_object (local.get $v))
@@ -2381,8 +2404,8 @@ export default (ctx) => {
   ctx.core.emit['.boolean:toString'] = (b) => bool(b)
 
   // BigInt.prototype.toString(radix) — i64-exact, default radix 10.
-  reg('.bigint:toString', ['__radix_str'], (n, radix) =>
-    typed(['call', '$__radix_str', readI64(n, emit(n)), radix == null || isUndefinedLiteral(radix) ? ['i32.const', 10] : radixIR(radix, emit(radix))], 'f64'))
+  reg('.bigint:toString', [], (n, radix) =>
+    payloadText(readI64(n, emit(n)), radix == null || isUndefinedLiteral(radix) ? undefined : radixIR(radix, emit(radix))))
 
   // ToIntegerOrInfinity of a digits argument, or the default when absent.
   const digitsArg = (d, dflt) => d == null || isUndefinedLiteral(d) ? ['i32.const', dflt]
@@ -2440,7 +2463,7 @@ export default (ctx) => {
     if (x === undefined) return typed(['f64.const', 0], 'f64')
     const vt = valTypeOf(x)
     // (missing it is NaN, or 0 where it is null)
-    if (vt === VAL.BIGINT) return forkBigint(emit(x), (bits) => typed(['f64.convert_i64_s', bits], 'f64'), coerceAtomsToNum, 'f64')
+    if (vt === VAL.BIGINT) return forkBigint(emit(x), payloadNum, coerceAtomsToNum, 'f64')
     if (vt === VAL.NUMBER || vt === VAL.BOOL || vt === VAL.STRING || vt === VAL.DATE && !ctx.funcs.runtimeRoots.has('__jz_tp_num'))
       return toNumF64(x, emit(x))
     inc('__number')
@@ -2474,6 +2497,7 @@ export default (ctx) => {
   // BigInt.asIntN(bits, bigint) — truncate to signed N-bit
   ctx.core.emit['BigInt.asIntN'] = (bits, val) => {
     const vbits = asI32(emit(bits)), vval = toBigintI64(val)
+    if (wideBig()) return rawBigInt(fromI64(wideCall('__big_int', 'i64', vbits, vval)))
     // (val << (64 - bits)) >> (64 - bits)  — arithmetic shift for sign extension
     const shift = typed(['i64.sub', ['i64.const', 64], ['i64.extend_i32_s', vbits]], 'i64')
     const t = tempI64('bi')
@@ -2490,6 +2514,7 @@ export default (ctx) => {
   // BigInt.asUintN(64,·).toString() through this very handler in the self-compile).
   ctx.core.emit['BigInt.asUintN'] = (bits, val) => {
     const vbits = asI32(emit(bits)), vval = toBigintI64(val)
+    if (wideBig()) return rawBigInt(fromI64(wideCall('__big_uint', 'i64', vbits, vval)))
     const shift = typed(['i64.sub', ['i64.const', 64], ['i64.extend_i32_s', vbits]], 'i64')
     const t = tempI64('bu')
     return rawBigInt(typed(['f64.reinterpret_i64', ['block', ['result', 'i64'],

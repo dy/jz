@@ -76,7 +76,7 @@
 import { numericArraysOn } from '../../src/compile/numeric-arrays.js'
 import { buildsOn } from '../../src/compile/string-builder.js'
 import { ctx, PTR, LAYOUT, HEAP, FORWARDING_MASK, declGlobal } from '../../src/ctx.js'
-import { TOMB_NAN } from '../../src/ir.js'
+import { TOMB_NAN, wideBig } from '../../src/ir.js'
 import { nanPrefixHex, nanPrefixMaskHex, ssoBitI64Hex, STR_HCACHE_BIT, STR_CAP_BIT, ARRAY_RAW } from '../../layout.js'
 import { collectionLaneBytes } from '../collection/upsert.js'
 import { ordEntriesWat, ordUsedAddrWat, ordStrideWat } from '../collection/ordered.js'
@@ -135,8 +135,8 @@ export function gcTableBytes() {
       const k = ctx.summary?.fieldKind?.(sid, prop) ?? 0
       // a slot the summary saw nothing reach holds what generic stores normalized
       if (k === 0 || tagsOf(k) === 0) return 1
-      // (a BigInt in its bits names no block)
-      if (ctx.schema.slotBits(sid, prop)) return 0
+      // (a BigInt in its bits names no block; a wide program's payload is a value whatever its slot, module/number/wide.js)
+      if (ctx.schema.slotBits(sid, prop)) return wideBig() ? 1 : 0
       let heap = false
       for (let tag = 1; tag < 32; tag++) if (hasTag(k, tag) && tag !== K.NUMBER && tag !== K.BOOL && tag !== K.NULLISH && tag !== K.ABSENT) heap = true
       return heap ? 1 : 0
@@ -145,7 +145,9 @@ export function gcTableBytes() {
   for (const name of closures) {
     const b = bodies.get(name)
     if (!b) { rows.push([]); continue }
-    rows.push(b.captures.map(c => b.boxed?.has(c) ? b.cellI32?.has(c) || b.bits?.has(c) ? ENV_CELL_RAW : ENV_CELL : b.bits?.has(c) ? ENV_RAW : ENV_VALUE))
+    // (a wide program's payload is a value)
+    const bits = (c) => !wideBig() && b.bits?.has(c)
+    rows.push(b.captures.map(c => b.boxed?.has(c) ? b.cellI32?.has(c) || bits(c) ? ENV_CELL_RAW : ENV_CELL : bits(c) ? ENV_RAW : ENV_VALUE))
   }
   const head = 8 + 4 * rows.length
   let size = head
@@ -671,7 +673,12 @@ export const registerCompact = () => {
           (i32.add (local.get $p) (i32.shl (i32.load (i32.sub (local.get $p) (i32.const 4))) (i32.const 1))))
         (return)))
     (if (i32.eq (local.get $t) (i32.const ${PTR.BIGINT}))
-      (then (call $__gc_keep (local.get $p) (i32.add (local.get $p) (i32.const 8))))))`
+      (then ${wideBig() ? `;; a payload's cell, or a handle's own: its limbs past its first word, a value in both (module/number/wide.js)
+        (call $__gc_keep (local.get $p) (i32.add (local.get $p) (select
+          (i32.add (i32.const 12) (i32.shl (i32.and (i32.load offset=8 (local.get $p)) (i32.const 0x7fffffff)) (i32.const 2)))
+          (i32.const 8) (i32.and (local.get $aux) (i32.const 1)))))
+        (call $__gc_list (i32.wrap_i64 (i64.shr_u (local.get $w) (i64.const 32))) (local.get $p))
+        (call $__gc_push (i64.load (local.get $p)))` : '(call $__gc_keep (local.get $p) (i32.add (local.get $p) (i32.const 8)))'})))`
 
   // Where an address goes: the floor plus the live words below it, its low bits kept.
   ctx.core.stdlib['__gc_fwd_raw'] = `(func $__gc_fwd_raw (param $a i32) (result i32)
@@ -743,6 +750,7 @@ export const registerCompact = () => {
           (local.set $q (i32.add (local.get $q) (i32.const 8)))
           (br $cell)))
         (return)))
+    ${wideBig() ? `(if (i32.eq (local.get $t) (i32.const ${PTR.BIGINT})) (then ${fwdAt('(local.get $p)')} (return)))` : ''}
     ${recordsOn() ? `(if (i32.eq (local.get $t) (i32.const ${PTR.RECORD}))
       (then
         (local.set $n (call $__gc_fit (local.get $p) (i32.load (i32.sub (local.get $p) (i32.const 4))) (i32.const 8)))

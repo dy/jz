@@ -32,6 +32,7 @@ import { numericArraysOn } from '../../src/compile/numeric-arrays.js'
 import { buildsOn } from '../../src/compile/string-builder.js'
 import { ctx, PTR, LAYOUT, HEAP, FORWARDING_MASK } from '../../src/ctx.js'
 import { nanPrefixHex, nanPrefixMaskHex, ssoBitI64Hex, STR_CAP_BIT, ARRAY_RAW } from '../../layout.js'
+import { wideBig } from '../../src/ir.js'
 import { collectionLaneBytes } from '../collection/upsert.js'
 import { ordStrideWat } from '../collection/ordered.js'
 import { recordsOn } from '../../src/compile/array-records.js'
@@ -441,7 +442,10 @@ export const registerReach = () => {
         (return)))
 
     (if (i32.eq (local.get $t) (i32.const ${PTR.BIGINT}))
-      (then (call $__reach_end (i32.add (local.get $p) (i32.const 8))) (return)))
+      (then ${wideBig() ? `(call $__reach_see (i64.load (local.get $p)))
+        (call $__reach_end (i32.add (local.get $p) (select
+          (i32.add (i32.const 12) (i32.shl (i32.and (i32.load offset=8 (local.get $p)) (i32.const 0x7fffffff)) (i32.const 2)))
+          (i32.const 8) (i32.and (local.get $aux) (i32.const 1)))))` : '(call $__reach_end (i32.add (local.get $p) (i32.const 8)))'} (return)))
 
     ;; a typed array and a buffer hold numbers; a view names the block its bytes lie in
     (if (i32.and (i32.eq (local.get $t) (i32.const ${PTR.TYPED})) (i32.ne (i32.and (local.get $aux) (i32.const 8)) (i32.const 0)))

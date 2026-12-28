@@ -6,7 +6,7 @@
 
 import { ERR } from '../../../err-codes.js'
 import { ctx } from '../../ctx.js'
-import { asI32, emitNum, isLit, litVal, toI32, toInt32, toNumF64, typed } from '../../ir.js'
+import { asI32, emitNum, isLit, litVal, payloadOp, toI32, toInt32, toNumF64, typed } from '../../ir.js'
 import { intExprRange, intLiteralValue, int32 } from '../../static.js'
 import { exprType, isUnsignedI32Expr } from '../../type.js'
 import { bigIntBinary, bigIntNumericOperand, bigIntShiftIR, bigIntUnary } from './bigint.js'
@@ -88,14 +88,14 @@ export const bitwiseOps = {
       const w = toI32(isI32Num(iv) ? iv : toNumF64(inner, iv, true))
       return typed(w.unsigned ? w.slice() : w, 'i32')
     }
-    const big = bigIntUnary(a, v => ['i64.xor', v, ['i64.const', -1]], v => ['f64.convert_i32_s', ['i32.xor', toInt32(v), ['i32.const', -1]]])
+    const big = bigIntUnary(a, v => payloadOp('xor', v, ['i64.const', -1]), v => ['f64.convert_i32_s', ['i32.xor', toInt32(v), ['i32.const', -1]]])
     if (big) return big
     const v = emit(a); return isLit(v) ? emitNum(~int32(litVal(v))) : typed(['i32.xor', toI32(isI32Num(v) ? v : toNumF64(a, v, true)), typed(['i32.const', -1], 'i32')], 'i32')
   },
   ...Object.fromEntries([
     ['&', 'and'], ['|', 'or'], ['^', 'xor'], ['<<', 'shl'], ['>>', 'shr_s'],
   ].map(([op, fn]) => [op, (a, b) => {
-    const big = bigIntBinary(op, a, b, op === '<<' || op === '>>' ? (x, y) => bigIntShiftIR(op, x, y) : (x, y) => [`i64.${fn}`, x, y],
+    const big = bigIntBinary(op, a, b, op === '<<' || op === '>>' ? (x, y) => bigIntShiftIR(op, x, y) : (x, y) => payloadOp(fn, x, y),
       (x, y) => ['f64.convert_i32_s', [`i32.${fn}`, toI32(x), toI32(y)]])
     if (big) return big
     if (op === '|') {  // `(x / y) | 0` integer-division idiom → i32.div_s

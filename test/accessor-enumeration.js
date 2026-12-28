@@ -17,15 +17,13 @@ const agree = (cases) => {
 }
 const O = `{ a: 1, get g() { return 7 }, set s(v) { this.a = v } }`
 
-test('literal accessors: dynamic layouts reject instead of exposing internal slots', () => {
-  for (const props of [
-    '[k]: 1, get g() { return 7 }', 'get g() { return 7 }, [k]: 1',
-    '[k]: 1, set g(v) {}', '...x, get g() { return 7 }',
-    'get g() { return 7 }, ...x', '...x, set g(v) {}',
-  ]) for (const optimize of levels(0, 2, 3))
-    throws(() => compile(`export function f(k) { const x = {}; x[k] = 1; return {${props}} }`, { optimize }),
-      /object literal accessors require statically known property names/)
+test('literal accessors: beside a computed key or a spread of unknown keys', () => {
   agree([
+    ...[
+      '[k]: 1, get g() { return 7 }', 'get g() { return 7 }, [k]: 1',
+      '[k]: 1, set g(v) {}', '...x, get g() { return 7 }',
+      'get g() { return 7 }, ...x', '...x, set g(v) {}',
+    ].flatMap(props => ['a', 'g'].map(k => [`{${props}} at ${k}`, `export const entry = k => { const x = {}; x[k] = 1; const o = {${props}}; return JSON.stringify([Object.keys(o), o.g, o]) }`, [k]])),
     ['known spread with accessor', `export const entry = () => { const o = { ...{ a: 1 }, get g() { return 7 } }; return JSON.stringify([o.g, Object.keys(o)]) }`],
     ['dynamic spread copies accessor values', `export const entry = k => { const x = {}; x[k] = 1; const o = { ...x, ...{ get g() { return 7 } } }; return JSON.stringify([o.g, Object.keys(o)]) }`, ['a']],
   ])

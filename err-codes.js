@@ -119,6 +119,7 @@ export const ERR = {
   STRING_LENGTH: 230,          // a string longer than a string holds
   TYPED_LENGTH: 231,           // new TypedArray(n): n negative, or its bytes past what the memory addresses
   DATE_INVALID_TIME: 232,      // Date.prototype.toISOString: the time value is NaN
+  BIGINT_SIZE: 233,            // a BigInt of more than 2^30 bits (module/number/wide.js)
 
   // ── 3xx SyntaxError/URIError-class ───────────────────────────────────────
   JSON_PARSE_SYNTAX: 300,      // JSON.parse — malformed input
@@ -223,6 +224,7 @@ export const ERR_INFO = {
   [ERR.STRING_LENGTH]: { name: 'RangeError', message: 'Invalid string length' },
   [ERR.TYPED_LENGTH]: { name: 'RangeError', message: 'Invalid typed array length' },
   [ERR.DATE_INVALID_TIME]: { name: 'RangeError', message: 'Invalid time value' },
+  [ERR.BIGINT_SIZE]: { name: 'RangeError', message: 'Maximum BigInt size exceeded' },
   [ERR.FS_RANGE]: { name: 'RangeError', message: 'The value of "offset" or "length" is out of range' },
   [ERR.BUFFER_MAX_LENGTH]: { name: 'RangeError', message: 'Invalid array buffer max length' },
   [ERR.BUFFER_RESIZE_LENGTH]: { name: 'RangeError', message: 'ArrayBuffer.prototype.resize: Invalid length parameter' },

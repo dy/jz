@@ -137,7 +137,7 @@ export default (ctx) => {
     ctx.runtime.throws = true
     return ctx.core.throwCode(ERR.SYMBOL_EXHAUSTED)
   }
-  deps({ __sym_make: () => [exhausted()], __sym_string: ['__sym_described', '__str_concat'],
+  deps({ __sym_interned: ['__str_eq'], __sym_make: () => [exhausted()], __sym_string: ['__sym_described', '__str_concat'],
     __sym_described: () => hostValueIngress() ? ['__ext_sym_desc'] : [] })
   wat('__sym_make', () => {
     const k = symbolSlotBits(ctx.runtime.atom.slots.size)
@@ -200,9 +200,21 @@ export default (ctx) => {
   ctx.core.emit['__sym_key'] = (symbol) => typed(['f64.convert_i64_u',
     ['i64.and', asI64(emit(symbol)), ['i64.const', '0x00007FFFFFFFFFFF']]], 'f64')
 
+  // The atom a literal `Symbol.for` of the program interned the text under, undefined for none.
+  wat('__sym_interned', () => {
+    ctx.module.include('string')
+    const start = dataLen()
+    let arms = ''
+    for (const [name, id] of ctx.runtime.atom.table) arms += `\n    (if (call $__str_eq (local.get $text) (i64.reinterpret_f64 ${print(ctx.core.emit['str'](name))})) (then (return ${print(mkPtrIR(PTR.ATOM, id, 0))})))`
+    if (dataLen() > start) ctx.runtime.reclaimSpans.push({ fn: '$__sym_interned', start, end: dataLen() })
+    return `(func $__sym_interned (param $text i64) (result f64)${arms}
+    ${print(undefExpr())})`
+  })
+  ctx.core.emit['__sym_interned'] = (text) => { inc('__sym_interned', '__str_eq'); return typed(['call', '$__sym_interned', asI64(emit(text))], 'f64') }
+
   // Symbol.for('name') → interned atom (same name = same ID)
   ctx.core.emit['Symbol.for'] = (nameExpr, ...ignored) => {
-    // Name must be a string literal at compile time
+    // (a key the run makes is jz:symbol's, jzify/transform.js)
     if (!Array.isArray(nameExpr) || nameExpr[0] !== 'str')
       err('Symbol.for requires a string literal')
     return withIgnoredArgs(nameExpr, ignored, () => mkPtrIR(PTR.ATOM, internAtom(nameExpr[1]), 0))

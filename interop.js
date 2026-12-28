@@ -116,6 +116,19 @@ const lo32 = (b) => { _u64[0] = b; return _u32[0] }
 // fills the prefix bits) is no box, as module/core.js $__typeof reads it.
 const BOX_HI = LAYOUT.NAN_PREFIX << 16, BOX_HI_MASK = BOX_HI | 0x80000000
 const isBox = (b) => (hi32(b) & BOX_HI_MASK) === BOX_HI
+// Whether a host BigInt has more than a box's 64 bits, whatever the low ones spell
+const past64 = (b) => b !== BigInt.asIntN(64, b)
+// A payload of a module whose BigInts take any size (`jz:bigint`, module/number/wide.js) is the value itself where its
+// top two bits agree, any other the handle of a cell: itself, a count of 32-bit limbs with the sign on top, the limbs.
+const isCell = (b) => { const top = hi32(b) >>> 30; return top === 1 || top === 2 }
+const readBig = (m, payload) => {
+  if (!isCell(payload)) return payload
+  const off = lo32(payload), head = m.getUint32(off + 8, true)
+  let hex = ''
+  for (let i = (head & 0x7fffffff) - 1; i >= 0; i--) hex += m.getUint32(off + 12 + i * 4, true).toString(16).padStart(8, '0')
+  const v = BigInt('0x' + hex)
+  return head >>> 31 ? -v : v
+}
 // A marshalled value's i64 bits: a box as it is, a number by its f64 bits.
 const bits = (v) => typeof v === 'bigint' ? v : f64ToI64(v)
 
@@ -158,12 +171,25 @@ const decodeSSO = (b) => {
 // prefix alone is borne by one 64-bit value in 8,192; a handle also is an atom or a Symbol the module made, a string its
 // box holds whole, or a place within the memory.
 const isHandle = (b, mem) => {
-  if (!isBox(b)) return false
+  if (!isBox(b) || past64(b)) return false
   const t = type(b)
   if (t === PTR.ATOM) return b === NULL_NAN || b === UNDEF_NAN || b === FALSE_NAN || b === TRUE_NAN || mem.symbols.made(b)
   if (t === PTR.STRING && (aux(b) & LAYOUT.SSO_BIT)) return encodeSSO(decodeSSO(b)) === b
   return offset(b) < (t === PTR.EXTERNAL ? mem.extMap?.length ?? 0 : mem.scalar ? 1 : mem.buffer.byteLength)
 }
+
+// The module spells a well-known symbol key `@@name` (`obj[Symbol.iterator]`
+// reads '@@iterator'): a host object's key is the host's symbol.
+const WELL_KNOWN = { '@@iterator': Symbol.iterator, '@@asyncIterator': Symbol.asyncIterator,
+  '@@toPrimitive': Symbol.toPrimitive, '@@hasInstance': Symbol.hasInstance, '@@toStringTag': Symbol.toStringTag }
+const hostKey = (prop) => typeof prop === 'string' && prop.startsWith('@@') && WELL_KNOWN[prop] || prop
+const SPELLED = new Map(Object.entries(WELL_KNOWN).map(([name, symbol]) => [symbol, name]))
+// How node prints an object the host holds of the module's: as its fields stand, under its class's name.
+const INSPECT = Symbol.for('nodejs.util.inspect.custom'), NAMED = Symbol('class')
+const PRINTED = { [INSPECT](depth, options, inspect) {
+  const name = this[NAMED] ?? 'Object', C = { [name]: function () {} }[name], o = Object.assign(new C, this)
+  return inspect ? inspect(o, options) : o
+} }
 
 // A Symbol belongs to one compiled instance. Host inputs and compiled factories
 // draw from the same counter; interned ids resolve through the host registry.
@@ -250,6 +276,8 @@ for (const name of [...TYPED_ELEM_NAMES, 'BigInt64Array', 'BigUint64Array', 'Flo
   KIND_OF[code] ??= KINDS[name]
 }
 // A typed pointer's kind, the view flag aside; its constructor where the host has one
+// The kind of a typed array, whatever its prototype says.
+const kindName = Function.prototype.call.bind(Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag).get)
 const kindOfAux = (a) => KIND_OF[a & ~(TYPED_ELEM_VIEW_FLAG | DATA_VIEW_FLAG)]
 // A typed array's length as its constructor takes one (ToIndex)
 const typedLength = (n) => { const i = Math.trunc(n) || 0; if (i < 0 || i > Number.MAX_SAFE_INTEGER) throw new RangeError(`Invalid typed array length: ${n}`); return i }
@@ -274,7 +302,7 @@ const readHost = (state, v) => state.mem ? state.mem.read(v, state.fnOf) : decod
  * the field contracts and the property lists. A property is 0 null (a computed
  * or missing key), 1 a nested [null, name], 3 a JSON-escaped name, 2 text.
  */
-const NO_TABLES = { errorClasses: new Map(), brands: new Map(), regexes: new Map(), fields: [], schemas: [], views: new Set(), viewClasses: new Map() }
+const NO_TABLES = { errorClasses: new Map(), brands: new Map(), regexes: new Map(), fields: [], schemas: [], views: new Set(), viewClasses: new Map(), anyBig: false }
 const moduleTables = (mod) => {
   // A section's count of entries, each read by `entry` from its reader
   const list = (name, entry) => {
@@ -295,10 +323,11 @@ const moduleTables = (mod) => {
     const t = r.u8()
     return t === 0 ? null : t === 1 ? [null, prop(r)] : t === 3 ? JSON.parse('"' + r.str() + '"') : r.str()
   }
+  const anyBig = customSection(mod, 'jz:bigint') !== null
   const schemas = list('jz:schema', r => Array.from({ length: r.varint() }, () => prop(r)))
   // the classes over a typed array, by the number a view's descriptor names (layout.js VIEW_CLASS_SHIFT)
   const viewClasses = bySid('jz:viewcls', r => ({ brand: r.str(), host: r.str() }))
-  return { errorClasses, brands, regexes, fields, schemas, views, viewClasses }
+  return { errorClasses, brands, regexes, fields, schemas, views, viewClasses, anyBig }
 }
 
 /**
@@ -333,7 +362,7 @@ const mergeTables = (mem, t) => {
       throw new TypeError('jz: incompatible field contracts for a schema already bound to this memory')
     fieldContracts[j] = row
   })
-  return { schemas, schemaKeyToId, errorSidToClass, brandOfSid, regexOfSid, fieldContracts, viewSchemas, viewClasses }
+  return { schemas, schemaKeyToId, errorSidToClass, brandOfSid, regexOfSid, fieldContracts, viewSchemas, viewClasses, anyBig: mem.anyBig || t.anyBig }
 }
 
 // The codec of each memory jz enhanced, private to the runtime: the tables of
@@ -383,7 +412,7 @@ const bind = (src) => {
 const CODEC_PROTO = { get buffer() { return this.memory.buffer } }
 
 // The tables of a memory no module has bound yet
-const NO_MEMORY_TABLES = { schemas: [], schemaKeyToId: new Map(), errorSidToClass: new Map(), brandOfSid: new Map(), regexOfSid: new Map(), fieldContracts: [], viewSchemas: new Set(), viewClasses: new Map() }
+const NO_MEMORY_TABLES = { schemas: [], schemaKeyToId: new Map(), errorSidToClass: new Map(), brandOfSid: new Map(), regexOfSid: new Map(), fieldContracts: [], viewSchemas: new Set(), viewClasses: new Map(), anyBig: false }
 
 const codec = (mem, src) => {
   const wasmExports = src?.exports ?? null, mod = src?.module ?? null, extMap = src?.extMap ?? null
@@ -426,7 +455,7 @@ const codec = (mem, src) => {
     __proto__: CODEC_PROTO, memory: mem,
     schemas: tables.schemas, schemaKeyToId: tables.schemaKeyToId, errorSidToClass: tables.errorSidToClass, brandOfSid: tables.brandOfSid,
     regexOfSid: tables.regexOfSid, fieldContracts: tables.fieldContracts, viewSchemas: tables.viewSchemas, viewClasses: tables.viewClasses,
-    symbols, extMap,
+    anyBig: tables.anyBig, symbols, extMap,
     viewData: wasmExports?.__jz_view_data ?? null,
     objProps: wasmExports?.__jz_obj_props ?? null,
     objDeleted: wasmExports?.__jz_obj_deleted ?? null,
@@ -447,13 +476,14 @@ const codec = (mem, src) => {
     // the views the module left on host objects (`__ext_set`); the class instances
     // the host holds (`handle`) by their host object, and those by address
     hostViews: new WeakMap(), handles: new WeakMap(), instances: new Map(),
+    inherited: new WeakMap(), viewProtos: new Map(),   // the typed arrays that inherit (`linkedView`), and what they inherit from
     pinSet: null, pinReset: null, viewSet: null, viewBuf: null,
   }
   S.alloc = pinned(S, wasmAlloc || jsAlloc)
   // The compiled reset owns the post-init mark and durable state; a memory of
   // no module rewinds. What the host held by address (views it was handed,
   // class instances) names storage a reset frees.
-  S.reset = () => { S.epoch++; S.hostViews = new WeakMap(); S.handles = new WeakMap(); S.instances = new Map(); S.pin = 0; S.live = 0; S.calls = 0; S.clear(); S.pinReset?.() }
+  S.reset = () => { S.epoch++; S.hostViews = new WeakMap(); S.handles = new WeakMap(); S.instances = new Map(); S.inherited = new WeakMap(); S.viewProtos = new Map(); S.pin = 0; S.live = 0; S.calls = 0; S.clear(); S.pinReset?.() }
 
   // A block with the module's 16-byte header (`__alloc_hdr`: properties, length,
   // capacity), at its data's offset
@@ -489,7 +519,18 @@ const codec = (mem, src) => {
     return ptr(4, 0, off)
   }
 
+  // What a BigInt's payload holds, and the payload of one
+  S.payload = (raw) => S.anyBig ? readBig(dv(), raw) : raw
+  S.payloadOf = (value) => dv().getBigInt64(offset(S.BigInt(value)), true)
   S.BigInt = (value) => {
+    if (S.anyBig && value !== BigInt.asIntN(63, value)) {
+      const hex = (value < 0n ? -value : value).toString(16), n = Math.ceil(hex.length / 8)
+      const off = S.alloc(12 + n * 4), m = dv(), handle = ptr(5, 1, off)
+      m.setBigInt64(off, handle, true)
+      m.setUint32(off + 8, value < 0n ? n | 0x80000000 : n, true)
+      for (let i = 0; i < n; i++) m.setUint32(off + 12 + i * 4, parseInt(hex.slice(Math.max(0, hex.length - 8 * (i + 1)), hex.length - 8 * i), 16), true)
+      return handle
+    }
     const off = S.alloc(8)
     dv().setBigInt64(off, BigInt.asIntN(64, value), true)
     return ptr(5, 0, off)
@@ -536,6 +577,7 @@ const codec = (mem, src) => {
     if (typedName === 'BigInt64Array' || typedName === 'BigUint64Array' ||
         typedName === 'Float16Array' || typedName === 'Uint8ClampedArray')
       throw new TypeError(`jz: host ${typedName} at an untyped boundary is not supported — construct it inside the compiled source so its element storage policy is provable`)
+    if (S.inherited?.has(v)) { const made = S[kindName(v)](v); S.asked(8, bits(made), undefined, S.inherited.get(v)); return made }
     if (KINDS[typedName]) return S[typedName](v)
     // Node's Buffer, where the program has its class: an instance of it, as any typed array a copy
     if (S.viewClasses.size && globalThis.Buffer?.isBuffer?.(v)) for (const [id, c] of S.viewClasses) if (c.host === 'Buffer') return viewOf(S.Uint8Array(v), id)
@@ -648,9 +690,11 @@ const codec = (mem, src) => {
       const plain = matches.filter(i => !S.brandOfSid.has(i))
       return plain.length === 1 ? plain[0] : -2
     }
-    let matches = schemas.reduce((a, s, i) => (!S.regexOfSid.has(i) && s.join(',') === key ? a.concat(i) : a), [])
+    // (a pattern's layout is no object's, and one under its own number is one the module never makes)
+    const made = (s, i) => !S.regexOfSid.has(i) && !(s.length === 1 && s[0] === String(i))
+    let matches = schemas.reduce((a, s, i) => (made(s, i) && s.join(',') === key ? a.concat(i) : a), [])
     if (!matches.length) matches = schemas.reduce((a, s, i) =>
-      (!S.regexOfSid.has(i) && s.length === objKeys.length && objKeys.every(k => s.includes(k)) ? a.concat(i) : a), [])
+      (made(s, i) && s.length === objKeys.length && objKeys.every(k => s.includes(k)) ? a.concat(i) : a), [])
     const sid = pick(matches)
     if (sid === -2) throw Error(`Ambiguous schema for {${key}} — ${matches.length} compiled shapes match this key set; pass keys in one of these orders: ${matches.map(i => schemas[i].join(',')).join(' | ')}`)
     if (sid === -1) return S.Hash(obj)   // no compiled schema: first-class hash (External loses nested-mutation identity)
@@ -683,7 +727,7 @@ const codec = (mem, src) => {
   // The value an object's slot `i` holds, by its field's compiled contract.
   const slotValue = (sid, off, i, fnOf) => {
     const rule = S.fieldContracts[sid]?.[i], raw = dv().getBigInt64(off + i * 8, true)
-    const value = rule?.[2] === 4 ? raw : S.read(raw, fnOf)
+    const value = rule?.[2] === 4 ? S.payload(raw) : S.read(raw, fnOf)
     return value != null && rule && (rule[0] & ~FIELD.NULLISH) === FIELD.BOOL ? !!value : value
   }
 
@@ -730,6 +774,87 @@ const codec = (mem, src) => {
     S.handles.set(obj, p)
     S.instances.set(off, new WeakRef(obj))
     return obj
+  }
+  // An object that inherits, in a program whose prototypes are values (`jz:open`): the host holds the object
+  // itself, not a copy, and asks the module for its members (`mem.asked`, wrap's), its own, its class's or what
+  // its getters answer. Handed back to the module, or as `this` of a method of its, it is the object.
+  const linkedHandle = (p, fnOf) => {
+    const off = offset(p), known = S.instances.get(off)?.deref()
+    if (known !== undefined && S.handles.get(known) === p) return known
+    if (off >= S.above) S.held = true
+    pinAt(type(p) === PTR.HASH ? off + 28 * dv().getInt32(off - 4, true) : blockEnd(dv(), off))
+    const ask = (op, k, v) => S.asked(op, p, SPELLED.get(k) ?? k, v)
+    const obj = new Proxy(Object.create(PRINTED), {
+      get: (t, k) => k === INSPECT ? t[k] : k === NAMED ? ask(7) : ask(0, k),
+      set: (t, k, v, r) => r === obj ? ask(1, k, v) : Reflect.defineProperty(r, k, { value: v, writable: true, enumerable: true, configurable: true }),
+      has: (t, k) => ask(2, k),
+      ownKeys: () => ask(3).map(hostKey),
+      getPrototypeOf: () => {
+        const up = S.asked(4, p, undefined, undefined, true)
+        return up === null || typeof up === 'object' || typeof up === 'function' ? up : Object.prototype
+      },
+      deleteProperty: (t, k) => ask(5, k),
+      getOwnPropertyDescriptor: (t, k) => {
+        const own = ask(6, k)
+        return own ? { value: ask(0, k), writable: true, enumerable: own === 2, configurable: true } : undefined
+      },
+      defineProperty: (t, k, d) => 'value' in d && ask(1, k, d.value),
+      setPrototypeOf: () => false,
+    })
+    S.handles.set(obj, p)
+    S.instances.set(off, new WeakRef(obj))
+    fnOf?.owners.set(obj, p)
+    return obj
+  }
+  // A typed array of such a program that inherits from an object of its own (a `Buffer` a library makes of a
+  // Uint8Array) has that object's members on the host too: a prototype of getters, over the array's own.
+  // (the module is asked first: what it allocates may move the memory from under a view)
+  const linkedView = (p, Ctor, at, n, fnOf) => {
+    const known = S.asked && S.instances.get(offset(p))?.deref()
+    if (known && S.handles.get(known) === p && known.buffer === mem.buffer) return known
+    const up = S.asked && fnOf ? S.asked(4, p, undefined, undefined, true) : null
+    if (up === null || typeof up !== 'object' || !S.handles.has(up)) return new Ctor(mem.buffer, at, n)
+    const key = S.handles.get(up)
+    let proto = S.viewProtos.get(key)
+    if (!proto) {
+      S.viewProtos.set(key, proto = Object.create(Ctor.prototype))
+      for (let h = up; S.handles.has(h);) {
+        const next = Object.getPrototypeOf(h), own = S.handles.get(h)
+        for (const k of Reflect.ownKeys(h)) if (!Object.hasOwn(proto, k) && (k !== 'constructor' || S.handles.has(next))) {
+          const name = SPELLED.get(k) ?? k, got = S.asked(9, own, name)
+          Object.defineProperty(proto, k, { configurable: true,
+            get() { return S.asked(0, fnOf.owners.get(this) ?? (got ? S.lend(this) : null) ?? own, name) },
+            set(v) { Object.defineProperty(this, k, { value: v, writable: true, enumerable: true, configurable: true }) } })
+        }
+        h = next
+      }
+    }
+    const view = Object.setPrototypeOf(new Ctor(mem.buffer, at, n), proto)
+    fnOf.owners.set(view, p)
+    S.handles.set(view, p)
+    S.inherited.set(view, up)
+    S.instances.set(offset(p), new WeakRef(view))
+    return view
+  }
+  // The copy of one the host keeps past a call: it inherits as the array does. A method of the module's runs on an
+  // array of its bytes as they stand, and what it writes there comes back (`lend`).
+  S.inherit = (copy, view) => {
+    const up = S.inherited.get(view)
+    if (up !== undefined) { S.inherited.set(copy, up); Object.setPrototypeOf(copy, Object.getPrototypeOf(view)) }
+    return copy
+  }
+  S.lend = (copy) => S.inherited.has(copy) ? bits(S.wrapVal(copy)) : undefined
+  S.lent = (copy, p) => {
+    const off = offset(p), m = dv(), view = aux(p) & TYPED_ELEM_VIEW_FLAG
+    new Uint8Array(copy.buffer, copy.byteOffset, copy.byteLength).set(new Uint8Array(mem.buffer, view ? m.getUint32(off + 4, true) : off, copy.byteLength))
+  }
+  // whether an object names one it inherits from: a member its dictionary holds and no listing shows (std/open.js `@@proto`)
+  const inherits = (off) => {
+    if (!off) return false
+    const m = dv(), cap = m.getInt32(off - 4, true)
+    for (let i = 0; i < cap; i++) if (m.getUint32(off + i * 24 + 4, true) === HIDDEN_PROPERTY_SEQ && m.getInt32(off + i * 24, true) &&
+      S.read(m.getBigInt64(off + i * 24 + 8, true)) === '@@proto') return m.getBigInt64(off + i * 24 + 16, true) !== NULL_NAN
+    return false
   }
   // The properties an object holds outside its layout, by key: the slot that holds each now.
   const extraSlots = (p) => {
@@ -798,10 +923,10 @@ const codec = (mem, src) => {
         const byteLen = viewBytes(), dataOff = m.getUint32(off + 4, true)
         const host = S.viewClasses.size ? S.viewClasses.get(m.getUint32(off + 12, true) >>> VIEW_CLASS_SHIFT)?.host : null
         if (host && globalThis[host]) return globalThis[host].from(mem.buffer, held(dataOff, byteLen), byteLen)
-        return new Ctor(mem.buffer, held(dataOff, byteLen), Math.floor(byteLen / stride))
+        return linkedView(p, Ctor, held(dataOff, byteLen), Math.floor(byteLen / stride), fnOf)
       }
       const byteLen = m.getInt32(off - 8, true)
-      return new Ctor(mem.buffer, held(off, byteLen), byteLen / stride)
+      return linkedView(p, Ctor, held(off, byteLen), byteLen / stride, fnOf)
     }
     if (t === 2) {  // BUFFER
       // a copy, resizable to the same maximum where the module's is (layout.js RESIZABLE_MARK)
@@ -822,7 +947,7 @@ const codec = (mem, src) => {
       }
       return chunks.join('')
     }
-    if (t === 5) return m.getBigInt64(off, true)  // BIGINT
+    if (t === 5) return S.payload(m.getBigInt64(off, true))  // BIGINT
     if (t === 6) {  // OBJECT
       const keys = S.schemas[a], fns = S.fns
       // a promise of the module's runtime: a host Promise of it (wrap's promiseOf)
@@ -834,12 +959,16 @@ const codec = (mem, src) => {
       // an object literal with an accessor reads through it: the module copies its data
       if (S.viewSchemas?.has(a) && S.viewData && !S.errorSidToClass?.has(a) && !S.regexOfSid?.has(a)) return S.read(S.viewData(p), fnOf)
       if (!keys) { if (off >= S.above) S.held = true; return p }
+      if (S.asked && S.objProps && !S.regexOfSid?.has(a) && !S.errorSidToClass?.has(a) &&
+        [0, 1].some(which => { const d = S.objProps(p, which); return d && inherits(forward(dv(), offset(d))) })) return linkedHandle(p, fnOf)
       const re = S.regexOfSid?.get(a), cls = S.errorSidToClass?.get(a)
-      let obj = re ? new RegExp(re[0], re[1]) : {}
+      // (a pattern only the run knew: its text and flags are the instance's own, module/regex/held.js MADE_SLOTS)
+      let obj = re ? re[0] === null ? new RegExp(slotValue(a, off, 1, fnOf), slotValue(a, off, 2, fnOf)) : new RegExp(re[0], re[1]) : {}
       // a deleted slot's bit (layout.js deletedSlotWat; from 31 on one bit for the undefined ones)
       const mask = S.objDeleted ? S.objDeleted(p) : 0
       for (let i = 0; i < keys.length; i++) {
         if (mask && (i < 31 ? (mask >>> i) & 1 : (mask >>> 31) & 1 && m.getBigInt64(off + i * 8, true) === UNDEF_NAN)) continue
+        if (re && i > 0) break
         obj[keys[i]] = slotValue(a, off, i, fnOf)
       }
       // properties stored outside the layout: its header's dictionary, then the
@@ -855,6 +984,7 @@ const codec = (mem, src) => {
     }
     if (t >= 7 && t <= 9) {  // HASH / SET / MAP share the insertion sequence.
       if (t === 8) return new Set(liveSlots(off, t).map(slot => S.read(m.getBigInt64(slot + 8, true), fnOf)))
+      if (t === 7 && S.asked && inherits(off)) return linkedHandle(p, fnOf)
       const entries = pairs(off, t, fnOf)
       if (t !== 7) return new Map(entries)
       const out = Object.fromEntries(entries)
@@ -865,6 +995,9 @@ const codec = (mem, src) => {
     if (t !== 0 && off >= S.above) S.held = true
     return i64ToF64(p)  // the canonical NaN, a closure without a reader
   }
+
+  // An object as the host holds one that inherits, what it is decoded as aside (the end of a chain)
+  S.readWhole = (p, fnOf) => isBox(p) && (type(p) === PTR.OBJECT || type(p) === PTR.HASH) ? linkedHandle(p, fnOf) : S.read(p, fnOf)
 
   S.write = function(p, data) {
     const t = type(p)
@@ -1165,14 +1298,34 @@ export const wrap = (src, state) => {
       for (let i = 0; i < lanes; i++) a[i] = i < n ? bits(mem.wrapVal(closureArg(args[i]))) : UNDEF_NAN
       const spill = n > lanes && mem.Array ? offset(mem.Array(args.map((v, i) => i < lanes ? undefined : closureArg(v)))) : 0
       if (lastErrBitsWritable) lastErrBits.value = 0n
-      const ret = callClosure(clos, n, spill, fnOf.owners.get(this) ?? UNDEF_NAN, ...a)
+      const own = fnOf.owners.get(this), lent = own === undefined && this != null ? mem.lend?.(this) : undefined
+      const ret = callClosure(clos, n, spill, own ?? lent ?? UNDEF_NAN, ...a)
       returned = true
+      if (lent !== undefined) mem.lent(this, lent)
       return finishRet(ret, readRet)
     } catch (error) {
       decodeThrown(error)
     } finally { if (mark) leave(mark, false, false, returned) }
   }, { owners: new WeakMap(), classes: null }) : classes ? { owners: new WeakMap(), classes: null } : null
-  if (state) state.fnOf = fnOf
+  if (state) { state.fnOf = fnOf; state.decode = decodeThrown }
+  // What the host asks of an object it holds of a program whose prototypes are values (std/open.js `__o_host`)
+  const oHost = realInst.exports.__jz_o_host
+  if (oHost && mem && !mem.scalar) {
+    const lanes = i64Exp.get('__jz_o_host')?.p
+    mem.asked = (op, p, k, v, whole) => {
+      const mark = enter(false), arg = (i, b) => lanes?.has(i) ? b : i64ToF64(b)
+      let returned = false
+      try {
+        const key = bits(mem.wrapVal(k)), value = bits(mem.wrapVal(closureArg(v)))
+        if (lastErrBitsWritable) lastErrBits.value = 0n
+        const ret = oHost(lanes?.has(0) ? f64ToI64(op) : op, arg(1, p), arg(2, key), arg(3, value))
+        returned = true
+        return whole ? mem.readWhole(bits(ret), fnOf) : readRet(ret)
+      } catch (error) {
+        decodeThrown(error)
+      } finally { leave(mark, false, false, returned) }
+    }
+  }
   const all = {}
   // The ABI functions the host calls as the program's are: the initializer (the
   // reactor's `_initialize`, a WASI command's `__jz_init`), a
@@ -1360,7 +1513,7 @@ export const wrap = (src, state) => {
   // this memory, the region it spans (the call may grow the memory, detaching
   // the view, and the elements stay where they were).
   const hostBack = (x) => ArrayBuffer.isView(x) && x.buffer === mem.buffer
-    ? { region: [x.constructor, x.byteOffset, x.length] } : { to: x }
+    ? { region: [globalThis[kindName(x)], x.byteOffset, x.length] } : { to: x }
   // After the call, each array argument's copy goes back where it came from,
   // both read after anything the call grew: a typed target takes the elements
   // (converted to its kind) up to its length, a plain array its numbers.
@@ -1527,6 +1680,9 @@ export const wrap = (src, state) => {
     if (--depth === 0 && !returned && setBase) setBase(-1)
     if (depth === 0) done(returned, held || mem.held)
   }
+
+  // What a raw BigInt result is: its payload's value
+  const rawBig = mem?.anyBig ? (ret) => mem.payload(ret) : (ret) => ret
 
   // A module without memory: values cross by their bits, no heap to release
   if (!mem || mem.scalar) {
@@ -1705,7 +1861,7 @@ export const wrap = (src, state) => {
         if (writeBack.length) copyBack(writeBack)
         const host = hostOf(writeBack, ret)
         if (host) return host
-        if (typeof ret === 'bigint' && !(ie && ie.r)) return ret
+        if (typeof ret === 'bigint' && !(ie && ie.r)) return rawBig(ret)
         return settled(mark, ret)
       } catch (error) {
         decodeThrown(error)
@@ -1717,7 +1873,7 @@ export const wrap = (src, state) => {
     all[name] = !rest && asItIs(name, ie, ext, hostAbi) ? fn
       : lanes ? staged(fn, general, lanes, !!ie.r)
       : !rest && plainLanes(ie, ext, hostAbi) && !asyncMod && !(release && hostReleased.has(name))
-        ? crossing(fn, general, (ret) => typeof ret === 'bigint' && !(ie && ie.r) ? ret : exportRet(ret), running, ran, hostAbi?.skip) : general
+        ? crossing(fn, general, (ret) => typeof ret === 'bigint' && !(ie && ie.r) ? rawBig(ret) : exportRet(ret), running, ran, hostAbi?.skip) : general
   }
   // An export whose typed slots take other kinds in variants (`v`, hidden
   // exports of the same body) calls the one the arguments fit.
@@ -1745,7 +1901,7 @@ export const wrap = (src, state) => {
 // through a base's prototype on an instance whose class overrides it
 // (`Base.prototype.m.call(derived)`) is a TypeError. The member exports leave
 // the namespace.
-const INSPECT = Symbol.for('nodejs.util.inspect.custom'), MARK = '\uE003'
+const MARK = '\uE003'
 const hostClasses = (table, exports, fnOf, mem) => {
   const protos = [], ctors = []
   const take = (name) => { const f = exports[name]; delete exports[name]; return f }
@@ -2022,12 +2178,6 @@ const catchingImport = (state, fn) => function (...args) {
   } finally { state.inHost--; state.caught = previous }
 }
 
-// The module spells a well-known symbol key `@@name` (`obj[Symbol.iterator]`
-// reads '@@iterator'): a host object's key is the host's symbol.
-const WELL_KNOWN = { '@@iterator': Symbol.iterator, '@@asyncIterator': Symbol.asyncIterator,
-  '@@toPrimitive': Symbol.toPrimitive, '@@hasInstance': Symbol.hasInstance, '@@toStringTag': Symbol.toStringTag }
-const hostKey = (prop) => typeof prop === 'string' && prop.startsWith('@@') && WELL_KNOWN[prop] || prop
-
 const prepareInterop = (opts) => {
   // the host references of a memory are one table for every module sharing
   // it: an index one module hands out resolves through another's import
@@ -2062,7 +2212,7 @@ const prepareInterop = (opts) => {
     for (let i = 0; i < args.length; i++) {
       const a = args[i]
       if (!ArrayBuffer.isView(a) || a.buffer !== state.mem.buffer) continue
-      const copy = a instanceof DataView ? new DataView(a.buffer.slice(a.byteOffset, a.byteOffset + a.byteLength)) : a.slice()
+      const copy = a instanceof DataView ? new DataView(a.buffer.slice(a.byteOffset, a.byteOffset + a.byteLength)) : state.mem.inherit(Uint8Array.prototype.slice.call(a), a)
       ;(back ??= []).push(a.byteOffset, a.byteLength, copy)
       args[i] = copy
     }
@@ -2356,7 +2506,8 @@ const finishInstantiation = (mod, inst, imports, needsWasi, opts, state) => {
   const exports = wrap(src, state)   // before init: an initializer may call a host function that calls back
   state.flushPrint?.()
   if (state.init) {
-    state.init()
+    // (the frame a call opens runs the initializer where it is the first to enter: what it throws is the program's)
+    try { state.init() } catch (e) { if (e instanceof WebAssembly.Exception) state.decode(e); throw e }
     mem.markBase?.()
   }
   // A memoryless module's reader stays internal: the result's `.memory` is null.

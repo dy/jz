@@ -1379,11 +1379,19 @@ test('static array fold: an index that reads the array stays the index', () => {
   }
 })
 
-test('startsWith/endsWith position argument rejects loudly (was silently dropped)', () => {
-  // Compiled as position 0 before — silent wrong results (the self-compile
-  // resolver classified nothing). Reject until an offset is threaded.
-  throws(() => jz(`export let f = (s) => s.startsWith('cd', 2)`), /position argument not supported/)
-  throws(() => jz(`export let f = (s) => s.endsWith('cd', 4)`), /position argument not supported/)
+// The position is ToIntegerOrInfinity's, clamped to the text (ECMA-262 22.1.3.24, 22.1.3.7).
+test('startsWith/endsWith from a position', () => {
+  const src = `export let from = (s, p, at) => s.startsWith(p, at)
+    export let to = (s, p, at) => s.endsWith(p, at)
+    export let one = (s) => [s.startsWith('cd', 2), s.startsWith('cd', 1), s.endsWith('cd', 4), s.endsWith('cd', 5), s.startsWith('', 99), s.endsWith('', -1), s.endsWith('ef', undefined)]
+    let log = ''
+    export let order = () => { log = ''; const t = (k, v) => { log += k; return v }; t('s', 'abc').startsWith(t('p', 'b'), t('i', 1)); return log }`
+  for (const optimize of levels(0, 2, 'speed')) {
+    agree(src, 'one', ['abcdef'], { optimize }, `one at ${optimize}`)
+    agree(src, 'order', [], { optimize }, `order at ${optimize}`)
+    for (const at of [-3, 0, 1, 2, 2.9, 6, 7, Infinity, NaN, undefined, null, '2'])
+      for (const p of ['', 'a', 'cd', 'ef', 'é']) for (const f of ['from', 'to']) agree(src, f, ['abcdef', p, at], { optimize }, `${f} ${p} ${at} at ${optimize}`)
+  }
 })
 
 test('string +: operands evaluate in source order around a known side', () => {

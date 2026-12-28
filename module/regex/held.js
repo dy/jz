@@ -17,6 +17,9 @@ import { throwHelperName } from '../core/error-object.js'
 
 const G = 1, Y = 2, U = 4, NAMED = 8, GROUPS = 4
 
+/** The slots of an instance whose pattern only the run knows (src/std/regexp.js), its layout's `[pattern, flags]` null. */
+export const MADE_SLOTS = ['lastIndex', ' source', ' flags', ' steps', ' info', ' names']
+
 const get = (l) => `(local.get $${l})`, set = (l, v) => `(local.set $${l} ${v})`, int = (n) => `(i32.const ${n})`
 const add = (a, b) => `(i32.add ${a} ${b})`, slot = (base, i) => add(base, `(i32.shl ${i} (i32.const 3))`)
 const UNDEFINED = `(f64.const nan:${UNDEF_NAN})`, NULL = `(f64.const nan:${NULL_NAN})`
@@ -38,7 +41,7 @@ const between = (a, b) => `(call $__str_slice ${get('str')} ${a} ${b})`
  *  constant's i64 expression, `matcherOf(pattern, flags)` what the compiled pattern is: its matcher's id, how many groups
  *  it captures and their names. */
 export const heldPatterns = ({ text, matcherOf }) => {
-  const patterns = () => [...ctx.schema.regexSids].map(([sid, [pattern, flags]]) => [sid, { ...matcherOf(pattern, flags), flags: flags || '' }])
+  const patterns = () => [...ctx.schema.regexSids].map(([sid, [pattern, flags]]) => [sid, pattern === null ? { made: true, names: [], groups: 0 } : { ...matcherOf(pattern, flags), flags: flags || '' }])
   /** `arm(m)`, statements that end the function for the pattern of `$re`. */
   const perPattern = (arm) => {
     const all = patterns()
@@ -48,25 +51,30 @@ export const heldPatterns = ({ text, matcherOf }) => {
     return all.reduce((inner, [, m], i) => `(block $p${i} ${inner})\n    ${arm(m)}`,
       `(br_table ${labels.join(' ')} $p0 (i32.sub (i32.and (i32.wrap_i64 (i64.shr_u ${get('re')} (i64.const ${LAYOUT.AUX_SHIFT}))) (i32.const ${LAYOUT.AUX_MASK})) (i32.const ${lo})))`)
   }
-  const extras = () => ['index', 'input'].filter(k => memberUses().read.has(k)), named = () => patterns().some(([, m]) => m.names.some(Boolean))
+  const made = () => patterns().some(([, m]) => m.made), slotOf = (name) => `offset=${8 * MADE_SLOTS.indexOf(name)} (i32.wrap_i64 ${get('re')})`
+  const run = (name, ...args) => `(i32.trunc_sat_f64_s (call $${ctx.module.resolvedModules.get('jz:regexp').exports.get(name)} ${args.join(' ')}))`, number = (v) => `(f64.convert_i32_s ${v})`
+  const extras = () => ['index', 'input'].filter(k => memberUses().read.has(k)), named = () => patterns().some(([, m]) => m.made || m.names.some(Boolean))
   const lib = (name, needs, body) => { deps({ [name]: needs }); ctx.core.stdlib[name] = body }
 
   lib('__rx_info', [], () => `(func $__rx_info (param $re i64) (result i32)
-    ${perPattern((m) => `(return ${int(m.groups << GROUPS | (m.names.some(Boolean) ? NAMED : 0) | (/[uv]/.test(m.flags) ? U : 0) | (m.flags.includes('y') ? Y : 0) | (m.flags.includes('g') ? G : 0))})`)}
+    ${perPattern((m) => m.made ? `(return (i32.trunc_sat_f64_s (f64.load ${slotOf(' info')})))` : `(return ${int(m.groups << GROUPS | (m.names.some(Boolean) ? NAMED : 0) | (/[uv]/.test(m.flags) ? U : 0) | (m.flags.includes('y') ? Y : 0) | (m.flags.includes('g') ? G : 0))})`)}
     (i32.const 0))`)
   lib('__rx_next', [], () => `(func $__rx_next (param $re i64) (param $off i32) (param $len i32) (param $pos i32) (result i32 i32)
-    ${perPattern((m) => `(return (call $__regex_next_${m.id} ${get('off')} ${get('len')} ${get('pos')}))`)}
+    ${perPattern((m) => m.made ? `(return ${run('__re_find', `(f64.load ${slotOf(' steps')})`, ...['off', 'len', 'pos'].map(l => number(get(l))))} ${run('__re_end')})`
+      : `(return (call $__regex_next_${m.id} ${get('off')} ${get('len')} ${get('pos')}))`)}
     (i32.const -1) (i32.const -1))`)
   // The names of the groups in an array, undefined for a group that has none.
   lib('__rx_names', ['__alloc_hdr', '__mkptr'], () => `(func $__rx_names (param $re i64) (result i64) (local $t i32)
-    ${perPattern((m) => !m.names.some(Boolean) ? '(return (i64.const 0))' : `${set('t', `(call $__alloc_hdr ${int(m.groups)} ${int(m.groups)})`)}
+    ${perPattern((m) => m.made ? `(return (select (i64.const 0) (i64.load ${slotOf(' names')}) (i64.eq (i64.load ${slotOf(' names')}) (i64.const ${UNDEF_NAN}))))` : !m.names.some(Boolean) ? '(return (i64.const 0))' : `${set('t', `(call $__alloc_hdr ${int(m.groups)} ${int(m.groups)})`)}
       ${Array.from({ length: m.groups }, (_, k) => `(i64.store offset=${8 * k} ${get('t')} ${m.names[k + 1] ? text(m.names[k + 1]) : `(i64.const ${UNDEF_NAN})`})`).join(' ')}
       (return (i64.reinterpret_f64 ${list(get('t'))}))`)}
     (i64.const 0))`)
 
   // The last match's captures, `$n` pairs of where each begins and ends, out of the matcher's globals: what is called next
   // may match a pattern of its own.
-  lib('__rx_captures', [], () => `(func $__rx_captures (param $t i32) (param $n i32)
+  lib('__rx_captures', [], () => `(func $__rx_captures (param $re i64) (param $t i32) (param $n i32)
+    ${made() ? perPattern((m) => m.made ? `(loop $on (if ${get('n')} (then ${set('n', `(i32.sub ${get('n')} (i32.const 1))`)}
+      ${[0, 4].map(o => `(i32.store offset=${o} ${slot(get('t'), get('n'))} ${run('__re_mark', number(`(i32.add (i32.shl ${get('n')} (i32.const 1)) ${int(o ? 3 : 2)})`))})`).join(' ')} (br $on)))) (return)` : '(br $literal)').replace(/^/, '(block $literal ') + ')' : ''}
     ${Array.from({ length: Math.max(0, ...patterns().map(([, m]) => m.groups)) }, (_, k) => `(br_if 0 (i32.le_u ${get('n')} ${int(k)}))
     (i32.store offset=${8 * k} ${get('t')} (global.get $__re_g${k + 1}_start)) (i32.store offset=${8 * k + 4} ${get('t')} (global.get $__re_g${k + 1}_end))`).join('\n    ')})`)
   lib('__rx_group', ['__str_slice'], () => `(func $__rx_group (param $str i64) (param $t i32) (param $k i32) (result f64)
@@ -88,7 +96,7 @@ export const heldPatterns = ({ text, matcherOf }) => {
     () => { const put = (key, v) => `(drop (call $__dyn_set (i64.reinterpret_f64 ${get('out')}) ${text(key)} ${v}))`; return `(func $__rx_result (param $re i64) (param $str i64) (param $info i32) (param $at i32) (param $end i32) (result f64)
     (local $n i32) (local $k i32) (local $t i32) (local $arr i32) (local $out f64)
     ${set('n', `(i32.shr_u ${get('info')} ${int(GROUPS)})`)}
-    (if ${get('n')} (then ${set('t', `(call $__alloc (i32.shl ${get('n')} (i32.const 3)))`)} (call $__rx_captures ${get('t')} ${get('n')})))
+    (if ${get('n')} (then ${set('t', `(call $__alloc (i32.shl ${get('n')} (i32.const 3)))`)} (call $__rx_captures ${get('re')} ${get('t')} ${get('n')})))
     ${set('arr', `(call $__alloc_hdr ${add(get('n'), int(1))} ${add(get('n'), int(1))})`)}
     (f64.store ${get('arr')} ${between(get('at'), get('end'))})
     (block $done (loop $on
@@ -174,7 +182,7 @@ export const heldPatterns = ({ text, matcherOf }) => {
       ${next(get('pos'))}
       (if (i32.eq ${asks(G | Y)} ${int(Y)}) (then ${moveCursor(`(select (i32.const 0) ${get('end')} ${missed})`)}))
       (br_if $done ${missed})
-      (call $__rx_captures ${get('t')} ${get('n')})
+      (call $__rx_captures ${get('re')} ${get('t')} ${get('n')})
       ${set('acc', `(call $__str_concat (i64.reinterpret_f64 ${get('acc')}) (i64.reinterpret_f64 ${between(get('from'), get('at'))}))`)}
       ${set('acc', `(call $__str_concat (i64.reinterpret_f64 ${get('acc')}) ${calls() ? `(if (result i64) ${get('call')}
         (then
@@ -218,7 +226,7 @@ export const heldPatterns = ({ text, matcherOf }) => {
         (br_if $done (i32.ge_s ${get('at')} ${get('len')}))
         ;; one of nothing where the last ended
         (if (i32.eq ${get('end')} ${get('from')}) (then ${set('pos', step(get('at')))} (br $next)))
-        (call $__rx_captures ${get('t')} ${get('n')})
+        (call $__rx_captures ${get('re')} ${get('t')} ${get('n')})
         ${piece(between(get('from'), get('at')))}
         ${set('k', int(0))}
         (block $all (loop $on

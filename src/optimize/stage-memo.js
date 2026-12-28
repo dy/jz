@@ -86,7 +86,7 @@ const keeper = typeof Proxy === 'undefined' ? null : (() => {
       get(target, prop) {
         // (a symbol that is no walk is a wrapper's own mark, test/_facts-guard.js: the recorder has none, and stays in the chain)
         if (typeof prop === 'symbol' && prop !== Symbol.iterator && prop !== Symbol.asyncIterator && prop !== Symbol.toPrimitive && prop !== Symbol.toStringTag) return undefined
-        const v = Reflect.get(target, prop, target)
+        const v = target[prop]
         // (a walk over the whole of a table is no question a later compile can be asked)
         if (typeof prop === 'symbol') { st.open = true; return typeof v === 'function' ? v.bind(target) : v }
         if (of === FACTS && path.length === 0 && OUT.has(prop)) return handed(prop, v)
@@ -101,9 +101,9 @@ const keeper = typeof Proxy === 'undefined' ? null : (() => {
       set(target, prop, value) { st.open = true; target[prop] = value; return true },
       // (the facts' own names are every compile's)
       has(target, prop) { if (path.length) st.open = true; return prop in target },
-      ownKeys(target) { st.open = true; return Reflect.ownKeys(target) },
+      ownKeys(target) { st.open = true; return [...Object.getOwnPropertyNames(target), ...Object.getOwnPropertySymbols(target)] },
       // (a wrapper around this one asks the facts' own descriptors as it reads: no read of a pass's)
-      getOwnPropertyDescriptor(target, prop) { if (path.length) st.open = true; return Reflect.getOwnPropertyDescriptor(target, prop) },
+      getOwnPropertyDescriptor(target, prop) { if (path.length) st.open = true; return Object.getOwnPropertyDescriptor(target, prop) },
     })
     const answer = (v, path, called) => {
       const said = say(v, called)
@@ -118,7 +118,7 @@ const keeper = typeof Proxy === 'undefined' ? null : (() => {
       if (prop === 'vectorized') return { add: (name) => { st.lifted = true; v.add(name); return v }, has: (name) => { st.open = true; return v.has(name) } }
       if (typeof v === 'function') return (...args) => { st.open = true; return v(...args) }
       // (a table of verdicts: spoken to by whatever touches it)
-      return new Proxy(v, { get(target, p) { st.open = true; const x = Reflect.get(target, p, target); return typeof x === 'function' ? x.bind(target) : x } })
+      return new Proxy(v, { get(target, p) { st.open = true; const x = target[p]; return typeof x === 'function' ? x.bind(target) : x } })
     }
     return wrap(root, [])
   }

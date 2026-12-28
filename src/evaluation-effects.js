@@ -61,7 +61,7 @@ export function runsNothing(view, n) {
 export const runsImplicitly = (view, node) => runsAccessor(view, node) || runsConversion(view, node)
 
 /** Whether the program holds any such code: an accessor, or a conversion's method. */
-export const holdsImplicitCode = () => ctx.transform.accessorNames?.size > 0 || ctx.transform.literalAccessorNames?.size > 0 ||
+export const holdsImplicitCode = () => holdsAccessors() || ctx.transform.accessorNames?.size > 0 || ctx.transform.literalAccessorNames?.size > 0 ||
   ctx.funcs.runtimeRoots?.has(TO_PRIMITIVE.number) === true
 
 /** The builtins that call none of their arguments: they read numbers and strings, or print
@@ -118,6 +118,13 @@ export function runsAccessor(view, node) {
     mayHoldObject(view, node[1]) && !plainMember(view, view?.shapesOfExpr(node[1]), prop)
 }
 
+/** Whether `Object.defineProperty` may give a property of this name an accessor (src/std/objects.js). */
+export const heldAccessor = (name) => ctx.transform.heldAny || ctx.transform.heldNames?.has(name) === true
+/** Whether some class, object literal or define may give a property of this name an accessor. */
+export const accessorName = (name) => ctx.transform.accessorNames?.has(name) === true || heldAccessor(name)
+/** Whether it may give any property one. */
+export const holdsAccessors = () => ctx.transform.heldAny || ctx.transform.heldNames !== null
+
 /** Whether evaluating `node` itself may run a getter or a setter an object holds, a closure no
  *  census names: an object literal's, in a program whose lowered code builds one
  *  (module/schema.js viewsOn; any the source has, until the plan settles it), by a member read or
@@ -127,16 +134,21 @@ export function runsAccessor(view, node) {
 export function runsHeldAccessor(view, node) {
   if (!isArr(node)) return false
   const op = node[0]
+  if (holdsAccessors()) {
+    if ((op === '.' ? heldAccessor(node[2]) : op === '[]' && node.length === 3) && !primitiveKind(view, node[1])) return true
+    if (op === '{}' && spreads(node, () => true)) return true
+  }
   // An accessor a derived class installs on its base's instance (jzify/classes.js recordAccessor) is a
   // closure the instance holds, called by a read or a store of its name whether or not any literal has one.
   if (op === '.' && ctx.transform.dynamicAccessorNames?.has(node[2]) && !primitiveKind(view, node[1])) return true
   if (ctx.schema.views === false || !ctx.transform.literalAccessorNames?.size) return false
   if (op === '.') return ctx.transform.literalAccessorNames.has(node[2]) && mayHoldObject(view, node[1])
   if (op === '[]') return node.length === 3 && mayHoldObject(view, node[1])
-  if (op === '{}') return node.some((p, i) => i > 0 && isArr(p) && (p[0] === '...' ? mayHoldObject(view, p[1])
-    : p[0] === ',' && p.some((q, j) => j > 0 && isArr(q) && q[0] === '...' && mayHoldObject(view, q[1]))))
-  return false
+  return op === '{}' && spreads(node, e => mayHoldObject(view, e))
 }
+/** Whether an object literal spreads a value `of` holds for. */
+const spreads = (node, of) => node.some((p, i) => i > 0 && isArr(p) && (p[0] === '...' ? of(p[1])
+  : p[0] === ',' && p.some((q, j) => j > 0 && isArr(q) && q[0] === '...' && of(q[1]))))
 
 /** The summary does not prove the expression holds no object. */
 function mayHoldObject(view, e) {

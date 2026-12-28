@@ -29,18 +29,24 @@ import typed from './typed.js'
 import suppressed from './suppressed.js'
 import buffer from './buffer.js'
 import symbol from './symbol.js'
+import objects from './objects.js'
+import open from './open.js'
+import bigint from './bigint.js'
+import regexp from './regexp.js'
+import tick from './tick.js'
 
 export const STD_SOURCES = {
   'jz:events': events, 'jz:weakref': weakref, 'jz:domexception': domexception,
   'jz:async': asyncRt, 'jz:asyncgen': asyncgen,
   'jz:iter': iter, 'jz:iter-arr': iterArr, 'jz:iter-helpers': iterHelpers,
   'jz:usp': usp, 'jz:typed': typed, 'jz:suppressed': suppressed, 'jz:symbol': symbol,
-  'jz:buffer': buffer,
+  'jz:buffer': buffer, 'jz:objects': objects, 'jz:open': open, 'jz:bigint': bigint, 'jz:regexp': regexp, 'jz:tick': tick,
 }
 
-export const STD_HOST_EXPORTS = { 'jz:async': ['__mt_drain', '__p_state', '__p_value', '__p_make', '__p_finish'], 'jz:symbol': ['__sym_desc'] }
+export const STD_HOST_EXPORTS = { 'jz:async': ['__mt_drain', '__p_state', '__p_value', '__p_make', '__p_finish'], 'jz:symbol': ['__sym_desc'], 'jz:open': ['__o_host'] }
 /** The functions of a std module the runtime calls by name (module/symbol.js `__sym_described`): roots of the program (src/compile/program-index.js). */
-export const STD_RUNTIME_ROOTS = { 'jz:symbol': ['__sym_desc'] }
+export const STD_RUNTIME_ROOTS = { 'jz:symbol': ['__sym_desc'], 'jz:objects': ['__o_get', '__o_set', '__o_settle', '__o_values', '__o_entries'],
+  'jz:open': ['__o_read', '__o_write', '__o_tag'], 'jz:regexp': ['__re_find', '__re_end', '__re_mark'] }
 
 /** Node's modules, by either of its names, that a `jz:` module serves where the program brings none of its own. */
 export const STD_NODE_MODULES = { 'buffer': 'jz:buffer', 'node:buffer': 'jz:buffer' }

@@ -38,7 +38,8 @@ import { isRecordWat, orRecordWat } from './collection/record.js'
 import { recordsOn } from '../src/compile/array-records.js'
 import { errorCodeLiteral, ERR } from '../err-codes.js'
 import { requireReceiverWat, requireObjectWat } from './core/error-object.js'
-import { runsImplicitly, runsConversion } from '../src/evaluation-effects.js'
+import { openObjects } from '../src/compile/emit/open-objects.js'
+import { accessorName, heldAccessor, runsImplicitly, runsConversion } from '../src/evaluation-effects.js'
 import { DATA_VIEW_FLAG, nanPrefixHex, ATOM, atomNanHex, numTypedElemWat, ptrIsWat, arrBaseWat } from '../layout.js'
 
 const NAN_BITS = nanPrefixHex()
@@ -1197,6 +1198,7 @@ export default (ctx) => {
     // field read, on the same path as dot syntax (emit-assign.js's store rule).
     if (isLiteralStr(idx) && !isArrayIndexKey(idx[1]) && ctx.summary?.at(ctx.func.current).objectSidOfExpr(arr) != null)
       return emit(['.', arr, idx[1]])
+    if (litKey != null && heldAccessor(litKey) && !isArrayIndexKey(litKey)) return emit(['.', arr, litKey])
     if (litKey != null && typeof arr === 'string' && lookupValType(arr) === VAL.HASH) {
       inc('__hash_get_local_h')
       return typed(['f64.reinterpret_i64', ['call', '$__hash_get_local_h', asI64(emit(arr)), asI64(emit(['str', litKey])), ['i32.const', strHashLiteral(litKey)]]], 'f64')
@@ -1445,11 +1447,13 @@ export default (ctx) => {
     // normalizing) write stored. A known HASH is never an array, so there is
     // no hot array-index path to protect here.
     if (vt === VAL.HASH) {
-      if (keyType === VAL.STRING) {
+      // (a key the run makes may name a property that is an accessor: the lookup asks)
+      const direct = !openObjects()
+      if (direct && keyType === VAL.STRING) {
         inc('__hash_get_local')
         return typed(['f64.reinterpret_i64', ['call', '$__hash_get_local', ['i64.reinterpret_f64', ptrExpr], asI64(emit(idx))]], 'f64')
       }
-      if (useRuntimeKeyDispatch) {
+      if (direct && useRuntimeKeyDispatch) {
         inc('__hash_get_local', '__is_str_key', '__dyn_get_expr')
         const keyTmp = temp()
         // storedValue: READ-side sibling of MECHANISM A (.work/archive/todo.md
@@ -1957,7 +1961,7 @@ export default (ctx) => {
       const slot = typeof arr === 'string' ? ctx.func.fieldCaches?.get(arr) : arr
       if (!Array.isArray(slot) || typeof slot[1] !== 'string' || ctx.types.anyDelete) return []
       const [op, obj, key] = slot
-      const fixed = op === '.' ? typeof key === 'string' && key !== 'length' && !ctx.transform.accessorNames?.has(key) && fixedField(obj, key)
+      const fixed = op === '.' ? typeof key === 'string' && key !== 'length' && !accessorName(key) && fixedField(obj, key)
         : op === '[]' && lookupValType(obj) === VAL.ARRAY && (typeof key === 'string' || intLiteralValue(key) != null)
       if (!fixed) return []
       const ir = emit(['=', slot, t], 'void')

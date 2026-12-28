@@ -1,0 +1,309 @@
+/**
+ * `jz:open` – the objects of a program whose prototypes are values: linked, read
+ * and changed while it runs (`Object.setPrototypeOf`, `new.target`, a class whose
+ * base is any expression, a constructor function handed on).
+ *
+ * jz's own classes are layouts and functions of the receiver, settled before the
+ * program runs. A program that asks more of them is compiled again under this
+ * model (src/compiler.js): each class is the constructor function and the prototype
+ * object JavaScript makes of it (jzify/open-model.js), an object names the one it
+ * inherits from under a member no listing shows, and a read that finds nothing of
+ * its own follows it (`__o_read`, from module/collection.js and
+ * compile/emit/open-objects.js). ECMA-262 10.1.8.1 OrdinaryGet, 10.1.9.2
+ * OrdinarySetWithOwnDescriptor, 10.2.2 [[Construct]], 7.3.22 OrdinaryHasInstance.
+ *
+ * A builtin constructor held as a value is a function here (`__o_native`), one a
+ * name, with a prototype of its own for what is linked to it.
+ *
+ * @module std/open
+ */
+
+export default `
+import { __Accessor, __o_define } from 'jz:objects'
+
+const isObject = (v) => typeof v === 'object' ? v !== null : typeof v === 'function'
+const linked = (o) => __o_own(o, '@@proto')
+const hide = (o, k, v) => { Object.defineProperty(o, __opaque(k), { value: __opaque(v) }); __hide_member(o, k) }
+const unlisted = (o, k, v) => { Object.defineProperty(o, __opaque(k), { value: __opaque(v) }); __hide_member(o, k, 1) }
+
+// what an object of the program is made of, where nothing links it: by name, its constructor, its prototype
+class Native { constructor(name) { this.name = name; this.make = null; this.test = null; this.ctor = null; this.proto = null } }
+const natives = new Map()
+const native = (name) => {
+  let n = natives.get(name)
+  if (n === undefined) {
+    natives.set(name, n = new Native(name))
+    const F = function (...a) { return n.make === null ? undefined : n.make(...a) }
+    n.ctor = F
+    n.proto = {}
+    unlisted(n.proto, 'constructor', F)
+    unlisted(F, 'prototype', n.proto)
+    unlisted(F, 'name', name)
+    hide(F, '@@native', n)
+  }
+  return n
+}
+/** The builtin constructor \`name\` as a value: \`make\` constructs one, \`test\` tells its instances, \`base\` names the one it derives from. */
+export let __o_native = (name, make, test, base) => {
+  const n = native(name)
+  if (n.make === null) {
+    n.make = make
+    n.test = test
+    if (base !== undefined) { hide(n.proto, '@@proto', native(base).proto); if (base !== 'Object') hide(n.ctor, '@@proto', native(base).ctor) }
+    if (base === 'Error' || name === 'Error') { unlisted(n.proto, 'name', name); unlisted(n.proto, 'message', '') }
+  }
+  return n.ctor
+}
+const nativeOf = (o) => {
+  if (typeof o === 'function') return 'Function'
+  if (Array.isArray(o)) return 'Array'
+  if (typeof o === 'string') return 'String'
+  if (typeof o === 'number') return 'Number'
+  if (typeof o === 'boolean') return 'Boolean'
+  let found = 'Object'
+  for (const n of natives.values()) if (n.test !== null && n.name !== 'Object' && n.name !== 'Function' && (found === 'Object' || found === 'Error') && n.test(o)) found = n.name
+  return found
+}
+
+/** \`Object.getPrototypeOf(o)\` */
+export let __o_proto = (o) => {
+  if (o === undefined || o === null) throw new TypeError('Cannot convert undefined or null to object')
+  const p = isObject(o) ? linked(o) : undefined
+  if (p !== undefined) return p
+  const n = native(nativeOf(o))
+  return n.proto === o ? (n.name === 'Object' ? null : native('Object').proto) : n.proto
+}
+/** \`Object.setPrototypeOf(o, p)\` */
+export let __o_setproto = (o, p) => {
+  if (o === undefined || o === null) throw new TypeError('Object.setPrototypeOf called on null or undefined')
+  if (p !== null && !isObject(p)) throw new TypeError('Object prototype may only be an Object or null: ' + String(p))
+  if (isObject(o)) hide(o, '@@proto', p)
+  return o
+}
+/** \`Reflect.setPrototypeOf(o, p)\` */
+export let __o_relink = (o, p) => { __o_setproto(o, p); return true }
+/** \`Error.captureStackTrace(o)\`: the text a stack begins with (jz keeps no trace) */
+export let __o_trace = (o) => { if (__o_own(o, 'stack') === undefined) unlisted(o, 'stack', String(o.name) + ': ' + String(o.message)) }
+/** \`Object.create(p, properties)\` */
+export let __o_create = (p, properties) => {
+  if (p !== null && !isObject(p)) throw new TypeError('Object prototype may only be an Object or null: ' + String(p))
+  const o = {}
+  hide(o, '@@proto', p)
+  return properties === undefined ? o : __o_defines(o, properties)
+}
+/** \`Object.defineProperties(o, properties)\` */
+export let __o_defines = (o, properties) => {
+  for (const k of __keys_own(properties)) __o_define(o, k, properties[k])
+  return o
+}
+/** \`Object.getOwnPropertyNames(o)\`: a private name is no property's (ECMA-262 6.2.12). */
+export let __o_owns = (o) => Object.getOwnPropertyNames(o).filter((k) => !k.startsWith(' #'))
+/** \`Reflect.ownKeys(o)\`: of the Symbols, those a listing copies. */
+export let __o_ownkeys = (o) => { const keys = __o_owns(o); for (const k of __keys_own(o)) if (typeof k === 'symbol') keys.push(k); return keys }
+/** \`Reflect.has(o, k)\` and the others that are an operator or a function of \`Object\` under another name */
+export let __o_holds = (o, k) => k in o
+export let __o_got = (o, k) => o[k]
+export let __o_put = (o, k, v) => { o[k] = v; return true }
+export let __o_delete = (o, k) => delete o[k]
+export let __o_defined = (o, k, d) => { __o_define(o, k, d); return true }
+export let __o_described = (o, k) => Object.getOwnPropertyDescriptor(o, k)
+
+/** \`F.prototype\`: a function's is made where it is first asked for. */
+export let __o_prototype = (F) => {
+  if (typeof F !== 'function' || __is_host(F)) return F.prototype
+  let P = __o_own(F, 'prototype')
+  if (P === undefined && !Object.hasOwn(F, 'prototype')) {
+    P = {}
+    unlisted(P, 'constructor', F)
+    unlisted(F, 'prototype', P)
+  }
+  return P
+}
+
+/** \`F.prototype = P\` */
+export let __o_replace = (F, P) => {
+  if (typeof F !== 'function') { F.prototype = P; return P }
+  const kind = __o_own(F, '@@kind')
+  if (kind === 1 || kind === 2 || __o_own(F, '@@native') !== undefined) throw new TypeError("Cannot assign to read only property 'prototype' of function '" + __o_own(F, 'name') + "'")
+  unlisted(F, 'prototype', P)
+  return P
+}
+
+/** What the read of \`o[k]\` answers where the object's own answer is \`v\`: nothing, or an accessor. */
+export let __o_read = (o, k, v) => {
+  if (v === undefined) {
+    for (let p = linked(o); p !== undefined && p !== null; p = linked(p)) {
+      v = __o_own(p, k)
+      if (v !== undefined) { if (Object.hasOwn(o, k)) return undefined; break }
+      if (Object.hasOwn(p, k)) return undefined
+    }
+  }
+  if (!(v instanceof __Accessor)) return v
+  const get = v.get
+  return get === undefined ? undefined : get.call(o)
+}
+/** Whether a store to \`o[k]\` was a setter's to take. */
+export let __o_write = (o, k, v) => {
+  let held = __o_own(o, k)
+  if (held === undefined && !Object.hasOwn(o, k))
+    for (let p = linked(o); p !== undefined && p !== null; p = linked(p)) { held = __o_own(p, k); if (held !== undefined) break }
+  if (!(held instanceof __Accessor)) return 0
+  const set = held.set
+  if (set === undefined) throw new TypeError('Cannot set property ' + String(k) + ' of #<Object> which has only a getter')
+  set.call(o, v)
+  return 1
+}
+/** \`k in o\` */
+export let __o_in = (k, o) => {
+  if (!isObject(o)) throw new TypeError("Cannot use 'in' operator to search for '" + String(k) + "' in " + String(o))
+  if (k in o) return true
+  for (let p = linked(o); p !== undefined && p !== null; p = linked(p)) if (k in p) return true
+  return false
+}
+/** The names \`for (k in o)\` walks. */
+export let __o_names = (o) => {
+  if (o === undefined || o === null) return []
+  const out = Object.keys(o)
+  if (!isObject(o)) return out
+  for (let p = linked(o); p !== undefined && p !== null; p = linked(p)) for (const k of Object.keys(p)) if (!out.includes(k) && !Object.hasOwn(o, k)) out.push(k)
+  return out
+}
+
+// what a class's constructor is called on: the target of the \`new\` that makes the object, and the object where no base makes it
+class Making { constructor(target, self) { this.target = target; this.self = self } }
+/** The receiver of a class's constructor, which nothing but \`new\` and \`super\` hands it. */
+export let __o_made = (t, C) => {
+  if (!(t instanceof Making)) throw new TypeError('Class constructor ' + __o_own(C, 'name') + " cannot be invoked without 'new'")
+  return t
+}
+/** A function that reads \`new.target\`, called or constructed: its receiver, and its target. */
+export let __o_self = (t) => t instanceof Making ? t.self : t
+export let __o_target = (t) => t instanceof Making ? t.target : undefined
+export let __o_targeted = (F) => { hide(F, '@@kind', 3); return F }
+
+/** \`Reflect.construct(F, args, target)\` */
+export let __o_make = (F, args, target) => {
+  if (__is_host(F)) return new F(...args)
+  if (typeof F !== 'function') throw new TypeError(String(F) + ' is not a constructor')
+  const kind = __o_own(F, '@@kind')
+  if (kind === 2) return F.apply(new Making(target, undefined), args)
+  const n = __o_own(F, '@@native')
+  if (n instanceof Native) {
+    const made = n.make(...args)
+    if (target !== F && isObject(made)) hide(made, '@@proto', __o_prototype(target))
+    return made
+  }
+  const self = {}, P = __o_prototype(target)
+  if (isObject(P)) hide(self, '@@proto', P)
+  const out = F.apply(kind === 1 || kind === 3 ? new Making(target, self) : self, args)
+  return isObject(out) ? out : self
+}
+export let __o_construct = (F, args, target) => __o_make(F, args, target === undefined ? F : target)
+export let __o_apply = (f, self, args) => f.apply(self, args)
+/** \`new F(…args)\` */
+export let __o_new = (F, ...args) => __o_make(F, args, F)
+/** \`super(…args)\` in the constructor of \`C\` */
+export let __o_super = (C, target, ...args) => __o_make(linked(C), args, target)
+/** What a constructor that returns \`v\` gives. */
+export let __o_result = (v, self) => isObject(v) ? v : self
+
+/** The class whose constructor is \`F\` and whose base is \`B\`, undefined for none. */
+export let __o_class = (F, B, derived, name) => {
+  const P = {}
+  if (derived) {
+    if (B !== null && typeof B !== 'function') throw new TypeError('Class extends value ' + String(B) + ' is not a constructor or null')
+    hide(P, '@@proto', B === null ? null : __o_prototype(B))
+    if (B !== null) hide(F, '@@proto', B)
+  }
+  unlisted(P, 'constructor', F)
+  unlisted(F, 'prototype', P)
+  unlisted(F, 'name', name)
+  hide(F, '@@kind', derived ? 2 : 1)
+  return F
+}
+/** A method of a class, on its prototype or on itself, named by its key. */
+export let __o_method = (o, k, f) => { unlisted(f, 'name', typeof k === 'symbol' ? '[' + k.description + ']' : k); unlisted(o, k, f) }
+export let __o_access = (o, k, get, set) => {
+  unlisted(o, k, accessor(o, k, get, set))
+}
+const accessor = (o, k, get, set) => {
+  const old = __o_own(o, k), own = old instanceof __Accessor
+  return new __Accessor(get === undefined && own ? old.get : get, set === undefined && own ? old.set : set, true)
+}
+/** An accessor of an object literal, which listings show. */
+export let __o_listed = (o, k, get, set) => __o_field(o, k, accessor(o, k, get, set))
+/** \`{ ...from }\` after an accessor: each property defined, no setter called. */
+export let __o_spread = (o, from) => { if (from !== undefined && from !== null) for (const k of __keys_own(from)) __o_field(o, k, from[k]); return o }
+/** Several of them, each by its name, its getter and its setter. */
+export let __o_accessors = (o, parts) => { for (let i = 0; i < parts.length; i += 3) __o_listed(o, parts[i], parts[i + 1], parts[i + 2]); return o }
+/** An object literal that names its prototype: \`{ __proto__: p }\` */
+export let __o_literal = (o, p) => { if (p === null || isObject(p)) hide(o, '@@proto', p); return o }
+/** A field, defined on the instance past any setter; a private one, which nothing lists. */
+export let __o_field = (o, k, v) => { Object.defineProperty(o, __opaque(k), { value: __opaque(v), enumerable: true }) }
+export let __o_private = (o, k, v) => unlisted(o, k, v)
+/** \`super.k\` in a member whose home is \`home\`, read for \`self\` */
+export let __o_upper = (home, k, self) => {
+  let v
+  for (let p = linked(home); p !== undefined && p !== null; p = linked(p)) { v = __o_own(p, k); if (v !== undefined) break }
+  if (!(v instanceof __Accessor)) return v
+  const get = v.get
+  return get === undefined ? undefined : get.call(self)
+}
+
+/** \`P.isPrototypeOf(x)\` */
+export let __o_above = (P, x) => {
+  if (!isObject(x)) return false
+  for (let p = __o_proto(x); p !== null; p = __o_proto(p)) if (p === P) return true
+  return false
+}
+/** \`x instanceof F\` */
+export let __o_is = (x, F) => {
+  if (__is_host(F)) return x instanceof F
+  if (typeof F !== 'function') throw new TypeError("Right-hand side of 'instanceof' is not callable")
+  const own = F['@@hasInstance']
+  return own !== undefined && own !== null ? !!own.call(F, x) : __o_has(F, x)
+}
+/** OrdinaryHasInstance */
+export let __o_has = (F, x) => {
+  if (typeof F !== 'function' || !isObject(x)) return false
+  const n = __o_own(F, '@@native')
+  if (n instanceof Native && n.test !== null && n.test(x)) return true
+  const P = __o_prototype(F)
+  for (let p = linked(x); p !== undefined && p !== null; p = linked(p)) if (p === P) return true
+  // (a class of the runtime's own, Node's Buffer, is a layout and no prototype: it tells its instances)
+  return __o_own(F, '@@kind') === undefined && x instanceof F
+}
+/** \`Object.prototype.toString.call(x)\` */
+export let __o_tag = (x) => {
+  if (isObject(x)) {
+    const tag = x['@@toStringTag']
+    if (typeof tag === 'string') return '[object ' + tag + ']'
+  }
+  return Object.prototype.toString.call(x)
+}
+/** What the host asks of an object it holds that inherits (interop.js linkedHandle): its member, a store of one, whether it is there, the
+ *  names of its own, what it inherits from, the member taken away, whether it has it of its own (2: listed), its class's name;
+ *  that it inherits from \`v\`; and whether a getter answers it there. */
+export let __o_host = (op, o, k, v) => {
+  if (op === 0) return o[k]
+  if (op === 1) { o[k] = v; return true }
+  if (op === 2) return __o_in(k, o)
+  if (op === 3) return __o_ownkeys(o)
+  if (op === 4) return linked(o)
+  if (op === 5) return delete o[k]
+  if (op === 6) return !Object.hasOwn(o, k) ? 0 : Object.keys(o).includes(k) ? 2 : 1
+  if (op === 8) return __o_setproto(o, v)
+  if (op === 9) return __o_own(o, k) instanceof __Accessor
+  const made = o.constructor
+  return typeof made === 'function' ? __o_own(made, 'name') : undefined
+}
+/** \`Function.prototype.bind.call(f, self, …)\` */
+export let __o_bind = (f, self, ...first) => (...rest) => f.apply(self, first.concat(rest))
+/** \`x.constructor\` */
+export let __o_ctor = (x) => {
+  const c = x.constructor
+  return c === undefined && !Object.hasOwn(x, 'constructor') ? native(nativeOf(x)).ctor : c
+}
+/** \`o?.prototype\`, \`o?.__proto__\`, \`o?.constructor\`: in an array of its own, or null where the chain ends. */
+export let __o_link = (o, m) => o === undefined || o === null ? null : [m === 0 ? __o_prototype(o) : m === 1 ? __o_proto(o) : __o_ctor(o)]
+`

@@ -20,7 +20,7 @@ const profile = resolveSelfCompileBuild({ optimize: { ...SELF_OPTIMIZE }, snapsh
 const graph = applyOverlays(profile.graph, overlays, SELF_ENTRY)
 const wasm = compile(graph.code, {
   modules: graph.modules, memory: profile.memory, optimize: profile.optimize,
-  _compactCollections: profile.compactCollections, helperCounters: profile.helperCounters, helperCallsites: profile.helperCallsites,
+  _hostNames: false, _compactCollections: profile.compactCollections, helperCounters: profile.helperCounters, helperCallsites: profile.helperCallsites,
 })
 new WebAssembly.Module(wasm)
 writeFileSync(out, wasm)

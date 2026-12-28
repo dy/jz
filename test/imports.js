@@ -706,10 +706,15 @@ test('typeof guards distinguish live host globals from absent ones', () => {
   ok(!WebAssembly.Module.imports(new WebAssembly.Module(standalone)).some(i => i.module === 'env'), 'WASI: the guard is settled, no host global imported')
   is(jz(src, { host: 'wasi' }).exports.g(), 0, 'and the hook answers as with no __DBG')
   throws(() => compile('export let g = () => globalThis.__DBG', { host: 'wasi' }), /reference to host global `globalThis`/, 'a reference outside such a guard is refused there')
-  const pw = compile(
-    'const D = typeof process !== "undefined" && !!process.env; let h = (c) => { if (c && typeof process !== "undefined" && process.env.X) return 1; return 0 }; export let g = () => h(1) + (D ? 10 : 0)')
-  const names2 = WebAssembly.Module.imports(new WebAssembly.Module(pw)).map(i => `${i.module}.${i.name}`)
-  ok(!names2.includes('env.process'), 'no env.process import')
+  // `process`, `window`, `self` and `global` are asked of the host; a build that takes no imports (the self-hosted
+  // compiler's, scripts/self-compile-build.mjs) settles them as of a host with none, and reads none behind the guard.
+  const hook = 'const D = typeof process !== "undefined" && !!process.env; let h = (c) => { if (c && typeof process !== "undefined" && process.env.JZ_NO_SUCH) return 1; return 0 }; export let g = () => h(1) + (D ? 10 : 0)'
+  is(jz(hook, { host: 'js' }).exports.g(), 10, 'the host has a process')
+  for (const opts of [{ host: 'js', _hostNames: false }, { host: 'wasi' }]) {
+    const bare = compile(hook, opts)
+    is(WebAssembly.Module.imports(new WebAssembly.Module(bare)).length, 0, `${JSON.stringify(opts)}: the guards are settled, nothing imported`)
+    is(jz(hook, opts).exports.g(), 0, `${JSON.stringify(opts)}: as on a host without one`)
+  }
   // value-exactness of the fold: `A || B` with A never-falsy IS A, not a coerced boolean
   is(run('export let v = () => { let a = 5; return (a || 9) || 3 }').v(), 5)
 })
@@ -1243,12 +1248,12 @@ test('bundling: an importer\'s alias does not leak into a module prepared beneat
 // module and quotes its own line (ctx.js locate), not the entry's.
 test('imports: an error in a bundled module names the module and its line', () => {
   const main = `import { f } from './e.js'\nexport let r = () => f({ k: 1 })`
-  const modules = { './e.js': `const k = 1\nexport const f = (o) => {\n  delete o.k\n  return k\n}\n` }
+  const modules = { './e.js': `const k = 1\nexport const f = (o) => {\n  with (o) { return k }\n}\n` }
   let msg = null
   try { jz(main, { modules }) } catch (e) { msg = e.message }
-  // the `delete` expression that faulted, not the member read inside it
-  ok(msg != null && /at \.\/e\.js:3:3\n\s+delete o\.k/.test(msg), `names the module: ${JSON.stringify(msg?.slice(0, 160))}`)
-  try { jz(`export let r = () => {\n  delete r.k\n}`) } catch (e) { msg = e.message }
+  // (`with` is refused)
+  ok(msg != null && /at \.\/e\.js:3:3\n\s+with \(o\)/.test(msg), `names the module: ${JSON.stringify(msg?.slice(0, 160))}`)
+  try { jz(`export let r = () => {\n  with (r) { return k }\n}`) } catch (e) { msg = e.message }
   ok(/at line 2:\d+\n/.test(msg), `the program's own error keeps its plain line: ${JSON.stringify(msg?.slice(0, 160))}`)
 })
 

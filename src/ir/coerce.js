@@ -22,7 +22,7 @@ import { COMPARE_OPS, literalNumber, callNode } from '../ast.js'
 import { typed } from './tag.js'
 import { block64, temp, tempI64 } from './locals.js'
 import { asF64, asI64 } from './numeric.js'
-import { forkBigint, isBits, readI64, taggedBigint } from './bigint.js'
+import { forkBigint, isBits, payloadText, readI64, taggedBigint } from './bigint.js'
 import { NULL_NAN, UNDEF_NAN, TRUE_NAN, FALSE_NAN, throwCodeIR, truthyIR, nullableBoolBoxIR, isNullish, numberCarrierIR, numberOfCanonIR } from './sentinels.js'
 import { PURE_F64_OPS, isLit, isNumericIR } from './classify.js'
 
@@ -593,9 +593,7 @@ export function toStrI64(node, v) {
   // A BigInt that is there is formatted from its bits. One that may be missing, or beside a value of another kind, is in
   // its box, whose tag $__to_str reads (its BIGINT arm, module/string.js).
   if (isBits(v) || vt === VAL.BIGINT && !censusMaybeUndefined(node) && !summaryNullable) {
-    inc('__radix_str')
-    return typed(['i64.reinterpret_f64',
-      ['call', '$__radix_str', readI64(node, v), ['i32.const', 10]]], 'i64')
+    return typed(['i64.reinterpret_f64', payloadText(readI64(node, v))], 'i64')
   }
   if (vt === VAL.BIGINT || censusMaybeUndefinedKind(node) === VAL.BIGINT || typeof v.bigintFork === 'function') {
     inc('__to_str')

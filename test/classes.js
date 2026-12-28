@@ -553,8 +553,14 @@ test('class extends: super["method"] call dispatches to base implementation', ()
   is(run(), 12)
 })
 
-test('rejects `super` property read', () => rejects(`class B { x(){ return 1 } } class A extends B { y(){ return super.x } } export let run = () => 1`, /super/))
-test('rejects dynamic super member call', () => rejects(`class B { x(){ return 1 } } class A extends B { y(k){ return super[k]() } } export let run = () => 1`, /super/))
+test('class: `super` read as a value, and under a key the run knows', () => {
+  if (onWasi()) return
+  for (const src of [
+    `class B { x() { return 1 } } class A extends B { x() { return 2 } y() { return super.x } } export let run = () => { const a = new A(); return a.y().call(a) * 10 + a.x() }`,
+    `class B { x() { return 1 } } class A extends B { x() { return 2 } y(k) { return super[k]() } } export let run = () => new A().y('x')`,
+    `class B { get v() { return this.n + 1 } } class A extends B { constructor() { super(); this.n = 4 } get v() { return super.v * 2 } } export let run = () => new A().v`,
+  ]) is(jz(src).exports.run(), oracle(src).run(), src)
+})
 // Accessors lower to the `x__get`/`x__set` slots; a read or write of the
 // name dispatches through them on OBJECT/unknown receivers (a known schema
 // statically, an unknown receiver by a runtime probe with the plain access as
@@ -622,10 +628,12 @@ test('accessor: a derived class inherits the base getter', () => {
   `)
   is(run(), 15)
 })
-// a member under a computed name is defined (see 'computed member names evaluate in source order'); an accessor is not
-test('rejects a getter or setter under a computed name', () => {
-  rejects(`let key = "x"; class A { get [key]() { return 1 } } export let run = () => 1`, /computed name/)
-  rejects(`let key = "x"; export let run = () => { const o = { set [key](v) {} }; return 1 }`, /computed name/)
+test('class accessors: a getter or setter under a computed name', () => {
+  if (onWasi()) return
+  for (const src of [
+    `let key = "x"; class A { get [key]() { return 1 } get [key + 'y']() { return 2 } } export let run = () => new A().x + new A().xy * 10`,
+    `let key = "x"; export let run = () => { let s = 0; const o = { set [key](v) { s = v } }; o.x = 5; o[key] += 2; return String(s) }`,
+  ]) is(jz(src).exports.run(), oracle(src).run(), src)
 })
 
 // Computed class member names from module-scope const bindings: jzify's entry
@@ -656,11 +664,9 @@ export let f = () => new V(5).scaled(3).get()`), 15)
   is(j(`Q.prototype.get = function () { return this.x }
 function Q(x) { this.x = x }
 export let f = () => new Q(6).get()`), 6)  // methods BEFORE the ctor (decls hoist) still fold
-  let err
-  try { compileWat(`function P() { this.x = 1 }
+  is(j(`function P() { this.x = 1 }
 P.prototype.m = () => 5
-export let f = () => 1`) } catch (e) { err = e }
-  ok(err && /this/.test(err.message), 'arrow-valued prototype member stays out (lexical this)')
+export let f = () => new P().m() + new P().x`), 6, 'an arrow on a prototype')
 })
 
 // Object.assign(P.prototype, { m: function () {…}, … }) — the batch idiom joins
@@ -671,11 +677,9 @@ test('class: Object.assign(prototype) batch folds', () => {
   is(j(`function V(x) { this.x = x }
 Object.assign(V.prototype, { get: function () { return this.x }, dbl: function () { return this.x * 2 } })
 export let f = () => new V(7).dbl() + new V(1).get()`), 15)
-  let err
-  try { compileWat(`function P() { this.x = 1 }
+  is(j(`function P() { this.x = 1 }
 Object.assign(P.prototype, { m: function () { return this.x }, k: 5 })
-export let f = () => 1`) } catch (e) { err = e }
-  ok(err && /this/.test(err.message), 'mixed batch stays out')
+export let f = () => new P().m() + new P().k`), 6, 'a method and a value')
 })
 
 // Static class members: fields + methods (this → the class) were already
@@ -1122,16 +1126,16 @@ test('class statics inherit across modules and to the host', () => {
 // A derived class holds a static of its base that reads `this` as its own,
 // made where the class is defined: a program storing another value into the
 // base's is rejected, where JS would read the new one through the base.
-test('a static a derived class takes as declared and the program stores again is rejected', () => {
-  throws(() => jz(`class A { static k = 1; static m() { return this.k } }
+test('a static a derived class reads through its base, stored again', () => {
+  for (const src of [
+    `class A { static k = 1; static m() { return this.k } }
     class B extends A { static k = 2 }
     const patch = () => { A.m = () => 10 }
-    export let f = () => { patch(); return B.m() }`), /stores another value into it/)
-  // a static that does not read `this` is the base's, read through it
-  const src = `class A { static m() { return 1 } }
+    export let f = () => { const a = B.m(); patch(); return [a, B.m()] }`,
+    `class A { static m() { return 1 } }
     class B extends A {}
-    export let f = () => { const a = B.m(); A.m = () => 2; return [a, B.m()] }`
-  for (const optimize of levels(0, 2)) is(jz(src, { optimize }).exports.f(), oracle(src).f(), `O${optimize}`)
+    export let f = () => { const a = B.m(); A.m = () => 2; return [a, B.m()] }`,
+  ]) for (const optimize of levels(0, 2)) is(jz(src, { optimize }).exports.f(), oracle(src).f(), `O${optimize}`)
 })
 
 // A store to a getter with no setter of its name throws a TypeError, as in
@@ -1442,11 +1446,11 @@ test('classes: a constructor function that is only constructed is a class', () =
     const name = /export let (t\d)/.exec(one)[1], want = oracle(one)[name](3)
     for (const optimize of levels(false, true, 'size', 'speed')) is(jz(one, { optimize }).exports[name](3), want, `${name} @${optimize}`)
   }
-  // one called as a function, or handed on as a value, stays a function: its `this` is refused, as it was
-  for (const kept of [
+  // one called as a function, or handed on as a value, makes its instances all the same
+  for (const one of [
     `function Base(x) { this.x = x }\nfunction Derived(x) { Base.call(this, x); this.y = 1 }\nexport let t = (n) => new Derived(n).x`,
     `function P(x) { this.x = x }\nconst mk = (C, v) => new C(v)\nexport let t = (n) => mk(P, n).x + new P(1).x`,
-  ]) throws(() => jz(kept), /`this` not supported/, kept.split('\n')[0])
+  ]) for (const optimize of levels(false, 'speed')) is(jz(one, { optimize }).exports.t(3), oracle(one).t(3), `${one.split('\n')[0]} @${optimize}`)
 })
 
 // A constructor's `return` ends it with the instance, unless the value it names is an

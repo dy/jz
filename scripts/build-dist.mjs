@@ -163,6 +163,7 @@ const wasm = compileInternal(profile.graph.code, {
   modules: profile.graph.modules,
   memory: profile.memory,
   optimize: profile.optimize,
+  _hostNames: false, // it is run without imports: no `process` to ask of (src/prepare/handlers.js hostNamed)
   _compactCollections: profile.compactCollections,
   helperCounters: profile.helperCounters,
   helperCallsites: profile.helperCallsites,

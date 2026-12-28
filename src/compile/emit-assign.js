@@ -15,7 +15,7 @@ import { OPTF } from '../ctx.js'
  * @module compile/emit-assign
  */
 
-import { primitiveKind } from '../evaluation-effects.js'
+import { accessorName, primitiveKind } from '../evaluation-effects.js'
 import { ctx, err, strictCode, inc, warnDeopt, holds, exprText, PTR, LAYOUT, setLinkDemand } from '../ctx.js'
 import { T, ACCESSOR_GET, ACCESSOR_SET, callNode } from '../ast.js'
 import { classAccessor, classesWith, lacksSlot } from './emit/class-dispatch.js'
@@ -38,6 +38,7 @@ import { emit, idx as emitIndex, storedValue, storedValueNarrow, storedFieldValu
 import { plannedTypedStorageInfo, plannedTypedPayloadInfo } from './typed-storage-plan.js'
 import { typedIdxProven, inBoundsArrIdx, kindInBounds, wholeKey, idxKey } from '../type.js'
 import { trySlotUpdate } from './slot-update.js'
+import { heldStore } from './emit/open-objects.js'
 import { durableArrSnapNode, durableObjSnapNode, hasDurableReset, madeByCall } from '../../module/collection/durable.js'
 import { slotStored } from '../../module/schema.js'
 import { demandHostReceiver } from './func-exports.js'
@@ -628,7 +629,7 @@ function emitElementStore(arr, idx, val, node) {
   const arrayIndex = indexOnly || whole && indexRange != null && indexRange[0] >= 0 && indexRange[1] <= 0xfffffffe
   // Static object fields, array length and a name some accessor has use the same
   // carrier, setter and resize semantics as dot syntax, including expression receivers.
-  if (isLiteralStr(idx) && (idx[1] === 'length' || ctx.transform.accessorNames?.has(idx[1]) && arrayIndexKey(idx[1]) == null ||
+  if (isLiteralStr(idx) && (idx[1] === 'length' || accessorName(idx[1]) && arrayIndexKey(idx[1]) == null ||
     ctx.summary?.at(ctx.func.current).objectSidOfExpr(arr) != null)) return emitPropertyAssign(arr, idx[1], val)
   // 0. `obj.prop[idx] = val` where `obj`'s type is fully unknown (so `obj`
   // could be a host EXTERNAL object at runtime) — `__ext_get` (interop.js)
@@ -1123,6 +1124,8 @@ export function emitPropertyAssign(obj, prop, val, raw = false) {
     const acc = accessorStore(obj, prop, val)
     if (acc) return acc
   }
+  const asked = heldStore(obj, prop, val)
+  if (asked) return asked
   // arr.length = N — array resize. Intercept before the schema/object paths
   // (`length` is never a schema field). An ARRAY receiver resizes; a known
   // OBJECT/Map/etc. keeps `.length =` as a plain property write below; an

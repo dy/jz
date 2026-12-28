@@ -389,10 +389,11 @@ test('SharedArrayBuffer fixed-length canonicalization remains scope-aware', () =
   is(groupedShared(), 8, 'parenthesized SharedArrayBuffer constructor')
   throws(() => compile(`export let f = () => new SharedArrayBuffer(7, { maxByteLength: 8 })`),
     /ArrayBuffer options are not supported/)
-  throws(() => compile(`
+  const shadowed = `
     function SharedArrayBuffer(x) { return { x } }
-    export let f = value => value instanceof SharedArrayBuffer
-  `), /unsupported right-hand side/, 'shadowed instanceof rejects instead of testing ArrayBuffer')
+    const made = v => v instanceof SharedArrayBuffer
+    export let f = () => [made(new ArrayBuffer(3)), made(new SharedArrayBuffer(2)), made(1)].join()`
+  is(jz(shadowed).exports.f(), oracle(shadowed).f(), 'a shadowed name tests no ArrayBuffer')
 })
 
 test('recursive boolean results keep truthiness and declare final coercion temps', () => {
@@ -1978,16 +1979,15 @@ test('jzify: the this of a function no call hands a receiver is undefined', () =
     ['an arrow in it reads it', `function outer() { const a = () => this; return a() === undefined ? 1 : 0 }\nexport let _run = () => outer()`],
     ['a method nested in it keeps its own', `function outer() { const o = { v: 4, m() { return this.v } }; return o.m() + (this === undefined ? 10 : 0) }\nexport let _run = () => outer()`],
   ]) is(run(src, { jzify: true })._run(), oracle(src)._run(), name)
-  // a function some mention hands on, binds a receiver to or constructs may run with one: refused as it was;
-  // so is a member of a `this` that is undefined, which throws wherever it runs
+  // one some mention hands on, binds a receiver to or constructs takes the receiver its call has, or none
   for (const [name, src] of [
-    ['handed on as a value', `function f() { return this === undefined ? 1 : 2 }\nconst g = f\nexport let _run = () => g()`],
-    ['called by call', `function f() { return this === undefined ? 1 : 2 }\nexport let _run = () => f.call(undefined)`],
+    ['handed on as a value', `function f() { return this === undefined ? 1 : 2 }\nconst g = f\nexport let _run = () => [g(), ({ g }).g()].join()`],
+    ['called by call', `function f() { return this === undefined ? 1 : 2 }\nexport let _run = () => [f.call(undefined), f.call({}), f.apply(7, [])].join()`],
     ['constructed too', `function F() { return this === undefined ? 1 : 2 }\nexport let _run = () => { F(); return typeof new F() }`],
     ['exported', `export function f() { return this === undefined ? 1 : 2 }\nexport let _run = () => f()`],
     ['its name another scope\'s too', `function f() { return this === undefined ? 1 : 2 }\nexport let _run = () => { const o = { f: 3 }; return f() + o.f }`],
-    ['a member of its this', `function f() { return this.x }\nexport let _run = () => f()`],
-  ]) throws(() => compile(src, { jzify: true }), /`this` not supported/, name)
+    ['a member of its this', `function f() { return this.x }\nexport let _run = () => { try { return f() } catch (e) { return e.name + [{ x: 4, f }.f()] } }`],
+  ]) is(run(src, { jzify: true })._run(), oracle(src)._run(), name)
 })
 
 // A named function called where it is written, the parentheses around the call: `(function f(a) { … }(9))`.
@@ -3292,4 +3292,17 @@ test('Object.assign target planning preserves observable and conditional key set
       for (const mode of [0,0,1,0,1]) is(f(mode),expected(mode),`O${optimize}, mode=${mode}: ${body}`)
     }
   }
+})
+
+// A parameter handed to a builtin, or to a function a value holds, ahead of its other arguments: the list was read as a
+// sequence, whose value is its last, and what the callee stores into an object of a known layout went unseen.
+test('objects: a property a builtin or a held function defines on a parameter of several kinds', () => {
+  for (const src of [
+    `const put = (o, k, v) => { Object.defineProperty(o, k, { value: v }) }
+export let f = () => { put(() => 1, 'q', 1); const o = { b: 2 }; put(o, 'zz', 5); return o.zz }`,
+    `const put = (o, k, v) => { Object.defineProperty(o, k, { value: v }) }, given = (o, p) => { put(o, 'zz', p); return o }
+export let f = () => { put(() => 1, 'q', 1); return given({ b: 2 }, { a: 1 }).zz.a }`,
+    `const S = [(o, k, v) => { o[k] = v }, (o, k, v) => { o[k] = v + 1 }], put = (g, o, k) => { g(o, k, 7) }
+export let f = (i = 0) => { put(S[1], () => 1, 'q'); const o = { b: 2 }; put(S[i], o, 'zz'); return o.zz }`,
+  ]) for (const optimize of levels(0, 1, 2, 3, 'size')) is(jz(src, { optimize }).exports.f(), oracle(src).f(), `at ${optimize} of ${src}`)
 })

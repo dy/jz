@@ -27,6 +27,7 @@ import { walkObjectProperties } from './object.js'
 import { ENUM_DATA, ENUM_GET, bitSlots, viewsOn, enumViewsOn, hasSchemaRow } from './schema.js'
 import { ACCESSOR_CALL } from '../src/compile/emit/accessor-call.js'
 import { TO_JSON } from '../src/compile/emit/to-json.js'
+import { openObjects } from '../src/compile/emit/open-objects.js'
 import { typedClassDefines } from '../src/member-uses.js'
 import { demandHostReceiver } from '../src/compile/func-exports.js'
 import print from 'watr/print'
@@ -211,7 +212,7 @@ export default (ctx) => {
   // JSON.stringify's toJSON step (compile/emit/to-json.js): a program defining
   // toJSON passes each value through it, with its key, before the omit test.
   const toJSON = () => !!ctx.funcs.runtimeRoots?.has(TO_JSON)
-  const toJSONDeps = () => toJSON() ? ['__json_to'] : []
+  const toJSONDeps = () => [...(toJSON() ? ['__json_to'] : []), ...(openObjects() ? ['__held_value'] : [])]
   // Whether the program can hold a typed array or buffer (its module, or a host
   // value), a Map or a Set: the walker writes each as an object, and links none
   // a program never holds.
@@ -689,6 +690,8 @@ export default (ctx) => {
     (local.get $val))`
   // `wat` keyed `key`, through its toJSON where the program defines one.
   const jsonTo = (wat, key) => toJSON() ? `(call $__json_to ${wat} ${key})` : wat
+  // `wat` keyed `key` of the object `$val`: an accessor's value is its getter's (src/std/objects.js)
+  const heldValue = (wat, key) => openObjects() ? `(call $__held_value (local.get $val) ${key} ${wat})` : wat
   ctx.core.stdlib['__json_val'] = () => `(func $__json_val (param $val i64)
     (local $type i32) (local $len i32) (local $i i32) (local $off i32) (local $f f64)
     (local.set $f (f64.reinterpret_i64 (local.get $val)))
@@ -815,7 +818,7 @@ export default (ctx) => {
     (block $d (loop $l
       (br_if $d (i32.ge_s (local.get $i) (local.get $n)))
       (local.set $slot (i32.load (i32.add (local.get $ord) (i32.shl (local.get $i) (i32.const 2)))))
-      (local.set $pv ${jsonTo('(i64.load (i32.add (local.get $slot) (i32.const 16)))', '(i64.load (i32.add (local.get $slot) (i32.const 8)))')})
+      (local.set $pv ${jsonTo(heldValue('(i64.load (i32.add (local.get $slot) (i32.const 16)))', '(i64.load (i32.add (local.get $slot) (i32.const 8)))'), '(i64.load (i32.add (local.get $slot) (i32.const 8)))')})
       (if (i32.eqz (call $__json_omit (local.get $pv)))
         (then
           (call $__jput_key (i64.load (i32.add (local.get $slot) (i32.const 8))) (i32.eqz (local.get $first)))
@@ -846,7 +849,7 @@ export default (ctx) => {
     const viewRow = (k) => ['i64.load', ['i32.add', ['global.get', '$__schema_view'], ['i32.add', ['i32.shl', ['local.get', '$sid'], ['i32.const', 4]], ['i32.const', k]]]]
     // A number is never omitted: the omit test runs for other values alone.
     const pvNum = ['f64.eq', ['f64.reinterpret_i64', ['local.get', '$pv']], ['f64.reinterpret_i64', ['local.get', '$pv']]]
-    const property = (key, value) => [
+    const property = (key, own) => { const value = openObjects() ? ['call', '$__held_value', ['local.get', '$val'], key, own] : own; return [
       ['local.set', '$pv', toJSON() ? ['call', '$__json_to', value, key] : value],
       ['if', ['if', ['result', 'i32'], pvNum, ['then', ['i32.const', 1]], ['else', ['i32.eqz', ['call', '$__json_omit', ['local.get', '$pv']]]]], ['then',
         ['call', '$__jput_key', key, ['i32.eqz', ['local.get', '$first']]],
@@ -857,7 +860,7 @@ export default (ctx) => {
           ['then', ['call', '$__jput_num', ['f64.reinterpret_i64', ['local.get', '$pv']]]],
           ['else', ['if', ['i64.eq', ['i64.shr_u', ['local.get', '$pv'], ['i64.const', 47]], ['i64.const', 0xFFF4]],
             ['then', ['call', '$__jput_str', ['local.get', '$pv'], ['i32.const', 1]]],
-            ['else', ['call', '$__json_val', ['local.get', '$pv']]]]]]]]]
+            ['else', ['call', '$__json_val', ['local.get', '$pv']]]]]]]]] }
     const at = base => ['i64.load', ['i32.add', ['local.get', base], ['i32.shl', ['local.get', '$i'], ['i32.const', 3]]]]
     // a number answers itself; a box asks the layout whether it is a raw Number's bits
     // (every slot asks where one may hold a BigInt's bits, which spell a number: module/schema.js slotBits)

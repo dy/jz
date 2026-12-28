@@ -24,7 +24,8 @@ import { lowerIteratorPattern, hasArrayPattern } from '../iterator-pattern.js'
 import { addSource, ctx, declGlobal, emitArity, err, here, holds, modKey, modOf, scopeKey, setFeature, warn } from '../ctx.js'
 import { INTRINSIC_ARITY } from '../builtin-signatures.js'
 import { createFunction } from '../function.js'
-import { CLASS_OF, copyLoc, markSource, MUTATE_OPS, PARAM_DEFAULT, PARAM_KIND, PARAM_NAME, PARAM_PATTERN, REFS_THROUGH_ARROWS, T, TYPEOF, accessorOf, argList, isAccessorSlot, alwaysReturns, blockList, classifyParam, isBlockBody, cloneNode, collectAllBoundNames, collectParamNames, extractParams, handlerArgs, hasOptionalChain, isBrand, isSpread, placedArgs, refsName, regexGroups, some, walkAst, withLoc, isArrayIndexKey } from '../ast.js'
+import { CLASS_OF, copyLoc, markSource, MUTATE_OPS, PARAM_DEFAULT, PARAM_KIND, PARAM_NAME, PARAM_PATTERN, REFS_THROUGH_ARROWS, T, TYPEOF, accessorOf, argList, isAccessorSlot, alwaysReturns, blockList, classifyParam, isBlockBody, cloneNode, collectAllBoundNames, collectParamNames, extractParams, handlerArgs, hasOptionalChain, isBrand, isSpread, placedArgs, refsName, regexGroups, some, walkAst, withLoc, isArrayIndexKey, nodeEqual } from '../ast.js'
+import { ARRAY_METHODS, K, MAP_METHODS, PROTO_NAMES, SET_METHODS, TYPED_MEMBERS } from '../summary/kind.js'
 import { HOST_GLOBALS, isNamedCallee, COLLECTION_CTORS, CTORS, hasModule, includeForArrayAccess, includeForArrayLiteral, includeForCallableValue, includeForGenericMethod, includeForNamedCall, includeForNumericCoercion, includeForObjectLiteral, includeForObjectPattern, includeForOp, includeForProperty, includeForRuntimeCtor, includeForStringOnly, includeForStringValue, includeMods, includeModule } from '../autoload.js'
 import { censusShapedNode } from '../kind.js'
 import { anyMethod } from '../kind/methods.js'
@@ -104,9 +105,45 @@ export function prep(node) {
   return out
 }
 
+// The groups a pattern only the run knows is taken to capture: past the slots of a closure's call, so what hands them on hands a list.
+const MADE_GROUPS = 20
+
+// A test of a builtin by its name (`performance && performance.now()`): it is there, and no value is held.
+const tested = (n) => typeof n === 'string' ? builtinGlobalNamed(n) ? [, true] : n
+  : Array.isArray(n) && (n[0] === '&&' || n[0] === '||') ? withLoc([n[0], tested(n[1]), tested(n[2])], n) : n
+
+// Whether an expression shows that its program computes past 64 bits: a BigInt literal that is longer, a shift or a power
+// of literals that is, the text of one given to `BigInt`. Such a program's BigInts take any size (src/ir/bigint.js
+// wideBig); any other's are 64 bits. 2^64 itself, added or taken away, is how a program of 64 bits turns a word's sign
+// (`x < 0n ? x + 0x10000000000000000n : x`): beside another operator it is a number like any other.
+const literalBig = (n) => !Array.isArray(n) ? null : n[0] === 'bigint' ? n[2] ?? n[1]
+  : n[0] === '()' && n[1] === 'BigInt' && Array.isArray(n[2]) && n[2][0] == null && Number.isInteger(n[2][1]) ? String(n[2][1]) : null
+const longText = (digits) => /^[0-9]+$/.test(digits) && (digits.length > 20 || digits.length === 20 && digits > '18446744073709551615')
+/** The bits past which it goes, of an expression over literals: 65 is 2^64. */
+const bitsPast = (n) => {
+  if (!Array.isArray(n)) return 0
+  if (n[0] === 'bigint') return n.length < 3 ? 0 : n[2] === '18446744073709551616' ? 65 : 66
+  if (n[0] === '<<' && literalBig(n[1]) != null && literalBig(n[2]) != null) return Number(literalBig(n[1])) === 0 ? 0 : Math.log2(Number(literalBig(n[1]))) + Number(literalBig(n[2])) + 1
+  if (n[0] === '()' && n[1] === '__big_pow' && Array.isArray(n[2]) && n[2][0] === ',' && literalBig(n[2][1]) != null && literalBig(n[2][2]) != null)
+    return Number(literalBig(n[2][1])) < 2 ? 0 : Math.log2(Number(literalBig(n[2][1]))) * Number(literalBig(n[2][2])) + 1
+  if (n[0] === '()' && n[1] === 'BigInt' && Array.isArray(n[2]) && (n[2][0] === 'str' || n[2][0] == null) && typeof n[2][1] === 'string')
+    return /^\s*0[xX]0*[1-9a-fA-F][0-9a-fA-F]{16}/.test(n[2][1]) || longText(n[2][1].trim().replace(/^[+-]?0*/, '')) ? 66 : 0
+  return 0
+}
+const makesBigint = (n) => n[0] === 'bigint' || n[0] === '()' && n[1] === 'BigInt'
+const needsWide = (n) => {
+  if (bitsPast(n) > 65) return true
+  // (a word shifted by its whole width leaves nothing of it in 64 bits)
+  if ((n[0] === '<<' || n[0] === '<<=') && literalBig(n[1]) == null && literalBig(n[2]) != null && Number(literalBig(n[2])) >= 64) return true
+  for (let i = 1; i < n.length; i++) if (bitsPast(n[i]) === 65 && n[0] !== '+' && n[0] !== '-' && n[0] !== '+=' && n[0] !== '-=') return true
+  return false
+}
+
 function prepNode(node) {
   if (Array.isArray(node) && node[0] === 'this') { ctx.closure.receiver = true; return node }
   if (Array.isArray(node)) includeForOp(node[0])
+  // (the open model's values go where no one follows them: its BigInts are of any size)
+  if (!ctx.features.wideBigint && Array.isArray(node) && (ctx.transform.openMembers && makesBigint(node) || needsWide(node))) setFeature('wideBigint', true)
   // Whole-program "does a Symbol ever get made" flag, taken in this one walk ahead of every
   // emission, so that no later reader depends on an order: a `Symbol(…)` or `Symbol.for(…)` call (jz:symbol's own among them).
   if (Array.isArray(node) && node[0] === '()' && (node[1] === 'Symbol' ||
@@ -862,7 +899,7 @@ const handlers = {
     const pb = prep(b); return alwaysTruthy(pa) ? pa : ['||', pa, pb]
   },
   '&&'(a, b) {
-    const pa = prep(a), pb = prep(b)
+    const pa = prep(tested(a)), pb = prep(b)
     if (alwaysFalsy(pa)) return pa
     // `x && x.slice && x.slice(1)` is `x && (x.slice && x.slice(1))`: a builtin's method stands in the test alone, where its receiver's kind answers for it
     const name = Array.isArray(pa) && pa[0] === '&&' && isMemberRef(pa[2]) ? PLACES.keyOf(pa[2]) : null
@@ -888,7 +925,7 @@ const handlers = {
   // prescanBlockDecls). A '{}' body double-prescans harmlessly (its own frame
   // re-registers on top).
   'if': (cond, then, els) => {
-    const c = prep(stripBoolNot(cond))
+    const c = prep(tested(stripBoolNot(cond)))
     pushScope(); prescanBlockDecls(then); const t = dropDeadPostfix(prepStatement(then)); popScope()
     if (els != null) { pushScope(); prescanBlockDecls(els); const e = dropDeadPostfix(prepStatement(els)); popScope(); return ['if', c, t, e] }
     return ['if', c, t]
@@ -1101,6 +1138,7 @@ const handlers = {
     if (Array.isArray(a) && a[0] == null && typeof a[1] === 'boolean') { includeForStringOnly(); return ['str', 'boolean'] }
     // the host's global, or 'undefined' where it has none: no ReferenceError
     if (hostFree(a)) { includeForStringOnly(); return ['()', '__host_typeof', hostGlobalNode(a)[2]] }
+    if (hostNamed(a)) { includeModule('web'); includeForStringOnly(); return ['()', '__host_typeof', ['str', a]] }
     // (the operand prepared once: its own typeof prepared it again, a level of
     // `typeof typeof … x` twice the time of the one inside it)
     const known = staticTypeofNamed(a)
@@ -1201,10 +1239,12 @@ const handlers = {
       ?? foldNamespaceIntrospection(callee, args)
       ?? foldFnCallApply(callee, args)
       ?? foldPrototypeBorrow(callee, args)
+      ?? foldOwnBorrow(callee, args)
       ?? foldJsonReviver(callee, args)
     if (folded !== undefined) return folded
 
     callee = resolveCallee(callee, args)
+    callee = definer(callee, handlerArgs(args)) ?? callee
     // (a builtin called by name reads its spreads where they stand)
     const list = handlerArgs(args), placed = typeof callee === 'string' && ctx.core.emit[callee] && !hasFunc(callee) ? list : placedArgs(list)
     if (placed !== list) args = [argList(placed)]
@@ -1721,18 +1761,12 @@ const handlers = {
       }
     }
 
-    // `new RegExp("pattern", "flags?")` with string-literal pattern → compile
-    // like a regex literal `/pattern/flags`. Dynamic pattern is not supported
-    // (would require a runtime regex interpreter). Reported as build blocker #6.
+    // A pattern the program spells out is a literal's, compiled with it; one only the run knows is read there (src/std/regexp.js).
     if (builtinCtor && name === 'RegExp') {
-      const literalArgs = ctorArgs.filter(a => a != null)
-      const pattern = staticStringExpr(literalArgs[0])
-      if (pattern == null)
-        err('new RegExp() requires a string-literal pattern; dynamic regex construction is not supported — jz compiles regexes at compile time and has no runtime regex interpreter to fall back on')
-      const flags = literalArgs.length > 1 ? staticStringExpr(literalArgs[1]) : ''
-      if (flags == null)
-        err('new RegExp() flags must be a string literal — same compile-time-only rule as the pattern argument')
-      return prep(['//', pattern, flags || undefined])
+      const given = ctorArgs.filter(a => a != null), pattern = given.length ? staticStringExpr(given[0]) : '', flags = given.length > 1 ? staticStringExpr(given[1]) : ''
+      if (pattern != null && flags != null) return prep(['//', pattern, flags || undefined])
+      if (ctx.features.regexGroups < MADE_GROUPS) setFeature('regexGroups', MADE_GROUPS)
+      return ['()', prepareModule('jz:regexp', bundledSource('jz:regexp')).exports.get('__re_new'), given.length > 1 ? [',', ...given.map(prep)] : prepSole(given[0])]
     }
 
     // Wrap multi-arg ctor arg lists back into a single comma-group — the '()' op
@@ -1824,6 +1858,11 @@ const moduleDeclares = (name) => {
 }
 export const hostFree = (name) => hostGlobalName(name) && isUnresolvableBareIdent(name) && !moduleDeclares(name) &&
   !ctx.module.namespaces?.[name] && !shadowsBuiltin(name)
+// `process`, `window`, `self` and `global`, one host's or another's: which of them there is the run answers. A build
+// that takes no imports is compiled as for a host with none of them (`hostNames` false, scripts/self-compile-build.mjs).
+const hostNamed = (name) => HOST_GLOBALS.has(name) && name !== 'globalThis' && name !== 'WebAssembly' && ctx.transform.hostNames && !!ctx.transform.targetProfile?.envImports &&
+  !ctx.transform.strict && isUnresolvableBareIdent(name) && !moduleDeclares(name) && !ctx.module.namespaces?.[name] && !shadowsBuiltin(name)
+const typeofAsked = (name) => hostFree(name) || hostNamed(name)
 // The read of a host's global (module/web.js `__host_global`): a ReferenceError
 // where the host has none, which joins the error census before any function emits.
 const hostGlobalNode = (name) => {
@@ -1878,7 +1917,8 @@ function builtinGlobalNamed(x) {
   if (typeof x !== 'string') return null
   const local = scopes.length && isDeclared(x)
   if (!local && (ctx.scope.userGlobals?.has?.(x) || ctx.module.namespaces?.[x])) return null
-  if (!local && ctx.scope.chain[x] == null && GLOBAL_TYPEOF[x]) return shadowsBuiltin(x) ? null : x
+  // (a name the module declares further on is that declaration's, read here from a function above it)
+  if (!local && ctx.scope.chain[x] == null && GLOBAL_TYPEOF[x]) return shadowsBuiltin(x) || moduleBinds(x) ? null : x
   const mod = modOf(local ? resolveScope(x) : scopeKey(x))
   return mod && hasModule(mod) ? builtinGlobalOf(mod) : null
 }
@@ -1898,7 +1938,7 @@ function staticTypeofNamed(x) {
   // for), whether or not its module is in yet.
   if (typeof x === 'string' && isNamedCallee(x) && !shadowsBuiltin(x)) { includeForNamedCall(x); return 'function' }
   // Spec §13.5.3: unresolvable bare ref → 'undefined'. The host's global answers at run time.
-  if (isUnresolvableBareIdent(x) && !moduleBinds(x) && !hostFree(x)) return 'undefined'
+  if (isUnresolvableBareIdent(x) && !moduleBinds(x) && !typeofAsked(x)) return 'undefined'
   if (Array.isArray(x) && (x[0] === '.' || x[0] === '[]') &&
       typeof x[1] === 'string' && !shadowsBuiltin(x[1])) {
     const member = x[0] === '.' ? x[2] : staticPropertyKey(x[2])
@@ -1909,6 +1949,7 @@ function staticTypeofNamed(x) {
   // A local, parameter, import or user global with that name keeps its own type.
   if (typeof x === 'string' && !shadowsBuiltin(x)) {
     const ns = namespaceModOf(x) || x
+    if (ns === x && moduleBinds(x)) return null
     if (NS_CTORS.has(ns)) return 'function'
     if (NS_OBJECTS.has(ns)) return 'object'
     // Bare callable globals load their registration just as named calls do.
@@ -1932,7 +1973,7 @@ function resolveTypeof(node) {
   // equivalent here — both collapse to the same type check.
   const eqLike = op === '==' || op === '==='
   // the host's global answers its typeof as a string (`__host_typeof`), not a code
-  if (Array.isArray(a) && a[0] === 'typeof' && hostFree(a[1]) || Array.isArray(b) && b[0] === 'typeof' && hostFree(b[1])) return node
+  if (Array.isArray(a) && a[0] === 'typeof' && typeofAsked(a[1]) || Array.isArray(b) && b[0] === 'typeof' && typeofAsked(b[1])) return node
   // typeof x == 'string' → type check
   if (Array.isArray(a) && a[0] === 'typeof' && Array.isArray(b) && b[0] == null && typeof b[1] === 'string') {
     const known = staticTypeofString(a[1])
@@ -2884,6 +2925,20 @@ function foldPrototypeBorrow(callee, args) {
   }
   return prep(['()', ['.', base, method[2]], rest.length === 0 ? null : rest.length === 1 ? rest[0] : [',', ...rest]])
 }
+// A builtin's method lent to the value it is read from (`list.push.apply( list, items )`) is its call: a builtin's
+// method is no value here, and the member called is the one read. `apply`'s missing list is no arguments.
+const LENDING = new Set([...ARRAY_METHODS, ...TYPED_MEMBERS, ...MAP_METHODS, ...SET_METHODS, ...PROTO_NAMES[K.STRING]])
+const isPath = (n) => typeof n === 'string' || Array.isArray(n) && n[0] === '.' && typeof n[2] === 'string' && isPath(n[1])
+const madeList = (n) => n === 'arguments' || Array.isArray(n) && (n[0] === '[]' && n.length <= 2 || n[0] === '()' && Array.isArray(n[1]) && n[1][0] === '.' && n[1][1] === 'Array')
+function foldOwnBorrow(callee, args) {
+  if (!Array.isArray(callee) || callee[0] !== '.' || callee[2] !== 'call' && callee[2] !== 'apply') return undefined
+  const method = callee[1]
+  if (!Array.isArray(method) || method[0] !== '.' || !LENDING.has(method[2]) || !isPath(method[1])) return undefined
+  const [recv, ...given] = handlerArgs(args)
+  if (!isPath(recv) || !nodeEqual(recv, method[1]) || callee[2] === 'apply' && (given.length > 1 || isSpread(given[0]))) return undefined
+  const list = callee[2] === 'call' ? given : given.map(l => ['...', madeList(l) ? l : ['??', l, ['[]', null]]])
+  return prep(['()', method, list.length === 0 ? null : list.length === 1 ? list[0] : [',', ...list]])
+}
 // The builtins whose static functions read no receiver: `String.fromCharCode.apply(null, codes)` and
 // `Math.max.call(null, a, b)` are the functions' own calls. (`Array.from` and `Array.of` make what
 // their receiver constructs, and a promise's statics resolve through theirs: not these.)
@@ -2991,7 +3046,7 @@ const PLACES = {
     : link[0] === '?.()' && Array.isArray(base) && base[0] === '.' && servedCallee(base[1], base[2]),
   keyOf: (member) => member[0] === '.' ? member[2] : staticStringExpr(member[2]),
   builtin: (name) => { includeForProperty(name); return anyMethod(name) },
-  accessor: (name) => ctx.transform.accessorNames?.has(name) === true || ctx.transform.literalAccessorNames?.has(name) === true,
+  accessor: (name) => ctx.transform.accessorNames?.has(name) === true || ctx.transform.literalAccessorNames?.has(name) === true || ctx.transform.jzify?.definesAccessors?.() === true,
   // a call, a write, a getter the program names
   runsCode: (e) => some(e, (n) => n[0] === '()' && n.length > 2 || n[0] === '?.()' || n[0] === 'new' || n[0] === 'delete' || MUTATE_OPS.has(n[0]) ||
     isMemberRef(n) && PLACES.accessor(PLACES.keyOf(n))),
@@ -3338,6 +3393,26 @@ const parseModule = (spec, source) => {
 export function importedBinding(spec, name) {
   if (name == null || hasHostImport(spec, name)) return null
   return ctx.module.resolvedModules.get(spec)?.exports.get(name) ?? null
+}
+
+/** The function of `jz:objects` (src/std/objects.js) a call of `Object.defineProperty` or `Object.getOwnPropertyDescriptor`
+ *  is, in a program that may give a property an accessor by a descriptor, and the name it may give one; null where the
+ *  builtin serves: a descriptor written out without `get` and `set` defines data (in the open model a listing asks its
+ *  `enumerable` too). */
+export function definer(callee, args) {
+  if (callee === 'Object.getOwnPropertyDescriptor' && !ctx.module.inStd) ctx.transform.describes = true
+  if (callee !== 'Object.defineProperty' && callee !== 'Object.getOwnPropertyDescriptor' || ctx.module.inStd || !ctx.transform.jzify?.definesAccessors?.()) return null
+  const std = (m) => prepareModule(m, bundledSource(m)).exports, objects = (name) => std('jz:objects').get(name)
+  if (ctx.transform.open) std('jz:open')
+  if (callee === 'Object.getOwnPropertyDescriptor') return args.length === 2 ? objects('__o_descriptor') : null
+  if (args.length !== 3) return null
+  const [, key, d] = args.map(ungroup)
+  const fields = Array.isArray(d) && d[0] === '{}' ? handlerArgs(d.slice(1)).map(p => Array.isArray(p) ? p[0] === ':' ? p[1] : null : p) : null
+  if (!ctx.transform.open && fields?.every(f => typeof f === 'string' && f !== 'get' && f !== 'set')) return null
+  const name = typeof key === 'string' ? staticStringExpr(key) : staticPropertyKey(key)
+  if (name == null) ctx.transform.heldAny = true
+  else (ctx.transform.heldNames ??= new Set()).add(name)
+  return objects('__o_define')
 }
 
 // Resolve protocol-aware builtins only after ordinary lexical/namespace

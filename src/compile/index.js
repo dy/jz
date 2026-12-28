@@ -250,7 +250,7 @@ export function assemble(ast, profiler) {
     const opens = ctx.warnings && (ctx.transform.whyNotRewind || ctx.transform.optimize?.whyNotSimd) ? [] : null
     const summary = summarize(ast, {
       checkpoint: phaseCheckpoint(),
-      inits: ctx.module.moduleInits, funcs: ctx.funcs.list, schemas: ctx.schema.list, brandOf: ctx.schema.brandOf, classes: ctx.transform.classes, accessors: ctx.transform.literalAccessorNames, hidden: ctx.schema.hidden, exported: isExported,
+      inits: ctx.module.moduleInits, funcs: ctx.funcs.list, schemas: ctx.schema.list, brandOf: ctx.schema.brandOf, classes: ctx.transform.classes, accessors: ctx.transform.literalAccessorNames, openMembers: ctx.transform.openMembers, runtimeRoots: ctx.funcs.runtimeRoots, hidden: ctx.schema.hidden, exported: isExported,
       answers: isProgramExport,   // the exports whose results the host takes; it reads a promise's value, by the runtime's own, where it holds the promise
       registerLayouts: discover ? registerLayouts : null,
       boundSchema: (name) => ctx.schema.poisoned?.has(name) ? undefined : ctx.schema.vars.get(name),   // the binding's schema a declared literal is allocated with (module/object.js `{}`)
@@ -1100,6 +1100,9 @@ export function assemble(ast, profiler) {
   const hostAbiExports = lateFacts.hostAbi
   if (hostAbiExports.length)
     sec.customs.push(['@custom', '"jz:hostabi"', `"${JSON.stringify(hostAbiExports).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`])
+
+  // jz:bigint: BigInts take any size (module/number/wide.js), so the host reads a payload that is no value of its own
+  if (ctx.features.wideBigint) sec.customs.push(['@custom', '"jz:bigint"', '"any"'])
 
   // jz:class: each class the host holds, which interop builds a constructor (or
   // a prototype) of handles from: its export, name, tag, layout, base, and its

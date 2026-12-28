@@ -49,6 +49,16 @@ function settleScope(body, params) {
   return rewrite(body, scope.cands, scope.heads)
 }
 
+// A builtin's members taken by a pattern (`var { keys, defineProperty: def } = Object`, a bundler's preamble) are each
+// a declarator of the member it names, `var keys = Object.keys, def = Object.defineProperty`: a name to settle, as any.
+const BUILTINS = new Set(['Object', 'Reflect', 'Math', 'JSON', 'Number', 'Array', 'String', 'Symbol'])
+const membersTaken = (d) => {
+  if (!Array.isArray(d) || d[0] !== '=' || !BUILTINS.has(d[2]) || !Array.isArray(d[1]) || d[1][0] !== '{}' || d[1].length !== 2) return null
+  const inner = d[1][1], items = Array.isArray(inner) && inner[0] === ',' ? inner.slice(1) : [inner]
+  const takes = items.map(p => typeof p === 'string' ? [p, p] : Array.isArray(p) && p[0] === ':' && typeof p[1] === 'string' && typeof p[2] === 'string' ? [p[1], p[2]] : null)
+  return takes.every(t => t && t[1] !== d[2]) ? takes.map(([member, name]) => withLoc(['=', name, ['.', d[2], member]], d)) : null
+}
+
 // `var a = 1, b = a` → `var a = 1; var b = a` inside a list: each declarator its own statement.
 function splitVars(node) {
   return copyLoc(node, splitVarsInner(node))
@@ -66,8 +76,8 @@ function splitVarsInner(node) {
   }
   for (let i = 1; i < node.length; i++) {
     const child = node[i]
-    if (node[0] === ';' && Array.isArray(child) && child[0] === 'var' && child.length > 2) {
-      push(i, child.slice(1).map(d => withLoc(['var', d], child)))
+    if (node[0] === ';' && Array.isArray(child) && child[0] === 'var' && (child.length > 2 || membersTaken(child[1]))) {
+      push(i, child.slice(1).flatMap(d => membersTaken(d) ?? [d]).map(d => withLoc(['var', d], child)))
       continue
     }
     const next = splitVars(child)

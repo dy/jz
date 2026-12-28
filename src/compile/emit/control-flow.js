@@ -758,6 +758,8 @@ export const controlFlowOps = {
       // closure is the guard. Speculating here clones the body into two
       // identical packed arms behind a redundant runtime tag check.
       if (spec && ctx.schema.inlineUnionCursors?.get(ctx.func.current)?.has(spec.name)) spec = null
+      // (a function's own name holds no object: `F.kind` reads what the program stored on F)
+      if (spec && ctx.funcs.names.has(spec.name) && !isBoundName(spec.name)) spec = null
       // The fast arm is a second copy of the body. A guard pays for itself over
       // the reads of a small body; over a large one the copy is the cost: watr's
       // fourteen sites (bodies of 24 to 378 nodes, two to four reads each) bought

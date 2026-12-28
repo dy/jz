@@ -176,12 +176,17 @@ export const compileSource = (code, opts, jzify = null) => run(code, normalizeOp
  *  the tests, the bench and the tools. */
 export const compileInternal = (code, opts, jzify = null) => run(code, foldOptions(opts), jzify)
 
+// A program the closed model of classes refuses is compiled again in the open one, where its prototypes
+// are values (jzify/index.js reopens): a refusal of the source, by `err`.
+const reopens = (e, opts) => opts._open === undefined && !opts.strict && e?.name === 'Error' && ctx.transform.jzify?.reopens(e.message) === true
+
 /** In-process entry for tests that inspect ctx, profiles, or analysis snapshots. */
 export function compileInProcess(code, opts = {}, jzify = null) {
   opts = foldOptions(opts)
   try {
     return jzCompileInner(code, opts, jzify)
   } catch (e) {
+    if (reopens(e, opts)) return compileInProcess(code, { ...opts, _open: true }, jzify)
     if (overflowed(e)) { const named = nestingError(opts, e); if (named) throw named }
     // Any uncaught native exception (TypeError, ReferenceError, etc.) is a jz
     // codegen leak — surface it as an internal compile error with the source
@@ -251,6 +256,8 @@ const setupCtx = (code, opts, jzify) => {
   // and the pure canonical subset is enforced. subscript handles ASI natively.
   if (!opts.strict) ctx.transform.jzify = jzify
   if (opts.noTailCall) ctx.transform.noTailCall = true
+  if (opts._open) ctx.transform.open = ctx.transform.heldAny = true
+  if (opts._hostNames === false) ctx.transform.hostNames = false
   // set before any runtime module initializes: its scans read it (compilePipeline below)
   if (opts.noSimd || opts.optimize?.noSimd) ctx.transform.noSimd = true
   if (opts.noEhAbort) ctx.transform.noEhAbort = true
@@ -284,11 +291,14 @@ const jzCompileInner = (code, opts = {}, jzify) => {
   finally { compiling = false; flushWarnings() }
 }
 
-/** The function of `module` that calls or names the function `name`: where a reference nothing resolves stands. */
-export const askerOf = (module, name) => {
-  const callee = '$' + name
-  const asks = (n) => Array.isArray(n) && ((n[0] === 'call' || n[0] === 'return_call' || n[0] === 'ref.func') && n[1] === callee || n.some(asks))
-  return module.find(f => Array.isArray(f) && f[0] === 'func' && asks(f)) ?? null
+/** The function of `module` that calls or names the function `name` (or, for `kind` 'local', reads or writes a local
+ *  of that name it does not declare): where a reference nothing resolves stands. */
+const ASKS = { func: new Set(['call', 'return_call', 'ref.func']), local: new Set(['local.get', 'local.set', 'local.tee']) }
+export const askerOf = (module, name, kind = 'func') => {
+  const asked = '$' + name, ops = ASKS[kind]
+  const asks = (n) => Array.isArray(n) && (ops.has(n[0]) && n[1] === asked || n.some(asks))
+  const declares = (f) => kind === 'local' && f.some(n => Array.isArray(n) && (n[0] === 'param' || n[0] === 'local') && n[1] === asked)
+  return module.find(f => Array.isArray(f) && f[0] === 'func' && !declares(f) && asks(f)) ?? null
 }
 
 const compilePipeline = (code, opts = {}, jzify) => {
@@ -403,10 +413,10 @@ const compilePipeline = (code, opts = {}, jzify) => {
     if (m) {
       const [, kind, name] = m
       // (the function that asks for it: a reference the compiler wrote is found by where it stands)
-      const asker = kind === 'func' ? askerOf(optimized, name) : null
-      const friendly = kind === 'func' ? `'${name}' is not a known function or built-in${asker ? `, asked for in '${userName(String(asker[1])) ?? asker[1]}'` : ''}`
+      const asker = ASKS[kind] ? askerOf(optimized, name, kind) : null, at = asker ? `, asked for in '${userName(String(asker[1])) ?? asker[1]}'` : ''
+      const friendly = kind === 'func' ? `'${name}' is not a known function or built-in${at}`
         : kind === 'global' ? `'${name}' is not a known global or imported binding`
-        : `'${name}' is not in scope`
+        : `'${name}' is not in scope${at}`
       err(`${friendly} — jz emitted a reference it cannot resolve (likely an unsupported built-in or missing import).`)
     }
     throw e

@@ -62,14 +62,13 @@ test('held method: the name and its declaration are gone', () => {
   }
 })
 
-test('held method: a name a store may change, or used as a value, is not the method', () => {
-  // the method as a value has no form in the target: the compile says so, as it did
+test('held method: a name a store may change, or used as a value, is a function', () => {
   const open = {
-    'a second store': 'var toStr = Object.prototype.toString\nexport let set = (g) => { toStr = g }\nexport let f = (v) => toStr.call(v)',
+    'a second store': 'var toStr = Object.prototype.toString\nexport let f = (v) => { const a = toStr.call(v); toStr = (x) => 1; return a + toStr.call(v) }',
     'handed on as a value': 'var toStr = Object.prototype.toString\nconst apply = (g, v) => g.call(v)\nexport let f = (v) => apply(toStr, v)',
     'called with no receiver': 'var toStr = Object.prototype.toString\nexport let f = () => toStr.call()',
   }
-  for (const [name, src] of Object.entries(open)) throws(() => compile(src), /Object\.prototype|not in scope|not supported/, name)
+  for (const [name, src] of Object.entries(open)) is(jz(src).exports.f([1]), oracle(src).f([1]), name)
 })
 
 // A held builtin is any function of the target a name holds: a method of a prototype the

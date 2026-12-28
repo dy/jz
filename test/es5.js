@@ -9,7 +9,6 @@ import { agree, jz, oracle } from './util.js'
 
 // Each row is [label, program]; the program's export `f` takes 5.
 const agrees = (rows) => () => { for (const [label, src] of rows) agree(src, 'f', [5], undefined, label) }
-const refuses = (rows) => () => { for (const [label, src, why] of rows) throws(() => jz(src), why, label) }
 
 const A = `function A(x) { this.x = x }
 A.prototype.get = function () { return this.x }
@@ -65,18 +64,23 @@ test('es5: a prototype made from a base\'s', agrees([
 ]))
 
 // What no class says is refused with the reason, never given another meaning.
-test('es5: a constructor no class spells is refused, by the reason', refuses([
-  ['`this` ahead of the base\'s call', `${A}function B(x) { this.y = 1; A.call(this, x) }\nB.prototype = Object.create(A.prototype)\n${F}new B(n).get()`, /`B`: a class calls its base before/],
-  ['no call of the base', `${A}function B(x) { this.y = 1 }\nB.prototype = Object.create(A.prototype)\n${F}new B(n).y`, /`B`: a constructor whose prototype is made from a base's calls that base/],
-  ['a call on one path', `${A}function B(x) { if (x) A.call(this, x); this.y = 1 }\nB.prototype = Object.create(A.prototype)\n${F}new B(n).y`, /`B`: the `Base.call\(this, …\)` of a constructor is one statement/],
-  ['a base that returns an object', `function A(x) { this.x = x; return { z: 1 } }\nfunction B(x) { A.call(this, x); this.y = 2 }\nB.prototype = Object.create(A.prototype)\n${F}new B(n).x`, /`B`: its base returns a value of its own/],
-  ['a base declared with `class`: JavaScript throws', `class A { constructor(x) { this.x = x } }\nfunction B(x) { A.call(this, x) }\nB.prototype = Object.create(A.prototype)\n${F}new B(n).x`, /a class makes its own instance/],
-  ['a class called on a receiver', `class A { constructor(x) { this.x = x } }\nexport let f = (n) => { A.call({}, n); return 1 }`, /a class makes its own instance/],
-  ['a constructor run on an instance that is not of it', `${A}function D(x) { if (!(this instanceof D)) return new D(x); A.call(this, x); this.y = 1 }\n${F}D(n).x`, /`this` not supported/],
-  ['its `arguments`, which a call without `new` counts apart', `function P(a, b) { if (!(this instanceof P)) return new P(a, b); this.n = arguments.length }\n${F}P(n).n`, /instanceof|`this` not supported/],
-  ['a function that calls itself on another receiver', `${F}(function down(a) { return a > 0 ? down.call({ k: a }, a - 1) + this.k : 0 }).call({ k: 1 }, n)`, /`this` not supported/],
-  ['the `constructor` a literal prototype loses', `function P(x) { this.x = x }\nP.prototype = { get: function () { return this.x } }\n${F}new P(n).constructor === P ? 1 : 0`, /`this` not supported/],
+// No class spells these: each is the function and the prototype object JavaScript makes of it (jzify/open-model.js).
+test('es5: a constructor no class spells', agrees([
+  ['`this` ahead of the base\'s call', `${A}function B(x) { this.y = 1; A.call(this, x) }\nB.prototype = Object.create(A.prototype)\n${F}new B(n).get()`],
+  ['no call of the base', `${A}function B(x) { this.y = 1 }\nB.prototype = Object.create(A.prototype)\n${F}new B(n).y`],
+  ['a call on one path', `${A}function B(x) { if (x) A.call(this, x); this.y = 1 }\nB.prototype = Object.create(A.prototype)\n${F}new B(n).y`],
+  ['a base that returns an object', `function A(x) { this.x = x; return { z: 1 } }\nfunction B(x) { A.call(this, x); this.y = 2 }\nB.prototype = Object.create(A.prototype)\n${F}new B(n).x`],
+  ['a constructor run on an instance that is not of it', `${A}function D(x) { if (!(this instanceof D)) return new D(x); A.call(this, x); this.y = 1 }\n${F}D(n).x`],
+  ['its `arguments`, which a call without `new` counts apart', `function P(a, b) { if (!(this instanceof P)) return new P(a, b); this.n = arguments.length }\n${F}P(n).n`],
+  ['a function that calls itself on another receiver', `${F}(function down(a) { return a > 0 ? down.call({ k: a }, a - 1) + this.k : 0 }).call({ k: 1 }, n)`],
+  ['the `constructor` a literal prototype loses', `function P(x) { this.x = x }\nP.prototype = { get: function () { return this.x } }\n${F}new P(n).constructor === P ? 1 : 0`],
 ]))
+test('es5: a class called without `new` throws', () => {
+  for (const [label, src] of [
+    ['a base declared with `class`: JavaScript throws', `class A { constructor(x) { this.x = x } }\nfunction B(x) { A.call(this, x) }\nB.prototype = Object.create(A.prototype)\n${F}new B(n).x`],
+    ['a class called on a receiver', `class A { constructor(x) { this.x = x } }\nexport let f = (n) => { A.call({}, n); return 1 }`],
+  ]) for (const exports of [oracle(src), jz(src).exports]) throws(() => exports.f(5), /Class constructor A cannot be invoked without 'new'/, label)
+})
 
 const O = 'const o = { k: 10, g(n) { '
 test('es5: a function handed its receiver where it is written', agrees([

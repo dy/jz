@@ -43,6 +43,7 @@ import { START_LOOP } from '../function.js'
 import { bindingsOf, find } from './bindings.js'
 import { rename } from './rename.js'
 import { isGlobalName } from './state.js'
+import { ctx } from '../ctx.js'
 
 const isArr = Array.isArray
 const LOOPS = new Set(['for', 'while', 'do'])
@@ -62,7 +63,7 @@ const holds = (n, ops) => {
   return false
 }
 
-export const moduleCode = (ast) => blockNames(loopFunctions(ast))
+export const moduleCode = (ast) => blockNames(loopFunctions(ownNames(ast)))
 
 /** The module's statements with each that holds a loop in a function of its own. */
 function loopFunctions(ast) {
@@ -154,6 +155,51 @@ function loopFunctions(ast) {
     k++
     const name = START_LOOP + uid++
     out.push(withLoc(['const', ['=', name, withLoc(['=>', ['()', null], ['{}', [';', ...body]]], at)]], at), withLoc(['()', name, null], at))
+  }
+  return withLoc([';', ...out], ast)
+}
+
+/** The module's statements with a spelling of its own for each variable the module declares under a name the language
+ *  gives (`var fs`, `const Map = …`) and a statement above the declaration reads: a function up there is prepared before
+ *  the declaration takes the name. One that holds the language's own (`const Map = globalThis.Map`) stays it. An export
+ *  keeps the name the host reads. */
+const holdsOwn = (d, name) => isArr(d) && d[0] === '=' && (d[1] === name ? isArr(d[2]) && d[2][0] === '.' && d[2][2] === name : isArr(d[1]) && typeof d[2] === 'string')
+function ownNames(ast) {
+  if (ctx.module.inStd) return ast   // (a module of the library's gives the names it declares)
+  const list = moduleStmts(ast)
+  if (!list) return ast
+  const map = new Map()
+  let spelled = null
+  for (let k = 1; k < list.length; k++) {
+    const s = isArr(list[k]) && list[k][0] === 'export' ? list[k][1] : list[k]
+    if (!isDecl(s)) continue
+    for (const d of s.slice(1)) for (const name of collectParamNames([d])) {
+      if (map.has(name) || !isGlobalName(name) || holdsOwn(d, name) || !list.slice(0, k).some(above => words(above).has(name))) continue
+      spelled ??= words(ast)
+      let to, i = 0
+      do to = `${name}_${i++}`; while (spelled.has(to))
+      map.set(name, to)
+      spelled.set(to, 1)
+    }
+  }
+  if (!map.size) return ast
+  for (const e of ctx.transform.classes?.values() ?? []) if (e.module === ctx.module.currentPrefix && map.has(e.factory)) e.factory = map.get(e.factory)
+  const out = []
+  for (const s of list) {
+    if (!isArr(s) || !MODULE_FORMS.has(s[0])) { out.push(rename(s, map)); continue }
+    if (s[0] !== 'export') { out.push(s); continue }
+    const [, of] = s
+    if (isDecl(of)) {
+      const taken = [...collectParamNames(of, new Set(), 1)].filter(name => map.has(name))
+      if (!taken.length) { out.push(withLoc(['export', rename(of, map)], s)); continue }
+      const kept = [...collectParamNames(of, new Set(), 1)].map(name => map.has(name) ? ['as', map.get(name), name] : name)
+      out.push(rename(of, map), withLoc(['export', ['{}', kept.length > 1 ? [',', ...kept] : kept[0]]], s))
+    } else if (isArr(of) && of[0] === '{}') {
+      const names = isArr(of[1]) && of[1][0] === ',' ? of[1].slice(1) : [of[1]]
+      const kept = names.map(n => typeof n === 'string' ? map.has(n) ? ['as', map.get(n), n] : n : isArr(n) && n[0] === 'as' && map.has(n[1]) ? ['as', map.get(n[1]), n[2]] : n)
+      out.push(withLoc(['export', ['{}', kept.length > 1 ? [',', ...kept] : kept[0]]], s))
+    } else if (isArr(of) && of[0] === 'default') out.push(withLoc(['export', ['default', rename(of[1], map, false)]], s))
+    else out.push(isArr(of) && of[0] !== 'from' ? withLoc(['export', rename(of, map)], s) : s)
   }
   return withLoc([';', ...out], ast)
 }

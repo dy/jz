@@ -7,7 +7,7 @@
  * @module regex
  */
 
-import { typed, asF64, asI64, UNDEF_NAN, NULL_NAN, TRUE_IR, FALSE_IR, mkPtrIR, allocPtr, freshId, temp, tempI32, tempI64, toInt32, toNumF64, toStrI64 } from '../src/ir.js'
+import { typed, asF64, asI32, asI64, UNDEF_NAN, NULL_NAN, TRUE_IR, FALSE_IR, mkPtrIR, allocPtr, freshId, temp, tempI32, tempI64, toInt32, toNumF64, toStrI64 } from '../src/ir.js'
 import { walkAst, callNode, regexGroups } from '../src/ast.js'
 import { emit, argIR, deps, storedValue } from '../src/bridge.js'
 import { ctx, err, inc, PTR, LAYOUT, registerGetter, declGlobal, registerResetHook } from '../src/ctx.js'
@@ -17,7 +17,7 @@ import { throwErrorWat, throwHelperName } from './core/error-object.js'
 import { TOMB_NAN, TRUE_NAN, FALSE_NAN } from '../src/ir/sentinels.js'
 import { replacementHasPatterns, replaceWith } from './string.js'
 import { casesOf } from './regex/case.js'
-import { heldPatterns } from './regex/held.js'
+import { heldPatterns, MADE_SLOTS } from './regex/held.js'
 import { memberUses } from '../src/member-uses.js'
 import { REGEX_FLAG_PROPS } from '../src/evaluation-effects.js'
 import { K, core, hasTag, isNullable, tagOf } from '../src/summary/kind.js'
@@ -1409,6 +1409,24 @@ export default (ctx) => {
     ctx.schema.hiddenViews = true
     return sid
   }
+  // An instance whose text only the run knows, of one layout however many they are: `jz:regexp` (src/std/regexp.js) reads
+  // the text and walks what it read.
+  const madeSid = () => {
+    const sid = ctx.schema.register(MADE_SLOTS, 'RegExp:null')
+    ctx.schema.regexSids.set(sid, [null, null])
+    ctx.schema.hidden.set(ctx.schema.list[sid], new Set(MADE_SLOTS))
+    ctx.schema.hiddenViews = true
+    return sid
+  }
+  ctx.core.emit['__re_make'] = (...slots) => {
+    const out = allocPtr({ type: PTR.OBJECT, aux: madeSid(), len: 0, cap: MADE_SLOTS.length, stride: 8, tag: 'regex' })
+    const values = slots.map(v => { const l = temp('rmk'); return [l, ['local.set', `$${l}`, storedValue(v)]] })
+    return typed(['block', ['result', 'f64'], ...values.map(([, hold]) => hold), out.init,
+      ['f64.store', ['local.get', `$${out.local}`], ['f64.const', 0]],
+      ...values.map(([l], i) => ['f64.store', `offset=${8 * (i + 1)}`, ['local.get', `$${out.local}`], ['local.get', `$${l}`]]), out.ptr], 'f64')
+  }
+  // the unit at `i` of the units at `at`
+  ctx.core.emit['__re_unit'] = (at, i) => typed(['i32.load16_u', ['i32.add', asI32(emit(at)), ['i32.shl', asI32(emit(i)), ['i32.const', 1]]]], 'i32')
   // A regex is an OBJECT of one of the literals' layouts: its pointer's high
   // word, less the layout bits, is an OBJECT's, and a jump table over the
   // layout ids answers which are a literal's, in constant time however many
@@ -1447,9 +1465,12 @@ export default (ctx) => {
     }
     return out || '(?:)'
   }
+  const madeSlot = (name) => `(i64.load offset=${8 * MADE_SLOTS.indexOf(name)} (i32.wrap_i64 (local.get $obj)))`
+  const indexOf = (text, flag) => `(call $__str_indexof ${text} ${stringWat(flag)} (i32.const 0))`
+  const hasMade = () => [...ctx.schema.regexSids.values()].some(([pattern]) => pattern === null)
   const stringWat = value => print(asI64(emit(['str', value])))
   const sidTest = sid => `(i64.eq (i64.and (local.get $obj) (i64.const ${OBJECT_SCHEMA_HI_MASK})) (i64.const ${objectSchemaGuardHex(sid)}))`
-  deps({ __regex_prop: ['__is_regexp', '__str_eq', '__is_str_key'], __regex_string: [], __throw_regex_readonly: ['__alloc_hdr', '__mkptr'] })
+  deps({ __regex_prop: () => ['__is_regexp', '__str_eq', '__is_str_key', ...(hasMade() ? ['__str_indexof'] : [])], __regex_string: () => hasMade() ? ['__str_concat'] : [], __throw_regex_readonly: ['__alloc_hdr', '__mkptr'] })
   ctx.core.stdlib.__throw_regex_readonly = () => throwErrorWat(ctx, '__throw_regex_readonly', 'TypeError', 'Cannot set a getter-only RegExp property')
   // Every dynamic store and missed read asks; a receiver of another layout
   // (the common one) answers by its tag and schema bits before the key is read.
@@ -1457,11 +1478,13 @@ export default (ctx) => {
     (if (i32.eqz (call $__is_regexp (local.get $obj))) (then (return (i64.const ${TOMB_NAN}))))
     (if (i32.eqz (call $__is_str_key (local.get $key))) (then (return (i64.const ${TOMB_NAN}))))
     ${[...ctx.schema.regexSids].map(([sid, [pattern, flags]]) => `(if ${sidTest(sid)} (then
-      ${[['source', sourceString(pattern)], ['flags', flagString(flags)], ...flagProps.map(([key, flag]) => [key, flags.includes(flag)])].map(([key, value]) =>
-        `(if (call $__str_eq (local.get $key) ${stringWat(key)}) (then (return ${typeof value === 'string' ? stringWat(value) : `(i64.const ${value ? TRUE_NAN : FALSE_NAN})`})))`).join('\n')}))`).join('\n')}
+      ${(pattern === null ? [['source', madeSlot(' source')], ['flags', madeSlot(' flags')], ...flagProps.map(([key, flag]) => [key, `(select (i64.const ${TRUE_NAN}) (i64.const ${FALSE_NAN}) (i32.ge_s ${indexOf(madeSlot(' flags'), flag)} (i32.const 0)))`])]
+        : [['source', stringWat(sourceString(pattern))], ['flags', stringWat(flagString(flags))], ...flagProps.map(([key, flag]) => [key, `(i64.const ${flags.includes(flag) ? TRUE_NAN : FALSE_NAN})`])]).map(([key, value]) =>
+        `(if (call $__str_eq (local.get $key) ${stringWat(key)}) (then (return ${value})))`).join('\n')}))`).join('\n')}
     (i64.const ${TOMB_NAN}))`
   ctx.core.stdlib.__regex_string = () => `(func $__regex_string (param $obj i64) (result i64)
-    ${[...ctx.schema.regexSids].map(([sid, [pattern, flags]]) => `(if ${sidTest(sid)} (then (return ${stringWat('/' + sourceString(pattern) + '/' + flagString(flags))})))`).join('\n')}
+    ${[...ctx.schema.regexSids].map(([sid, [pattern, flags]]) => `(if ${sidTest(sid)} (then (return ${pattern === null ? [stringWat('/'), madeSlot(' source'), stringWat('/'), madeSlot(' flags')].reduce((a, b) => `(i64.reinterpret_f64 (call $__str_concat ${a} ${b}))`)
+      : stringWat('/' + sourceString(pattern) + '/' + flagString(flags))})))`).join('\n')}
     (i64.const ${TOMB_NAN}))`
   ctx.core.emit['//'] = (pattern, flags) => {
     compileRegexToStdlib(pattern, flags)

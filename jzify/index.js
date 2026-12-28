@@ -16,24 +16,26 @@ import { foldStaticExportHelpers, foldStaticBundlerHelpers, canonicalizeObjectId
 import { linkCommonJS } from './link-cjs.js'
 import { runOnce } from '../src/prepare/run-once.js'
 import { createSwitchLowering, normalizeCaseBody } from './switch.js'
+import { createOpenModel } from './open-model.js'
+import { dropAttributes } from './attributes.js'
 import { createClassLowering, foldPrototypeStores, classBodyItems, constStringKey } from './classes.js'
 import { bindReceivers, foldConstructors, linksPrototypes } from './es5.js'
 import { hoistVars, prependDecls } from './hoist-vars.js'
 import { settleVars } from './settle-vars.js'
-import { renameThis, receiverless } from '../src/prepare/rename.js'
+import { renameThis, receiverless, usesThis } from '../src/prepare/rename.js'
 import { createArgumentsLowering } from './arguments.js'
-import { createTransform, bindGenerators } from './transform.js'
+import { HELD, MAKER, createTransform, bindGenerators } from './transform.js'
 import { createGeneratorLowering, closesOnReturn } from './generators.js'
 import { isResourceDecl } from './using.js'
-import { ACCESSOR_GET, ACCESSOR_SET, collectParamNames, extractParams, MUTATE_OPS, withLoc } from '../src/ast.js'
+import { ACCESSOR_GET, ACCESSOR_SET, alwaysReturns, collectParamNames, extractParams, MUTATE_OPS, REFS_IN_EXPR, refsName, withLoc } from '../src/ast.js'
 import { ctx, err } from '../src/ctx.js'
 import { hostGlobalName } from '../src/prepare/state.js'
 import { HOST_GLOBALS } from '../src/autoload.js'
 
 const names = createNames()
 const SHADOW_SENSITIVE = new Set([
-  'Array', 'Map', 'Set', 'SharedArrayBuffer', 'URLSearchParams', 'Promise', 'queueMicrotask',
-  'Function', 'Iterator', 'Symbol',
+  'Array', 'Map', 'Set', 'SharedArrayBuffer', 'URLSearchParams', 'Promise', 'queueMicrotask', 'process',
+  'Function', 'Iterator', 'Symbol', 'URL', 'RegExp', 'Object',
 ])
 let builtinScopes = new WeakMap()
 let activeBuiltinScope = null
@@ -195,15 +197,18 @@ const declaredNonCtor = (callee, from = activeBuiltinScope, depth = 0) => {
 // The nearest declaration of `name` binds an ordinary function (a declaration,
 // a `function` expression), which nothing in the module reassigns: `new` of
 // one calls it, so jz models none of its instances.
-const declaredFunction = (name) => {
-  if (census.names.has(name)) return false
+const functionOf = (name) => {
+  if (census.names.has(name)) return null
   for (let s = activeBuiltinScope; s; s = s.parent) if (s.names.has(name)) {
-    if (s.fns.has(name)) return true
+    if (s.fns.has(name)) return s.fns.get(name)
     const value = s.inits.get(name)
-    return Array.isArray(value) && value[0] === 'function' && value[1] !== null
+    return Array.isArray(value) && value[0] === 'function' && value[1] !== null ? value : null
   }
-  return false
+  return null
 }
+const declaredFunction = (name) => functionOf(name) !== null
+// `new` of it makes an instance a call does not: it reads `this`, or some way through it returns nothing.
+const makesInstance = (name) => { const f = functionOf(name); return f !== null && (usesThis(f[2]) || usesThis(f[3]) || !alwaysReturns(f[3])) }
 // The nearest declaration of `name` binds a value (`var OBJECT = Object`, a
 // parameter): its spelling names no constructor.
 const declaredValue = (name) => {
@@ -246,7 +251,7 @@ const functionNameWrite = name => {
 // made a parameter in one function suppress unrelated builtin lowering in
 // every other function. The builder scopes nodes into `map`.
 const scopeBuilder = (map) => {
-  const childScope = parent => ({ parent, names: new Set(), values: new Set(), classes: new Set(), fns: new Set(), consts: new Map(), inits: new Map(), nonCtors: new Set(), nonCtorMembers: new Map(), protoNonCtors: new Map(), statics: new Map(), std: new Map(), strict: parent?.strict ?? false, self: null })
+  const childScope = parent => ({ parent, names: new Set(), values: new Set(), classes: new Set(), fns: new Map(), consts: new Map(), inits: new Map(), nonCtors: new Set(), nonCtorMembers: new Map(), protoNonCtors: new Map(), statics: new Map(), std: new Map(), strict: parent?.strict ?? false, self: null })
   const functionDecls = new WeakSet()
   const strictBody = body => {
     if (Array.isArray(body) && body[0] === '{}') body = body[1]
@@ -279,7 +284,7 @@ const scopeBuilder = (map) => {
         addBuiltinName(scope, stmt[1])
         if (op === 'class') { scope.classes.add(stmt[1]); addClassMembers(scope, stmt[1], stmt[3]); addStatics(scope, stmt[1], stmt) }
         if (op === 'function*') scope.nonCtors.add(stmt[1])
-        if (op === 'function') scope.fns.add(stmt[1])
+        if (op === 'function') scope.fns.set(stmt[1], stmt)
         functionDecls.add(stmt)
       } else if (op === 'async' && Array.isArray(stmt[1]) &&
           (stmt[1][0] === 'function' || stmt[1][0] === 'function*')) {
@@ -440,6 +445,10 @@ let transform, transformScope, transformStatement, transformParams
   prototypeOf: (name) => prototypeOf(name),
   prototypeMember: (cls, member, call) => prototypeMember(cls, member, call),
   ordinaryFunction: (name) => declaredFunction(name),
+  makesInstance,
+  outside: (msg) => outside(msg),
+  hostTicks: () => ticks.on,
+  builtinRoot: (n) => { while (Array.isArray(n) && (n[0] === '.' || n[0] === '?.' || n[0] === '()' && n.length === 2)) n = n[1]; return typeof n === 'string' && n !== 'this' && !scopeHasBuiltin(activeBuiltinScope, n) },
   isValue: declaredValue,
   programCallable: (name) => programCallable(name),
   nonConstructor: (callee) => declaredNonCtor(callee),
@@ -452,6 +461,7 @@ let transform, transformScope, transformStatement, transformParams
   enterBuiltinScope, leaveBuiltinScope,
 }))
 bindTransform(transform)
+const openModel = createOpenModel({ genTemp: (t) => names.genTemp(t), enterScope: enterBuiltinScope, leaveScope: leaveBuiltinScope, isBound: (name) => scopeHasBuiltin(activeBuiltinScope, name) })
 
 const constStrings = new Map()
 ;({ receiving, lowerClass, lowerObjectLiteralThis, lowerObjectLiteralAccessors, classBrand, namesClass, classStaticAccessor, prototypeOf, prototypeMember, prototypeReads, resetClasses } = createClassLowering({ transform, names, JC, constStrings, atModuleScope, aliasOf, lowerArguments, shadowsBuiltin: shadowsJzifyBuiltin, classBindingScope, readsConstructor: () => ctorUse.on, inherits: (name) => inherits(name), storedOn: (name) => census.receivers.has(name), written: (prop) => census.stored.has(prop), declaresStatic, declaredClass, reassigned: (name) => census.names.has(name) }))
@@ -484,6 +494,32 @@ const ctorUse = { on: false, program: false }
 // `Map`) is none of the program's.
 const heritage = { names: new Set(), any: false }, programHeritage = { names: new Set(), any: false }
 const inherits = (name) => heritage.any || heritage.names.has(name)
+// What gives a property an accessor while the program runs (src/std/objects.js): a descriptor's field
+// (`get` or `set` of a literal) beside a name of `Object.defineProperty`, in any of its modules.
+const defines = { named: false, fields: false }
+const DEFINES = new Set(['defineProperty', 'defineProperties']), DESCRIPTOR = new Set(['get', 'set', 'enumerable', 'configurable'])
+const accessorField = (name) => name === 'get' || name === 'set'
+// An object literal whose fields are an accessor descriptor's (ECMA-262 6.2.6), one of them `get` or `set`.
+const describes = (node) => {
+  const items = Array.isArray(node[1]) && node[1][0] === ',' ? node[1].slice(1) : [node[1]]
+  const keys = items.map(p => typeof p === 'string' ? p : Array.isArray(p) && p[0] === ':' ? p[1] : null)
+  return keys.some(accessorField) && items.every((p, i) => DESCRIPTOR.has(keys[i]) || Array.isArray(p) && p[0] === '...')
+}
+// What the closed model of classes settles before the program runs, and may refuse (jzify.reopens)
+const PROTOTYPES = new Set(['prototype', '__proto__', 'setPrototypeOf', 'getPrototypeOf', 'isPrototypeOf', 'create', 'construct', 'constructor'])
+let namesPrototypes = false, namesClasses = false
+// Whether a call `x.nextTick(…)` may be Node's: some module of the program names `process`, which `x` then may hold
+const ticks = { called: false, on: false }
+// A refusal of what the closed model settles: the open one takes the program (src/compiler.js)
+const outside = (msg) => { if (iterProto.std) return; namesPrototypes = true; err('jzify: ' + msg) }
+const witnessDefines = (node) => {
+  const op = node[0], member = op === '.' || op === '?.'
+  if (op === 'class') namesClasses = true
+  if (op === 'class' || op === 'new.target' || op === 'instanceof' || op === 'function' && node[1] || op === 'get' || op === 'set' || member && PROTOTYPES.has(node[2]) || op === ':' && PROTOTYPES.has(node[1])) namesPrototypes = true
+  if (member && DEFINES.has(node[2]) || op === ':' && DEFINES.has(node[1]) || (op === '{}' || op === ',') && node.some((n, i) => i > 0 && DEFINES.has(n))) defines.named = true
+  if (member && node[2] === 'nextTick') ticks.called = true
+  if (op === '{}' && describes(node) || op === '=' && Array.isArray(node[1]) && node[1][0] === '.' && accessorField(node[1][2])) defines.fields = true
+}
 const genErr = (msg) => err('jzify: ' + msg)
 // What the module assigns and the program writes by key (async.js
 // assignCensus): a suspension's hoisting reads what another activation may
@@ -496,7 +532,9 @@ transformSwitch = createSwitchLowering(transform, transformStatement, names)
 
 
 const WELL_KNOWN = new Map([['iterator', '@@iterator'], ['dispose', '@@dispose'], ['asyncDispose', '@@asyncDispose'], ['asyncIterator', '@@asyncIterator'], ['toPrimitive', '@@toPrimitive']])
-const symbolProp = n => Array.isArray(n) && n[0] === '.' && n[1] === 'Symbol' && WELL_KNOWN.get(n[2])
+// (what only the open model's objects are asked for, src/std/open.js)
+const OPEN_KNOWN = new Map([['hasInstance', '@@hasInstance'], ['toStringTag', '@@toStringTag']])
+const symbolProp = n => Array.isArray(n) && n[0] === '.' && n[1] === 'Symbol' && (WELL_KNOWN.get(n[2]) ?? (ctx.transform.open ? OPEN_KNOWN.get(n[2]) : undefined))
 // Iterator-helper method names (ES2025) — a CALL of one of these on any
 // receiver, in a program that mints iterators, gates decorated generator
 // objects (__it_mk). Fusable chains still fuse; this covers value positions.
@@ -522,6 +560,7 @@ function canonSymbols(node, bindings = false) {
       iterProto.helpers = true
     if (op === 'instanceof' && node[2] === 'Iterator' && !shadowsJzifyBuiltin('Iterator')) iterProto.helpers = true
     if ((op === '.' || op === '?.') && node[2] === 'constructor') ctorUse.on = true
+    witnessDefines(node)
     if (linksPrototypes(node)) heritage.any = true   // (a constructor's prototype linked to its base's: es5.js)
     if (op === 'class' && node[2] != null) {
       if (typeof node[2] !== 'string') heritage.any = true
@@ -721,6 +760,8 @@ function implicitStdImports(ast) {
   // `globalThis.Event` is the same global (feature probes: `globalThis.DOMException || Error`)
   const viaGlobalThis = (n) => Array.isArray(n) && (n[0] === '.' || n[0] === '?.') && n[1] === 'globalThis'
     && typeof n[2] === 'string' && STD_GLOBALS[n[2]] && !declared.has(n[2]) && !declared.has('globalThis')
+  // `globalThis.X = globalThis.X || Y`, `globalThis.X ??= Y`: a library's stand-in for a global jz gives. It is given.
+  const standIn = (n) => Array.isArray(n) && (n[0] === '=' && Array.isArray(n[2]) && (n[2][0] === '||' || n[2][0] === '??') && viaGlobalThis(n[2][1]) && n[2][1][2] === n[1]?.[2] || n[0] === '||=' || n[0] === '??=') && viaGlobalThis(n[1])
   const walk = (n) => {
     if (typeof n === 'string') return ref(n)
     if (!Array.isArray(n) || n[0] === 'str' || n[0] == null) return
@@ -728,6 +769,7 @@ function implicitStdImports(ast) {
     if (n[0] === '.' || n[0] === '?.') return walk(n[1])
     if (n[0] === ':') return walk(n[2])
     for (let i = 1; i < n.length; i++) {
+      if (standIn(n[i])) n[i] = n[i][1]
       if (viaGlobalThis(n[i])) n[i] = n[i][2]
       walk(n[i])
     }
@@ -770,6 +812,23 @@ const forUsing = (n) => {
   return withLoc([out[0], ['of', ['const', t], out[1][2]], ['{}', [';', withLoc([lhs[0], ['=', lhs[1], t]], out[1]), ...(out[2] == null ? [] : [out[2]])]]], n)
 }
 
+/** Whether a class is called by its name without `new`: one the module declares by `class`, under a name nothing else has. */
+const callsClass = (ast) => {
+  const classes = new Set(), called = new Set()
+  const walk = (n) => {
+    if (!Array.isArray(n) || n[0] == null || n[0] === 'str') return
+    if (n[0] === 'class' && typeof n[1] === 'string') classes.add(n[1])
+    if (n[0] === '()' && n.length > 2 && typeof n[1] === 'string') called.add(n[1])
+    const made = n[0] === 'new' && Array.isArray(n[1]) && n[1][0] === '()'   // (the call a `new` is written as)
+    for (let i = 1; i < n.length; i++) if (made && i === 1) n[1].forEach((c, j) => j > 0 && walk(c)); else walk(n[i])
+  }
+  walk(ast)
+  const both = [...classes].filter(name => called.has(name))
+  if (!both.length) return false
+  const declared = declarationCounts(ast)
+  return both.some(name => declared.get(name) === 2)   // (its scope and its own body, where the name stands too)
+}
+
 export default function jzify(ast, { structs = true, importedBinding = null, std = false } = {}) {
   const entry = ast
   names.reset()
@@ -779,6 +838,9 @@ export default function jzify(ast, { structs = true, importedBinding = null, std
   // So is the `this` of a function no call hands a receiver (src/prepare/rename.js receiverless).
   // One handed its receiver where it is written reads it by name (es5.js bindReceivers).
   const noReceiver = (member) => member ? 'this' : [null, undefined]
+  const open = ctx.transform.open && !std
+  if (open) { activeBuiltinScope = null; builtinScopes = buildBuiltinScopes(ast); ast = openModel(ast, ctx.transform.openMembers ??= new Set()) }
+  else if (!std) ast = dropAttributes(ast)
   ast = bindReceivers(ast, () => names.genTemp('rv'))
   ast = receiverless(renameThis(forUsing(ast), noReceiver), noReceiver)
   activeBuiltinScope = null
@@ -824,19 +886,24 @@ export default function jzify(ast, { structs = true, importedBinding = null, std
   // every lowering, which then reads their classes and functions as the module's own, a function
   // a linked body calls once among them (src/prepare/run-once.js)
   ast = runOnce(linkCommonJS(ast))
-  if (Array.isArray(ast) && ast[0] === ';') ast = [';', ...foldConstructors(ast.slice(1))]
-  if (Array.isArray(ast)) { const stmts = foldPrototypeStores(ast[0] === ';' ? ast.slice(1) : [ast]); ast = stmts.length === 1 ? stmts[0] : [';', ...stmts] }
+  if (!open && !std && callsClass(ast)) outside(JC.classCalled)
+  if (!open && Array.isArray(ast) && ast[0] === ';') ast = [';', ...foldConstructors(ast.slice(1))]
+  if (!open && Array.isArray(ast)) { const stmts = foldPrototypeStores(ast[0] === ';' ? ast.slice(1) : [ast]); ast = stmts.length === 1 ? stmts[0] : [';', ...stmts] }
   ;({ ast, direct: directAsync } = splitDirectAsync(ast, (t) => names.genTemp(t), declarationCounts))
   builtinScopes = buildBuiltinScopes(ast)
   census = assignCensus(ast, true)
   if (witnessed.has(entry)) { for (const key of programProps) census.props.add(key); for (const key of programStored) census.stored.add(key) }
+  const constructs = ctx.transform.constructs
   let out = prototypeReads(transformScope(ast))
+  if (std || open) ctx.transform.constructs = constructs   // (none of the program's, or told apart while it runs)
   // The lowerings reference runtime helpers (`__p_new`, `__it_drain`,
   // `__usp_new`) as free names: each resolves to its std module through the
   // same implicit import as a user-visible global. A sync program references
   // none and compiles byte-identically.
   out = implicitStdImports(out)
-  return foldStaticBundlerHelpers(foldStaticExportHelpers(canonicalizeObjectIdioms(out)))
+  out = foldStaticExportHelpers(canonicalizeObjectIdioms(out))
+  // (the open model makes the helpers' prototypes and descriptors as they are)
+  return ctx.transform.open ? out : foldStaticBundlerHelpers(out)
 }
 /** The module's imports before it is transformed (the implicit standard ones
  *  included): prepare brings each bundled one in, in this order, ahead of the
@@ -848,6 +915,19 @@ jzify.imports = (ast) => importsOf(implicitStdImports(ast))
 jzify.dynamicImports = dynamicImportsOf
 // Prepare resolves namespace aliases after this same graph-wide witness.
 jzify.iteratorProtocol = () => iterProto.program
+/** Refuses what the closed model settles wrong once every module is read: a `new` of a value that may meet a function
+ *  that makes instances, a descriptor asked of a property that may be a class's or a literal's accessor. */
+jzify.settle = () => {
+  if (ctx.transform.constructs === (HELD | MAKER)) outside(JC.newHeld)
+  if (ctx.transform.describes && ctx.transform.accessorNames && !ctx.transform.open) outside(JC.describedAccessor)
+}
+/** Whether a program refused with `message` is one for the open model, where its prototypes are values (open-model.js): it
+ *  names a class, a constructor function or a prototype. The name of a function that model has where a class made it: of
+ *  a program without one the refusal says so, where its read would be undefined. */
+jzify.reopens = (message) => !ctx.transform.open && namesPrototypes &&
+  (namesClasses || !/^\.\w+ is not supported on a function value/.test(message))
+/** Whether some module of the program may give a property an accessor by a descriptor. */
+jzify.definesAccessors = () => ctx.transform.open || defines.named && defines.fields
 /** The program's iterator producers, read off every module's parsed AST
  *  before any is lowered: each module then lowers for-of and spreads under
  *  the graph's producers, not its own. Resets the witness per compile. */
@@ -860,6 +940,7 @@ jzify.witness = (asts) => {
   iterProto.programHelpers = false
   ctorUse.program = false
   programHeritage.names = new Set(); programHeritage.any = false
+  defines.named = false; defines.fields = false; namesPrototypes = namesClasses = false; ticks.called = ticks.on = false
   for (const ast of asts) {
     activeBuiltinScope = null
     builtinScopes = buildBuiltinScopes(ast)
@@ -873,4 +954,5 @@ jzify.witness = (asts) => {
     ctorUse.program ||= ctorUse.on
     programHeritage.any ||= heritage.any
   }
+  ticks.on = ticks.called && asts.some(ast => refsName(ast, 'process', REFS_IN_EXPR))
 }

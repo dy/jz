@@ -105,7 +105,7 @@ const KEEPING_BUILTINS = /^(Object\.(keys|freeze|isFrozen|getOwnPropertyNames|ge
 // The calls that read an object's own key set, or make it another's (a copy's
 // keys, a prototype's), without handing it on (the rest escape it).
 const KEY_READERS = new Set(['Object.keys', 'Object.values', 'Object.entries', 'Object.getOwnPropertyNames', 'Object.hasOwn', '__holds_member', 'Object.freeze', 'Object.isFrozen', 'Object.isSealed', 'Object.isExtensible',
-  'Object.assign', 'Object.defineProperty', 'Object.defineProperties', 'Object.setPrototypeOf', 'Object.create', '__keys_ro', '__keys_dyn'])
+  'Object.assign', 'Object.defineProperty', 'Object.defineProperties', 'Object.setPrototypeOf', 'Object.create', '__keys_ro', '__keys_dyn', '__keys_own'])
 // Of those, the ones that only store into their first argument: its keys are
 // written, never read (a store to a declared key and to a missing one leave
 // the same object).
@@ -196,7 +196,7 @@ const ONE_OF = new Set(['||', '&&', '??', '?', '?:', ','])
 // The operators besides `=` and `,` whose value is one of two operands' (a choice's two arms).
 const OPERAND_VALUE = new Set(['||', '&&', '??', '?:'])
 
-function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = () => undefined, classes, accessors = null, hidden = null, exported, answers = exported, imports, hostGlobals = [], moduleGlobals = new Map(), constString = () => null, constStrings = () => null, onLose = null, onOpen = null, discover = false, liftedProp = () => null, guardedClone = () => null, isConst = () => true, hasMethod = () => false, conversions = true, patternGroups = false, resizable = false, byCalls = true }) {
+function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null, funcs, schemas, brandOf, boundSchema = () => undefined, classes, accessors = null, hidden = null, exported, answers = exported, imports, hostGlobals = [], moduleGlobals = new Map(), constString = () => null, constStrings = () => null, onLose = null, onOpen = null, discover = false, liftedProp = () => null, guardedClone = () => null, isConst = () => true, hasMethod = () => false, conversions = true, patternGroups = false, resizable = false, byCalls = true }) {
   // Numeric entry contracts restart the kind solve. Report its final losses,
   // not the discarded unknown-parameter solve's intermediate escapes, and the
   // arrays its final lengths open.
@@ -290,6 +290,8 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // instead of enumerating the export registry at every call and every round.
   const funcByName = new Map(), exportedNames = new Set(), answering = new Set()
   for (const f of funcs) { funcByName.set(f.name, f); if (exported(f)) { exportedNames.add(f.name); if (answers(f)) answering.add(f.name) } }
+  // (what the runtime calls by name it hands anything)
+  for (const name of runtimeRoots ?? []) if (funcByName.has(name)) escaped.add(name)
   let changed = false
 
   // Whether a value of several kinds may be a function: one the walk follows has left its sight, but for what emitted code hands
@@ -2442,9 +2444,10 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
         }
         case '()': {
           const f = typeof n[1] === 'string' ? funcByName.get(n[1]) : null
-          if (!f) break
-          const params = paramNamesOf(f), allowed = passiveParamsOf(f.name, params, f.defaults)
           walk(n[1], false)
+          // (a callee no function of the program names, a builtin or a value, takes each argument: its list is no sequence)
+          if (!f) { for (let i = 0; i < argCount(n[2]); i++) walk(argAt(n[2], i), false); return }
+          const params = paramNamesOf(f), allowed = passiveParamsOf(f.name, params, f.defaults)
           let fixed = true
           for (let i = 0; i < argCount(n[2]); i++) {
             const arg = argAt(n[2], i)
@@ -3053,6 +3056,8 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       if (callee === '__destructure_nullish') return K.NONE // a throw: the test of a destructured source (prepare/handlers.js)
       if (callee === '__tdz') return K.NONE // a frame field before its binding's step (src/ast.js TDZ_VALUE)
       // the async runtime's proof that a value is one of its promises, and the promise it then is (std/async.js)
+      if (callee === '__re_make') { for (let i = 0; i < n; i++) escape(ks[base + i]); return kind(K.REGEX) }   // (src/std/regexp.js; its groups' names go to a match)
+      if (callee === '__re_unit') return NUMBER
       if (callee === '__p_is' || callee === '__p_plain') return BOOL
       if (callee === '__p_cast') return promiseKind()
       // a receiver past the test a member read makes of it (plan/scope.js devirtClassCalls): its kind without the missing values
@@ -3602,6 +3607,9 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   const OBJECT_PROTO_TESTS = new Set(['hasOwnProperty', 'propertyIsEnumerable', 'isPrototypeOf'])
   const builtinReceiverTag = t => (bitOf(t) & BUILTIN_OWNERS) !== 0
   const builtinReceiverMayHaveOwn = (t, prop) => builtinReceiverTag(t) && mayOwn(ownCalled, prop, bitOf(t))
+  // The open model (jzify/open-model.js) stores a prototype's members through the runtime: each name it
+  // writes may stand on what any object inherits from, a builtin's own method of that name behind it.
+  if (openMembers) for (const name of openMembers) { noteOwn(ownNames, OWNERS, name); noteOwn(ownCalled, OWNERS, name) }
   /** The class member's result, or ANY when an own property may shadow it. */
   const memberResult = (recv, name, r) => memberMayBeOwn(name) ? orAny(r) : r
   // A member read through a shape with a slot of its name: the slot's value
@@ -4545,7 +4553,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // under the name. A class member or accessor of the name, or a shape the
   // registry never named, keeps the read unknown.
   const lostObjectRead = (prop, members = true) => {
-    if (!isPrivate(prop) && (foreignObjects || foreignProps.has(prop) || memberMayBeOwn(prop)) || (members && (membersByName.has(prop) || membersByName.has(getterOf(prop))))) { escapeLostReads(prop); return ANY }
+    if (openMembers || !isPrivate(prop) && (foreignObjects || foreignProps.has(prop) || memberMayBeOwn(prop)) || (members && (membersByName.has(prop) || membersByName.has(getterOf(prop))))) { escapeLostReads(prop); return ANY }
     let k = merge(ABSENT, merge(wildProps.get(prop) ?? K.NONE, sideByProp.get(prop) ?? K.NONE))
     k = merge(k, merge(wildStore.beside, canonicalNumeric(prop) ? wildStore.indexed : wildStore.values))
     for (const [sid, i] of byProp.get(prop) ?? NO_SLOTS) { k = merge(k, slots(sid)[i]); for (const a of (mixedSlots.get(sid) ?? NO_MIX).get(i) ?? NO_ARRAYS) escape(a) }
@@ -4626,7 +4634,8 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       // `Object.assign` from a host value: `sideWild`, escapeObject).
       const side = merge(NULLISH, mixedReadIn(mixedSides.get(paramOf(recv)) ?? NO_MIX, prop, sideOf(paramOf(recv), prop)))
       if (!lostSchema(paramOf(recv))) return side
-      return memberMayBeOwn(prop) ? orAny(side) : merge(side, canonicalNumeric(prop) ? wildStore.indexed : wildStore.values)
+      // (in the open model one that lacks the name reads its prototype's: linking one is a define, which loses the shape)
+      return openMembers || memberMayBeOwn(prop) ? orAny(side) : merge(side, canonicalNumeric(prop) ? wildStore.indexed : wildStore.values)
     }
     if (unknownReceiver(recv)) {
       callCandidates(recv, getterOf(prop), 0, 0)

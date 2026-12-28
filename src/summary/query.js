@@ -283,6 +283,7 @@ export function summaryQueries(facts, internal = false) {
       if (name === 'new.DataView') return DATA_VIEW
     }
     if (name === 'Array' || name === '__keys_ro' || name === '__keys_dyn') return kind(K.ARRAY)
+    if (name === '__re_make') return kind(K.REGEX)
     if (name === '__iter_arr') return K.NONE
     const v = builtinCalleeVal(name)
     if (v != null && v !== VAL.TYPED) return kindOfVal(v)

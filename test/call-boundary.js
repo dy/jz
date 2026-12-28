@@ -946,8 +946,9 @@ test('call boundary: a held function reaching what the module calls copies nothi
 class Bus { constructor() { this.c = null; this.k = 2 } set ctx(c) { this.c = c } get ctx() { return this.c } }
 const attach = (o, c) => { o.ctx = c; return o }
 class Gain { constructor(c, g) { this.g = g; this.port = attach(new Port(1), c) } }
-const mark = (p) => { p.tag = 1 }
-for (const C of [Gain]) mark(C.prototype)
+let held = null
+const mark = (C) => { held = C }
+for (const C of [Gain]) mark(C)
 const level = (c, g) => attach(new Port(2), { sr: 3 }).ctx.sr * g + c.sr
 export const keep = [level]
 export const run = () => { const c = { sr: 4 }; const b = attach(new Bus(), c); return new Gain(c, 0.5).g + b.ctx.sr + b.k + level(c, 2) }

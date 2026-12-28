@@ -28,9 +28,11 @@ import { temp, tempI32, blockTyped } from './locals.js'
 import { mkPtrIR, ptrOffsetIR } from './pointers.js'
 import { asF64, asI64, fromI64 } from './numeric.js'
 import { throwCodeIR } from './sentinels.js'
+import { dataAlign, dataLen, dataPush, dataRecord, pushStaticSlots } from '../static-data.js'
 
 /** A box of the bits `i64IR`. */
 export function boxBigInt(i64IR) {
+  if (wideBig()) return wideCall('__big_box', 'f64', i64IR)
   inc('__alloc')
   const p = tempI32('bbig')
   return blockTyped('f64',
@@ -38,6 +40,62 @@ export function boxBigInt(i64IR) {
     ['i64.store', ['local.get', `$${p}`], i64IR],
     mkPtrIR(PTR.BIGINT, 0, ['local.get', `$${p}`]))
 }
+/** Whether the program's BigInts take any size: its source writes one past 64 bits (prepare/handlers.js needsWide).
+ *  A payload is then no plain i64 (module/number/wide.js), and what computes with one is a function of that module.
+ *  A cell, its tag and every carrier edge are the same: a payload is one word either way. */
+export const wideBig = () => ctx.features.wideBigint === true
+
+/** A call of a function over wide payloads. Any of them may make a value too large. */
+export const wideCall = (name, type, ...args) => {
+  ctx.module.include('number')
+  ctx.runtime.throws = true
+  inc(name)
+  return typed(['call', '$' + name, ...args], type)
+}
+const WIDE_OP = { div_s: '__big_div', rem_s: '__big_rem' }
+/** `a op b` over two payloads, `op` the i64 instruction's name. */
+export const payloadOp = (op, a, b) => wideBig() ? wideCall(WIDE_OP[op] ?? '__big_' + op, 'i64', a, b) : [`i64.${op}`, a, b]
+/** Whether two payloads are one value. */
+export const payloadEq = (a, b) => wideBig() ? wideCall('__big_eq', 'i32', a, b) : ['i64.eq', a, b]
+/** The same as a WAT operator's head, for the runtime's text. */
+export const payloadEqWat = () => wideBig() ? 'call $__big_eq' : 'i64.eq'
+/** The payload of an i64 word, read as unsigned where asked, and a payload's low 64 bits. */
+export const payloadOf = (word, unsigned) => wideBig() ? wideCall(unsigned ? '__big_ofu' : '__big_of', 'i64', word) : word
+export const payloadWord = (payload) => wideBig() ? wideCall('__big_low', 'i64', payload) : payload
+/** The nearest Number of a payload, and its text. */
+export const payloadNum = (payload) => wideBig() ? wideCall('__big_num', 'f64', payload) : typed(['f64.convert_i64_s', payload], 'f64')
+export const payloadText = (payload, radix = ['i32.const', 10]) => {
+  if (wideBig()) return wideCall('__big_str', 'f64', payload, radix)
+  inc('__radix_str')
+  return typed(['call', '$__radix_str', payload, radix], 'f64')
+}
+
+/** A literal past what a payload holds, laid out as its cell in the data segment (`digits` its decimal text). */
+export function wideLiteral(digits) {
+  const limbs = [0]
+  for (let i = 0; i < digits.length; i++) {
+    let carry = digits.charCodeAt(i) - 48
+    for (let j = 0; j < limbs.length || carry > 0; j++) {
+      const p = (j < limbs.length ? limbs[j] : 0) * 10 + carry
+      carry = Math.floor(p / 65536)
+      limbs[j] = p - carry * 65536
+    }
+  }
+  if (limbs.length & 1) limbs.push(0)
+  // a word ahead of it, as a literal's header stands before what is pointed at (static-data.js)
+  dataAlign(8)
+  const start = dataLen(), at = start + 8, n = limbs.length >> 1
+  dataPush(new Uint8Array(8))
+  const handle = mkPtrIR(PTR.BIGINT, 1, at)
+  pushStaticSlots([handle[1].slice(4)])
+  const bytes = new Uint8Array(4 + n * 4), dv = new DataView(bytes.buffer)
+  dv.setInt32(0, n, true)
+  for (let i = 0; i < limbs.length; i++) dv.setUint16(4 + i * 2, limbs[i], true)
+  dataPush(bytes)
+  dataRecord(start, dataLen(), true)
+  return handle
+}
+
 /** The bits (i64) of a value that is a box. */
 export const unboxBigInt = (f64expr) => typed(['i64.load', ptrOffsetIR(f64expr, VAL.BIGINT)], 'i64')
 /** Whether an f64 is a box: a NaN by that tag (a Number's bits spell any tag, 12.0 this one's). `t` names the temp the
@@ -144,9 +202,10 @@ export const holdsBits = (name) => {
   return param !== undefined ? param.bits === true : view?.bindingKindOf(name) === BIGINT
 }
 /** The locals (by `$name`) of the frame's emitted function `fn` that hold a BigInt's bits: what a reader of the frame that
- *  tells a pointer by its tag leaves alone (optimize/loop-compact.js). Null where the program makes no BigInt. */
+ *  tells a pointer by its tag leaves alone (optimize/loop-compact.js). Null where the program makes no BigInt, or its bits name a cell. */
 export const localsInBits = (fn) => {
-  if (!ctx.plans.bigint) return null
+  // (a wide program's payload may be a handle, which a collector reads as any value: module/number/wide.js)
+  if (!ctx.plans.bigint || wideBig()) return null
   const held = new Set()
   for (const { name } of ctx.func.current?.params ?? []) if (holdsBits(name)) held.add(`$${name}`)
   for (const names of [ctx.func.locals, ctx.func.boxed]) for (const name of names?.keys() ?? []) if (holdsBits(name)) held.add(`$${name}`)

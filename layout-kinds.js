@@ -75,12 +75,13 @@ const assertContentOrder = (fnName) => {
  *  after $ta/$tb are extracted: BIGINT payload compare, else STRING (guarded
  *  per-operand against a non-NaN false-tag alias, with an interned-vs-interned
  *  short-circuit), else unequal. Verbatim source of truth for that span — see
- *  test/layout-kinds.js's byte-identity proof. */
-export function eqIdentityChain() {
+ *  test/layout-kinds.js's byte-identity proof. `samePayload` compares two payloads: a wide program's
+ *  are no plain words (src/ir/bigint.js payloadEqWat). */
+export function eqIdentityChain(samePayload = 'i64.eq') {
   assertContentOrder('eqIdentityChain')
   return `(if (result i32)
               (i32.and (i32.eq (local.get $ta) (i32.const ${PTR.BIGINT})) (i32.eq (local.get $tb) (i32.const ${PTR.BIGINT})))
-              (then (i64.eq
+              (then (${samePayload}
                 (i64.load (call $__ptr_offset (local.get $a)))
                 (i64.load (call $__ptr_offset (local.get $b)))))
               (else
@@ -112,11 +113,11 @@ export function eqIdentityChain() {
  *  that half of the divergence stays: both operands are already proven real
  *  STRING pointers past the guard, so skipping it is pure perf (__str_eq
  *  itself decides interned-vs-interned correctly), not a soundness gap. */
-export function sameValueZeroIdentityChain() {
+export function sameValueZeroIdentityChain(samePayload = 'i64.eq') {
   assertContentOrder('sameValueZeroIdentityChain')
   return `(if (result i32)
               (i32.and (i32.eq (local.get $ta) (i32.const ${PTR.BIGINT})) (i32.eq (local.get $tb) (i32.const ${PTR.BIGINT})))
-              (then (i64.eq
+              (then (${samePayload}
                 (i64.load (call $__ptr_offset (local.get $a)))
                 (i64.load (call $__ptr_offset (local.get $b)))))
               (else
@@ -159,9 +160,9 @@ export function mapHashStringArm(lean = false) {
 /** $__map_hash's BIGINT content-identity arm — hashes the payload cell via
  *  __hash, folding away the two reserved sentinel buckets (0/1).
  *  The caller has already classified the value as a NaN box. */
-export function mapHashBigintArm() {
+export function mapHashBigintArm(payload = '(i64.load (call $__ptr_offset (local.get $v)))') {
   return `(if (i32.eq (local.get $t) (i32.const ${PTR.BIGINT}))
-      (then (local.set $h (call $__hash (i64.load (call $__ptr_offset (local.get $v)))))
+      (then (local.set $h (call $__hash ${payload}))
         (return (if (result i32) (i32.le_u (local.get $h) (i32.const 1))
           (then (i32.add (local.get $h) (i32.const 2)))
           (else (local.get $h))))))`

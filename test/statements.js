@@ -1228,19 +1228,12 @@ test('delete: typed named properties and views keep their element storage', () =
   }
 })
 
-test('delete: literal-key form rejected (fixed schema)', () => {
-  let err
-  try { compile(`export let f = () => { let o = {x: 1}; delete o.x; return o.x }`) }
-  catch (e) { err = e }
-  ok(err && /object shape is fixed/.test(err.message),
-    `static delete should remain prohibited; got: ${err?.message?.slice(0, 80)}`)
-})
-
-test('delete: jzify path also rejects literal-key form', () => {
-  let err
-  try { compile(`export let _run = () => { let o = { x: 1 }; delete o.x; return o.x }`, { jzify: true }) }
-  catch (e) { err = e }
-  ok(err?.message.includes('object shape is fixed'), `delete should remain prohibited: ${err?.message?.slice(0, 80)}`)
+test('delete: a key written out', () => {
+  for (const src of [
+    `export let _run = () => { let o = { x: 1 }; delete o.x; return o.x === undefined ? 1 : 0 }`,
+    `export let _run = () => { let o = { x: 1, y: 2 }; const was = delete o['x']; o.z = 3; return [was, 'x' in o, Object.keys(o).join('+'), JSON.stringify(o)].join() }`,
+    `const o = { a: 1, b: 2 }\nexport let _run = () => { delete o.a; o.a = 5; return Object.keys(o).join() + o.a }`,
+  ]) for (const jzify of [false, true]) is(jz(src, { jzify }).exports._run(), oracle(src)._run(), src)
 })
 
 // Unicode identifiers (test262 identifiers/start-unicode-*, part-unicode-*)
@@ -1332,7 +1325,7 @@ test('statements: BigInt mixed ops', () => {
   throws(() => run(`export let f = () => Number(1n + 1)`), /Cannot mix BigInt/)
   throws(() => run(`export let f = () => Number(1n * 2)`), /Cannot mix BigInt/)
   is(run(`export let f = () => { try { return +(1n) } catch(e) { return e instanceof TypeError } }`).f(), true)
-  throws(() => run(`export let f = () => Number(2n ** 3n)`), /exponentiation/)
+  is(run(`export let f = () => Number(2n ** 3n)`).f(), 8)
 })
 
 // Compound-assign / inc-dec on a BigInt rode compoundAssign's generic f64

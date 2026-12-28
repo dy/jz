@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- A program whose prototypes are values compiles: a class made in a function or over a base a variable holds, `new` of a held function, `Object.setPrototypeOf`, `C.prototype` read, written or listed, `Reflect`, `Symbol.hasInstance`. It is compiled a second time with prototypes looked up as it runs; every other program keeps its layouts. The WebTransport server of [discussion 124](https://github.com/dy/jz/discussions/124), one bundled file of 1 MB, compiles as it is and serves.
+- `Object.defineProperty(o, k, { get, set })`, `defineProperties` and `getOwnPropertyDescriptor` take and give accessors, and a literal's getter stands beside a computed key or a spread.
+- BigInts of any size: a program with a literal, a shift or a power past 64 bits computes every BigInt exactly. `b ** 5n` is a power of BigInts.
+- `new RegExp(text, flags)` of a text only the run knows.
+- `typeof process`, `typeof window` and the other names of the host answer what the host has; they were `undefined`.
+- `process.nextTick(f, …args)` runs ahead of the promises' callbacks, and its arguments arrive as they are.
+- An object that inherits reaches the host with what it inherits, live: its methods were left behind.
+- `C.name`, `this.constructor.name` and a method's `name`.
+- A class called without `new` throws the TypeError, and so does a store to its `prototype`.
+- "'x' is not in scope" names the function it was asked for in.
+- A property a builtin or a held function defines on a parameter (`Object.defineProperty(o, k, d)`, `g(o, 1)`) is seen where the parameter takes several kinds: a read after it could answer the old value.
+- A function's own property is read where an object literal holds the same names (`F.kind … F.size` in one branch): the compiler stopped at "'F' is not in scope".
+- A copy of a parameter a guard proves a BigInt (`if (typeof v !== 'bigint') throw …; let b = v; return b * b`) is its value: the address of its box was read as the BigInt.
+- `x.m.apply(x, list)` calls a builtin's method; it threw.
+- A declaration under a builtin's name read above its own line (`let g = () => new Map(); class Map { … }`) is the program's.
 - A constructor that may be called without `new` (`if (!(this instanceof F)) return new F(x)`, `!new.target`), one whose prototype is made from a base's (`Object.create(B.prototype)`, `Object.setPrototypeOf`, `inherits`, with `B.call(this, …)`), a prototype given as one literal and an accessor defined on it are the class they spell. What no class says is refused with the reason: the base's call after `this`, or none.
 - A function handed its receiver where it is written reads it: `function () { … this.k … }.call(o)`, `.apply(this, arguments)`, `.bind(this)`, a generator and an async function among them.
 - `async function () { … }.call(this)` and `async function () { … }().then(f)` call the async function: what followed it was taken into it.

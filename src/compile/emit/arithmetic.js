@@ -5,7 +5,7 @@
  */
 
 import { ctx, inc, LAYOUT } from '../../ctx.js'
-import { asF64, asI32, block64, coerceAtomsToNum, coerceNullishToNum, emitNum, f64rem, isGlobal, isLit, isPureIR, litVal, missToNaN, numberCarrierIR, storedElement, temp, tempI32, tempI64, toNumF64, toStrI64, typed, withTemp } from '../../ir.js'
+import { asF64, asI32, block64, coerceAtomsToNum, coerceNullishToNum, emitNum, f64rem, isGlobal, isLit, isPureIR, litVal, missToNaN, numberCarrierIR, payloadOp, storedElement, temp, tempI32, tempI64, toNumF64, toStrI64, typed, withTemp } from '../../ir.js'
 import { MUTATE_OPS, isReassigned, walkAst, literalNumber } from '../../ast.js'
 import { censusMaybeUndefinedKind, isPresentNumber, isPresentString, numericDenied, valTypeOf, stringMayMiss } from '../../kind.js'
 import { VAL, mayBeUndefined, repOf } from '../../reps.js'
@@ -263,7 +263,7 @@ export const stripCanon = (v) => {
 
 /** Emit unary negation: constant-fold, or i32 sub from 0 / f64.neg. */
 const emitNeg = (a) => {
-  const big = bigIntUnary(a, x => ['i64.sub', ['i64.const', 0], x], x => ['f64.neg', x])
+  const big = bigIntUnary(a, x => payloadOp('sub', ['i64.const', 0], x), x => ['f64.neg', x])
   if (big) return big
   const v = emit(a)
   // `.unsigned` carries its uint32 value as a signed i32 bit pattern (litVal/i32.sub
@@ -520,7 +520,7 @@ export const arithmeticOps = {
       if (cfB) return typed(ctx.abi.string.ops.concatRaw(strI64(a), strOperand(vtB, b), ctx), 'f64')
       return typed(ctx.abi.string.ops.cat(strOperand(vtA, a), strOperand(vtB, b), ctx), 'f64')
     }
-    const big = bigIntBinary('+', a, b, (x, y) => ['i64.add', x, y], (x, y) => ['f64.add', x, y], genericAdd)
+    const big = bigIntBinary('+', a, b, (x, y) => payloadOp('add', x, y), (x, y) => ['f64.add', x, y], genericAdd)
     if (big) return big
     // A side the summary holds to a number or a missing value is no string and
     // no object: with the other a number the sum is numeric, the missing value
@@ -627,7 +627,7 @@ export const arithmeticOps = {
   },
   '-': (a, b) => {
     if (b === undefined) return emitNeg(a)
-    const big = bigIntBinary('-', a, b, (x, y) => ['i64.sub', x, y], (x, y) => ['f64.sub', x, y])
+    const big = bigIntBinary('-', a, b, (x, y) => payloadOp('sub', x, y), (x, y) => ['f64.sub', x, y])
     if (big) return big
     // (a difference whose names cancel: `2 * q - 2 * (q - 1)`, a lagging copy of a counter's)
     const cancelled = cancelledIntExpr(['-', a, b], x => ctx.func.locals?.get(x) === 'i32' && valTypeOf(x) === VAL.NUMBER && !mayBeUndefined(x))
@@ -650,7 +650,7 @@ export const arithmeticOps = {
   },
   'u-': (a) => emitNeg(a),
   '*': (a, b) => {
-    const big = bigIntBinary('*', a, b, (x, y) => ['i64.mul', x, y], (x, y) => ['f64.mul', x, y])
+    const big = bigIntBinary('*', a, b, (x, y) => payloadOp('mul', x, y), (x, y) => ['f64.mul', x, y])
     if (big) return big
     const va = emit(a), vb = emit(b), _f = foldConst(va, vb, (a, b) => a * b)
     if (_f) return _f

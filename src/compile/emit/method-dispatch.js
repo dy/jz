@@ -9,7 +9,7 @@ import { positionArgs, storedValue } from '../../bridge.js'
 import { DATA_VIEW_FLAG, i64Hex, oobNanIR, OBJECT_SCHEMA_HI_MASK, objectSchemaGuardHex } from '../../../layout.js'
 import { K, tagOf, tagsOf, paramOf, isNullable, hasTag, UNKNOWN } from '../../summary/index.js'
 import { bitOf, isDataView, isTypedArray, kindBeside, oneKind } from '../../summary/kind.js'
-import { T, ACCESSOR_GET, isLeaf, isReassigned, callNode } from '../../ast.js'
+import { T, ACCESSOR_GET, BUILTIN_MEMBER, commaList, isLeaf, isReassigned, callNode } from '../../ast.js'
 import { RESOLVED_PROP_MODULES, includeForRuntimeKeyIteration, includeModule } from '../../autoload.js'
 import { LAYOUT, PTR, ctx, err, strictCode, inc, setLinkDemand, warnDeopt, holds, exprText } from '../../ctx.js'
 import {
@@ -22,11 +22,11 @@ import { VAL, lookupValType, repOf, builderCapacity } from '../../reps.js'
 import { withRefinements } from '../flow-types.js'
 import { inBoundsCharCodeAt } from '../../type.js'
 import { mayHoldHostValue } from '../func-exports.js'
-import { buildArrayWithSpreads, callMaybeHost, builtinArity, countHeld, emitMethodCallSpread, emitNonCallable, heldArgs, heldFns, mayBeHostFn } from './call-args.js'
+import { buildArrayWithSpreads, callMaybeHost, builtinArity, countHeld, emitMethodCallSpread, emitNonCallable, heldArgs, heldFns, mayBeHostFn, parseCallArgs } from './call-args.js'
 import { emit } from './dispatch.js'
 import { classMethodCall, forksByClass } from './class-dispatch.js'
 import { copyReceiverFacts, isPresentArrayElement, stringOps } from './shared.js'
-import { mayOwnMethod, heldFunction } from './own-method.js'
+import { builtinOnly, mayOwnMethod, heldFunction } from './own-method.js'
 import { kindOf, methodReceivers } from './method-presence.js'
 import { liftedPropOf } from '../analyze/func-namespaces.js'
 
@@ -975,8 +975,27 @@ function classCall(c) {
  *    11. Dynamic property closure call (with PTR.EXTERNAL fallback if non-wasi)
  *    12. External method fallback via __ext_invoke (or undefined under wasi)
  */
+/** `__builtin_member(r).m(…)`, the method the builtin's prototype gives `r` past any the program put before it (`super.set(k, v)`
+ *  in a class over Map, jzify/open-model.js): the receiver and the arguments held, the builtin's dispatch asks for no own member. */
+function emitBuiltinMember(recv, method, given) {
+  const view = ctx.summary?.at(ctx.func.current), sets = [], held = []
+  const hold = (node) => {
+    if (Array.isArray(node) && node[0] === '...') return ['...', hold(node[1])]
+    const t = temp('bm')
+    sets.push(['local.set', `$${t}`, storedValue(node)])
+    copyReceiverFacts(node, t)
+    view?.alias(t, node, false)
+    held.push(t)
+    return t
+  }
+  const r = hold(recv), args = given.map(hold)
+  try { return block64(...sets, asF64(builtinOnly(() => emitMethodCall(['.', r, method], parseCallArgs(args), args.length > 1 ? [',', ...args] : args[0])))) }
+  finally { for (const t of held) view?.unalias(t) }
+}
+
 export function emitMethodCall(callee, parsed, callArgs) {
   const [, obj, method] = callee
+  if (Array.isArray(obj) && obj[0] === '()' && obj[1] === BUILTIN_MEMBER) return emitBuiltinMember(obj[2], method, commaList(callArgs))
   // GetV rejects a nullish receiver before any method strategy or argument.
   // Keep the surviving value present throughout nested fallback dispatch.
   const view = ctx.summary?.at(ctx.func.current)
