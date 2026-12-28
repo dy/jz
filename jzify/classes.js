@@ -60,7 +60,7 @@ export function constStringKey(node, constStrings) {
   return null
 }
 
-export function createClassLowering({ transform, transformStatement, names, JC, constStrings, atModuleScope, aliasOf, lowerArguments, readsConstructor, inherits, storedOn, written, shadowsBuiltin, classBindingScope, declaresStatic, declaredClass, reassigned }) {
+export function createClassLowering({ transform, transformStatement, names, JC, constStrings, atModuleScope, aliasOf, lowerArguments, readsConstructor, inherits, storedOn, written, shadowsBuiltin, classBindingScope, declaresStatic, declaredClass, reassigned, outside }) {
 // === class lowering ===
 //
 // A class is lowered to a factory arrow. Instance state is a plain object;
@@ -582,6 +582,10 @@ const methodFn = (cls, m) => `${cls}${CLASS_T}${keyName(m)}`
 /** The statics a class the name denotes holds and passes on: a schema class's
  *  entry, or what a class of closures of the scope recorded; null otherwise. */
 const staticsOf = (name) => resolveClass(name) ?? localStatics.get(classBindingScope(name))?.get(name) ?? null
+/** What a class's members leave on an instance, its bases' with them: the names it holds a value of its own under (a
+ *  field, a store of its constructor's) and those an accessor answers. Of a class lowered to a schema, its entry's. */
+const heldBy = (e) => e.holds ?? { data: new Set(e.fields), accessors: new Set([...(e.members ?? e.methods).keys()]
+  .filter(m => m.endsWith(ACCESSOR_GET) || m.endsWith(ACCESSOR_SET)).map(m => m.slice(0, -ACCESSOR_GET.length))) }
 // A function of the receiver `self` and the member's parameters, of the member's kind.
 const receiverFn = (self, kind, params, body) => {
   const list = extractParams(arrowParams(params ?? null)), sl = list.length ? [',', self, ...list] : self
@@ -1148,6 +1152,14 @@ function lowerClass(name, heritage, body, hoists, trailers) {
   const passes = ctorParams != null || heritage == null ? null : baseStatics ? baseStatics.takes : linked || heritage === 'Array' || heritage === 'Date' ? TAKES_ANY : BUILTIN_TAKES
   const info = { staticMembers, staticAccessors, chainStatics: statics.length > 0 || storedOn(cls) || linked,
     takes: passes ?? takesOf(extractParams(ctorParams)) }
+  // A class of closures puts its members on the instance its base made, by assignment. Where the two give one name, the
+  // standard defines a field over the base's accessor, and leaves the base's own value over a member of the prototype.
+  const own = { data: new Set([...fields.map(([f]) => f).filter(f => typeof f === 'string'), ...instanceFields(fields, ctorBody, methods).filter(f => typeof descriptors.get(f) !== 'object')]),
+    accessors: new Set([...descriptors].filter(([, d]) => typeof d === 'object').map(([prop]) => prop)) }
+  const under = baseStatics && heldBy(baseStatics)
+  if (under && (fields.some(([f]) => under.accessors.has(f)) || [...descriptors].some(([prop, d]) => under.data.has(prop) || typeof d !== 'object' && under.accessors.has(prop))))
+    outside(JC.memberOverHeld)
+  info.holds = under ? { data: new Set([...under.data, ...own.data]), accessors: new Set([...under.accessors, ...own.accessors]) } : own
   if (atModuleScope() && heritage != null) {
     const id = ctx.transform.classId = (ctx.transform.classId ?? 0) + 1
     const brand = BRAND + id

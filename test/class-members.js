@@ -195,6 +195,23 @@ test('class members: a constructor left out passes its base what it is given', (
   ])
 })
 
+// A field is defined on the instance, a member on the prototype it hides (15.7.14, 10.1.9): the classes of a module keep the
+// two apart as slots and functions, and these, of a function, as prototypes (jzify/open-model.js).
+test('class members: a name a class of a function and its base hold as different things', () => agrees([
+  ['a field over a getter', `export const f = () => { try { return String((() => { class B { get v() { return 1 } } class C extends B { v = 5 } return new C().v })()) } catch (e) { return e.name } }`],
+  ['a field over an accessor pair', `export const f = () => { try { return String((() => { class B { get v() { return 1 } set v(x) { this.w = x } } class C extends B { v = 5 } const c = new C(); return [c.v, c.w].map(String).join() })()) } catch (e) { return e.name } }`],
+  ['a method over a field', `export const f = () => { try { return String((() => { class B { v = 1 } class C extends B { v() { return 5 } } return new C().v })()) } catch (e) { return e.name } }`],
+  ['a field over a field, a method over a method', `export const f = () => { try { return String((() => { class B { v = 1; m() { return this.v } } class C extends B { v = 2; m() { return super.m() + 10 } } const c = new C(); return [c.v, c.m()].join() })()) } catch (e) { return e.name } }`],
+  ['a field over a method', `export const f = () => { try { return String((() => { class B { v() { return 1 } } class C extends B { v = 7 } const c = new C(); return [c.v, typeof c.v].join() })()) } catch (e) { return e.name } }`],
+  ['a getter over a method', `export const f = () => { try { return String((() => { class B { v() { return 1 } } class C extends B { get v() { return 9 } } const c = new C(); return String(c.v) })()) } catch (e) { return e.name } }`],
+  ['a method over a getter', `export const f = () => { try { return String((() => { class B { get v() { return 1 } } class C extends B { v() { return 9 } } const c = new C(); return String(c.v()) })()) } catch (e) { return e.name } }`],
+  ['a method over what the constructor stores', `export const f = () => { try { return String((() => { class B { constructor() { this.v = 1 } } class C extends B { v() { return 5 } } const c = new C(); return String(c.v) })()) } catch (e) { return e.name } }`],
+  ['a getter over what the constructor stores: no setter takes it', `export const f = () => { try { return String((() => { class B { constructor() { this.v = 1 } } class C extends B { get v() { return 5 } } const c = new C(); return String(c.v) })()) } catch (e) { return e.name } }`],
+  ['an accessor pair over what the constructor stores', `export const f = () => { try { return String((() => { class B { constructor() { this.v = 1 } } class C extends B { get v() { return 5 } set v(x) { this.s = x } } const c = new C(); return String(c.v) + c.s })()) } catch (e) { return e.name } }`],
+  ['a getter over a field', `export const f = () => { try { return String((() => { class B { v = 1 } class C extends B { get v() { return 5 } } const c = new C(); return String(c.v) })()) } catch (e) { return e.name } }`],
+  ['a field over a setter', `export const f = () => { try { return String((() => { class B { set v(x) { this.w = x } } class C extends B { v = 3 } const c = new C(); return [c.v, c.w].map(String).join() })()) } catch (e) { return e.name } }`]
+]))
+
 test('class members: a field stored under another class\'s accessor name keeps its slot', () => {
   const src = `class Q { constructor() { this._x = 0 } get x() { return this._x } set x(v) { this._x = v * 2 } }
     class V { constructor(x = 0, y = 0) { this.x = x; this.y = y } min(v) { this.x = Math.min(this.x, v.x); this.y = Math.min(this.y, v.y); return this } fromArray(a, o = 0) { this.x = a[o]; this.y = a[o + 1]; return this } }
