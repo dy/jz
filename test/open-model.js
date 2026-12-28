@@ -453,3 +453,25 @@ function both(e, ...more) { const p = { r: e.r, s: e.s }; if (more.length > 1) r
 function never(e) { return [both(e, 1, 2), both(e.x)] }
 const held = { never, one: () => 1 }
 export let f = () => held.one() + Object.keys(held).length`)))
+
+// What nothing links inherits from the prototype of the builtin its own bits tell (src/std/open.js nativeOf), a builtin the program names or not.
+test('open model: the builtin a value is of, by its constructor, its prototypes, `instanceof` and its tag', () => answers([
+  `export let f = () => { const cs = [Map, Set, Array, Error, TypeError, Uint8Array, Date, RegExp, Object, Function, ArrayBuffer], v = [new Map(), new Set(), [1], new Error('a'), new TypeError('b'), new Uint8Array(1), new Date(0), /a/, { a: 1 }, () => 1, new ArrayBuffer(1), 5, 'a', null]; return v.map((x) => cs.map((c) => +(x instanceof c)).join('')).join() }`,
+  `export let f = () => { const O = Object; const a = Object.create(null), b = Object.setPrototypeOf(new Map(), null), c = Object.create({ z: 1 }); const M = Map; return [a instanceof O, b instanceof M, c instanceof O, O.prototype instanceof O, M.prototype instanceof M, M.prototype instanceof O].join() }`,
+  `export let f = () => { class M2 extends Map {} class E2 extends TypeError {} const c = [Map, Error, TypeError, Object, RangeError, M2, E2]; return [new M2(), new E2('a')].map((x) => c.map((k) => +(x instanceof k)).join('')).join() }`,
+  `export let f = () => { const v = [new Date(0), 10n, Symbol('q'), true, 1.5, 'a']; return v.map((x) => x.constructor.name).join() + [Date, BigInt].map((c) => c.name).join() }`,
+  `export let f = () => { const t = (x) => Object.prototype.toString.call(x); return [new Map(), new Set(), [1], { a: 1 }, new Error('a'), new TypeError('b'), new Date(0), /a/].map(t).join() }`,
+  `export let f = () => { const t = (x) => Object.prototype.toString.call(x); return [Symbol('q'), 1, 'a', true, null, undefined, () => 1].map(t).join() }`,
+  `export let f = () => { const t = (x) => Object.prototype.toString.call(x); return [new Uint8Array(1), new Uint8ClampedArray(1), new Float32Array(1), new Float64Array(2).subarray(1), new ArrayBuffer(1), new DataView(new ArrayBuffer(1)), Promise.resolve(1)].map(t).join() }`,
+  `export let f = () => { const t = (x) => Object.prototype.toString.call(x); return [10n, 1, 'a'].map(t).join() }`,
+  `const _P = (C) => Reflect.getPrototypeOf(C), _z = _P(class {})
+export let f = () => { const e = new RangeError('q'), P = Object.getPrototypeOf; return [e.constructor.name, P(e).constructor.name, P(P(e)).constructor.name, P(P(P(e))).constructor.name, P(P(P(P(e))))].join() }`,
+  `const _P = (C) => Reflect.getPrototypeOf(C), _z = _P(class {})
+export let f = () => { const v = [new Date(0), 1]; return v[0].constructor.name }`,
+  `const _P = (C) => Reflect.getPrototypeOf(C), _z = _P(class {})
+export let f = () => { const v = [new Date(0), 1]; return Object.getPrototypeOf(v[0]) === Date.prototype }`,
+  `const _P = (C) => Reflect.getPrototypeOf(C), _z = _P(class {})
+export let f = () => { const v = [new Uint8Array(1), new Int8Array(1), new Uint8ClampedArray(1), new Int16Array(1), new Uint16Array(1), new Int32Array(1), new Uint32Array(1), new Float32Array(1), new Float64Array(1), new Uint8Array(4).subarray(1)], c = [Uint8Array, Int8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array, Float32Array, Float64Array, Uint8Array]; return v.map((x, i) => x.constructor === c[i]).join() }`,
+  `const _P = (C) => Reflect.getPrototypeOf(C), _z = _P(class {})
+export let f = () => { class E2 extends Error {} const v = [new E2('a'), new TypeError('b'), {}]; return v.map((x) => x.constructor.name).join() }`,
+]))

@@ -26,12 +26,13 @@ const hide = (o, k, v) => { Object.defineProperty(o, __opaque(k), { value: __opa
 const unlisted = (o, k, v) => { Object.defineProperty(o, __opaque(k), { value: __opaque(v) }); __hide_member(o, k, 1) }
 
 // what an object of the program is made of, where nothing links it: by name, its constructor, its prototype
-class Native { constructor(name) { this.name = name; this.make = null; this.test = null; this.ctor = null; this.proto = null } }
+class Native { constructor(name) { this.name = name; this.make = null; this.test = null; this.base = null; this.ctor = null; this.proto = null } }
 const natives = new Map()
-const native = (name) => {
+const native = (name, base) => {
   let n = natives.get(name)
   if (n === undefined) {
     natives.set(name, n = new Native(name))
+    n.base = base !== undefined ? base : name === 'Object' ? null : name !== 'Error' && name.endsWith('Error') ? 'Error' : 'Object'
     const F = function (...a) { return n.make === null ? undefined : n.make(...a) }
     n.ctor = F
     n.proto = {}
@@ -40,16 +41,18 @@ const native = (name) => {
     unlisted(F, 'name', name)
     hide(F, '@@native', n)
     hide(F, '@@kind', 4)
+    if (n.base !== null) hide(n.proto, '@@up', native(n.base).proto)
+    if (n.base !== null && n.base !== 'Object') hide(F, '@@up', native(n.base).ctor)
   }
   return n
 }
 /** The builtin constructor \`name\` as a value: \`make\` constructs one, \`test\` tells its instances, \`base\` names the one it derives from. */
 export let __o_native = (name, make, test, base) => {
-  const n = native(name)
+  const n = native(name, base)
   if (n.make === null) {
     n.make = make
     n.test = test
-    if (base !== undefined) { hide(n.proto, '@@up', native(base).proto); if (base !== 'Object') hide(n.ctor, '@@up', native(base).ctor) }
+    kinds.clear()
     if (base === 'Error' || name === 'Error') { unlisted(n.proto, 'name', name); unlisted(n.proto, 'message', '') }
   }
   return n.ctor
@@ -78,15 +81,20 @@ export let __o_species = (f, how) => function (...a) {
   if (builtin(C)) return made
   return how === 2 ? __o_make(C, [made.buffer, made.byteOffset, made.length], C) : filled(C, [how === 1 ? 0 : made.length], made)
 }
+// The builtin whose prototype a value nothing links inherits from: one a kind of object, looked up where it is first met.
+const kinds = new Map()
 const nativeOf = (o) => {
-  if (typeof o === 'function') return 'Function'
-  if (Array.isArray(o)) return 'Array'
-  if (typeof o === 'string') return 'String'
-  if (typeof o === 'number') return 'Number'
-  if (typeof o === 'boolean') return 'Boolean'
-  let found = 'Object'
-  for (const n of natives.values()) if (n.test !== null && n.name !== 'Object' && n.name !== 'Function' && (found === 'Object' || found === 'Error') && n.test(o)) found = n.name
-  return found
+  if (typeof o === 'number') return native('Number')
+  if (typeof o === 'string') return native('String')
+  if (typeof o === 'symbol') return native('Symbol')
+  const kind = __builtin_kind(o)
+  let n = kinds.get(kind)
+  if (n === undefined) {
+    let name = __builtin_of(o)
+    for (const e of natives.values()) if (e.test !== null && e.test(o) && (name === 'Object' || e.base === name)) name = e.name
+    kinds.set(kind, n = native(name))
+  }
+  return n
 }
 
 /** \`Object.getPrototypeOf(o)\` */
@@ -94,7 +102,7 @@ export let __o_proto = (o) => {
   if (o === undefined || o === null) throw new TypeError('Cannot convert undefined or null to object')
   const p = isObject(o) ? linked(o) : undefined
   if (p !== undefined) return p
-  const n = native(nativeOf(o))
+  const n = nativeOf(o)
   return n.proto === o ? (n.name === 'Object' ? null : native('Object').proto) : n.proto
 }
 /** \`Object.setPrototypeOf(o, p)\` */
@@ -305,10 +313,18 @@ export let __o_is = (x, F) => {
 /** OrdinaryHasInstance */
 export let __o_has = (F, x) => {
   if (typeof F !== 'function' || !isObject(x)) return false
-  const n = __o_own(F, '@@native')
-  if (n instanceof Native && n.test !== null && n.test(x)) return true
-  const P = __o_prototype(F)
-  for (let p = linked(x); p !== undefined && p !== null; p = linked(p)) if (p === P) return true
+  const P = __o_prototype(F), n = __o_own(F, '@@native')
+  let last = x
+  for (let p = linked(x); p !== undefined; p = linked(p)) {
+    if (p === null) return false
+    if (p === P) return true
+    last = p
+  }
+  // (the last one names nothing it inherits from: the prototype of the builtin it is of)
+  if (n instanceof Native) {
+    if (last === P) return false
+    for (let m = nativeOf(last); ; m = native(m.base)) { if (m === n) return true; if (m.base === null) return false }
+  }
   // (a class of the runtime's own, Node's Buffer, is a layout and no prototype: it tells its instances)
   const kind = __o_own(F, '@@kind')
   return (kind === undefined || kind === 4) && x instanceof F
@@ -342,7 +358,7 @@ export let __o_bind = (f, self, ...first) => (...rest) => f.apply(self, first.co
 /** \`x.constructor\` */
 export let __o_ctor = (x) => {
   const c = x.constructor
-  return c === undefined && !Object.hasOwn(x, 'constructor') ? native(nativeOf(x)).ctor : c
+  return c === undefined && !Object.hasOwn(x, 'constructor') ? nativeOf(x).ctor : c
 }
 /** \`o?.prototype\`, \`o?.__proto__\`, \`o?.constructor\`: in an array of its own, or null where the chain ends. */
 export let __o_link = (o, m) => o === undefined || o === null ? null : [m === 0 ? __o_prototype(o) : m === 1 ? __o_proto(o) : __o_ctor(o)]

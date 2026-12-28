@@ -16,7 +16,7 @@ import print from 'watr/print'
 import { ctx, inc, PTR, setLinkDemand } from '../../src/ctx.js'
 import { deps, emit, storedValue } from '../../src/bridge.js'
 import { TOMB_NAN, UNDEF_NAN, NULL_NAN, asF64, asI64, temp, typed } from '../../src/ir.js'
-import { HIDDEN_PROPERTY_SEQ, OBJECT_SCHEMA_HI_MASK, encodePtrHi, i64Hex, objectSchemaGuardHex, ptrIsWat } from '../../layout.js'
+import { HIDDEN_PROPERTY_SEQ, OBJECT_SCHEMA_HI_MASK, TYPED_ELEM_VIEW_FLAG, encodePtrHi, i64Hex, objectSchemaGuardHex, ptrBits, ptrIsWat } from '../../layout.js'
 import { LINK, isAccessorIR, openFn } from '../../src/compile/emit/open-objects.js'
 import { ssoEncode } from '../string.js'
 import { viewsOn } from '../schema.js'
@@ -32,10 +32,10 @@ const nullish = (v) => `(i32.or (i64.eq (local.get ${v}) (i64.const ${UNDEF_NAN}
 // a dictionary, and an object of the heap whose layout has no such name. Any other leaves by `$other`. (A durable object
 // whose word's low bit is set has properties in the table of offsets too, collection.js `__dyn_set_own`.)
 const ownTable = (ofKey) => {
-  const bare = bareLayout(), plain = ctx.schema.regexSids.size === 0 && !viewsOn()
+  const bare = bareLayout(), regexes = ctx.schema.regexSids.size > 0
   const isBare = bare < 0 ? '(i32.const 0)' : `(i64.eq (i64.and (local.get $obj) (i64.const ${OBJECT_SCHEMA_HI_MASK})) (i64.const ${objectSchemaGuardHex(bare)}))`
-  const lacks = !plain || !ofKey ? '(i32.const 0)' : `(if (result i32) ${ptrIsWat(PTR.OBJECT, '(local.get $obj)')}
-          (then (i32.lt_s (call $__schema_slot_h (local.get $obj) (local.get $key) (local.get $h)) (i32.const 0))) (else (i32.const 0)))`
+  const lacks = viewsOn() || !ofKey ? '(i32.const 0)' : `(if (result i32) ${ptrIsWat(PTR.OBJECT, '(local.get $obj)')}
+          (then ${regexes ? '(if (result i32) (call $__is_regexp (local.get $obj)) (then (i32.const 0)) (else ' : ''}(i32.lt_s (call $__schema_slot_h (local.get $obj) (local.get $key) (local.get $h)) (i32.const 0))${regexes ? '))' : ''}) (else (i32.const 0)))`
   return `(if ${ptrIsWat(PTR.HASH, '(local.get $obj)')} (then (local.set $props (local.get $obj)))
       (else
         (br_if $other (i32.eqz (if (result i32) ${isBare} (then (i32.const 1)) (else ${lacks}))))
@@ -53,10 +53,10 @@ export default function registerLinked(linkHash, entry) {
   deps({
     __linked_new: ['__alloc_hdr', '__alloc_hdr_n', '__mkptr'],
     __link: ['__hash_get_local_h', '__dyn_get_own', '__ptr_type'],
-    __linked_own: ['__hash_get_local_hm', '__schema_slot_h', '__dyn_get_own', '__dyn_get_t_hm', '__ptr_type'],
+    __linked_own: () => ['__hash_get_local_hm', '__schema_slot_h', '__dyn_get_own_m', '__ptr_type', ...(ctx.schema.regexSids.size ? ['__is_regexp'] : [])],
     __linked_up: ['__link', '__linked_own'],
     __linked_value: ['__linked_up', '__str_hash'],
-    __linked_set: ['__linked_own', '__linked_up', '__hash_get_local_hm', '__hash_set_local_h', '__schema_slot_h', '__dyn_set_own', '__dyn_set_any', '__str_hash'],
+    __linked_set: () => ['__linked_own', '__linked_up', '__hash_get_local_hm', '__hash_set_local_h', '__schema_slot_h', '__dyn_set_own', '__dyn_set_any', '__str_hash', ...(ctx.schema.regexSids.size ? ['__is_regexp'] : [])],
   })
 
   // A new object that inherits from `p`, in a table with room for `size` properties beside that (undefined: two): the link
@@ -96,6 +96,11 @@ export default function registerLinked(linkHash, entry) {
       ${ownTable(false)}
       (if (i64.eqz (local.get $props)) (then (return (i64.const ${UNDEF_NAN}))))
       (return (call $__hash_get_local_h (local.get $props) (i64.const ${linkKey()}) (i32.const ${linkHash}))))
+    ;; a typed array of its own bytes, a Map or a Set whose header names no properties
+    (if (i32.and (i32.ge_u (local.tee $off (i32.wrap_i64 (local.get $obj))) (global.get $__heap_start))
+          (i32.or (i64.eq (i64.and (local.get $obj) (i64.const ${i64Hex(ptrBits(15, TYPED_ELEM_VIEW_FLAG))})) (i64.const ${i64Hex(ptrBits(PTR.TYPED))}))
+            (i32.or ${ptrIsWat(PTR.MAP, '(local.get $obj)')} ${ptrIsWat(PTR.SET, '(local.get $obj)')})))
+      (then (if (i64.eqz (i64.load (i32.sub (local.get $off) (i32.const 16)))) (then (return (i64.const ${UNDEF_NAN}))))))
     (call $__dyn_get_own (local.get $obj) (i64.const ${linkKey()}) (call $__ptr_type (local.get $obj)) (i32.const ${linkHash})))`
 
   // The property `key` of `obj`'s own, as it is stored: TOMB for none.
@@ -105,11 +110,7 @@ export default function registerLinked(linkHash, entry) {
       ${ownTable(true)}
       (if (i64.eqz (local.get $props)) (then (return (i64.const ${TOMB_NAN}))))
       (return (call $__hash_get_local_hm (local.get $props) (local.get $key) (local.get $h))))
-    (local.set $off (call $__ptr_type (local.get $obj)))
-    (local.set $props (call $__dyn_get_own (local.get $obj) (local.get $key) (local.get $off) (local.get $h)))
-    (if (i64.ne (local.get $props) (i64.const ${UNDEF_NAN})) (then (return (local.get $props))))
-    (select (i64.const ${TOMB_NAN}) (i64.const ${UNDEF_NAN})
-      (i64.eq (call $__dyn_get_t_hm (local.get $obj) (local.get $key) (local.get $off) (local.get $h)) (i64.const ${TOMB_NAN}))))`
+    (call $__dyn_get_own_m (local.get $obj) (local.get $key) (call $__ptr_type (local.get $obj)) (local.get $h)))`
 
   // The property `key` of the nearest object `obj` inherits from that has one, as it is stored: TOMB for none.
   ctx.core.stdlib.__linked_up = () => `(func $__linked_up (param $obj i64) (param $key i64) (param $h i32) (result i64)
@@ -120,11 +121,12 @@ export default function registerLinked(linkHash, entry) {
       (br_if $up (i64.eq (local.tee $val (call $__linked_own (local.get $obj) (local.get $key) (local.get $h))) (i64.const ${TOMB_NAN}))))
     (local.get $val))`
 
-  // `obj[key]`, `val` its own answer (TOMB for none), `none` what the read of nothing gives: a getter answers for an accessor.
-  ctx.core.stdlib.__linked_value = () => `(func $__linked_value (param $obj i64) (param $key i64) (param $val i64) (param $none i64) (result i64)
+  // `obj[key]`, `val` its own answer (TOMB for none), `none` what the read of nothing gives, `h` the key's hash (0: not
+  // known): a getter answers for an accessor.
+  ctx.core.stdlib.__linked_value = () => `(func $__linked_value (param $obj i64) (param $key i64) (param $val i64) (param $none i64) (param $h i32) (result i64)
     (if (i64.eq (local.get $val) (i64.const ${TOMB_NAN}))
       (then
-        (local.set $val (call $__linked_up (local.get $obj) (local.get $key) (call $__str_hash (local.get $key))))
+        (local.set $val (call $__linked_up (local.get $obj) (local.get $key) (if (result i32) (local.get $h) (then (local.get $h)) (else (call $__str_hash (local.get $key))))))
         (if (i64.eq (local.get $val) (i64.const ${TOMB_NAN})) (then (return (local.get $none))))))
     (if (result i64) ${isAccessor('$val')}
       (then (i64.reinterpret_f64 (call $${openFn('__o_ask')} (f64.reinterpret_i64 (local.get $obj)) (f64.reinterpret_i64 (local.get $val)))))

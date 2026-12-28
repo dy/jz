@@ -569,49 +569,57 @@ export default (ctx) => {
   // A builtin whose instances are OBJECT layouts of their own reports its
   // class's tag: a promise's (Symbol.toStringTag), an Error's, a Date's. The
   // Error classes are those the program constructs (instanceof.js's census).
-  const builtinTags = () => {
+  const builtinLayouts = () => {
     const tags = []
-    if (ctx.schema.promiseSid != null) tags.push([ctx.schema.promiseSid, '[object Promise]'])
+    if (ctx.schema.promiseSid != null) tags.push([ctx.schema.promiseSid, 'Promise'])
     // a Date's layout, minted where it is first made, is minted here when the Date module is in
     const dateSid = ctx.schema.dateSid ?? ctx.schema.ensureDateSid?.()
-    if (dateSid != null) tags.push([dateSid, '[object Date]'])
-    for (const c of ERR_CLASS_NAMES) if (ctx.features.errorClasses?.has(c)) for (const sid of ctx.schema.errorSids(c)) tags.push([sid, '[object Error]'])
+    if (dateSid != null) tags.push([dateSid, 'Date'])
+    for (const c of ERR_CLASS_NAMES) if (ctx.features.errorClasses?.has(c)) for (const sid of ctx.schema.errorSids(c)) tags.push([sid, c])
     return tags
   }
   ctx.core.emit['__object_toString'] = (obj) => {
-    const emitTag = value => asF64(emit(['str', value]))
-    const tags = builtinTags()
+    const tagOf = (name) => `[object ${ERR_CLASS_NAMES.includes(name) ? 'Error' : name}]`
+    const tags = builtinLayouts()
     let tag = objectToStringTagForVal(obj)
     // an object's tag is its layout's: known, or read at run time
     if (tags.length && (typeof obj === 'string' ? lookupValType(obj) : valTypeOf(obj)) === VAL.OBJECT) {
       const sid = typeof obj === 'string' ? ctx.schema.idOf(obj) : null
       tag = sid == null ? null : tags.find(([s]) => s === sid)?.[1] ?? tag
+      if (tag && tag[0] !== '[') tag = tagOf(tag)
     }
-    if (tag) return block64(['drop', asF64(emit(obj))], emitTag(tag))
+    if (tag) return block64(['drop', asF64(emit(obj))], asF64(emit(['str', tag])))
+    return builtinOf(obj, tags, tagOf)
+  }
+  /** The builtin a value is of, by its bits: `text` of its name. */
+  const builtinOf = (obj, tags, text) => {
+    const emitTag = (name) => asF64(emit(['str', text(name)]))
 
     const value = temp('otag'), type = tempI32('otagt')
     const bits = ['i64.reinterpret_f64', ['local.get', `$${value}`]]
     if (ctx.module.demanded.has('regex')) { ctx.module.include('regex'); inc('__is_regexp') }
     let objectTag = ctx.module.demanded.has('regex')
-      ? ['if', ['result', 'f64'], ['call', '$__is_regexp', bits], ['then', emitTag('[object RegExp]')], ['else', emitTag('[object Object]')]]
-      : emitTag('[object Object]')
+      ? ['if', ['result', 'f64'], ['call', '$__is_regexp', bits], ['then', emitTag('RegExp')], ['else', emitTag('Object')]]
+      : emitTag('Object')
     for (const [sid, t] of tags) objectTag = ['if', ['result', 'f64'],
       ['i64.eq', ['i64.and', bits, ['i64.const', OBJECT_SCHEMA_HI_MASK]], ['i64.const', objectSchemaGuardHex(sid)]],
       ['then', emitTag(t)], ['else', objectTag]]
     const arms = [
-      [PTR.STRING,  emitTag('[object String]')],
-      [PTR.ARRAY,   emitTag('[object Array]')],
-      [PTR.BUFFER,  emitTag('[object ArrayBuffer]')],
-      [PTR.CLOSURE, emitTag('[object Function]')],
-      [PTR.SET,     emitTag('[object Set]')],
-      [PTR.MAP,     emitTag('[object Map]')],
+      [PTR.STRING,  emitTag('String')],
+      [PTR.ARRAY,   emitTag('Array')],
+      [PTR.BUFFER,  emitTag('ArrayBuffer')],
+      [PTR.CLOSURE, emitTag('Function')],
+      [PTR.SET,     emitTag('Set')],
+      [PTR.MAP,     emitTag('Map')],
+      [PTR.BIGINT,  emitTag('BigInt')],
+      [PTR.ATOM,    emitTag('Symbol')],
     ]
     if (ctx.module.demanded.has('typedarray')) {
       // %TypedArray%.prototype[@@toStringTag] (ECMA-262 23.2.3.38), a DataView's (25.3.4.25): the element type is the pointer's
       inc('__ptr_aux')
-      const aux = tempI32('otaga'), get = ['local.get', `$${aux}`], named = (test, name, rest) => ['if', ['result', 'f64'], test, ['then', emitTag(`[object ${name}]`)], ['else', rest]]
+      const aux = tempI32('otaga'), get = ['local.get', `$${aux}`], named = (test, name, rest) => ['if', ['result', 'f64'], test, ['then', emitTag(name)], ['else', rest]]
       const flagged = [[DATA_VIEW_FLAG, 'DataView'], [TYPED_ELEM_F16_FLAG, 'Float16Array'], [TYPED_ELEM_CLAMPED_FLAG, 'Uint8ClampedArray'], [TYPED_ELEM_BIGINT_FLAG, 'BigInt64Array']]
-      const plain = TYPED_ELEM_NAMES.reduceRight((rest, name, k) => rest ? named(['i32.eq', ['i32.and', get, ['i32.const', 7]], ['i32.const', k]], name, rest) : emitTag(`[object ${name}]`), null)
+      const plain = TYPED_ELEM_NAMES.reduceRight((rest, name, k) => rest ? named(['i32.eq', ['i32.and', get, ['i32.const', 7]], ['i32.const', k]], name, rest) : emitTag(name), null)
       arms.push([PTR.TYPED, block64(['local.set', `$${aux}`, ['call', '$__ptr_aux', bits]],
         flagged.reduceRight((rest, [bit, name]) => named(['i32.and', get, ['i32.const', bit]], name, rest), plain))])
     }
@@ -619,21 +627,24 @@ export default (ctx) => {
     const pointerTag = block64(['local.set', `$${type}`, ['call', '$__ptr_type', bits]], byType)
     const is = (k) => ['i64.eq', bits, ['i64.const', k]]
     const nonNumericTag = ['if', ['result', 'f64'], is(NULL_NAN),
-      ['then', emitTag('[object Null]')],
+      ['then', emitTag('Null')],
       ['else', ['if', ['result', 'f64'], is(UNDEF_NAN),
-        ['then', emitTag('[object Undefined]')],
+        ['then', emitTag('Undefined')],
         ['else', ['if', ['result', 'f64'], is(nanPrefixHex()),
-          ['then', emitTag('[object Number]')],
+          ['then', emitTag('Number')],
           ['else', ['if', ['result', 'f64'], ['i32.or', is(TRUE_NAN), is(FALSE_NAN)],
-            ['then', emitTag('[object Boolean]')],
+            ['then', emitTag('Boolean')],
             ['else', pointerTag]]]]]]]]
     return block64(
       ['local.set', `$${value}`, asF64(emit(obj))],
       ['if', ['result', 'f64'],
         ['f64.eq', ['local.get', `$${value}`], ['local.get', `$${value}`]],
-        ['then', emitTag('[object Number]')],
+        ['then', emitTag('Number')],
         ['else', nonNumericTag]])
   }
+  ctx.core.emit.__builtin_of = (obj) => builtinOf(obj, builtinLayouts(), (name) => name)
+  // What tells the builtin of an object: the pointer's type and aux, the layout's id among them.
+  ctx.core.emit.__builtin_kind = (v) => typed(['i32.and', ['i32.wrap_i64', ['i64.shr_u', asI64(asF64(emit(v))), ['i64.const', LAYOUT.AUX_SHIFT]]], ['i32.const', LAYOUT.TAG_MASK << LAYOUT.TAG_SHIFT - LAYOUT.AUX_SHIFT | LAYOUT.AUX_MASK]], 'i32')
   // Inherited object methods retain their own contracts: toString reports
   // the object tag instead of invoking valueOf through general coercion.
   const objectMethod = build => (obj, ...ignored) => withIgnoredArgs(obj, ignored, build)

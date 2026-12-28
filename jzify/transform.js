@@ -21,7 +21,7 @@ const TYPED_ARRAYS = new Set(['Float64Array','Float32Array','Float16Array','Int3
 
 // Runtime tags distinguish these constructors, including sibling Error classes.
 // Keep them in prepare/emit instead of folding them by broad object shape.
-const CORE_INSTANCEOF_ALLOW = new Set(['Array', 'Map', 'Set', 'ArrayBuffer', 'DataView', 'RegExp', ...TYPED_ELEM_NAMES, 'Float16Array', 'Uint8ClampedArray', ...ERR_CLASS_NAMES])
+const CORE_INSTANCEOF_ALLOW = new Set(['Array', 'Map', 'Set', 'ArrayBuffer', 'DataView', 'RegExp', 'Date', ...TYPED_ELEM_NAMES, 'Float16Array', 'Uint8ClampedArray', ...ERR_CLASS_NAMES])
 
 // What the program constructs (ctx.transform.constructs): a value that may be any function, and a function a `new` of
 // which makes an instance. One of each and the closed model, where `new` of a value calls it, is not the program's.

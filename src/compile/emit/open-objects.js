@@ -47,7 +47,7 @@ export const isAccessorIR = (bits) => ['i64.eq', ['i64.and', bits, ['i64.const',
 export function heldMember(recv, key, own) {
   if (!ctx.transform.open || !openObjects()) return own
   inc('__linked_value')
-  return typed(['f64.reinterpret_i64', ['call', '$__linked_value', asI64(emit(recv)), asI64(emit(key)), asI64(own), ['i64.const', TOMB_NAN]]], 'f64')
+  return typed(['f64.reinterpret_i64', ['call', '$__linked_value', asI64(emit(recv)), asI64(emit(key)), asI64(own), ['i64.const', TOMB_NAN], ['i32.const', 0]]], 'f64')
 }
 
 /** Whether `obj.prop` may be one: a define may name it, and the summary holds the value to no kind. An object kept as its

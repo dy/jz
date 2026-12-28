@@ -519,3 +519,16 @@ test('Date: an invalid time value throws from toISOString and reads "Invalid Dat
       is(mod[name](x), host[name](x), `${name}(${x}) O${optimize}`)
   }
 })
+
+// ECMA-262 13.10.2: a Date is told by its layout, a class over Date by its own
+test('Date: `x instanceof Date` of a value of any kind', () => {
+  for (const src of [
+    `export let f = () => { const v = [new Date(0), {}, 1, null, undefined, 'a', [1], new Map(), new Error('a')]; return v.map((x) => x instanceof Date).join() }`,
+    `export let f = () => { const d = new Date(5); return d instanceof Date ? d.getTime() : -1 }`,
+    `export let f = () => { const f = (x) => x instanceof Date ? x.getTime() : typeof x === 'number' ? x + 1 : -1; return [f(new Date(7)), f(3), f('a')].join() }`,
+    `export let f = () => { class D extends Date {} const v = [new D(4), new Date(1), {}]; return v.map((x) => (x instanceof Date) + ',' + (x instanceof D)).join() }`,
+    `export let f = () => { const clone = (o) => o instanceof Date ? new Date(o.getTime()) : Array.isArray(o) ? o.map(clone) : o && typeof o === 'object' ? Object.fromEntries(Object.entries(o).map(([k, v]) => [k, clone(v)])) : o; const c = clone({ a: new Date(9), b: [new Date(8), 2] }); return [c.a.getTime(), c.b[0].getTime(), c.b[1]].join() }`,
+    `export let f = () => { const o = { a: 1 }; return o instanceof Date }`,
+    `export let f = () => { const f = (x) => { const d = x > 1 ? new Date(x) : null; return !(d instanceof Date) }; return [f(3), f(0)].join() }`,
+  ]) for (const optimize of levels(0, 2, 3)) is(jz(src, { optimize }).exports.f(), oracle(src).f(), `${optimize}: ${src}`)
+})

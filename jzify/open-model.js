@@ -66,9 +66,8 @@ for (const n of ERR_CLASS_NAMES) MAKES[n] = () => errorMake(n)
 for (const n of ['Map', 'Set', 'WeakMap', 'WeakSet', 'WeakRef', 'Promise', 'ArrayBuffer', 'SharedArrayBuffer', 'EventTarget']) MAKES[n] = () => one(n)
 for (const n of ['Event', 'CustomEvent', 'DOMException']) MAKES[n] = () => errorMake(n)
 for (const n of TYPED_CTORS) MAKES[n] = () => '__' + n
-// (`instanceof` of these asks the value's own kind; of the others nothing at run time tells one)
-const TESTED = new Set(['Array', 'Map', 'Set', 'Promise', 'ArrayBuffer', 'DataView', 'RegExp', 'Object', 'Function', 'EventTarget', 'Event', 'CustomEvent', 'DOMException',
-  ...ERR_CLASS_NAMES, ...[...TYPED_CTORS].filter(n => !n.startsWith('Big'))])
+// (a value's own bits tell the builtin it is of but for these, classes of the bundled modules)
+const TESTED = new Set(['EventTarget', 'Event', 'CustomEvent', 'DOMException'])
 const baseOf = (n) => n !== 'Error' && ERR_CLASS_NAMES.includes(n) || n === 'DOMException' ? 'Error' : n === 'CustomEvent' ? 'Event' : n === 'Object' ? null : 'Object'
 /** Whether the open model holds the builtin `name` as a value. */
 const heldBuiltin = (name) => Object.hasOwn(MAKES, name)

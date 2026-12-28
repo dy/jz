@@ -183,6 +183,13 @@ export function emitInstanceof(a, rhs) {
     ctx.module.include('regex'); inc('__is_regexp')
     return typed(['call', '$__is_regexp', asI64(storedValue(a))], 'i32')
   }
+  if (rhs === 'Date') {
+    const vt = valTypeOf(a)
+    if (vt != null && vt !== VAL.OBJECT && !mayBeMissing(a)) return foldInstanceof(emit(a), vt === VAL.DATE)
+    ctx.module.include('date')
+    const t = temp('einst'), recv = () => typed(['local.get', `$${t}`], 'f64')
+    return typed(['block', ['result', 'i32'], ['local.set', `$${t}`, storedValue(a)], isOneLayout(recv, [ctx.schema.ensureDateSid()])], 'i32')
+  }
   if (rhs === 'Object') {
     const vt = valTypeOf(a)
     const tags = tagsOf(ctx.summary?.at(ctx.func.current).kindOfExpr(a) ?? 0)

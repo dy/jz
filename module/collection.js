@@ -409,6 +409,7 @@ export default (ctx) => {
     __dyn_get_t_h: () => !openObjects() ? dynGetDeps() : ctx.transform.open ? ['__linked_own', '__linked_value'] : ['__dyn_get_own', '__held_value'],
     __held_value: () => ctx.transform.open ? ['__linked_own', '__linked_value', '__str_hash'] : [],
     __dyn_get_own: () => dynGetDeps(),
+    __dyn_get_own_m: () => dynGetDeps(),
     __dyn_get_t_hm: () => [...viewDeps('__view_get'), ...(recordsOn() ? ['__rec_get'] : []), ...builtinPropDeps(), '__is_str_key', '__schema_slot_h', '__schema_value', '__ihash_get_local', '__key_eq', '__is_nullish', '__hash_get_local_hm', '__str_arr_idx', '__str_length', '__ptr_aux', ...(ctx.linkDemand.typedProperties ? ['__typed_str_idx', '__typed_prop_get', '__len', ctx.plans.bigint ? '__typed_idx_tagged' : '__typed_idx'] : [])],
     __dyn_has: ['__dyn_get_t_hm', '__ptr_type', '__str_hash', '__is_str_key', '__to_key'],
     __dyn_has_chain: ['__dyn_has', '__dyn_get_t_h', '__ptr_type'],
@@ -2217,19 +2218,20 @@ export default (ctx) => {
   // deletedSlotWat). The presence probe (`presence`) reads a marked slot as a
   // miss and any other slot, undefined included, as present: `'a' in {a:
   // undefined}`.
-  const buildObjectSchemaArm = (presence = false) => (ctx.schema.list.length > 0 || ctx.core.includes.has('__jp_obj')) ? `
+  // (the slot feeds the reading site's inline cache, optimize/devirt.js, which `__clear` empties as it reissues the ids JSON.parse registered)
+  const icFound = `(global.set $__ic_found_slot (local.get $idx))
+               (global.set $__ic_found_hi (i64.and (local.get $obj) (i64.const ${OBJECT_SCHEMA_HI_MASK})))
+               `
+  const buildObjectSchemaArm = (presence = false, absent = presence) => (ctx.schema.list.length > 0 || ctx.core.includes.has('__jp_obj')) ? `
     (if (i32.and (i32.eq (local.get $type) (i32.const ${PTR.OBJECT}))
                  (i32.ne (global.get $__schema_tbl) (i32.const 0)))
       (then
         (local.set $idx (call $__schema_slot_h (local.get $obj) (local.get $key) (local.get $h)))
         (if (i32.ge_s (local.get $idx) (i32.const 0))
-          (then ${!presence
-            ? `${lean ? '' : `;; the slot feeds the reading site's inline cache (optimize/devirt.js), which
-               ;; \`__clear\` empties as it reissues the ids JSON.parse registered
-               (global.set $__ic_found_slot (local.get $idx))
-               (global.set $__ic_found_hi (i64.and (local.get $obj) (i64.const ${OBJECT_SCHEMA_HI_MASK})))`}
+          (then ${!presence && !absent
+            ? `${lean ? '' : icFound}
                (return (call $__schema_value (local.get $obj) (local.get $idx) (i64.load (i32.add (local.get $off) (i32.shl (local.get $idx) (i32.const 3))))))`
-            : `(local.set $val (call $__schema_value (local.get $obj) (local.get $idx) (i64.load (i32.add (local.get $off) (i32.shl (local.get $idx) (i32.const 3))))))
+            : `${presence || lean ? '' : icFound}(local.set $val (call $__schema_value (local.get $obj) (local.get $idx) (i64.load (i32.add (local.get $off) (i32.shl (local.get $idx) (i32.const 3))))))
                (local.set $dmask ${deletedMaskWat('$off')})
                (return (select (i64.const ${TOMB_NAN}) (local.get $val) ${deletedSlotWat('$dmask', '$idx', '$val')}))`}))
         ${!viewsOn() ? '' : !presence ? `
@@ -2362,8 +2364,10 @@ export default (ctx) => {
   // outside the schema. Each miss return is `${miss}`; the durable sidecar
   // probe takes the lookup whose own miss matches (`__hash_get_local_h` /
   // `_hm`).
-  const dynGetBody = (name, missNan, sidecarGet) => {
-    const presence = missNan !== UNDEF_NAN
+  // `missNan` for none: a read's undefined or, for one that is asked whether there is a value too, TOMB, a value's own
+  // bits otherwise; `presence` asks that alone, and gives some value for one there is.
+  const dynGetBody = (name, missNan, sidecarGet, presence = missNan !== UNDEF_NAN) => {
+    const absent = missNan !== UNDEF_NAN
     const miss = `(i64.const ${missNan})`
     // Whether the key's first code unit is a digit, read in place: an
     // identifier key skips the canonical index parse.
@@ -2407,7 +2411,8 @@ export default (ctx) => {
       (then ${presence ? '(i64.const 0)' : '(i64.reinterpret_f64 (f64.convert_i32_u (call $__closure_length (local.get $obj))))'})
       (else ${fallback}))`
     if (!presence && ctx.schema.regexSids.size) fallback = `(block (result i64)
-      (local.set $val (call $__regex_prop (local.get $obj) (local.get $key)))
+      (local.set $val (if (result i64) (i32.eq (local.get $type) (i32.const ${PTR.OBJECT}))
+        (then (call $__regex_prop (local.get $obj) (local.get $key))) (else (i64.const ${TOMB_NAN}))))
       (if (result i64) (i64.ne (local.get $val) (i64.const ${TOMB_NAN}))
         (then (local.get $val)) (else ${fallback})))`
     const hasFallback = fallback !== miss
@@ -2421,7 +2426,7 @@ export default (ctx) => {
     return `(func $${name} (param $obj i64) (param $key i64) (param $type i32) (param $h i32) (result i64)
     (local $props i64) (local $off i32) (local $val i64)
     (local $poff i32) (local $pcap i32) (local $pend i32) (local $idx i32) (local $slot i32) (local $tries i32)
-    ${presence ? '(local $dmask i32)' : ''}
+    ${absent ? '(local $dmask i32)' : ''}
     ;; Real-number receiver, f===f since pointers are NaN-boxed, has no props: bail
     ;; before treating its bits as a heap offset -- a number's own dot/bracket
     ;; read stays undefined, not OOB.
@@ -2458,16 +2463,16 @@ export default (ctx) => {
               (then (return (i64.const 0))))))` : ''}
         (return ${miss})))
     (local.set $off (i32.wrap_i64 (i64.and (local.get $obj) (i64.const ${LAYOUT.OFFSET_MASK}))))
-    ${buildObjectSchemaArm(presence)}
+    ${buildObjectSchemaArm(presence, absent)}
     ${ctx.linkDemand.typedProperties ? `(if (i32.eq (local.get $type) (i32.const ${PTR.TYPED}))
       (then
         ;; Reads only distinguish valid indices from property lookups. Invalid
         ;; canonical numeric keys cannot have sidecar entries: stores reject them.
         ;; Value readers own their bounds check; presence does not read an element.
-        (local.set $idx (call $__typed_str_idx (local.get $key)))
+        (local.set $idx (if (result i32) ${digitLead} (then (call $__typed_str_idx (local.get $key))) (else (i32.const -1))))
         (if (i32.ge_s (local.get $idx) (i32.const 0))
           (then
-            ${presence ? `(if (i32.ge_u (local.get $idx) (call $__len (local.get $obj))) (then (return ${miss})))` : ''}
+            ${absent ? `(if (i32.ge_u (local.get $idx) (call $__len (local.get $obj))) (then (return ${miss})))` : ''}
             (return ${presence ? '(i64.const 0)' : `(i64.reinterpret_f64 (call $${ctx.plans.bigint ? '__typed_idx_tagged' : '__typed_idx'} (local.get $obj) (local.get $idx)))`})))))` : ''}
 
     ;; Nullish atoms have no receiver; reject before header or sidecar reads.
@@ -2509,7 +2514,8 @@ export default (ctx) => {
             (if (i32.ge_s (local.get $idx) (i32.const 0))
               (then
                 (if (i32.lt_u (local.get $idx) (i32.load (i32.sub (local.get $off) (i32.const 8))))
-                  (then (return ${presence ? '(i64.load (i32.add (local.get $off) (i32.shl (local.get $idx) (i32.const 3))))' : '(i64.reinterpret_f64 (call $__arr_value (f64.load (i32.add (local.get $off) (i32.shl (local.get $idx) (i32.const 3))))))'})))
+                  (then ${absent && !presence ? `(if (i64.eq (i64.load (i32.add (local.get $off) (i32.shl (local.get $idx) (i32.const 3)))) (i64.const ${TOMB_NAN})) (then (return ${miss})))
+                    ` : ''}(return ${presence ? '(i64.load (i32.add (local.get $off) (i32.shl (local.get $idx) (i32.const 3))))' : '(i64.reinterpret_f64 (call $__arr_value (f64.load (i32.add (local.get $off) (i32.shl (local.get $idx) (i32.const 3))))))'})))
                 (return ${miss})))))))
     ;; DURABLE-RECEIVER POLICY: a receiver allocated at/below the post-init
     ;; high-water mark (__heap_reset) outlives _clear, but a sidecar CREATED
@@ -2690,17 +2696,18 @@ export default (ctx) => {
   ctx.core.stdlib['__dyn_get_t_h'] = () => !openObjects() ? dynGetBody('__dyn_get_t_h', UNDEF_NAN, '__hash_get_local_h')
     : `(func $__dyn_get_t_h (param $obj i64) (param $key i64) (param $type i32) (param $h i32) (result i64)
     ${ctx.transform.open
-      ? `(call $__linked_value (local.get $obj) (local.get $key) (call $__linked_own (local.get $obj) (local.get $key) (local.get $h)) (i64.const ${UNDEF_NAN}))`
+      ? `(call $__linked_value (local.get $obj) (local.get $key) (call $__linked_own (local.get $obj) (local.get $key) (local.get $h)) (i64.const ${UNDEF_NAN}) (local.get $h))`
       : '(call $__held_value (local.get $obj) (local.get $key) (call $__dyn_get_own (local.get $obj) (local.get $key) (local.get $type) (local.get $h)))'})`
   ctx.core.stdlib['__held_value'] = () => `(func $__held_value (param $obj i64) (param $key i64) (param $val i64) (result i64)
     (if (result i64) ${print(isHeldIR(['local.get', '$val']))}
       (then ${ctx.transform.open
         ? `(call $__linked_value (local.get $obj) (local.get $key)
           (if (result i64) (i64.eq (local.get $val) (i64.const ${UNDEF_NAN})) (then (call $__linked_own (local.get $obj) (local.get $key) (call $__str_hash (local.get $key)))) (else (local.get $val)))
-          (i64.const ${UNDEF_NAN}))`
+          (i64.const ${UNDEF_NAN}) (i32.const 0))`
         : `(i64.reinterpret_f64 (call $${heldReader()} (f64.reinterpret_i64 (local.get $obj)) (f64.reinterpret_i64 (local.get $key)) (f64.reinterpret_i64 (local.get $val))))`})
       (else (local.get $val))))`
   ctx.core.stdlib['__dyn_get_own'] = () => dynGetBody('__dyn_get_own', UNDEF_NAN, '__hash_get_local_h')
+  ctx.core.stdlib['__dyn_get_own_m'] = () => dynGetBody('__dyn_get_own_m', TOMB_NAN, '__hash_get_local_hm', false)
   ctx.core.emit.__o_own = (obj, key) => {
     if (isLiteralStr(key)) {
       inc('__dyn_get_own', '__ptr_type')
