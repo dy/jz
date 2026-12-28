@@ -80,7 +80,7 @@ import { synthesizeAccessorCall } from './emit/accessor-call.js'
 import { synthesizeToJSON } from './emit/to-json.js'
 import { settleViews, rowView } from '../../module/schema.js'
 import { instrumentHelperCallsites } from '../helper-counters.js'
-import { isExported, exportNamesOf, hostReadsObjects } from './func-exports.js'
+import { isExported, isProgramExport, exportNamesOf, hostReadsObjects } from './func-exports.js'
 import { paramValueOnly } from './param-numeric.js'
 import { ensureThrowRuntime } from './throw-runtime.js'
 import { buildInternTable } from './intern-table.js'
@@ -251,6 +251,7 @@ export function assemble(ast, profiler) {
     const summary = summarize(ast, {
       checkpoint: phaseCheckpoint(),
       inits: ctx.module.moduleInits, funcs: ctx.funcs.list, schemas: ctx.schema.list, brandOf: ctx.schema.brandOf, classes: ctx.transform.classes, accessors: ctx.transform.literalAccessorNames, hidden: ctx.schema.hidden, exported: isExported,
+      answers: isProgramExport,   // the exports whose results the host takes; it reads a promise's value, by the runtime's own, where it holds the promise
       registerLayouts: discover ? registerLayouts : null,
       boundSchema: (name) => ctx.schema.poisoned?.has(name) ? undefined : ctx.schema.vars.get(name),   // the binding's schema a declared literal is allocated with (module/object.js `{}`)
       imports: new Map(ctx.module.imports.filter(imp => imp[3]?.[0] === 'func').map(imp => imp[3][1].replace(/^\$/, '')).map(name => [name, ctx.module.hostImportValTypes.get(name) ?? null])),

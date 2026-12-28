@@ -34,6 +34,7 @@ import {
   synthesizeComputedDispatchCallSites, synthesizeMemberDispatchCallSites, readonlyParamReps, freezeCallSites,
   assertProgramFactsShape,
 } from '../program-facts.js'
+import { seedBigints, settleBigints } from '../program-facts/bigints.js'
 import { buildProgramIndex, releaseLiftedAddressTakenNames } from '../program-index.js'
 import narrowSignatures, {
   specializeBimorphicTyped, specializeValKindDichotomy, confirmFedSites, speculateTypedParams, refineDynKeys,
@@ -150,6 +151,7 @@ export default function plan(ast, profiler, summarize) {
   const typeExports = (open) => t('applyExportTypedArrayAbi', () => applyExportTypedArrayAbi(programFacts.paramReps, programFacts.callSites, programFacts.programIndex.addressTaken, open))
 
   const steps = [
+    () => t('seedBigints', () => seedBigints(ast)),
     // The module globals' kinds are the summary's, whole-program from the start:
     // a NUMBER global reaches inferModuleIntGlobals's candidacy below.
     () => t('moduleGlobalKinds', () => moduleGlobalKinds(ctx.summary)),
@@ -447,7 +449,7 @@ export default function plan(ast, profiler, summarize) {
       seedResultKinds()
       strictBoundaryTypeCheck(programFacts)
       adviseProgram(programFacts)
-      ctx.plans.bigint = programFacts.hasBigint === true
+      settleBigints(ast, programFacts.programIndex.reachableForLowering)
       programFacts.paramReps = programFacts.paramReps.raw
       settled = true
     },
@@ -534,7 +536,7 @@ export default function plan(ast, profiler, summarize) {
       addressTaken: programFacts.programIndex.addressTaken,
     })),
     () => { clearBodyFacts(); strictBoundaryTypeCheck(programFacts); adviseProgram(programFacts) },
-    () => { ctx.plans.bigint = programFacts.hasBigint === true },
+    () => t('settleBigints', () => settleBigints(ast, programFacts.programIndex.reachableForLowering)),
     // Restore the real, writable Map before returning (see the freeze-point
     // comment above): compile/index.js's own post-plan() emit phase
     // (specializeUnionCursorParams) mutates programFacts.paramReps directly and

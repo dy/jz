@@ -729,7 +729,7 @@ function emitElementStore(arr, idx, val, node) {
   // An array element is a tagged slot whatever the census says of the
   // array's elements: a BigInt is stored boxed here as by push/unshift/
   // fill/map (the plan's storage-write edge), and every read of it unboxes
-  // at its i64 consumer (ir/bigint.js readI64MayUnbox, isTaggedElemRead).
+  // at its i64 consumer (ir/bigint.js readI64MayUnbox).
   // BigInt retirement Slice 1 (.work/archive/bigint-retirement-design.md §4): a
   // PROVEN TYPED receiver (BigInt64Array/BigUint64Array, `lookupValType(arr)
   // === 'typed'`, mirroring branch 5's own proven-ctor check below) is the

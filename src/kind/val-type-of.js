@@ -26,7 +26,7 @@ import { literalTruthiness, nullishArm } from './lattice.js'
 import { censusMaybeUndefinedKind, censusMaybeUndefined } from './dict-census.js'
 import { valOf as summaryVal, contractVal } from '../summary/index.js'
 import { typedIndexKnown, kindInBounds } from '../type/canonical-bounds.js'
-import { K, NUMBER, TAGS, NULL_BITS, UNKNOWN, bitOf, hasTag, tagOf, tagsOf, paramOf, core, onlyMissing, mayName } from '../summary/kind.js'
+import { K, NUMBER, TAGS, NULL_BITS, UNKNOWN, bitOf, tagOf, tagsOf, paramOf, core, onlyMissing, mayName } from '../summary/kind.js'
 import { jsonConstString, spreadMergeResolves } from './shape.js'
 import { COMPOUND_OPS, spreadExclusions } from '../ast.js'
 import { flatSlotRaw } from '../compile/flat-slots.js'
@@ -306,12 +306,12 @@ VT['[]'] = (args, read) => {
     if (!typedElementKey(args[1], isPresentNumber(ctx, args[1])) && !typedNumberOrMissingKey(args[1])) return null
     const ctor = typedReceiverCtor(args[0])
     const elem = typedCtorElemValType(ctor)
-    // With no BigInt syntax in the whole program, every accepted host typed
-    // ingress is numeric (interop rejects evidence-free BigInt typed arrays),
-    // so an open ctor still has a closed NUMBER element domain. Preserve the
-    // numeric hot-path proof; BigInt-capable programs keep the kind open and
-    // use the tagged runtime reader.
-    return ctor ? elem : (!ctx.features.bigint ? VAL.NUMBER : null)
+    // In a program that makes no BigInt every typed array holds numbers, the
+    // host's too (interop.js takes no BigInt array without evidence of one), so an
+    // open ctor still has a closed NUMBER element domain. Preserve the numeric
+    // hot-path proof; a program with BigInts keeps the kind open and uses the
+    // tagged runtime reader.
+    return ctor ? elem : (!ctx.plans.ownBigint ? VAL.NUMBER : null)
   }
   // Indexed read on a STRING returns a 1-char string (SSO at runtime), or its length under a key that may be a name.
   if (recvVt === VAL.STRING) return view && mayName(view.kindOfExpr(args[1]) ?? 0) ? null : VAL.STRING
@@ -423,57 +423,21 @@ VT['.'] = (args) => {
   return null
 }
 
-// Arithmetic expressions: BigInt if either operand is BigInt, else number.
-// The rule of the arithmetic and bitwise operators, each operand typed once: a
-// chain's type is one walk down it (typed again by a second rule, 10,000
-// links never ended).
-// An operator the emitter forks by the run, no operand settling whether the
-// result is a Number or a BigInt (an element of an array holding both, a
-// parameter both reach): the result is a value of any kind and has no type. The
-// emitter's own test (compile/emit/bigint.js numericByRun), so the two agree.
-// Else a BigInt where an operand is typed one, or both are where present, and a Number.
-const numericVT = (unary) => (args) => {
-  const ta = valTypeOf(args[0]), tb = args[1] != null ? valTypeOf(args[1]) : undefined
-  if (ctx.bridge.byRun?.(args[0], args[1], ta, tb) === true) return null
-  const census = !unary && censusMaybeUndefinedKind(args[0]) === VAL.BIGINT && censusMaybeUndefinedKind(args[1]) === VAL.BIGINT
-  return census || ta === VAL.BIGINT || tb === VAL.BIGINT ? VAL.BIGINT : VAL.NUMBER
-}
-// Both operands' census generalizes VT['+']'s own both-census-BIGINT branch
-// (kept there, unchanged) to the other 8 arithmetic/bitwise ops: emit.js's
-// `bigIntJointDispatch` (see its own doc comment) makes their WASM
-// computation correct for this shape too. Same AND (never OR)
-// requirement as VT['+']/`bigIntDomainsCanMix`: a single census-BigInt
-// operand paired with an unproven/proven-NUMBER other side must NOT
-// upgrade — that combination resolves via `bigIntJointDispatch`'s own
-// runtime branch (may genuinely throw or yield a real Number), never a
-// static BIGINT claim. Excludes `u-`, a unary operator.
-for (const op of NUMERIC_BINARY_OPS) if (op !== 'u-') VT[op] = numericVT(false)
+// An arithmetic or a bitwise operator: a BigInt, a Number, or neither for certain where the run decides (the emitter's
+// own rule, compile/emit/bigint.js numericType). Each operand is typed once: a chain's type is one walk down it (typed
+// again by a second rule, 10,000 links never ended).
+const numericVT = (args) => ctx.bridge.numericType(args[0], args[1] ?? undefined, valTypeOf(args[0]), args[1] != null ? valTypeOf(args[1]) : undefined)
+for (const op of NUMERIC_BINARY_OPS) VT[op] = numericVT
 // Member updates preserve BigInt; all other primitive operands become Number.
 // An object may return either numeric kind from its conversion hook.
 VT['+1'] = VT['-1'] = (args) => {
   const kind = valTypeOf(args[0])
   return kind === VAL.BIGINT ? VAL.BIGINT : kind == null || kind === VAL.OBJECT ? null : VAL.NUMBER
 }
-// `~`, `++`, `--`, `**` preserve/propagate BigInt…
-const numericUnaryVT = (args) =>
-  valTypeOf(args[0]) === VAL.BIGINT || (args[1] != null && valTypeOf(args[1]) === VAL.BIGINT) ? VAL.BIGINT : VAL.NUMBER
-for (const op of NUMERIC_UNARY_OPS) VT[op] = numericUnaryVT
-// A step of an operand the emitter has no type for, which the summary lists a BigInt among (a
-// kind it bounds): a BigInt or a Number, by the value it meets. No type: the test is the step
-// emitter's own for its generic step (compile/emit/incdec.js numericStep).
-VT['++'] = VT['--'] = (args) => {
-  if (valTypeOf(args[0]) == null) {
-    const k = ctx.summary?.at(ctx.func.current)?.kindOfExpr(args[0])
-    if (k != null && (k & bitOf(K.BIGINT)) !== 0 && tagsOf(k) !== TAGS) return null
-  }
-  return numericUnaryVT(args)
-}
-/** Whether an operand typed a BigInt holds null or undefined too where the program gives it one (what a
- *  function answers besides): `-v` and `~v` are then a Number or a BigInt by the run. An element past a
- *  typed array's end is no such value: hashing code pays for none. */
-export const givenNull = (node) => hasTag(ctx.summary?.at(ctx.func.current)?.kindOfExpr(node) ?? K.NONE, K.NULLISH) && !ctx.func.refinements?.get(node)?.notNullish
+// `**` propagates a BigInt; `~`, `++` and `--` answer their one operand's (a step's second is the local its old value goes to)
+VT['**'] = (args) => valTypeOf(args[0]) === VAL.BIGINT || valTypeOf(args[1]) === VAL.BIGINT ? VAL.BIGINT : VAL.NUMBER
+VT['~'] = VT['++'] = VT['--'] = (args) => numericVT([args[0]])
 // …while `>>>` and unary-plus throw on bigint operands so they always yield Number.
-VT['u-'] = VT['~'] = numericVT(true)
 VT['>>>'] = VT['u+'] = () => VAL.NUMBER
 VT.nan = () => VAL.NUMBER   // parse.js's self-describing `NaN` marker
 
@@ -509,15 +473,9 @@ VT['+'] = (args) => {
   // typed array, a Map, a function (`[] + []` is '', `[1] + 2` is '12').
   if (STRINGISH_KINDS.has(ta) || STRINGISH_KINDS.has(tb))
     return STRINGISH_KINDS.has(ta) && !stringMayMiss(args[0]) || STRINGISH_KINDS.has(tb) && !stringMayMiss(args[1]) ? VAL.STRING : null
-  // Beside a BigInt, a side that may be a string joins it as text: the sum is
-  // the run's to decide, the emitter's generic one (compile/emit/bigint.js joinsBigint).
-  if (ta === VAL.BIGINT && tb === VAL.BIGINT) return VAL.BIGINT
-  if (ta === VAL.BIGINT || tb === VAL.BIGINT)
-    return ctx.bridge.joinsBigint?.(ta === VAL.BIGINT ? args[1] : args[0], ta === VAL.BIGINT ? tb : ta) === true ? null : VAL.BIGINT
-  // A BigInt payload on both operands selects the joint runtime dispatch.
-  // One unknown operand alone does not prove that both domains agree.
-  if (censusMaybeUndefinedKind(args[0]) === VAL.BIGINT && censusMaybeUndefinedKind(args[1]) === VAL.BIGINT)
-    return VAL.BIGINT
+  // Where a side may be a BigInt: a BigInt, a Number, or the run's to decide.
+  const big = ctx.bridge.sumType(args[0], args[1], ta, tb)
+  if (big !== undefined) return big
   // An unknown side: the program summary's kind over the whole program when
   // it proves one; else a bare name the numeric demand pass denied (a read of
   // it neither converts nor is compatible: a container store, a return)

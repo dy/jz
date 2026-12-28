@@ -43,7 +43,6 @@ export function resolveImportMeta(spec) {
 export function recordModuleInitFacts(root) {
   const facts = ctx.module.initFacts ||= {
     dynVars: new Set(), dynWriteVars: new Set(), anyDyn: false, hasSchemaLiterals: false,
-    hasBigint: false,
     hasFuncValue: false, timerNames: new Set(),
     maxDef: 0, maxCall: 0, maxHanded: 0, maxRestSlots: 0, hasRest: false, hasSpread: false,
     writtenProps: new Set(), literalWriteKeys: new Map(),

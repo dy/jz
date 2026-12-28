@@ -118,7 +118,6 @@ function createFunctions() {
     builtinMethodReaders: null, // property name → prepared native method-value reader and receiver sites
     protoMemberSites: null, // [scope, receiver] of each `call`/`apply`/`bind` read as a value (module/function.js protoMember)
     runtimeRoots: new Set(), // prepared functions called by runtime kernels
-    primitiveArgs: new Set(), // std exports the host calls with primitives only (std/index.js STD_PRIMITIVE_EXPORTS)
     noProto: new Set(),     // functions with no `prototype` (an arrow, a method, an async function: jzify prototypeless)
     // Fixed-rest variants precede ProgramIndex: { variant, origin, kind }.
     // ProgramIndex consumes this queue once; later variants register directly.
@@ -865,15 +864,10 @@ export function reset(proto, globals, bridge) {
     sso: true,        // Short ASCII string packing. Default on; flip off to A/B the heap-only path.
 
     // PROGRAM
-    bigint: false,    // BigInt construction anywhere (tagged literal / BigInt() call — prep()'s
-                      // scan). Gates ir.js toNumF64's carrier check. MUST be seeded, not an
-                      // absent key: the self-compiled kernel's absent-dyn-key read misfired
-                      // truthy, turning the carrier gate ON for pure-number programs and
-                      // exporting subnormals as bigint carriers (-5e-324 → -1, data.js pins).
     error: false,     // A jz Error/TypeError/…/EvalError value ever gets constructed
                       // (`new X(...)` or bare `X(...)`, any of the 7 built-in classes)
                       // anywhere in the program — prep()'s universal per-node scan sets
-                      // it, same order-independence reason as `bigint` above (a template
+                      // it, so that it holds whatever the order of the text (a template
                       // literal stringifying a caught Error can textually precede the
                       // `new Error(...)` site that proves an Error schema exists at all).
                       // Gates src/ir.js toStrI64's Error-schema arm: false everywhere in
@@ -975,7 +969,8 @@ export function reset(proto, globals, bridge) {
     functions: new WeakMap(),     // prepared function record → opaque FunctionPlan handle
     functionData: new WeakMap(),  // handle → linearly-owned ordinary-function facts
     functionWorking: new WeakMap(), // handle → linearly-owned closure/start ActiveFunction frame
-    bigint: false,                // whether the program may hold a BigInt (program-facts' census), set as the plan ends
+    bigint: false,                // whether the program may hold a BigInt (program-facts/bigints.js)
+    ownBigint: false,             // whether it makes one itself
     typedStorage: new WeakMap(), // function/start/closure identity → opaque TypedStoragePlan handle
     typedStorageData: new WeakMap(), // handle → frozen typed receiver/result facts (typed-storage-plan.js only)
     typedStorageProgram: { initialized: false, calls: new Map(), info: new Map(), summary: null, hasTypedFields: false },

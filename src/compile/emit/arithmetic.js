@@ -5,7 +5,7 @@
  */
 
 import { ctx, inc, LAYOUT } from '../../ctx.js'
-import { asF64, asI32, block64, coerceAtomsToNum, coerceNullishToNum, ownBigintBox, emitNum, f64rem, isGlobal, isLit, isPureIR, litVal, missToNaN, numberCarrierIR, readI64, storedElement, temp, tempI32, tempI64, toNumF64, toStrI64, typed, withTemp } from '../../ir.js'
+import { asF64, asI32, block64, coerceAtomsToNum, coerceNullishToNum, ownBigintBox, emitNum, f64rem, isGlobal, isLit, isPureIR, litVal, missToNaN, numberCarrierIR, storedElement, temp, tempI32, tempI64, toNumF64, toStrI64, typed, withTemp } from '../../ir.js'
 import { MUTATE_OPS, some, isReassigned, walkAst, literalNumber, ACCESSOR_GET } from '../../ast.js'
 import { censusMaybeUndefinedKind, isPresentNumber, isPresentString, numericDenied, valTypeOf, stringMayMiss } from '../../kind.js'
 import { VAL, mayBeUndefined, repOf } from '../../reps.js'
@@ -161,9 +161,7 @@ const counterRanges = (body) => {
   return m
 }
 import { storedValue } from '../../bridge.js'
-import {
-  bigIntDivIR, bigIntDomainsCanMix, bigIntJointDispatch, bigIntOperand, bigIntUnary, bigintMixReject, bigintResult, hasBigintDomain, joinsBigint,
-} from './bigint.js'
+import { bigIntBinary, bigIntDivIR, bigIntUnary } from './bigint.js'
 import { emit, emitBoolStr, tryConcatChain } from './dispatch.js'
 import {
   addBoundedFaithful, addFitsI32, addLiteralFitsI32, addRangeFitsI32, mulBoundedFaithful, mulFitsI32, mulRangeFitsI32, subLiteralFitsI32, subRangeFitsI32,
@@ -266,18 +264,8 @@ export const stripCanon = (v) => {
 
 /** Emit unary negation: constant-fold, or i32 sub from 0 / f64.neg. */
 const emitNeg = (a) => {
-  // BigInt operands (literal or otherwise) always carry VAL.BIGINT statically —
-  // a bigint LITERAL is the self-describing `['bigint', decimalStr]` node
-  // (kind.js VT.bigint), never a raw `[null, number]` node (audit P0-2: the
-  // parser tags bigint literals structurally, off the source `n` suffix, so
-  // there's no longer a bit-pattern to conflate with a genuine subnormal
-  // NUMBER literal here — see parse.js). No magnitude heuristic needed for
-  // literals; the runtime magnitude heuristic (emit.js TYPEOF.bigint) remains
-  // for genuinely dynamic/unknown-kind values, a separate, real carrier limit.
-  // Use the full summary kind as well as legacy value-type evidence so a
-  // present-or-undefined BigInt producer still takes the branch-aware path.
-  if (hasBigintDomain(a))
-    return bigIntUnary(a, i64v => ['i64.sub', ['i64.const', 0], i64v], v => ['f64.neg', v])
+  const big = bigIntUnary(a, x => ['i64.sub', ['i64.const', 0], x], x => ['f64.neg', x])
+  if (big) return big
   const v = emit(a)
   // `.unsigned` carries its uint32 value as a signed i32 bit pattern (litVal/i32.sub
   // both read that raw pattern), so negating either fast path directly negates the
@@ -546,21 +534,8 @@ export const arithmeticOps = {
       if (cfB) return typed(ctx.abi.string.ops.concatRaw(strI64(a), strOperand(vtB, b), ctx), 'f64')
       return typed(ctx.abi.string.ops.cat(strOperand(vtA, a), strOperand(vtB, b), ctx), 'f64')
     }
-    // §14 point 4: joint runtime-domain dispatch (see its own doc comment
-    // above bigIntDomain) — `allowUnresolved=false`: a fully unresolved
-    // operand here could ALSO be a runtime STRING, which must still reach
-    // the STRING-coercion dispatch below, not this BigInt-only check.
-    if (bigIntDomainsCanMix(a, b, false)) {
-      bigintMixReject('+', a, b)
-      return bigIntJointDispatch(a, b,
-        (ia, ib) => ['i64.add', ia, ib],
-        (fa, fb) => typed(['f64.add', fa, fb], 'f64'), genericAdd)
-    }
-    if (hasBigintDomain(a) || hasBigintDomain(b)) {
-      bigintMixReject('+', a, b)
-      if (joinsBigint(a, valTypeOf(a)) || joinsBigint(b, valTypeOf(b))) return genericAdd(a, b, true)
-      return bigintResult(['i64.add', bigIntOperand(a), bigIntOperand(b)])
-    }
+    const big = bigIntBinary('+', a, b, (x, y) => ['i64.add', x, y], (x, y) => ['f64.add', x, y], genericAdd)
+    if (big) return big
     // A side the summary holds to a number or a missing value is no string and
     // no object: with the other a number the sum is numeric, the missing value
     // converted (null is 0, undefined NaN) behind the self-compare every real
@@ -686,35 +661,9 @@ export const arithmeticOps = {
     return typed(['f64.add', stripCanon(toNumF64(a, va)), stripCanon(toNumF64(b, vb))], 'f64')
   },
   '-': (a, b) => {
-    // §14 point 4: joint runtime-domain dispatch (see bigIntDomain's own doc
-    // comment) — binary form only; `b === undefined` here is unary minus
-    // (reached through this same table entry, see the plain OR-gate below),
-    // a single-operand op with no second domain to mix against.
-    // `f1c1256b`'s own pinned KNOWN-FAIL (`let x = BigInt(v); return x - w`,
-    // `w` a zero-evidence dynamic param) closes here: `valTypeOfWithLocals`
-    // (kind.js) already proves `x` BIGINT for the export-lane decode, but the
-    // WASM computation below still took `x`'s proof as license to treat `w`'s
-    // raw bits as an i64 carrier unconditionally, with no runtime check that
-    // `w` genuinely IS one — `bigIntDomainsCanMix`/`bigIntJointDispatch`
-    // (allowUnresolved=true — no STRING ambiguity for `-`, unlike `+`) close
-    // that gap the same way as the census-vs-census/census-vs-proven shapes.
-    if (b !== undefined && bigIntDomainsCanMix(a, b, true)) {
-      bigintMixReject('-', a, b)
-      return bigIntJointDispatch(a, b,
-        (ia, ib) => ['i64.sub', ia, ib],
-        (fa, fb) => typed(['f64.sub', fa, fb], 'f64'))
-    }
-    if (hasBigintDomain(a) || hasBigintDomain(b)) {
-      bigintMixReject('-', a, b)
-      // b===undefined here is UNARY minus (0n - a) reached through this same table
-      // entry — a single-operand op, so a maybeUndefined `a` decays to NaN in real
-      // JS, never a TypeError (see bigIntOperand's doc comment). Leave its asI64
-      // untouched; only the genuinely two-operand form below gets the runtime guard.
-      return b === undefined
-        ? bigintResult(['i64.sub', ['i64.const', 0], readI64(a, emit(a))])
-        : bigintResult(['i64.sub', bigIntOperand(a), bigIntOperand(b)])
-    }
     if (b === undefined) return emitNeg(a)
+    const big = bigIntBinary('-', a, b, (x, y) => ['i64.sub', x, y], (x, y) => ['f64.sub', x, y])
+    if (big) return big
     // (a difference whose names cancel: `2 * q - 2 * (q - 1)`, a lagging copy of a counter's)
     const cancelled = cancelledIntExpr(['-', a, b], x => ctx.func.locals?.get(x) === 'i32' && valTypeOf(x) === VAL.NUMBER && !mayBeUndefined(x))
     if (cancelled != null) return emitNum(cancelled)
@@ -736,17 +685,8 @@ export const arithmeticOps = {
   },
   'u-': (a) => emitNeg(a),
   '*': (a, b) => {
-    // §14 point 4: joint runtime-domain dispatch — see '-'s identical comment above.
-    if (bigIntDomainsCanMix(a, b, true)) {
-      bigintMixReject('*', a, b)
-      return bigIntJointDispatch(a, b,
-        (ia, ib) => ['i64.mul', ia, ib],
-        (fa, fb) => typed(['f64.mul', fa, fb], 'f64'))
-    }
-    if (hasBigintDomain(a) || hasBigintDomain(b)) {
-      bigintMixReject('*', a, b)
-      return bigintResult(['i64.mul', bigIntOperand(a), bigIntOperand(b)])
-    }
+    const big = bigIntBinary('*', a, b, (x, y) => ['i64.mul', x, y], (x, y) => ['f64.mul', x, y])
+    if (big) return big
     const va = emit(a), vb = emit(b), _f = foldConst(va, vb, (a, b) => a * b)
     if (_f) return _f
     if (isLit(vb) && litVal(vb) === 1) return toNumF64(a, va)
@@ -772,17 +712,8 @@ export const arithmeticOps = {
     return typed(['f64.mul', stripCanon(toNumF64(a, va)), stripCanon(toNumF64(b, vb))], 'f64')
   },
   '/': (a, b) => {
-    // §14 point 4: joint runtime-domain dispatch — see '-'s identical comment above.
-    if (bigIntDomainsCanMix(a, b, true)) {
-      bigintMixReject('/', a, b)
-      return bigIntJointDispatch(a, b,
-        (ia, ib) => bigIntDivIR('/', ia, ib),
-        (fa, fb) => typed(['f64.div', fa, fb], 'f64'))
-    }
-    if (hasBigintDomain(a) || hasBigintDomain(b)) {
-      bigintMixReject('/', a, b)
-      return bigintResult(bigIntDivIR('/', bigIntOperand(a), bigIntOperand(b)))
-    }
+    const big = bigIntBinary('/', a, b, (x, y) => bigIntDivIR('/', x, y), (x, y) => ['f64.div', x, y])
+    if (big) return big
     const va = emit(a), vb = emit(b), _f = foldConst(va, vb, (a, b) => a / b, b => b !== 0)
     if (_f) return _f
     if (isLit(vb) && litVal(vb) === 1) return toNumF64(a, va)
@@ -805,19 +736,8 @@ export const arithmeticOps = {
     return out
   },
   '%': (a, b) => {
-    // §14 point 4: joint runtime-domain dispatch — see '-'s identical comment
-    // above. Number-domain branch reuses `f64rem` (the SAME `$__rem` call the
-    // fully generic '%' path below already uses — exact NaN/±Inf/0 edges).
-    if (bigIntDomainsCanMix(a, b, true)) {
-      bigintMixReject('%', a, b)
-      return bigIntJointDispatch(a, b,
-        (ia, ib) => bigIntDivIR('%', ia, ib),
-        (fa, fb) => f64rem(fa, fb))
-    }
-    if (hasBigintDomain(a) || hasBigintDomain(b)) {
-      bigintMixReject('%', a, b)
-      return bigintResult(bigIntDivIR('%', bigIntOperand(a), bigIntOperand(b)))
-    }
+    const big = bigIntBinary('%', a, b, (x, y) => bigIntDivIR('%', x, y), f64rem)
+    if (big) return big
     const range = intExprRange(a), va = emit(a), divisorRange = intExprRange(b), vb = emit(b)
     const _f = foldConst(va, vb, (a, b) => a % b, b => b !== 0)
     if (_f) return _f

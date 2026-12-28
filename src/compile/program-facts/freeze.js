@@ -65,7 +65,7 @@ const FACT_KEYS = new Set([
   'dynVars', 'dynWriteVars', 'anyDyn', 'propMap', 'addressTakenNames', 'callSites',
   'computedCallSites', 'memberCallSites', 'memberDispatchSites', 'memberValueReads',
   'maxDef', 'maxCall', 'maxHanded', 'maxRestSlots', 'hasRest', 'hasSpread', 'paramReps', 'hasSchemaLiterals',
-  'hasBigint', 'hasThrow', 'writtenProps', 'literalWriteKeys', 'arrResized',
+  'hasThrow', 'writtenProps', 'literalWriteKeys', 'arrResized',
   'nameEscapes', 'literalObjectVars', 'programIndex',
 ])
 

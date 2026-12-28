@@ -13,10 +13,9 @@ import { VAL } from '../../reps.js'
 import { typedIdxProven } from '../../type.js'
 import { plannedTypedStorageInfo } from '../typed-storage-plan.js'
 import { emit, markInstrumented, siteFlag, whereNew } from './dispatch.js'
-import { numericStep, hasBigintDomain, bigintResult } from './bigint.js'
+import { numericStep, mayBeBigint, bigintResult } from './bigint.js'
 import { throughReference, putReference } from './assignment.js'
-import { K, hasTag, bitOf, TAGS, NULL_BITS } from '../../summary/kind.js'
-import { unbounded } from '../../summary/contract.js'
+import { K, bitOf, TAGS, NULL_BITS } from '../../summary/kind.js'
 
 
 // Element ctors whose spec [[Set]] numeric conversion is a MODULAR reduction
@@ -100,8 +99,7 @@ export const incdecOps = {
       const stepped = [`i64.${fn}`, saveBigint(readI64(name, v), old), ['i64.const', 1]]
       return writeVar(name, holdsBits(name) ? fromI64(stepped) : boxBigInt(stepped), void_)
     }
-    const k = ctx.summary?.at(ctx.func.current).kindOfExpr(name)
-    if (hasBigintDomain(name) || k != null && hasTag(k, K.BIGINT) && !unbounded(k)) {
+    if (mayBeBigint(name)) {
       // (the step's value is the stored one: a box where it is a BigInt, as the step itself says)
       const stepped = writeVar(name, numericStep(name, fn, old), void_)
       return void_ ? stepped : ownBigintBox(stepped)

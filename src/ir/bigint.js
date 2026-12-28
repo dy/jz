@@ -17,7 +17,7 @@
 
 import { censusMaybeUndefined, isPresentNumber, valTypeOf } from '../kind.js'
 import { ctx, inc, PTR } from '../ctx.js'
-import { VAL, repOf } from '../reps.js'
+import { VAL } from '../reps.js'
 import { valueSource } from '../ast.js'
 import { CARRIER } from '../summary/contract.js'
 import { BIGINT, K, core, hasTag, tagOf, valOf } from '../summary/kind.js'
@@ -130,9 +130,8 @@ export const holdsBits = (name) => {
   const minted = ctx.func.bigintLocals?.get(name)
   if (minted !== undefined) return !minted
   const view = ctx.summary?.at(ctx.func.current)
-  if (ctx.scope.globals?.has(name)) return view?.bindingKindOf(name) === BIGINT
-  const param = ctx.func.current?.params?.find(p => p.name === name)
-  return param !== undefined ? param.bits === true : (repOf(name)?.val ?? view?.valOf(name)) === VAL.BIGINT
+  const param = ctx.scope.globals?.has(name) ? undefined : ctx.func.current?.params?.find(p => p.name === name)
+  return param !== undefined ? param.bits === true : view?.bindingKindOf(name) === BIGINT
 }
 
 /** A BigInt for certain, never missing: its bits (readI64) say all of it, and are no f64 to compare or test (a negative
@@ -187,16 +186,21 @@ export const isSchemaSlotBigintPossible = (node) =>
       : ctx.schema.slotBigintBoxedAt?.(node[1], node[2]) === true && ctx.schema.slotBigintProvenAt?.(node[1], node[2]) !== true
     // (a receiver that is no name, of several layouts the summary lists: a choice of literals, an inlined argument)
     : ctx.schema.slotBigintBoxedIn?.(node[1], node[2]) === true)
-/** Whether `node` is a read of an element, or a write whose value is the element's: a typed array's present one is bits,
- *  any other a slot's. A field under a key written out is its layout's (above). */
-export const isTaggedElemRead = (node) => {
+// Whether `node` is a read of an element, or a write whose value is the element's: a typed array's present one is bits,
+// any other a slot's.
+const isTaggedElemRead = (node) => {
   if (!Array.isArray(node)) return false
   if (node[0] === '=') return isTaggedElemRead(node[1]) || isSchemaSlotBigintPossible(node[1]) || isTaggedFlatRead(node[1])
   if (node[0] !== '[]') return false
   // a flat array's element is a local of the slot's own carrier
   if (flatSlotOf(node)) return isTaggedFlatRead(node)
   const recv = valTypeOf(node[1])
-  return recv === VAL.TYPED ? !isPresentNumber(ctx, node[2]) : recv !== VAL.OBJECT || staticPropertyKey(node[2]) == null
+  return recv !== VAL.TYPED || !isPresentNumber(ctx, node[2])
+}
+// `o['a']` is the field `o.a`, as it is emitted (module/array.js `[]`).
+const asField = (node) => {
+  const key = Array.isArray(node) && node[0] === '[]' && valTypeOf(node[1]) === VAL.OBJECT ? staticPropertyKey(node[2]) : null
+  return key == null ? node : ['.', node[1], key]
 }
 // A member an accessor answers for: what its getter returns, or what was handed to its setter, as every slot holds one but
 // a raw one.
@@ -206,7 +210,7 @@ const isTaggedAccess = (node) => Array.isArray(node) && node[0] === '.' && ctx.t
 /** Whether `node`'s value comes from a place that holds a BigInt in a box, by the node's own shape: a slot, a call's
  *  result, an accessor's answer. */
 export const isTaggedRead = (node) => {
-  node = valueSource(node)
+  node = asField(valueSource(node))
   return isSchemaSlotBigintPossible(node) || isBoxedMethodResult(node) || isTaggedElemRead(node) ||
     isTaggedFlatRead(node) || isTaggedCallResult(node) || isTaggedAccess(node)
 }

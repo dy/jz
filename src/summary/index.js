@@ -196,7 +196,7 @@ const ONE_OF = new Set(['||', '&&', '??', '?', '?:', ','])
 // The operators besides `=` and `,` whose value is one of two operands' (a choice's two arms).
 const OPERAND_VALUE = new Set(['||', '&&', '??', '?:'])
 
-function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = () => undefined, classes, accessors = null, hidden = null, exported, imports, hostGlobals = [], moduleGlobals = new Map(), constString = () => null, constStrings = () => null, onLose = null, onOpen = null, discover = false, liftedProp = () => null, guardedClone = () => null, isConst = () => true, hasMethod = () => false, conversions = true, patternGroups = false, resizable = false, byCalls = true }) {
+function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = () => undefined, classes, accessors = null, hidden = null, exported, answers = exported, imports, hostGlobals = [], moduleGlobals = new Map(), constString = () => null, constStrings = () => null, onLose = null, onOpen = null, discover = false, liftedProp = () => null, guardedClone = () => null, isConst = () => true, hasMethod = () => false, conversions = true, patternGroups = false, resizable = false, byCalls = true }) {
   // Numeric entry contracts restart the kind solve. Report its final losses,
   // not the discarded unknown-parameter solve's intermediate escapes, and the
   // arrays its final lengths open.
@@ -288,8 +288,8 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   }
   // Public entry points stay fixed throughout the analysis. Reuse the census
   // instead of enumerating the export registry at every call and every round.
-  const funcByName = new Map(), exportedNames = new Set()
-  for (const f of funcs) { funcByName.set(f.name, f); if (exported(f)) exportedNames.add(f.name) }
+  const funcByName = new Map(), exportedNames = new Set(), answering = new Set()
+  for (const f of funcs) { funcByName.set(f.name, f); if (exported(f)) { exportedNames.add(f.name); if (answers(f)) answering.add(f.name) } }
   let changed = false
 
   // Whether a value of several kinds may be a function: one the walk follows has left its sight, but for what emitted code hands
@@ -799,6 +799,8 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   const absentStored = new Set() // arrays a value that may be missing is stored into (raiseElem), by id at the store
   const retainedArrays = new Set() // arrays reachable across calls, through globals or captures
   const hostClosures = new Set() // callable results the host can receive
+  let hostUnseen = false         // whether it received a value that may be or hold one the walk cannot name
+  const MAY_CALL = bitOf(K.CLOSURE) | bitOf(K.OBJECT) | bitOf(K.ARRAY) | bitOf(K.MAP) | bitOf(K.SET) | bitOf(K.HASH)
   const tuples = new Map()       // cell root → positional kinds; null after mutation, union or a mixed read
   // An array's length where it cannot change: every array of the cell is a
   // literal of one count, nothing resizes or deletes from it, no store names
@@ -2269,7 +2271,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   /** A value the host holds (an export's result, an exported global, an import's argument): every closure it reaches may be called with anything. */
   const escapeToHost = (k, seen) => {
     const t = tagOf(k)
-    if (paramOf(k) === UNKNOWN || t !== K.CLOSURE && t !== K.OBJECT && !celled(k)) return
+    if (paramOf(k) === UNKNOWN || t !== K.CLOSURE && t !== K.OBJECT && !celled(k)) { if ((tagsOf(k) & MAY_CALL) !== 0) hostUnseen = true; return }
     losingAs('handed to the host', escapeHostValue, k, seen ?? hostSeen)
   }
   const escapeHostValue = (k, seen) => {
@@ -6907,6 +6909,8 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     funcNames: new Set(funcByName.keys()), imports: new Map(imports), mixed, exitJoins, hulls, indexBounds,
     numeric, strung, computed, asked, elemsOf, ownNames, wildCells, lostCells, causedErrors, strayProps, propArrays, escaped, typedReadPresent, typedProps, typedPropsByAux, openSchemas, indexedSchemas, hostSchemas, opaqueSchemas, copiedSchemas, deletable, deleteReach, assignedProps, keysSeen, deepRead,
     sideProps, sideWild, wildStore, keyedCells, cellShapes, cellLostObject, shapeCells, closureProps, closureWild, iterSites, reached, defaultRuns, decisions,
+    hostClosures,
+    hostUnseen: false, // `hostUnseen`, at the freeze below
     mapKeys, heldKeys, absentStored,
     held, recast,
     boolKeys, storeBits, paramKeys, fnAssigned,
@@ -7377,7 +7381,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       if (plain) walkFunction(f.name, f.body, paramNamesOf(f), f.defaults)
       if (contexts !== undefined) for (const c of contexts.values()) { activeCtx = c; walkFunction(f.name, f.body, paramNamesOf(f), f.defaults); activeCtx = null }
       severally = false
-      if (exportedNames.has(f.name) || hostClosures.has(f.name)) escapeToHost(results.get(f.name) ?? K.NONE)
+      if (answering.has(f.name) || hostClosures.has(f.name)) escapeToHost(results.get(f.name) ?? K.NONE)
     }
     for (let id = 0; id < closureBodies.length; id++) {
       if (hostClosures.has(id) || escaped.has(id)) reach(id)
@@ -7786,6 +7790,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   const resetSolve = () => {
   if (losses) losses.length = 0
   if (opens) opens.length = 0
+  hostUnseen = false
   kinds.length = 0; incoming.length = 0; internalIncoming.length = 0; fields.length = 0; slotLits.length = 0; objectKinds.clear(); decisions.clear(); opaqueSchemas.clear(); hostSchemas.clear(); retainedSchemas.clear(); hostArrays.clear(); absentStored.clear(); retainedArrays.clear(); hostClosures.clear(); results.clear(); escaped.clear(); loose = false; certainKeys.clear(); boolKeys.clear(); for (let i = 0; i < elems.length; i++) { elems[i] = K.NONE; ownElems[i] = K.NONE; cellUp[i] = i }
   tuples.clear(); lens.length = 0; stores.clear(); elemNums.length = 0; elemShapes.length = 0; elemNumRaises.clear(); paramNums.clear(); paramNumRaises.clear(); built.length = 0; grown.clear(); unknown.clear(); resizedElsewhere.clear(); shortened.clear(); wildCells.clear(); lostCells.length = 0; initStored.clear(); multiSite.clear(); lengthsRead.clear(); presentReads.clear(); builtReads.clear(); presentStores.clear(); readsRefused.clear(); builtRefused.clear(); storesRefused.clear(); siteResults.clear(); sitesAnswered.clear(); madeAt.clear(); madeAnswered.clear(); steadyStores.clear(); missingReads.clear(); throwing.clear(); spreadSources.clear(); argRanges.clear(); roundArgs.clear(); argumentEntries.length = 0; moved.clear(); jumped.clear(); shapeMoves.clear(); moduleConstRanges.clear(); numsStrict = false
   wildStore.all = false; pendingIndexed = false; wildStore.values = wildStore.indexed = wildStore.any = wildStore.beside = K.NONE; wildProps.clear(); sideProps.clear(); sideWild.clear(); closureProps.clear(); closureWild.clear(); sideByProp.clear();
@@ -7901,6 +7906,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   for (let id = 0; id < cellUp.length; id++) cellUp[id] = cell(id)
   queryFacts.builtLens = builtLens
   queryFacts.cellTags = cellTags
+  queryFacts.hostUnseen = hostUnseen
   // (the stores that fill an array a function builds, by their target: the plan leaves their loop whole, plan/loops.js)
   queryFacts.fillStores = new Set()
   // (and the room each such build's binding takes at its literal, by the binding: reps.js builderCapacity)

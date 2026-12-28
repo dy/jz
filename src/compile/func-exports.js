@@ -59,10 +59,13 @@ export const isProgramExport = f => {
  *  programFacts.addressTakenNames). Its calls by name are all listed all the same. */
 export const isOpen = (f, taken) => isExported(f) || taken?.has(f.name) === true
 
-/** Whether the host may call `f` with values of its own: an export with a
- *  boxed parameter, other than a std contract export the host calls with
- *  primitives only (std/index.js STD_PRIMITIVE_EXPORTS). */
-const hostArguments = f => !ctx.funcs.primitiveArgs.has(f.name) && isExported(f) && f.sig?.params?.some(p => p.type === 'f64')
+/** Whether the host may call `f` with values of its own: a program's export with a
+ *  boxed parameter. The runtime's take none: a promise it made and what an import's
+ *  promise came to (`__jz_p_finish`), which that import brought in, or a symbol's number. */
+const hostArguments = f => isProgramExport(f) && f.sig?.params?.some(p => p.type === 'f64')
+
+// Whether the host calls the program with values of its own: an export, or a function it was given.
+const hostCalls = () => ctx.funcs.list.some(hostArguments) || ctx.summary?.hostCalls() === true
 
 /** Query after planning: imports and public parameter carriers are settled.
  *  Helper demand cannot prove ingress; it depends on emission order. */
@@ -108,15 +111,21 @@ const importIngress = () => {
 }
 
 /** Whether the host can hand the module a value the summary cannot bound: a
- *  host global, an exported function's parameter, an import's result
- *  (importIngress). Narrower than hasExternalIngress, which also counts an
- *  import the program only calls. */
+ *  host global, a parameter of an exported function or of one the host holds
+ *  (`make()` an export answers, a callback an import is handed), an import's
+ *  result (importIngress). Narrower than hasExternalIngress, which also counts
+ *  an import the program only calls. */
 export const hostValueIngress = () => {
   if (!ctx.transform.targetProfile.envImports) return false
   if (ctx.facts.hostValueIngress == null) ctx.facts.hostValueIngress = ctx.core.hostGlobals.size > 0 || ctx.module.hostFree?.size > 0 ||
-    ctx.funcs.list.some(hostArguments) || importIngress()
+    hostCalls() || importIngress()
   return ctx.facts.hostValueIngress
 }
+
+/** Whether the host can hand the module a BigInt: as an argument, under any host, or as a value of its own; where the
+ *  program reads what it catches (`caught`), also as one a function it gave the program throws. */
+export const hostBigintIngress = (caught) => hostCalls() || hostValueIngress() ||
+  caught && ctx.transform.targetProfile.envImports && ctx.module.imports.some(i => i[3]?.[0] === 'func')
 
 /** Whether an object of the program can reach the host, whose decoder then needs
  *  its layout: the host hands values in or takes them (hostValueIngress), an

@@ -63,17 +63,6 @@ export function observeNodeFacts(node, f) {
   OBSERVE_ARGS.length = node.length - 1
   for (let i = 1; i < node.length; i++) OBSERVE_ARGS[i - 1] = node[i]
   const args = OBSERVE_ARGS
-  // RepresentationPlan v2 reach bit: folded into this existing universal
-  // walk so proving a program BigInt-free costs no second AST traversal.
-  // Module-init callers use the same observer, making the fact graph-complete.
-  // A caught value can come from a host call, not only a source constructor.
-  // Its boxed BigInt arm must survive even in source with no BigInt literals.
-  if (op === 'bigint' || op === 'typeof' || op === 'catch' && typeof args[1] === 'string' || (op === '()' && (
-      (typeof args[0] === 'string' && (args[0] === 'BigInt' || args[0].startsWith('BigInt.') ||
-        args[0].startsWith('new.BigInt64Array') || args[0].startsWith('new.BigUint64Array'))) ||
-      (Array.isArray(args[0]) && typeof args[0][2] === 'string' &&
-        (args[0][2] === 'getBigInt64' || args[0][2] === 'getBigUint64'))
-    ))) f.hasBigint = true
   // Source-level throw presence: the host last-error channel (throw-runtime.js)
   // follows the SOURCE, so a throw inside a function that reachability never
   // lowers still declares it, at every optimize level.
@@ -245,7 +234,7 @@ export function observeNodeFacts(node, f) {
 function emptyWalkFacts() {
   return {
     dynVars: new Set(), dynWriteVars: new Set(), anyDyn: false, hasSchemaLiterals: false,
-    hasBigint: false, hasThrow: false,
+    hasThrow: false,
     maxDef: 0, maxCall: 0, maxHanded: 0, maxRestSlots: 0, hasRest: false, hasSpread: false,
     propMap: new Map(), addressTakenNames: new Set(), callSites: [], computedCallSites: [], memberCallSites: [],
     memberDispatchSites: [], memberValueReads: [],
@@ -260,7 +249,6 @@ function mergeWalkFacts(into, from) {
   for (const v of from.dynVars) into.dynVars.add(v)
   for (const v of from.dynWriteVars) into.dynWriteVars.add(v)
   if (from.hasSchemaLiterals) into.hasSchemaLiterals = true
-  if (from.hasBigint) into.hasBigint = true
   if (from.hasThrow) into.hasThrow = true
   if (from.maxDef > into.maxDef) into.maxDef = from.maxDef
   if (from.maxCall > into.maxCall) into.maxCall = from.maxCall
@@ -626,7 +614,6 @@ export function collectProgramFacts(ast) {
       if (initFacts.hasSpread) f.hasSpread = true
     }
     if (doSchema && initFacts.hasSchemaLiterals) f.hasSchemaLiterals = true
-    if (initFacts.hasBigint) f.hasBigint = true
     if (initFacts.hasThrow) f.hasThrow = true
   }
 
@@ -656,7 +643,7 @@ export function collectProgramFacts(ast) {
     memberValueReads: f.memberValueReads,
     maxDef: f.maxDef, maxCall: f.maxCall, maxHanded: f.maxHanded, maxRestSlots: f.maxRestSlots, hasRest: f.hasRest, hasSpread: f.hasSpread,
     paramReps, hasSchemaLiterals: f.hasSchemaLiterals,
-    hasBigint: f.hasBigint, hasThrow: f.hasThrow, writtenProps: f.writtenProps,
+    hasThrow: f.hasThrow, writtenProps: f.writtenProps,
     literalWriteKeys: f.literalWriteKeys,
     arrResized: f.arrResized, nameEscapes: f.nameEscapes, literalObjectVars,
   }

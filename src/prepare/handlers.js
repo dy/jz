@@ -39,7 +39,7 @@ import { hasFunc, isFuncValueLocal, isUnresolvableBareIdent, renameFunc, shadows
 import { liftIIFEs } from './lift-iife.js'
 import { moduleCode } from './module-code.js'
 import { liftCalled } from './lift-called.js'
-import { STD_HOST_EXPORTS, STD_PRIMITIVE_EXPORTS, STD_RUNTIME_ROOTS } from '../std/index.js'
+import { STD_HOST_EXPORTS, STD_RUNTIME_ROOTS } from '../std/index.js'
 import { MUTATING_ARRAY_METHODS, alwaysFalsy, alwaysTruthy, dropDeadPostfix, foldConstIf, stringValue, stripBoolNot, truncateUnreachable } from './const-fold.js'
 import { arrayLiteralItems, isDestructPattern, patternItems, simpleArrayPatternItems, substPattern } from './destructure.js'
 import { mintLocal, moduleFunctions, reassignedNames } from './ident-purity.js'
@@ -107,19 +107,8 @@ export function prep(node) {
 function prepNode(node) {
   if (Array.isArray(node) && node[0] === 'this') { ctx.closure.receiver = true; return node }
   if (Array.isArray(node)) includeForOp(node[0])
-  // Whole-program "does a BigInt value ever get constructed" flag — the ONLY two
-  // ways a bigint value is synthesized are a bigint literal (parse.js tags it
-  // `['bigint', decimalStr]`) or an explicit `BigInt(x)` call; catching
-  // both here, in prep()'s universal per-node entry (this single early pass runs
-  // before ANY function emission), makes the flag order-independent for every
-  // later emit-time reader. Consumed by ir.js's toNumF64 (inlineToNum fast path) to
-  // scope the runtime "is this a boxed BigInt carrier" magnitude check to programs
-  // that can actually produce one — everywhere else stays the original cheap
-  // NaN-only check (see .work/archive/todo.md).
-  if (Array.isArray(node) && (node[0] === 'bigint' || (node[0] === '()' && node[1] === 'BigInt')))
-    setFeature('bigint', true)
-  // Whole-program "does a Symbol ever get made" flag, order-independent as the
-  // bigint one: a `Symbol(…)` or `Symbol.for(…)` call (jz:symbol's own among them).
+  // Whole-program "does a Symbol ever get made" flag, taken in this one walk ahead of every
+  // emission, so that no later reader depends on an order: a `Symbol(…)` or `Symbol.for(…)` call (jz:symbol's own among them).
   if (Array.isArray(node) && node[0] === '()' && (node[1] === 'Symbol' ||
       Array.isArray(node[1]) && node[1][0] === '.' && node[1][1] === 'Symbol' && node[1][2] === 'for'))
     setFeature('symbols', true)
@@ -3613,7 +3602,6 @@ function prepareModule(specifier, source) {
   for (const name of STD_HOST_EXPORTS[specifier] ?? []) {
     const as = '__jz_' + name.slice(2)
     if (!(as in ctx.module.rootExports)) ctx.module.rootExports[as] = moduleExports.get(name)
-    if (STD_PRIMITIVE_EXPORTS.has(name)) ctx.funcs.primitiveArgs.add(moduleExports.get(name))
   }
   // and the ones the emitters call by name (std/index.js STD_RUNTIME_ROOTS)
   for (const name of STD_RUNTIME_ROOTS[specifier] ?? []) ctx.funcs.runtimeRoots.add(moduleExports.get(name))

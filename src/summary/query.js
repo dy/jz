@@ -1250,6 +1250,9 @@ export function summaryQueries(facts, internal = false) {
     mayOwn: (prop, k) => mayOwnMember(k, prop),
     // Whether some object of the program holds a member of the name itself: a field, a getter, a class's method.
     objectHolds,
+    // Whether the host may call a function of the program it was handed: one the walk saw reach it, or any that left the
+    // walk's sight where a value it knows nothing of did.
+    hostCalls: () => facts.hostClosures.size > 0 || facts.hostUnseen && escaped.size > 0,
     causedErrors,
     typedPropertiesAbsent: () => elems[typedProps] === K.NONE && [...typedPropsByAux.values()].every(c => elems[c] === K.NONE),
     hasTypedFields: fields.some(a => a?.some(k => tagOf(k) === K.TYPED && typedAux(k) !== UNKNOWN && !isNullable(k))),

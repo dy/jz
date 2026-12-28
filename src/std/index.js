@@ -39,8 +39,6 @@ export const STD_SOURCES = {
 }
 
 export const STD_HOST_EXPORTS = { 'jz:async': ['__mt_drain', '__p_state', '__p_value', '__p_make', '__p_finish'], 'jz:symbol': ['__sym_desc'] }
-/** Those the host calls with primitives only (a number key): no host value enters through them (src/compile/func-exports.js hostArguments). */
-export const STD_PRIMITIVE_EXPORTS = new Set(['__sym_desc'])
 /** The functions of a std module the runtime calls by name (module/symbol.js `__sym_described`): roots of the program (src/compile/program-index.js). */
 export const STD_RUNTIME_ROOTS = { 'jz:symbol': ['__sym_desc'] }
 
