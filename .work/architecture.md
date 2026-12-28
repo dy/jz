@@ -12258,14 +12258,15 @@ Not run: a timing on x64.
 | S2 | the widenings of the one counter | the forms the readers still spell out, gone |
 | S5 | integral loops, the scan of a plain array and the typed nests under the one driver of versions | one driver, one budget |
 | S6 | the vectorizer's kernel families retired by a general superword rule | test/vector-coverage.json not below, the families' files gone |
-| S7, S8 | the boundary with watr; the tail's order | not ruled |
+| S7 | each pass under src/optimize names the fact of jz's it reads; one that reads none goes to watr; a rule both have stands in one (ruled 2026-12-27, "Decisions taken") | a column of the pass table, no row of it empty; no rule in both |
+| S8 | slot sharing and the conversions' lowering after the passes that read values (ruled 2026-12-27) | the pass table refuses a pass that reads values after them |
 
 ### The owner's rulings of 2026-12-25, as the session that prepares the release relays them
 
 - "land the fixes once they're green. v1 should be ready only when our full 16 phases architecture is finished and attains max generic optimization."
 - "yes publish 1.0.4, and 1.5 bar is ok", to the question whether the release requires that no program of the unseen set take more than 1.5 times V8's time. Both sessions read it so: the processor the lane pins (a Xeon 6975P-C, heldout-set.yml), each program's paired median of jz over V8 at most 1.5 in two contacts in a row at one compiler, no band. It takes the place of the ruling of 2026-11-21 ("What 1.1 waits for" above). At `2eb92e9f3` 13 of the 29 programs are past it (run 51249540338): fastaredux-node-2 21.61, fasta-node-3 15.70, havlak 3.76, richards 3.57, towers 2.55, fannkuchredux-node-4 2.41, fannkuchredux 1.97, cd 1.92, queens 1.81, deltablue 1.56, bounce 1.53, sieve 1.53, permute 1.52.
 - "yes add buffer", to the question whether jz has Node's `Buffer` as its own or the two programs that store their output into one stand outside the bar: they stay under it. A landing of its own, with Node as the reference.
-- All 29 programs are past their first contact, so the bar is a gate on programs already met and no evidence of generality. The release records the first contact of a third set beside it, registered from metadata alone once phase 12's rules are in, whatever the figure. Both sessions advise to state it and not bind it to 1.5; the owner has not answered that part.
+- All 29 programs are past their first contact, so the bar is a gate on programs already met and no evidence of generality. The release records the first contact of a third set beside it, registered from metadata alone once phase 12's rules are in, whatever the figure. Both sessions advised to state it and not bind it to 1.5; the owner left it to them on 2026-12-27 ("Decisions taken").
 
 ## The pin landing: watr 5.13.10, and nine more programs main answered wrongly answer as Node does (2026-12-26)
 
@@ -12452,6 +12453,15 @@ The table of the flt record stands: no row closes here. Beside it:
 - A plain array at a numeric parameter grows only where the call holds its stores; a store nothing holds is dropped
   as a typed array's is, and the README says so (the owner, 2026-12-05: "ok", to land-c48's question). The body that
   takes the array as it comes and the refusal by name stay taken back.
+- S7, the boundary with watr (the integrator, 2026-12-27; the owner: "do what is most meaningful"). The two sentences
+  meet: a pass that reads WAT alone is watr's, with its tests there; a pass that reads a fact of jz's (a kind, a
+  layout, a range, what a helper of the runtime does, the heap's invariants) is jz's. watr learns no word of jz's, and
+  jz keeps no copy of a rule watr has. Done when the pass table names each pass's fact and no rule stands in both.
+- S8, the tail's order (the same day, the same word): as proposed. Slot sharing and the conversions' lowering come
+  after every pass that reads values. Done when the pass table says which passes read values and refuses one behind them.
+- The third held-out set (the same day; the owner: "what is meaningful"): its first contact is recorded whatever the
+  figure, and is not bound to 1.5. A bar on a first contact would be met by choosing the set or by reading it, and the
+  figure is worth having only while neither is done. From its second contact its programs stand under the bar as the 29 do.
 - polytri against C's wasm is an `open` entry of the claims' exceptions, not work rule by rule (the owner, 2026-12-05:
   "open entry"). Its figures: 1.7 times C's wasm on an Apple M4 and 2.3 to 2.5 on x64 before land-c50, 2.40 after; the
   causes named and measured in land-c49's record come to under 15% of the gap. Entered in `CLAIM_EXCEPTIONS` at a
@@ -12469,8 +12479,8 @@ The table of the flt record stands: no row closes here. Beside it:
   loop's counter; S3 one WAT interval engine, or the emitter's facts carried; S4 one numbering and memory-version
   walk with guard facts; S5 one versioning driver with one budget; S6 a general SLP and the kernel-family lowerings
   retired; S7 the boundary with watr decided (CONTRIBUTING.md says generic passes go into watr, this plan that
-  watr stays generic and facts live in jz) and the duplicates removed from one side. S8 (proposed 2026-12-13, the
-  land-fa1 record; not ruled) the tail's order: slot sharing and the conversions' lowering after the passes that
+  watr stays generic and facts live in jz) and the duplicates removed from one side (ruled 2026-12-27). S8 (proposed 2026-12-13, the
+  land-fa1 record; ruled 2026-12-27) the tail's order: slot sharing and the conversions' lowering after the passes that
   read values, so that no pass reads a local two values share or a key spelled two ways. V a validity gate: generated
   programs under the stress switches against Node, the memory method's invariants as one list. M, a work ratchet of
   executed operators a case against the best wasm rival's, is WITHDRAWN (2026-12-10): fitted to x64 medians the
