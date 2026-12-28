@@ -1914,9 +1914,8 @@ export default (ctx) => {
     (if ${convertsWat('(local.get $v)')}
       (then (local.set $v (call $__to_prim_num (local.get $v)))))
     (local.set $f (f64.reinterpret_i64 (local.get $v)))
-    ;; RepresentationPlan boxes every BigInt that reaches a dynamic ToNumber
-    ;; edge. Every non-NaN raw f64 here is therefore a genuine Number,
-    ;; including subnormals; PTR.BIGINT is handled by the tagged arm below.
+    ;; A BigInt comes in its box (src/ir/bigint.js): every non-NaN f64 here is a
+    ;; Number, subnormals included; PTR.BIGINT is handled by the tagged arm below.
     (if (f64.eq (local.get $f) (local.get $f)) (then (return (local.get $f))))
     ${ctx.transform.optimize?.leanRuntime ? '' : `;; A string held in the pointer whose one to six units are ASCII digits is
     ;; their decimal value: no space, sign, prefix, point or exponent stands in

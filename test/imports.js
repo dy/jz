@@ -25,8 +25,8 @@ function run(code) {
   return adaptI64(mod, new WebAssembly.Instance(mod).exports)
 }
 
-// Imported initializers execute in __start too: their call edges must use the
-// same representation plan as the entry module, including unary producers.
+// Imported initializers execute in __start too: what they hand a call is
+// carried as the entry module's is, a unary operator's result as well.
 for (const optimize of levels(false, 1, 2, 3)) test(`imported BigInt initializers normalize call arguments O${optimize || 0}`, () => {
   const consumer = `export const consume = bits => Number((bits >> 32n) & 0xffffffffn)`
   for (const expression of ['~(1n << BigInt(32))', '-(1n << BigInt(32))', '1n << BigInt(32)']) {

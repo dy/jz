@@ -29,13 +29,6 @@ import * as ctxModule from '../src/ctx.js'
 import { ctx } from '../src/ctx.js'
 import { enterActiveFunction, isInactiveFunction, restoreActiveFunction } from '../src/compile/active-function.js'
 import { createFunctionPlan, installFunctionPlan } from '../src/compile/function-plan.js'
-import {
-  BIGINT_REP_BOXED, BIGINT_REP_CLOSED, BIGINT_REP_RAW,
-  REP_EDGE_BOX, REP_EDGE_HOST_BOX, REP_EDGE_REJECT,
-  representationActionCount, representationBindingRep, representationBoundaryActionCount,
-  representationParamRep, representationPlanOf, representationProgramHasBigint,
-  representationProgramRejectCount, representationResultRep,
-} from '../src/compile/representation-plan.js'
 import { withControlFrame, withExpectedValue, withInitializerScope } from '../src/compile/flow-state.js'
 import { onKernel, ownedLevels } from './_matrix.js'
 import { compile } from './util.js'
@@ -263,70 +256,6 @@ test('FunctionPlan is linearly retired after its sole emission consumer', () => 
     'emitted function no longer roots its consumed FunctionPlan/fact maps')
 })
 
-test('RepresentationPlan v2 publishes normalized edge facts without exposing mutable state', () => {
-  if (onKernel()) return
-  compile(`
-    function raw() { return 4n + 1n }
-    function tagged(x) { return typeof x }
-    function mixed(c) { let x = c ? 5n : 2; return typeof x }
-    export function host(x) { return typeof x }
-    export function closureRun(c) { let tag = x => typeof x; return c ? tag(1n) : tag(2) }
-    export function run(c) { return [raw(), tagged(1n), tagged(2), mixed(c)] }
-  `, { optimize: false })
-  const raw = ctx.funcs.map.get('raw')
-  const tagged = ctx.funcs.map.get('tagged')
-  const mixed = ctx.funcs.map.get('mixed')
-  const host = ctx.funcs.map.get('host')
-  const rawPlan = representationPlanOf(ctx, raw)
-  const taggedPlan = representationPlanOf(ctx, tagged)
-  const mixedPlan = representationPlanOf(ctx, mixed)
-  const RAW = BIGINT_REP_RAW | BIGINT_REP_CLOSED
-  const BOXED = BIGINT_REP_BOXED | BIGINT_REP_CLOSED
-
-  ok(Object.keys(rawPlan).length === 0 && Object.keys(taggedPlan).length === 0 &&
-      Object.keys(mixedPlan).length === 0,
-    'body plans are opaque identities; canonical maps and edge records stay private')
-  ok(representationResultRep(ctx, raw) === RAW,
-    'a closed internal BigInt arithmetic result remains a raw i64 carrier')
-  ok(representationParamRep(ctx, tagged, 0, false) === BOXED &&
-      representationParamRep(ctx, tagged, 0, true) === BOXED,
-    'a Number-or-BigInt parameter is already normalized to the tagged carrier')
-
-  const names = []
-  const collect = node => {
-    if (typeof node === 'string') { if (node.startsWith('x\uE000')) names.push(node); return }
-    if (Array.isArray(node)) for (let i = 1; i < node.length; i++) collect(node[i])
-  }
-  collect(mixed.body)
-  const x = names[0]
-  ok(x && representationBindingRep(ctx, mixedPlan, x, false) === RAW &&
-      representationBindingRep(ctx, mixedPlan, x, true) === BOXED,
-    'a raw-BigInt-or-Number local has a boxed normalized target, never TOP-as-discriminator')
-  ok(representationActionCount(ctx, mixedPlan, REP_EDGE_BOX) > 0 &&
-      representationActionCount(ctx, mixedPlan, REP_EDGE_REJECT) === 0,
-    'the mixed join records an explicit box edge and no unresolved fallback')
-  ok(representationBoundaryActionCount(ctx, host, REP_EDGE_HOST_BOX) === 1,
-    'an uncovered exported parameter records a host-boundary normalization edge')
-  ok(representationProgramRejectCount(ctx) === 0,
-    'closed origins propagate across calls, joins, bindings, returns, closures, and host edges without TOP fallback')
-
-  // Mutating the opaque identity cannot mutate private canonical facts.
-  rawPlan.result = 0
-  ok(representationResultRep(ctx, raw) === RAW,
-    'public-handle mutation cannot alter canonical RepresentationPlan data')
-
-  // An export's BigInt result crosses boxed (its contract: callers unknown),
-  // so the typed read's raw element boxes at the return edge.
-  compile(`export let typedOnly = () => { let a = new BigInt64Array(1); return a[0] }`, { optimize: false })
-  ok(representationProgramHasBigint(ctx) &&
-      representationResultRep(ctx, ctx.funcs.map.get('typedOnly')) === BOXED &&
-      representationProgramRejectCount(ctx) === 0,
-    'BigInt typed-array reads activate raw planning without a BigInt literal or BigInt() call')
-  compile(`export let numericOnly = x => x + 1`, { optimize: false })
-  ok(!representationProgramHasBigint(ctx),
-    'the complete graph census proves a numeric-only program BigInt-free')
-})
-
 test('FunctionPlan transfers analysis collections through one opaque, linear handle', () => {
   if (onKernel()) return
   const facts = {
@@ -355,20 +284,14 @@ test('closure bodies publish opaque FunctionPlans before their IR emission', () 
   compile(`export let outer = n => { let x = n; let a = y => { let b = z => x + y + z, hb = b; return hb(2) }, ha = a; return ha(1) }`)
   const bodies = ctx.closure.bodies || []
   ok(bodies.length >= 2, 'probe produced parent and nested closure bodies')
-  ok(bodies.every(cb => {
-    const repPlan = representationPlanOf(ctx, cb)
-    return !ctx.plans.functions.has(cb) && repPlan && Object.keys(repPlan).length === 0
-  }), 'every discovered closure body consumed and retired its FunctionPlan')
+  ok(bodies.every(cb => !ctx.plans.functions.has(cb)), 'every discovered closure body consumed and retired its FunctionPlan')
 })
 
 test('synthetic __start publishes an opaque FunctionPlan before module-init emission', () => {
   if (onKernel()) return
   compile(`let total = 0; for (let i = 0; i < 4; i++) total += i; export let read = () => total`)
   const start = ctx.plans.start
-  const repPlan = start && representationPlanOf(ctx, start)
-  ok(start?.name === '__start' && !ctx.plans.functions.has(start) &&
-      repPlan && Object.keys(repPlan).length === 0,
-    '__start retired its FunctionPlan while retaining its RepresentationPlan identity')
+  ok(start?.name === '__start' && !ctx.plans.functions.has(start), '__start retired its FunctionPlan')
 })
 
 test('typedElem/typedLen active state does not leak past a nested-closure compile', () => {

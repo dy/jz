@@ -1103,9 +1103,9 @@ test('summary contract: a typed array callback\'s parameter is the element kind,
   is(summary.resultContract('reduced').kind, kind(K.BIGINT)); is(summary.resultContract('reduced').carrier, CARRIER.RAW_I64, 'the reduce result stays in the element domain')
 })
 
-test('summary contract: the plan\'s result target is the contract\'s carrier, boxed for an export', async () => {
+test('summary contract: a function hands a BigInt back in the contract\'s carrier, boxed for an export', async () => {
   if (onKernel()) return
-  const { representationResultRep, BIGINT_REP_BOXED, BIGINT_REP_CLOSED, BIGINT_REP_RAW } = await import('../src/compile/representation-plan.js')
+  const { returnsBits } = await import('../src/ir.js')
   compile(`
     function parse(n) { if (typeof n === 'string') n = BigInt(n); n >>= 7n; return n }
     function inner(x) { return parse(x) }
@@ -1115,9 +1115,7 @@ test('summary contract: the plan\'s result target is the contract\'s carrier, bo
   is(ctx.summary.resultContract('parse').carrier, CARRIER.RAW_I64, 'a direct-only BigInt result')
   is(ctx.summary.resultContract('inner').carrier, CARRIER.RAW_I64, 'through a direct call')
   is(ctx.summary.resultContract('f').carrier, CARRIER.BOXED, 'an export crosses boxed')
-  is(representationResultRep(ctx, ctx.funcs.map.get('inner')), BIGINT_REP_RAW | BIGINT_REP_CLOSED, 'the plan\'s result target is the contract\'s carrier')
-  is(representationResultRep(ctx, ctx.funcs.map.get('f')), BIGINT_REP_BOXED | BIGINT_REP_CLOSED)
-  is(representationResultRep(ctx, ctx.funcs.map.get('g')), BIGINT_REP_BOXED | BIGINT_REP_CLOSED)
+  for (const [name, bits] of [['parse', true], ['inner', true], ['f', false], ['g', false]]) is(returnsBits(ctx.funcs.map.get(name)), bits, `${name} in its bits: ${bits}`)
 })
 
 

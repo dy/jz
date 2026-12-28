@@ -1189,8 +1189,7 @@ export default (ctx) => {
       const fi = flatKey != null ? fo.names.indexOf(flatKey) : -1
       if (fi >= 0) return flatSlotRead(arr, fi)
     }
-    // Share dot access's slot carrier contract, including unboxing. A second
-    // plain-load path here disagrees with the representation plan on BigInts.
+    // The one reader of a layout's slot, in whichever form it holds its value.
     if (litKey != null && typeof arr === 'string' && ctx.schema.slotOf?.(arr, litKey) >= 0)
       return emit(['.', arr, litKey])
     // A static string key on a receiver the summary shapes as an object is a

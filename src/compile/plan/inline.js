@@ -1083,11 +1083,8 @@ const hoistNestedCalls = (body, bodies, anywhere = bodies, tuple = false) => {
       pre.push(['const', ['=', tmp, call]])
       changed = true
       // Bare name, NOT the boxed-literal wrapper `[null, tmp]`: that shape means
-      // "literal with value tmp" to every reader (valTypeOf, stringLiteral, the
-      // representation plan's materializedNames lookup), so a hoisted temp dodged
-      // kind resolution AND plan-tag resolution — the O3 pin's raw-carrier
-      // collision (value === bump() comparing raw bits) was exactly this: the
-      // temp's bigint kind erased to number, the C3 tag dispatch skipped.
+      // "literal with value tmp" to every reader (valTypeOf, stringLiteral), so a
+      // hoisted temp would have no kind of its own.
       return tmp
     }
     if (SHORT_CIRCUIT.has(n[0])) {

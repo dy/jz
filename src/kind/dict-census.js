@@ -57,6 +57,4 @@ export function censusMaybeUndefinedKind(node) {
   return null
 }
 
-export const BIGINT_JOINT_BINARY_OPS = new Set(['+', '-', '*', '/', '%', '&', '|', '^', '<<', '>>'])
-
 export const censusMaybeUndefined = node => !!censusMaybeUndefinedKind(node)

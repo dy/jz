@@ -144,19 +144,11 @@ test('JSON.parse: nested chains stay on OBJECT fast path', () => {
 
 // Root: module/json.js's `expectText` SWAR key-match codegen packed each ≤4-byte
 // text chunk through `Number(BigInt(...))`, routed through the self-compiled
-// kernel's own ToNumber(BigInt) — gated on a whole-program `ctx.features.bigint`
-// flag baked once at first module-inclusion (src/prepare/index.js), which
-// self-compiling's module-inclusion ORDER can bake false before it ever sees this
-// same file's later BigInt use, leaving ToNumber(BigInt) on its
-// unguarded/raw-carrier arm. Fixed by never constructing a BigInt for the ≤4-byte
-// chunks in the first place (`leNum`, plain i32 bitwise pack — safe since
-// expectText is ASCII-only, so bit 31 of a 4-byte pack is never set); only the
-// genuine 8-byte/64-bit chunk still uses BigInt, feeding i64Hex (a hex-STRING
-// formatter, never routed through Number()/ToNumber). This sidesteps the
-// ctx.features.bigint ordering hazard for this call site rather than fixing it
-// generally — the general fix (scrub the ~17-file self-compiled-reachable BigInt
-// surface, or redesign the carrier disambiguation off one whole-program boolean)
-// is a separate, larger, out-of-scope architectural task.
+// kernel's own ToNumber(BigInt), which then read a BigInt's bits as a Number.
+// No BigInt is made for a chunk of four bytes or fewer (`leNum`, a plain i32
+// pack: expectText is ASCII alone, so bit 31 of a 4-byte pack is never set);
+// the 8-byte chunk uses one, feeding i64Hex (a hex-string formatter, never
+// routed through ToNumber).
 test('JSON.parse: stable let source uses shaped runtime parser', () => {
   const src = `
     let SRC = '{"items":[{"id":1,"kind":2,"value":10}],"meta":{"scale":7,"bias":11}}'

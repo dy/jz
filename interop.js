@@ -154,6 +154,17 @@ const decodeSSO = (b) => {
   return s
 }
 
+// One BigInt type hands the module two things: a handle of its own, passed back, and a value of the host's. The box's
+// prefix alone is borne by one 64-bit value in 8,192; a handle also is an atom or a Symbol the module made, a string its
+// box holds whole, or a place within the memory.
+const isHandle = (b, mem) => {
+  if (!isBox(b)) return false
+  const t = type(b)
+  if (t === PTR.ATOM) return b === NULL_NAN || b === UNDEF_NAN || b === FALSE_NAN || b === TRUE_NAN || mem.symbols.made(b)
+  if (t === PTR.STRING && (aux(b) & LAYOUT.SSO_BIT)) return encodeSSO(decodeSSO(b)) === b
+  return offset(b) < (t === PTR.EXTERNAL ? mem.extMap?.length ?? 0 : mem.scalar ? 1 : mem.buffer.byteLength)
+}
+
 // A Symbol belongs to one compiled instance. Host inputs and compiled factories
 // draw from the same counter; interned ids resolve through the host registry.
 // Keep this table across arena resets: Symbols have identity but no heap storage.
@@ -176,6 +187,10 @@ const symbolsOf = (owner, mod, raw) => {
   const key = (id) => Number(id & SYMBOL_KEY_MASK)
   codec = {
     describe: null,
+    made(id) {
+      const n = (id - base) >> k
+      return values.has(id) || n > 0n && n <= (counter ? counter.value : next)
+    },
     read(id) {
       if (values.has(id)) return values.get(id)
       const slot = Number(id & ((1n << k) - 1n))
@@ -354,7 +369,7 @@ const bind = (src) => {
   const mem = src.exports?.memory || raw.memory
   const symbols = symbolsOf(src.instance || src, src.module, raw)
   if (!mem) return {
-    scalar: true,
+    scalar: true, symbols,
     read: (v, fnOf) => decode(v, fnOf, symbols),
     wrapVal: v => typeof v === 'symbol' ? symbols.write(v) : coerce(v),
   }
@@ -502,7 +517,7 @@ const codec = (mem, src) => {
     // one has no BigInt evidence here (an export's slots consult jz:hostabi):
     // refused, where a decimal string would read as a wrong number.
     if (typeof v === 'bigint') {
-      if (isBox(v)) return v
+      if (isHandle(v, S)) return v
       throw new TypeError(`jz: plain BigInt ${v}n passed to memory marshaling (memory.Array/memory.Object/memory.Hash/a host-import return/…) with no BigInt evidence — box it explicitly: mem.BigInt(${v}n)`)
     }
     if (Array.isArray(v)) return S.Array(v)
@@ -971,13 +986,12 @@ export const wrap = (src, state) => {
   // tagged value (`r`), typed slots (`t`) and those the body stores into and
   // reads back (`k`), the variants of other kinds (`v`)
   const i64Exp = byName('jz:i64exp', e => ({ p: set(e.p), r: !!e.r, t: e.t || null, k: set(e.k), s: set(e.s), g: e.g || null, v: e.v || null }))
-  // jz:hostabi, the BigInt policy of each slot (src/compile/index.js): `raw` an
-  // always-BigInt slot passed unboxed, `tag` a maybe-BigInt slot a BigInt is
-  // boxed at (`val`: whatever its bits, the parameter read only as a value),
-  // `rest` the rest elements' evidence. A BigInt at a slot of neither has no
-  // evidence and is refused. `skip`: slots the body never reads, which cross
-  // unconverted, keeping undefined for a default.
-  const hostAbiExp = byName('jz:hostabi', e => ({ raw: set(e.raw), tag: set(e.tag), val: set(e.val), skip: set(e.skip), rest: !!e.rest }))
+  // jz:hostabi, the BigInt policy of each slot (src/compile/index.js): `tag` a
+  // slot a BigInt is boxed at, a rest parameter's for its elements (`val`:
+  // whatever its bits, the parameter read only as a value). A BigInt at any
+  // other has no evidence and is refused. `skip`: slots the body never reads,
+  // which cross unconverted, keeping undefined for a default.
+  const hostAbiExp = byName('jz:hostabi', e => ({ tag: set(e.tag), val: set(e.val), skip: set(e.skip) }))
   // jz:release (optimize/arena-rewind.js): the exports whose calls keep nothing
   // they allocate or are handed, rewound to the mark before their arguments;
   // `flag` those released only when no escape ran, `host` those whose frame
@@ -1141,7 +1155,7 @@ export const wrap = (src, state) => {
   const callClosure = mem ? realInst.exports.__jz_call_closure : null
   const classes = mem && !mem.scalar ? jsonSection(mod, 'jz:class') : null
   const lanes = callClosure ? callClosure.length - 4 : 0
-  const closureArg = (v) => typeof v === 'bigint' && !isBox(v) && mem.BigInt ? mem.BigInt(v) : numberArg(v)
+  const closureArg = (v) => typeof v === 'bigint' && !isHandle(v, mem) && mem.BigInt ? mem.BigInt(v) : numberArg(v)
   // It releases nothing, as an export without `jz:release`.
   const fnOf = callClosure ? Object.assign((clos) => function (...args) {
     const mark = mem.scalar ? null : enter(false)
@@ -1173,7 +1187,7 @@ export const wrap = (src, state) => {
   // that is no number its decoding (`settle`). Written out by arity so the call
   // allocates nothing; `begin` answers whether it may cross so (not inside
   // another call), `end` runs after it, a throw included.
-  const plainLanes = (ie, ext, hostAbi) => !ext && !(hostAbi && (hostAbi.raw.size || hostAbi.tag.size || hostAbi.rest)) && !(ie && (ie.p.size || ie.t || ie.v))
+  const plainLanes = (ie, ext, hostAbi) => !ext && !hostAbi?.tag.size && !(ie && (ie.p.size || ie.t || ie.v))
   // An export handed out as it is, the module's own function: every slot a number's own and read
   // (no lane to marshal, no result to decode, no slot to leave unasked), and a call that leaves
   // the host nothing to do around it. The engine's ToNumber is JS's, a NaN the call returns is
@@ -1181,7 +1195,7 @@ export const wrap = (src, state) => {
   // the module names `raw`; without, where this host enters, releases and counts nothing for any
   // call, every such export of a module that marks no thrown value (no `__jz_last_err_bits`).
   const asItIs = (name, ie, ext, hostAbi) => !asyncMod && !ie && !ext &&
-    !(hostAbi && (hostAbi.raw.size || hostAbi.tag.size || hostAbi.val.size || hostAbi.skip.size || hostAbi.rest)) &&
+    !(hostAbi && (hostAbi.tag.size || hostAbi.val.size || hostAbi.skip.size)) &&
     (mem && !mem.scalar ? rawExports.has(name) : !lastErrBits)
   const crossing = (fn, general, settle, begin, end, skip) => {
     const big = (x) => typeof x === 'bigint'
@@ -1273,9 +1287,9 @@ export const wrap = (src, state) => {
     if (hostAbi?.skip.has(i)) return ie?.p.has(i) ? x === undefined ? UNDEF_NAN : 0n : x === undefined ? undefined : 0
     if (ext?.has(i)) return x === undefined && ext.def?.has(i) ? ext.def.get(i) : x
     x = numberArg(x)
-    // A BigInt is a value at a `val` slot whatever its bits; elsewhere the box
-    // prefix marks a handle the module minted, passed back.
-    const plainBigint = typeof x === 'bigint' && (hostAbi?.val?.has(i) || !isBox(x))
+    // A BigInt is a value at a `val` slot whatever its bits; elsewhere it may be
+    // a handle the module minted, passed back.
+    const plainBigint = typeof x === 'bigint' && (hostAbi?.val?.has(i) || !isHandle(x, mem))
     // An f64 slot is proven numeric: the engine's ToNumber is JS's own (a
     // handle reads as its bits; a BigInt is refused with the remedies).
     if (!(ie && ie.p.has(i))) {
@@ -1293,8 +1307,8 @@ export const wrap = (src, state) => {
     // One array at two slots is one copy, as it is one object in JS: a slot
     // that takes any kind (untyped, `Array+`) takes the kind of a typed slot
     // the same array sits at.
-    const orig = x, jzBuffer = typeof x === 'bigint' && isBox(x)
-    const shareable = shared && (jzBuffer && !plainBigint || x != null && typeof x === 'object')
+    const orig = x, jzBuffer = typeof x === 'bigint' && !plainBigint
+    const shareable = shared && (jzBuffer || x != null && typeof x === 'object')
     if (shareable && (!typedSlot || typedSlot === 'Array+')) {
       const kind = aliasKind(ie.t, args, orig, i)
       if (kind) typedSlot = typedSlot ? kind + '+' : kind
@@ -1325,8 +1339,8 @@ export const wrap = (src, state) => {
         x = x instanceof Ctor ? x : Ctor.from(ie.s.has(i) && !ArrayBuffer.isView(x) ? numbers(x, i, name) : x)
       }
     }
-    // A BigInt: unboxed at a `raw` slot, boxed at a `tag` one, else refused
-    const w = !plainBigint ? box(x) : hostAbi?.raw?.has(i) ? x : hostAbi?.tag?.has(i) ? mem.BigInt(x) : noEvidence(i, name)
+    // A BigInt: boxed at a `tag` slot, else refused
+    const w = !plainBigint ? box(x) : hostAbi?.tag.has(i) ? mem.BigInt(x) : noEvidence(i, name)
     // a boolean crosses as its atom (boxing would read it as the number 1 or 0)
     if (typeof x === 'boolean') return x ? TRUE_NAN : FALSE_NAN
     // without memory a string lives only in its box
@@ -1655,11 +1669,11 @@ export const wrap = (src, state) => {
       } finally { ran(threw) }
     }, 'length', { value: n, configurable: true })
   }
-  // A rest element: a handle as it is, a BigInt boxed where the export's
-  // `rest` evidence allows, else refused.
-  const restElemArg = (hostAbi, name) => (x) => {
-    if (typeof x !== 'bigint' || isBox(x)) return x
-    if (hostAbi?.rest) return mem.BigInt(x)
+  // A rest element: a handle as it is, a BigInt boxed where the rest
+  // parameter's slot takes one, else refused.
+  const restElemArg = (taken, name) => (x) => {
+    if (typeof x !== 'bigint' || isHandle(x, mem)) return x
+    if (taken) return mem.BigInt(x)
     throw new TypeError(`jz: BigInt argument in the rest arguments of ${name}() has no BigInt evidence in the compiled program — give the rest parameter a provable BigInt path (it then takes the tagged ingress), or pass a decimal string`)
   }
   for (const [name, fn] of Object.entries(realInst.exports)) {
@@ -1674,7 +1688,7 @@ export const wrap = (src, state) => {
       if (!rest) { const a = new Array(fixed); for (let i = 0; i < fixed; i++) a[i] = arg(args[i], i, args); return a }
       const a = args.slice(0, fixed).map(arg)
       while (a.length < fixed) a.push(ie && ie.p.has(a.length) ? UNDEF_NAN : undefined)
-      const restArr = hostAbi?.skip.has(fixed) ? 0n : mem.Array(args.slice(fixed).map(restElemArg(hostAbi, name)))
+      const restArr = hostAbi?.skip.has(fixed) ? 0n : mem.Array(args.slice(fixed).map(restElemArg(hostAbi?.tag.has(fixed), name)))
       a.push(ie && ie.p.has(fixed) ? restArr : i64ToF64(restArr))
       return a
     }

@@ -21,8 +21,7 @@
  *   - classify.js  — WASM-op constants + literal/purity classification of IR nodes
  *   - control.js   — whole-IR-tree structural utilities + control-flow/tail-call helpers
  *   - numeric.js   — f64/i32/i64 coercions + int-narrowing range analysis
- *   - bigint.js    — BigInt carrier box/unbox (the phase-C representation campaign's
- *                    pairing family — .work/archive/phase-c-unification.md)
+ *   - bigint.js    — how a BigInt travels: its bits, its box, and what tells the two
  *   - vars.js      — variable storage abstraction (boxed/global/local dispatch)
  *   - arrays.js    — array-layout IR (slot/elem loads, allocPtr, staticArrayPtr, arrayLoop)
  *   - sentinels.js — NaN-boxed sentinels, boxed-boolean carriers, truthiness testing

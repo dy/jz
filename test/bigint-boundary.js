@@ -95,7 +95,7 @@ const boundary = (wasm, name) => {
   const f = ctx.funcs.list.find(f => f.name === name), lane = !!f.sig.params[0].boundaryI64
   const i64exp = section(wasm, 'jz:i64exp').find(e => e.name === name)
   const hostabi = section(wasm, 'jz:hostabi').find(e => e.name === name)
-  const published = !!i64exp?.p?.includes(0), evidenced = !!(hostabi?.raw?.includes(0) || hostabi?.tag?.includes(0))
+  const published = !!i64exp?.p?.includes(0), evidenced = !!hostabi?.tag?.includes(0)
   return { type: f.sig.params[0].type, lane, published, evidenced }
 }
 const calls = (fn, payloads) => payloads.map((p, i) => `export let f${i} = () => ${fn}(${p}n)\n`).join('')
@@ -134,8 +134,8 @@ test('bigint boundary: an exported function read only in BigInt arithmetic keeps
 
 test('bigint boundary: the same function called with BigInt literals from the program compiles, and every payload\'s exact bits arrive', () => {
   if (onKernel()) return
-  // With literal BigInt arguments at the call sites the same seeding rejects at compile time
-  // instead: `RepresentationPlan host-box param lacks i64 boundary: i64Hex[0]` (boundary-wrap.js).
+  // With literal BigInt arguments at the call sites the same seeding once refused the program
+  // as it compiled.
   const src = HEX + 'export const ' + I64HEX + LAYOUT + calls('i64Hex', PAYLOADS)
   for (const level of levels(1, 2)) {
     const ex = run(src, level)   // red: the compile-time rejection
@@ -203,10 +203,9 @@ test('bigint boundary: the sibling scopes run: the same function not exported; a
   is(run(expr, 1).f(), 16, 'the expression form compiles natively: the kernel, compiling the same, throws in emitFuncs')
 })
 
-// A parameter default is a write of the parameter (representation-plan
-// defaultWrites): the plan sees its BigInt, and it lands in the parameter's
-// planned carrier as any write does (emit bindingStore), so a host call that
-// leaves the argument out runs it, and so does a call inside the module.
+// A parameter default is a write of the parameter: its BigInt lands in the
+// parameter as any write's does, so a host call that leaves the argument out
+// runs it, and so does a call inside the module.
 test('bigint boundary: a BigInt parameter default runs when the host leaves the argument out', () => {
   const src = `let s = 0n
     export const kind = (n = 5n) => typeof n

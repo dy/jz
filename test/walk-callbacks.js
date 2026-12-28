@@ -129,8 +129,8 @@ test('walk callbacks: a comparator answers any value, converted once to a Number
   answers('sort', bodies)
 })
 
-// A program with a BigInt in it marks what may hold one: a callback that reads none runs in place all the
-// same, one that reads one keeps its value.
+// A callback runs in place whatever its values are: beside BigInts, each name of its body holds a BigInt as
+// any other name does.
 test('walk callbacks: beside BigInts, typeof and catch', () => {
   answers('BigInt', {
     'one that reads none': `let t = 0n; f64.forEach(() => { t += 1n }); return f64.map(x => { if (x < 0) return 0; return x * 2 }).join() + t`,

@@ -2726,7 +2726,7 @@ test('host BigInt tagged ingress: a parameter handed to a module function that n
   // The normalizer a module function instead of a closure of the export (what a function declared
   // inside one becomes where it is only called, src/prepare/lift-called.js): the parameter takes the
   // tag by the callee's own parameter, position for position, as it does through a local closure
-  // (src/compile/representation-plan/provenance.js paramNeedsHostTag).
+  // (src/compile/bigint-params.js takesBigint).
   const one = run(`
     let parse = (x) => {
       if (typeof x === 'bigint') return x

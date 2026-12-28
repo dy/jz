@@ -297,7 +297,7 @@ export default (ctx) => {
   // are read after __eq's boolean conversion, and an atom is not a box.
   const isBox = (f, t) => `(i32.and (f64.ne (local.get $${f}) (local.get $${f})) (i32.eq (local.get $${t}) (i32.const ${PTR.BIGINT})))`
   // Exactly one operand is a box. Only a program that can hold a box links
-  // the arm; the plan boxes every BigInt that reaches a dynamic edge, so the
+  // the arm; a BigInt of a value of no known kind is in its box, so the
   // partner's raw f64 is a genuine Number.
   const oneBox = () => `(i32.ne ${isBox('fa', 'ta')} ${isBox('fb', 'tb')})`
   // Loose `==` with a BigInt on one side (IsLooselyEqual steps 8-14: a Number

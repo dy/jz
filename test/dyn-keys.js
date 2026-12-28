@@ -2869,7 +2869,6 @@ test('host BigInt arithmetic evidence selects a tagged export parameter', () => 
       const sections = WebAssembly.Module.customSections(module, 'jz:hostabi')
       ok(sections.length, `BigInt evidence publishes a boundary O${optimize}`)
       const entry = JSON.parse(td.decode(sections[0])).find(e => e.name === 'f')
-      is(entry.raw, undefined, 'the host boundary remains open')
       ok(entry.tag.includes(0), 'arithmetic and typeof both use tagged ingress')
       const ref = oracle(src).f
       for (const n of [0n, 5n, -7n, 5n]) is(f(n), ref(n))
@@ -2882,8 +2881,7 @@ test('host BigInt arithmetic evidence selects a tagged export parameter', () => 
 })
 
 test('phase-c C4b (2): tagged (evidenced) BigInt param accepts plain bigint via the box path and computes correctly', () => {
-  // The one REACHABLE evidenced state — jz:hostabi's `tag` array (formerly
-  // jz:bigintbox's whole content). Result asserted via comparison, not a raw
+  // Result asserted via comparison, not a raw
   // returned bigint: a Number/BigInt-MIXED ternary RESULT has its own
   // pre-existing, UNRELATED egress gap. That's an EGRESS concern — this task
   // redesigns INGRESS only — so the pin below keeps the mixed value fully
@@ -2914,15 +2912,7 @@ test('phase-c C4b (4) NEW: zero-evidence REST BigInt argument REJECTS — audit 
     'a zero-evidence BigInt rest element refuses loudly instead of silently stringifying')
 })
 
-test('phase-c C4b (5): rest-element BigInt evidence has no plan source today — rejects even alongside a tagged FIXED sibling', () => {
-  // Rest elements are host-populated (interop's own mem.Array), never a
-  // traceable in-program def site RepresentationPlan's provenance solver can
-  // reach (zero "rest" references anywhere in representation-plan.js) — so
-  // jz:hostabi's `rest` flag is never true today; documented unsupported,
-  // not merely untested. Demonstrated against a function whose FIXED sibling
-  // param IS evidenced (tagged, works) to show the two policies are
-  // independent — evidence on one slot never leaks tag treatment onto
-  // another.
+test('a rest parameter takes the host\'s BigInts, as its fixed siblings do, in a program that holds BigInts', () => {
   const f = jz(`
     export let f = (flag, ...args) => { if (typeof flag === 'bigint') return flag; return args.length }
   `, { jzify: true }).exports.f
@@ -2933,8 +2923,12 @@ test('phase-c C4b (5): rest-element BigInt evidence has no plan source today —
   // collide with isBox's sign-blind mask, so this exact box-then-passthrough
   // shape read back a garbage/zero value instead of the round-tripped -5n.
   is(f(-5n), -5n, 'the FIXED param, evidenced, tags and round-trips a NEGATIVE BigInt correctly too')
-  throws(() => f(1, 5n), /BigInt argument in the rest arguments of f\(\) has no BigInt evidence/,
-    'the REST element, zero-evidence, still rejects even though the sibling fixed slot is tagged')
+  is(f(1, 5n), 1)
+  for (const src of ['export let f = (...xs) => xs.map((x) => typeof x + String(x)).join(); export let g = () => 1n', 'export let f = (a, ...xs) => { let s = 0n; for (const x of xs) s += x; return String(s) + a }',
+    'export let f = (...xs) => { let s = 0; for (let i = 0; i < xs.length; i++) s += xs[i]; return s }; export let g = () => 1n']) for (const optimize of levels(0, 2, 'size', 3)) {
+    const got = jz(src, { optimize }).exports.f, want = oracle(src).f, answer = (f, args) => { try { return f(...args) } catch (e) { return e.name } }
+    for (const args of [[], [1n], [5n, -7n, 0x7ffa8000ffff1000n], [1, 2n, 3], [2n, 'x', true, null, 4.5], [1, 2, 3]]) is(answer(got, args), answer(want, args), `${src}, ${args.length} arguments, O${optimize}`)
+  }
 })
 
 // Native BigInt operator functions (no `eval` — this repo's own errors.js pins

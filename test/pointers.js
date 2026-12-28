@@ -167,9 +167,9 @@ test('nan-box: EXTERNAL (type=11)', () => {
 
 // Under self-host, raw BigInt#toString(radix) on a value whose bits are
 // PTR-tag-shaped (any real box prefix — the tag nibble sits at bit 47) routes
-// through readI64/isPlanTaggedBigint, which can misjudge it as a boxed
-// pointer and unbox it, reading unrelated heap bytes (layout.js's i64Hex doc;
-// confirmed live for PTR.BIGINT's own prefix, 0x7FFA800000000000). i64Hex
+// through readI64, which could once misjudge it as a boxed pointer and unbox
+// it, reading unrelated heap bytes (layout.js's i64Hex doc; met live for
+// PTR.BIGINT's own prefix, 0x7FFA800000000000). i64Hex
 // never calls .toString() on the raw BigInt — it reaches the hex digits via
 // BigInt shift/and/Number — so it can't reach that dispatch. specializeMkptr
 // (src/optimize/index.js) and boxPtrIR (src/ir.js) both used to fold their
@@ -313,18 +313,12 @@ test('carrier: box/unbox roundtrip — i64 min (-2^63)', () => {
 // (i64 max) and 0xffffffffffffffffn (2^64-1, wraps to the all-ones i64 bit
 // pattern), the low 32 bits are 0xFFFFFFFF — ~4 GiB — which is out of bounds
 // for any realistically-sized instance, so `i64.load` there TRAPS instead of
-// merely corrupting: "memory access out of bounds". The FIX
-// (applyBigintRepresentationAction and coerceArg, src/ir.js /
-// src/compile/emit.js) routes every PLAN-DIRECTED unbox through
-// `maybeUnboxBigInt` instead of the unconditional `unboxBigInt` —
-// `maybeUnboxBigInt` tag-checks via `$__ptr_type` first and only dereferences
-// a genuine PTR.BIGINT box; a mis-proven raw value takes its `else` arm (bits
-// are already the payload) instead of dereferencing, so a wrong proof can no
-// longer trap. `__unbox_bigint` itself stays the raw, unconditional primitive
-// on purpose (its own doc comment: exposes ir.js's unboxBigInt directly,
-// nothing production calls it) — calling it on a bare, un-boxed literal is a
-// genuine precondition violation, not the bug; these two pins document that
-// precondition rather than expect it to somehow stop trapping.
+// merely corrupting: "memory access out of bounds". So a value's bits are
+// never told from a box by asking them (one 64-bit value in 131,072 spells a
+// box): whoever emits bits marks them, and no mark is a box (src/ir/bigint.js,
+// its marks checked by src/debug.js `assertUnmarked` where invariants are
+// armed). `__unbox_bigint` is that raw primitive on its own: calling it on a
+// bare literal is a violated precondition, and these two pins document it.
 test('carrier: unboxBigInt applied to a RAW (never-boxed) i64-max payload traps — documents the precondition unboxBigInt trusts unconditionally', () => {
   const { f } = run(`export let f = () => { let a=[0]; return __unbox_bigint(9223372036854775807n) }`)
   throws(f)
@@ -366,14 +360,9 @@ test('carrier: box/unbox roundtrip — -2^62 control (comfortably inside range)'
   is(f64BitsBig(f()), -4611686018427387904n)
 })
 
-// maybeUnboxBigInt (the fix's actual replacement primitive) applied to the
-// exact same traps-when-raw payloads above, via its pre-existing production
-// consumer (readI64's schema-slot arm, ir.js isSchemaSlotBigintPossible) — a
-// polymorphic object field the write-side census saw both Number and BigInt
-// on, so the read is boxed-but-unproven, exactly maybeUnboxBigInt's own
-// contract. No trap, correct value: the runtime tag check means a genuinely
-// boxed payload still dereferences (this IS a real box here), proving the
-// fix's replacement primitive is sound, not merely non-crashing.
+// The same payloads through an object's field that holds a Number at one
+// construction and a BigInt at another: a box in the slot, taken out where it
+// is read.
 for (const optimize of levels(false, 2, 3)) {
   const lbl = `O${optimize || 0}`
   const schemaSlotBig = (lit, expect) => {
@@ -388,30 +377,14 @@ for (const optimize of levels(false, 2, 3)) {
     `, { optimize })
     is(f(1), expect)
   }
-  test(`carrier: maybeUnboxBigInt via schema-slot read — i64 max, ${lbl}`, () => schemaSlotBig('9223372036854775807n', 9223372036854775807n))
-  test(`carrier: maybeUnboxBigInt via schema-slot read — 2^64-1 wrapped, ${lbl}`, () => schemaSlotBig('18446744073709551615n', -1n))
-  test(`carrier: maybeUnboxBigInt via schema-slot read — i64 min, ${lbl}`, () => schemaSlotBig('-9223372036854775808n', -9223372036854775808n))
+  test(`carrier: a field that holds a Number or a BigInt — i64 max, ${lbl}`, () => schemaSlotBig('9223372036854775807n', 9223372036854775807n))
+  test(`carrier: a field that holds a Number or a BigInt — 2^64-1 wrapped, ${lbl}`, () => schemaSlotBig('18446744073709551615n', -1n))
+  test(`carrier: a field that holds a Number or a BigInt — i64 min, ${lbl}`, () => schemaSlotBig('-9223372036854775808n', -9223372036854775808n))
 }
 
-// Self-host-only representation divergence, readI64's NAME arm (2026-08,
-// fix/selfhost-fixpoint-divergence): isPlanTaggedBigint's readI64 call site
-// (ir.js) was the one remaining PLAN-DIRECTED unbox site still routing
-// through the unconditional, unguarded unboxBigInt instead of the
-// maybeUnboxBigInt CONSERVATIVE PAIRING applyBigintRepresentationAction and
-// coerceArg (this file's own pins above) already use for the identical
-// fixpoint-proof-not-runtime-fact hazard. RepresentationPlan must never
-// materialize a local this simple — never escapes, never stored behind an
-// unproven slot, never reassigned — so it stays RAW by construction on every
-// legitimate build; isPlanTaggedBigint must read FALSE for it and readI64
-// must fall through to the plain asI64 reinterpret, never touching
-// unboxBigInt OR maybeUnboxBigInt (a RAW-proven value must never route
-// through the runtime pairing — only a genuinely OPEN/uncertain verdict
-// earns that).
-//
-// Confirmed NOT reproducible here at any optimize level, natively or
-// in-kernel; pinned so a future change (including any eventual merge of that
-// in-progress work) that reopens the divergence is caught immediately, and
-// readI64 hardened here regardless as the established, documented pattern.
+// A local that holds nothing but BigInts holds their bits, and a read of it
+// takes them as they are, whatever they spell: the compiler built by itself
+// once took such bits for a box.
 for (const optimize of levels(false, 2, 3)) {
   const lbl = `O${optimize || 0}`
   test(`carrier: bare RAW local whose literal aliases PTR.BIGINT's own box prefix — toString(16), ${lbl}`, () => {
@@ -430,7 +403,7 @@ for (const optimize of levels(false, 2, 3)) {
     const { f } = run(`export let f = () => { let n = 0x7ffa800000000000n; let a = [n]; return a[0].toString(16) }`, { optimize })
     is(f(), '7ffa800000000000')
   })
-  test(`carrier: ordinary (non-adversarial) BigInt values unaffected by the hardened readI64 arm, ${lbl}`, () => {
+  test(`carrier: ordinary BigInt values of a local, ${lbl}`, () => {
     const { f } = run(`export let f = (kind) => {
       if (kind === 0) { let n = 12345n; return n.toString(16) }
       if (kind === 1) { let n = 4n; return n.toString(16) }

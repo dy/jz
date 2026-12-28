@@ -49,7 +49,7 @@ import { invalidateBindingUsesCache, resetBindingUsesCache, resetMutationNamesCa
 import { normalizeProgram } from '../normalize.js'
 import { settleTypedClassSites, viewClassRows, writeTypedClassSites } from './typed-classes.js'
 import { VAL } from '../reps.js'
-import { hostBoxesParam } from './bigint-params.js'
+import { hostBoxesParam, takesBigint } from './bigint-params.js'
 import { unboxAdmittedCursors } from './analyze/ptr-eligibility.js'
 import { specializeUnionCursorParams } from './narrow.js'
 import {
@@ -893,7 +893,7 @@ export function assemble(ast, profiler) {
         if (!hostBoxesParam(f, i)) continue
         tag.push(i)
         const p = f.sig.params[i]
-        if (!p.rest && paramValueOnly(frameNode(f), p.name)) val.push(i)
+        if (!p.rest && takesBigint(f, p.name) && paramValueOnly(frameNode(f), p.name)) val.push(i)
       }
       if (tag.length || skip.length) for (const exportName of exportNamesOf(f.name))
         lateHostAbi.push({ name: exportName, ...(tag.length ? { tag } : {}), ...(val.length ? { val } : {}), ...(skip.length ? { skip } : {}) })
@@ -1087,55 +1087,16 @@ export function assemble(ast, profiler) {
   if (i64Exports.length)
     sec.customs.push(['@custom', '"jz:i64exp"', `"${JSON.stringify(i64Exports).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`])
 
-  // jz:hostabi — ONE authority for the per-slot host-BigInt ingress policy
-  // (phase-c C4b, external audit P0 #1/#2: interop must dispatch on an
-  // explicit enum, never guess a slot's policy from the absence of a
-  // different signal). Supersedes jz:bigintbox's bare boolean membership
-  // (interop used to read "absent" as "reject" with no way to represent a
-  // hypothetical proven-raw slot at all). Per export: `raw` lists i64 param
-  // indices the plan proved ALWAYS bigint — a plain host bigint would cross
-  // with no box (wasm's native BigInt→i64 coercion). ALWAYS EMPTY TODAY:
-  // reachability audit (phase-c C4b) — makeBoundaryData (representation-
-  // plan.js) sets `uncovered = isExported(...)` unconditionally for every
-  // exported function's params, because the JS host can call with ANY value
-  // regardless of what the body proves about its own internal call sites.
-  // `uncovered` forces `currentParamRep` to ANY_BIGINT (never CLOSED) for
-  // any param that may touch bigint at all, which forces `targetRepFor` past
-  // both `bigintRepIsClosed(current)` guards straight to BOXED_BIGINT — RAW
-  // is only reachable there when `current` is closed, which an exported
-  // param's forced-open boundary can never be. Confirmed empirically too:
-  // every export-param shape tried (direct bigint arithmetic on a param,
-  // typeof-guarded params, BigInt()-converted params) either lands in `tag`
-  // below or gets no i64/bigint marking at all — never a bare i64 carrier
-  // proven bigint with no box. The field is real (not a placeholder) and
-  // reserved: a future closed-world export analysis needs no interop
-  // redesign, only a producer for this array. `tag` lists indices the plan
-  // proved MAY be bigint (representationHostBoxesParam) — the one reachable
-  // evidenced state today; interop boxes a plain bigint via mem.BigInt, wasm
-  // dispatches by tag. `val` (present only when non-empty) lists the `tag`
-  // slots whose function reads the parameter only as a scalar value
-  // (paramValueOnly: typeof, arithmetic, comparison, unary, a value
-  // constructor argument, a template piece, a condition, and let/const
-  // copies used the same way; never a receiver, a callee, another call's
-  // argument, a container element, a stored or returned value, and a
-  // capturing closure is held to the same rule). The i64 lane carries one
-  // BigInt type for a jz-minted handle and a plain value, told apart by the
-  // NaN-box prefix in the bits, so a value with that prefix
-  // (0x7FF8000000000000n, the largest positive i64) would cross as a handle;
-  // at a `val` slot interop boxes EVERY BigInt as a value, so no handle can be
-  // passed there and a colliding value crosses as itself. A `tag` slot not in
-  // `val` keeps the prefix test: a host may still hand it a raw handle. `rest`
-  // (present+truthy only) would mark the REST-ELEMENT policy tagged when the
-  // plan can prove bigint evidence for elements past the fixed count —
-  // omitted always today: rest elements are host-populated (interop's own
-  // mem.Array, never a traceable in-program def site RepresentationPlan's
-  // provenance solver can reach), so no evidence source exists yet;
-  // interop.js rejects a plain bigint rest element exactly like an unmarked
-  // fixed slot. A rest parameter is never `val`. A slot in neither `raw` nor
-  // `tag` — the overwhelming common case — carries no BigInt evidence of any
-  // kind: reject. `skip` lists parameters with no use in the complete frame's
-  // binding-use census. Interop supplies a neutral carrier without converting
-  // the host value, while preserving undefined so parameter defaults still run.
+  // jz:hostabi, what an export's slots take of the host's BigInts, by position (compile/bigint-params.js
+  // hostBoxesParam). `tag`: the slots that take one, in a box interop.js makes: any that takes a value of any kind, in a
+  // program that holds BigInts; a rest parameter's stands for the elements. A BigInt at any other slot is refused. `val`:
+  // the `tag` slots whose function uses the parameter as one that may be a BigInt (takesBigint) and reads it only as a
+  // scalar value (paramValueOnly: typeof, arithmetic, comparison, unary, a value constructor's argument, a template's
+  // piece, a condition, and let/const copies used the same way; never a receiver, a callee, another call's argument, a
+  // container's element, a stored or returned value; a capturing closure is held to the same rule). The i64 lane has one
+  // BigInt type for a handle the module minted and a plain value, and interop.js takes for a handle what names a place
+  // of the module's (isHandle there): at a `val` slot every BigInt is a value, whatever its bits spell.
+  // `skip`: the slots the complete frame never reads, which cross unconverted, undefined kept for a default.
   const hostAbiExports = lateFacts.hostAbi
   if (hostAbiExports.length)
     sec.customs.push(['@custom', '"jz:hostabi"', `"${JSON.stringify(hostAbiExports).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`])

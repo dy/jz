@@ -913,7 +913,7 @@ test('bigint: a returned bigint crosses to JS as a real, lossless BigInt', () =>
   is(run('export let f = () => 9007199254740993n').f(), 9007199254740993n)  // lossless past 2^53
 })
 
-test('RepresentationPlan: direct call edges preserve raw-only helpers and normalize tagged params', () => {
+test('bigint places: direct call edges preserve raw-only helpers and normalize tagged params', () => {
   const src = `
     function raw(x) { return x + 1n }
     function tag(x) { return typeof x }
@@ -1217,7 +1217,7 @@ test('method result carriers follow the resolved producer', () => {
   }
 })
 
-test('RepresentationPlan: plain local writes normalize a Number-or-BigInt binding', () => {
+test('bigint places: plain local writes normalize a Number-or-BigInt binding', () => {
   const src = `
     export let classify = c => {
       let value = 0
@@ -1240,7 +1240,7 @@ test('RepresentationPlan: plain local writes normalize a Number-or-BigInt bindin
   }
 })
 
-test('RepresentationPlan: covered reassigned params use tagged typeof without magnitude guesses', () => {
+test('bigint places: covered reassigned params use tagged typeof without magnitude guesses', () => {
   const src = `
     function kind(value, replace) {
       if (replace) value = 4n
@@ -1268,14 +1268,10 @@ test('RepresentationPlan: covered reassigned params use tagged typeof without ma
   }
 })
 
-test('RepresentationPlan: body-write-only BigInt acquisition still materializes the tagged param', () => {
-  // The provenance corner the covered-reassigned-params pin above misses: its
-  // source ALSO passes 5n at a call site, which alone trips the call-arg
-  // provenance. Here BigInt enters ONLY via the body write — paramsByFunc
-  // needs the body-write acquisition rule (solveBigintProvenance's ASSIGN_OPS
-  // arm), or the tagged carrier never materializes and `typeof` folds to the
-  // write's kind for Number entries (numberKind() read 'bigint' — silently
-  // wrong, found by direct probe 2026-08-20).
+test('bigint places: body-write-only BigInt acquisition still materializes the tagged param', () => {
+  // The corner the pin above misses: its source also passes 5n at a call site.
+  // Here a BigInt enters by the body's write alone, and the parameter holds a
+  // Number at one call and a BigInt after the write at another: a box.
   const src = `
     function kind(value, replace) {
       if (replace) value = 4n
@@ -1309,7 +1305,7 @@ test('RepresentationPlan: body-write-only BigInt acquisition still materializes 
   is(pos.nullishTaken(), 'bigint', 'taken nullish-assign writes through the tagged binding edge')
 })
 
-test('RepresentationPlan: conditional assignments normalize only the taken BigInt write', () => {
+test('bigint places: conditional assignments normalize only the taken BigInt write', () => {
   const src = `
     let hits = 0
     function big() { hits = hits + 1; return 4n }
@@ -1334,7 +1330,7 @@ test('RepresentationPlan: conditional assignments normalize only the taken BigIn
   }
 })
 
-test('RepresentationPlan: covered return edges materialize dynamic call results', () => {
+test('bigint places: covered return edges materialize dynamic call results', () => {
   const src = `
     function choose(flag) {
       if (flag) return 4n
@@ -1354,7 +1350,7 @@ test('RepresentationPlan: covered return edges materialize dynamic call results'
   }
 })
 
-test('RepresentationPlan: ternary arms normalize before entering a tagged local', () => {
+test('bigint places: ternary arms normalize before entering a tagged local', () => {
   const src = `
     export let kind = flag => {
       let value = flag ? 4n : 2
@@ -1379,7 +1375,7 @@ test('RepresentationPlan: ternary arms normalize before entering a tagged local'
   }
 })
 
-test('RepresentationPlan: host ingress distinguishes JS BigInt from Number bits', () => {
+test('bigint places: host ingress distinguishes JS BigInt from Number bits', () => {
   const src = `
     export let kind = value => typeof value
     export let check = value => typeof value === 'bigint'
@@ -1418,7 +1414,7 @@ test('RepresentationPlan: host ingress distinguishes JS BigInt from Number bits'
   }
 })
 
-test('RepresentationPlan: ordinary array storage preserves a dynamic BigInt member', () => {
+test('bigint places: ordinary array storage preserves a dynamic BigInt member', () => {
   const src = `
     export let kind = flag => {
       let values = [flag ? 5n : 2]
@@ -1469,7 +1465,7 @@ test('P0-2: bigint literals near the 2^52 mantissa boundary stay bigint, exact',
   // in-kernel the compiler's own handling of that literal value ToNumbered the carrier
   // mid-pipeline, exporting 4841369599423283198n = the bits of the f64 it became) — same root
   // and same fix as the negative-subnormal-literal case above (audit-#11 P0-1,
-  // ctx.features.bigint-gated __to_num).
+  // __to_num's arm for a BigInt only where the program may hold one).
   is(run('export let f = () => 4503599627370495n').f(), 4503599627370495n)   // 2^52 - 1
   is(run('export let f = () => 4503599627370497n').f(), 4503599627370497n)   // 2^52 + 1
 })
@@ -3054,7 +3050,7 @@ test('dyn-keys: plain (non-RMW) write to an i32-lean HASH local is readable', ()
     }`).f(), 7)
 })
 
-test('RepresentationPlan: Map storage preserves dynamic BigInt keys and values', () => {
+test('bigint places: Map storage preserves dynamic BigInt keys and values', () => {
   const src = `
     export let vkind = flag => {
       let m = new Map()
@@ -3083,7 +3079,7 @@ test('RepresentationPlan: Map storage preserves dynamic BigInt keys and values',
   }
 })
 
-test('RepresentationPlan: Set membership preserves dynamic BigInt members', () => {
+test('bigint places: Set membership preserves dynamic BigInt members', () => {
   const src = `
     export let member = flag => {
       let s = new Set()
@@ -3113,7 +3109,7 @@ test('RepresentationPlan: Set membership preserves dynamic BigInt members', () =
   }
 })
 
-test('RepresentationPlan: array mutators preserve dynamic BigInt values', () => {
+test('bigint places: array mutators preserve dynamic BigInt values', () => {
   const src = `
     export let viaPush = flag => {
       let a = []
@@ -3150,7 +3146,7 @@ test('RepresentationPlan: array mutators preserve dynamic BigInt values', () => 
   }
 })
 
-test('RepresentationPlan: JSON.stringify throws on dynamic BigInt in every position', () => {
+test('bigint places: JSON.stringify throws on dynamic BigInt in every position', () => {
   const src = `
     export let bare = flag => { try { return JSON.stringify(flag ? 5n : 2) } catch (e) { return "threw" } }
     export let inObj = flag => { try { return JSON.stringify({v: flag ? 5n : 2}) } catch (e) { return "threw" } }
@@ -3268,8 +3264,7 @@ test('bigint: inlined mixed-entry callee keeps tag discipline (C5 gnorm probe)',
 })
 
 test('bigint: ANONYMOUS direct-return union join materializes (C5b — was KNOWN-WRONG)', () => {
-  // C5's fixpoint (representation-plan.js buildBodyData, materializedJoins) only
-  // ever admitted a join reached through a NAMED LOCAL (`let value = flag ? 1n :
+  // Once only a join reached through a NAMED LOCAL held (`let value = flag ? 1n :
   // 0; return value` — the gnorm-adjacent shape above, and the tagged-equality
   // test below).
   for (const optimize of levels(false, 2, 3)) {
@@ -3358,7 +3353,7 @@ test('bigint: storage-read box-pointer-bits leak through a reassigned param acro
 
 test('bigint: storage-read method-family sweep — get/pop/shift/at/[]/.member compound-reassign across a call (shape #6)', () => {
   // Every STORAGE_READ_METHODS member plus the plain []/.member producer
-  // (representation-plan.js's memberReceiver shape) x a compound reassignment
+  // x a compound reassignment
   // (`n >>= 7n`) x both a same-function local and a cross-function (covered,
   // reassigned) param. 900n >> 7n === 7n for every cell. Pinned as one family
   // so a regression in any single producer shape shows up immediately,
@@ -3396,11 +3391,10 @@ test('bigint: storage-read method-family sweep — get/pop/shift/at/[]/.member c
   }
 })
 
-test('bigint: ++/-- on a covered-function param uses RepresentationPlan provenance (shape #6)', () => {
-  // valTypeOf(name) is deliberately local and can stay unknown for a covered,
-  // reassigned param. representationCompoundAssignAction is the frozen
-  // whole-program proof that the binding is materialized BigInt; ++/-- must
-  // consult it just like the other compound assignments.
+test('bigint: ++/-- on a parameter that only calls give a BigInt (shape #6)', () => {
+  // valTypeOf(name) is deliberately local and can stay unknown for a
+  // reassigned parameter: a step reads what it holds, bits or a box, as the
+  // other compound assignments do.
   for (const optimize of levels(false, 2, 3)) {
     const lbl = `O${optimize || 0}`
     const e = jz(`
@@ -3578,10 +3572,8 @@ test('bigint: BOXED-target reassigned param crosses into a RAW-expecting bare-na
 })
 
 test('bigint: shape #9 sibling materializes through an index-resolved member callee', () => {
-  // A named function used through a property has an uncovered value ABI.
-  // RepresentationPlan now admits its parameter only when the complete def
-  // set is materializable, then normalizes closure ingress, body writes, and
-  // result to the same boxed contract.
+  // A named function used through a property is called by the closures' ABI:
+  // its parameter and its result carry a BigInt in a box.
   for (const optimize of levels(false, 2, 3)) {
     const lbl = `O${optimize || 0}`
     const e = jz(`
@@ -3609,7 +3601,7 @@ test('bigint: shape #9 sibling materializes through an index-resolved member cal
 
 test('bigint: shape #9 sibling — `.`-member callee feeds a CALLER-side binding write, not the RAW-consuming callee itself (FIXED)', () => {
   // The pin above reaches the RAW-consuming callee through a member value ABI;
-  // it is now closed by RepresentationPlan's value-ABI materialization.
+  // the closures' ABI hands its BigInt over in a box, and `n` takes it out.
   for (const optimize of levels(false, 2, 3)) {
     const lbl = `O${optimize || 0}`
     const e = jz(`
@@ -3724,9 +3716,8 @@ test('bigint: shape #9 negative control — RAW-to-RAW bare call stays a plain i
     is(e.f(), 7n, `${lbl}: plain RAW bigint literal argument crosses unchanged`)
   }
   // WAT-shape (O0, unfolded): `f`'s own body must carry the raw i64 bits
-  // straight into `leb` — no `$__ptr_type` tag-check (maybeUnboxBigInt's
-  // own primitive) and no box inserted on the argument edge, which never
-  // needed either.
+  // straight into `leb`: no `$__ptr_type` test of a tag and no box on the
+  // argument's way, which needs neither.
   const wat = String(compile(src, { optimize: false, wat: true }))
   const fBody = funcWat(wat, 'f')
   ok(!/call \$__ptr_type/.test(fBody), 'O0: no unbox tag-check inserted for an already-RAW call argument')
@@ -3734,15 +3725,9 @@ test('bigint: shape #9 negative control — RAW-to-RAW bare call stays a plain i
   is((fBody.match(/call \$__alloc\b/g) || []).length, 1, 'O0: the one box is the export result\'s, at the return edge')
 })
 
-// Range-boundary BOX/UNBOX OOB (2026-08 fix, src/ir.js applyBigintRepresentationAction +
-// src/compile/emit.js coerceArg): every plan-directed UNBOX now routes through
-// maybeUnboxBigInt (runtime tag-checked) instead of the unconditional unboxBigInt — see
-// that fix's own doc comment and test/pointers.js's "carrier: unboxBigInt applied to a
-// RAW…" pins for the mechanism (a raw payload's own low-32 bits misused as a heap
-// address once a plan proof calls for UNBOX on a value that never got boxed; 0x7fff…f
-// and 0xffff…f both decode to the address ~4 GiB, tripping "memory access out of bounds"
-// specifically, where a smaller BigInt would just silently misread nearby heap memory).
-// Pinned here as regression coverage for the fixed chokepoints themselves, across every
+// A payload's bits read as a box's address: 0x7fff…f and 0xffff…f both give the address
+// ~4 GiB, "memory access out of bounds", where a smaller BigInt silently misreads nearby
+// memory (test/pointers.js, "carrier: unboxBigInt applied to a RAW…"). Pinned across every
 // representation the family can take: ±(2^63-1), the 2^64-1 wrapped forms (asUintN(64,·)
 // collapses both to small-magnitude i64 bit patterns, ±1), and ±2^62 as in-range
 // controls.
@@ -3864,8 +3849,8 @@ test('bigint: BigInt typed-array stores recover a materialized RHS payload (was 
 
   // Shared native/kernel source pairs the positive case with the load-bearing
   // negative control: raw bits that look exactly like PTR.BIGINT must not be
-  // runtime-unboxed. Its hostile 0xffffffff low word would trap near 4 GiB if
-  // the old unconditional maybeUnboxBigInt attempt returned.
+  // runtime-unboxed. Its hostile 0xffffffff low word would trap near 4 GiB
+  // were they taken for a box.
   for (const optimize of levels(false, 2, 3)) {
     const e = jz(BIGINT_TYPED_STORE_SOURCE, { optimize }).exports
     for (const { fn, args, expect } of BIGINT_TYPED_STORE_CALLS)
@@ -3947,7 +3932,7 @@ test('bigint: known typed stores never treat an unknown Number carrier as raw Bi
   }
 })
 
-test('bigint: unary "-"/"~" and joint-binary census results materialize through RepresentationPlan', () => {
+test('bigint: "-", "~" and the operators over a value a miss may take answer what JavaScript does', () => {
   // The retired sentinel export lane could not be disabled until these producer
   // shapes materialized through the generic tagged decode; doing so earlier
   // produced silent wrong values on the present-key case at every optimize level
@@ -4044,7 +4029,7 @@ test('typeof folds preserve operand effects, in source order (audit P0: emitType
   }
 })
 
-test('RepresentationPlan: a polymorphic-receiver param stays runtime-dispatched, never hardcoded from one call site (fix/selfhost-hash-read)', () => {
+test('receiver kinds: a polymorphic-receiver param stays runtime-dispatched, never hardcoded from one call site (fix/selfhost-hash-read)', () => {
   // Export is named `go`, not `run`: under host:'wasi' `run` is the entry point and its return
   // value is discarded (test/_matrix.js) — the pin must stay observable on the wasi leg.
   const src = `
@@ -4077,7 +4062,7 @@ test('RepresentationPlan: a polymorphic-receiver param stays runtime-dispatched,
   }
 })
 
-test('RepresentationPlan: a forwarded, genuinely monomorphic array param is trusted (possibleKinds census ordering)', () => {
+test('receiver kinds: a forwarded, genuinely monomorphic array param is trusted (possibleKinds census ordering)', () => {
   // `pushInto` (exported — no in-program call sites at all, genuinely
   // unprovable) shares this compiled unit so the shadow-probe machinery
   // (ctx.closure.call, pulled in by makeCounter's own-property closure) is
@@ -4112,7 +4097,7 @@ test('RepresentationPlan: a forwarded, genuinely monomorphic array param is trus
   is(jz(src, { optimize: false }).exports.useIt(), 9, 'O0: uleb(300) ULEB128-encodes to 2 bytes (0xAC,0x02) — .length=2, plus useClosure()=7')
 })
 
-test('RepresentationPlan: a forwarded param stays untrusted when its OWN source is genuinely polymorphic (not merely an ordering artifact)', () => {
+test('receiver kinds: a forwarded param stays untrusted when its OWN source is genuinely polymorphic (not merely an ordering artifact)', () => {
   // Negative control for the fix above: sink's `buf` has one direct,
   // concrete-ARRAY call site (useDirect) AND one forwarding call site
   // (forward -> sink) whose SOURCE (forward's own param `x`) is genuinely
@@ -4121,7 +4106,7 @@ test('RepresentationPlan: a forwarded param stays untrusted when its OWN source 
   // single kind (real disagreement, not an ordering artifact). sink.buf's
   // narrow val fold still reads as pure ARRAY (the forwarding site
   // contributes no vote under the soft merge — mirrors the existing
-  // "RepresentationPlan: a polymorphic-receiver param stays
+  // "receiver kinds: a polymorphic-receiver param stays
   // runtime-dispatched" pin above, one forwarding hop deeper): the fix above
   // must not weaken this — sink.buf has to stay runtime-dispatched.
   const src = `
@@ -4150,7 +4135,7 @@ test('RepresentationPlan: a forwarded param stays untrusted when its OWN source 
   }
 })
 
-test("RepresentationPlan: possibleKinds census is pass-order-independent — swapping two forwarding functions' declaration order yields byte-identical WAT", () => {
+test("receiver kinds: possibleKinds census is pass-order-independent — swapping two forwarding functions' declaration order yields byte-identical WAT", () => {
   // The bug was specifically an ordering artifact of narrow.js's worklist
   // (which call site the fixpoint happens to visit first) — the strongest
   // direct proof it's gone is that source-level declaration order (which
@@ -4739,7 +4724,7 @@ test('closed computed-dispatch table: a member reached by a SHORT outer call dec
 
 //
 
-test('RepresentationPlan: a param fed only a `.`-property read of a proven-schema ARRAY field gets direct array codegen (positive)', () => {
+test('receiver kinds: a param fed only a `.`-property read of a proven-schema ARRAY field gets direct array codegen (positive)', () => {
   // CTX is a genuine `{}`-literal schema (unlike watr's own real ctx, which
   // is `const ctx = []` with STRING keys attached via a `for...in`-driven
   // computed write — never schema-registered at all; see this session's own
@@ -4769,7 +4754,7 @@ test('RepresentationPlan: a param fed only a `.`-property read of a proven-schem
   }
 })
 
-test('RepresentationPlan: a `.`-property read chained off a proven array-element read also proves the field (positive, array-element-chained receiver)', () => {
+test('receiver kinds: a `.`-property read chained off a proven array-element read also proves the field (positive, array-element-chained receiver)', () => {
   // The second proof source the `.`-property-read case supports: the receiver
   // itself is `rows[i]` (a proven-array-element read, not a bare name) —
   // `grab`'s list param is fed `rows[i].items`, two hops from a literal.
@@ -4787,7 +4772,7 @@ test('RepresentationPlan: a `.`-property read chained off a proven array-element
     is(jz(src, { optimize }).exports.useArrElem(), 40, `O${optimize || 0}: rows[1].items[0] === 40, JS-correct`)
 })
 
-test('RepresentationPlan: unrelated records share storage without poisoning call arguments', () => {
+test('receiver kinds: unrelated records share storage without poisoning call arguments', () => {
   // pick sees both allocations; dispatch receives only A. Layout identity
   // alone must neither erase dispatch's facts nor narrow pick's result.
   const src = `
@@ -4824,7 +4809,7 @@ test('parameter index bounds preserve reassignment, missing calls and named nume
   }
 })
 
-test("RepresentationPlan: `.`-property-read schemaId resolution is pass-order-independent — swapping a 3-function forwarding chain's declaration order yields byte-identical WAT", () => {
+test("receiver kinds: `.`-property-read schemaId resolution is pass-order-independent — swapping a 3-function forwarding chain's declaration order yields byte-identical WAT", () => {
   // Mirrors the existing possibleKinds-census ordering pin's discipline
   // (above) for this fix's own two dependencies (schemaId, ctx.schema's
   // SlotFact kind census): a 3-hop chain (grab <- relay <- outer, outer's
@@ -5506,14 +5491,14 @@ test('bigint: a BigInt handed to a parameter other kinds reach is a box', () => 
 
 // A loop of a small constant count, and a for-in over an object of known keys,
 // are emitted as copies of the body, the counter a literal and the key a
-// string. The representation plan is keyed by the node, and a copy had none
-// of its source's facts: every edge on it answered as for no BigInt.
+// string. What is known of a value was once kept by its node, and a copy had
+// none of its source's facts: it answered as for no BigInt.
 // `for (let i = 0; i < 3; i++) m = m + 1n`, `m` a local holding a box, stored
 // the sum's raw word and threw a TypeError at the next copy's read, and
 // `mp.set(i, m + 1n)` stored the raw word, at levels 2, 3 and the speed tier.
-// A copy keeps its source's facts wherever nothing was replaced below the
-// node (compile/representation-plan/materialize.js representationCarryCopy).
-test('bigint: the copies an unrolled loop makes keep the plan\'s facts', () => {
+// An emitted value now says of itself whether it is a BigInt's bits
+// (src/ir/bigint.js).
+test('bigint: the copies an unrolled loop makes hold what their source holds', () => {
   const pre = 'let arr = []; arr.push(900n); '
   const keys = 'const o = { a: 1, b: 2, c: 3 }; '
   const src = `export let rebound = () => { ${pre}let m = arr[0]; for (let i = 0; i < 3; i++) m = m + 1n; return String(m) }

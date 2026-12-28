@@ -329,10 +329,9 @@ test('jz: bigint param loop-reassigned through a sink keeps one representation',
     is(exports.run(), 44002, `uleb bytes O${optimize || 0}`)
   }
 
-  // RepresentationPlan owns the carrier: every argument to `n` is a raw
-  // producer (BigInt(s)), so the parameter stays a raw i64 through its
-  // reassignment (n >> 7n) and its ToNumber (Number(n) reads the plan's
-  // carrier): no box is allocated in either function.
+  // Every argument to `n` is a BigInt (BigInt(s)), so the parameter holds its
+  // bits through its reassignment (n >> 7n) and its ToNumber: no box is
+  // allocated in either function.
   const wat = compile(src, { jzify: true, optimize: false, wat: true })
   is((funcWat(wat, 'limits').match(/call \$__alloc\b/g) || []).length, 0, 'BigInt(s) crosses raw: no box at the call edge')
   is((funcWat(wat, 'uleb').match(/call \$__alloc\b/g) || []).length, 0, 'n >> 7n stays raw: no box at the binding-write edge')

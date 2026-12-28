@@ -74,7 +74,7 @@ const freshLengths = (init, fresh) => {
   return out
 }
 
-/** Publish immutable numeric globals before representation planning. A length a
+/** Publish immutable numeric globals before the kinds are settled. A length a
  *  declaration reads of a module const's array literal declared before it, where
  *  no statement between could run code (`const T = [1.5, …]; const N = T.length
  *  / 2`), is the literal's count: what runs between them is declarations of

@@ -372,9 +372,11 @@ Host Number values remain numbers, including NaNs with custom payloads (one
 whose bits spell the undefined or null box enters as the canonical NaN). Pass
 allocated memory by its bigint handle from `memory.Array`, `memory.Float64Array`
 or the other constructors. A handle crosses as its BigInt, and nothing reads a
-Number's payload as one, `memory.read` included. An export's Number result reads
-as a Number whatever its payload; one that may be undefined or null, and a void
-export's undefined, read as those on every engine.
+Number's payload as one, `memory.read` included. A BigInt that names nothing in
+the memory is a value; `memory.BigInt(v)` hands one over whatever its 64 bits
+spell. An export's Number result reads as a Number whatever its payload; one that
+may be undefined or null, and a void export's undefined, read as those on every
+engine.
 
 For DSP, `memory: { fixed: ['process'] }` checks the final Wasm call graph:
 the selected exports and their typed variants must run without heap allocation,

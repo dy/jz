@@ -1363,7 +1363,7 @@ test('audit: checked integer comparisons coerce objects instead of comparing poi
 })
 
 // A numeric operator whose operands are evaluated into locals before either converts (emit/dispatch.js
-// stagedOperands) and whose operands may be BigInts: its result's box (ir/bigint.js deferBigintBox)
+// stagedOperands) and whose operands may be BigInts: its result's box
 // was the operator's alone, and a consumer that boxed read the locals with neither operand evaluated
 // (0 for every result, the comparator's sort left as it was). The compiler built by itself sorted its
 // functions so (link/order.js), and every hosted compile differed from the native one.

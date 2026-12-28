@@ -12,15 +12,13 @@ import { propFunctionOf, linkedBase, linkedClasses, escapeOverLinks } from './an
 // ONCE from the parsed program, before any analysis consumer, never mutated
 // afterward. Every existing callee-resolution site treats a bare-name call
 // (`f(x)`) as fully resolved via `ctx.funcs.map.get('f')` — trivial, since
-// the callee IS the name. A `.`-member call (`ns.parse(x)`) has no such
-// mechanism anywhere in the compiler: every provenance walker in
-// representation-plan.js gates its direct-callee branch on
-// `typeof node[1] === 'string'` exclusively, so a real, same-module, user-
-// defined function reached through an object property is invisible to
-// analysis even though emission's dynamic dispatch calls it correctly at
-// the VALUE level (Shape #8, test/data.js "ns.parse" pin, .work/archive/phase-c-
-// unification.md's Shape #8 section). This module closes that gap with one
-// general proof, not a name-specific guess:
+// the callee IS the name. A `.`-member call (`ns.parse(x)`) names no function
+// by itself: a real, same-module, user-defined function reached through an
+// object property would be invisible to analysis even though emission's
+// dynamic dispatch calls it correctly at the VALUE level (Shape #8,
+// test/data.js "ns.parse" pin, .work/archive/phase-c-unification.md's Shape
+// #8 section). This module closes that gap with one general proof, not a
+// name-specific guess:
 //
 //   For a bare module-level name OBJ bound to a value that is never (a)
 //   reassigned as a whole, (b) read in a value position anywhere
@@ -36,14 +34,11 @@ import { propFunctionOf, linkedBase, linkedClasses, escapeOverLinks } from './an
 //   function is OBJ.PROP's proven, sole call target; any other write shape
 //   (a non-function value, a compound/`++`/`--` mutation, or two DIFFERING
 //   function values) poisons that property back to unresolved — never
-//   guessed, matching every other producer in this file's family
-//   (paramBigintOnly in representation-plan.js) that goes
-//   sticky-impure on the first disagreement rather than picking a side.
+//   guessed: sticky on the first disagreement rather than picking a side.
 //
 // Deliberately narrower than a general points-to analysis: property writes
 // are collected ONLY at true module top level (this walk never descends
-// into `=>`, exactly like collectDispatchTableClosures' own scope in
-// representation-plan.js) — a namespace object populated from inside a
+// into `=>`) — a namespace object populated from inside a
 // function body is left unresolved rather than reasoned about, since that
 // would need the same escape/aliasing proof this file already applies to
 // the RECEIVER extended to every intermediate call boundary too. Missing a
@@ -246,8 +241,7 @@ function foldWrite(table, sourceNameIds, funcsNames, name, prop, valueNode) {
  *  poisons the RECEIVER (not just one property): once a name is rebound to
  *  a possibly-different value, no earlier write's function target can be
  *  trusted for calls that follow the rebind. Root-level only: stops at
- *  `=>`, the same scope collectDispatchTableClosures already uses for its
- *  own inline-property scan (representation-plan.js). */
+ *  `=>`. */
 function collectMemberWrites(root, table, rebound, sourceNameIds, funcsNames) {
   const enter = node => {
     const op = node[0]
@@ -580,28 +574,9 @@ export function buildProgramIndex(ctx, programFacts, ast, enrichCallSites) {
   for (const func of ctx.funcs.list) addSourceFunction(func.name, func)
   for (const [name, func] of ctx.funcs.map) addSourceFunction(name, func)
 
-  // BigInt ABI boundary authority for every callable: named sources and
-  // specialization variants use the frozen ID arrays below; anonymous closure
-  // bodies and the synthetic start frame use the append-only anonymous space,
-  // because they materialize during emission, after variant identity closes.
-  // RepresentationPlan owns body-local actions only; no identity keeps a second
-  // boundary record. Soundness conditions carried from ledger-correctness
-  // section 1:
-  //
-  // - C1: a closed possibleKinds set stays precise; missing coverage stays open.
-  // - C2-C5b: host lanes, joins, direct returns, and body normalization may only
-  //   consume the published target after their own producer proof succeeds.
-  // - Shape 6: storage-aware bigintOnly/neverBool facts preserve the legacy
-  //   carrier and nullish bits; they refine semantics, never invent presence.
-  // - Shapes 7-9: computed/member targets come from this index, ordinary
-  //   address-taken functions remain uncovered, and call arguments convert at
-  //   the edge rather than trusting source magnitude or a result-wide guess.
-  const sourceBoundaryData = new Array(sourceFunctions.length).fill(null)
-  const variantFunctions = [], variantSourceIds = [], variantKinds = [], variantBoundaryData = []
+  const variantFunctions = [], variantSourceIds = [], variantKinds = []
   // the function each variant was made from (a source, or a variant before it)
   const variantOrigins = []
-  const anonymousBoundaryKinds = [], anonymousBoundaryData = []
-  const anonymousBoundaryIds = new Map()
   const variantObjectIds = new Map(), variantNameIds = new Map()
   let variantIndex = null
   const sourceFunctionById = id => Number.isInteger(id) && id >= 0 && id < sourceFunctions.length ? sourceFunctions[id] : null
@@ -616,41 +591,6 @@ export function buildProgramIndex(ctx, programFacts, ast, enrichCallSites) {
     ? variantSourceIds[variantId] : -1
   const variantOriginOf = variantId => Number.isInteger(variantId) && variantId >= 0 && variantId < variantOrigins.length
     ? variantOrigins[variantId] : null
-  const publishFunctionBoundaryData = (func, data, anonymousKind) => {
-    const sourceId = sourceIdOf(func)
-    if (sourceId >= 0) {
-      if (sourceBoundaryData[sourceId])
-        throw new Error(`ProgramIndex boundary already published for source '${func?.name || '<anonymous>'}'`)
-      sourceBoundaryData[sourceId] = data
-      return data
-    }
-    const variantId = variantIdOf(func)
-    if (variantId >= 0) {
-      if (variantBoundaryData[variantId])
-        throw new Error(`ProgramIndex boundary already published for variant '${func?.name || '<anonymous>'}'`)
-      variantBoundaryData[variantId] = data
-      return data
-    }
-    if (anonymousKind !== 'closure' && anonymousKind !== 'start') return null
-    if (anonymousBoundaryIds.has(func))
-      throw new Error(`ProgramIndex boundary already published for ${anonymousKind} '${func?.name || '<anonymous>'}'`)
-    anonymousBoundaryIds.set(func, anonymousBoundaryData.length)
-    anonymousBoundaryKinds.push(anonymousKind)
-    anonymousBoundaryData.push(data)
-    return data
-  }
-  const functionBoundaryData = funcOrName => {
-    const sourceId = sourceIdOf(funcOrName)
-    if (sourceId >= 0) return sourceBoundaryData[sourceId]
-    const variantId = variantIdOf(funcOrName)
-    if (variantId >= 0) return variantBoundaryData[variantId]
-    const anonymousId = anonymousBoundaryIds.get(funcOrName)
-    return anonymousId !== undefined ? anonymousBoundaryData[anonymousId] : null
-  }
-  const anonymousBoundaryKindOf = func => {
-    const anonymousId = anonymousBoundaryIds.get(func)
-    return anonymousId !== undefined ? anonymousBoundaryKinds[anonymousId] : null
-  }
   // The result contract (summary/contract.js) of every named callable, published
   // once from the summary the plan reads (narrow/results.js seedResultKinds). A
   // specialization variant minted after that publication keeps its source's
@@ -695,7 +635,6 @@ export function buildProgramIndex(ctx, programFacts, ast, enrichCallSites) {
     variantSourceIds.push(sourceId)
     variantKinds.push(kind)
     variantOrigins.push(origin)
-    variantBoundaryData.push(null)
     variantObjectIds.set(variant, id)
     variantNameIds.set(variant.name, id)
     return id
@@ -731,17 +670,14 @@ export function buildProgramIndex(ctx, programFacts, ast, enrichCallSites) {
           throw new Error(`ProgramIndex variant '${variant.name}' shares its source FunctionPlan`)
       }
     }
-    Object.freeze(sourceBoundaryData)
     Object.freeze(variantFunctions)
     Object.freeze(variantSourceIds)
     Object.freeze(variantKinds)
     Object.freeze(variantOrigins)
-    Object.freeze(variantBoundaryData)
     variantIndex = Object.freeze({
       variantCount: variantFunctions.length,
       variantSourceIds,
       variantKinds,
-      variantBoundaryData,
     })
     return variantIndex
   }
@@ -1209,9 +1145,6 @@ export function buildProgramIndex(ctx, programFacts, ast, enrichCallSites) {
     variantIdOf,
     sourceIdOfVariant,
     variantOriginOf,
-    publishFunctionBoundaryData,
-    functionBoundaryData,
-    anonymousBoundaryKindOf,
     publishResultContract,
     resultContract,
     registerVariantIdentity,

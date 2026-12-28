@@ -339,16 +339,6 @@ export const MUTATE_OPS = new Set([...ASSIGN_OPS, '++', '--'])
 /** The operators whose value is one of their sides'. */
 export const JOIN_OPS = new Set(['?:', '&&', '||', '??'])
 
-/** The expression whose value `node` hands on: a group's, a sequence's last, a write's place. */
-export const valueSource = (node) => {
-  while (Array.isArray(node)) {
-    if (node[0] === ',' || node[0] === '(') node = node[node.length - 1]
-    else if (MUTATE_OPS.has(node[0])) node = node[1]
-    else break
-  }
-  return node
-}
-
 /** The value a compound assignment / inc-dec effectively stores — synthesized
  *  so census value-analyses (isIntExpr, kind checks) see the real shape:
  *  `o.n++` → `['+', o.n, 1]` (self-referential, resolved by the censuses' own

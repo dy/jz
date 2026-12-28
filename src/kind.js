@@ -17,8 +17,7 @@
 export { nullishArm } from './kind/lattice.js'
 export {
   dictValueKindOf, mapValueKindOf, censusShapedNode,
-  censusMaybeUndefinedKind, BIGINT_JOINT_BINARY_OPS,
-  censusMaybeUndefined,
+  censusMaybeUndefinedKind, censusMaybeUndefined,
 } from './kind/dict-census.js'
 export { conditionalSpreadGroup, spreadSchema, spreadSourceSchemas } from './kind/shape.js'
 export {

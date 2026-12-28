@@ -33,16 +33,13 @@ import { commaList } from '../ast.js'
  *  the value-scan picks up `export { f }` / `export { f as g }` / `export
  *  default f` where the source name appears as a *value* keyed under the
  *  public name. */
-export const isExportedIn = (funcs, f) => {
+export const isExported = (f) => {
   if (f?.exported) return true
   // The registry owns a null-prototype table. Iterate its keys directly so
   // repeated ABI queries need no temporary values array.
-  for (const key in funcs.exports) {
-    if (funcs.exports[key] === f?.name) return true
-  }
+  for (const key in ctx.funcs.exports) if (ctx.funcs.exports[key] === f?.name) return true
   return false
 }
-export const isExported = f => isExportedIn(ctx.funcs, f)
 
 /** Whether the program exports `f` under a name of its own, not only as part of the runtime's
  *  contract with the host (`__jz_…`, a std module's: prepare/handlers.js STD_HOST_EXPORTS). */

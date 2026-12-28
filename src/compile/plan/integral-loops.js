@@ -2676,9 +2676,8 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     // number (every write an integer) is read by `+`: a plain read would
     // count as an integer use of the loop's own name. A name a write gives a
     // BigInt, no Number (`c ? null : BigInt(i)`, `a[0] + a[1]`), is no Number
-    // the copy writes: it keeps its binding, whose carrier is the
-    // representation plan's, which names no copy (a field the plan scalarized
-    // has no kind of its own to name one by).
+    // the copy writes: it keeps its binding, whose kind says how it holds one
+    // (ir/bigint.js holdsBits), and a copy has none.
     bodyWrites ??= allWrites()
     const bigintKind = (k) => tagOf(core(k)) === K.BIGINT
     const holdsBigint = (n) => bigintKind(kindOf(n)) || (bodyWrites.get(n) ?? NO_WRITES).some(v => v != null && bigintKind(kindOfExpr(v)))

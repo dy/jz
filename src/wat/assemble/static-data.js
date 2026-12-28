@@ -310,13 +310,7 @@ export function stripStaticDataPrefix(sec) {
             if (off >= prefix && off < buf.length) {
               const hi = bits & ~BigInt(LAYOUT.OFFSET_MASK)
               const newBits = hi | BigInt(off - prefix)
-              // i64Hex, not newBits.toString(16) — newBits keeps the SAME
-              // NaN-prefix+tag high bits the `ty`/SHIFTABLE checks above just
-              // proved box-tag-shaped (only the low OFFSET bits changed), the
-              // exact self-host hazard fixed identically in ir.js/optimize's
-              // toString(16) sites (fix/i64hex-hazards). i64Hex reaches the
-              // hex digits via shift/and/Number, never a `.toString()` call.
-              child[1] = 'nan:' + i64Hex(newBits)
+              child[1] = 'nan:' + i64Hex(newBits)   // (not toString(16): layout.js)
             }
           }
         }

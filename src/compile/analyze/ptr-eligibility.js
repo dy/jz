@@ -255,7 +255,7 @@ export function inheritPtrAliases(body, locals, boxed) {
         predicted.add(name)
         if (p.ptrAux != null) {
           updateRep(name, { ptrAux: p.ptrAux })
-          // The alias belongs to this function's representation plan. Publishing
+          // The alias belongs to this function's own facts. Publishing
           // it in schema.vars leaks a specialized variant's layout into the
           // unspecialized body, whose identically named local may hold a dict.
           if (p.ptrKind === VAL.OBJECT && !ctx.schema.poisoned?.has(name)) {

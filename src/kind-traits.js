@@ -232,8 +232,8 @@ function builtinMethodValType(method, obj, objType, ctx) {
     if (ctx.summary.mayOwn(method, k) || view.shapesOfExpr(obj)?.some(holds) ||
         objType == null && hasTag(k, K.OBJECT) && ctx.schema.list.some((_, sid) => holds(sid))) return null
   }
-  // A typed array's `at` answers a Number, or a BigInt that travels in raw bits: a type only where none can be
-  // missing, which past the array's end it is (its reader takes the emission's own box, ir/bigint.js deferBigintBox).
+  // A typed array's `at` answers a Number, or a BigInt that past the array's end is missing: no type then, and its
+  // reader takes the answer apart by its producer's own way (ir/bigint.js toldBigint).
   if (method === 'at' && objType === VAL.TYPED) {
     const elem = typedCtorElemValType(typedStorageCtorFromContext(ctx, obj) ?? summaryTypedCtor(ctx, obj))
     return elem === VAL.BIGINT ? null : elem

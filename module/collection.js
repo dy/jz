@@ -777,11 +777,8 @@ export default (ctx) => {
   // Map/Set) branch below is the only one that produced the bare number; the call_indirect
   // branch (a genuine custom `.has` closure) already returns a properly boxed value via
   // the normal call-return convention.
-  // Slice 4d (RepresentationPlan v2): every Map/Set KEY and VALUE slot routes
-  // through ONE representation decision, on both the write side (.set/.add)
-  // and the probe side (.get/.has/.delete) — a key stored tagged must probe
-  // tagged or SameValueZero on bits misses. Mirrors slice 4c's array-literal
-  // helper; REJECT (or a bigint-free program) falls back to storedValue.
+  // A key is probed for in the form it is stored in (bridge.js storedValue),
+  // or SameValueZero on bits would miss it.
   const collProbeDyn = (mapFn, setFn, h) => (collExpr, key, ...ignored) => {
     noteProbeKeyOf(key)
     inc(mapFn, setFn, '__ptr_type')
@@ -790,11 +787,6 @@ export default (ctx) => {
     const extra = h == null ? [] : [keyHashIR(h, k)]
     return typed(['block', ['result', 'f64'],
       ['local.set', `$${o}`, asF64(emit(collExpr))],
-      // storedValue-family, NOT raw emit: .set stores keys through the same
-      // family (bool -> atom bits, plan-tagged bigints -> the same tag), so
-      // the probe must produce the SAME bits or SameValueZero misses. (An
-      // unproven-receiver O0 miss exists independently of this — banked in
-      // .work/archive/todo.md 2026-08-19, all key kinds, pre-dates this slice.)
       ['local.set', `$${k}`, asI64(storedValue(key))],
       ...ignored.map(node => ['drop', asF64(emit(node))]),
       boolBoxIR(typed(['if', ['result', 'i32'],

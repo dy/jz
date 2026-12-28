@@ -240,17 +240,15 @@ export function bigintEraseErr(kind, who) {
  *  by different coercions is the self-host-fragile shape — see emit.js 'return'). */
 export function carrierF64(node, emitted, kind = 'collection') {
   if (valTypeOf(node) === VAL.BOOL) return boolBoxIR(emitted)
-  // BigInt normalization is owned by RepresentationPlan at the caller's
-  // concrete edge. Strict mode remains a diagnostic for an unresolved
-  // generic slot; it does not choose the default representation.
+  // A BigInt takes its box at the caller's edge (bridge.js storedValue). The strict mode is a diagnostic of one
+  // that goes into a slot of any kind; it chooses no form.
   if (bigintStrict() && valTypeOf(node) === VAL.BIGINT &&
       !(Array.isArray(node) && node[0] === '?:'))
     bigintEraseErr(kind, typeof node === 'string' ? node : 'this expression')
   return asF64(numberCarrierIR(node, emitted))
 }
 
-/** BOOL-preserving carrier for statically narrow slots. BigInt edges are
- *  normalized by RepresentationPlan before reaching this helper. */
+/** BOOL-preserving carrier for statically narrow slots (a BigInt has taken its slot's form before: bridge.js). */
 export function carrierF64Narrow(node, emitted, kind = 'collection') {
   if (valTypeOf(node) === VAL.BOOL) return boolBoxIR(emitted)
   return asF64(emitted)

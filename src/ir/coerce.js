@@ -525,8 +525,7 @@ export function toNumF64(node, v, word = false) {
   // genuine NaN) take the call. One self-compare against a call per site; the
   // dictionary-count idiom (`o[k] | 0` on a number-or-undefined slot) drops a
   // per-token call this way. Optimize-gated: the O0 tier keeps the compact call.
-  // RepresentationPlan boxes BigInt before any dynamically-kinded ToNumber
-  // edge, so every non-NaN raw f64 is a Number. Tagged values take __to_num.
+  // A BigInt of a value of no known kind is in its box (ir/bigint.js), so every non-NaN f64 is a Number. Boxes take __to_num.
   if ((ctx.transform.optFlags & OPTF.inlineToNum)) {
     const t = temp('tnum')
     const get = () => ['local.get', `$${t}`]

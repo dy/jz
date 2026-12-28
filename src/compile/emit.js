@@ -26,7 +26,7 @@
  *   - i32-bounds.js       — i32-overflow-safety proofs + the loop-guard-hull channel
  *   - dispatch.js         — the SCC-forced core: emit, emitDecl, toBool, emitIdentitySafe,
  *                           emitVoid, emitBlockBody, and everything only they call
- *   - bigint.js           — BigInt joint-domain dispatch
+ *   - bigint.js           — a BigInt among an operator's operands
  *   - call-args.js        — spread/argument marshalling for calls
  *   - method-dispatch.js  — the 12-strategy obj.method(args) dispatch chain
  *   - call.js             — direct/closure/generic call emission

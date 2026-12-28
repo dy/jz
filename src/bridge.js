@@ -82,8 +82,7 @@ export function positionArgs(nodes) {
     const word = numeric && ir.type === 'i32' && !ir.unsigned
     const name = word ? tempI32('pos') : temp('pos')
     setup.push(['local.set', `$${name}`, word ? ir : asF64(ir)])
-    // A boxed temporary must use its own facts, not the source's raw BigInt
-    // plan. Unknown arguments need the full ToNumber implementation.
+    // (the temporary's own facts, not the source's: it holds any value as a slot does)
     return { node: numeric ? node : name, numeric, value: typed(['local.get', `$${name}`], word ? 'i32' : 'f64') }
   })
   return { setup, index(i, fallback) {

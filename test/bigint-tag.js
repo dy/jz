@@ -400,8 +400,8 @@ test('bigint tag: typeof beside a BigInt concatenates', () => {
   }
 })
 
-// A module binding's carrier is one program-wide fact (representation-plan
-// representationGlobalCarrier, from the summary's kind of it): a raw BigInt
+// A module binding's carrier is one program-wide fact (`holdsBits` of
+// src/ir/bigint.js, by the summary's kind of it): a raw BigInt
 // where the binding holds a BigInt alone, a box where it may hold one beside
 // another value.
 test('bigint tag: a module binding holds its BigInt in one carrier for every write and read', () => {
@@ -558,7 +558,7 @@ test('bigint tag: a closure result crosses its ABI tagged; a caller chosen at ru
 })
 
 // A closure reads a BigInt parameter tagged: the closure ABI's slots carry a
-// BigInt boxed (representation-plan body-data.js closureBoxParams).
+// BigInt boxed.
 test('bigint tag: a closure receives its BigInt arguments tagged, called directly or through the table', () => {
   const src = `
     export let self = (n) => { const g = (i) => i < 1n ? 0n : g(i - 1n); return String(g(BigInt(n))) }

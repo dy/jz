@@ -556,13 +556,13 @@ export function paramNeverString(body, name, _seen = new Set()) {
 //
 // The host's i64 lane carries one BigInt type for two things: a jz-minted
 // handle (the box bits memory.String/Array/BigInt return, passed back raw) and
-// a plain BigInt value, told apart by the NaN-box prefix in the bits. A value
-// whose bits carry that prefix (0x7FF8000000000000n, the largest positive i64)
-// crosses as a handle and reaches the program as NaN, an atom or an object. A
-// `val` slot declares that its function reads the parameter only as a scalar
-// value, so interop boxes EVERY BigInt there as a value: no handle can be
-// passed, and a colliding value crosses as itself. The contract is proved from
-// the body, never guessed from the magnitude of the argument.
+// a plain BigInt value. A value whose bits spell a handle's (undefined's atom,
+// 0x7FF8000200000000n) reaches the program as what the handle names. A `val`
+// slot declares that its function uses the parameter as one that may be a
+// BigInt and reads it only as a scalar value, so interop boxes EVERY BigInt
+// there as a value: no handle can be passed, and a colliding value crosses as
+// itself. The contract is proved from the body, never guessed from the
+// magnitude of the argument.
 const VALUE_CTORS = new Set(['BigInt', 'Number', 'String', 'Boolean'])
 
 /** True iff every use of param `name` in `body` (a function's frame,

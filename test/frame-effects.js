@@ -10,7 +10,6 @@ import { resetTape, fromWat, toWat } from '../src/ir/tape.js'
 import { arenaRewind } from '../src/optimize/arena-rewind.js'
 import { listedBuiltin, transitiveFrameEffects } from '../src/compile/analyze/frame-effects.js'
 import { includeAllMods } from '../src/autoload.js'
-import { representationProgramHasBigint } from '../src/compile/representation-plan.js'
 import { ctx } from '../src/ctx.js'
 import { levels, onKernel, onWasi, belowOpt, stressed } from './_matrix.js'
 import { oracle, compileInProcess, jz, compile, funcWat } from './util.js'
@@ -1780,7 +1779,7 @@ test('frame effects: inactive native readers do not manufacture source effects',
   if(onKernel()) return
   compileInProcess(`export function f(i){const a=[1,2];return a[i|0]}`,{optimize:0})
   is(ctx.runtime.userThrows,false,'runtime brand guards are not user-authored throws')
-  is(representationProgramHasBigint(ctx),false,'runtime tag predicates are not source typeof probes')
+  is(ctx.plans.bigint,false,'runtime tag predicates are not source typeof probes')
 })
 
 test('frame effects: a call that never returns does not make its frame allocate', () => {

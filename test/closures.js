@@ -588,7 +588,7 @@ test('method: dispatch under host:wasi', () => {
 
 // Closure ABI: the MAX_CLOSURE_ARITY boundary, calls past it, argc-aware rest
 
-test('RepresentationPlan: generic closure slots carry Number, Bool, and boxed BigInt distinctly', () => {
+test('bigint places: generic closure slots carry Number, Bool, and boxed BigInt distinctly', () => {
   const src = `
     const left = value => typeof value
     const right = value => typeof value

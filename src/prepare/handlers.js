@@ -415,8 +415,8 @@ const handlers = {
   }])),
 
   // A bare binding's read/modify/write is one ordinary binary expression and
-  // assignment. Normalize before summary/representation planning so the write
-  // edge and both operand carriers have the same contracts as `x = x | y`.
+  // assignment. Normalize before the summary so the write edge and both
+  // operands have the same contracts as `x = x | y`.
   // Member references still need their receiver/key single-evaluation lowering.
   ...Object.fromEntries(['&=', '|=', '^=', '<<=', '>>=', '>>>='].map(op => [op, (name, value) => {
     name = ungroup(name)
