@@ -1,4 +1,5 @@
 import { walkAst } from '../../ast.js'
+import { f32Const } from '../float32.js'
 import { readStep } from './addr-model.js'
 import { LOAD_OPS, STORE_OPS } from './lane-tables.js'
 import { isArr } from './node-utils.js'
@@ -27,8 +28,24 @@ import { strips } from './scaffold.js'
 const INT_UNITS = 5, LANE_UNITS = 2.5, WIDTH = 6
 // The branch back and the counter, in cycles a strip or a pass (an engine runs a few rounds of a small loop to a branch).
 const LOOP = 0.25
-// (ops that hold their unit longer than one; a lane's way to an integer register and back)
-const LANE_COST = { div: 4, sqrt: 4, extract_lane: 2, extract_lane_s: 2, extract_lane_u: 2, replace_lane: 2, all_true: 2, any_true: 2, bitmask: 2 }
+// (ops that hold their unit longer than one; a lane's way to an integer register and back. A division every
+// cycle on the M4 is one in 4.0 on a Xeon 6975P-C and 4.5 on an EPYC 7763: between them)
+const LANE_COST = { div: 6, sqrt: 6, extract_lane: 2, extract_lane_s: 2, extract_lane_u: 2, replace_lane: 2, splat: 2, all_true: 2, any_true: 2, bitmask: 2 }
+/** Lanes packed into half their width: by a pack that saturates, one instruction on x64 and two on arm64; by
+ *  an unzip of their low bytes, five and one. A shuffle V8 has no such form for is two table lookups on either. */
+export const PACK = 1.5, UNZIP = 2.5
+const LOOKUP = 3
+const shuffleCost = (n) => {
+  const at = (k) => Number(n[1 + k]), step = [8, 4, 2, 1].find(b => { for (let k = 0; k < 16; k++) if (at(k) % b !== k % b || at(k) - k % b !== at(k - k % b)) return false; return true })
+  if (step >= 4) return 1
+  const lane = (k) => at(k * step) / step, per = 16 / step, first = lane(0)
+  let zips = true, unzips = true
+  for (let k = 0; k < per; k++) {
+    if (lane(k) % per !== (first + (k >> 1)) % per) zips = false
+    if (lane(k) % per !== (first + 2 * k) % per) unzips = false
+  }
+  return zips ? 1 : unzips ? UNZIP : LOOKUP
+}
 const INT_COST = { div_s: 4, div_u: 4, rem_s: 4, rem_u: 4 }
 // The cycles of a call, and of the one that answers for two lanes (lane-tables.js PPC_CALL2), timed over
 // random operands: two lanes at once are worth it by how much their function shares, not by two.
@@ -76,6 +93,9 @@ function cycles(nodes, often) {
   // The number of a value: an expression's by its text over its operands', a local's by what it was set to
   const values = new Map(), held = new Map()
   const known = (key) => values.get(key) ?? (values.set(key, next), next++)
+  // The doubles that hold a single, each with the conversions made for it: read as a single it is that one, and
+  // neither conversion is made (float32.js)
+  const singles = new Map()
   // An address as `[text, bytes]`, a constant away from the others of its text, which are its offsets
   const place = (n) => {
     if (n[0] === 'i32.const') return ['', Number(n[1])]
@@ -137,17 +157,23 @@ function cycles(nodes, often) {
       return known(key)
     }
     let key = op
+    const of = []
     for (let i = dot < 0 && typeof op !== 'string' ? 0 : 1; i < n.length; i++) {
       // (an index of up to eight bytes is scaled as it is added)
       if (op === 'i32.add' && scales(n[i])) key += ` i32.shl ${visit(n[i][1])} ${n[i][2][1]}`
-      else key += ' ' + (isArr(n[i]) ? visit(n[i]) : n[i])
+      else key += ' ' + (of[i] = isArr(n[i]) ? visit(n[i]) : n[i])
     }
     if (op === 'call') { spent += own(CALLS, n[1]) ?? CALL; return next++ }
     if (dot < 0 && op !== 'select') return next++
     if (values.has(key)) return values.get(key)
+    if (op === 'f32.demote_f64' && singles.has(of[1])) { onLane(-singles.get(of[1])); singles.set(of[1], 0); return known(key) }
+    if (op === 'f64.promote_f32') singles.set(next, 1)
+    else if (op === 'f64.const' ? f32Const(n[1]) : op === 'select' && singles.has(of[1]) && singles.has(of[2])) singles.set(next, op === 'select' ? singles.get(of[1]) + singles.get(of[2]) : 0)
     // (one value for every pass is set ahead of the strips: hoist-splats.js)
     if (name === 'const' || op === 'global.get' || name === 'splat' && isArr(n[1]) && n[1][0].endsWith('.const')) return known(key)
-    if (isLanes(op)) onLane(name === 'splat' && op[0] === 'f' ? 0 : name === 'extract_lane' && Number(n[1]) === 0 ? (own(FLOAT_LANE, op) ?? 2) - 1 : own(FLOAT_LANE, op) ?? own(LANE_COST, name) ?? 1)
+    if (op === 'i8x16.shuffle') onLane(shuffleCost(n))
+    else if (isLanes(op) && name.startsWith('narrow')) onLane(PACK)
+    else if (isLanes(op)) onLane(name === 'splat' && op[0] === 'f' ? 0 : name === 'extract_lane' && Number(n[1]) === 0 ? (own(FLOAT_LANE, op) ?? 2) - 1 : own(FLOAT_LANE, op) ?? own(LANE_COST, name) ?? 1)
     else if (op[0] === 'f' || name.startsWith('trunc')) onLane(own(LANE_COST, name) ?? 1)
     else onInt(own(INT_COST, name) ?? 1)
     return known(key)
@@ -231,8 +257,11 @@ const time = (nodes) => { const wait = chain(nodes); return between(often => Mat
 
 /** What a pass costs where a strip of `lanes` passes runs `lifted`. */
 export const stripCost = (lifted, lanes) => time(lifted) / lanes
-// What a lift has to save: less is inside the measure's own error, and buys a second loop's bytes.
-const GAIN = 0.9
+// What a lift has to save: less is inside the measure's own error, and buys a second loop's bytes. (Of what the
+// model puts between 0.9 and this: a copy through a computed index took 0.83 of the loop's time on an Apple M4,
+// 0.90 on an EPYC 9V45 and 1.03 on a Xeon 8370C; a log curve of three exponentials and six divisions a pixel 0.91
+// on an EPYC 7763, 0.93 on a Xeon 6975P-C, 1.05 on the M4 and 1.19 on an EPYC 9V74.)
+const GAIN = 0.95
 /** Whether `lifted`, `lanes` passes of `body` at a time, is the cheaper: where not, its lowering declines. */
 export const isProfitable = (body, lifted, lanes) => stripCost(lifted, lanes) < time(body) * GAIN
 // What a fold in the loop's own order has to save: a product over bytes the model puts at 0.95 ran 1.3 of its

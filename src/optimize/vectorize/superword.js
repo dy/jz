@@ -11,7 +11,8 @@
 //
 // Two rules decide a lane narrower than the scalar's register. The low bits of a sum, a
 // difference, a product, a mask or a shift up are those of its operands' low bits: such a value
-// is computed in the lanes its reader keeps. Any other operator reads the bits it drops: it is
+// is computed in the lanes its reader keeps, or in wider ones where that regroups less
+// (`lanesFor`). Any other operator reads the bits it drops: it is
 // computed in the narrowest lanes that hold its operands whole, by the range the code gives them
 // (`range`), and its result regrouped. The same rule takes a Number: a double that is an integer
 // within 2^53, read for its word, is the wrapping integer arithmetic of its terms.
@@ -24,7 +25,7 @@ import { cloneNode, nodeEqual, nodeKey, walkAst } from '../../ast.js'
 import { byCounter, difference, index, termsKey } from '../address.js'
 import { f32Const, scaled } from '../float32.js'
 import { constNum, isI32Const, isLocalGet, laneAccess } from './addr-model.js'
-import { farArm, isProfitable, isZero, rare, stripCost } from './cost-model.js'
+import { PACK, UNZIP, farArm, isProfitable, isZero, rare, stripCost } from './cost-model.js'
 import { flatten } from './flat.js'
 import { matchCanonSelect, matchMagnitude } from './idioms.js'
 import { LOAD_OPS, PPC_CALL2, STORE_OPS } from './lane-tables.js'
@@ -271,9 +272,9 @@ function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial,
       return join(parts, (a, b) => pair(a, b, 2, 1, kind === 's' ? 's' : 'u'))
     }
     if (kind && n < 8) return join(parts, (a, b) => pair(a, b, n, m, kind === 's' ? 's' : 'u'))
-    // (each step packs two vectors into one: a word's bytes from two, their halves joined)
-    parts = join(parts, (a, b) => pair(a, b, n, m, null))
-    while (parts.length > count(to)) parts = join(parts, (a, b) => lows(a, b))
+    // (each step packs two vectors into one and halves their lanes, an unzip either machine has instructions for:
+    // a word's bytes picked from two vectors at once are two table lookups, their tables made in the loop)
+    for (let w = n; w > m; w /= 2) parts = join(parts, (a, b) => pair(a, b, w, w / 2, null))
     return parts
   }
   /** A mask's lanes, all ones or none, at another width. */
@@ -508,13 +509,14 @@ function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial,
       return c ? cellOf(c, k) : defs.has(e[1]) ? ofPass(defs.get(e[1]), k) : null
     }
     if (LOAD_OPS[op]) {
-      const p = places.get(e), at = guardOf(env) ? null : p.kind === 'each' ? ofPass(p.at, k) : p.at
-      return !at ? null : p.kind === 'each' || p.kind === 'still' ? [op, ...(p.off ? [`offset=${p.off}`] : []), cloneNode(at)] : [op, ...operands(p, p.c * k)]
+      // (an address of its own is a tree of its own: one read in it stands where `operands` will find it)
+      const p = places.get(e), at = guardOf(env) ? null : p.kind === 'each' ? ofPass(p.at, k) : cloneNode(p.at)
+      return !at ? null : p.kind === 'each' || p.kind === 'still' ? [op, ...(p.off ? [`offset=${p.off}`] : []), at] : [op, ...operands(p, p.c * k)]
     }
     if (!registers([op]) && !(QUOTIENT.test(op) && isI32Const(e[2]) && constNum(e[2]) > 0)) return null
     const own = [op]
     for (let i = 1; i < e.length; i++) { const v = ofPass(e[i], k); if (v == null) return null; own.push(v) }
-    return own
+    return outward(own)
   }
   const cellOf = (c, k) => {
     if (c.of) return cellOf(c.of, k)
@@ -803,35 +805,101 @@ function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial,
     const h = v.map(hold)
     return h[0].flatMap((x, k) => ['low', 'high'].map(half => [op(half), cloneNode(x), cloneNode(h[1][k])]))
   }
-  // The low bits of a sum, a difference or a product, of its operands' (bytes have no product)
-  const ring = (f, a, b, L) => {
-    const T = f === 'mul' && L === 'i8' ? 'i16' : L, wide = f === 'mul' ? doubled(a, b, T) : undefined
+  // What a value costs in lanes of `L`, and the lanes `T` it is made in: a sum, a product, a mask or a shift
+  // up in those no narrower than `L` where its own vectors and the regroupings under it are least. The
+  // samples of `(t * 5 & t >> 7) + …` are bytes and their shifts words, four vectors of them: made in bytes
+  // each term is regrouped by itself, in halves the shifts are packed once and the sum once more.
+  const lanesFor = (e, L) => {
+    let at = priced.get(e)
+    if (!at) priced.set(e, at = new Map())
+    let r = at.get(L)
+    if (!r) at.set(L, r = priceOf(e, L))
+    return r
+  }
+  const priced = new Map(), under0 = (e, L) => lanesFor(e, L).cost
+  const EXTEND = 1.25
+  const regrouping = (from, to, r) => {
+    if (BYTES[from] === BYTES[to]) return 0
+    let cost = 0
+    const step = BYTES[from] < BYTES[to] ? EXTEND : fits(r, 8 * BYTES[to]) ? PACK : UNZIP
+    for (let k = NARROWER.indexOf(from), to0 = NARROWER.indexOf(to); k !== to0;) { k += k < to0 ? 1 : -1; cost += step * count(NARROWER[k]) }
+    return cost
+  }
+  const wider = (L) => NARROWER.slice(NARROWER.indexOf(L))
+  const priceOf = (e, L) => {
+    const at = (cost, T = L) => ({ cost, T }), op = e[0], f = op.slice(4)
+    if (invariant(e)) return at(0)
+    if (op === 'local.get') {
+      const c = moves(e[1]) ? null : find(e[1])
+      return at(c ? cellPrice(c, L) : !moves(e[1]) && defs.has(e[1]) ? under0(defs.get(e[1]), L) : 0)
+    }
+    if (LOAD_OPS[op]) { const T = LOAD_OPS[op]; return at(HELD[T] === 'i32' ? regrouping(T, L, null) : 0) }
+    const w = conversion(e)
+    if (w) return at(exact(w.x) ? under0(w.x, L) : regrouping('i32', L, null))
+    if (typeOf(e) === 'f64' && !SUM[f]) return at(f === 'neg' ? count(L) + under0(e[1], L) : e.length === 2 ? under0(e[1], L) : 0)
+    if (truth(e, env)) return at(count(L))
+    const bare0 = unmasked(e, L)
+    if (bare0) return at(under0(bare0, L))
+    const mask = f === 'and' || f === 'or' || f === 'xor'
+    if (SUM[f] || mask || f === 'shl') {
+      const r = range(e, env), of = f === 'shl' ? [e[1]] : [e[1], e[2]]
+      let best = null
+      for (const T of wider(L)) {
+        if (f === 'mul' && T === 'i8' || f === 'shl' && T !== 'i32' && !(isI32Const(e[2]) && (constNum(e[2]) & 31) < 8 * BYTES[T])) continue
+        const cost = count(T) * (f === 'mul' && T === 'i32' ? 1.5 : 1) + of.reduce((s, x) => s + under0(x, T), 0) + regrouping(T, L, r)
+        if (!best || cost < best.cost) best = at(cost, T)
+      }
+      return best
+    }
+    if (f === 'shr_s' || f === 'shr_u') { const T = shiftedIn(e, L); return at(count(T) + under0(e[1], T) + regrouping(T, L, range(e, env)), T) }
+    if (op === 'i32.extend8_s' || op === 'i32.extend16_s') { const T = f === 'extend8_s' ? 'i8' : 'i16'; return at(BYTES[L] <= BYTES[T] ? under0(e[1], L) : under0(e[1], T) + regrouping(T, L, null)) }
+    const p = choiceOf(e)
+    return at(p ? count(L) + under0(p[0], L) + under0(p[1], L) : regrouping('i32', L, null))
+  }
+  // (a cell has one price, in the lanes that make it cheapest: a reader pays what its own lanes add)
+  const cellPrice = (c, L) => {
+    if (c.of) return cellPrice(c.of, L)
+    if (c.serial) return regrouping('i32', L, null)
+    if (c.cond) return cellPrice(c.a, L) + cellPrice(c.b, L)
+    const T = typeOf(c.e)
+    if (T !== 'i32' && T !== 'f64') return 0
+    return within(out, c.env, () => {
+      const all = NARROWER.map(T => under0(c.e, T)), k = all.indexOf(Math.min(...all))
+      return Math.min(under0(c.e, L) - all[k], regrouping(NARROWER[k], L, rangeOfCell(c)))
+    })
+  }
+  /** The lanes a shift is made in: up, any whose bits the count leaves; down, those that hold the word whole, a sign
+   *  shifted in where it is one. */
+  const shiftedIn = (e, L) => {
+    const k = isI32Const(e[2]) ? constNum(e[2]) & 31 : null, r = wide(e[1], range(e[1], env))
+    return wider(L).find(T => T === 'i32' || (k != null && k < 8 * BYTES[T] && fits(r, 8 * BYTES[T]) && (e[0] === 'i32.shr_s' || r.lo >= 0)))
+  }
+  // The low bits of a sum, a difference or a product `e`, of its operands' (bytes have no product)
+  const ring = (e, L, f = e[0].slice(4), a = e[1], b = e[2]) => {
+    const { T } = lanesFor(e, L), wide = f === 'mul' ? doubled(a, b, T) : undefined
     if (wide !== undefined) return regroup(wide, T, L, null)
     const v = values([a, b], T)
-    return v && regroup(each(T, `${SHAPE[T]}.${f}`, v), T, L, null)
+    return v && regroup(each(T, `${SHAPE[T]}.${f}`, v), T, L, range(e, env))
+  }
+  /** What a mask of `e` leaves whole in lanes of `L`: every bit the lane has kept, or null. */
+  const unmasked = (e, L) => {
+    const k = !LOW[L] || e[0] !== 'i32.and' ? null : isI32Const(e[2]) ? [e[1], constNum(e[2])] : isI32Const(e[1]) ? [e[2], constNum(e[1])] : null
+    return k && (k[1] & LOW[L]) === LOW[L] ? k[0] : null
   }
   const int = (e, L) => {
     const op = e[0], f = op.slice(4), S = SHAPE[L]
     if (truth(e, env)) { const m = test(e, MASK[L]); return m && m.map(p => ['v128.and', p, [`${S}.splat`, i32(1)]]) }
-    if (SUM[f]) return ring(f, e[1], e[2], L)
+    if (SUM[f]) return ring(e, L)
     if (f === 'and' || f === 'or' || f === 'xor') {
-      // (a mask of bits the lane has not)
-      const k = LOW[L] && f === 'and' ? isI32Const(e[2]) ? [e[1], constNum(e[2])] : isI32Const(e[1]) ? [e[2], constNum(e[1])] : null : null
-      if (k && (k[1] & LOW[L]) === LOW[L]) return value(k[0], L)
-      const v = values([e[1], e[2]], L)
-      return v && each(L, 'v128.' + f, v)
+      const x = unmasked(e, L)
+      if (x) return value(x, L)
+      const { T } = lanesFor(e, L), v = values([e[1], e[2]], T)
+      return v && regroup(each(T, 'v128.' + f, v), T, L, range(e, env))
     }
-    const bits = 8 * BYTES[L]
     if (f === 'shl' || f === 'shr_s' || f === 'shr_u') {
       if (!invariant(e[2])) return apiece(e, L, `${op}: a count each pass sets`)
-      const k = isI32Const(e[2]) ? constNum(e[2]) & 31 : null
-      const r = wide(e[1], range(e[1], env))
-      // (up: the low bits are the low bits'. Down: in lanes that hold the word whole, a sign shifted in
-      // where it is one)
-      const T = L === 'i32' ? 'i32' : f === 'shl' ? k != null && k < bits ? L : 'i32'
-        : NARROWER.find(T => BYTES[T] >= BYTES[L] && (T === 'i32' || (k != null && k < 8 * BYTES[T] && fits(r, 8 * BYTES[T]) && (f === 'shr_s' || r.lo >= 0))))
-      const v = value(e[1], T)
-      const down = T === 'i32' ? f : f === 'shl' ? f : r.lo >= 0 ? 'shr_u' : 'shr_s'
+      const T = lanesFor(e, L).T, v = value(e[1], T)
+      const down = T === 'i32' || f === 'shl' ? f : wide(e[1], range(e[1], env)).lo >= 0 ? 'shr_u' : 'shr_s'
       return v && regroup(v.map(p => [`${SHAPE[T]}.${down}`, p, cloneNode(e[2])]), T, L, range(e, env))
     }
     if (op === 'i32.extend8_s' || op === 'i32.extend16_s') {
@@ -851,8 +919,8 @@ function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial,
   const integer = (e, L) => {
     const f = e[0].slice(4)
     if (f === 'convert_i32_s' || f === 'convert_i32_u' || f === 'floor' || f === 'ceil' || f === 'trunc' || f === 'nearest') return value(e[1], L)
-    if (SUM[f]) return ring(f, e[1], e[2], L)
-    if (f === 'neg') return ring('sub', i32(0), e[1], L)
+    if (SUM[f]) return ring(e, L)
+    if (f === 'neg') { const v = value(e[1], L); return v && v.map(p => [`${SHAPE[L]}.neg`, p]) }
     return no(`${e[0]}: no word of it`)
   }
   const toWord = ({ x, how }, L) => {
@@ -1347,6 +1415,17 @@ const everyPass = (list, name) => {
 const steady = (n, writes) => isI32Const(n) || (isLocalGet(n) && !writes.has(n[1])) || (isArr(n) && n[0] === 'global.get')
   || (isArr(n) && n.length === 3 && (n[0] === 'i32.add' || n[0] === 'i32.sub' || n[0] === 'i32.mul') && steady(n[1], writes) && steady(n[2], writes))
 
+/** `(x + c) * k` as `x * k + c * k`, a shift up and a further constant alike: the passes of a strip, each a constant
+ *  from the counter, share all of a value but its last add. */
+const outward = (n) => {
+  const [op, a, b] = n
+  if (!isI32Const(b) || !isArr(a) || a[0] !== 'i32.add' || !isI32Const(a[2])) return n
+  const c = constNum(a[2]), k = constNum(b)
+  return op === 'i32.mul' ? ['i32.add', [op, a[1], b], i32(Math.imul(c, k))] : op === 'i32.shl' ? ['i32.add', [op, a[1], b], i32(c << k)] : op === 'i32.add' ? [op, a[1], i32((c + k) | 0)] : n
+}
+const leaves = (n) => isArr(n) && (n[0] === 'if' || n[0] === 'call' || n.some(leaves))
+const ofWords = (n) => isArr(n) && (n[0] === 'f64.convert_i32_s' || n[0] === 'f64.convert_i32_u' || n.some(ofWords))
+
 /**
  * The lift of a loop whose passes are independent, the scaffold `bl` (scaffold.js), or null. What a
  * pass leaves in a local is its own, but for a flag (`if (…) found = 1`, landed past the strips) and
@@ -1374,8 +1453,10 @@ export function tryMap(bl, fnLocals, fresh, { pure = null, consts = null, single
   if (carried.size && !serial) return refusedFor('carried')
   const stores = [...at.places.values()].some(p => p.store)
   if (!stores && !flags.size) return null
-  // The strips worth making: as many passes as the narrowest element fills a vector with, or fewer
-  const widths = [...at.places.values()].map(p => BYTES[p.lane]), most = 16 / Math.min(8, ...widths)
+  // The strips worth making: as many passes as the narrowest element fills a vector with, or the words
+  // doubles are made of (`(i * 37 + 11) % 256` into doubles: one vector of words, two of doubles), or fewer.
+  // (Not where a call or an arm is run: the doubles held over it are twice as many.)
+  const widths = [...at.places.values()].map(p => BYTES[p.lane]), most = 16 / Math.min(list.some(ofWords) && !list.some(leaves) ? 4 : 8, ...widths)
   const gathers = [...at.places.values()].some(p => p.kind === 'each')
   const F = facts(at, types, consts, count)
   let best = null

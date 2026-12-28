@@ -748,6 +748,7 @@ test('guarded index entries retain captures and per-access coercion', () => {
 })
 
 test('SIMD butterfly - radix-2 FFT inner loop strips 2-wide, bit-exact', () => {
+  // (filled by functions of no lane form: the counts below are the kernel's alone)
   // The kernel takes typed-array PARAMS (the bench structure); N arrives as a param too — a
   // literal N constant-folds half/step and the tiny-FFT unroller takes the loop apart first.
   const src = `let fft = (re, im, wre, wim, n) => {
@@ -773,8 +774,8 @@ test('SIMD butterfly - radix-2 FFT inner loop strips 2-wide, bit-exact', () => {
     const N = nn | 0
     const re = new Float64Array(N), im = new Float64Array(N)
     const wre = new Float64Array(N >> 1), wim = new Float64Array(N >> 1)
-    for (let i = 0; i < N; i++) { re[i] = Math.sin(i * 2.3) * 5; im[i] = Math.cos(i * 1.1) }
-    for (let k = 0; k < (N >> 1); k++) { wre[k] = Math.cos(k * 0.7); wim[k] = -Math.sin(k * 0.7) }
+    for (let i = 0; i < N; i++) { re[i] = Math.tanh(i * 2.3) * 5; im[i] = Math.asinh(i * 1.1) }
+    for (let k = 0; k < (N >> 1); k++) { wre[k] = Math.asinh(k * 0.7); wim[k] = -Math.tanh(k * 0.7) }
     fft(re, im, wre, wim, N)
     let h = 0
     for (let i = 0; i < N; i++) { const u = (re[i] * 1e6) | 0, v = (im[i] * 1e6) | 0; h = ((h ^ u) * 16777619 + v) | 0 }
@@ -874,7 +875,7 @@ test('SIMD butterfly - index temporaries and contiguous twiddles vectorize, bit-
   export let main = (nn) => {
     const N = nn | 0
     const re = new Float64Array(N), im = new Float64Array(N), twRe = new Float64Array(N), twIm = new Float64Array(N)
-    for (let i = 0; i < N; i++) { re[i] = Math.sin(i * 2.3) * 5; im[i] = Math.cos(i * 1.1); twRe[i] = Math.cos(i * 0.7); twIm[i] = -Math.sin(i * 0.7) }
+    for (let i = 0; i < N; i++) { re[i] = Math.tanh(i * 2.3) * 5; im[i] = Math.asinh(i * 1.1); twRe[i] = Math.asinh(i * 0.7); twIm[i] = -Math.tanh(i * 0.7) }
     transform(re, im, twRe, twIm, N)
     let h = 0
     for (let i = 0; i < N; i++) { const u = (re[i] * 1e6) | 0, v = (im[i] * 1e6) | 0; h = ((h ^ u) * 16777619 + v) | 0 }
@@ -6413,7 +6414,7 @@ test('SIMD if-conversion safety - a second store hiding in an arm never runs unc
   is(runVec(src, SIMD_OPT).main(), runVec(src, NOVEC).main(), 'bit-exact vs scalar (out2 only set where a[i] > 0)')
 })
 
-test('SIMD cost model - a masked store of a constant lifts, a copy through an index declines', () => {
+test('SIMD cost model - a masked store of a constant lifts, two remainders of the counter decline', () => {
   // `out[i] = 7` behind a condition on another array's neighbour: four compares and a select of
   // what `out` held against four tested stores.
   const src = `export const main = () => {
@@ -6431,12 +6432,11 @@ test('SIMD cost model - a masked store of a constant lifts, a copy through an in
   ok(/v128\.bitselect/.test(built(src)[0]), 'the store keeps by lane what its test leaves')
   is(runVec(src, SIMD_OPT).main(), oracle(src).main(), 'bit-exact vs the host')
 
-  // `out[i] = a[(i * 7) & 63]`: each lane loaded on its own and put in its place, then one store. No work is
-  // shared, so the loop as written is as good.
+  // `i % 13` and `(i * 7) % 11`: a quotient by a product of doubles, two lanes of it where the loop has its
+  // own of words. As good either way (0.90 to 1.32 of the loop's time over five machines), so it stays.
   const copy = `export const main = () => {
     const n = 64, a = new Float64Array(n), out = new Float64Array(n)
-    for (let i = 0; i < n; i++) a[i] = i * 0.5
-    for (let i = 0; i < n; i++) out[i] = a[(i * 7) & 63]
+    for (let i = 0; i < n; i++) { a[i] = (i % 13) - 6; out[i] = ((i * 7) % 11) - 5 }
     let h = 0
     for (let i = 0; i < n; i++) h = (h * 31 + out[i]) | 0
     return h
@@ -6444,6 +6444,40 @@ test('SIMD cost model - a masked store of a constant lifts, a copy through an in
   ok(built(copy)[1].some(e => e.code === 'simd-why-not' && /not profitable/.test(e.message)),
     '--why-not-simd reports the profitability decline, not a generic precondition failure')
   is(runVec(copy, SIMD_OPT).main(), oracle(copy).main(), 'the declined loop as the host')
+})
+
+test('SIMD widths - a value is made in the lanes that regroup least, words into doubles four at a time, and passes share the counter\'s product', () => {
+  const kernel = (A, value, decl = '') => `${decl}
+    const o = new ${A}(300), ix = new Int32Array(300), t = new Float64Array(1024), f = new Float32Array(1024)
+    for (let i = 0; i < 300; i++) ix[i] = Math.imul(i, 40503) >> 3
+    for (let i = 0; i < 1024; i++) { t[i] = i * 0.37 - 150; f[i] = i * 0.31 - 100 }
+    export const run = (n) => { for (let i = 0; i < n; i++) o[i] = ${value}; let h = 0; for (let i = 0; i < 300; i++) h = Math.imul(h ^ o[i] * 64, 16777619); return h }`
+  const kernels = {
+    'shifts masked and summed into bytes': kernel('Uint8Array', '((i * 5 & i >> 7) | (i * 3 & i >> 10)) + i * (((i >> 12) | (i >> 8)) & (63 & (i >> 4))) & 255'),
+    'three shifts into bytes': kernel('Uint8Array', '(i >> 3) + (i >> 5) + (i >> 9)'),
+    'words into doubles': kernel('Float64Array', '(i * 37 + 11) % 256'),
+    'words of an array into doubles': kernel('Float64Array', '(ix[i] * 5 & 63) * 0.25'),
+    'a copy through a product of the counter': kernel('Float64Array', 't[(i * 7 + 3) & 1023]'),
+    'one of singles': kernel('Float32Array', 'f[(i * 7 + 3 << 1) & 1023]'),
+    'one through an index': kernel('Float64Array', 't[(ix[i] * 3 + 5) & 1023]'),
+    // (a comparison no lanes make, each pass's own read at an index an element gives)
+    'one past the end told from one through an index': kernel('Float64Array', '(f[(i + 2) << 2] > f[(ix[i] * 6) & 127] ? t[(i + 20) & 127] : 2)'),
+  }
+  for (const [why, src] of Object.entries(kernels)) for (const optimize of levels(0, 2, 3, 'speed')) {
+    const host = oracle(src), mod = run(src, { optimize })
+    for (const n of [0, 1, 2, 3, 4, 7, 15, 16, 17, 33, 255, 300]) is(mod.run(n), host.run(n), `${why}, run(${n}) at ${JSON.stringify(optimize)}`)
+  }
+  if (belowOpt('speed')) return
+  const body = (why) => funcWat(compile(kernels[why], { wat: true, optimize: 'speed' }), 'run')
+  const count = (w, what) => w.split(what).length - 1
+  const beat = body('shifts masked and summed into bytes')
+  ok(count(beat, 'i16x8.mul') >= 3, 'products that end in bytes are made in halves')
+  // (a byte of every fourth, picked from two vectors at once: no instruction of x64 or arm64, two table lookups)
+  ok(!/i8x16\.shuffle 0 4 8 12/.test(beat), 'words are packed a half at a time')
+  ok(count(body('three shifts into bytes'), 'i8x16.shuffle') <= 3, 'words summed before they are packed')
+  ok(/f64x2\.convert_low_i32x4_s\s*\(i8x16\.shuffle 8 9 10 11 12 13 14 15/.test(body('words into doubles')), 'one vector of words makes two of doubles, its upper half the second')
+  const copy = body('a copy through a product of the counter')
+  ok(/f64x2\.replace_lane/.test(copy) && 2 * count(copy, 'i32.mul') <= count(copy, 'f64.load') + count(copy, 'v128.load64_zero') + 2, 'the passes of a strip take their product from one of the counter')
 })
 
 test('SIMD cost model - a real if-converted stencil (enough per-lane work) still vectorizes', () => {
