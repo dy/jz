@@ -24,7 +24,7 @@ const EMPTY_MAPS = []
 export const summaryTypedCtor = (ctx, expr) => ctx.summary?.at(ctx.func.current).typedCtorOfExpr(expr) ?? null
 
 /** The name `method` where some typed array may hold a member of its own under it, else null. */
-export const ownTypedMember = (summary, method) => summary?.memberMayBeOwnOn(method, VAL.TYPED) === true ? method : null
+export const ownTypedMember = (summary, method) => summary?.callMayBeOwnOn(method, VAL.TYPED) === true ? method : null
 
 /** A name's typed constructor from the ambient fact channels, in priority order:
  *  the transient overlay (unless `overlay` is false), the function's typed-element

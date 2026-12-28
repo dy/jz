@@ -7,7 +7,7 @@ import { instantiate } from '../interop.js'
 import { execFileSync } from 'node:child_process'
 import { onKernel, levels } from './_matrix.js'
 import { BRAND } from '../src/ast.js'
-import { oracle, compileInProcess, compile } from './util.js'
+import { oracle, compileInProcess, compile, jz } from './util.js'
 
 const lit = value => [null, value]
 const typed = ['()', 'new.BigInt64Array', lit(0)]
@@ -1634,5 +1634,23 @@ test('summary calls: a dispatcher binds nothing of its own at the functions it r
   for (const src of [apart, beside]) for (const optimize of levels(0, 2, 3)) {
     const { run } = instantiate(compile(src, { optimize })).exports, native = oracle(src).run
     for (const n of [1, 2, 3]) is(run(n), native(n), `run(${n}) at ${optimize}`)
+  }
+})
+
+// Where a loop ends, what its name holds is the join of its rounds: joined quietly it named no cell, so a store through the
+// name after the loop reached none of the objects the loop made (refused where invariants are armed).
+test('summary joins: a name a loop gives new objects keeps naming them past the loop', () => {
+  const src = `const keep = (c, n) => { let i = 0; while (i < n) { if (i % 5 === 0) c = { ...c, last: 'x' + i }; i++ }
+      for (let i = 0; i < n; i++) c.last = 'x' + i
+      return Object.keys(c).length + c.last }
+    const given = (c, n) => { let d = c; for (let i = 0; i < n; i++) if (i % 5 === 0) d = { ...d, last: 'x' + i }
+      let e = c; if (n > 2) e = d
+      e.last = 7; return typeof d.last + d.last }
+    export const a = (n) => keep({ a: 'x', b: 'y' }, n)
+    export const b = (n) => given({ a: 'x', last: 'yyyyyyyyy' }, n)`
+  const want = oracle(src)
+  for (const optimize of levels(0, 2, 3, 'size')) {
+    const got = jz(src, { optimize }).exports
+    for (const n of [0, 1, 9]) { is(got.a(n), want.a(n), `a(${n}) at ${optimize}`); is(got.b(n), want.b(n), `b(${n}) at ${optimize}`) }
   }
 })

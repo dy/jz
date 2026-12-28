@@ -95,7 +95,7 @@ export function fuseProbeIf(cond, then, els) {
   if (tag !== K.MAP && tag !== K.SET) return null
   if (view.mayBeNullishExpr(m) !== false) return null
   const vt = tag === K.MAP ? VAL.MAP : VAL.SET
-  for (const name of ['has', 'get', 'set', 'add']) if (ctx.summary.memberMayBeOwnOn(name, vt)) return null
+  for (const name of ['has', 'get', 'set', 'add']) if (ctx.summary.callMayBeOwnOn(name, vt)) return null
   // the arm's first statement stores the key: `m.set(k, v)` or `s.add(k)`
   const [stmts, rebuild] = armStatements(then)
   const store = stmts[0], args = methodCall(store, m, tag === K.MAP ? 'set' : 'add')
@@ -133,7 +133,7 @@ const fusable = (call, method, tags) => {
   const tag = tagOf(core(kind))
   if (!tags.includes(tag) || view.mayBeNullishExpr(m) !== false) return null
   const vt = tag === K.MAP ? VAL.MAP : VAL.SET
-  for (const name of ['has', 'get', 'set', 'add']) if (ctx.summary.memberMayBeOwnOn(name, vt)) return null
+  for (const name of ['has', 'get', 'set', 'add']) if (ctx.summary.callMayBeOwnOn(name, vt)) return null
   return { m, k, tag, view }
 }
 

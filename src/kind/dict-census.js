@@ -22,7 +22,7 @@ function containerValueVal(name, tag) {
 // (a Map that may own a `get` answers what that one does)
 export function mapValueKindOf(name) {
   const k = ctx.summary?.at(ctx.func.current)?.kindOf(name)
-  return k == null || ctx.summary.mayOwn('get', k) ? null : containerValueVal(name, K.MAP)
+  return k == null || ctx.summary.mayCallOwn('get', k) ? null : containerValueVal(name, K.MAP)
 }
 
 export const censusShapedNode = (node) =>

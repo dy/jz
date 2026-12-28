@@ -153,3 +153,11 @@ test('instanceof a constructor a binding holds asks its value: the host for the 
     export const mk = () => new P()`).exports
   is([mod.is(mod.mk(), mod.P), mod.is(new mod.P(), mod.P), mod.is({}, mod.P)].join(), 'true,true,false', 'an exported class answers for its instances')
 })
+
+// What a module may be handed is asked while the program is planned: a name of the host's it reads counts from there on.
+test('a host\'s function read into a local, or asked where it stands, is a function', async () => {
+  await agree(`export const local = () => { const g = WebAssembly.instantiate; return typeof g === 'function' ? 1 : 0 }
+    export const here = () => typeof WebAssembly.instantiate
+    export const inner = () => { const g = globalThis; return typeof g.parseInt === 'function' ? 1 : 0 }`, [['local'], ['here'], ['inner']])
+  is(jz(`export const f = () => { const g = WebAssembly.instantiate; return typeof g === 'function' ? 1 : 0 }`).exports.f(), 1, 'the only name of the host\'s')
+})

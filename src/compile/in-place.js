@@ -44,8 +44,8 @@ export const walkOf = (n, view) => {
   if (typeof callee === 'string') return FROM.has(callee) ? { at: 1, takes: 2 } : null
   if (!Array.isArray(callee) || callee[0] !== '.' || !WALKS.has(callee[2]) || !view) return null
   const [, recv, method] = callee, val = view.valOfExpr(recv)
-  if (val === VAL.MAP || val === VAL.SET) return method === 'forEach' && !ctx.summary.memberMayBeOwnOn(method, val) && !callArgs(n).some(spreads) ? { at: 0, takes: 3 } : null
-  if (val !== VAL.ARRAY && (val !== VAL.TYPED || method === 'flatMap' || typedElemKind(view.kindOfExpr(recv)) !== NUMBER) || ctx.summary.memberMayBeOwnOn(method, val)) return null
+  if (val === VAL.MAP || val === VAL.SET) return method === 'forEach' && !ctx.summary.callMayBeOwnOn(method, val) && !callArgs(n).some(spreads) ? { at: 0, takes: 3 } : null
+  if (val !== VAL.ARRAY && (val !== VAL.TYPED || method === 'flatMap' || typedElemKind(view.kindOfExpr(recv)) !== NUMBER) || ctx.summary.callMayBeOwnOn(method, val)) return null
   return callArgs(n).some(spreads) ? null : { at: 0, takes: WALKS.get(method) }
 }
 

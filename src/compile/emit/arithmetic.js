@@ -341,7 +341,7 @@ const mapRead = (node) => {
   if (node[0] !== '()' || !Array.isArray(node[1]) || node[1][0] !== '.' || node[1][2] !== 'get') return false
   let t
   try { t = tagOf(core(ctx.summary.at(ctx.func.current).kindOfExpr(node[1][1]))) } catch { return false }
-  return t === K.MAP && !ctx.summary.memberMayBeOwnOn('get', VAL.MAP)
+  return t === K.MAP && !ctx.summary.callMayBeOwnOn('get', VAL.MAP)
 }
 const opaqueCall = (node) => Array.isArray(node) && node[0] === '()' && !mapRead(node)
 // A fused read-modify-write's old value (compile/slot-update.js) stands for the

@@ -229,8 +229,7 @@ function builtinMethodValType(method, obj, objType, ctx) {
   if (obj != null && ctx?.summary) {
     const view = ctx.summary.at(ctx.func.current), k = kindBeside(view.kindOfExpr(obj), objType)
     const holds = sid => ctx.schema.list[sid]?.some(p => p === method || p === method + ACCESSOR_GET)
-    if (ctx.summary.mayOwn(method, k) || view.shapesOfExpr(obj)?.some(holds) ||
-        objType == null && hasTag(k, K.OBJECT) && ctx.schema.list.some((_, sid) => holds(sid))) return null
+    if (ctx.summary.mayCallOwn(method, k) || view.shapesOfExpr(obj)?.some(holds) || objType == null && hasTag(k, K.OBJECT) && ctx.summary.slotMayCall(method)) return null
   }
   // A typed array's `at` answers a Number, or a BigInt that past the array's end is missing: no type then, and its
   // reader takes the answer apart by its producer's own way (ir/bigint.js toldBigint).

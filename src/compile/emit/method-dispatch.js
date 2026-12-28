@@ -251,7 +251,7 @@ function tryFnPropCall(callee, obj, method, parsed) {
 }
 
 // (a receiver known an array with no property of its own under the name: another's splice may be a class's, or its own)
-const tryArraySplice = (callee, obj, method, parsed) => method === 'splice' && valTypeOf(obj) === VAL.ARRAY && ctx.summary?.memberMayBeOwnOn('splice', VAL.ARRAY) === false
+const tryArraySplice = (callee, obj, method, parsed) => method === 'splice' && valTypeOf(obj) === VAL.ARRAY && ctx.summary?.callMayBeOwnOn('splice', VAL.ARRAY) === false
   ? trySpliceInsert(callee, obj, method, parsed) : undefined
 
 const LEADING_STRATEGIES = [tryFlatObjectMethod, tryConcatBufCharCodeAt, tryCharCodeAtFast, tryArraySplice, tryToSpliced, tryFnPropCall]
@@ -677,7 +677,7 @@ function tryDynamicPropCall({ obj, method, parsed, vt, k, callMethod, leg = fals
   if (ctx.closure.call && ctx.module.demanded.has('fn')) {
     // A proven closure's unshadowed call is an invocation, not a property
     // dispatch. This includes protocol methods narrowed by typeof guards.
-    const own = ctx.summary.mayOwn(method, k)
+    const own = ctx.summary.mayCallOwn(method, k)
     if (vt === VAL.CLOSURE && method === 'call' && !parsed.hasSpread && !own) {
       const invoke = (fn, receiver, ...args) => ctx.closure.call(
         asF64(emit(fn)), args, false, false, receiver == null ? null : asF64(storedValue(receiver)))

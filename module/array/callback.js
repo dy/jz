@@ -123,14 +123,14 @@ function isPureExpr(node) {
 // Substitute variable references: a node no name of `mapping` reaches is kept
 // as it is, and one rebuilt carries what the plan knows of it: a store that lost
 // its escape site told the log nothing, and a walk of the loop around it freed what
-// it stored. Skips literals, property names on `.` / `?.` and object-literal keys on `:`.
+// it stored. Skips literals, property names on `.` and object-literal keys on `:`.
 function substExpr(node, mapping) {
   if (typeof node === 'string') return mapping.has(node) ? mapping.get(node) : node
   if (!Array.isArray(node)) return node
   const op = node[0]
   if (op == null || op === 'str') return node
   let out = null
-  const at = op === '.' || op === '?.' ? 1 : op === ':' ? 2 : 0
+  const at = op === '.' ? 1 : op === ':' ? 2 : 0
   for (let i = at || 1; i < node.length; i++) {
     const c = substExpr(node[i], mapping)
     if (c !== node[i]) (out ??= node.slice())[i] = c

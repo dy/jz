@@ -50,8 +50,8 @@ export function trySlotUpdate(arr, idx, val, map = false) {
   const at = repOf(arr)?.val === VAL.HASH ? VAL.HASH : valTypeOf(arr)
   // Unknown receivers still need the ordinary property/method dispatcher.
   if (at !== (map ? VAL.MAP : VAL.HASH)) return null
-  if (map && (ctx.summary?.memberMayBeOwnOn('get', VAL.MAP) ||
-      ctx.summary?.memberMayBeOwnOn('set', VAL.MAP))) return null
+  if (map && (ctx.summary?.callMayBeOwnOn('get', VAL.MAP) ||
+      ctx.summary?.callMayBeOwnOn('set', VAL.MAP))) return null
   // A proven string probes directly; an unknown key is normalized once.
   const keyStr = (typeof idx === 'string' && valTypeOf(idx) === VAL.STRING) || isLiteralStr(idx)
   const keyUnknown = typeof idx === 'string' && valTypeOf(idx) == null

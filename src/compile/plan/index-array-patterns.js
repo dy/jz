@@ -91,7 +91,7 @@ const pureBinding = (n, view) => {
 }
 
 /** Whether some array of the program may carry a `slice` of its own, which the array's dispatch would call. */
-const sliceMayBeOwn = () => ctx.summary?.memberMayBeOwnOn?.('slice', VAL.ARRAY) === true || ctx.summary?.memberMayBeOwn?.('slice') === true
+const sliceMayBeOwn = () => ctx.summary?.callMayBeOwnOn?.('slice', VAL.ARRAY) === true || ctx.summary?.memberMayBeOwn?.('slice') === true
 
 /** Rewrite the pulls of a cursor (the statements of the protocol's `try`)
  *  in place: steps and rests to reads of `src` by position, skips away.
@@ -168,7 +168,7 @@ const indexPattern = (list, at, view, present) => {
 }
 
 /** Whether some array of the program may carry an iterator of its own, which the protocol would call. */
-const iteratorMayBeOwn = () => ctx.summary?.memberMayBeOwnOn?.('@@iterator', VAL.ARRAY) === true || ctx.summary?.memberMayBeOwn?.('@@iterator') === true
+const iteratorMayBeOwn = () => ctx.summary?.callMayBeOwnOn?.('@@iterator', VAL.ARRAY) === true || ctx.summary?.memberMayBeOwn?.('@@iterator') === true
 
 /**
  * An array pattern over a value the summary admits an array among others
@@ -232,7 +232,7 @@ const collectionLoop = (loop, view, getBindings, tags) => {
   let coll = source[2], mode = null
   if (isArr(coll) && coll[0] === '()' && coll[2] == null && isArr(coll[1]) && coll[1][0] === '.' && VIEWS.has(coll[1][2])) {
     const t = tagOf(core(view.kindOfExpr(coll[1][1])))
-    if ((t === K.MAP || t === K.SET) && !ctx.summary.memberMayBeOwnOn(coll[1][2], t === K.MAP ? VAL.MAP : VAL.SET)) { mode = coll[1][2]; coll = coll[1][1] }
+    if ((t === K.MAP || t === K.SET) && !ctx.summary.callMayBeOwnOn(coll[1][2], t === K.MAP ? VAL.MAP : VAL.SET)) { mode = coll[1][2]; coll = coll[1][1] }
   }
   const tag = tagOf(core(view.kindOfExpr(coll)))
   if (!tags.includes(tag)) return null

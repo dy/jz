@@ -790,7 +790,7 @@ function census(scopeView, roots, declRoots, params, typedParams = NO_NAMES, con
     let k
     try { k = view?.kindOfExpr(callee[1]) } catch { return false }
     const t = k == null ? K.ANY : tagOf(k)
-    return (t === K.ARRAY || t === K.TYPED || t === K.STRING) && !ctx.summary?.memberMayBeOwnOn(callee[2], valOf(core(k)))
+    return (t === K.ARRAY || t === K.TYPED || t === K.STRING) && !ctx.summary?.callMayBeOwnOn(callee[2], valOf(core(k)))
   }
   // An arrow walked as part of this scope: its sites are this census's. A
   // function literal handed to a builtin that calls it and keeps nothing has
@@ -911,7 +911,7 @@ function census(scopeView, roots, declRoots, params, typedParams = NO_NAMES, con
       const receiverKind = recvKind(recv)
       const receiverTag = receiverKind == null ? K.ANY : tagOf(receiverKind)
       if (receiverTag === K.ANY || receiverTag === K.NONE || receiverTag === K.OBJECT || receiverTag === K.HASH ||
-          ctx.summary?.memberMayBeOwnOn(method, valOf(core(receiverKind)))) {
+          ctx.summary?.callMayBeOwnOn(method, valOf(core(receiverKind)))) {
         // A field of a record the summary types holding closures it names (`br.read(k)`,
         // a reader's method a factory returned): they run here, as through a binding.
         if (node && closureFamily(view?.calleeOf(node), 'method ' + method)) return

@@ -38,7 +38,7 @@ export const viewThrough = (view, orig, number = null) => ({
 export function summaryQueries(facts, internal = false) {
   const { byProp, membersByName, kinds, incoming, internalIncoming, fields, slotLits, results, receivers, closures, closuresByBody, declared, parent, nameKeys, forwards, siteResults, madeAt,
     scopeOfSig, scopeOfBody, scopeOfParams, cellUp, elems, ownElems, elemNums, elemShapes, tuples, lens, stores, built, grown, short, unknown, builtLens, lengthsRead, presentReads, builtReads, presentStores, steadyStores, spreadSources, paramRanges, cellProps, cellWild, cellNumeric, hostArrays, retainedArrays, closureSets, closureSetIds, cells, jsonKinds, unions, shapeUnions,
-    schemas, layouts, sitesByLayout, foldedLayouts, objectKinds, methods, sidByKey, funcNames, imports, numeric, strung, computed, asked, elemsOf, ownNames, wildCells, lostCells, causedErrors, typedReadPresent: solverTypedReadPresent, typedLengths, scalarValues, scalarFields, typedProps, typedPropsByAux, openSchemas, indexedSchemas,
+    schemas, layouts, sitesByLayout, foldedLayouts, objectKinds, methods, sidByKey, funcNames, imports, numeric, strung, computed, asked, elemsOf, ownNames, ownCalled, wildCells, lostCells, causedErrors, typedReadPresent: solverTypedReadPresent, typedLengths, scalarValues, scalarFields, typedProps, typedPropsByAux, openSchemas, indexedSchemas,
     sideProps, sideWild, wildStore, keyedCells, cellShapes, cellLostObject, shapeCells, closureProps, closureWild, escaped, iterSites, reached, defaultRuns, boolKeys, storeBits, paramKeys, fnAssigned, mixed, exitJoins, hulls, indexBounds, strayProps, propArrays, mapKeys, heldKeys, absentStored, recast } = facts
   // The solver owns union-find compression; querying a root never writes it.
   const cell = id => { while (cellUp[id] !== id) id = cellUp[id]; return id }
@@ -236,8 +236,23 @@ export function summaryQueries(facts, internal = false) {
   // Names stored beside a shape's slots: the solver's sideOf/anySideOf.
   const sideOf = (sid, prop) => merge(sideProps.get(sid)?.get(prop) ?? K.NONE, sideWild.get(sid) ?? K.NONE)
   const anySideOf = sid => { let k = lostSchema(sid) ? merge(wildStore.any, sideWild.get(sid) ?? K.NONE) : sideWild.get(sid) ?? K.NONE; for (const pk of sideProps.get(sid)?.values() ?? []) k = merge(k, pk); return k }
-  const mayOwnMember = (k, prop) => mayOwnHere(ownNames, wildCells, lostCells, cell, prop, k)
-  const builtinMayOwn = (k, prop) => (bitOf(tagOf(k)) & BUILTIN_OWNERS) !== 0 && mayOwnMember(k, prop)
+  const mayOwnMember = (k, prop) => mayOwnHere(ownNames, wildCells, lostCells, cell, prop, k), mayCallOwn = (k, prop) => mayOwnHere(ownCalled, wildCells, lostCells, cell, prop, k)
+  const builtinMayOwn = (k, prop) => (bitOf(tagOf(k)) & BUILTIN_OWNERS) !== 0 && mayCallOwn(k, prop)
+  // The names some object holds in a slot that may be a function, or behind a getter: read off the layouts once, and again
+  // where one was added (a layout the walk never saw may hold anything).
+  let calledSlots = null, layoutsRead = 0
+  const slotMayCall = (prop) => {
+    if (calledSlots === null || layoutsRead !== schemas.length) {
+      calledSlots = new Set(); layoutsRead = schemas.length
+      for (let sid = 0; sid < schemas.length; sid++) for (let i = 0; i < schemas[sid].length; i++) {
+        const p = schemas[sid][i], k = fields[sid] === undefined ? ANY : slotKind(sid, i)
+        if (typeof p !== 'string') continue
+        if (p.endsWith(ACCESSOR_GET)) calledSlots.add(p.slice(0, -ACCESSOR_GET.length))
+        if (hasTag(k, K.CLOSURE) && (tagOf(k) === K.CLOSURE || facts.loose)) calledSlots.add(p)
+      }
+    }
+    return calledSlots.has(prop)
+  }
   // The named properties a typed receiver may carry: its element type's cell
   // and the cell of receivers of unknown type; an unknown type joins every cell.
   const typedPropsOf = recv => {
@@ -1247,9 +1262,13 @@ export function summaryQueries(facts, internal = false) {
     closureArrow: id => (arrowOfClosure ??= arrowsById())[id] ?? null,
     memberMayBeOwn,
     // Whether some value of the kind `val` may own the member `prop` by one of the program's stores; `mayOwn`: whether one
-    // an expression of kind `k` holds may, beside the slots its layout names.
+    // an expression of kind `k` holds may, beside the slots its layout names. `callMayBeOwnOn`, `mayCallOwn`: whether it may
+    // own a function there, which a call of the name reaches in the builtin's place; `slotMayCall`: some object by a slot.
     memberMayBeOwnOn: (prop, val) => mayOwn(ownNames, prop, kindOfVal(val) & BUILTIN_OWNERS),
+    callMayBeOwnOn: (prop, val) => mayOwn(ownCalled, prop, kindOfVal(val) & BUILTIN_OWNERS),
     mayOwn: (prop, k) => mayOwnMember(k, prop),
+    mayCallOwn: (prop, k) => mayCallOwn(k, prop),
+    slotMayCall,
     // Whether some object of the program holds a member of the name itself: a field, a getter, a class's method.
     objectHolds,
     // Whether the host may call a function of the program it was handed: one the walk saw reach it, or any that left the

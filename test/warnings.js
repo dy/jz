@@ -225,10 +225,10 @@ test('warnings: deopt-dyn-read on a dynamic bracket read', () => {
 // over the module as it ships; test/silent-cliffs.js holds the rule over the bench corpus).
 test('warnings: deopt-loop where a loop asks the runtime each round what a value is', () => {
   const loop = (src, optimize) => warningsFor(src, { optimize }).filter(w => w.code === 'deopt-loop')
-  const keyed = loop('export let f = (o, ks, n) => { let s = 0; for (let i = 0; i < n; i++) s += o[ks[i]]; return s }', 0)
-  is(keyed.length, 1, 'a key of no known kind, read each round')
+  const keyed = loop('export let f = (ks, n) => { const o = JSON.parse(\'{"a":1}\'); let s = 0; for (let i = 0; i < n; i++) s += o[ks[i]]; return s }', 0)
+  is(keyed.length, 1, 'a property by a key of no known kind, read each round')
   is(keyed[0]?.fn, 'f', 'by the function the loop is in')
-  ok(/a key of no known kind/.test(keyed[0]?.message ?? ''), keyed[0]?.message)
+  ok(/a property read by a key/.test(keyed[0]?.message ?? ''), keyed[0]?.message)
   const store = 'export let f = (o, ks, n) => { for (let i = 0; i < n; i++) o[ks[i]] = i; return n }'
   for (const optimize of [0, 'speed']) ok(/a property stored by a key/.test(loop(store, optimize)[0]?.message ?? ''), `a store by a key, at ${optimize}`)
   const quiet = {

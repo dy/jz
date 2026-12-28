@@ -434,7 +434,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       const da = isDict(a), db = isDict(b)
       if ((da || db) && (j & TAGS & ~NULL_BITS & ~MIXABLE_TAGS) === 0) {
         const c = da && db ? unify(paramOf(a), paramOf(b)) : cell(paramOf(da ? a : b))
-        if (!(da && db)) { addCellObject(c, da ? b : a); if (hasTag(da ? b : a, K.HASH)) shapeCells.delete(c) }
+        if (!(da && db)) { addCellObject(c, da ? b : a); if (hasTag(da ? b : a, K.HASH) && shapeCells.delete(c)) changed = true }
         return (j & ~UNKNOWN) | c
       }
       // A shape beside primitives (`typeof x === 'string' && fn`, `found || false`)
@@ -448,8 +448,10 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       }
       lose(a, b); lose(b, a)
     }
-    return j
+    return paramOf(j) === UNKNOWN && hasTag(j, K.HASH) && holdsNoDict(a) && holdsNoDict(b) ? j & ~bitOf(K.HASH) : j
   }
+  // (the tag of a cell of `shapeCells` goes with the cell: it names no dictionary)
+  const holdsNoDict = (k) => !hasTag(k, K.HASH) || tagOf(core(k)) === K.ANY && paramOf(k) !== UNKNOWN && shapeCells.has(cell(paramOf(k)))
   const mixedCells = new Map()   // smaller kind → Map(larger kind → its cell)
   // (`shapes`: no operand is a dictionary, so the cell is one of `shapeCells`)
   const mixedCell = (a, b, shapes) => {
@@ -1995,7 +1997,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     if (keyedCells.has(a) && !keyedCells.has(b)) keyedCells.delete(a)
     if (cellShapes.has(b)) addCellShapes(a, cellShapes.get(b))
     if (cellLostObject.has(b)) addCellLost(a)
-    if (!shapeCells.has(b)) shapeCells.delete(a)
+    if (!shapeCells.has(b) && shapeCells.delete(a)) changed = true
     const pb = cellProps.get(b); if (pb) for (const [prop, k] of pb) raiseProp(kind(K.ARRAY, a), prop, k)
     if (cellWild.has(b)) raiseWild(kind(K.ARRAY, a), cellWild.get(b))
     if (cellNumeric.has(b)) raiseNumeric(kind(K.ARRAY, a), cellNumeric.get(b), elemNums[b] === undefined ? NR_NONE : elemNums[b])
@@ -2231,24 +2233,27 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // The table keeps, by name, the kinds of the values a store gives it, so that `{ push: fn }` costs no array its `push`;
   // under ANY_NAME, those a function is stored on by a key only the run knows, but for a store through a receiver of
   // unknown kind (`x[k] = f`), which reaches no builtin's method either.
-  const ownNames = new Map()
-  const markOwn = (recv, name) => {
-    const had = ownNames.get(name) ?? 0, now = had | recv & OWNERS
-    if (now !== had) { ownNames.set(name, now); changed = true }
+  // `ownCalled` is what a call of the name may reach: a store through a receiver of unknown kind of a value that is no
+  // function (`node.at = 5`) costs no array its `at(…)`.
+  const ownNames = new Map(), ownCalled = new Map()
+  const noteOwn = (names, recv, name) => {
+    const had = names.get(name) ?? 0, now = had | recv & OWNERS
+    if (now !== had) { names.set(name, now); changed = true }
   }
+  const markOwn = (recv, name, v) => { noteOwn(ownNames, recv, name); if (!unknownKind(recv) || mayBeFunction(v)) noteOwn(ownCalled, recv, name) }
   const wildCells = new Set(), lostCells = []
   const mayBeFunction = (v) => hasTag(v, K.CLOSURE) && (tagOf(v) === K.CLOSURE || loose)
   const markWild = (recv, v) => {
     if (!mayBeFunction(v) || unknownKind(recv)) return
-    markOwn(recv, ANY_NAME)
+    markOwn(recv, ANY_NAME, v)
     if ((recv & CELL_TAGS) === 0) return
-    if (!celled(recv)) markOwn(recv & CELL_TAGS, LOST_NAME)
+    if (!celled(recv)) markOwn(recv & CELL_TAGS, LOST_NAME, v)
     else { const c = cell(paramOf(recv)); if (!wildCells.has(c)) { wildCells.add(c); changed = true } }
   }
-  const mayOwnMember = (k, name) => mayOwnHere(ownNames, wildCells, lostCells, cell, name, k)
+  const mayOwnMember = (k, name) => mayOwnHere(ownNames, wildCells, lostCells, cell, name, k), mayCallOwn = (k, name) => mayOwnHere(ownCalled, wildCells, lostCells, cell, name, k)
   // An accessor a derived class installs on its base's instance is stored under its half's slot
   // (`self.x__get = …`, jzify/classes.js recordAccessor): an own property `x` all the same.
-  const ownStored = (prop) => { markOwn(kind(K.OBJECT), prop); if (accessorName(prop)) markOwn(kind(K.OBJECT), prop.slice(0, -ACCESSOR_GET.length)) }
+  const ownStored = (prop, v) => { markOwn(kind(K.OBJECT), prop, v); if (accessorName(prop)) markOwn(kind(K.OBJECT), prop.slice(0, -ACCESSOR_GET.length), ANY) }
   // Names stored by a literal key on an array whose cell the summary does not
   // follow (a receiver of several kinds narrowed by a test, `Array.isArray(n)
   // && (n.loc = at)`): such arrays share one record layout of those names
@@ -3099,7 +3104,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
           if (bareFunction(s)) continue
           if (knownShapes(s) && !kspread[base + i]) for (const sid of shapesOf(paramOf(s))) {
             const entries = ownEntries(sid)
-            const put = (name, v) => { markOwn(target, name); raiseProp(target, name, v) }
+            const put = (name, v) => { markOwn(target, name, v); raiseProp(target, name, v) }
             for (let j = 0; j < entries.length; j += 2) put(entries[j], entries[j + 1])
             for (const [p, k] of sideProps.get(sid) ?? []) put(p, k)
             const w = sideWild.get(sid) ?? K.NONE; if (w !== K.NONE) { markWild(target, w); raiseWild(target, w) }
@@ -3202,7 +3207,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   const storeThrough = (recv, prop, v, lit) => {
     recv = storedInto(recv)
     const t = tagOf(recv)
-    markOwn(recv & ~bitOf(K.OBJECT), prop)   // (an object's own beside its layout: storeMember, or `ownStored` below)
+    markOwn(recv & ~bitOf(K.OBJECT), prop, v)   // (an object's own beside its layout: storeMember, or `ownStored` below)
     if (hasTag(recv, K.TYPED)) raise(elems, typedPropsCellOf(recv), v)
     if (t === K.OBJECT && paramOf(recv) !== UNKNOWN) for (const sid of shapesOf(paramOf(recv))) storeMember(sid, prop, v, lit)
     else if (dictOrObject(recv)) {
@@ -3210,14 +3215,14 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       raiseProp(recv, prop, v)
       for (const sid of shapesInCell(c)) storeMember(sid, prop, v, lit)
       if (cellLostObject.has(c)) { const b = sp; pushK(v); callCandidates(recv, setterOf(prop), b, 1); sp = b; poisonProp(prop, v) }
-      ownStored(prop)
+      ownStored(prop, v)
     }
     // A length store extends an array with holes (`a.length = n`: the new slots read undefined).
     else if (t === K.ARRAY) { if (prop === 'length') { shorten(recv, 'its length is stored to'); raiseHole(recv) } else if (paramOf(recv) !== UNKNOWN) { if (isArrayIndexKey(prop)) storeAt(recv, prop); raiseProp(recv, prop, v) } else escape(v) }
     else if (t === K.HASH) { if (paramOf(recv) !== UNKNOWN) raiseProp(recv, prop, v); else escape(v) }
     else if (t === K.CLOSURE && closureOwn(recv) && !FUNCTION_MEMBERS.has(prop)) closureStore(recv, prop, v)
     else if (builtinReceiverTag(t)) escape(v)
-    else if (t !== K.STRING) { if (unknownReceiver(recv)) { const b = sp; pushK(v); callCandidates(recv, setterOf(prop), b, 1); sp = b } poisonProp(prop, v); ownStored(prop); escape(v) }
+    else if (t !== K.STRING) { if (unknownReceiver(recv)) { const b = sp; pushK(v); callCandidates(recv, setterOf(prop), b, 1); sp = b } poisonProp(prop, v); ownStored(prop, v); escape(v) }
   }
   const callableParams = id => typeof id === 'string' ? paramNamesOf(funcByName.get(id)) : closureParams[id]
   const callableDefaults = id => typeof id === 'string' ? funcByName.get(id).defaults : closureDefaults[id]
@@ -3588,7 +3593,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // The tests of `Object.prototype`: a truth value whatever the receiver's kind.
   const OBJECT_PROTO_TESTS = new Set(['hasOwnProperty', 'propertyIsEnumerable', 'isPrototypeOf'])
   const builtinReceiverTag = t => (bitOf(t) & BUILTIN_OWNERS) !== 0
-  const builtinReceiverMayHaveOwn = (t, prop) => builtinReceiverTag(t) && mayOwn(ownNames, prop, bitOf(t))
+  const builtinReceiverMayHaveOwn = (t, prop) => builtinReceiverTag(t) && mayOwn(ownCalled, prop, bitOf(t))
   /** The class member's result, or ANY when an own property may shadow it. */
   const memberResult = (recv, name, r) => memberMayBeOwn(name) ? orAny(r) : r
   // A member read through a shape with a slot of its name: the slot's value
@@ -3600,7 +3605,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   if (classes) for (const e of classes.values()) for (const [name, fn] of e.methods) { let l = membersByName.get(name); if (!l) membersByName.set(name, l = []); l.push(fn) }
   // A field under a member's name (`this.m = f` in a class with a method `m`)
   // holds the own property that shadows the member.
-  if (classes) for (const e of classes.values()) for (const f of e.fields ?? []) if (e.methods.has(f)) ownStored(f)
+  if (classes) for (const e of classes.values()) for (const f of e.fields ?? []) if (e.methods.has(f)) ownStored(f, ANY)
   const dataProperty = prop => typeof prop === 'string' && !byProp.has(getterOf(prop)) && !membersByName.has(getterOf(prop))
   // whether some object holds a member of the name itself: a field, a class's method or a getter
   const objectHolds = prop => byProp.has(prop) || membersByName.has(prop) || !dataProperty(prop)
@@ -4019,7 +4024,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     // A proven builtin receiver still permits an own data property to shadow
     // its prototype method. The packed summary does not retain per-instance
     // sidecar values, so decline to ANY rather than assert the builtin result.
-    if (builtinReceiverTag(t) && mayOwnMember(recv, name)) {
+    if (builtinReceiverTag(t) && mayCallOwn(recv, name)) {
       // The own closure the summary holds runs (its body is reached, its
       // parameters bound), or the builtin does, on every receiver of the kind
       // that holds none of the name; the result stays unknown, so what the
@@ -5002,7 +5007,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       else if (tagOf(s) !== K.NONE) escape(v)
       sp = b
     }
-    else if (!setter) { openSchema(sid); ownStored(prop); raiseSide(sid, prop, v) }
+    else if (!setter) { openSchema(sid); ownStored(prop, v); raiseSide(sid, prop, v) }
     // The class's setter runs where the instance holds no property of the name. A slot under the
     // name does not say it holds one: the class assigns to the name through `this` (jzify's field),
     // which calls the setter, its own or a derived class's.
@@ -6926,10 +6931,10 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     scopeOfSig, scopeOfBody, scopeOfParams, cellUp, elems, ownElems, elemNums, elemShapes, tuples, lens, stores, built, grown, short, unknown, lengthsRead, presentReads, builtReads, presentStores, steadyStores, spreadSources, paramRanges: argRanges, cellProps, cellWild, cellNumeric, hostArrays, retainedArrays, closureSets, closureSetIds, cells, jsonKinds, closuresByBody, unions, shapeUnions,
     schemas, layouts, layoutCount, sitesByLayout, untracked, foldedLayouts, objectKinds, methods, sidByKey,
     funcNames: new Set(funcByName.keys()), imports: new Map(imports), mixed, exitJoins, hulls, indexBounds,
-    numeric, strung, computed, asked, elemsOf, ownNames, wildCells, lostCells, causedErrors, strayProps, propArrays, escaped, typedReadPresent, typedProps, typedPropsByAux, openSchemas, indexedSchemas, hostSchemas, opaqueSchemas, copiedSchemas, deletable, deleteReach, assignedProps, keysSeen, deepRead,
+    numeric, strung, computed, asked, elemsOf, ownNames, ownCalled, wildCells, lostCells, causedErrors, strayProps, propArrays, escaped, typedReadPresent, typedProps, typedPropsByAux, openSchemas, indexedSchemas, hostSchemas, opaqueSchemas, copiedSchemas, deletable, deleteReach, assignedProps, keysSeen, deepRead,
     sideProps, sideWild, wildStore, keyedCells, cellShapes, cellLostObject, shapeCells, closureProps, closureWild, iterSites, reached, defaultRuns, decisions,
     hostClosures,
-    hostUnseen: false, // `hostUnseen`, at the freeze below
+    loose: false, hostUnseen: false, // `hostUnseen`, at the freeze below
     mapKeys, heldKeys, absentStored,
     held, recast,
     boolKeys, storeBits, paramKeys, fnAssigned, dictGlobals,
@@ -7927,6 +7932,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   queryFacts.builtLens = builtLens
   queryFacts.cellTags = cellTags
   queryFacts.hostUnseen = hostUnseen
+  queryFacts.loose = loose
   // (the stores that fill an array a function builds, by their target: the plan leaves their loop whole, plan/loops.js)
   queryFacts.fillStores = new Set()
   // (and the room each such build's binding takes at its literal, by the binding: reps.js builderCapacity)

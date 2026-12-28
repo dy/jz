@@ -521,7 +521,7 @@ export function inferTypedValueRanges(storeRanges) {
   const fillReceiver = (n, scope) => n?.[0] === '()' && n.length > 2 &&
     n[1]?.[0] === '.' && n[1][2] === 'fill' && typeof n[1][1] === 'string' &&
     tagOf(scope.kindOfExpr(n[1][1])) === K.TYPED &&
-    !ctx.summary.memberMayBeOwnOn('fill', valOf(core(scope.kindOfExpr(n[1][1])))) ? n[1][1] : null
+    !ctx.summary.callMayBeOwnOn('fill', valOf(core(scope.kindOfExpr(n[1][1])))) ? n[1][1] : null
   const fillRange = n => {
     const args = callArgs(n)
     return args.length ? exprRange(args[0]) : [0, 0]
