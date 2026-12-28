@@ -63,7 +63,6 @@ test('strict rejects: class', () => throws('class Foo {}', 'class', 'class shoul
 // generators GRADUATED (jzify/generators.js state machines) — a stray yield
 // outside a generator body is the remaining rejection.
 test('prohibited: yield outside a generator', () => throws('export let f = () => { let x = yield 1; return x }', 'yield outside a generator', 'stray yield should error'))
-test('prohibited: delete', () => throws('delete obj.x', 'delete', 'delete should error'))
 // 'in' operator now supported for HASH key existence checks instanceof GRADUATED (Slice B) —
 // Array/Map/Set/the 8 TypedArray ctors/ArrayBuffer/the 7 Error classes now work (see the
 // dedicated test block below); an unsupported RHS (jz has no prototype chain) remains a loud

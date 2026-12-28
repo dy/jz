@@ -3322,3 +3322,24 @@ test('dyn keys: a field a computed-key store reaches through a lost shape reads 
     for (const [s, v] of [['y', 'a'], ['y', 5], ['x', 'b'], ['y', 2.5]]) is(m.run(s, v), host.run(s, v), `${name} run(${s}, ${v}) at ${optimize}`)
   }
 })
+
+// `delete o.k` removes a member by its name as `delete o[k]` does one by its value: a layout keeps
+// the slot and marks it (layout.js), a dictionary and a sidecar lose the entry.
+test('delete: a member named where it is deleted', () => {
+  const src = `const held = { x: 1, y: 2 }
+    class C { constructor() { this.x = 1; this.y = 2 } m() { return this.x } drop() { return delete this.x } }
+    const cfg = (o) => { if (o.legacy) { o.mode = 'old'; delete o.legacy } return JSON.stringify(o) }
+    export const literal = () => { const o = { a: 1, b: 2 }; const r = delete o.a; return [r, Object.keys(o).join(), o.a, 'a' in o].join() }
+    export const again = () => { const o = { a: 1, b: 2 }; delete o['a']; o.a = 5; return [Object.keys(o).length, o.a, 'a' in o].join() }
+    export const field = () => { const o = new C(), r = o.drop(); return [r, Object.keys(o).join(), o.m(), 'x' in o].join() }
+    export const module = () => { delete held.x; return [held.x === undefined, 'x' in held, held.y].join() }
+    export const added = () => { const o = {}; o.k = 3; o.j = 4; delete o.k; let s = ''; for (const k in o) s += k; return s }
+    export const nested = () => { const q = { s: null }; q.s = { t: 1, u: 2 }; delete q.s.t; const s = JSON.stringify(q); delete q?.s; return s + JSON.stringify(q) }
+    export const arms = () => cfg({ legacy: true, n: 1 }) + cfg({ legacy: false, n: 1 })
+    export const own = () => { const f = () => 1; f.q = 2; delete f.q; const xs = [1, 2, 3]; delete xs.foo; return [f.q === undefined, xs.length].join() }`
+  const want = oracle(src)
+  for (const optimize of levels(0, 2, 3)) {
+    const got = jz(src, { optimize }).exports
+    for (const name of Object.keys(want)) is(got[name](), want[name](), `${name} at ${optimize}`)
+  }
+})

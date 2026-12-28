@@ -444,16 +444,9 @@ const handlers = {
     if (Array.isArray(place) && !isMemberRef(place))
       return prep([',', target, [null, place.length > 0 && place[0] !== 'nan' && !(place[0] == null && place[1] === Infinity)]])
     if (hasOptionalChain(place)) return prepChain(place, () => prep([null, true]), (rest) => ['delete', rest])
-    const t = prep(target)
-    if (Array.isArray(t) && t[0] === '[]' && t.length === 3) {
-      const key = t[2]
-      const isLiteralKey = Array.isArray(key) && key[0] == null && key.length === 2
-      if (!isLiteralKey || typeof key[1] === 'number') {
-        ctx.types.anyDelete = true
-        return ['delete', t[1], key]
-      }
-    }
-    err('delete not supported on a static key: object shape is fixed — use a computed key with a variable (`delete obj[k]`) if the key must vary at runtime')
+    ctx.types.anyDelete = true
+    const key = place[0] === '.' ? ['str', place[2]] : prep(place[2])
+    return ['delete', prep(place[1]), Array.isArray(key) && key[0] == null && typeof key[1] === 'string' ? ['str', key[1]] : key]
   },
   'in'(key, obj) {
     const k = prep(key)
@@ -2547,7 +2540,7 @@ function prepDecl(op, ...inits) {
     // A binding of a function literal holds a function in the literal's own
     // body as it does after it: `g.bind(…)`, `g.call(…)` there fold as they do
     // outside (the binding's spelling where its scope has already settled it).
-    if (typeof name === 'string' && Array.isArray(init) && init[0] === '=>') {
+    if (typeof name === 'string' && Array.isArray(init) && init[0] === '=>' && !receives(init[2])) {
       const top = scopes[scopes.length - 1], key = !top ? name : top.has(name) ? top.get(name) : null
       if (key != null) funcValueNames[funcValueNames.length - 1]?.add(key)
     }
@@ -2709,7 +2702,8 @@ function prepDecl(op, ...inits) {
       if (typeof declName === 'string' && fnNames) fnNames.add(declName)
       // A nested arrow stays a closure value (defFunc only lifts depth-0). Record
       // the binding so `.caller`/`.callee` on it reads as prohibited introspection.
-      if (typeof declName === 'string' && Array.isArray(normed) && normed[0] === '=>')
+      // (not of one that reads its receiver: its `call` and `apply` hand it one)
+      if (typeof declName === 'string' && Array.isArray(normed) && normed[0] === '=>' && !receives(normed[2]))
         funcValueNames[funcValueNames.length - 1]?.add(declName)
       // promiseRecvNames/withResolversRecvNames (see their own declaration,
       // above) — a name bound DIRECTLY to jz's own Promise-runtime helper
@@ -3123,6 +3117,9 @@ function localizeDeadParams(params, body, fnScope) {
   return withLoc(['{}', [';', decl, ...(isBlockBody(body) ? body[1]?.slice(1) ?? [] : [['return', body]])]], body)
 }
 
+/** Whether a function's body reads what its call is made on (jzify/classes.js methodValue binds it first). */
+const receives = (body) => some(body, n => n[0] === 'this')
+
 function defFunc(name, node) {
   if (!Array.isArray(node) || node[0] !== '=>') return false
   // Only extract top-level functions, not nested (closures stay as values)
@@ -3132,6 +3129,8 @@ function defFunc(name, node) {
   // reassignedTopLevel). 'default' can't be reassigned (export default).
   if (name !== 'default' && prepState.reassignedTopLevel?.has(name)) return false
   let [, rawParams, body] = node
+  // (one that reads its receiver is a closure: only a closure's call carries one)
+  if (receives(body)) return false
   const raw = extractParams(rawParams)
 
   // Extract param names and defaults via shared classifier.

@@ -422,7 +422,7 @@ const enterMachineScope = (owners, stmts, copies = true) => {
 }
 const { lowerArguments, transformPattern, bindTransform } = createArgumentsLowering(names)
 
-let lowerClass, lowerObjectLiteralThis, lowerObjectLiteralAccessors, classBrand, namesClass, classStaticAccessor, prototypeOf, prototypeMember, prototypeReads, resetClasses, transformSwitch
+let receiving, lowerClass, lowerObjectLiteralThis, lowerObjectLiteralAccessors, classBrand, namesClass, classStaticAccessor, prototypeOf, prototypeMember, prototypeReads, resetClasses, transformSwitch
 let transform, transformScope, transformStatement, transformParams
 
 ;({ transform, transformScope, transformStatement, transformParams } = createTransform({
@@ -435,6 +435,7 @@ let transform, transformScope, transformStatement, transformParams
   classBrand: (name) => classBrand(name),
   classStaticAccessor: (name, slot) => classStaticAccessor(name, slot),
   namesClass: (name) => namesClass(name),
+  receiving: (params, body, kind) => receiving(params, body, kind),
   isClass: declaredClass,
   prototypeOf: (name) => prototypeOf(name),
   prototypeMember: (cls, member, call) => prototypeMember(cls, member, call),
@@ -453,7 +454,7 @@ let transform, transformScope, transformStatement, transformParams
 bindTransform(transform)
 
 const constStrings = new Map()
-;({ lowerClass, lowerObjectLiteralThis, lowerObjectLiteralAccessors, classBrand, namesClass, classStaticAccessor, prototypeOf, prototypeMember, prototypeReads, resetClasses } = createClassLowering({ transform, names, JC, constStrings, atModuleScope, aliasOf, lowerArguments, shadowsBuiltin: shadowsJzifyBuiltin, classBindingScope, readsConstructor: () => ctorUse.on, inherits: (name) => inherits(name), storedOn: (name) => census.receivers.has(name), written: (prop) => census.stored.has(prop), declaresStatic, declaredClass, reassigned: (name) => census.names.has(name) }))
+;({ receiving, lowerClass, lowerObjectLiteralThis, lowerObjectLiteralAccessors, classBrand, namesClass, classStaticAccessor, prototypeOf, prototypeMember, prototypeReads, resetClasses } = createClassLowering({ transform, names, JC, constStrings, atModuleScope, aliasOf, lowerArguments, shadowsBuiltin: shadowsJzifyBuiltin, classBindingScope, readsConstructor: () => ctorUse.on, inherits: (name) => inherits(name), storedOn: (name) => census.receivers.has(name), written: (prop) => census.stored.has(prop), declaresStatic, declaredClass, reassigned: (name) => census.names.has(name) }))
 const generatorNames = new Set()
 // the ones whose return() runs code (closesOnReturn): loops over them close
 const generatorCloses = new Set()

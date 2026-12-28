@@ -110,6 +110,11 @@ const isMemberWriteTarget = (op, node, name) =>
   MUTATE_OPS.has(op)
   && Array.isArray(node[1]) && node[1][0] === '.' && node[1][1] === name
 
+/** Whether `node` calls a member of `name`: where some function reads its receiver
+ *  (`ctx.closure.receiver`), the object stays whole to be one. */
+const calledOn = (node, name) => node[0] === '()' && Array.isArray(node[1]) &&
+  (node[1][0] === '.' || node[1][0] === '[]') && node[1][1] === name
+
 const safeScalarArrayUse = (node, name, len, parentOp = null) => {
   if (typeof node === 'string') return node !== name
   if (!Array.isArray(node)) return true
@@ -118,6 +123,7 @@ const safeScalarArrayUse = (node, name, len, parentOp = null) => {
   if (isMemberWriteTarget(op, node, name)) return false
   if (declaresName(node, name)) return false
   if (op === '.' && node[1] === name) return node[2] === 'length'
+  if (ctx.closure.receiver && calledOn(node, name)) return false
   // Element write `name[idx] (op)= v` / `name[idx]++`: an out-of-bounds index
   // grows the array (sparse-array semantics), which the fixed scalar slot set
   // can't model — reject unless idx is a literal within the literal's bounds.
@@ -226,10 +232,10 @@ const safeScalarObjectUse = (node, name, keys, statement = false, nullish = null
   if (op === '=>' && refsName(node, name, REFS_IN_EXPR)) return false
   if (op === 'delete' && refsName(node, name, REFS_IN_EXPR)) return false
   if (op === '=' && statement && node[2] === name && (nullish?.has(node[1]) || aliases?.has(node[1]))) return true
-  // a call of a name nothing declares throws: the call stays with its object
-  if (op === '()' && Array.isArray(node[1]) && (node[1][0] === '.' || node[1][0] === '[]') && node[1][1] === name) {
+  if (calledOn(node, name)) {
+    // a call of a name nothing declares throws: the call stays with its object
     const key = node[1][0] === '[]' ? staticPropertyKey(node[1][2]) : node[1][2]
-    if (key == null || !keys.has(key)) return false
+    if (key == null || !keys.has(key) || ctx.closure.receiver) return false
   }
   if (ASSIGN_OPS.has(op) && node[1] === name) {
     if (op === '=' && aliases?.has(name)) return true // its sole, immutable alias initializer
@@ -1077,22 +1083,24 @@ const declaresName = (node, name) => {
 
 /** Drop from `held` every name `node` uses in a way its literal cannot stand for. What remains is read by a static
  *  index or key it has (or an array's `.length`): no write, update, deletion, second declaration, bare use (an escape),
- *  spread, dynamic key or member of its prototype. `held`: name → the keys of an object, or null for an array.
+ *  spread, dynamic key or member of its prototype, and no call of a member that may read its receiver
+ *  (`receives`: the names with such a member). `held`: name → the keys of an object, or null for an array.
  *  One walk answers every name: a large program has hundreds of them. */
-const dropUnfoldable = (node, held) => {
+const dropUnfoldable = (node, held, receives) => {
   if (typeof node === 'string') { held.delete(node); return }
   if (!Array.isArray(node)) return
   const op = node[0], target = node[1]
+  if (op === '()' && Array.isArray(target) && calledOn(node, target[1]) && receives.has(target[1])) held.delete(target[1])
   if ((op === '.' || op === '[]') && typeof target === 'string') {
     const keys = held.get(target)
     held.delete(target)
-    for (let i = 2; i < node.length; i++) dropUnfoldable(node[i], held)
+    for (let i = 2; i < node.length; i++) dropUnfoldable(node[i], held, receives)
     if (keys !== undefined && readsStatically(op, node[2], keys)) held.set(target, keys)
     return
   }
   if (isDeclOp(op)) { for (let i = 1; i < node.length; i++) if (Array.isArray(node[i])) held.delete(node[i][1]) }
   else if (Array.isArray(target) && (op === 'delete' || MUTATE_OPS.has(op) && (target[0] === '[]' || target[0] === '.'))) held.delete(target[1])
-  for (let i = 1; i < node.length; i++) dropUnfoldable(node[i], held)
+  for (let i = 1; i < node.length; i++) dropUnfoldable(node[i], held, receives)
 }
 const readsStatically = (op, member, keys) => {
   if (op === '.') return keys === null ? member === 'length' : keys.has(member)   // own key only: proto-safe
@@ -1213,9 +1221,13 @@ export function foldStaticConstAggregates(ast) {
   const held = new Map(), initOf = new Map()
   for (const name of arr.keys()) held.set(name, null)
   for (const [name, props] of obj) held.set(name, new Set(props.names))
+  // (a function of the program reads none: prepare lifts no function that does)
+  const receives = new Set()
+  if (ctx.closure.receiver) for (const name of held.keys())
+    if ((arr.get(name) ?? obj.get(name).values).some(v => typeof v === 'string' && !ctx.funcs.names.has(v))) receives.add(name)
   for (const name of held.keys()) for (const stmt of initStmts.get(name)) (initOf.get(stmt) ?? initOf.set(stmt, []).get(stmt)).push(name)
-  for (const stmt of moduleStmts) apart(held, initOf.get(stmt) ?? [], () => dropUnfoldable(stmt, held))
-  for (const f of funcs) apart(held, paramNames(f), () => { for (const n of funcNodes(f)) dropUnfoldable(n, held) })
+  for (const stmt of moduleStmts) apart(held, initOf.get(stmt) ?? [], () => dropUnfoldable(stmt, held, receives))
+  for (const f of funcs) apart(held, paramNames(f), () => { for (const n of funcNodes(f)) dropUnfoldable(n, held, receives) })
   for (const name of [...arr.keys()]) if (!held.has(name)) arr.delete(name)
   for (const name of [...obj.keys()]) if (!held.has(name)) obj.delete(name)
   if (!arr.size && !obj.size) return false

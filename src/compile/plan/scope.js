@@ -21,7 +21,7 @@
 
 import { ctx, declGlobal } from '../../ctx.js'
 import { createFunction, frameRoots } from '../../function.js'
-import { ASSIGN_OPS, MUTATE_OPS, STATIC_BASE, T, copyNode, withLoc, I32_MIN, I32_MAX, ACCESSOR_GET, ACCESSOR_SET, CLASS_T, extractParams, classifyParam, PARAM_KIND, PARAM_NAME, collectParamNames, walkAst, isBlockBody, argList, lazyWrite, callNode, siteArgs, isSpread } from '../../ast.js'
+import { ASSIGN_OPS, MUTATE_OPS, STATIC_BASE, T, copyNode, withLoc, I32_MIN, I32_MAX, ACCESSOR_GET, ACCESSOR_SET, CLASS_T, extractParams, classifyParam, PARAM_KIND, PARAM_NAME, collectParamNames, walkAst, isBlockBody, argList, lazyWrite, callNode, siteArgs, isSpread, some } from '../../ast.js'
 import { VAL, updateGlobalRep, repOfGlobal } from '../../reps.js'
 import { constNumExpr } from '../../static.js'
 import { CONVERTS_NOTHING, NUMBER_OPERATORS, convertsNothing, opsBut, runsImplicitly } from '../../evaluation-effects.js'
@@ -692,6 +692,10 @@ export const devirtHeldCalls = () => {
   return changed
 }
 
+/** `body` as a call by name runs it: its receiver is undefined (its arrows' own are theirs). */
+const unreceived = (body) => !Array.isArray(body) || body[0] === '=>' ? body : body[0] === 'this' ? [, undefined]
+  : some(body, n => n[0] === 'this') ? withLoc(body.map(unreceived), body) : body
+
 /** The test of a spliced method's receiver settles where the body used the receiver.
  *  A tested call passes `__present(recv)` (devirtClassCalls), and a spliced body holds
  *  that marker wherever it read `this`: a call, where every reader of a receiver's
@@ -854,7 +858,7 @@ export const devirtGlobalCalls = (ast) => {
     for (const name of free) if (!ctx.scope.globals.has(name) && !fnNames.has(name)) return null
 
     const name = `${T}devirt${freshId(ctx)}`
-    const funcInfo = createFunction(name, node[2], { params: params.map(n => ({ name: n, type: 'f64' })), results: ['f64'] })
+    const funcInfo = createFunction(name, unreceived(node[2]), { params: params.map(n => ({ name: n, type: 'f64' })), results: ['f64'] })
     ctx.funcs.list.push(funcInfo)
     ctx.funcs.map.set(name, funcInfo)
     fnNames.add(name)

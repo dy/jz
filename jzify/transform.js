@@ -14,7 +14,7 @@ import { TYPED_ELEM_NAMES, PTR } from '../layout.js'
 import { hostGlobalName } from '../src/prepare/state.js'
 import { HOST_GLOBALS } from '../src/autoload.js'
 import { isResourceDecl, resourceSteps } from './using.js'
-import { rename, spells } from '../src/prepare/rename.js'
+import { rename, spells, usesThis } from '../src/prepare/rename.js'
 
 const TYPED_ARRAYS = new Set(['Float64Array','Float32Array','Float16Array','Int32Array','Uint32Array',
   'Int16Array','Uint16Array','Int8Array','Uint8Array','Uint8ClampedArray',
@@ -235,11 +235,26 @@ export function createTransform(opts) {
   // A declared function's binding (`const name = value`, a `let` where the
   // module assigns the name another value) stands where the declaration `fn` does.
   const bindFn = (name, value, fn) => withLoc([opts.assigned?.(name) ? 'let' : 'const', withLoc(['=', name, withLoc(value, fn)], fn)], fn)
+  // A function that reads `this` takes what its call hands it, as an object's method does (classes.js methodValue)
+  const receives = (params, body) => usesThis(params) || usesThis(body)
   function hoistFnDecl(name, params, body, fn) {
+    if (receives(params, body)) return Object.assign(bindFn(name, withLoc(opts.receiving(params, body), fn), fn), { _hoisted: true })
     const [p2, b2] = lowerArguments(params, functionBodyBlock(body))
     const decl = bindFn(name, ['=>', transformParams(p2), withLoc(wrapArrowBody(b2), fn)], fn)
     decl._hoisted = true
     return decl
+  }
+
+  /** The value of a generator ('gen') or an async function ('async', 'asyncgen'): the function that makes its machine. */
+  const machine = (kind, params, body) => receives(params, body) ? opts.receiving(params, body, kind)
+    : kind === 'gen' ? _gen.lowerGenerator(params, body)
+    : transform(kind === 'async' ? _gen.lowerAsync(params, body) : _gen.lowerAsyncGen(params, body))
+  const machineKind = (node) => node[0] === 'function*' ? 'gen' : node[1][0] === 'function*' ? 'asyncgen' : 'async'
+  /** The binding of a declared generator or async function, or null for any other node. */
+  const hoistMachine = (node) => {
+    const fn = Array.isArray(node) && node[0] === 'async' ? node[1] : node
+    if (!_gen || !Array.isArray(fn) || !fn[1] || fn[0] !== 'function*' && (fn === node || fn[0] !== 'function')) return null
+    return bindFn(fn[1], machine(machineKind(node), fn[2], fn[3]), node)
   }
 
   // A `using` declaration (ERM) lowers over the REST of its scope: a try whose
@@ -287,12 +302,8 @@ export function createTransform(opts) {
     const args = takeScopeArgs(node)
     try {
     if (op === 'function' && args[0]) return hoistFnDecl(args[0], args[1], args[2], node)
-    if (op === 'function*' && args[0] && _gen)
-      return bindFn(args[0], _gen.lowerGenerator(args[1], args[2]), node)
-    if (op === 'async' && Array.isArray(args[0]) && args[0][0] === 'function' && args[0][1] && _gen?.lowerAsync)
-      return bindFn(args[0][1], transform(_gen.lowerAsync(args[0][2], args[0][3])), node)
-    if (op === 'async' && Array.isArray(args[0]) && args[0][0] === 'function*' && args[0][1] && _gen?.lowerAsyncGen)
-      return bindFn(args[0][1], transform(_gen.lowerAsyncGen(args[0][2], args[0][3])), node)
+    const made = hoistMachine(node)
+    if (made) return made
     if (op === 'class' && args[0]) return lowerClassDecl(...args)
     if (op === 'using' || op === 'await using') return lowerUsing([op, ...args], [])
     const bound = classBinding(node)
@@ -313,20 +324,9 @@ export function createTransform(opts) {
           hoisted.push(hoistFnDecl(stmt[1], stmt[2], stmt[3], stmt))
           continue
         }
-        if (Array.isArray(stmt) && stmt[0] === 'function*' && stmt[1] && _gen) {
-          hoisted.push(bindFn(stmt[1], _gen.lowerGenerator(stmt[2], stmt[3]), stmt))
-          continue
-        }
-        // async function DECLARATION — hoists like any function declaration.
-        if (Array.isArray(stmt) && stmt[0] === 'async' && Array.isArray(stmt[1]) &&
-            stmt[1][0] === 'function' && stmt[1][1] && _gen?.lowerAsync) {
-          hoisted.push(bindFn(stmt[1][1], transform(_gen.lowerAsync(stmt[1][2], stmt[1][3])), stmt))
-          continue
-        }
-        // async GENERATOR declaration — same hoisting, tagged-yield machine.
-        if (Array.isArray(stmt) && stmt[0] === 'async' && Array.isArray(stmt[1]) &&
-            stmt[1][0] === 'function*' && stmt[1][1] && _gen?.lowerAsyncGen) {
-          hoisted.push(bindFn(stmt[1][1], transform(_gen.lowerAsyncGen(stmt[1][2], stmt[1][3])), stmt))
+        const made = hoistMachine(stmt)
+        if (made) {
+          hoisted.push(made)
           continue
         }
         if (Array.isArray(stmt) && stmt[0] === 'class' && stmt[1]) {
@@ -454,11 +454,10 @@ export function createTransform(opts) {
 
     // async function/arrow → (a, b) => (function* (a, b) …)(a, b), a machine driving itself
     'async'(inner) {
-      if (!_gen?.lowerAsync || !Array.isArray(inner)) return
+      if (!_gen || !Array.isArray(inner)) return
       if (inner[0] === 'function*' || inner[0] === 'function') {
         const [, name, params, body] = inner
-        const value = transform(inner[0] === 'function*'
-          ? _gen.lowerAsyncGen(params, body) : _gen.lowerAsync(params, body))
+        const value = machine(inner[0] === 'function*' ? 'asyncgen' : 'async', params, body)
         return name && (mentions(body, name) || mentions(params, name)) ? namedFunction(name, value) : value
       }
       if (inner[0] === '=>') {
@@ -618,9 +617,9 @@ export function createTransform(opts) {
     },
 
     'function'(name, params, body) {
-      const [p2, b2] = lowerArguments(params, functionBodyBlock(body))
+      const own = receives(params, body), [p2, b2] = own ? [] : lowerArguments(params, functionBodyBlock(body))
       // (a method's shorthand parses with no name: it has no `prototype`)
-      const arrow = ['=>', transformParams(p2), wrapArrowBody(b2)]
+      const arrow = own ? opts.receiving(params, body) : ['=>', transformParams(p2), wrapArrowBody(b2)]
       if (name === null) prototypeless(arrow, params)
       // The name of a named function expression binds only inside its body. A
       // body that never mentions it (`fn.coefs = function coefs () {}`, named
@@ -660,7 +659,7 @@ export function createTransform(opts) {
       if (!_gen) return
       const prior = enterBuiltinScope(body)
       let value
-      try { value = _gen.lowerGenerator(params, body, agen === 'async', agen != null) } finally { leaveBuiltinScope(prior) }
+      try { value = agen == null ? machine('gen', params, body) : _gen.lowerGenerator(params, body, agen === 'async', true) } finally { leaveBuiltinScope(prior) }
       return name && (mentions(body, name) || mentions(params, name)) ? namedFunction(name, value) : value
     },
 
@@ -901,15 +900,8 @@ export function createTransform(opts) {
       }
       // `export function* g` / `export async function f` / `export async function* g`:
       // the same const bindings the statement-level hoist makes, exported
-      if (Array.isArray(inner) && inner[0] === 'function*' && inner[1] && _gen)
-        return ['export', bindFn(inner[1], _gen.lowerGenerator(inner[2], inner[3]), inner)]
-      if (Array.isArray(inner) && inner[0] === 'async' && Array.isArray(inner[1]) && inner[1][1]) {
-        const fn = inner[1]
-        if (fn[0] === 'function' && _gen?.lowerAsync)
-          return ['export', bindFn(fn[1], transform(_gen.lowerAsync(fn[2], fn[3])), inner)]
-        if (fn[0] === 'function*' && _gen?.lowerAsyncGen)
-          return ['export', bindFn(fn[1], transform(_gen.lowerAsyncGen(fn[2], fn[3])), inner)]
-      }
+      const made = hoistMachine(inner)
+      if (made) return ['export', made]
       if (Array.isArray(inner) && inner[0] === 'class' && inner[1]) {
         const decl = lowerClassDecl(inner[1], inner[2], inner[3])
         return [';', ...decl.slice(1).map(s => Array.isArray(s) && s[0] === 'let' && s[1][1] === inner[1] ? ['export', s] : s)]

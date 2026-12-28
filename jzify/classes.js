@@ -1302,7 +1302,7 @@ function lowerClass(name, heritage, body, hoists, trailers) {
    *  module's imports for the classes of others; `structs` false keeps every class a closure. */
   let structsOn = true
   const resetClasses = (structs = true, imports = null) => { structClasses.clear(); protoReads = []; localClasses = new WeakMap(); localStatics = new WeakMap(); structsOn = structs; moduleImports = imports }
-  return { lowerClass, lowerObjectLiteralThis, lowerObjectLiteralAccessors, classBrand, namesClass, classStaticAccessor, prototypeOf, prototypeMember, prototypeReads, resetClasses }
+  return { receiving: (params, body, kind) => methodValue(params, body, kind), lowerClass, lowerObjectLiteralThis, lowerObjectLiteralAccessors, classBrand, namesClass, classStaticAccessor, prototypeOf, prototypeMember, prototypeReads, resetClasses }
 }
 
 // ── Prototype stores ─────────────────────────────────────────────────────────
