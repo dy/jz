@@ -88,3 +88,11 @@ test('loop heads: a cursor stepped in a nest runs as far as its loops do, their 
       return g.join() + s
     }`, [0, 0, 3], [0, 0, 5], [0, 0, 2]],
 ]))
+
+test('loop heads: the declarators of one declaration run in turn', () => check([
+  // (the loop was given the start the first declarator says, a round too many)
+  ['a later one steps the counter', `export let f = (n) => { let r = 0; let i = 0, v = i++; while (i < n) { r++; i++ } return [r, i, v].join() }`, [4], [1], [0]],
+  ['gives it anew', `export let f = (n) => { let r = 0; let i = 0, v = (i = 2); while (i < n) { r += i; i++ } return [r, i, v].join() }`, [4], [1], [7]],
+  ['steps a cursor of the loop', `const a = new Int32Array([1, 2, 3, 4, 5, 6, 7, 8])
+    export let f = (n) => { let s = 0; let k = 0, i = 0, v = k++; while (i < n) { s = s * 3 + a[k]; k++; i++ } return [s, k, v].join() }`, [4], [6], [0]],
+]))

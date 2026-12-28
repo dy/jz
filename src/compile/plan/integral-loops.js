@@ -238,7 +238,7 @@ import { SOURCE_FULL, kernelLoop } from '../../growth.js'
 import { occursOutside } from './counted-loops.js'
 import { closureCensus } from '../loop-model.js'
 import { isExported } from '../func-exports.js'
-import { constIntExpr, forCounterRange, intExprRange, int32, nameShift } from '../../static.js'
+import { constIntExpr, counterInit, forCounterRange, intExprRange, int32, nameShift } from '../../static.js'
 import { normalTest } from '../../normalize.js'
 import { isExactDivision, markExactDivisions, scanIntervalIdx } from '../../type/interval-proof.js'
 import { enterActiveFunction, restoreActiveFunction } from '../active-function.js'
@@ -527,17 +527,18 @@ const canonicalHead = (loop) => {
  *  prepared as a block holding the loop) is its statement list there, not a block in a block
  *  (which no emitter reads as a block). */
 const place = (p, i, node) => { p[i] = Array.isArray(p) && p[0] === '{}' && i === 1 && Array.isArray(node) && node[0] === '{}' ? node[1] : node }
+/** The value the declaration `st` leaves `name` with, or null (its declarators run in turn: of
+ *  `let i = 0, v = i++` none). */
+const declared = (st, name) => st[0] === 'let' || st[0] === 'const' ? counterInit(st, name) : null
 /** The int32 literal `name` holds where `list[at]` runs: its declaration earlier
- *  in the list (`let j = 0, py = 0`), with no statement between writing it. */
+ *  in the list (`let j = 0, py = 0`), with nothing between writing it. */
 const literalEntry = (list, at, name) => {
   if (!Array.isArray(list) || (list[0] !== ';' && list[0] !== '{}')) return null
   for (let i = at - 1; i >= 1; i--) {
     const st = list[i]
     if (!Array.isArray(st)) continue
-    if (st[0] === 'let' || st[0] === 'const' || st[0] === 'var') {
-      const d = st.slice(1).find(d => Array.isArray(d) && d[0] === '=' && d[1] === name)
-      if (d) return Array.isArray(d[2]) && d[2][0] == null && Number.isInteger(d[2][1]) && Math.abs(d[2][1]) <= 0x7fffffff && !Object.is(d[2][1], -0) ? d[2][1] : null
-    }
+    const e = declared(st, name)
+    if (e != null) return litReset(['=', name, e], name)
     if (some(st, n => n[0] === '=>' || MUTATE_OPS.has(n[0]) && n[1] === name)) return null
   }
   return null
@@ -1594,9 +1595,8 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
         for (let i = idx - 1; i >= 1; i--) {
           const st = parent[i]
           if (!Array.isArray(st)) continue
-          const d = st[0] === 'let' || st[0] === 'const' ? st.slice(1).find(d => Array.isArray(d) && d[0] === '=' && d[1] === w) : st[0] === '=' && st[1] === w ? st : null
-          if (d) {
-            const e = d[2]
+          const e = declared(st, w) ?? (st[0] === '=' && st[1] === w ? st[2] : null)
+          if (e != null) {
             if (Array.isArray(e) && e[0] == null && Number.isInteger(e[1]) && e[1] >= I32_MIN && e[1] <= I32_MAX && !Object.is(e[1], -0)) entries.set(w, { lit: e[1] })
             // (its names unchanged since: the walk reads it over theirs, in the box)
             else if (Array.isArray(e) && BITWISE.has(e[0]) && (e[0] !== '>>>' || isLitShift(e)) && !parent.slice(i + 1, idx).some(s => some(s, m => m[0] === '=>' || MUTATE_OPS.has(m[0]) && typeof m[1] === 'string' && refsName(e, m[1]))))
@@ -1710,11 +1710,7 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
         if (!Array.isArray(st)) continue
         const h = versions.get(st)?.cursorHulls.get(name)
         if (h) return h
-        if (st[0] === 'let' || st[0] === 'const' || st[0] === 'var') {
-          const d = st.slice(1).find(d => Array.isArray(d) && d[0] === '=' && d[1] === name)
-          if (d) { const k = litReset(d, name); return k != null ? [k, k] : null }
-        }
-        const k = litReset(st, name)
+        const e = declared(st, name), k = litReset(e != null ? ['=', name, e] : st, name)
         if (k != null) return [k, k]
         if (some(st, n => n[0] === '=>' || MUTATE_OPS.has(n[0]) && n[1] === name)) return null
       }
@@ -1736,10 +1732,9 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
       for (let i = at - 1; i >= 1; i--) {
         const st = list[i]
         if (!Array.isArray(st)) continue
-        if (st[0] === 'let' || st[0] === 'const' || st[0] === 'var') {
-          const d = st.slice(1).find(d => Array.isArray(d) && d[0] === '=' && d[1] === name)
-          if (!d) continue
-          const r = sumOfCounters(d[2]) ? intExprRange(d[2], aroundCounter) : null
+        const e = declared(st, name)
+        if (e != null) {
+          const r = sumOfCounters(e) ? intExprRange(e, aroundCounter) : null
           return r && Number.isInteger(r[0]) && Number.isInteger(r[1]) && r[0] >= I32_MIN && r[1] <= I32_MAX ? r : null
         }
         if (some(st, n => n[0] === '=>' || MUTATE_OPS.has(n[0]) && n[1] === name)) return null
