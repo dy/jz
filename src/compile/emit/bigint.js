@@ -13,12 +13,15 @@ import { fold } from 'watr/optimize'
 import { ERR } from '../../../err-codes.js'
 import { ctx, err, inc } from '../../ctx.js'
 import {
-  asF64, asI64, asIs, boxBigInt, canonicalNumberIR, coerceAtomsToNum, forkBigint, fromI64, holdBigint, isBigIntBox, objectToPrimitive,
+  asF64, asI64, asIs, boxBigInt, canonicalNumberIR, coerceAtomsToNum, forkBigint, fromI64, holdBigint, isBigIntBox,
   rawBigInt, readI64, taggedBigint, temp, tempI64, throwCodeIR, toldBigint, toNumF64, typed, unboxBigInt,
 } from '../../ir.js'
+import { ACCESSOR_GET } from '../../ast.js'
+import { mayConvert } from '../../kind-traits.js'
 import { valTypeOf } from '../../kind.js'
+import { TO_PRIMITIVE_METHODS } from '../../member-uses.js'
 import { VAL } from '../../reps.js'
-import { K, NULL_BITS, bitOf, core, hasTag, tagOf, tagsOf, unknownKind } from '../../summary/kind.js'
+import { K, NULL_BITS, UNKNOWN, bitOf, core, hasTag, paramOf, tagOf, tagsOf, unknownKind } from '../../summary/kind.js'
 import { emit, hasEffect } from './dispatch.js'
 
 /** Whether `n` is a Number's literal, bare or prepared (0 is none: the self-hosted compiler's own `0n` was once one). */
@@ -27,18 +30,41 @@ export const numLiteralNode = (n) =>
 
 const viewHere = () => ctx.summary?.at(ctx.func.current)
 
+/** Whether an operand of a kind a method converts may reach one of the program's: its schema's slot, its class's method or
+ *  getter, or a write the program makes somewhere. Only where the ToPrimitive prelude stands (emit/to-primitive.js). */
+export const objectMayPrimitiveMethod = (node) => {
+  if (!ctx.funcs.runtimeRoots.has('__jz_tp_num')) return false
+  const k = viewHere()?.kindOfExpr(node)
+  const sid = k != null && tagOf(k) === K.OBJECT ? paramOf(k) : UNKNOWN
+  if (sid === UNKNOWN) return true
+  const brand = ctx.schema.brandOf?.(sid), methods = brand && ctx.transform.classes?.get(brand)?.methods
+  return TO_PRIMITIVE_METHODS.some(name => [name, name + ACCESSOR_GET].some(slot =>
+    ctx.schema.list[sid]?.includes(slot) || methods?.has(slot)) || ctx.summary.memberMayBeOwn(name))
+}
+const PRIMITIVE = bitOf(K.NUMBER) | bitOf(K.STRING) | bitOf(K.BOOL) | bitOf(K.BIGINT) | NULL_BITS
+// Whether a conversion of the program's may run on `node`, of type `vt`: it answers a primitive of any kind, a BigInt too.
+const converts = (node, vt = valTypeOf(node)) => vt != null ? mayConvert(vt) && objectMayPrimitiveMethod(node)
+  : ctx.funcs.runtimeRoots.has('__jz_tp_num') && (kindTags(node) === 0 || (kindTags(node) & ~PRIMITIVE) !== 0)
+// The f64 local's value `v` as a primitive (7.1.1, hint number).
+const primitiveOf = (v) => {
+  inc('__is_object', '__to_prim_num')
+  return typed(['if', ['result', 'f64'], ['call', '$__is_object', asI64(v)],
+    ['then', ['f64.reinterpret_i64', ['call', '$__to_prim_num', asI64(v)]]], ['else', v]], 'f64')
+}
+
 /** What `node`, of type `vt`, is to an operator:
  *  'bigint'  a BigInt;
  *  'absent'  a BigInt or nothing (an element past its array's end, a key a Map lacks), and nothing is a Number;
- *  'byRun'   a BigInt or another value, told by the box;
+ *  'byRun'   a BigInt or another value, or an object a method of the program's converts to either, told by the box;
  *  'number'  no BigInt: what ToNumber makes of it;
  *  null      nothing is known of it, in a program that makes no BigInt itself (program-facts/bigints.js): told by the box
  *            beside one of the host's; beside any other the operator is a Number's, and refuses a BigInt it meets. */
 function sideOf(node, vt = valTypeOf(node)) {
   if (vt === VAL.BIGINT) return Array.isArray(node) && viewHere()?.mayBeNullishExpr(node) ? 'absent' : 'bigint'
-  if (vt != null || !ctx.plans.bigint) return 'number'
+  if (!ctx.plans.bigint) return 'number'
+  if (vt != null) return converts(node, vt) ? 'byRun' : 'number'
   const k = viewHere()?.kindOfExpr(node) ?? K.NONE
-  return unknownKind(k) ? ctx.plans.ownBigint ? 'byRun' : null : !hasTag(k, K.BIGINT) ? 'number' : tagOf(core(k)) !== K.BIGINT ? 'byRun' : (k & NULL_BITS) !== 0 ? 'absent' : 'bigint'
+  return unknownKind(k) ? ctx.plans.ownBigint ? 'byRun' : null : converts(node, vt) ? 'byRun' : !hasTag(k, K.BIGINT) ? 'number' : tagOf(core(k)) !== K.BIGINT ? 'byRun' : (k & NULL_BITS) !== 0 ? 'absent' : 'bigint'
 }
 const lists = (side) => side === 'bigint' || side === 'absent' || side === 'byRun'
 /** Whether `node` may be a BigInt, by its type or by kinds the summary bounds. */
@@ -93,11 +119,17 @@ function numberOf(node, v) {
   ctx.module.include('number')
   return toNumF64(null, v)
 }
-// An operand kept until both have run: whether it is a BigInt (null: for certain, or never), its bits, its number.
+// An operand kept until both have run: whether it is a BigInt (null: for certain, or never), its bits, its number. `late`:
+// its conversion by a method of the program's, which waits for the other side's value (13.15.3).
 function operand(side, node, ir) {
-  if (side === 'byRun') { const h = holdBigint(ir); return { steps: h.steps, big: h.big, bits: h.bits, number: () => numberOf(node, h.value) } }
+  if (side === 'byRun') {
+    const t = converts(node) ? temp('bigO') : null
+    const h = holdBigint(t === null ? ir : primitiveOf(typed(['local.get', `$${t}`], 'f64')))
+    const kept = { big: h.big, bits: h.bits, number: () => numberOf(node, h.value) }
+    return t === null ? { ...kept, steps: h.steps, late: [] } : { ...kept, steps: [['local.set', `$${t}`, asF64(taggedBigint(ir))]], late: h.steps }
+  }
   const sure = side === 'bigint', t = sure ? tempI64('bigO') : temp('bigO'), v = typed(['local.get', `$${t}`], sure ? 'i64' : 'f64')
-  return { steps: [['local.set', `$${t}`, sure ? readI64(node, ir) : asF64(ir)]], big: null, bits: v, number: () => toNumF64(node, v) }
+  return { steps: [['local.set', `$${t}`, sure ? readI64(node, ir) : asF64(ir)]], late: [], big: null, bits: v, number: () => toNumF64(node, v) }
 }
 const fork = (test, then, other, type) => typed(['if', ['result', type], test, ['then', then], ['else', other]], type)
 // What `other` makes of the Number `value`, which joins a BigInt: its NaN the one NaN.
@@ -121,7 +153,7 @@ export function bigIntBinary(op, a, b, big, num, join) {
   const ia = emit(a), ib = emit(b), late = x === 'bigint' && sa === 'absent' && hasEffect(b)
   if (x === 'bigint' && y === 'bigint' && !late) return bigintResult(big(readI64(a, ia), readI64(b, ib)))
   const l = operand(late ? 'byRun' : x, a, ia), r = operand(y, b, ib)
-  const after = (value, type) => typed(['block', ['result', type], ...l.steps, ...r.steps, value], type)
+  const after = (value, type) => typed(['block', ['result', type], ...l.steps, ...r.steps, ...l.late, ...r.late, value], type)
   const bigs = () => typed(big(l.bits, r.bits), 'i64'), nums = () => num(l.number(), r.number())
   if (x === 'number' || y === 'number')
     return certain ? rawBigInt(after(mixed('f64'), 'f64')) : after(fork(l.big ?? r.big, mixed('f64'), typed(nums(), 'f64'), 'f64'), 'f64')
@@ -137,6 +169,11 @@ export function bigIntUnary(node, big, num) {
   if (!lists(side)) return null
   const ir = emit(node)
   if (side === 'bigint') return bigintResult(big(readI64(node, ir)))
+  if (converts(node)) {
+    const { steps, late, big: is, bits, number } = operand(side, node, ir)
+    return eitherResult((hit, other, type) => typed(['block', ['result', type], ...steps, ...late,
+      fork(is, hit(typed(big(bits), 'i64')), joined(num(number()), other, type), type)], type))
+  }
   return eitherResult((hit, other, type) =>
     forkBigint(ir, (bits) => hit(typed(big(bits), 'i64')), (v) => joined(num(numberOf(node, v)), other, type), type))
 }
@@ -153,14 +190,10 @@ export function bigIntNumericOperand(node, code, what) {
 /** `x + 1` or `x - 1` (`fn` its instruction) of an operand that may be a BigInt, a step's: a value of any kind, its BigInt
  *  in a box. `old`: a local that takes the operand's own ToNumeric, a postfix step's value. */
 export function numericStep(node, fn, old) {
-  const t = temp('step'), value = typed(['local.get', `$${t}`], 'f64')
-  const primitive = ctx.funcs.runtimeRoots.has('__jz_tp_num')
-  if (primitive) inc('__is_object', '__to_num')
-  const number = primitive ? ['call', '$__to_num', asI64(value)] : numberOf(node, value)
+  const t = temp('step'), value = typed(['local.get', `$${t}`], 'f64'), number = numberOf(node, value)
   return typed(['block', ['result', 'f64'],
     ['local.set', `$${t}`, asF64(taggedBigint(emit(node)))],
-    ...(primitive ? [['if', ['call', '$__is_object', asI64(value)], ['then',
-      ['local.set', `$${t}`, ['f64.reinterpret_i64', objectToPrimitive(value, 'number')]]]]] : []),
+    ...(converts(node) ? [['local.set', `$${t}`, primitiveOf(value)]] : []),
     ['if', ['result', 'f64'], isBigIntBox(value, t),
       ['then', ...(old ? [['local.set', `$${old}`, value]] : []), boxBigInt([`i64.${fn}`, unboxBigInt(value), ['i64.const', 1]])],
       ['else', [`f64.${fn}`, old ? ['local.tee', `$${old}`, number] : number, ['f64.const', 1]]]]], 'f64')

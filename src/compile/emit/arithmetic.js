@@ -6,17 +6,16 @@
 
 import { ctx, inc, LAYOUT } from '../../ctx.js'
 import { asF64, asI32, block64, coerceAtomsToNum, coerceNullishToNum, emitNum, f64rem, isGlobal, isLit, isPureIR, litVal, missToNaN, numberCarrierIR, storedElement, temp, tempI32, tempI64, toNumF64, toStrI64, typed, withTemp } from '../../ir.js'
-import { MUTATE_OPS, some, isReassigned, walkAst, literalNumber, ACCESSOR_GET } from '../../ast.js'
+import { MUTATE_OPS, some, isReassigned, walkAst, literalNumber } from '../../ast.js'
 import { censusMaybeUndefinedKind, isPresentNumber, isPresentString, numericDenied, valTypeOf, stringMayMiss } from '../../kind.js'
 import { VAL, mayBeUndefined, repOf } from '../../reps.js'
 import { STRINGISH_KINDS, mayConvert } from '../../kind-traits.js'
 import { intExprRange, negRangeFitsI32, forCounterRange, cancelledIntExpr, constNumExpr, intLiteralValue } from '../../static.js'
 import { NUMBER as NUMBER_NUMS, nrBinary, nrPoint, nrReals } from '../../summary/num-range.js'
-import { K, core, hasTag, tagsOf, tagOf, paramOf, UNKNOWN, typedAux, bitOf, TAGS, NULL_BITS } from '../../summary/kind.js'
+import { K, core, hasTag, tagsOf, tagOf, typedAux, bitOf, TAGS, NULL_BITS } from '../../summary/kind.js'
 import { ctorFromElemAux } from '../../../layout.js'
 import { exprType, wholeKey } from '../../type.js'
 import { scanBindingUses, BINDING_USE_INIT } from '../analyze-scans.js'
-import { TO_PRIMITIVE_METHODS } from '../../member-uses.js'
 // whether an expression is at least one in magnitude: a literal, or a name or expression the range solver holds off (-1, 1)
 const atLeastOne = (e) => {
   if (Array.isArray(e) && e[0] == null) return typeof e[1] === 'number' && Math.abs(e[1]) >= 1
@@ -161,7 +160,7 @@ const counterRanges = (body) => {
   return m
 }
 import { storedValue } from '../../bridge.js'
-import { bigIntBinary, bigIntDivIR, bigIntUnary } from './bigint.js'
+import { bigIntBinary, bigIntDivIR, bigIntUnary, objectMayPrimitiveMethod } from './bigint.js'
 import { emit, emitBoolStr, tryConcatChain } from './dispatch.js'
 import {
   addBoundedFaithful, addFitsI32, addLiteralFitsI32, addRangeFitsI32, mulBoundedFaithful, mulFitsI32, mulRangeFitsI32, subLiteralFitsI32, subRangeFitsI32,
@@ -317,18 +316,6 @@ const mayJoin = (node) => {
   return tags === 0 || tags === TAGS ? numericDenied(node) : (tags & ~(NUMERIC_PRIMITIVE | bitOf(K.BIGINT))) !== 0
 }
 
-// Whether an OBJECT operand may reach a user conversion method: its schema slot or class
-// method, or its getter, or a dynamic write the program makes somewhere. Only possible when
-// the ToPrimitive prelude exists (compile/emit/to-primitive.js).
-const objectMayPrimitiveMethod = (node) => {
-  if (!ctx.funcs.runtimeRoots.has('__jz_tp_num')) return false
-  const k = ctx.summary?.at(ctx.func.current)?.kindOfExpr(node)
-  const sid = k != null && tagOf(k) === K.OBJECT ? paramOf(k) : UNKNOWN
-  if (sid === UNKNOWN) return true
-  const brand = ctx.schema.brandOf?.(sid), methods = brand && ctx.transform.classes?.get(brand)?.methods
-  return TO_PRIMITIVE_METHODS.some(name => [name, name + ACCESSOR_GET].some(slot =>
-    ctx.schema.list[sid]?.includes(slot) || methods?.has(slot)) || ctx.summary.memberMayBeOwn(name))
-}
 // (kind-traits.js STRINGISH_KINDS: the heap kinds that join as text)
 const stringishOperand = (vt, n) => vt != null && (mayConvert(vt) ? !objectMayPrimitiveMethod(n) : STRINGISH_KINDS.has(vt))
 const dynamicObjectOperand = (vt, n) => mayConvert(vt) && objectMayPrimitiveMethod(n)

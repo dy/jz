@@ -150,6 +150,23 @@ test('bigint places: a handle of the module\'s passes a slot of any kind as what
   }
 })
 
+// ECMA-262 2024, 7.1.1 ToPrimitive, 7.1.3 ToNumeric, 13.15.3: both sides are evaluated, then each is converted, the left first.
+test('bigint places: an object a method converts is the BigInt, the Number or the text it answers', () => {
+  if (onKernel()) return
+  const made = { 'a literal': (v) => `{ valueOf() { calls++; return ${v} } }`, 'text of it': (v) => `{ toString() { calls++; return ${v} } }`, 'an instance': (v) => `new C(${v})` }
+  const held = { 'a local': (v) => [`let a = ${v}`, 'a'], 'a field': (v) => [`let o = { x: ${v} }`, 'o.x'], 'an element': (v) => [`let o = [${v}, 5, 6n, '7', null]`, 'o[k]'] }
+  const ops = { '-': (x) => `-${x}`, '~': (x) => `~${x}`, '++': (x) => `++${x}`, 'x--': (x) => `${x}--`, '+ 1n': (x) => `${x} + 1n`, '3n -': (x) => `3n - ${x}`, '* itself': (x) => `${x} * ${x}`, '% 5': (x) => `${x} % 5`,
+    '<< 2n': (x) => `${x} << 2n`, '7n &': (x) => `7n & ${x}`, '> 3': (x) => `${x} > 3`, '50n >=': (x) => `50n >= ${x}`, '== 41': (x) => `${x} == 41`, 'beside a call': (x) => `${x} * (calls += 10, 2n)` }
+  const rows = []
+  for (const [m, make] of Object.entries(made)) for (const [v, value] of Object.entries({ 'a BigInt': '41n', 'a Number': '41', 'text': '"41"' })) for (const [h, hold] of Object.entries(held)) {
+    const [decl, ref] = hold(make(value))
+    const each = Object.values(ops).map(op => `try { calls = 0; ${decl}; const r = ${op(ref)}; out += show(r) + calls } catch (e) { out += 'E' + calls }`)
+    rows.push([`${m} answers ${v}, held by ${h}`, `${show}let calls = 0; class C { constructor(v) { this.v = v } valueOf() { calls++; return this.v } }
+      export let f = (k) => { let out = ''; ${each.join('\n')}; return out }`, h === 'an element' ? [[0], [1], [2], [3], [4], [5]] : [[0]]])
+  }
+  beside(rows, levels(0, 2, 'size', 'speed'))
+})
+
 test('bigint places: a value whose bits stand without their mark is refused where invariants are armed', () => {
   if (onKernel()) return
   const typed = (type, ir) => { ir.type = type; return ir }
