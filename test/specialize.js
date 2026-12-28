@@ -457,6 +457,18 @@ test('specialize: the slots of an array hold any value, a hole among them', () =
 
 // An array of Numbers whose cells may be holes (a store the summary cannot bound,
 // a store past the end): its read tests the cell for a hole.
+test('specialize: a sum over an array of mixed values leaves where a side is no Number', () => {
+  // (the arm of a side that is no Number asks whether it is text: either answer calls the runtime)
+  const src = `const make = (n) => { const a = []; for (let i = 0; i < n; i++) a.push(i); a[n >> 1] = { v: 7 }; a[(n >> 1) + 1] = 'a text of some length'; return a }
+    export let f = (n, from) => { const a = make(n); let s = ''; for (let k = 0; k < 3; k++) for (let i = from; i < n; i++) a[i] = a[i] + 1; for (let i = 0; i < n; i++) s += String(a[i]) + ';'; return s }`
+  const built = jzWat(src, { optimize: 'speed' })
+  for (const args of [[40, 0], [40, 21], [40, 22], [3, 0], [2, 0]]) agree(built, 'f', args)
+  if (belowOpt(2) || onWasi()) return
+  const loops = built.wat.split('(loop ').filter(l => /^\S*\.f\d/.test(l))
+  const body = (l) => l.slice(0, l.lastIndexOf(`(br_if ${/^\S+/.exec(l)[0]}`))
+  ok(loops.some(l => /f64\.add/.test(body(l)) && /f64\.store/.test(body(l)) && !/__is_str_key|__str_concat|__add_slow/.test(body(l))), 'the copy adds Numbers alone')
+})
+
 test('specialize: the cells of an array of Numbers that may hold holes', () => {
   const src = `const fill = (a, n) => { for (let k = 0; k < n; k++) a[k] = k % 4 === 3 ? NaN : k % 3 }
 const same = (a) => { let c = 0; for (let i = 0; i < a.length; i++) if (a[i] === a[i + 1]) c++; return c }

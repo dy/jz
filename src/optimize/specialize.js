@@ -380,10 +380,15 @@ const presentValue = (v, held) => isArr(v) && (v.present === true || v[0] === 'l
   v[0] === 'block' && v.length > 2 && !isLabel(v[1]) && presentValue(v[v.length - 1], held))
 // (a local written where the walk does not follow the order of the writes holds a present value no longer)
 const forget = (n, st) => { if (st.present.size && isArr(n)) { if (n[0] === 'local.set' || n[0] === 'local.tee') st.present.delete(n[1]); for (let i = 1; i < n.length; i++) forget(n[i], st) } }
-// Whether the arm calls the runtime where it runs: a call under a conditional
-// of its own is that conditional's.
+// Whether the arm calls the runtime wherever it runs: a call under a conditional
+// of its own counts where the other way calls it too.
 const runtime = n => (n[0] === 'call' || n[0] === 'return_call') && typeof n[1] === 'string' && n[1].startsWith('$__') && !quiet(n[1])
-const callsOut = n => isArr(n) && (runtime(n) || n.some(c => isArr(c) && (c[0] === 'if' ? callsOut(conditional(c).test) : callsOut(c))))
+const callsOut = n => {
+  if (!isArr(n)) return false
+  if (n[0] !== 'if') return runtime(n) || n.some(callsOut)
+  const { test, then, otherwise } = conditional(n)
+  return callsOut(test) || callsOut(then) && callsOut(otherwise)
+}
 
 const hasLoop = n => isArr(n) && (n[0] === 'loop' || n.some(hasLoop))
 /** The loops of `node` that no other loop of it contains, each with the block
