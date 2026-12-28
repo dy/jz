@@ -2018,6 +2018,20 @@ test('frame effects: a loop that grows arrays of its own gives its iterations ba
   }
 })
 
+// A `catch` of a body that throws nothing is dropped with the stores in it, which keep nothing of an iteration: the
+// loop gives its iterations back as it does with no handler. One that may run keeps what it stored.
+test('frame effects: a handler that never runs costs its loop no release', () => {
+  const src = (body) => `const o = { v: [0] }
+    export let f = (n) => { let t = 0; for (let i = 0; i < n; i++) { const s = 'a longer text ' + i + ' and ' + (i + 1); ${body} } if (n < 0) o.v = [n]; return t + o.v[0] }`
+  const never = src('try { t += s.length } catch (e) { o.v = [i] }'), may = src('try { if (i % 7 === 3) throw 1; t += s.length } catch (e) { o.v = [i, s] }')
+  for (const optimize of ['size', ...levels(2, 3)]) {
+    const { exports: m, memory } = jz(never, { optimize })
+    is(m.f(200000), oracle(never).f(200000), `the lengths at ${optimize}`)
+    ok(memory.buffer.byteLength <= 64 * 65536, `200000 texts of 36 bytes stand in ${memory.buffer.byteLength / 65536} pages at ${optimize}`)
+    for (const n of [0, 5, 3000]) is(jz(may, { optimize }).exports.f(n), oracle(may).f(n), `one that runs, ${n} rounds at ${optimize}`)
+  }
+})
+
 test('frame effects: an arrow called where it stands is walked in the frame', () => {
   const src = `export function f(k, o) { const t = new Float64Array(k + 2); const v = o ?? (() => { throw TypeError('missing') })(); t[0] = v.a + v.b; return t[0] }
     export function g(k, o) { const t = new Float64Array(k + 2); let { a, b } = o; t[0] = a + b; return t[0] }`

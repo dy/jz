@@ -436,6 +436,7 @@ export function summaryQueries(facts, internal = false) {
       }
       const sid = sidByKey.get(schemaKey(names, brand))
       if (sid === undefined) return names.length === 0 ? kind(K.OBJECT) : kind(K.HASH)
+      if (facts.untracked.has(sid)) return kind(K.OBJECT)   // (some literal of the layout found no site left to be told by)
       let k = K.NONE
       for (const site of sitesByLayout.get(sid) ?? []) k = merge(k, kind(K.OBJECT, site))
       return k === K.NONE ? kind(K.OBJECT) : k
@@ -499,7 +500,7 @@ export function summaryQueries(facts, internal = false) {
           // (the key's kind taken once: nested reads `a[a[…]]` ask it at every level)
           if (own) { const ik = kindOfExpr(n[2]); return orAbsent(ik === NUMBER ? merge(ownElems[cell(paramOf(r))], numericPropsOf(r, true)) : entryOf(r, ik)) }
         }
-        if (t === K.OBJECT && paramOf(r) !== UNKNOWN) { let k = K.NONE; for (const sid of shapesOf(paramOf(r))) { for (const s of slots(sid)) k = merge(k, s); k = merge(k, anySideOf(sid)) } return orAbsent(k) }
+        if (t === K.OBJECT && paramOf(r) !== UNKNOWN) { let k = K.NONE; for (const sid of shapesOf(paramOf(r))) k = merge(k, merge(keyedSlots(sid), anySideOf(sid))); return orAbsent(k) }
         if (t === K.TYPED) return !typedElementKey(n[2], kindOfExpr(n[2]) === NUMBER) ? core(kindOfExpr(n[2])) === NUMBER ? orAbsent(merge(typedElemKind(r), typedPropsOf(r))) : ANY
           : typedReadPresent(scope, n, keyOf) || presentReads.has(n) ? typedElemKind(r) : orAbsent(typedElemKind(r))
         return t === K.HASH ? orAbsent(elemOf(r)) : t === K.ARRAY ? orAbsent(entryOf(r, kindOfExpr(n[2]))) : t === K.STRING ? orAbsent(mayName(kindOfExpr(n[2])) ? join(STRING, NUMBER) : STRING) : ANY
@@ -572,6 +573,12 @@ export function summaryQueries(facts, internal = false) {
       return ANY
     }
     /** A field read through a receiver of kind `r`: the solver's `member`. */
+    // What a key known only at run time may read of a shape (the solver's keyedSlots): a getter a literal defines answers.
+    const keyedSlots = sid => {
+      let k = K.NONE
+      slots(sid).forEach((slot, i) => { const p = schemas[sid][i]; k = merge(k, typeof p === 'string' && p.endsWith(ACCESSOR_GET) ? memberOf(kind(K.OBJECT, sid), p.slice(0, -ACCESSOR_GET.length)) : slot) })
+      return k
+    }
     const memberOf = (r, prop) => {
       const t = tagOf(r)
       if (t === K.NONE) return K.NONE

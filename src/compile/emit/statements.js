@@ -14,7 +14,7 @@ import { hasAmbiguousBoolMerge, isPresentNumber, valTypeOf } from '../../kind.js
 import { VAL } from '../../reps.js'
 import { isTerminator } from '../../type.js'
 import { withFinallyStack, withTryState } from '../flow-state.js'
-import { bindTuple, emit, emitBlockBody, emitDecl, emitIdentitySafe, emitVoid, toBool } from './dispatch.js'
+import { bindTuple, emit, emitBlockBody, emitDecl, emitIdentitySafe, emitVoid, markDropped, toBool } from './dispatch.js'
 import { storedValue, storedValueNarrow } from '../../bridge.js'
 import { numericArrayExpr } from '../numeric-arrays.js'
 import { runsImplicitly, storeMayReject } from '../../evaluation-effects.js'
@@ -264,7 +264,7 @@ export const statementOps = {
   },
 
   'catch': (body, errName, handler) => {
-    if (!canThrow(body)) return emitVoid(body)
+    if (!canThrow(body)) { markDropped(handler); return emitVoid(body) }
 
     ctx.runtime.throws = ctx.runtime.userThrows = true
     const id = freshId(ctx)

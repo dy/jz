@@ -6693,8 +6693,13 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     return out ?? K.NONE
   }
   // `k`, a join of values the binding `key` was given, which names no cell or shape: the binding's own kind, which they
-  // raised and which is of the same tags, may still (an object beside a dictionary is kept in the dictionary's cell).
-  const namedBy = (key, k) => { const own = kinds[key] ?? K.NONE; return paramOf(k) === UNKNOWN && paramOf(own) !== UNKNOWN && ((k ^ own) & TAGS & ~NULL_BITS) === 0 ? k & TAGS | paramOf(own) : k }
+  // raised and which is of the same tags, may still (an object beside a dictionary is kept in the dictionary's cell; the
+  // tag of a cell that keeps objects beside primitives and no dictionary went with the cell the join lost).
+  const namedBy = (key, k) => {
+    const own = kinds[key] ?? K.NONE
+    if (paramOf(k) !== UNKNOWN || paramOf(own) === UNKNOWN || ((k ^ own) & TAGS & ~NULL_BITS & ~(holdsNoDict(own) ? bitOf(K.HASH) : 0)) !== 0) return k
+    return k & TAGS | own & bitOf(K.HASH) | paramOf(own)
+  }
   const readKey = (key) => {
     const p = post.get(key), mask = refined.get(key), tag = tagged.size ? tagged.get(key) : undefined
     if (p !== undefined) return ofTag(Array.isArray(p) ? namedBy(key, postRead(p, mask)) : postRead(p, mask), tag)
