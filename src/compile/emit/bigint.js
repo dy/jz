@@ -14,7 +14,7 @@ import { ERR } from '../../../err-codes.js'
 import { ctx, err, inc } from '../../ctx.js'
 import {
   asF64, asI64, asIs, boxBigInt, canonicalNumberIR, coerceAtomsToNum, forkBigint, fromI64, holdBigint, isBigIntBox, objectToPrimitive,
-  ownBigintBox, rawBigInt, readI64, taggedBigint, temp, tempI64, throwCodeIR, toldBigint, toNumF64, typed, unboxBigInt,
+  rawBigInt, readI64, taggedBigint, temp, tempI64, throwCodeIR, toldBigint, toNumF64, typed, unboxBigInt,
 } from '../../ir.js'
 import { valTypeOf } from '../../kind.js'
 import { VAL } from '../../reps.js'
@@ -43,20 +43,18 @@ function sideOf(node, vt = valTypeOf(node)) {
 const lists = (side) => side === 'bigint' || side === 'absent' || side === 'byRun'
 /** Whether `node` may be a BigInt, by its type or by kinds the summary bounds. */
 export const mayBeBigint = (node) => lists(sideOf(node))
-// `side` beside `other`. Two that are missing at once are refused as one is beside a BigInt (their sum is NaN): the sum of
-// two elements read where no proof bounds an index is then a BigInt. One nothing is known of is told by its box.
+// `side` beside `other`: beside a BigInt one that is missing is refused, as a Number is. One nothing is known of is told by
+// its box.
 const beside = (side, other) => side === null ? lists(other) ? 'byRun' : null
-  : side !== 'absent' ? side : other === 'bigint' || other === 'absent' ? 'bigint' : 'byRun'
-// `side` alone, a unary operator's: missing it is a Number (NaN, -1), but for the element of a BigInt array just named under
-// a number.
-const alone = (node, vt, side) => side !== 'absent' ? side : vt === VAL.BIGINT && isElement(node) && !hasTag(viewHere().kindOfExpr(node), K.NULLISH) ? 'bigint' : 'byRun'
-const isElement = (node) => Array.isArray(node) && (node[0] === '(' ? isElement(node[1]) : node[0] === '[]')
+  : side !== 'absent' ? side : other === 'bigint' ? 'bigint' : 'byRun'
+// `side` alone, a unary operator's: missing it is a Number (NaN, -1).
+const alone = (side) => side === 'absent' ? 'byRun' : side
 
 /** The type of `a op b`, `ta` and `tb` the operands' own: none where the run decides between a BigInt and a Number, a
  *  value of any kind then, its BigInt in a box. `b` undefined: a unary operator's. */
 export function numericType(a, b, ta, tb) {
   const sa = sideOf(a, ta), sb = b === undefined ? null : sideOf(b, tb)
-  if (b === undefined) { const x = alone(a, ta, sa); return x === 'bigint' ? VAL.BIGINT : x === 'byRun' ? null : VAL.NUMBER }
+  if (b === undefined) { const x = alone(sa); return x === 'bigint' ? VAL.BIGINT : x === 'byRun' ? null : VAL.NUMBER }
   const x = beside(sa, sb), y = beside(sb, sa)
   return x === 'bigint' || y === 'bigint' ? VAL.BIGINT : x !== 'number' && y !== 'number' && (x === 'byRun' || y === 'byRun') ? null : VAL.NUMBER
 }
@@ -97,7 +95,7 @@ function numberOf(node, v) {
 }
 // An operand kept until both have run: whether it is a BigInt (null: for certain, or never), its bits, its number.
 function operand(side, node, ir) {
-  if (side === 'byRun') { const h = holdBigint(ir, node); return { steps: h.steps, big: h.big, bits: h.bits, number: () => numberOf(node, h.value) } }
+  if (side === 'byRun') { const h = holdBigint(ir); return { steps: h.steps, big: h.big, bits: h.bits, number: () => numberOf(node, h.value) } }
   const sure = side === 'bigint', t = sure ? tempI64('bigO') : temp('bigO'), v = typed(['local.get', `$${t}`], sure ? 'i64' : 'f64')
   return { steps: [['local.set', `$${t}`, sure ? readI64(node, ir) : asF64(ir)]], big: null, bits: v, number: () => toNumF64(node, v) }
 }
@@ -108,7 +106,7 @@ const joined = (value, other, type) => {
   return typed(['block', ['result', type], ['local.set', `$${n}`, canonicalNumberIR(typed(value, 'f64'))], other(typed(['local.get', `$${n}`], 'f64'))], type)
 }
 // An operator's result that is a BigInt or a Number by the run: a value of any kind, taken apart by `told`.
-const eitherResult = (told) => toldBigint(ownBigintBox(told(boxBigInt, asIs, 'f64')), told)
+const eitherResult = (told) => toldBigint(told(boxBigInt, asIs, 'f64'), told)
 
 /** `a op b` where a side may be a BigInt, null where none may and the operator is a Number's. `big` makes the i64 of two
  *  BigInts' bits, `num` the f64 of two Numbers; `join`, a sum's, takes the two where a side may be text (its third
@@ -133,14 +131,14 @@ export function bigIntBinary(op, a, b, big, num, join) {
 }
 
 /** `-x`, `~x` or `~~x` where the operand may be a BigInt, null where it may not (13.5.5, 13.5.6). `big` makes the i64 of a
- *  BigInt's bits, `num` the f64 of a Number. An element past its BigInt array's end is refused as beside a BigInt. */
+ *  BigInt's bits, `num` the f64 of a Number. */
 export function bigIntUnary(node, big, num) {
-  const vt = valTypeOf(node), side = alone(node, vt, sideOf(node, vt))
+  const side = alone(sideOf(node))
   if (!lists(side)) return null
   const ir = emit(node)
   if (side === 'bigint') return bigintResult(big(readI64(node, ir)))
   return eitherResult((hit, other, type) =>
-    forkBigint(ir, node, (bits) => hit(typed(big(bits), 'i64')), (v) => joined(num(numberOf(node, v)), other, type), type))
+    forkBigint(ir, (bits) => hit(typed(big(bits), 'i64')), (v) => joined(num(numberOf(node, v)), other, type), type))
 }
 
 /** An operand of `>>>`, which takes no BigInt (6.1.6.2.11): its Number, or the TypeError `code` where the run finds a
@@ -149,7 +147,7 @@ export function bigIntNumericOperand(node, code, what) {
   const side = sideOf(node)
   if (!lists(side)) return null
   if (valTypeOf(node) === VAL.BIGINT || side === 'bigint') return err(what)
-  return forkBigint(emit(node), node, () => throwCodeIR(code), (v) => numberOf(node, v), 'f64')
+  return forkBigint(emit(node), () => throwCodeIR(code), (v) => numberOf(node, v), 'f64')
 }
 
 /** `x + 1` or `x - 1` (`fn` its instruction) of an operand that may be a BigInt, a step's: a value of any kind, its BigInt
@@ -159,13 +157,13 @@ export function numericStep(node, fn, old) {
   const primitive = ctx.funcs.runtimeRoots.has('__jz_tp_num')
   if (primitive) inc('__is_object', '__to_num')
   const number = primitive ? ['call', '$__to_num', asI64(value)] : numberOf(node, value)
-  return ownBigintBox(typed(['block', ['result', 'f64'],
-    ['local.set', `$${t}`, asF64(taggedBigint(emit(node), node))],
+  return typed(['block', ['result', 'f64'],
+    ['local.set', `$${t}`, asF64(taggedBigint(emit(node)))],
     ...(primitive ? [['if', ['call', '$__is_object', asI64(value)], ['then',
       ['local.set', `$${t}`, ['f64.reinterpret_i64', objectToPrimitive(value, 'number')]]]]] : []),
     ['if', ['result', 'f64'], isBigIntBox(value, t),
       ['then', ...(old ? [['local.set', `$${old}`, value]] : []), boxBigInt([`i64.${fn}`, unboxBigInt(value), ['i64.const', 1]])],
-      ['else', [`f64.${fn}`, old ? ['local.tee', `$${old}`, number] : number, ['f64.const', 1]]]]], 'f64'))
+      ['else', [`f64.${fn}`, old ? ['local.tee', `$${old}`, number] : number, ['f64.const', 1]]]]], 'f64')
 }
 
 // JS division/remainder by zero throw a catchable RangeError, not a wasm trap

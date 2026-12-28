@@ -7,9 +7,9 @@
  * @module schema
  */
 
-import { typed, asF64, asI64, canonicalNumberIR } from '../src/ir.js'
+import { typed, asF64, asI64, canonicalNumberIR, fromI64, rawBigInt, unboxBigInt } from '../src/ir.js'
 import { emit } from '../src/bridge.js'
-import { K, NUMBER, NULL_BITS, hasTag, tagOf } from '../src/summary/kind.js'
+import { BIGINT, K, NUMBER, NULL_BITS, tagOf } from '../src/summary/kind.js'
 import { VAL, lookupValType, repOf } from '../src/reps.js'
 import { ctx, inc, declGlobal } from '../src/ctx.js'
 import { BRAND, isBrand, canonicalKeyOrder, isArrayIndexKey, schemaKey, layoutView, accessorOf, ACCESSOR_GET, ACCESSOR_SET } from '../src/ast.js'
@@ -32,17 +32,39 @@ const hidePromise = () => {
 
 export { ENUM_DATA, ENUM_GET, ENUM_SET } from '../src/ast.js'
 
-/** A schema slot entering a generic value consumer. Exact Number slots stay
- * raw in storage; this edge canonicalizes their NaN payload before tag tests. */
+/** A layout's slot, loaded as `value`, for a consumer that takes a value of any kind: a slot of BigInts in their bits
+ *  (ctx.schema.slotBits) gives a box; one of Numbers alone, which keeps each as it came, the one NaN for any
+ *  (src/bridge.js storedFieldValue). Of an object `obj` whose layout is not known here the runtime asks
+ *  (module/collection.js __schema_value). It takes no local of the frame: a read behind a layout's guard may be hoisted
+ *  into another (module/core.js emitSchemaSlotGuardedMulti). */
 export function schemaValueIR(obj, slot, value, sid = -1) {
-  if (sid >= 0 && typeof slot === 'number')
-    return ctx.summary?.fieldKind(sid, ctx.schema.list[sid]?.[slot]) === NUMBER
-      ? canonicalNumberIR(typed(value, 'f64')) : value
+  if (sid >= 0 && typeof slot === 'number') {
+    const prop = ctx.schema.list[sid]?.[slot]
+    if (ctx.schema.slotBits(sid, prop)) { inc('__box_bigint'); return typed(['call', '$__box_bigint', value], 'f64') }
+    return ctx.summary?.fieldKind(sid, prop) === NUMBER ? canonicalNumberIR(typed(value, 'f64')) : value
+  }
   // (its module: a program that reads no key by its text has not asked for it)
   ctx.module.include('collection')
   inc('__schema_value')
   return ['f64.reinterpret_i64', ['call', '$__schema_value', asI64(typed(obj, 'f64')),
     typeof slot === 'number' ? ['i32.const', slot] : slot, ['i64.reinterpret_f64', value]]]
+}
+
+/** `value`, as a place of any kind holds it, for the slot `prop` of the layout `sid`: out of its box where the slot holds
+ *  BigInts in their bits. */
+export const slotStored = (sid, prop, value) =>
+  ctx.schema.slotBits(sid, prop) ? rawBigInt(fromI64(unboxBigInt(typed(value, 'f64')))) : value
+
+/** The program's slots that hold BigInts in their bits, each its layout's id times 65,536 and its place in the layout:
+ *  what the runtime's own reader and writer of a slot, which know the object alone, ask (module/collection.js
+ *  __schema_bits). */
+export const bitSlots = () => {
+  const out = []
+  if (ctx.plans.bigint) for (let sid = 0; sid < ctx.schema.list.length; sid++) {
+    const names = ctx.schema.list[sid]
+    for (let i = 0; i < names.length; i++) if (ctx.schema.slotBits(sid, names[i])) out.push(sid * 65536 + i)
+  }
+  return out
 }
 
 /** Enumeration's view of a layout in this program (src/ast.js layoutView):
@@ -360,8 +382,10 @@ export function initSchema(ctx) {
   ctx.schema.slotOf = (varName, prop) => {
     // A branch-local guarded schema UNION may not have one sid, but if every
     // member agrees on this field's slot the fixed offset is still exact.
-    const refinedSlot = ctx.func.refinements?.get(varName)?.schemaSlots?.get(prop)
-    if (refinedSlot != null) return refinedSlot
+    // (A slot answered for several layouts is one none of them holds in bits: those are read and written where the one
+    // layout is known, idOf, or by the runtime.)
+    const refined = ctx.func.refinements?.get(varName), among = refined?.schemaSlots?.get(prop)
+    if (among != null && (refined.schemaId != null || !refined.schemaIds?.some(sid => ctx.schema.slotBits(sid, prop)))) return among
     // Precise: variable has known schema
     const id = ctx.schema.idOf(varName)
     if (id != null) return ctx.schema.list[id]?.indexOf(prop) ?? -1
@@ -376,7 +400,7 @@ export function initSchema(ctx) {
         let slot = null
         for (const sid of set) {
           const idx = ctx.schema.list[sid]?.indexOf(prop) ?? -1
-          if (idx < 0 || (slot != null && slot !== idx)) { slot = null; break }
+          if (idx < 0 || (slot != null && slot !== idx) || ctx.schema.slotBits(sid, prop)) { slot = null; break }
           slot = idx
         }
         if (slot != null) return slot
@@ -405,7 +429,7 @@ export function initSchema(ctx) {
     const bucket = byProp.get(prop)
     if (!bucket || bucket.length !== ctx.schema.list.length) return -1
     const slot = bucket[0].slot
-    for (let i = 1; i < bucket.length; i++) if (bucket[i].slot !== slot) return -1
+    for (let i = 0; i < bucket.length; i++) if (bucket[i].slot !== slot || ctx.schema.slotBits(bucket[i].id, prop)) return -1
     if (typeof process !== 'undefined' && process.env?.JZ_DBG_SLOTOF)
       console.error('[slotof-structural]', varName, '.', prop, 'slot', slot, 'bucket', bucket.length, 'of', ctx.schema.list.length, 'schemas')
     return slot
@@ -593,42 +617,14 @@ export function initSchema(ctx) {
   ctx.schema.slotI32CertainBySid = slotFactBySid(() => ctx.schema.slotI32Certain)
   ctx.schema.slotI32CertainAt = slotFactAt(ctx.schema.slotI32CertainBySid)
 
-  // === CARRIER PROGRAM §15/§16: slotBigintBoxed / slotBigintProven ===
-  //
-  // slotI32Certain's write-side twin. §15 root-caused a carrier-built kernel
-  // corrupting its own generated constants to a granularity mismatch: the
-  // write side boxed a schema slot's BIGINT value per-LITERAL (`needsDynShadow`
-  // of THIS construction alone), while the read side (emitSchemaSlotRead,
-  // module/core.js) had no matching arm at all — a bare f64.load handed a
-  // registry-only reader's box pointer to every consumer as if it were the
-  // field's raw value. The fix pairs write and read at SCHEMA granularity
-  // instead: a schemaId can be shared by a shadowed and a non-shadowed
-  // constructor, so the two sides can only agree exactly when EVERY
-  // constructor/assignment of a schema boxes a BIGINT slot the moment ANY ONE
-  // of them needs to.
-
-  // Memoized reverse index: dynKeyVars name → schemaId, rebuilt whenever
-  // ctx.types.dynKeyVars is reassigned (plan/index.js publishes a fresh Set
-  // each collectProgramFacts pass — reference-identity is the correct, cheap
-  // invalidation key). Built lazily (not at slot-census time): dynKeyVars/
-  // anyDynKey aren't published until AFTER observeProgramSlots' census runs
-  // (see slotBigintObserved's own doc, ctx.js) — schemaShadowed only needs to
-  // be correct by CODEGEN time, well after both are settled.
-  let shadowedSidsCache = null, shadowedSidsKey = null
-  const schemaShadowed = (sid) => {
-    if (ctx.types.anyDynKey) return true
-    const dyn = ctx.types.dynKeyVars
-    if (!dyn || !dyn.size) return false
-    if (shadowedSidsKey !== dyn) {
-      shadowedSidsCache = new Set()
-      for (const name of dyn) {
-        const s = repOf(name)?.schemaId ?? ctx.schema.vars.get(name)
-        if (s != null) shadowedSidsCache.add(s)
-      }
-      shadowedSidsKey = dyn
-    }
-    return shadowedSidsCache.has(sid)
-  }
+  /** Whether the slot `prop` of the layout `sid` holds BigInts in their bits (src/ir/bigint.js): a BigInt is all the
+   *  summary finds it given, never a missing one, and every object of the layout is known for one where it is read. A
+   *  layout the host decodes, one a receiver shares with others or the summary lost sight of (`opaqueSchema`), one whose
+   *  fields are copied (`copiedSchema`) and one a key the run alone knows reaches hold boxes: each such read would make
+   *  one. So does a layout laid out past the summary. The runtime's own reader and writer of a slot ask too
+   *  (module/collection.js __schema_bits). */
+  ctx.schema.slotBits = (sid, prop) => sid != null && ctx.summary?.fieldKind(sid, prop) === BIGINT &&
+    !ctx.summary.hostSchema(sid) && !ctx.summary.opaqueSchema(sid) && !ctx.summary.copiedSchema(sid) && !ctx.schema.schemaDynReach(sid)
 
   // An alias or helper parameter inherits writes to its schema even when its
   // own binding name never appears on the left of a property assignment.
@@ -648,12 +644,8 @@ export function initSchema(ctx) {
    *  access exists anywhere; schemaDynReach narrows that to the schemas a
    *  dyn-key read/for-in receiver can actually resolve to.
    *
-   *  Deliberately NOT built on dynKeyVars like schemaShadowed above:
-   *  schemaShadowed's own doc names dynKeyVars' bare-name blind spot (a
-   *  binding not itself the exact receiver expression is invisible to it) —
-   *  dynPointsTo resolves expression receivers too via sidOf's chainSid
-   *  fallback (`a.b.c[k]`, not just a bare `x[k]`), so this is a strictly more
-   *  complete feed, not a name-keyed shortcut.
+   *  dynPointsTo resolves expression receivers too, via sidOf's chainSid
+   *  fallback (`a.b.c[k]`, not just a bare `x[k]`).
    *
    *  Fail-closed, matching the module-wide slot-write hazard belt checks
    *  (slotHazarded above): hazards not yet computed (`dp == null` — should not
@@ -671,96 +663,4 @@ export function initSchema(ctx) {
     // integer-named schemas alone: `o[1]` is the field "1"
     return dp.has(sid) || (hz.dynNumeric && ctx.schema.list[sid].some(n => /^(0|[1-9][0-9]*)$/.test(String(n))))
   }
-
-  /** WRITE-usable fact: true iff a BIGINT value stored at (sid, prop) must be
-   *  boxed (a real PTR.BIGINT heap cell) rather than left as raw i64-as-f64
-   *  bits. TRUE iff slotBigintObserved (ctx.js) ever joined a BIGINT write
-   *  and either the named-written slot is heterogeneous/unknown or some
-   *  constructor of this schema is dyn-shadowed. The first arm separates a
-   *  BigInt from a plain Number in the same fixed slot; the second serves a
-   *  registry-aware dynamic reader. Deliberately WIDER than the read-
-   *  side twin below (slotBigintProvenBySid): it does NOT require the slot to
-   *  be uniformly BIGINT, because carrierF64/carrierF64Narrow (src/ir.js)
-   *  already gate boxing PER VALUE (`valTypeOf(value) === VAL.BIGINT`) — a
-   *  NUMBER-typed write routed through the "boxed" choice is unaffected,
-   *  falls to the same asF64 either way. Consumed directly by the write
-   *  sites that used to branch on raw needsDynShadow (module/object.js
-   *  literal/spread construction, src/compile/emit-assign.js field-assign)
-   *  — CARRIER_BOX-gated so a flag-off build's choice of storedValue vs.
-   *  storedValueNarrow is unaffected (byte-identical either way when the
-   *  flag is off — both degrade to the same asF64/boolBoxIR fallback). */
-  ctx.schema.slotBigintBoxedBySid = (sid, prop) => {
-    if (sid == null) return false
-    if (ctx.summary?.hostSchema(sid)) return true
-    const idx = ctx.schema.list[sid]?.indexOf(prop)
-    if (idx == null || idx < 0) return false
-    if (!hasTag(ctx.summary?.fieldKind(sid, prop) ?? 0, K.BIGINT)) return false
-    // Lost shapes and copied fields admit readers without the original slot
-    // identity. Store a self-describing BigInt even for declaration literals.
-    if (ctx.summary?.opaqueSchema(sid) || ctx.summary?.copiedSchema(sid)) return true
-    // A slot that holds a BigInt beside another kind (`{ n: c ? 5n : 1.5 }`, two
-    // literals of one layout, a store of null) describes each of its values: a
-    // raw i64 payload cannot be told from the Number of the same bits.
-    if (ctx.schema.slotVTBySid(sid, prop) !== VAL.BIGINT) return true
-    // A BigInt alone keeps its raw bits, each receiver's read knowing the kind,
-    // but for a reader of a key named at run time (`o[k]`, for-in), which has no
-    // receiver kind to fold, and a slot stored through a name other than a
-    // literal's where another layout may stand in for this one.
-    return ctx.schema.schemaDynReach(sid) || ctx.types?.writtenProps?.has(prop) === true && schemaShadowed(sid)
-  }
-  /** varName convenience form — resolves sid via idOf (precise path only,
-   *  same discipline as slotVT/slotI32CertainAt: a poisoned/structural name
-   *  answers false here, leaving the caller's own raw-shadow fallback in
-   *  charge, exactly the pre-fix behavior for that narrow edge). */
-  ctx.schema.slotBigintBoxedAt = (varName, prop) => {
-    const id = ctx.schema.idOf(varName) ?? ctx.summary?.at(ctx.func.current)?.sidOf(varName)
-    return id != null ? ctx.schema.slotBigintBoxedBySid(id, prop) : ctx.schema.slotBigintBoxedIn(varName, prop)
-  }
-  /** A receiver of layouts the summary lists (a name bound to a choice of literals, the choice
-   *  itself): a read through it meets a box where any of them boxes the slot. */
-  ctx.schema.slotBigintBoxedIn = (recv, prop) =>
-    ctx.summary?.at(ctx.func.current)?.shapesOfExpr(recv)?.some(sid => ctx.schema.slotBigintBoxedBySid(sid, prop)) === true
-
-  /** READ-usable fact: narrower than slotBigintBoxedBySid above by one
-   *  clause — the slot's census must ALSO be uniformly BIGINT (slotTypes,
-   *  the clash-poisoned lattice — not slotBigintObserved's OR-join). Only
-   *  when EVERY write to (sid, prop) is proven BIGINT is a static read
-   *  allowed to UNCONDITIONALLY unbox: a slot that also holds a real,
-   *  unboxed NUMBER somewhere would have some instances misread as a box
-   *  payload otherwise — the exact class of bug this design forbids (a
-   *  runtime tag guard on possibly-raw bits is UNSOUND, since raw bigint
-   *  bits can coincide with a PTR.BIGINT NaN-box pattern; the pairing must
-   *  be static). False on any hazarded/unproven slot leaves the box flowing
-   *  untouched — registry-aware consumers ($__dyn_get/$__typeof/$__to_num/
-   *  $__eq) already handle PTR.BIGINT per Slice 3. Consumed by
-   *  emitSchemaSlotRead's call sites (module/core.js). */
-  ctx.schema.slotBigintProvenBySid = (sid, prop) => {
-    if (sid == null || slotHazarded(sid, prop, true)) return false
-    const idx = ctx.schema.list[sid]?.indexOf(prop)
-    if (idx == null || idx < 0) return false
-    return ctx.schema.slotVTBySid(sid, prop) === VAL.BIGINT && ctx.schema.slotBigintBoxedBySid(sid, prop)
-  }
-  ctx.schema.slotBigintProvenAt = (varName, prop) => {
-    const ids = ctx.func.refinements?.get(varName)?.schemaIds
-    if (ids?.length) return ids.every(id => ctx.schema.slotBigintProvenBySid(id, prop))
-    return ctx.schema.slotBigintProvenBySid(ctx.schema.idOf(varName) ?? ctx.summary?.at(ctx.func.current).objectSidOfExpr(varName), prop)
-  }
-
-  // The static read emits raw BigInt either because the slot stores raw bits,
-  // or because a uniformly boxed slot is unboxed by emitSchemaSlotRead. This
-  // is a carrier contract, not proof of the slot's semantic kind. An unknown
-  // schema/missing property cannot prove a raw read from a dynamic fallback.
-  const slotStoresRawBigint = (sid, prop) => sid != null && ctx.schema.list[sid]?.includes(prop) === true &&
-    !ctx.schema.slotBigintBoxedBySid(sid, prop)
-  ctx.schema.slotBigintRawAt = (varName, prop) => {
-    if (ctx.schema.slotBigintProvenAt(varName, prop)) return true
-    const ids = ctx.func.refinements?.get(varName)?.schemaIds
-    // A merged read unboxes all arms or none, not each schema independently.
-    if (ids?.length) {
-      for (const id of ids) if (!slotStoresRawBigint(id, prop)) return false
-      return true
-    }
-    return slotStoresRawBigint(ctx.schema.idOf(varName) ?? ctx.summary?.at(ctx.func.current).objectSidOfExpr(varName), prop)
-  }
-
 }

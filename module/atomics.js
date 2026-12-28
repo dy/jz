@@ -12,11 +12,12 @@
  *
  * @module atomics
  */
-import { typed, asF64, asI32, asI64, toInt32, toNumF64, temp, freshId } from '../src/ir.js'
+import { typed, asF64, asI32, asI64, rawBigInt, readI64, toInt32, toNumF64, temp, freshId } from '../src/ir.js'
 import { valTypeOf } from '../src/kind.js'
-import { emit, deps } from '../src/bridge.js'
+import { emit, storedValue, deps } from '../src/bridge.js'
 import { inc, err, PTR } from '../src/ctx.js'
 import { VAL } from '../src/reps.js'
+import { K, hasTag, tagsOf } from '../src/summary/kind.js'
 import { typedCtorName } from '../src/typed-provenance.js'
 import { errorCodeLiteral, ERR } from '../err-codes.js'
 
@@ -89,14 +90,20 @@ export default (ctx) => {
   }
   // The lane takes the value's ToInt32 (exact: 4e9 wraps, 1e30 stores 0).
   const i32val = (v) => toInt32(toNumF64(v, emit(v)))
-  // BigInt64 lanes carry raw i64 — the value must be a proven BigInt expression.
+  // A BigInt64Array's lane takes the value's ToBigInt (ES2024 7.1.13): a BigInt's bits; of a value whose kind the run
+  // alone knows, the strict conversion's (module/number.js), which refuses a Number.
   const i64val = (v) => {
-    if (valTypeOf(v) !== VAL.BIGINT) err('Atomics on a BigInt64Array takes BigInt values — wrap with BigInt(…)')
-    return asI64(emit(v))
+    if (valTypeOf(v) === VAL.BIGINT) return readI64(v, emit(v))
+    const k = ctx.summary?.at(ctx.func.current)?.kindOfExpr(v)
+    if (k != null && tagsOf(k) !== 0 && !hasTag(k, K.BIGINT)) err('Atomics on a BigInt64Array takes BigInt values — wrap with BigInt(…)')
+    ctx.module.include('number')
+    ctx.runtime.throws = true
+    inc('__to_bigint_strict')
+    return typed(['i64.reinterpret_f64', ['call', '$__to_bigint_strict', asI64(storedValue(v))]], 'i64')
   }
   const val = (v, w) => w === 'i64' ? i64val(v) : i32val(v)
   const out = (irF, w) => w === 'i64'
-    ? typed(['f64.reinterpret_i64', irF], 'f64')          // raw BIGINT carrier
+    ? rawBigInt(typed(['f64.reinterpret_i64', irF], 'f64'))
     : typed(['f64.convert_i32_s', irF], 'f64')
 
   ctx.core.emit['Atomics.load'] = (arr, i) => {
@@ -117,10 +124,10 @@ export default (ctx) => {
     if (w === 'i64') {
       const t = `atst${freshId(ctx)}`
       ctx.func.locals.set(t, w)
-      return typed(['block', ['result', 'f64'], ...prefix,
+      return rawBigInt(typed(['block', ['result', 'f64'], ...prefix,
         ['local.set', `$${t}`, i64val(v)],
         ['i64.atomic.store', address(), ['local.get', `$${t}`]],
-        out(['local.get', `$${t}`], w)], 'f64')
+        out(['local.get', `$${t}`], w)], 'f64'))
     }
     const t = temp('atst'), tv = typed(['local.get', `$${t}`], 'f64')
     const p = `atp${freshId(ctx)}`

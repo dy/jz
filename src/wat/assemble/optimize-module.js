@@ -71,6 +71,7 @@ export const passFacts = (cfg) => ({
   arrResized: ctx.types.arrResized, nameEscapes: ctx.types.nameEscapes,
   schemas: ctx.schema.list, schemasByProp: ctx.schema._byProp, hasSchemas: (ctx.schema.list?.length ?? 0) > 0,
   fieldKind: ctx.summary ? (sid, prop) => ctx.summary.fieldKind(sid, prop) : null,
+  slotBits: ctx.summary ? (sid, prop) => ctx.schema.slotBits(sid, prop) : null,
   // the runtime
   includes: ctx.core.includes, stdlib: ctx.core.stdlib,
   compactLoopLabels: ctx.plans.compactLoopLabels, rewindLoopLabels: ctx.plans.rewindLoopLabels,

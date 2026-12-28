@@ -31,14 +31,15 @@ import { VAL, lookupValType, repOf, builderCapacity, keptLen } from '../reps.js'
 import {
   typed, asF64, asI32, asI64, keyIndex, temp, tempI32, tempI64, withTemp, block64,
   ptrOffsetIR, fwdOffsetIR, ptrTypeEq, boxedAddr, writeVar, isGlobal, isBoundName, isLiteralStr,
-  usesDynProps, needsDynShadow, mkPtrIR, undefExpr,
-  freshId, taggedBigint, fromI64, unboxBigInt, isNullish, isUndef, throwTypeErrorIR, throwErrorIR, throwCodeIR, capturedCellSave, cellSnap, cloneIR, lenWord, storeLen,
+  usesDynProps, mkPtrIR, undefExpr,
+  freshId, factsOf, taggedBigint, isNullish, isUndef, throwTypeErrorIR, throwErrorIR, throwCodeIR, capturedCellSave, cellSnap, cloneIR, lenWord, storeLen,
 } from '../ir.js'
 import { emit, idx as emitIndex, storedValue, storedValueNarrow, storedFieldValue, flatStoredValue } from '../bridge.js'
 import { plannedTypedStorageInfo, plannedTypedPayloadInfo } from './typed-storage-plan.js'
 import { typedIdxProven, inBoundsArrIdx, kindInBounds, wholeKey, idxKey } from '../type.js'
 import { trySlotUpdate } from './slot-update.js'
 import { durableArrSnapNode, durableObjSnapNode, hasDurableReset, madeByCall } from '../../module/collection/durable.js'
+import { slotStored } from '../../module/schema.js'
 import { demandHostReceiver } from './func-exports.js'
 import { arrayRecordSlot } from './array-records.js'
 import { numericArrayExpr, numericArraysOn, builtCount } from './numeric-arrays.js'
@@ -49,14 +50,12 @@ import { markElem, markField } from '../ir/mem-alias.js'
 // module/*.js consumer imports the same `storedValue` this file does, instead
 // of hand-reimplementing the unsound `carrierF64(node, emit(node))` half.
 
-// Updating an existing object's tagged slot may install a value the reset must
-// take back: a pointer into this round's arena, a string, an atom. Save durable
+// Updating an existing object's slot may install a value the reset must take
+// back: a pointer into this round's arena, a string, an atom. Save durable
 // slots before that first store; a number the field keeps (README, Memory), and
-// raw BigInt carriers must never be interpreted as tags.
-function storeObjectField(base, slot, value, source, sid = null, receiver = null) {
-  const kind = valTypeOf(source)
-  if (!hasDurableReset() || typeof receiver === 'string' && ctx.func.freshObjects?.has(receiver) || kind === VAL.NUMBER ||
-      sid != null && ctx.schema.slotRawBigint.get(sid)?.has(slot))
+// so a BigInt in its bits, of which no tag is ever asked.
+function storeObjectField(base, slot, value, source, receiver = null) {
+  if (!hasDurableReset() || typeof receiver === 'string' && ctx.func.freshObjects?.has(receiver) || valTypeOf(source) === VAL.NUMBER || value.bigintRaw === true)
     return markField(ctx.abi.object.ops.store(base, slot, value), receiver, slot)
   const off = tempI32('ob')
   inc('__durable_obj_snap')
@@ -64,6 +63,9 @@ function storeObjectField(base, slot, value, source, sid = null, receiver = null
     durableObjSnapNode(off, value, slot),
     markField(ctx.abi.object.ops.store(['local.get', `$${off}`], slot, value), receiver, slot)]
 }
+
+/** The temp `t`, which holds the emitted value `ir`, read: the same value, saying of itself what `ir` does. */
+const heldIn = (t, ir) => factsOf(ir, typed(['local.get', `$${t}`], 'f64'))
 
 /** The test a store makes of a receiver whose memory it writes. A store into
  *  null or undefined throws a TypeError once its value is evaluated, before
@@ -522,18 +524,7 @@ function tryStructInlineReplaceStore(arr, idx, val) {
   const body = [
     ['local.set', `$${kT}`, emitIndex(idx)],
     ...(boxT ? [['local.set', `$${boxT}`, asF64(emit(arr))]] : []),
-    // packed values are int32-exact by the slotI32Certain census. Non-packed
-    // cells: CARRIER PROGRAM §15/§16 — the same per-schema slotBigintBoxedBySid
-    // fact the other three write sites use (module/object.js construction/
-    // spread, this function's own dot-assign branches), not an unconditional
-    // storedValue. structInline element writes have their OWN dedicated read
-    // arm (emitSchemaSlotRead, module/core.js, reached via the `.cellI32`/
-    // ptrAux-tagged cursor path in emitPropAccess) — pairing this write with
-    // that SAME fact is what makes the read side's unconditional unbox sound
-    // for an inline-array element exactly as it is for a standalone `{S}`
-    // object of the same schema (structInline's own analysis note: standalone
-    // objects of a structInline-eligible schema are independent and can
-    // coexist). No-op under CARRIER_BOX=off (byte-identical either way).
+    // (a packed value is int32-exact by the slotI32Certain census; any other is stored as its layout's slot holds it)
     ...fields.map((v, i) => ['local.set', `$${vTs[i]}`, packed ? asI32(emit(v))
       : storedFieldValue(v, sid, schema[i])]),
     ['local.set', `$${cT}`, cellIdx],
@@ -685,21 +676,21 @@ function emitElementStore(arr, idx, val, node) {
   if (inplace) return inplace
   // SRoA flat object/array: `o['k'] = x` / `a[2] = x` → `local.set $o#i` (no
   // heap store). Checked EARLY, before keyExpr/valueExpr below, so `val`
-  // emits exactly once, in the slot's own carrier (bridge.js
-  // flatStoredValue: a BigInt raw only in a slot of BigInts alone). Key resolution
-  // mirrors the original `litKey ?? staticIndexKey(idx)` fallback chain
-  // exactly (a literal string key, else a static property key for an
-  // OBJECT-typed receiver, else a bare integer index) — `litKey` itself is
-  // computed further below only for the OTHER (non-flat) branches.
+  // emits exactly once, in the slot's own form (bridge.js flatStoredValue).
+  // The key: a literal string, a static property key of an OBJECT-typed
+  // receiver, or a bare integer index.
+  const litKey = isLiteralStr(idx) ? idx[1]
+    : typeof arr === 'string' && lookupValType(arr) === VAL.OBJECT ? staticPropertyKey(idx)
+    : null
   if (typeof arr === 'string' && ctx.func.flatObjects?.has(arr)) {
-    const fo = ctx.func.flatObjects.get(arr)
-    const flatLitKey = isLiteralStr(idx) ? idx[1] : lookupValType(arr) === VAL.OBJECT ? staticPropertyKey(idx) : null
-    const flatKey = flatLitKey != null ? flatLitKey : staticIndexKey(idx)
-    const fi = flatKey != null ? fo.names.indexOf(flatKey) : -1
+    const flatKey = litKey ?? staticIndexKey(idx)
+    const fi = flatKey != null ? ctx.func.flatObjects.get(arr).names.indexOf(flatKey) : -1
     if (fi >= 0) return withTemp(flatStoredValue(arr, flatKey, val), t => [
       ['local.set', `$${arr}#${fi}`, ['local.get', `$${t}`]],
       ['local.get', `$${t}`]])
   }
+  // A static key a layout of the name holds is its field's store, dot syntax's own, as its read is (module/array.js).
+  if (litKey != null && typeof arr === 'string' && ctx.schema.slotOf?.(arr, litKey) >= 0) return emitPropertyAssign(arr, litKey, val)
   // _expect is clobbered by every sub-emit() — capture statement-position hint
   // up front so the typed-array element-write path can elide the value materialize.
   const void_ = ctx.func._expect === 'void'
@@ -726,30 +717,17 @@ function emitElementStore(arr, idx, val, node) {
   // NaN-boxed values (spec ToNumber for typed element writes), so a boxed
   // bool stores 0/1 there, never raw atom bits.
   //
-  // An array element is a tagged slot whatever the census says of the
-  // array's elements: a BigInt is stored boxed here as by push/unshift/
-  // fill/map (the plan's storage-write edge), and every read of it unboxes
-  // at its i64 consumer (ir/bigint.js readI64MayUnbox).
-  // BigInt retirement Slice 1 (.work/archive/bigint-retirement-design.md §4): a
-  // PROVEN TYPED receiver (BigInt64Array/BigUint64Array, `lookupValType(arr)
-  // === 'typed'`, mirroring branch 5's own proven-ctor check below) is the
-  // design's own explicit exemption — "each element's kind is fixed by the
-  // array's ctor at every read... needs no boxing today and needs none
-  // after retirement either." `valueExpr` is computed here, BEFORE branch 5
-  // decides whether it even needs it (its own fast path — ctx.core.emit
-  // ['.typed:[]='] — re-emits `val` independently and never reads
-  // `valueExpr` at all) — so an unconditional `storedValue` here would
-  // refuse to compile `arr[0] = BigInt(x)` for a freshly-constructed,
-  // statically-known BigInt64Array even though nothing ambiguous is
-  // happening. `storedValueNarrow` never fires for an inline expression,
-  // only for a bare name independently proven boxed elsewhere.
+  // An element of a plain array is a slot of any kind: a BigInt is stored in its
+  // box, as by push, unshift, fill and map, whatever else the array holds. A
+  // proven typed array's store emits `val` by itself (ctx.core.emit['.typed:[]='])
+  // and never reads `valueExpr`: nothing is boxed ahead of it.
   const arrProvenTyped = numericKey && valTypeOf(arr) === VAL.TYPED && plannedTypedStorageInfo(ctx, arr) != null
   // An array whose elements are raw Numbers (compile/numeric-arrays.js) takes the value's bits as they are.
   const narrow = arrProvenTyped || numericKey && numericArrayExpr(arr), valueExpr = narrow ? storedValueNarrow(val) : storedValue(val)
   const valueVT = valTypeOf(val)
   const valueDomain = valueVT === VAL.NUMBER ? 2 : valueVT === VAL.BIGINT ? 1 : valueVT != null ? 0 : -1
   // (a destination the run types takes a value that says what it is, a BigInt in its box)
-  const taggedValueExpr = () => narrow ? taggedBigint(valueExpr, val) : valueExpr
+  const taggedValueExpr = () => narrow ? taggedBigint(valueExpr) : valueExpr
   // dyn-closure-tables.js: `arr[idx] = val` into a proven-safe candidate closure
   // table — record this write's provenance (direct closure literal, or a call
   // to a function resolveDynFnTables can later prove is a closure factory) for
@@ -765,28 +743,7 @@ function emitElementStore(arr, idx, val, node) {
   // merges call-site evidence into.
   if (typeof tableName === 'string' && ctx.scope.imperativeClosureTableLatticeCandidates?.has(tableName))
     recordImperativeClosureTableWrite(tableName, valueExpr)
-  // Literal string key, or schema-known object receiver with a static key expression.
-  const litKey = isLiteralStr(idx) ? idx[1]
-    : typeof arr === 'string' && lookupValType(arr) === VAL.OBJECT ? staticPropertyKey(idx)
-    : null
-
-  // 1. SRoA flat object/array — moved above (before keyExpr/valueExpr) so
-  // `val` emits once through storedValueNarrow instead of the shared
-  // storedValue; see that early check's own comment.
-  // 2. Schema field literal key → direct payload-slot write. The slot is the
-  // field's only home (module/collection.js buildObjectSchemaSetArm): a
-  // dynamic read finds it through the schema arm.
-  if (litKey != null && typeof arr === 'string' && ctx.schema.slotOf) {
-    const slot = ctx.schema.slotOf(arr, litKey)
-    if (slot >= 0 && !(ctx.types.anyDelete && mayBeDeleted(arr))) {
-      const va = emit(arr), test = missingTest(arr, va)
-      return withTemp(valueExpr, t => [
-        ...(test ? [test(cloneIR(asF64(va)))] : []),
-        storeObjectField(ptrOffsetIR(asF64(va), lookupValType(arr) || VAL.OBJECT), slot, ['local.get', `$${t}`], val, null, arr),
-        ['local.get', `$${t}`]])
-    }
-  }
-  // 2b. A receiver of a few possible shapes (the summary's shape set, module/
+  // A receiver of a few possible shapes (the summary's shape set, module/
   // core.js emitSchemaSlotGuardedMulti): the slot of the shape a masked compare
   // proves, else the dynamic store. The receiver is a pure read, emitted per
   // use (no frame temp); the value is evaluated once, after it.
@@ -799,19 +756,19 @@ function emitElementStore(arr, idx, val, node) {
       if (!closed) { ensureDynSetAllowed(arr); inc('__dyn_set') }
       const bits = () => asI64(asF64(emit(arr)))
       return withTemp(valueExpr, t => {
-        const val = () => ['local.get', '$' + t]
+        const held = () => typed(['local.get', `$${t}`], 'f64')
         const offset = () => ['i32.wrap_i64', ['i64.and', bits(), ['i64.const', LAYOUT.OFFSET_MASK]]]
+        const store = ({ sid, slot }) => storeObjectField(offset(), slot, slotStored(sid, litKey, held()), null, arr)
         const last = closed ? guards[guards.length - 1] : null
-        let chain = last ? storeObjectField(offset(), last.slot, val(), null, null, arr)
-          : ['drop', ['call', '$__dyn_set', bits(), asI64(keyExpr), ['i64.reinterpret_f64', val()]]]
+        let chain = last ? store(last)
+          : ['drop', ['call', '$__dyn_set', bits(), asI64(keyExpr), ['i64.reinterpret_f64', held()]]]
         for (let i = guards.length - (last ? 2 : 1); i >= 0; i--) {
-          const { sid, slot } = guards[i]
           chain = ['if',
-            ['i64.eq', ['i64.and', bits(), ['i64.const', OBJECT_SCHEMA_HI_MASK]], ['i64.const', objectSchemaGuardHex(sid)]],
-            ['then', storeObjectField(offset(), slot, val(), null, null, arr)],
+            ['i64.eq', ['i64.and', bits(), ['i64.const', OBJECT_SCHEMA_HI_MASK]], ['i64.const', objectSchemaGuardHex(guards[i].sid)]],
+            ['then', store(guards[i])],
             ['else', chain]]
         }
-        return [chain, val()]
+        return [chain, held()]
       })
     }
   }
@@ -1116,14 +1073,12 @@ function guardedFieldStore(obj, prop, val, slow) {
   // the last layout's store stands where the dynamic one would)
   const closed = ctx.schema.closedGuardsFor(obj, prop, shapesOf(obj))
   const one = closed ? null : ctx.schema.guardedSlotOf?.(prop)
-  const all = closed ?? (one ? [one] : ctx.schema.guardsFor(shapesOf(obj), prop))
-  // a slot holding a raw BigInt carrier takes its value through the dynamic store's conversion
-  const guards = all?.filter(({ sid, slot }) => !ctx.schema.slotRawBigint?.get(sid)?.has(slot))
+  const guards = closed ?? (one ? [one] : ctx.schema.guardsFor(shapesOf(obj), prop))
   if (!guards?.length) return null
   const r = tempI64('gsr'), v = temp('gsv')
   const bits = () => ['local.get', `$${r}`], value = () => typed(['local.get', `$${v}`], 'f64')
-  const store = ({ sid, slot }) => storeObjectField(['i32.wrap_i64', ['i64.and', bits(), ['i64.const', LAYOUT.OFFSET_MASK]]], slot, value(), val, sid)
-  const last = closed && guards.length === closed.length ? guards[guards.length - 1] : null
+  const store = ({ sid, slot }) => storeObjectField(['i32.wrap_i64', ['i64.and', bits(), ['i64.const', LAYOUT.OFFSET_MASK]]], slot, slotStored(sid, prop, value()), val)
+  const last = closed ? guards[guards.length - 1] : null
   let chain = last ? store(last) : ['drop', slow(bits(), value())]
   for (let i = guards.length - (last ? 2 : 1); i >= 0; i--) {
     chain = ['if', ['i64.eq', ['i64.and', bits(), ['i64.const', OBJECT_SCHEMA_HI_MASK]], ['i64.const', objectSchemaGuardHex(guards[i].sid)]],
@@ -1158,12 +1113,8 @@ const lengthWord = (v, val) => {
 }
 
 export function emitPropertyAssign(obj, prop, val, raw = false) {
-  const void_ = ctx.func._expect === 'void'
   const prim = primitiveStore(obj, null, val)
   if (prim) return prim
-  // What a slot's store is worth: the value as a read of the slot answers it, a BigInt's bits where
-  // the slot holds BigInts alone, in boxes (module/schema.js slotBigintProvenBySid).
-  const worth = (sid, held) => !void_ && ctx.schema.slotBigintProvenBySid(sid, prop) ? fromI64(unboxBigInt(held)) : held
   if (!raw && ctx.transform.accessorNames?.has(prop)) {
     // a class's setter is a function of the receiver (class-dispatch.js);
     // any other receiver keeps the slot paths of accessorStore
@@ -1302,15 +1253,10 @@ export function emitPropertyAssign(obj, prop, val, raw = false) {
             packedI32.ops.store(ptrOffsetIR(vaProbe, VAL.OBJECT), si, ['local.get', `$${t}`]),
             ['f64.convert_i32_s', ['local.get', `$${t}`]])
         }
-        // CARRIER PROGRAM §15/§16: the BIGINT-boxing choice derives from the
-        // per-schema slotBigintBoxedBySid fact (module/object.js's
-        // construction comment has the full granularity rationale). No-op
-        // under CARRIER_BOX=off (storedValue/storedValueNarrow are
-        // byte-identical then).
-        const boxed = ctx.schema.slotBigintBoxedBySid?.(vaProbe.ptrAux, prop)
-        return withTemp(storedFieldValue(val, vaProbe.ptrAux, prop, boxed), t => [
-          storeObjectField(ptrOffsetIR(asF64(emit(obj)), VAL.OBJECT), si, ['local.get', `$${t}`], val, vaProbe.ptrAux, obj),
-          worth(vaProbe.ptrAux, ['local.get', `$${t}`])])
+        const vv = storedFieldValue(val, vaProbe.ptrAux, prop)
+        return withTemp(vv, t => [
+          storeObjectField(ptrOffsetIR(asF64(emit(obj)), VAL.OBJECT), si, heldIn(t, vv), val, obj),
+          ['local.get', `$${t}`]])
       }
     }
   }
@@ -1320,28 +1266,13 @@ export function emitPropertyAssign(obj, prop, val, raw = false) {
     if (idx >= 0) {
       // The slot is the field's only home (module/collection.js
       // buildObjectSchemaSetArm): a dynamic read finds the stored value
-      // through the schema arm, so the carrier stays wide whenever such a
-      // reader may exist — this receiver's dyn reach, or any dynamic write in
-      // the build (an alias does not inherit the root binding's reach fact).
-      // sid (CARRIER PROGRAM §15/§16): the BIGINT-boxing decision derives from
-      // the per-schema slotBigintBoxedBySid fact (module/object.js's
-      // construction comment has the granularity rationale); when
-      // `ctx.schema.slotOf` resolved `idx` through its structural fallback
-      // with no precise idOf (a poisoned/ambiguous binding), needsDynShadow
-      // (obj, null) falls back to the raw anyDynKey/dynKeyVars answer and the
-      // carrier follows it — one sid, one fallback. storedValueNarrow
-      // otherwise: `let o = {n: 4611686018427387903n}; o.n += 1n` boxed the
-      // RHS unconditionally once, then the next `f64.load` at this fixed
-      // offset read the pointer's bits raw.
-      const sid = ctx.schema.idOf(obj)
-      const wide = needsDynShadow(obj, sid) || (ctx.core.includes.has('__dyn_set') || ctx.core.includes.has('__dyn_set_own'))
-      const boxed = wide || (sid != null && ctx.schema.slotBigintBoxedBySid?.(sid, prop))
-      const va = emit(obj), vv = storedFieldValue(val, sid, prop, boxed), t = temp(), test = missingTest(obj, va)
-      return block64(
+      // through the schema arm.
+      const sid = ctx.schema.idOf(obj), va = emit(obj), vv = storedFieldValue(val, sid, prop), t = temp(), test = missingTest(obj, va)
+      return factsOf(vv, block64(
         ['local.set', `$${t}`, vv],
         ...(test ? [test(cloneIR(asF64(va)))] : []),
-        storeObjectField(ptrOffsetIR(asF64(va), lookupValType(obj) || VAL.OBJECT), idx, ['local.get', `$${t}`], val, sid, obj),
-        worth(sid, ['local.get', `$${t}`]))
+        storeObjectField(ptrOffsetIR(asF64(va), lookupValType(obj) || VAL.OBJECT), idx, heldIn(t, vv), val, obj),
+        ['local.get', `$${t}`]))
     }
   }
   // Chained receiver (`a.b.c = v`): the summary's layout of the holder, whose
@@ -1359,16 +1290,14 @@ export function emitPropertyAssign(obj, prop, val, raw = false) {
   if (slot >= 0) {
     const receiver = temp('ref'), value = temp()
     const get = () => typed(['local.get', `$${receiver}`], 'f64')
-    // a binding's carrier stays wide where a dynamic reader may meet it, as the layout's own path above keeps it
-    const wide = typeof obj === 'string' && (needsDynShadow(obj, sid) || ctx.core.includes.has('__dyn_set')) ? true : undefined
     // (the receiver is asked after the value is emitted, as this store always asked it)
-    const va = emit(obj), vv = storedFieldValue(val, sid, prop, wide), test = missingTest(obj, va)
-    return block64(
+    const va = emit(obj), vv = storedFieldValue(val, sid, prop), test = missingTest(obj, va)
+    return factsOf(vv, block64(
       ['local.set', `$${receiver}`, asF64(va)],
       ['local.set', `$${value}`, vv],
       ...(test ? [test(get())] : []),
-      storeObjectField(ptrOffsetIR(get(), VAL.OBJECT), slot, ['local.get', `$${value}`], val, sid, obj),
-      worth(sid, ['local.get', `$${value}`]))
+      storeObjectField(ptrOffsetIR(get(), VAL.OBJECT), slot, heldIn(value, vv), val, obj),
+      ['local.get', `$${value}`]))
   }
   if (typeof obj === 'string') {
     const objType = valTypeOf(obj)

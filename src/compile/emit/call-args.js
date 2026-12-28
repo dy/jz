@@ -13,7 +13,7 @@ import { demandHostReceiver } from '../func-exports.js'
 import { INTRINSIC_ARITY, INTRINSIC_VARIADIC } from '../../builtin-signatures.js'
 import { storedValue } from '../../bridge.js'
 import {
-  TOMB_NAN, throwTypeErrorIR, allocPtr, asF64, behind, block64, ownBigintBox, dispatchByPtrType, flat, freshId, isNumericIR, isPureIR, rawBigInt, multiCount, ptrTypeEq, reconstructArgsWithSpreads, taggedBigint, temp, tempI32, typed, undefExpr, walk, lenWord,
+  TOMB_NAN, throwTypeErrorIR, allocPtr, asF64, behind, block64, dispatchByPtrType, flat, freshId, isBits, isNumericIR, isPureIR, rawBigInt, returnsBits, multiCount, ptrTypeEq, reconstructArgsWithSpreads, taggedBigint, temp, tempI32, typed, undefExpr, walk, lenWord,
 } from '../../ir.js'
 import { valTypeOf } from '../../kind.js'
 import { VAL } from '../../reps.js'
@@ -73,14 +73,14 @@ export function callMaybeHost(calleeIR, parsed, receiver = null) {
       ['else', ctx.closure.call(recv, args, parsed.hasSpread, true, receiver)]]], 'f64')
 }
 
-/** Stamp a `call` IR with the pointer-ABI / sign metadata its signature carries.
- *  Returns `callIR` for chaining. Centralizes the three-property copy every
- *  direct-call emission did inline. */
-export function attachSigMeta(callIR, sig) {
+/** A direct call of `func`, emitted as `callIR`, saying of its value what the function's
+ *  signature and its contract do: a pointer's kind, a word's sign, a BigInt's bits. */
+export function attachSigMeta(callIR, func) {
+  const sig = func?.sig
   if (sig?.ptrKind != null) callIR.ptrKind = sig.ptrKind
   if (sig?.ptrAux != null) callIR.ptrAux = sig.ptrAux
   if (sig?.unsignedResult) callIR.unsigned = true
-  return callIR
+  return func && returnsBits(func) ? rawBigInt(callIR) : callIR
 }
 
 /**
@@ -544,14 +544,13 @@ function emitFixedSpreadMethodCall(objArg, methodEmitter, parsed, method) {
   const calls = Array.from({ length: max - min + 1 }, (_, n) =>
     asF64(emitAsValue(() => methodEmitter(recv, ...slots.slice(0, min + n)))))
   // (a BigInt each count's call answers in its bits joins as one; else each in its box)
-  const raw = calls.every(ir => ir.bigintRaw), boxed = !raw && calls.some(ir => ir.bigintRaw || ir.bigintBoxed || ir.bigintFork)
-  const arms = boxed ? calls.map(ir => taggedBigint(ir)) : calls
+  const bits = calls.every(ir => isBits(ir)), arms = bits ? calls : calls.map(ir => taggedBigint(ir))
   let call = arms[arms.length - 1]
   for (let n = arms.length - 2; n >= 0; n--)
     call = ['if', ['result', 'f64'], ['i32.eq', ['local.get', `$${count}`], ['i32.const', min + n]],
       ['then', arms[n]], ['else', call]]
   const out = block64(...setup, call)
-  return raw ? rawBigInt(out) : boxed ? ownBigintBox(out) : out
+  return bits ? rawBigInt(out) : out
 }
 
 // A surplus argument the call need not evaluate: reading a literal, a name or

@@ -11,7 +11,7 @@
 
 import { TO_PRIMITIVE } from '../evaluation-effects.js'
 import { ctx, inc, PTR, LAYOUT, OPTF } from '../ctx.js'
-import { ERR_CLASS_NAMES, ERR, errorCodeLiteral } from '../../err-codes.js'
+import { ERR_CLASS_NAMES, ERR } from '../../err-codes.js'
 import { ptrBits, i64Hex, OBJECT_SCHEMA_HI_MASK, objectSchemaGuardHex } from '../../layout.js'
 import { VAL, repOf, numericStorage, mayBeUndefined, intCertainOf } from '../reps.js'
 import { valTypeOf, censusMaybeUndefined, censusMaybeUndefinedKind, numericDenied, boolTagged, mixedBoolKind, payloadFree, hasAmbiguousBoolMerge, isPresentNumber } from '../kind.js'
@@ -22,7 +22,7 @@ import { COMPARE_OPS, literalNumber, callNode } from '../ast.js'
 import { typed } from './tag.js'
 import { block64, temp, tempI64 } from './locals.js'
 import { asF64, asI64 } from './numeric.js'
-import { forkBigint, readI64, taggedBigint } from './bigint.js'
+import { forkBigint, isBits, readI64, taggedBigint } from './bigint.js'
 import { NULL_NAN, UNDEF_NAN, TRUE_NAN, FALSE_NAN, throwCodeIR, truthyIR, nullableBoolBoxIR, isNullish, numberCarrierIR, numberOfCanonIR } from './sentinels.js'
 import { PURE_F64_OPS, isLit, isNumericIR } from './classify.js'
 
@@ -355,14 +355,12 @@ export function toNumF64(node, v, word = false) {
     return missToNaN(v)
   }
   const vt = valTypeOf(node)
-  if (vt === VAL.BIGINT) {
-    if (!v.bigintRaw && (censusMaybeUndefined(node) || ctx.summary?.at(ctx.func.current)?.mayBeNullishExpr(node) === true))
-      return forkBigint(v, node, (bits) => block64(['drop', bits], throwCodeIR(ERR.BIGINT_TO_NUMBER)), coerceAtomsToNum, 'f64')
-    ctx.runtime.throws = true
-    const code = errorCodeLiteral(ERR.BIGINT_TO_NUMBER)
-    return typed(['block', ['result', 'f64'], ['drop', asF64(v)],
-      ['global.set', '$__jz_last_err_bits', ['i64.reinterpret_f64', ['f64.const', code]]],
-      ['throw', '$__jz_err', ['f64.const', code]]], 'f64')
+  // A BigInt has no ToNumber (7.1.4): a TypeError, but for one that is missing, or the value of another kind it is by the run.
+  if (vt === VAL.BIGINT || v.bigintRaw === true) {
+    const refuse = (value) => block64(['drop', value], throwCodeIR(ERR.BIGINT_TO_NUMBER))
+    const misses = vt !== VAL.BIGINT || censusMaybeUndefined(node) || ctx.summary?.at(ctx.func.current)?.mayBeNullishExpr(node) === true
+    return isBits(v) || !misses ? refuse(asF64(v))
+      : forkBigint(v, refuse, vt === VAL.BIGINT ? coerceAtomsToNum : (other) => toNumF64(null, other), 'f64')
   }
   if (vt === VAL.BOOL) {
     if (!mayMissValue(node, v)) return typed(['f64.convert_i32_s', truthyIR(v)], 'f64')
@@ -593,20 +591,14 @@ export function toStrI64(node, v) {
     inc('__ftoa')
     return typed(['i64.reinterpret_f64', ['call', '$__ftoa', asF64(v), ['i32.const', 0], ['i32.const', 0]]], 'i64')
   }
-  // A statically-proven BigInt may deliberately use the raw i64 carrier.
-  // Generic __to_str cannot infer that carrier from its f64 interpretation
-  // (7n looks like the finite subnormal 3.5e-323), so format the mathematical
-  // payload directly. A nullable census stays on the dynamic path so its
-  // undefined arm still renders "undefined".
-  if (vt === VAL.BIGINT && !censusMaybeUndefined(node) && !summaryNullable) {
+  // A BigInt that is there is formatted from its bits. One that may be missing, or beside a value of another kind, is in
+  // its box, whose tag $__to_str reads (its BIGINT arm, module/string.js).
+  if (isBits(v) || vt === VAL.BIGINT && !censusMaybeUndefined(node) && !summaryNullable) {
     inc('__radix_str')
     return typed(['i64.reinterpret_f64',
       ['call', '$__radix_str', readI64(node, v), ['i32.const', 10]]], 'i64')
   }
-  // One that may be missing, or beside a value of another kind, is in its box: $__to_str formats what the box holds
-  // (its BIGINT arm, module/string.js); a checked read's is made here.
-  if (vt === VAL.BIGINT ||
-      censusMaybeUndefinedKind(node) === VAL.BIGINT || typeof v?.bigintFork === 'function') {
+  if (vt === VAL.BIGINT || censusMaybeUndefinedKind(node) === VAL.BIGINT || typeof v.bigintFork === 'function') {
     inc('__to_str')
     return typed(['call', '$__to_str', asI64(taggedBigint(v))], 'i64')
   }

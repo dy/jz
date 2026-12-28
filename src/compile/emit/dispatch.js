@@ -18,7 +18,7 @@ import { STR_HCACHE_BIT, HEAP, ARRAY_RAW } from '../../../layout.js'
 import { ASSIGN_OPS, COMPOUND_OPS, JOIN_OPS, MUTATE_OPS, REFS_THROUGH_ARROWS, T, collectAssignedNames, commaList, firstRefKind, isBlockBody, isNullishLit, isReassigned, lazyWrite, onEveryPath, projectedElementInit, refsName, some, walkAst } from '../../ast.js'
 import { PTR, ctx, err, inc, emitArity, setLinkDemand, here } from '../../ctx.js'
 import {
-  keyIndex, callWithArgs, bindingCarrierIR, FALSE_NAN, MAX_CLOSURE_ARITY, NULL_NAN, TRUE_NAN, UNDEF_NAN, WASM_OPS, bitsOf, boundValue, taggedBigint, asF64, asI32, asI64, asParamType, asPtrOffset, behind, block64, boolBoxIR, carrierF64, numberCarrierIR, emitNum, extractF64Bits, flat, isBoundName, isGlobal, boxedAddr, boxedPtrTypeEq, isLit, isNullish, isPresentBigint, litVal, factsOf, ownBigintBox, passedOn, sameFacts, mayYieldUndefOf, mkPtrIR, nullExpr, nullableBoolBoxIR, ptrOffsetIR, readI64, readVar, resolveValType, temp, tempI32, tempI64, toI32, toNumF64, toStrI64, truthyIR, typed, unboxBoolIR, undefExpr, valKindToPtr,
+  keyIndex, callWithArgs, bindingCarrierIR, FALSE_NAN, MAX_CLOSURE_ARITY, NULL_NAN, TRUE_NAN, UNDEF_NAN, WASM_OPS, bitsOf, boundValue, holdsBits, taggedBigint, asF64, asI32, asI64, asParamType, asPtrOffset, behind, block64, boolBoxIR, carrierF64, numberCarrierIR, emitNum, extractF64Bits, flat, isBoundName, isGlobal, boxedAddr, boxedPtrTypeEq, isLit, isNullish, isPresentBigint, litVal, factsOf, forkBigint, passedOn, rawBigInt, returnsBits, sameFacts, mayYieldUndefOf, mkPtrIR, nullExpr, nullableBoolBoxIR, ptrOffsetIR, readI64, readVar, resolveValType, temp, tempI32, tempI64, toI32, toNumF64, toStrI64, truthyIR, typed, unboxBoolIR, undefExpr, valKindToPtr,
 } from '../../ir.js'
 import { isPresentNumber, isPresentString, hasAmbiguousBoolMerge, valTypeOf, boolTagged, takesRawBool, mixedBoolKind } from '../../kind.js'
 import { VAL, lookupValType, repOf, repOfGlobal, numericStorage, mayBeUndefined, builderCapacity } from '../../reps.js'
@@ -31,7 +31,6 @@ import {
 import { arrayView, emitArrayViewDef, materializeArrayView } from '../array-view.js'
 import { packRest } from '../rest-view.js'
 import { bothFacts, extractRefinements, withRefinements, heldOver } from '../flow-types.js'
-import { CARRIER } from '../../summary/contract.js'
 import { SITE, allocatesNothing } from '../analyze/frame-effects.js'
 import { TO_PRIMITIVE, primitiveKind, runsNothing } from '../../evaluation-effects.js'
 import { reachOn } from '../../../module/core/reach.js'
@@ -331,8 +330,8 @@ export function kindTruthyIR(node, ir) {
  *  alone asks the generic test, by the summary's kind of `node`. */
 export function truthOf(node, ir) {
   const nonzero = (bits) => typed(['i64.ne', bits, ['i64.const', 0]], 'i32')
-  if (ir?.bigintRaw === true || isPresentBigint(node)) return nonzero(readI64(node, ir))
-  if (typeof ir?.bigintFork === 'function') return ir.bigintFork(nonzero, truthyIR, 'i32')
+  if (isPresentBigint(node)) return nonzero(readI64(node, ir))
+  if (ir?.bigintRaw === true || typeof ir?.bigintFork === 'function') return forkBigint(ir, nonzero, truthyIR, 'i32')
   const generic = truthyIR(ir)
   return Array.isArray(generic) && generic[0] === 'call' && generic[1] === '$__is_truthy' ? kindTruthyIR(node, ir) ?? generic : generic
 }
@@ -421,11 +420,9 @@ export function coerceArg(ir, param, node, func = null) {
     return ptrOffsetIR(ir, param.ptrKind)
   }
   // A parameter that holds a BigInt's bits takes them (compile/bigint-params.js), any other a BigInt in its box.
-  if (param?.bits) return asParamType(bitsOf(ir, node), param.type)
-  if (node !== undefined) {
-    ir = taggedBigint(ir, node)
-    if (valTypeOf(node) === VAL.BIGINT) return asParamType(ir, param?.type)
-  }
+  if (param?.bits) return asParamType(bitsOf(ir), param.type)
+  ir = taggedBigint(ir)
+  if (node !== undefined && valTypeOf(node) === VAL.BIGINT) return asParamType(ir, param?.type)
   const view = func && ctx.summary?.at(func.sig)
   const generic = view && ir.type !== 'i32' && (view.kindOfExpr(param?.name) !== NUMBER ||
     func.defaults && Object.hasOwn(func.defaults, param?.name) && view.defaultMayRun(param.name))
@@ -717,7 +714,7 @@ export function boolCarrier(name, node, ir) {
 /** `node` emitted as the value a store into the binding `name` lands: a BigInt in the form the
  *  binding holds (ir/bigint.js boundValue), a Boolean in its own (boolCarrier). */
 export const bindingStore = (name, node) => boolCarrier(name, node, boundValue(
-  boolTagged(name) && hasAmbiguousBoolMerge(node) ? emitIdentitySafe(node) : emit(node), node, name))
+  boolTagged(name) && hasAmbiguousBoolMerge(node) ? emitIdentitySafe(node) : emit(node), name))
 
 // An element read `node` the emitter loaded bare as `v` (its index proven inside the array), widened to f64 where
 // the element is narrower: present where the array holds no missing value, as a typed array never does. A checked
@@ -768,6 +765,8 @@ export function bindTuple(tmp, init, list, from) {
     ir.push(t ? ['local.set', `$${t}`] : ['drop'])
     if (t) ctx.func.localValTypesOverlay?.delete(t)
   }
+  // (a result comes as a slot of any kind holds it: a name that holds BigInts in their bits takes them out of the box)
+  for (const t of names) if (holdsBits(t)) ir.push(['local.set', `$${t}`, bitsOf(typed(['local.get', `$${t}`], 'f64'))])
   return { ir, pulls: j - from }
 }
 
@@ -1004,7 +1003,7 @@ export function emitDecl(...inits) {
         ctx.func.declInit = null
       }
     }
-    val = boundValue(val, init, name)
+    val = boundValue(val, name)
     if (!viewInit) val = boolCarrier(name, init, val)
     val = bindingCarrierIR(name, val, init)
     if (isObjLit) ctx.schema.targetStack.pop()
@@ -1624,16 +1623,15 @@ export function emitIdentitySafeArms(node, side = storedValue) {
   if (op === ',') return block64(...node.slice(1, -1).flatMap(emitVoid), side(node[node.length - 1]))
   if (!JOIN_OPS.has(op)) return emit(node)
   const when = (sense) => extractRefinements(a, new Map(), sense), under = (refs, e) => withRefinements(refs, e, () => side(e))
-  const held = (ir) => ctx.plans.bigint ? ownBigintBox(ir) : ir
   if (op === '?:') {
     const test = toBool(a)
-    if (isLit(test)) { const taken = litVal(test) !== 0; markDropped(taken ? c : b); return held(side(taken ? b : c)) }
+    if (isLit(test)) { const taken = litVal(test) !== 0; markDropped(taken ? c : b); return side(taken ? b : c) }
     const then = when(true), other = when(false), vb = under(then, b), vc = under(other, c)
     const ib = ['i64.reinterpret_f64', vb], ic = ['i64.reinterpret_f64', vc]
-    return held(typed(['f64.reinterpret_i64', selectOK(test, vb, vc) ? ['select', ib, ic, test] : ['if', ['result', 'i64'], test, ['then', ib], ['else', ic]]], 'f64'))
+    return typed(['f64.reinterpret_i64', selectOK(test, vb, vc) ? ['select', ib, ic, test] : ['if', ['result', 'i64'], test, ['then', ib], ['else', ic]]], 'f64')
   }
   const and = op === '&&', t = temp(), left = typed(['local.get', `$${t}`], 'f64'), tee = (v) => typed(['local.tee', `$${t}`, v], 'f64')
-  const choose = (test, then, other) => held(typed(['if', ['result', 'f64'], test, ['then', then], ['else', other]], 'f64'))
+  const choose = (test, then, other) => typed(['if', ['result', 'f64'], test, ['then', then], ['else', other]], 'f64')
   // (a builtin's method, where the receiver has it, is there and never the value: `x.slice && x.slice(1)`)
   const there = and ? methodRead(a, () => ['i32.const', 1], (v) => truthOf(a, tee(v))) : null
   if (there) return choose(there, under(when(true), b), left)
@@ -1643,11 +1641,10 @@ export function emitIdentitySafeArms(node, side = storedValue) {
   // Whether the right side runs, where a constant on the left says so.
   const falsy = isLit(va) ? litVal(va) === 0 || litVal(va) !== litVal(va) : nullishConst(va) ? true : null
   const runs = falsy === null ? null : op === '??' ? !isLit(va) : falsy !== and
-  if (runs === false) { markDropped(b); return bool ? own : held(va) }
+  if (runs === false) { markDropped(b); return bool ? own : va }
   const right = under(when(and), b)
-  if (runs) return held(right)
-  const test = bool ? va : op === '??' ? typed(['i32.eqz', isNullish(tee(va))], 'i32')
-    : valTypeOf(a) === VAL.BIGINT ? truthyIR(tee(va)) : truthOf(a, tee(va))
+  if (runs) return right
+  const test = bool ? va : op === '??' ? typed(['i32.eqz', isNullish(tee(va))], 'i32') : truthOf(a, tee(va))
   return and ? choose(test, right, own) : choose(test, own, right)
 }
 
@@ -2142,7 +2139,7 @@ function stagedOperands(node, run) {
   for (const [n, convert] of [[node[1], false], [node[2], primitiveKind(view, node[2]) && !mayBeBigint(view, node[2])]]) {
     // (a BigInt the run tells is held in its box: a local's read has no other way to tell it)
     const given = emit(n)
-    let ir = typeof given?.bigintFork === 'function' ? taggedBigint(given, n) : given
+    let ir = typeof given?.bigintFork === 'function' ? taggedBigint(given) : given
     if (!Array.isArray(ir) || (ir.type !== 'f64' && ir.type !== 'i32' && ir.type !== 'i64')) return null
     if (convert) ir = toNumF64(n, ir)
     const local = escLocal(ir.type, STAGE_TAG)
@@ -2173,7 +2170,7 @@ function emitNode(node, expect) {
     // explicit mask `node & 0xFFFFFFFFFFFFFFFFn`. Decimal form (vs. the prior
     // unsigned-hex dance) is enough now that watr's optimize.js getConst
     // handles signed strings correctly (4.6.8 W5 fix).
-    return typed(['f64.reinterpret_i64', ['i64.const', BigInt.asUintN(64, node).toString()]], 'f64')
+    return rawBigInt(typed(['f64.reinterpret_i64', ['i64.const', BigInt.asUintN(64, node).toString()]], 'f64'))
   }
   if (typeof node === 'number') return emitNum(node)
   if (typeof node === 'string') {
@@ -2238,12 +2235,9 @@ function emitNode(node, expect) {
           // the boundary wrapper's rule before boxing for the closure ABI:
           // f64.ne(boxedFalse, 0) would incorrectly turn false into true.
           const boolResult = !ptrResult && func?.valResult === VAL.BOOL && !func?.valResultMayBeUndefined
-          // A raw-i64 result (a direct-only BigInt function's contract) is
-          // boxed here, once, at the producer: the closure ABI's slot is an
-          // any slot, where a BigInt is a PTR.BIGINT cell (a boxed contract's
-          // result is already one, its return edges convert every tail).
-          const rawBigintResult = !ptrResult && !boolResult && resType === 'f64' &&
-            (ctx.plans.programIndex?.resultContract(func) ?? ctx.summary?.resultContract(node))?.carrier === CARRIER.RAW_I64
+          // A BigInt the function hands back in its bits (ir/bigint.js returnsBits)
+          // is boxed here: the closure ABI's slot holds a value of any kind.
+          const rawBigintResult = !ptrResult && !boolResult && resType === 'f64' && returnsBits(func)
           const wrapped = ptrResult
             ? `(call $__mkptr (i32.const ${valKindToPtr(func.sig.ptrKind)}) (i32.const ${func.sig.ptrAux ?? 0}) ${callExpr})`
             : boolResult
@@ -2327,7 +2321,7 @@ function emitNode(node, expect) {
   // the unsigned-64 decimal (BigInt.asUintN(64,·) semantics, computed via
   // bignum.js's limb arithmetic at parse time — no host BigInt, no ambiguity),
   // passed straight to i64.const — no in-kernel re-parse needed.
-  if (op === 'bigint') return typed(['f64.reinterpret_i64', ['i64.const', node[1]]], 'f64')
+  if (op === 'bigint') return rawBigInt(typed(['f64.reinterpret_i64', ['i64.const', node[1]]], 'f64'))
 
   // Self-describing NaN literal — same reason bigints are self-describing: a raw NaN
   // number is NaN-boxing-ambiguous and degrades to 0 across the self-compile kernel's

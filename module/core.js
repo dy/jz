@@ -22,7 +22,7 @@ import print from 'watr/print'
  * @module core
  */
 
-import { typed, asF64, asI32, asI64, NULL_NAN, UNDEF_NAN, TOMB_NAN, FALSE_NAN, TRUE_NAN, temp, tempI32, usesDynProps, ptrOffsetIR, ptrTypeEq, boxedPtrTypeEq, isNullish, isUndef, valKindToPtr, undefExpr, cloneIR, boxBigInt, unboxBigInt, ownBigintBox, throwTypeErrorIR, throwCodeIR, valueTruthyIR, numberNanIR, numberCarrierIR, lenWord, capWord } from '../src/ir.js'
+import { typed, asF64, asI32, asI64, NULL_NAN, UNDEF_NAN, TOMB_NAN, FALSE_NAN, TRUE_NAN, temp, tempI32, usesDynProps, ptrOffsetIR, ptrTypeEq, boxedPtrTypeEq, isNullish, isUndef, valKindToPtr, undefExpr, cloneIR, boxBigInt, unboxBigInt, rawBigInt, taggedBigint, behind, flatSlotRead, throwTypeErrorIR, throwCodeIR, valueTruthyIR, numberNanIR, numberCarrierIR, lenWord, capWord } from '../src/ir.js'
 import { emit, storedValue, deps, general, wat } from '../src/bridge.js'
 import { valTypeOf } from '../src/kind.js'
 import { ACCESSOR_GET, COMPARE_OPS, isBrand, isArrayIndexKey, callNode } from '../src/ast.js'
@@ -2081,7 +2081,8 @@ export default (ctx) => {
   // `obj`: the receiver expression, whose layouts mark the load for the optimizer's alias
   // test (src/ir/mem-alias.js); a packed union cell's read stays unmarked.
   // `word`: what the slot census holds the slot to (SLOT_WORD, SLOT_EITHER_WORD, 0).
-  function emitSchemaSlotRead(baseExpr, idx, word, bigintProven, obj = null) {
+  // `bits`: it holds BigInts in their bits (module/schema.js slotBits), and the read says so.
+  function emitSchemaSlotRead(baseExpr, idx, word, bits, obj = null) {
     // An unboxed proven-non-ARRAY pointer (a structInline element cell, a narrowed local)
     // reaches ptrOffsetIR raw so it returns the offset directly — no `__ptr_offset` call.
     // Pre-boxing via asF64 strips ptrKind and forces every field read onto the call path
@@ -2092,10 +2093,7 @@ export default (ctx) => {
       : (baseExpr?.type === 'f64' ? baseExpr : asF64(baseExpr))
     // Packed i32 cells (structInline + inlineCellI32, flag rides the cursor
     // node): the field IS a raw i32 at +idx*4 — one i32.load, no trunc_sat.
-    // A BIGINT slot is never i32-certain (census invariant, program-facts.js
-    // analyzeSchemaSlotIntCertain) and inlineCellI32 requires EVERY slot
-    // i32-certain — bigintProven and cellI32 are mutually exclusive by
-    // construction, so this arm never needs to consult bigintProven at all.
+    // (every slot of such a layout is i32-certain, so none holds a BigInt)
     if (baseExpr?.cellI32) return typed(packedI32.ops.load(ptrOffsetIR(base, VAL.OBJECT), idx), 'i32')
     const load = markField(ctx.abi.object.ops.load(ptrOffsetIR(base, VAL.OBJECT), idx), obj, idx)
     // Strict-int32 slot (ctx.schema.slotI32CertainAt — every censused write is
@@ -2110,29 +2108,7 @@ export default (ctx) => {
     // with no test, and a sum of such under ToInt32 adds words (ir/numeric.js hullWord,
     // narrowI32).
     if (word === SLOT_EITHER_WORD) return Object.assign(typed(load, 'f64'), { numHull: EITHER_WORD_HULL })
-    // CARRIER PROGRAM §15/§16: the third read surface Slice 3's arm inventory
-    // never enumerated. A PROVEN-BIGINT slot (ctx.schema.slotBigintProvenAt/
-    // BySid, module/schema.js — every write to this slot is proven BIGINT
-    // AND the schema's write side boxes it) is UNCONDITIONALLY boxed by
-    // construction (module/object.js's literal/spread construction, this
-    // file's dot-assign and structInline element-store arms all derive from
-    // the SAME per-schema fact) — a static read may unbox it directly instead
-    // of handing a registry-only box pointer to every consumer as if it were
-    // the field's raw value (the original §15 corruption: `LAYOUT.
-    // NAN_PREFIX_BITS`'s bare f64.load fed a boxed pointer's own bits straight
-    // into arithmetic). Returns the raw i64 payload — typed 'i64', mirroring
-    // readI64/unboxBigInt's own convention (src/ir.js): a generic consumer
-    // (asF64) reinterprets those bits into the SAME opaque f64 carrier every
-    // OTHER unboxed BigInt value uses by default in this compiler, and any
-    // consumer that reaches a genuine W-sink re-boxes fresh via carrierF64's
-    // unconditional inline-expression fallback (this `.` node is an Array,
-    // valTypeOf resolves BIGINT via slotVT) — exactly how every other inline
-    // BIGINT expression already round-trips. UNPROVEN reads (bigintProven
-    // false) fall through unchanged: the box keeps flowing as an opaque f64
-    // value, which registry-aware consumers ($__dyn_get/$__typeof/$__to_num/
-    // $__eq) already handle correctly per Slice 3.
-    if (bigintProven) return unboxBigInt(typed(load, 'f64'))
-    return typed(load, 'f64')
+    return bits ? rawBigInt(typed(load, 'f64')) : typed(load, 'f64')
   }
 
   // Top 32 bits of the i64 NaN-box carrier: NAN_PREFIX | PTR tag (TAG_SHIFT=47)
@@ -2283,34 +2259,7 @@ export default (ctx) => {
     // has no way to know the forwarding check is dead here — so this inlines
     // the same extraction __ptr_offset itself would perform for an OBJECT tag.
     const off = ['i32.wrap_i64', ['i64.and', bits, ['i64.const', LAYOUT.OFFSET_MASK]]]
-    // CARRIER PROGRAM §15/§16 (verified, not threaded — unlike emitSchemaSlotRead's
-    // other call sites): `slow()` is a GENUINE dynamic dispatch whose receiver
-    // could be any schema or none — it always returns the box itself (a valid
-    // NaN-boxed f64), never an unboxed payload, because a registry-aware reader
-    // can't statically prove a uniform kind. `fast`, below, must produce the
-    // exact SAME representation: a wasm `if` requires both arms to share one
-    // value type, and any downstream consumer of this merged result (readI64,
-    // carrierF64) needs ONE consistent contract across both arms, not "box on
-    // miss, raw payload on hit". So even when guard.sid/guard.slot IS a proven-
-    // BIGINT-boxed slot (ctx.schema.slotBigintProvenBySid), `fast`'s plain load
-    // is already correct AS-IS: it returns the box, matching `slow()` exactly —
-    // no unbox belongs here. (A future dedicated arm COULD unbox both sides at
-    // once by wrapping the whole `if` post-hoc, but no such consumer exists
-    // today — left as a documented no-op rather than adding unused plumbing.)
-    // CONSERVATIVE PAIRING (coordinator ruling, .work/archive/context-sensitivity-
-    // survey.md) — re-verified, explicitly excluded, not just left alone:
-    // this arm's OWN output stays box-or-raw either way (unchanged above),
-    // and the new dispatch lives one layer up, at readI64 (src/ir.js) — it
-    // consults the ORIGINAL source AST node (`.prop`), not which internal
-    // branch (this guard, or a plain schema read) produced the value, so a
-    // guarded read's combined fast/slow result is already covered by readI64
-    // once IT fires — no separate wiring needed here. It structurally never
-    // fires for THIS site's own `obj` though: readI64's predicate needs
-    // `obj` itself bound to a resolvable schemaId (ctx.schema.slotBigintBoxedAt),
-    // and this whole function only runs when `obj`'s kind is fully unknown
-    // (emitPropAccess's `vt == null` branch) — the same "structural fallback
-    // gets false" scope-out §16 already established for the chain-receiver
-    // case, not a new gap.
+    // (the arms join as a slot of any kind holds a value: the hit's BigInt is in its box, as the dynamic read's)
     const fast = schemaValueIR(cloneIR(va), guard.slot, typed(ctx.abi.object.ops.load(off, guard.slot), 'f64'), guard.sid)
     const ir = typed(['if', ['result', 'f64'],
       cond,
@@ -2480,9 +2429,7 @@ export default (ctx) => {
   // varName-bound `let o = {a:1}; o.a` case already resolves via
   // ctx.schema.idOf), `takeLiteralTarget()` is null at that literal's real
   // construction, so `schemaId` there is ALWAYS `litId` too — no merge-schema
-  // branch to reproduce. CARRIER PROGRAM §15/§16: lets the literal fast path
-  // consult ctx.schema.slotBigintProvenBySid the same as every other
-  // emitSchemaSlotRead call site.
+  // branch to reproduce. The literal fast path asks its slots' form of it.
   function literalSid(obj) {
     const lit = literalAst(obj)
     if (!lit) return null
@@ -2517,16 +2464,16 @@ export default (ctx) => {
     if (k == null || summaryTagOf(k) !== K.OBJECT || (typeof obj === 'string' ? lookupValType(obj) : valTypeOf(obj)) !== VAL.OBJECT) return null
     const layouts = view.shapesOfExpr(obj)
     if (!layouts?.length) return null
-    let slot = -1, i32Certain = false, bigintProven = false
+    let slot = -1, i32Certain = false, bits = false
     for (const sid of layouts) {
       const i = ctx.schema.list[sid]?.indexOf(prop) ?? -1
       if (i < 0 || (slot >= 0 && i !== slot)) return null
       const fk = ctx.summary.fieldKind?.(sid, prop), numberOnly = fk != null && summaryTagOf(fk) === K.NUMBER && !isNullable(fk)
-      const c = numberOnly && !!ctx.schema.slotI32CertainBySid?.(sid, prop), b = !!ctx.schema.slotBigintProvenBySid?.(sid, prop)
-      if (slot >= 0 && (c !== i32Certain || b !== bigintProven)) return null
-      slot = i; i32Certain = c; bigintProven = b
+      const c = numberOnly && !!ctx.schema.slotI32CertainBySid?.(sid, prop), b = ctx.schema.slotBits(sid, prop)
+      if (slot >= 0 && (c !== i32Certain || b !== bits)) return null
+      slot = i; i32Certain = c; bits = b
     }
-    return { slot, i32Certain, bigintProven }
+    return { slot, i32Certain, bits }
   }
   // `arr.prop` on an array whose record layout the receiver names
   // (src/compile/array-records.js): the slot read in place, the dynamic read
@@ -2603,7 +2550,7 @@ export default (ctx) => {
     // `({a:{b:1}}).a.b` where the receiver is anonymous. Spread sources
     // (`{...x}`) shift slot ordering and would need their own resolution.
     const slot = literalSlot(obj, prop)
-    if (slot >= 0) return emitSchemaSlotRead(va, slot, 0, ctx.schema.slotBigintProvenBySid?.(literalSid(obj), prop), obj)
+    if (slot >= 0) return emitSchemaSlotRead(va, slot, 0, ctx.schema.slotBits(literalSid(obj), prop), obj)
     // Receiver IR is an unboxed OBJECT pointer carrying its own schema (a
     // structInline element cell, a narrowed local): resolve the field's fixed
     // slot directly from `ptrAux` — more precise than the structural
@@ -2618,7 +2565,7 @@ export default (ctx) => {
       const fk = ctx.summary?.fieldKind?.(va.ptrAux, prop)
       const numberOnly = fk != null && summaryTagOf(fk) === K.NUMBER && !isNullable(fk)
       if (si >= 0) return emitSchemaSlotRead(va, si, numberOnly ? slotWordBySid(va.ptrAux, prop) : 0,
-        ctx.schema.slotBigintProvenBySid?.(va.ptrAux, prop), obj)
+        ctx.schema.slotBits(va.ptrAux, prop), obj)
     }
     let schemaIdx = typeof obj === 'string' ? ctx.schema.slotOf(obj, prop) : ctx.schema.slotOf(null, prop)
     // Anonymous packed-union projections retain their admitted layout after
@@ -2658,9 +2605,7 @@ export default (ctx) => {
       if (common) {
         const base = typed(['i32.wrap_i64', ['i64.reinterpret_f64', va]], 'i32')
         base.ptrKind = VAL.OBJECT
-        const load = emitSchemaSlotRead(base, common.slot, common.i32Certain ? SLOT_WORD : 0, false, obj)
-        // (the union's storage is boxed even where its common slot holds nothing but a BigInt)
-        return common.bigintProven ? ownBigintBox(load) : load
+        return emitSchemaSlotRead(base, common.slot, common.i32Certain ? SLOT_WORD : 0, common.bits, obj)
       }
     }
     // No object the receiver may be ever holds the name: undefined, the
@@ -2692,7 +2637,7 @@ export default (ctx) => {
         if (va.cellI32) { base.cellI32 = true; base.unionKey = va.unionKey }
       }
       return emitSchemaSlotRead(base, schemaIdx, slotWordAt(obj, prop),
-        typeof obj === 'string' && ctx.schema.slotBigintProvenAt?.(obj, prop), va?.cellI32 ? null : obj)
+        typeof obj === 'string' && ctx.schema.slotBits(ctx.schema.idOf(obj), prop), va?.cellI32 ? null : obj)
     }
     if (typeof obj === 'string') {
       const vt = lookupValType(obj)
@@ -2947,15 +2892,13 @@ export default (ctx) => {
     return layouts.filter(sid => ctx.schema.list[sid]?.includes(getter)
       || (brand => brand != null && classes?.get(brand)?.methods.has(getter))(ctx.schema.brandOf?.(sid))).length
   }
-  // (a member's value, a BigInt in its box as any slot's: ir/bigint.js isTaggedAccess)
-  const getterAnswer = (call) => valTypeOf(call) === VAL.BIGINT ? storedValue(call) : emit(call)
   const slotAccessorRead = (obj, getter, prop) => {
     // a schema carrying the slot resolves statically, a binding whose object
     // literal's accessor a `delete` may have removed dynamically (collection.js __view_find)
     if ((typeof obj === 'string' && ctx.schema.idOf(obj) != null && ctx.schema.slotOf(obj, getter) >= 0
           && !(ctx.types.anyDelete && ctx.transform.literalAccessorNames?.has(prop)))
         || (Array.isArray(obj) && ctx.schema.list[literalSid(obj)]?.includes(getter)))
-      return getterAnswer(['()', ['.', obj, getter]])
+      return emit(['()', ['.', obj, getter]])
     // a literal without the slot cannot have gained one, nor can a schema
     // unless a derived class installs the slot dynamically, nor a
     // scalar-replaced literal; anything else probes
@@ -2984,7 +2927,7 @@ export default (ctx) => {
     try {
       const node = emit(['?:', ['===', ['typeof', ['.', recv, getter]], ['str', 'function']],
         ['()', ['.', recv, getter]], ['__raw_prop', recv, prop]])
-      return pre.length ? typed(['block', ['result', 'f64'], ...pre, asF64(node)], 'f64') : node
+      return pre.length ? behind(pre, asF64(node)) : node
     } finally { if (recv !== obj) view?.unalias(recv) }
   }
   // Lowered classes have instance methods, so their prototype reflection is
@@ -3108,7 +3051,7 @@ export default (ctx) => {
         copyReceiverFacts(obj, t)
         view?.alias(t, obj, false)
         let read
-        try { read = asF64(dotRead(t, prop, false, true)) } finally { view?.unalias(t) }
+        try { read = asF64(taggedBigint(dotRead(t, prop, false, true))) } finally { view?.unalias(t) }
         return typed(['block', ['result', 'f64'], ['local.set', `$${t}`, held], ['local.set', `$${own}`, read],
           ['if', ['result', 'f64'], ['i32.and', ptrTypeEq(recv(), PTR.CLOSURE), isUndef(typed(['local.get', `$${own}`], 'f64'))],
             ['then', member], ['else', ['local.get', `$${own}`]]]], 'f64')
@@ -3147,7 +3090,7 @@ export default (ctx) => {
         const value = asF64(receiver)
         const t = temp()
         if (absentOnly && (present || value.presentRead === true))
-          return typed(['block', ['result', 'f64'], ['local.set', `$${t}`, value], asF64(readHoistedProp(obj, prop, t, raw, receiver))], 'f64')
+          return behind([['local.set', `$${t}`, value]], asF64(readHoistedProp(obj, prop, t, raw, receiver)))
         // The block emitter holds a name checked here present past this statement.
         if (typeof obj === 'string') (ctx.func.checkedRecv ??= []).push(obj)
         // A receiver whose only missing value is absence tests for undefined alone.
@@ -3168,7 +3111,7 @@ export default (ctx) => {
         try { read = readHoistedProp(obj, prop, same ? obj : t, raw, receiver) } finally { view?.release(obj, held) }
         const test = same ? [['if', missing(value), ['then', ['drop', throwTypeErrorIR()]]]]
           : [['local.set', `$${t}`, value], ['if', missing(typed(['local.get', `$${t}`], 'f64')), ['then', ['drop', throwTypeErrorIR()]]]]
-        const float = typed(['block', ['result', 'f64'], ...test, asF64(read)], 'f64')
+        const float = behind(test, asF64(read))
         // A field that is a word stays one past its receiver's test (emitSchemaSlotRead's
         // `wordOf`): an integer consumer takes the word, a float one the load.
         return read.wordOf == null ? float : Object.assign(typed(['block', ['result', 'i32'], ...test, read], 'i32'), { wordOf: float })
@@ -3178,7 +3121,7 @@ export default (ctx) => {
     const flatR = typeof obj === 'string' ? ctx.func.flatObjects?.get(obj) : null
     if (flatR) {
       const fi = flatR.names.indexOf(prop)
-      if (fi >= 0) return typed(['local.get', `$${obj}#${fi}`], 'f64')
+      if (fi >= 0) return flatSlotRead(obj, fi)
     }
 
     // String-buffer SRoA: `line.length` where `line` dissolved into raw
@@ -3197,7 +3140,7 @@ export default (ctx) => {
       }
       const idx = ctx.schema.slotOf(obj, prop)
       if (idx >= 0) return emitSchemaSlotRead(emit(obj), idx, slotWordAt(obj, prop),
-        ctx.schema.slotBigintProvenAt?.(obj, prop))
+        ctx.schema.slotBits(ctx.schema.idOf(obj), prop))
     }
 
     if (prop === 'length') {

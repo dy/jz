@@ -1284,9 +1284,8 @@ export function assemble(ast, profiler) {
     for (let tag = 1; tag < fieldTags.length; tag++) if (hasTag(k, tag)) mask |= fieldTags[tag]
     const tag = tagOf(k), param = paramOf(k)
     const detail = (tag === K.TYPED || tag === K.OBJECT) && param !== UNKNOWN ? param : -1
-    const boxed = ctx.schema.slotBigintBoxedBySid(sid, prop)
-    const raw = ctx.schema.slotRawBigint.get(sid)?.has(i) || (tag === K.BIGINT && !boxed)
-    const integer = raw ? (mask === (1 << PTR.BIGINT) && !boxed ? 4 : 8)
+    // (4: a BigInt in its bits, which the host reads and writes as they are)
+    const integer = ctx.schema.slotBits(sid, prop) ? 4
       : ctx.schema.slotI32Certain.get(sid)?.[i] ? 2 : ctx.schema.slotIntCertain.get(sid)?.[i] ? 1 : 0
     return [k && k !== ANY ? mask : FIELD.ANY, detail, integer]
   }))

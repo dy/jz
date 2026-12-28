@@ -6,7 +6,7 @@
 
 import { ctx, err } from '../../ctx.js'
 import {
-  asF64, asI32, asI64, boxBigInt, ownBigintBox, fromI64, rawBigInt, isConst, holdsBits, readI64, readVar, temp, tempI32, toNumF64, typed, writeVar,
+  asF64, asI32, asI64, boxBigInt, fromI64, rawBigInt, isConst, holdsBits, readI64, readVar, temp, tempI32, toNumF64, typed, writeVar,
 } from '../../ir.js'
 import { valTypeOf } from '../../kind.js'
 import { VAL } from '../../reps.js'
@@ -78,8 +78,7 @@ export const incdecOps = {
       : emit([update[0], update[1], old])
     const stored = flag ? whereNew(asF64(next), flag) : next
     const result = typed(['block', ['result', 'f64'], ['drop', asF64(stored)], ['local.get', `$${old}`]], 'f64')
-    if (valTypeOf(update) === VAL.BIGINT) return bigintResult(asI64(result))
-    return ctx.plans.bigint ? ownBigintBox(result) : result
+    return valTypeOf(update) === VAL.BIGINT ? bigintResult(asI64(result)) : result
   },
   // === Increment/Decrement ===
   // The optional old-value local belongs to the postfix wrapper above.
@@ -99,11 +98,7 @@ export const incdecOps = {
       const stepped = [`i64.${fn}`, saveBigint(readI64(name, v), old), ['i64.const', 1]]
       return writeVar(name, holdsBits(name) ? fromI64(stepped) : boxBigInt(stepped), void_)
     }
-    if (mayBeBigint(name)) {
-      // (the step's value is the stored one: a box where it is a BigInt, as the step itself says)
-      const stepped = writeVar(name, numericStep(name, fn, old), void_)
-      return void_ ? stepped : ownBigintBox(stepped)
-    }
+    if (mayBeBigint(name)) return writeVar(name, numericStep(name, fn, old), void_)
     // The step takes the binding's number: one that may hold a missing value
     // steps from NaN, not from the payload of its undefined.
     // A Number's step is its sum written back, the one emitter of a binding's own write (emit/assignment.js).

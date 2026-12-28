@@ -37,7 +37,7 @@ import { sitesOn } from './core/stub-log.js'
 import { provenTable, keyForm } from './collection/forms.js'
 import { arrArg, makeCallback } from './array/callback.js'
 import { demandHostReceiver, mayHoldHostValue } from '../src/compile/func-exports.js'
-import { ENUM_DATA, ENUM_GET, ownKeys, presentKeys, inheritingSids, viewsOn, accessorTable, hasSchemaRow } from './schema.js'
+import { ENUM_DATA, ENUM_GET, bitSlots, ownKeys, presentKeys, inheritingSids, viewsOn, accessorTable, hasSchemaRow } from './schema.js'
 import { ACCESSOR_CALL } from '../src/compile/emit/accessor-call.js'
 
 const SSO_BIT_I64 = ssoBitI64Hex()
@@ -318,7 +318,8 @@ export default (ctx) => {
   const errorSidTest = (sid) => [...ctx.schema.errorSidEntries().keys()]
     .map(id => `(i32.eq ${sid} (i32.const ${id}))`).reduce((a, b) => `(i32.or ${a} ${b})`, '(i32.const 0)')
   deps({
-    __schema_value: [],
+    __schema_value: () => bitSlots().length ? ['__schema_bits', '__box_bigint'] : [],
+    __schema_bits: [],
     __schema_slot: ['__key_eq', '__str_hash'],
     __schema_slot_h: ['__key_eq'],
     __view_find: ['__key_eq'],
@@ -418,7 +419,7 @@ export default (ctx) => {
     ],
     __dyn_get_or: ['__dyn_get'],
     __dyn_set: () => [...(ctx.schema.regexSids.size ? ['__regex_prop', '__throw_regex_readonly'] : []), '__dyn_set_own', '__is_nullish', '__key_eq', '__is_str_key', '__to_key', '__arr_set_idx_ptr', '__arr_set_length', '__str_arr_idx', ...(ctx.linkDemand.typedProperties ? ['__typed_key_idx', '__typed_set_idx_tagged'] : [])],
-    __dyn_set_own: () => [...viewDeps('__view_set'), ...(hasDurableReset() && ctx.types.anyDelete ? ['__durable_words_snap'] : []), ...(recordsOn() ? ['__rec_slot', '__rec_put', '__rec_hash'] : []), ...(ctx.linkDemand.external ? ['__ext_set'] : []), ...(hasDurableReset() ? ['__durable_obj_snap'] : []), '__schema_slot', '__hash_new', '__hash_new_small', '__ihash_get_local', '__ihash_set_local', '__hash_set_local', '__ptr_offset', '__ptr_offset_fwd', '__is_nullish', '__key_eq', '__ptr_aux', '__obj_props'],
+    __dyn_set_own: () => [...(bitSlots().length ? ['__schema_bits'] : []), ...viewDeps('__view_set'), ...(hasDurableReset() && ctx.types.anyDelete ? ['__durable_words_snap'] : []), ...(recordsOn() ? ['__rec_slot', '__rec_put', '__rec_hash'] : []), ...(ctx.linkDemand.external ? ['__ext_set'] : []), ...(hasDurableReset() ? ['__durable_obj_snap'] : []), '__schema_slot', '__hash_new', '__hash_new_small', '__ihash_get_local', '__ihash_set_local', '__hash_set_local', '__ptr_offset', '__ptr_offset_fwd', '__is_nullish', '__key_eq', '__ptr_aux', '__obj_props'],
     __arr_set_num: ['__arr_set_idx_ptr', '__dyn_set_own', '__to_str'],
     __obj_props: ['__ihash_get_local', '__is_nullish', '__ptr_type'],
     __dyn_move: ['__ihash_get_local', '__ihash_set_local', '__is_nullish'],
@@ -1952,9 +1953,16 @@ export default (ctx) => {
       (local.set $i (i32.add (local.get $i) (i32.const 1)))
       (br $scan)))
     (i32.const -1))` }
-  // Only compile-time schema slots can be raw Numbers. Runtime schemas use
+  // Whether a layout's slot holds a BigInt in its bits (module/schema.js slotBits): what the runtime's own reader and
+  // writer of a slot, which know the object alone, ask. Linked where the program has such a slot.
+  ctx.core.stdlib.__schema_bits = () => `(func $__schema_bits (param $obj i64) (param $slot i32) (result i32)
+    (local.set $slot (i32.or (local.get $slot) (i32.shl (i32.and (i32.wrap_i64 (i64.shr_u (local.get $obj) (i64.const ${LAYOUT.AUX_SHIFT}))) (i32.const ${LAYOUT.AUX_MASK})) (i32.const 16))))
+    ${bitSlots().map(at => `(i32.eq (local.get $slot) (i32.const ${at}))`).reduce((a, b) => `(i32.or ${a} ${b})`, '(i32.const 0)')})`
+  // Only compile-time schema slots can be raw Numbers, or BigInts in their bits. Runtime schemas use
   // ordinary generic storage; callers have already validated the slot index.
   ctx.core.stdlib.__schema_value = () => {
+    const boxed = bitSlots().length ? `(if (call $__schema_bits (local.get $obj) (local.get $slot))
+        (then (return (i64.reinterpret_f64 (call $__box_bigint (f64.reinterpret_i64 (local.get $value)))))))` : ''
     const n = ctx.schema.list.length, rows = [], offsets = new Uint32Array(n)
     let size = n * 4
     for (let sid = 0; sid < n; sid++) {
@@ -1965,7 +1973,9 @@ export default (ctx) => {
       }
       if (any) { offsets[sid] = size; size += row.length; rows.push(row) }
     }
-    if (!rows.length) return '(func $__schema_value (param i64) (param i32) (param $value i64) (result i64) (local.get $value))'
+    if (!rows.length) return `(func $__schema_value (param $obj i64) (param $slot i32) (param $value i64) (result i64)
+      ${boxed}
+      (local.get $value))`
     const bytes = new Uint8Array(size), data = new DataView(bytes.buffer)
     for (let i = 0; i < n; i++) data.setUint32(i * 4, offsets[i], true)
     let at = n * 4
@@ -1973,6 +1983,7 @@ export default (ctx) => {
     ctx.runtime.schemaNumberTable = bytes
     return `(func $__schema_value (param $obj i64) (param $slot i32) (param $value i64) (result i64)
       (local $sid i32) (local $row i32) (local $f f64)
+      ${boxed}
       (local.set $f (f64.reinterpret_i64 (local.get $value)))
       (if (f64.eq (local.get $f) (local.get $f)) (then (return (local.get $value))))
       (local.set $sid (i32.and (i32.wrap_i64 (i64.shr_u (local.get $obj) (i64.const ${LAYOUT.AUX_SHIFT}))) (i32.const ${LAYOUT.AUX_MASK})))
@@ -2240,6 +2251,9 @@ export default (ctx) => {
         (local.set $idx (call $__schema_slot (local.get $obj) (local.get $key)))
         (if (i32.ge_s (local.get $idx) (i32.const 0))
           (then
+            ${bitSlots().length ? `(if (call $__schema_bits (local.get $obj) (local.get $idx))
+              (then (i64.store (i32.add (local.get $off) (i32.shl (local.get $idx) (i32.const 3))) (i64.load (i32.wrap_i64 (local.get $val))))
+                (return (local.get $val))))` : ''}
             ${ctx.types.anyDelete ? `(local.set $dmask ${deletedMaskWat('$off')})
             (local.set $oldval (i64.load (i32.add (local.get $off) (i32.shl (local.get $idx) (i32.const 3)))))
             (local.set $reinsert ${deletedSlotWat('$dmask', '$idx', '$oldval')})` : ''}

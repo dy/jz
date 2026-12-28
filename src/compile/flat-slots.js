@@ -9,6 +9,7 @@ import { ctx } from '../ctx.js'
 import { staticIndexKey } from '../static.js'
 import { isLiteralStr } from '../ast.js'
 import { BIGINT, NUMBER } from '../summary/kind.js'
+import { rawBigInt, typed } from '../ir/tag.js'
 
 /** The slot a read or write of a flat (SRoA) literal names: `o.k`, `o['k']`
  *  or `a[2]` where the binding dissolved into `name#i` locals
@@ -31,6 +32,12 @@ export const flatSlotRaw = (name, key) => {
   const view = i >= 0 ? ctx.summary?.at(ctx.func.current) : null
   return !!view && flat.values[i] !== undefined && view.kindOfExpr(flat.values[i]) === BIGINT &&
     (flat.writes?.get(key) ?? []).every(w => view.kindOfExpr(w) === BIGINT)
+}
+
+/** The read of the slot `i` of the flat literal `name`: a raw one's says that it is a BigInt's bits. */
+export const flatSlotRead = (name, i) => {
+  const read = typed(['local.get', `$${name}#${i}`], 'f64')
+  return flatSlotRaw(name, ctx.func.flatObjects.get(name).names[i]) ? rawBigInt(read) : read
 }
 
 /** A read of a flat slot is a Number's and nothing else's, by the summary: it takes a NaN of any bits. */

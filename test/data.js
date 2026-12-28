@@ -5242,11 +5242,9 @@ test('result carriers: an any parameter keeps JS semantics through a local copy'
 })
 
 // A BigInt field read through an object that is one of several layouts, the
-// field in a slot of its own in each: joined layouts hold their BigInts boxed,
-// and a reader that takes the raw bits unboxes (ir/bigint.js
-// isSchemaSlotBigintPossible; module/schema.js slotBigintBoxedIn). It took the
-// box's own bits for the payload: `o.n === 4n` false, `String(o.n)` a number
-// near 2^63, at every level.
+// field in a slot of its own in each: joined layouts hold their BigInts boxed
+// (module/schema.js slotBits), and the reader took the box's own bits for the
+// payload: `o.n === 4n` false, `String(o.n)` a number near 2^63, at every level.
 test('bigint: a field read through an object of several layouts is unboxed', () => {
   const two = 'c ? { n: 1n, y: 2 } : { y: 3, n: 4n }'
   const src = `const l = [{ n: 1n, y: 2 }, { y: 3, n: 4n }]
@@ -5275,9 +5273,9 @@ test('bigint: a field read through an object of several layouts is unboxed', () 
 
 // A local set from an array's element holds the element's box (a generic slot's
 // BigInt is one), and the flow then knows the name a BigInt: `m++` stepped the
-// box's own bits. The write marks the binding (ir/bigint.js
-// applyBindingWriteAction), and the step of such a binding is the generic one,
-// which reads through the box and stores one (emit/incdec.js). The step's own
+// box's own bits. What a binding holds is told by all it is ever given
+// (ir/bigint.js holdsBits), and the step of one that holds a box reads through
+// it and stores one (emit/incdec.js). The step's own
 // value (`const was = m++`, `String(++m)`) is a BigInt or a Number by the value
 // it meets: the emitter gives it no type where it has none for the operand
 // (kind/val-type-of.js), and a binding that takes it may hold a box.

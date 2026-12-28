@@ -42,7 +42,7 @@ export function emitResult(expr) {
   const mixed = boxes && hasAmbiguousBoolMerge(expr)
   let ir = mixed ? emitIdentitySafe(expr) : emit(expr)
   // (a BigInt in its bits where the function answers nothing else, as its contract tells its callers)
-  ir = ctx.func.bitsResult ? bitsOf(ir, expr) : taggedBigint(ir, expr)
+  ir = ctx.func.bitsResult ? bitsOf(ir) : taggedBigint(ir)
   if (tagged && val === VAL.BOOL && ctx.func.valResultMayBeUndefined) ir = nullableBoolBoxIR(ir)
   if (tagged && (ctx.func.boxedResult || val !== VAL.NUMBER || ctx.func.valResultMayBeUndefined)) ir = numberCarrierIR(expr, ir)
   if (pk != null) return asPtrOffset(ir, pk)

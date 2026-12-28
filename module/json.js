@@ -24,7 +24,7 @@ import { throwErrorWat } from './core/error-object.js'
 import { errorCodeLiteral, ERR } from '../err-codes.js'
 import { canonicalKeyOrder } from '../src/ast.js'
 import { walkObjectProperties } from './object.js'
-import { ENUM_DATA, ENUM_GET, viewsOn, enumViewsOn, hasSchemaRow } from './schema.js'
+import { ENUM_DATA, ENUM_GET, bitSlots, viewsOn, enumViewsOn, hasSchemaRow } from './schema.js'
 import { ACCESSOR_CALL } from '../src/compile/emit/accessor-call.js'
 import { TO_JSON } from '../src/compile/emit/to-json.js'
 import { typedClassDefines } from '../src/member-uses.js'
@@ -860,10 +860,13 @@ export default (ctx) => {
             ['else', ['call', '$__json_val', ['local.get', '$pv']]]]]]]]]
     const at = base => ['i64.load', ['i32.add', ['local.get', base], ['i32.shl', ['local.get', '$i'], ['i32.const', 3]]]]
     // a number answers itself; a box asks the layout whether it is a raw Number's bits
+    // (every slot asks where one may hold a BigInt's bits, which spell a number: module/schema.js slotBits)
+    const asked = () => ['call', '$__schema_value', ['local.get', '$val'], ['local.get', '$i'], ['local.get', '$sv']]
     const value = () => ['block', ['result', 'i64'], ['local.set', '$sv', at('$off')],
-      ['if', ['result', 'i64'], ['f64.eq', ['f64.reinterpret_i64', ['local.get', '$sv']], ['f64.reinterpret_i64', ['local.get', '$sv']]],
-        ['then', ['local.get', '$sv']],
-        ['else', ['call', '$__schema_value', ['local.get', '$val'], ['local.get', '$i'], ['local.get', '$sv']]]]]
+      bitSlots().length ? asked()
+        : ['if', ['result', 'i64'], ['f64.eq', ['f64.reinterpret_i64', ['local.get', '$sv']], ['f64.reinterpret_i64', ['local.get', '$sv']]],
+          ['then', ['local.get', '$sv']],
+          ['else', asked()]]]
     const slotValue = () => !accessors ? value()
       : ['if', ['result', 'i64'], ['i32.eq', ['local.get', '$kind'], ['i32.const', ENUM_DATA]], ['then', value()],
         ['else', ['if', ['result', 'i64'], ['i32.eq', ['local.get', '$kind'], ['i32.const', ENUM_GET]],

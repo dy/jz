@@ -45,7 +45,7 @@ const PURE_I64 = new Set(['i64.const', 'i64.reinterpret_f64', 'f64.reinterpret_i
  *  summary's kind of a schema's field (`fieldKind`), the runtime's names
  *  (`includes`: `__ptr_type`, `__jp_obj`), and `icSite`, which declares an inline
  *  cache's two globals and answers its number. */
-export function devirtSchemaReads(fn, { schemas = null, schemasByProp = null, fieldKind = null, includes = null, icSite = null, hasSchemas = null } = {}, cfg = null) {
+export function devirtSchemaReads(fn, { schemas = null, schemasByProp = null, fieldKind = null, slotBits = null, includes = null, icSite = null, hasSchemas = null } = {}, cfg = null) {
   if (!Array.isArray(fn) || fn[0] !== 'func') return
   // (whether the program has a schema at all is asked as that: how many it has is no fact of a function that reads none)
   if (hasSchemas == null ? !schemas || !schemas.length : !hasSchemas) return
@@ -186,7 +186,9 @@ export function devirtSchemaReads(fn, { schemas = null, schemasByProp = null, fi
     // Schema loads enter the same generic carrier as the fallback call.
     // Raw Number slots need its domain conversion even when dispatch is inlined.
     const exactNumber = sid => fieldKind?.(sid, prop) === NUMBER
-    const numberField = withProp.some(({ id }) => exactNumber(id))
+    // (a slot of BigInts in their bits gives a box: module/collection.js __schema_value)
+    const converts = sid => exactNumber(sid) || slotBits?.(sid, prop) === true
+    const converting = withProp.some(({ id }) => converts(id))
     // `sids`: the schemas an arm loads for. Where they agree the conversion is
     // known there: none raw, nothing to do; all raw, the NaN canonicalized
     // inline (what `__schema_value` answers for such a slot).
@@ -194,7 +196,7 @@ export function devirtSchemaReads(fn, { schemas = null, schemasByProp = null, fi
     const slotLoad = (slot, sids = null) => {
       const load = ['i64.load', ['i32.add', ['i32.wrap_i64', recvBits()],
         typeof slot === 'number' ? ['i32.const', slot * 8] : ['i32.shl', slot, ['i32.const', 3]]]]
-      if (!numberField || sids && !sids.some(exactNumber)) return load
+      if (!converting || sids && !sids.some(converts)) return load
       if (sids?.every(exactNumber)) {
         if (!canonical) { canonical = `$__dsrn${id}`; newDecls.push(['local', canonical, 'i64']) }
         const value = () => ['f64.reinterpret_i64', ['local.get', canonical]]

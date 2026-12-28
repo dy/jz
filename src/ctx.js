@@ -634,7 +634,6 @@ export function reset(proto, globals, bridge) {
     dateSid: null,
     ensureDateSid: null,
     targetStack: [],
-    slotRawBigint: new Map(), // schemaId → Set<slot>: actual untagged BigInt stores
     slotIntLevels: new Map(),   // schemaId → Array<0|1|2|3 | undefined> — the int
                                 //   census's WORKING state (1 integral, 2 a word
                                 //   of either sign, 3 strict-int32). Consumers read

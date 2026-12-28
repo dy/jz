@@ -28,7 +28,7 @@ import { staticObjectProps, dictCapacity } from '../src/static.js'
 import { errorCodeLiteral, ERR, ERR_CLASS_NAMES } from '../err-codes.js'
 import { errorCallProps } from '../src/kind/shape.js'
 import { deletedMaskIR, deletedSlotIR, HEAP, DATA_VIEW_FLAG, nanPrefixHex, OBJECT_SCHEMA_HI_MASK, objectSchemaGuardHex } from '../layout.js'
-import { schemaValueIR, enumView, enumKeys, ownKeys, inheritingSids, viewsOn, enumViewsOn, ownViewsOn, ENUM_DATA, ENUM_GET, schemaRows } from './schema.js'
+import { schemaValueIR, slotStored, enumView, enumKeys, ownKeys, inheritingSids, viewsOn, enumViewsOn, ownViewsOn, ENUM_DATA, ENUM_GET, schemaRows } from './schema.js'
 import { ACCESSOR_CALL } from '../src/compile/emit/accessor-call.js'
 import { demandHostReceiver } from '../src/compile/func-exports.js'
 import { isGlobal } from '../src/ir/vars.js'
@@ -221,8 +221,7 @@ export default (ctx) => {
     // A class instance (brand) is never static data: each `new` is its own identity.
     let emitted
     if (runsOnce() && !ctx.types.anyDelete && neverWritten && !shadow && !brand && values.length >= 2 && values.length === schema.length && !ctx.memory.shared) {
-      // Static and runtime construction share the field storage contract:
-      // a dynamically readable BigInt cannot become a static raw slot.
+      // (each as its slot holds it, as the runtime path below stores it)
       emitted = values.map((v, i) => storedFieldValue(v, schemaId, names[i]))
       // asF64 folds i32.const → f64.const so int-literal values also qualify.
       const slots = emitted.map(v => extractF64Bits(v))
@@ -255,19 +254,6 @@ export default (ctx) => {
     const body = [
       ['local.set', `$${t}`, ['call', '$__alloc_hdr', ['i32.const', 0], ['i32.const', ctx.abi.object.ops.allocSlots(schema.length)]]],
     ]
-    // CARRIER PROGRAM §15/§16: the per-FIELD carrier derives from
-    // ctx.schema.slotBigintBoxedBySid (module/schema.js) — the per-SCHEMA
-    // census fact — instead of this literal's own raw `shadow`. A schemaId
-    // can be shared by a shadowed and a non-shadowed constructor; write and
-    // read (emitSchemaSlotRead, module/core.js) can only pair soundly at
-    // schema granularity, so a non-shadowed sibling of a schema that has ANY
-    // shadowed constructor boxes too — a rare, harmless cost, never a
-    // per-instance runtime tag guess. CARRIER_BOX-gated inside the helper
-    // (answers false when off); storedValue and storedValueNarrow are
-    // byte-identical to each other whenever the flag is off (both degrade to
-    // the same asF64/boolBoxIR fallback — see carrierF64/carrierF64Narrow,
-    // ir.js), so this substitution is a true no-op for the default build
-    // regardless of which branch the fact picks.
     const fieldStoredValue = (i) =>
       emitted ? emitted[i] : storedFieldValue(values[i], schemaId, names[i])
     for (let i = 0; i < values.length; i++)
@@ -765,8 +751,10 @@ export default (ctx) => {
       for (const e of enumEntries(sSchema)) {
         const slot = tSchema.indexOf(e.key)
         body.push(['local.set', `$${field}`, enumValue(e, ['local.get', `$${sBase2}`], ['local.get', `$${s}`], tSid == null || ctx.summary?.fieldKind(tSid, e.key) !== NUMBER)])
-        if (hasDurableReset()) body.push(durableObjSnapNode(tBase, fieldGet, slot))
-        body.push(ctx.abi.object.ops.store(['local.get', `$${tBase}`], slot, fieldGet))
+        // (a BigInt the field takes in its bits it keeps, as it keeps a number)
+        const value = slotStored(tSid, e.key, fieldGet)
+        if (hasDurableReset() && value === fieldGet) body.push(durableObjSnapNode(tBase, fieldGet, slot))
+        body.push(ctx.abi.object.ops.store(['local.get', `$${tBase}`], slot, value))
       }
     }
     body.push(['local.get', `$${t}`])
@@ -948,9 +936,13 @@ export default (ctx) => {
       ['local.set', `$${t}`, ['call', '$__alloc_hdr', ['i32.const', 0], ['i32.const', ctx.abi.object.ops.allocSlots(n)]]],
       ['local.set', `$${srcBase}`, ['call', '$__ptr_offset', ['i64.reinterpret_f64', ['local.get', `$${s}`]]]],
     ]
-    // Copy all properties from proto
-    for (let i = 0; i < n; i++)
-      body.push(ctx.abi.object.ops.store(['local.get', `$${t}`], i, ctx.abi.object.ops.load(['local.get', `$${srcBase}`], i)))
+    // Copy all properties from proto, each from its layout's form into the copy's (a class's instance has a layout of its own)
+    const from = ctx.schema.list.indexOf(schema)
+    for (let i = 0; i < n; i++) {
+      const load = ctx.abi.object.ops.load(['local.get', `$${srcBase}`], i)
+      body.push(ctx.abi.object.ops.store(['local.get', `$${t}`], i,
+        from === schemaId ? load : slotStored(schemaId, schema[i], schemaValueIR(['local.get', `$${s}`], i, load, from))))
+    }
     body.push(mkPtrIR(PTR.OBJECT, schemaId, ['local.get', `$${t}`]))
     return typed(['block', ['result', 'f64'], ...body], 'f64')
   }
@@ -1236,7 +1228,7 @@ function emitObjectSpread(props, _target = takeLiteralTarget()) {
           ['local.set', `$${src}`, ['call', '$__ptr_offset', ['i64.reinterpret_f64', ['local.get', `$${sv}`]]]])
         for (const e of view) {
           const ti = skip?.includes(e.key) ? -1 : schema.indexOf(e.key)
-          if (ti >= 0) body.push(ctx.abi.object.ops.store(['local.get', `$${t}`], ti, enumValue(e, ['local.get', `$${src}`], ['local.get', `$${sv}`], ctx.summary?.fieldKind(schemaId, e.key) !== NUMBER)))
+          if (ti >= 0) body.push(ctx.abi.object.ops.store(['local.get', `$${t}`], ti, slotStored(schemaId, e.key, enumValue(e, ['local.get', `$${src}`], ['local.get', `$${sv}`], ctx.summary?.fieldKind(schemaId, e.key) !== NUMBER))))
         }
         continue
       }
@@ -1248,16 +1240,10 @@ function emitObjectSpread(props, _target = takeLiteralTarget()) {
         if (ti < 0) continue
         const value = ctx.abi.object.ops.load(['local.get', `$${src}`], si)
         body.push(ctx.abi.object.ops.store(['local.get', `$${t}`], ti,
-          ctx.summary?.fieldKind(schemaId, sSchema[si]) === NUMBER ? value : schemaValueIR(['local.get', `$${sv}`], si, value)))
+          slotStored(schemaId, sSchema[si], ctx.summary?.fieldKind(schemaId, sSchema[si]) === NUMBER ? value : schemaValueIR(['local.get', `$${sv}`], si, value))))
       }
     } else if (Array.isArray(p) && p[0] === ':') {
       const ti = schema.indexOf(p[1])
-      // CARRIER PROGRAM §15/§16 (see the plain-literal construction's own
-      // comment above, ~line 220): schema-wide fact instead of an
-      // unconditional box — a schema shared by a shadowed spread/literal
-      // elsewhere still boxes here even when THIS particular spread target
-      // isn't itself shadowed. No-op under CARRIER_BOX=off (storedValue and
-      // storedValueNarrow are byte-identical then).
       if (ti >= 0) body.push(ctx.abi.object.ops.store(['local.get', `$${t}`], ti,
         storedFieldValue(p[2], schemaId, p[1])))
     }

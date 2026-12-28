@@ -540,25 +540,9 @@ test('carrier: LAYOUT-class schema bigint fields compile CLEAN under strict and 
   is(exp.ptrHex(), '0x7FFB000300000400')
 })
 
-// CONSERVATIVE PAIRING: §16 closed the PROVEN half of the read-side gap (a schema
-// slot whose write-side census uniformly, provably resolves BIGINT unboxes
-// unconditionally) but left the UNPROVEN half open whenever `pointsTo==='ALL'`
-// (§17-§21's own audited, load-bearing blanket, REFUTED as narrowable) poisons
-// `slotTypes` program-wide — the exact shape the real self-compiled `scripts/self.js`
-// compile hits (§16/§17's own diagnosis: LAYOUT's own schema never proves BIGINT
-// there, only observes+boxes it). This fixture reproduces that precondition in
-// isolation: `corrupt`'s `obj[key] = val` (unresolvable receiver AND key) trips the
-// SAME `keyedWrite` 'ALL' blanket, so `slotBigintProvenAt('LAYOUT',
-// 'NAN_PREFIX_BITS')` is FALSE here even though `slotBigintBoxedAt` (write-side,
-// fail-open, unaffected by it) is TRUE — the exact possible∧unproven precondition
-// isSchemaSlotBigintPossible (src/ir.js) targets. Pre-fix, this reproduces the
-// identical §15 corruption pattern (a box's own NaN-tag bits misread as the payload,
-// `nan:0x7FFA8...`-shaped) via `atomNanHex`/`i64Hex`'s arithmetic-core BigInt operand
-// dispatch (readI64's own naive `asI64` fallback, `typeof node === 'string'` never
-// matching a `.`-node) — verified live via a disposable pre-fix diff before landing
-// the fix, not assumed. CONSERVATIVE PAIRING's read-side dispatch has no remaining
-// input to exercise once the write-side ambiguity it existed to cover is a
-// compile-time refusal instead.
+// A store under a key and through a receiver nothing names (`corrupt`'s `obj[key] = val`) may reach every layout, as in
+// the compiler's own program: the table's BigInts then stand in boxes, and each reader takes them out by the form the
+// slot has (module/schema.js slotBits), here a string made of a tag's bits.
 test('carrier: LAYOUT-class bigint fields stay provable-raw UNDER the pointsTo=ALL blanket (.work/archive/carrier-representation-design.md CONSERVATIVE PAIRING → decl-literal discipline survives the hazard blanket)', () => {
   if (onKernel()) return
   // Third era (see the sibling test above). The load-bearing extra here: the

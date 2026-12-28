@@ -143,4 +143,4 @@ export function inherits(recv, name) {
 /** The operand of `typeof` in a carrier that says its kind: a Boolean is its atom, beside a Number or a missing value
  *  too, a BigInt its box, and a method reads as a function's box, tested and never called. */
 export const typeofOperand = (e) => methodTest(e, () => mkPtrIR(PTR.CLOSURE, 0, 0), (v) => v, 'f64') ??
-  (hasAmbiguousBoolMerge(e) ? emitIdentitySafe(e) : resolveValType(e, valTypeOf, lookupValType) === VAL.BOOL ? nullableBoolBoxIR(emit(e)) : taggedBigint(emit(e), e))
+  (hasAmbiguousBoolMerge(e) ? emitIdentitySafe(e) : resolveValType(e, valTypeOf, lookupValType) === VAL.BOOL ? nullableBoolBoxIR(emit(e)) : taggedBigint(emit(e)))

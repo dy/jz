@@ -116,7 +116,7 @@ export const PASSES = [
   P('devirtFnArrays', 'func', 'devirtFnArrays', {
     takes: 'hasFnArrays constFnArrays dvArmFns staticArrs arrResized nameEscapes', reads: 'dvArr dvOpen dvKey dvKeyed',
     why: 'the table\'s candidates fill only when module init emits, after the bodies', drops: 'dvArr' }),
-  P('devirtSchemaReads', 'func', 'devirtSchemaReads', { takes: 'hasSchemas schemas schemasByProp fieldKind includes icSite', reads: 'dvProp dvObject', lost: 'dvProp dvObject', drops: 'dvProp dvObject' }),
+  P('devirtSchemaReads', 'func', 'devirtSchemaReads', { takes: 'hasSchemas schemas schemasByProp fieldKind slotBits includes icSite', reads: 'dvProp dvObject', lost: 'dvProp dvObject', drops: 'dvProp dvObject' }),
   P('lowerToInt32Tails', 'func', 'fusedRewrite inlineToNum', {
     after: [['vectorizeLaneLocal', 'the lift reads the exact conversion as the kernel call'], ['devirtFnArrays', 'the devirtualizations read emit\'s marks'], ['devirtSchemaReads', 'the same']] }),
   P('specializeLoops', 'func', 'intNarrow +specializeLoops', {

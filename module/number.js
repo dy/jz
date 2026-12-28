@@ -2441,7 +2441,7 @@ export default (ctx) => {
     if (x === undefined) return typed(['f64.const', 0], 'f64')
     const vt = valTypeOf(x)
     // (missing it is NaN, or 0 where it is null)
-    if (vt === VAL.BIGINT) return forkBigint(emit(x), x, (bits) => typed(['f64.convert_i64_s', bits], 'f64'), coerceAtomsToNum, 'f64')
+    if (vt === VAL.BIGINT) return forkBigint(emit(x), (bits) => typed(['f64.convert_i64_s', bits], 'f64'), coerceAtomsToNum, 'f64')
     if (vt === VAL.NUMBER || vt === VAL.BOOL || vt === VAL.STRING || vt === VAL.DATE && !ctx.funcs.runtimeRoots.has('__jz_tp_num'))
       return toNumF64(x, emit(x))
     inc('__number')
@@ -2458,10 +2458,10 @@ export default (ctx) => {
     ctx.runtime.throws = true
     if (valTypeOf(x) === VAL.NUMBER) {
       inc('__num_to_bigint')
-      return typed(['call', '$__num_to_bigint', asF64(emit(x))], 'f64')
+      return rawBigInt(typed(['call', '$__num_to_bigint', asF64(emit(x))], 'f64'))
     }
     inc('__to_bigint')
-    return typed(['call', '$__to_bigint', asI64(storedValue(x))], 'f64')
+    return rawBigInt(typed(['call', '$__to_bigint', asI64(storedValue(x))], 'f64'))
   }
 
   // ToBigInt of an operand (ES2024 7.1.13), its bits: a Number is refused, as is what is missing.
@@ -2478,9 +2478,9 @@ export default (ctx) => {
     // (val << (64 - bits)) >> (64 - bits)  — arithmetic shift for sign extension
     const shift = typed(['i64.sub', ['i64.const', 64], ['i64.extend_i32_s', vbits]], 'i64')
     const t = tempI64('bi')
-    return typed(['f64.reinterpret_i64', ['block', ['result', 'i64'],
+    return rawBigInt(typed(['f64.reinterpret_i64', ['block', ['result', 'i64'],
       ['local.set', `$${t}`, shift],
-      ['i64.shr_s', ['i64.shl', vval, ['local.get', `$${t}`]], ['local.get', `$${t}`]]]], 'f64')
+      ['i64.shr_s', ['i64.shl', vval, ['local.get', `$${t}`]], ['local.get', `$${t}`]]]], 'f64'))
   }
 
   // BigInt.asUintN(bits, bigint) — truncate to unsigned N-bit.
@@ -2493,8 +2493,8 @@ export default (ctx) => {
     const vbits = asI32(emit(bits)), vval = toBigintI64(val)
     const shift = typed(['i64.sub', ['i64.const', 64], ['i64.extend_i32_s', vbits]], 'i64')
     const t = tempI64('bu')
-    return typed(['f64.reinterpret_i64', ['block', ['result', 'i64'],
+    return rawBigInt(typed(['f64.reinterpret_i64', ['block', ['result', 'i64'],
       ['local.set', `$${t}`, shift],
-      ['i64.shr_u', ['i64.shl', vval, ['local.get', `$${t}`]], ['local.get', `$${t}`]]]], 'f64')
+      ['i64.shr_u', ['i64.shl', vval, ['local.get', `$${t}`]], ['local.get', `$${t}`]]]], 'f64'))
   }
 }

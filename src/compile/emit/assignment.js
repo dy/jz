@@ -220,7 +220,7 @@ export const assignmentOps = {
     const reserved = Array.isArray(val) && val[0] === '[' && builderCapacity(name) != null
     try { ev = reserved ? numericConstruction(val, ctx.core.emit['[capacity'](name, val.slice(1), val)) : withInitializerScope(selfAccum ? name : null, wrapsOf(name, val), () => tagged && hasAmbiguousBoolMerge(val) ? emitIdentitySafe(val) : emit(val)) }
     finally { if (objectLiteral) ctx.schema.targetStack.pop() }
-    ev = boundValue(ev, val, name)
+    ev = boundValue(ev, name)
     ev = boolCarrier(name, val, ev)
     return writeVar(name, ev, void_, val)
   },

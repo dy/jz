@@ -232,7 +232,7 @@ export function analyzeSchemaSlotIntCertain(ast, opts) {
         const kind = ctx.summary?.fieldKind(sid, ctx.schema.list[sid][i]) ?? 0
         // An open summary admits every tag; it does not prove a BigInt write.
         if (arr[i] === true && kind !== ANY && hasTag(kind, K.BIGINT))
-          throw new Error(`P-carrier invariant: schema ${sid} slot ${i} is BOTH i32Certain and slotBigintObserved — a BIGINT write can never be strict-int32`)
+          throw new Error(`P-carrier invariant: schema ${sid} slot ${i} is i32Certain and takes a BigInt: a BIGINT write can never be strict-int32`)
       }
     }
   }

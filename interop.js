@@ -594,7 +594,6 @@ const codec = (mem, src) => {
   // when a view descriptor or a different nested schema changes the layout.
   const wrapField = (sid, i, value) => {
     const rule = S.fieldContracts[sid]?.[i]
-    if (rule?.[2] === 8) throw new TypeError('jz: field ' + S.schemas[sid][i] + ' has ambiguous raw BigInt storage; use distinct object shapes')
     let wrapped = rule && (rule[0] & (1 << PTR.OBJECT)) && value?.constructor === Object
       ? S.Object(value)
       : rule && (rule[0] & (1 << PTR.TYPED)) && ArrayBuffer.isView(value) && KINDS[value.constructor.name]
@@ -669,7 +668,6 @@ const codec = (mem, src) => {
   // The value an object's slot `i` holds, by its field's compiled contract.
   const slotValue = (sid, off, i, fnOf) => {
     const rule = S.fieldContracts[sid]?.[i], raw = dv().getBigInt64(off + i * 8, true)
-    if (rule?.[2] === 8) throw new TypeError('jz: field ' + S.schemas[sid][i] + ' has ambiguous raw BigInt storage; use distinct object shapes')
     const value = rule?.[2] === 4 ? raw : S.read(raw, fnOf)
     return value != null && rule && (rule[0] & ~FIELD.NULLISH) === FIELD.BOOL ? !!value : value
   }

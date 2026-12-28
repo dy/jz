@@ -19,11 +19,10 @@ import { TYPED_CTORS } from '../../std/typed.js'
 import { createFunction, keyName } from '../../function.js'
 import { argCount, memberUses } from '../../member-uses.js'
 import { CLASS_T, ACCESSOR_GET, ACCESSOR_SET, T, isAccessorSlot, callNode } from '../../ast.js'
-import { asF64, asI64, callContractOf, fromI64, boolBoxIR, boxedPtrTypeEq, isNullish, isUndef, ptrOffsetIR, rawBigInt, unboxBigInt, temp, tempI32, throwCodeIR, throwTypeErrorIR, typed } from '../../ir.js'
+import { asF64, asI64, boolBoxIR, boxedPtrTypeEq, isBits, isNullish, isUndef, passedOn, ptrOffsetIR, rawBigInt, taggedBigint, temp, tempI32, throwCodeIR, throwTypeErrorIR, typed } from '../../ir.js'
 import { hasDurableReset } from '../../../module/collection/durable.js'
 import { valTypeOf } from '../../kind.js'
 import { VAL } from '../../reps.js'
-import { CARRIER } from '../../summary/contract.js'
 import { K, tagOf, isNullable } from '../../summary/index.js'
 import { instanceIds, typedInstance } from '../../summary/kind.js'
 import { emit, storedValue } from '../../bridge.js'
@@ -83,7 +82,8 @@ export const lacksSlot = (obj, slot) => {
 /** The slot a field `name` takes in every one of the classes' layouts, or -1:
  *  a field under a member's name holds the own property that shadows it. */
 const ownSlot = (entries, name) => {
-  const at = (e) => { const sid = sidOf(e); return sid == null ? -1 : ctx.schema.list[sid].indexOf(name) }
+  // (one of BigInts in their bits has no undefined to ask for: module/schema.js slotBits)
+  const at = (e) => { const sid = sidOf(e); return sid == null || ctx.schema.slotBits(sid, name) ? -1 : ctx.schema.list[sid].indexOf(name) }
   const i = at(entries[0])
   return i >= 0 && entries.every(e => at(e) === i) ? i : -1
 }
@@ -169,16 +169,18 @@ function dispatch(obj, name, fnOf, build, rest, dispatcher, held, own) {
   if (fns.every(f => f == null)) return rest(held ?? obj)
   // The classes resolve the member to different functions (an override among them). They are all the
   // receiver's classes: a compare of its schema id per function but the last, each arm the class's
-  // function called directly, and no arm for any other receiver. A class without the member, an own
-  // property that may shadow it, or a BigInt result (raw in one arm, boxed in another) keeps the
-  // dispatcher, which tests every class of the program and then takes the access as it is.
+  // function called directly, and no arm for any other receiver. A class without the member, or an own
+  // property that may shadow it, keeps the dispatcher, which tests every class of the program and then
+  // takes the access as it is.
   if (fns.some(f => f !== fn)) {
-    const closed = fns.every(f => f != null) && !ctx.summary.memberMayBeOwn(name) ? closedArms(known, fns, build, held, obj) : null
-    return closed ?? (there(dispatcher, fnOf) ? dispatcher : undefined)
+    if (fns.every(f => f != null) && !ctx.summary.memberMayBeOwn(name)) return closedArms(known, fns, build, held, obj)
+    return there(dispatcher, fnOf) ? dispatcher : undefined
   }
   // An own property stored under the member's name shadows it: probe it
   // first and take the ordinary path on a hit (the class contract).
+  // (its value and the class's join as a slot of any kind holds them)
   const slot = own && ctx.summary.memberMayBeOwn(name) ? ownSlot(known.entries, name) : -1
+  const boxed = (ir) => asF64(taggedBigint(ir))
   const member = (t) => {
     if (!ctx.summary.memberMayBeOwn(name)) return asF64(build(fn, t))
     // the field's slot, read in place: undefined where the instance stored none
@@ -186,7 +188,7 @@ function dispatch(obj, name, fnOf, build, rest, dispatcher, held, own) {
       const v = temp('own')
       return ['block', ['result', 'f64'],
         ['local.set', `$${v}`, typed(ctx.abi.object.ops.load(ptrOffsetIR(local(t), VAL.OBJECT), slot), 'f64')],
-        ['if', ['result', 'f64'], isUndef(local(v)), ['then', asF64(build(fn, t))], ['else', asF64(own(v, t))]]]
+        ['if', ['result', 'f64'], isUndef(local(v)), ['then', boxed(build(fn, t))], ['else', boxed(own(v, t))]]]
     }
     inc('__dyn_get_expr', '__ptr_type')
     const absent = (key) => isUndef(['f64.reinterpret_i64', ['call', '$__dyn_get_expr', ['i64.reinterpret_f64', ['local.get', `$${t}`]], asI64(emit(['str', key]))]])
@@ -199,34 +201,31 @@ function dispatch(obj, name, fnOf, build, rest, dispatcher, held, own) {
       layouts.every(sid => ctx.schema.list[sid] && !ctx.schema.list[sid].includes(name) && !ctx.schema.list[sid].includes(name + ACCESSOR_GET))
     return ['if', ['result', 'f64'],
       outside ? ['if', ['result', 'i32'], noOwnProps(t), ['then', ['i32.const', 1]], ['else', probe]] : probe,
-      ['then', asF64(build(fn, t))], ['else', asF64(rest(t))]]
+      ['then', boxed(build(fn, t))], ['else', boxed(rest(t))]]
   }
   if (!known.nullable && !ctx.summary.memberMayBeOwn(name)) return build(fn, held ?? obj)
   const t = held ?? temp('cls')
   const hold = held ? [] : [['local.set', `$${t}`, asF64(emit(obj))]]
-  return typed(['block', ['result', 'f64'], ...hold,
-    // the summary admits nullish besides the class: JS throws on the read
-    known.nullable
-      ? ['if', ['result', 'f64'], isNullish(['local.get', `$${t}`]), ['then', throwTypeErrorIR('read')], ['else', member(t)]]
-      : member(t)], 'f64')
+  // the summary admits nullish besides the class: JS throws on the read
+  return passedOn(member(t), v => typed(['block', ['result', 'f64'], ...hold,
+    known.nullable ? ['if', ['result', 'f64'], isNullish(['local.get', `$${t}`]), ['then', throwTypeErrorIR('read')], ['else', v]] : v], 'f64'))
 }
 
 /** The member through each of the receiver's classes, `fns[i]` the function of `known.entries[i]`:
  *  the receiver held once, a missing one the read's TypeError, then a test of its schema id per
- *  function, the last function's classes untested. Null where a BigInt is raw in one arm and not in another. */
+ *  function, the last function's classes untested. */
 function closedArms(known, fns, build, held, obj) {
   const t = held ?? temp('cls'), groups = new Map()
   known.entries.forEach((e, i) => { const g = groups.get(fns[i]); if (g) g.push(sidOf(e)); else groups.set(fns[i], [sidOf(e)]) })
   const arms = [...groups].map(([f, sids]) => [build(f, t), sids])
-  // (a BigInt each function returns in its raw word joins as one; raw in one arm and boxed in another has no one carrier)
-  const raw = arms.filter(([ir]) => ir.bigintRaw === true).length
-  if (raw && raw < arms.length) return null
-  let chain = asF64(arms[arms.length - 1][0])
+  // (a BigInt every function hands back in its bits joins as one, else each is in its box)
+  const bits = arms.every(([ir]) => isBits(ir)), arm = (i) => asF64(bits ? arms[i][0] : taggedBigint(arms[i][0]))
+  let chain = arm(arms.length - 1)
   for (let i = arms.length - 2; i >= 0; i--)
-    chain = ['if', ['result', 'f64'], isOneLayout(() => local(t), arms[i][1]), ['then', asF64(arms[i][0])], ['else', chain]]
+    chain = ['if', ['result', 'f64'], isOneLayout(() => local(t), arms[i][1]), ['then', arm(i)], ['else', chain]]
   const out = typed(['block', ['result', 'f64'], ...(held ? [] : [['local.set', `$${t}`, asF64(emit(obj))]]),
     known.nullable ? ['if', ['result', 'f64'], isNullish(['local.get', `$${t}`]), ['then', throwTypeErrorIR('read')], ['else', chain]] : chain], 'f64')
-  return raw ? rawBigInt(out) : out
+  return bits ? rawBigInt(out) : out
 }
 
 /** The class function's result in the representation the access `node` has
@@ -236,18 +235,7 @@ function closedArms(known, fns, build, held, obj) {
  *  dispatcher's result is tagged already (emit-func.js). */
 const carried = (node, call) => {
   const ir = emit(call)
-  if (valTypeOf(call) === VAL.BOOL && valTypeOf(node) !== VAL.BOOL) return boolBoxIR(ir)
-  // A raw BigInt result (the class function's contract) is marked for the
-  // carrier edges its readers cross (a join with undefined).
-  if (valTypeOf(call) === VAL.BIGINT && callContractOf(call)?.carrier === CARRIER.RAW_I64) rawBigInt(ir)
-  return ir
-}
-
-/** The access through its dispatcher, which returns into a tagged slot (emit-func.js boxedResult): a
- *  BigInt comes back boxed, and an access the kind proves a BigInt is read as its raw word. */
-const viaDispatcher = (node, call) => {
-  const ir = emit(call)
-  return valTypeOf(node) === VAL.BIGINT ? rawBigInt(fromI64(unboxBigInt(asF64(ir)))) : ir
+  return valTypeOf(call) === VAL.BOOL && valTypeOf(node) !== VAL.BOOL ? boolBoxIR(ir) : ir
 }
 
 /** `obj.method(args)` through the class's function; `rest(recv)` dispatches any other receiver. */
@@ -262,7 +250,7 @@ export function classMethodCall(obj, method, args, rest) {
   // (a class whose `method` is a getter is called through what the getter answers: the dispatcher's arm)
   const r = dispatch(obj, method, e => e.methods.get(method) ?? (e.methods.has(method + ACCESSOR_GET) ? VIA : null),
     (fn, recv) => carried(node, callNode(fn, recv, ...args)), rest, callDispatcher(method, count), undefined, own)
-  return typeof r === 'string' ? viaDispatcher(node, callNode(r, obj, ...(count < 0 ? [['[', ...args]] : args))) : r
+  return typeof r === 'string' ? emit(callNode(r, obj, ...(count < 0 ? [['[', ...args]] : args))) : r
 }
 
 /** `obj.method` read as a value: the method bound to the receiver. */
@@ -278,9 +266,7 @@ export function classAccessor(obj, slot, args, rest, held) {
   if (!classes() || !classesWith(slot).length) return undefined
   const prop = slot.endsWith(ACCESSOR_GET) ? slot.slice(0, -ACCESSOR_GET.length) : slot.slice(0, -ACCESSOR_SET.length)
   const node = args.length ? ['=', ['.', obj, prop], args[0]] : ['.', obj, prop]
-  // (what an accessor answers is a member's value, a BigInt in its box as any slot's: ir/bigint.js isTaggedAccess)
-  const answer = (call) => valTypeOf(call) === VAL.BIGINT ? storedValue(call) : carried(node, call)
-  const r = dispatch(obj, prop, e => e.methods.get(slot) ?? null, (fn, recv) => answer(callNode(fn, recv, ...args)), rest, dispatcherName(slot, 'call'), held)
+  const r = dispatch(obj, prop, e => e.methods.get(slot) ?? null, (fn, recv) => carried(node, callNode(fn, recv, ...args)), rest, dispatcherName(slot, 'call'), held)
   return typeof r === 'string' ? emit(callNode(r, held ?? obj, ...args)) : r
 }
 
@@ -482,7 +468,7 @@ function defineOwnProbe() {
     if (!keys || ctx.types.anyDelete || ctx.transform.dynamicAccessorNames?.has(propLit[1]) || keys.includes(propLit[1] + ACCESSOR_GET)) return probe(asF64(emit(r)))
     const t = temp('own'), slot = keys.indexOf(propLit[1])
     const inLayout = slot >= 0
-      ? ['i32.eqz', isUndef(typed(ctx.abi.object.ops.load(ptrOffsetIR(local(t), VAL.OBJECT), slot), 'f64'))]
+      ? ctx.schema.slotBits(sid, propLit[1]) ? ['i32.const', 1] : ['i32.eqz', isUndef(typed(ctx.abi.object.ops.load(ptrOffsetIR(local(t), VAL.OBJECT), slot), 'f64'))]
       : ['if', ['result', 'i32'], noOwnProps(t), ['then', ['i32.const', 0]], ['else', probe(local(t))]]
     return typed(['block', ['result', 'i32'], ['local.set', `$${t}`, asF64(emit(r))],
       ['if', ['result', 'i32'], tagEq(t, sid), ['then', inLayout], ['else', probe(local(t))]]], 'i32')

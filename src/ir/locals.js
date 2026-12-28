@@ -10,7 +10,7 @@
 import { ctx } from '../ctx.js'
 import { declareLocal, freshEmitId } from '../compile/active-function.js'
 import { T } from '../ast.js'
-import { typed } from './tag.js'
+import { factsOf, typed } from './tag.js'
 
 /** Backward-compatible name for the EmitFrame id authority. */
 export function freshId(ctx) { return freshEmitId(ctx) }
@@ -45,10 +45,12 @@ export const blockTyped = (type, ...stmts) => typed(['block', ['result', type], 
  *  `body` may return either a single IR node (used as the block result) or an
  *  array of nodes whose last expression becomes the result. Eliminates the
  *  repetitive `const t = temp(); …['local.set', $t, val]; …['local.get', $t]`
- *  scaffold around tee-and-use patterns. */
+ *  scaffold around tee-and-use patterns. One that ends in the temp's read is
+ *  the value, and says of itself what `val` does. */
 export function withTemp(val, body, tag = '') {
   const t = temp(tag)
   const out = body(t)
-  const tail = Array.isArray(out) && out.every(n => Array.isArray(n)) ? out : [out]
-  return block64(['local.set', `$${t}`, val], ...tail)
+  const tail = Array.isArray(out) && out.every(n => Array.isArray(n)) ? out : [out], last = tail[tail.length - 1]
+  const block = block64(['local.set', `$${t}`, val], ...tail)
+  return last[0] === 'local.get' && last[1] === `$${t}` ? factsOf(val, block) : block
 }

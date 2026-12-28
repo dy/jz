@@ -18,9 +18,9 @@
  * @module array
  */
 
-import { throwCodeIR, numberCarrierIR, canonicalNumberIR, isNumberIR, typed, asF64, asI64, asI32, keyIndex, exactWord, UNDEF_NAN, TOMB_NAN, temp, tempI32, tempI64, allocPtr, staticArrayPtr, walk, arrayLoop, arrayValue, behind, elemStore, throwTypeErrorIR, truthyIR, extractF64Bits, slotAddr, isLiteralStr, resolveValType, isGlobal, undefExpr, ptrTypeEq, boxedPtrTypeEq, isPureIR, freshId, isNullish, isUndef, toStrI64, fwdOffsetIR, ptrOffsetIR, cloneIR, lenWord, capWord, storeLen } from '../src/ir.js'
+import { throwCodeIR, flatSlotRead, numberCarrierIR, canonicalNumberIR, isNumberIR, typed, asF64, asI64, asI32, keyIndex, exactWord, UNDEF_NAN, TOMB_NAN, temp, tempI32, tempI64, allocPtr, staticArrayPtr, walk, arrayLoop, arrayValue, behind, elemStore, throwTypeErrorIR, truthyIR, extractF64Bits, slotAddr, isLiteralStr, resolveValType, isGlobal, undefExpr, ptrTypeEq, boxedPtrTypeEq, isPureIR, freshId, isNullish, isUndef, toStrI64, fwdOffsetIR, ptrOffsetIR, cloneIR, lenWord, capWord, storeLen } from '../src/ir.js'
 import { inBoundsArrIdx, typedIdxProven, wholeKey, idxKey } from '../src/type.js'
-import { emit, spread, deps, idx as emitIndex, storedValue, storedValueNarrow, positionArgs } from '../src/bridge.js'
+import { emit, spread, deps, idx as emitIndex, storedValue, storedFieldValue, storedValueNarrow, positionArgs } from '../src/bridge.js'
 import { numericArrayExpr, numericArraysOn, builtCount } from '../src/compile/numeric-arrays.js'
 import { arrCellWat, arrCellHelper, HEAP_EXHAUSTED_THROW } from './core.js'
 import { arrayKeysOn, noteProbeKeyOf } from './collection/identity.js'
@@ -1187,7 +1187,7 @@ export default (ctx) => {
       const fo = ctx.func.flatObjects.get(arr)
       const flatKey = litKey != null ? litKey : staticIndexKey(idx)
       const fi = flatKey != null ? fo.names.indexOf(flatKey) : -1
-      if (fi >= 0) return typed(['local.get', `$${arr}#${fi}`], 'f64')
+      if (fi >= 0) return flatSlotRead(arr, fi)
     }
     // Share dot access's slot carrier contract, including unboxing. A second
     // plain-load path here disagrees with the representation plan on BigInts.
@@ -2011,6 +2011,9 @@ export default (ctx) => {
       return typed(['local.get', `$${v}`], i32 ? 'i32' : 'f64')
     }
 
+    // An inline element's fields, each as its layout's slot holds it; any other value as the array's elements do.
+    const cell = (v, j) => inlSid != null ? storedFieldValue(v, inlSid, ctx.schema.list[inlSid][j % inlK]) : elemStoredValue(arr, v)
+
     // Multi-cell element (structInline / union) on a known ARRAY pushed from
     // several sites of this function: __arr_push_slot reserves the element out
     // of line and each site stores only its fields, instead of the grow-and-
@@ -2026,7 +2029,7 @@ export default (ctx) => {
       const laneB = unionB || inlPacked ? 4 : 8
       const slot = tempI32('ps')
       const isZeroLit = (v) => Array.isArray(v) && v[0] == null && v[1] === 0
-      const lane = vals.map(v => stage(laneB === 4 ? asI32(emit(v)) : storedValue(v)))
+      const lane = vals.map((v, j) => stage(laneB === 4 ? asI32(emit(v)) : cell(v, j)))
       const body = [['local.set', `$${t}`, va], ...staged]
       for (let e = 0; e < vals.length; e += lanes) {
         // A union member's padding lanes are literal zeros: the helper clears
@@ -2052,7 +2055,7 @@ export default (ctx) => {
     const grow = inlineLen ? '__arr_grow_known' : '__arr_grow'
     if (!reserved && !(inlineLen && inPlace)) inc(grow)
 
-    const lane = vals.map(v => stage(unionB || inlPacked ? asI32(emit(v)) : elemStoredValue(arr, v)))
+    const lane = vals.map((v, j) => stage(unionB || inlPacked ? asI32(emit(v)) : cell(v, j)))
     const body = [
       ['local.set', `$${t}`, va],
       ...staged,

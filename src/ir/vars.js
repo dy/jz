@@ -13,7 +13,8 @@ import { VAL, lookupValType, repOf, repOfGlobal, numericStorage } from '../reps.
 import { intExprRange } from '../static.js'
 import { numberStorageValue, toNumF64, coerceNullishToNum } from './coerce.js'
 import { isNumericIR } from './classify.js'
-import { typed } from './tag.js'
+import { rawBigInt, typed } from './tag.js'
+import { holdsBits } from './bigint.js'
 import { numberCarrierIR } from './sentinels.js'
 import { numericOnlyNames } from '../compile/analyze-scans.js'
 import { NUMBER } from '../summary/kind.js'
@@ -138,10 +139,12 @@ export const cellSnap = (cell, value) => ['if', ['i32.lt_u', ['local.get', `$${c
   ['then', ['if', ['call', '$__is_eph_bits', ['i64.reinterpret_f64', value]],
     ['then', ['call', '$__durable_cell_snap', ['local.get', `$${cell}`]]]]]]
 
-/** A value of the i32 storage of `name`, a read of it or what a write of it answers (`d = c = o[i]`): one
- *  holding an unsigned word (narrowUint32, uint32Cells) widens with convert_i32_u, not _s. */
+/** A value of the storage of `name`, a read of it or what a write of it answers (`d = c = o[i]`): one
+ *  holding an unsigned word (narrowUint32, uint32Cells) widens with convert_i32_u, not _s; one holding a
+ *  BigInt's bits says so (ir/bigint.js). */
 const asRead = (name, node) => {
   if (node.type === 'i32' && repOf(name)?.unsigned) { node.unsigned = true; node.wrapSafe = true }
+  if (node.type === 'f64' && holdsBits(name)) rawBigInt(node)
   return node
 }
 
@@ -155,7 +158,7 @@ export function readVar(name) {
     if (ctx.func.cellTypes?.has(name)) {
       return asRead(name, typed(markCell(['i32.load', boxedAddr(name)], name), 'i32'))
     }
-    return typed(markCell(['f64.load', boxedAddr(name)], name), 'f64')
+    return asRead(name, typed(markCell(['f64.load', boxedAddr(name)], name), 'f64'))
   }
   if (isGlobal(name)) {
     // A module-level integer const (`const N = 16384`) is an immutable compile-time
@@ -185,7 +188,7 @@ export function readVar(name) {
       node.ptrKind = grep.ptrKind
       if (grep.ptrAux != null) node.ptrAux = grep.ptrAux
     }
-    return node
+    return asRead(name, node)
   }
   const t = ctx.func.locals?.get(name) || ctx.func.current?.params?.find(p => p.name === name)?.type || 'f64'
   const rep = repOf(name)
@@ -235,7 +238,7 @@ export function readVar(name) {
     node.cellI32 = true
     node.unionKey = ctx.schema.inlineUnionCursors.get(ctx.func.current).get(name)
   }
-  return node
+  return asRead(name, node)
 }
 
 /** Write variable value. void_ → local.set (no result); otherwise → local.tee.
@@ -299,10 +302,10 @@ export function writeVar(name, valIR, void_, source) {
     const v = gt === 'i32' ? toI32(valIR) : asF64(valIR)
     if (void_) return typed(['block', ['global.set', dollar(name), v]], 'void')
     const t = gt === 'i32' ? tempI32() : temp()
-    return typed(['block', ['result', gt],
+    return asRead(name, typed(['block', ['result', gt],
       ['local.set', `$${t}`, v],
       ['global.set', dollar(name), ['local.get', `$${t}`]],
-      ['local.get', `$${t}`]], gt)
+      ['local.get', `$${t}`]], gt))
   }
   // NOTE: an unknown name is NOT minted here — a write-legalized binding lets a
   // later-emitted read of the same undeclared name resolve to 0 instead of

@@ -146,7 +146,7 @@ function emitSpeculativeCall(callee, spec, argNodes, func) {
   const ifIR = ['if', ['result', rt], cond,
     ['then', ['call', `$${spec.clone}`, ...thenArgs]],
     ['else', ['call', `$${callee}`, ...elseArgs]]]
-  return attachSigMeta(typed(['block', ['result', rt], ...seq, ifIR], rt), func.sig)
+  return attachSigMeta(typed(['block', ['result', rt], ...seq, ifIR], rt), func)
 }
 
 /** Builtin / module-emitter call: `Math.max(...)`, `JSON.parse(...)`, etc. The
@@ -247,7 +247,7 @@ function emitDirectFunctionCall(callee, parsed, callArgs) {
           ['i32.add', ['local.get', `$${aOff}`], ['i32.const', fixedParamCount * 8]],
           ['i32.shl', ['local.get', `$${rLen}`], ['i32.const', 3]]],
         ['call', `$${callee}`, ...fixedLoads, rest.ptr]], func.sig.results[0])
-      return func.sig.results.length > 1 ? materializeMultiIR(callIR, func.sig.results.length, callee) : attachSigMeta(callIR, func.sig)
+      return func.sig.results.length > 1 ? materializeMultiIR(callIR, func.sig.results.length, callee) : attachSigMeta(callIR, func)
     }
     // Pad missing fixed args with `undefined` so default-param init triggers per spec.
     const fixedParams = func.sig.params.slice(0, fixedParamCount)
@@ -260,7 +260,7 @@ function emitDirectFunctionCall(callee, parsed, callArgs) {
     // Build array: emit code for normal args + code to expand spreads
     const arrayIR = buildArrayWithSpreads(restArgsFinal)
     const callIR = typed(['call', `$${callee}`, ...emittedFixed, arrayIR], func.sig.results[0])
-    return func.sig.results.length > 1 ? materializeMultiIR(callIR, func.sig.results.length, callee) : attachSigMeta(callIR, func.sig)
+    return func.sig.results.length > 1 ? materializeMultiIR(callIR, func.sig.results.length, callee) : attachSigMeta(callIR, func)
   }
 
   // Regular function call with a spread (`mat3(M, ...xyz)`): build the full
@@ -281,7 +281,7 @@ function emitDirectFunctionCall(callee, parsed, callArgs) {
       ['local.set', `$${aLen}`, lenWord(['local.get', `$${aOff}`])]]
     if (func.sig.results.length > 1)
       return typed(['block', ['result', 'f64'], ...setup, materializeMultiIR(callIR, func.sig.results.length, callee)], 'f64')
-    return attachSigMeta(typed(['block', ['result', resultType], ...setup, callIR], resultType), func.sig)
+    return attachSigMeta(typed(['block', ['result', resultType], ...setup, callIR], resultType), func)
   }
   if (parsed.hasSpread) err(`Spread not supported in calls to non-variadic function ${callee} — pass arguments individually, or give ${callee} a rest parameter (...args)`)
   // Speculative typed dispatch (narrow's speculateTypedParams): route the call
@@ -303,11 +303,11 @@ function emitDirectFunctionCall(callee, parsed, callArgs) {
   const call = typed(func ? callWithArgs(callee, args, func.sig) : ['call', `$${callee}`, ...args], rt)
   const refresh = func && func.sig.results.length <= 1 && ctx.transform.optimize?.refreshGrown === true ? refreshGrown(func, parsed.normal) : []
   if (refresh.length) {
-    if (!func.sig.results.length) return attachSigMeta(typed(['block', call, ...refresh], rt), func.sig)
+    if (!func.sig.results.length) return attachSigMeta(typed(['block', call, ...refresh], rt), func)
     const t = rt === 'i32' ? tempI32('cr') : rt === 'i64' ? null : temp('cr')
-    if (t) return attachSigMeta(typed(['block', ['result', rt], ['local.set', `$${t}`, call], ...refresh, ['local.get', `$${t}`]], rt), func.sig)
+    if (t) return attachSigMeta(typed(['block', ['result', rt], ['local.set', `$${t}`, call], ...refresh, ['local.get', `$${t}`]], rt), func)
   }
-  return attachSigMeta(call, func?.sig)
+  return attachSigMeta(call, func)
 }
 
 /** Const-bound closure — direct call to its body, skipping call_indirect.

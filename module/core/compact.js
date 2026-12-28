@@ -131,12 +131,12 @@ export function gcTableBytes() {
   const rows = []
   for (let sid = 0; sid < sids.length; sid++) {
     const props = sids[sid]
-    rows.push(props.map((prop, i) => {
+    rows.push(props.map((prop) => {
       const k = ctx.summary?.fieldKind?.(sid, prop) ?? 0
       // a slot the summary saw nothing reach holds what generic stores normalized
       if (k === 0 || tagsOf(k) === 0) return 1
-      const raw = ctx.schema.slotRawBigint?.get(sid)?.has(i) || (tagsOf(k) === bitOf(K.BIGINT) && !ctx.schema.slotBigintBoxedBySid?.(sid, prop))
-      if (raw) return 0
+      // (a BigInt in its bits names no block)
+      if (ctx.schema.slotBits(sid, prop)) return 0
       let heap = false
       for (let tag = 1; tag < 32; tag++) if (hasTag(k, tag) && tag !== K.NUMBER && tag !== K.BOOL && tag !== K.NULLISH && tag !== K.ABSENT) heap = true
       return heap ? 1 : 0

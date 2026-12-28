@@ -385,13 +385,13 @@ function emitBigintEq(a, b, va, vb, vta, vtb, negate, strict) {
   if (bigA && bigB && !missA && !missB) return answer([], eq(readI64(a, va), readI64(b, vb)))
   const alike = bigA && bigB || strict
   // (a BigInt that is there, free to be read where its partner is one too)
-  if (alike && bigB && !missB && isPureIR(vb)) return answer([], forkBigint(va, a, (bits) => eq(bits, readI64(b, vb)), no, 'i32'))
-  if (alike && bigA && !missA && isPureIR(va)) return answer([], forkBigint(vb, b, (bits) => eq(readI64(a, va), bits), no, 'i32'))
+  if (alike && bigB && !missB && isPureIR(vb)) return answer([], forkBigint(va, (bits) => eq(bits, readI64(b, vb)), no, 'i32'))
+  if (alike && bigA && !missA && isPureIR(va)) return answer([], forkBigint(vb, (bits) => eq(readI64(a, va), bits), no, 'i32'))
   // Each side kept: a BigInt that is there by its bits, any other told, or, loosely beside a BigInt, as a value of any kind.
   const hold = (n, v, big, miss) => {
-    if (big ? miss : strict) return holdBigint(v, n)
+    if (big ? miss : strict) return holdBigint(v)
     const t = big ? tempI64('beq') : temp('beq'), get = typed(['local.get', `$${t}`], big ? 'i64' : 'f64')
-    return { steps: [['local.set', `$${t}`, big ? readI64(n, v) : asF64(taggedBigint(v, n))]], big: null, bits: get, value: get }
+    return { steps: [['local.set', `$${t}`, big ? readI64(n, v) : asF64(taggedBigint(v))]], big: null, bits: get, value: get }
   }
   const x = hold(a, va, bigA, missA), y = hold(b, vb, bigB, missB), steps = [...x.steps, ...y.steps]
   if (alike) return answer(steps, !x.big || !y.big ? choose(x.big ?? y.big, eq(x.bits, y.bits), no())
@@ -845,10 +845,10 @@ function bigintOrder(a, b, va, vb, vta, vtb, i32op, f64op) {
   const left = () => plain(a, va, bigA, wordA), right = () => plain(b, vb, bigB, wordB)
   if (!lateA && !lateB && (words || bigA || isPureIR(va))) return order(left(), right())
   // (a read that may miss, beside a side free to be read where it hits)
-  if (lateA && !lateB && isPureIR(vb)) return forkBigint(va, a, (bits) => order(bits, right()), never, 'i32')
-  if (lateB && !lateA && isPureIR(va)) return forkBigint(vb, b, (bits) => order(left(), bits), never, 'i32')
+  if (lateA && !lateB && isPureIR(vb)) return forkBigint(va, (bits) => order(bits, right()), never, 'i32')
+  if (lateB && !lateA && isPureIR(va)) return forkBigint(vb, (bits) => order(left(), bits), never, 'i32')
   const keep = (n, v, big, word, late) => {
-    if (late) { const h = holdBigint(v, n); return { steps: h.steps, big: h.big, value: h.bits } }
+    if (late) { const h = holdBigint(v); return { steps: h.steps, big: h.big, value: h.bits } }
     if (word !== null) return { steps: [], big: null, value: word }
     const t = big ? tempI64('cmp') : temp('cmp')
     return { steps: [['local.set', `$${t}`, plain(n, v, big, null)]], big: null, value: typed(['local.get', `$${t}`], big ? 'i64' : 'f64') }
@@ -862,21 +862,21 @@ function bigintOrder(a, b, va, vb, vta, vtb, i32op, f64op) {
 // `a op b` of a Number (the left one where `numA`) and a value of no type that may be a BigInt: a Number compares as it is;
 // a BigInt the run tells, exactly; any other value as its number. One its box tells is asked for by a call, which answers
 // the number that stands to the Number beside it as the BigInt does.
-function besideNumber(a, b, va, vb, numA, f64op) {
-  const node = numA ? b : a, v = numA ? vb : va, num = numA ? va : vb, t = temp('cmp'), held = isLit(num) ? null : temp('cmp')
+function besideNumber(va, vb, numA, f64op) {
+  const v = numA ? vb : va, num = numA ? va : vb, t = temp('cmp'), held = isLit(num) ? null : temp('cmp')
   const y = held === null ? asF64(num) : typed(['local.get', `$${held}`], 'f64'), x = typed(['local.get', `$${t}`], 'f64')
   const order = (x, y) => typed([`f64.${f64op}`, ...(numA ? [y, x] : [x, y])], 'i32')
   const kept = held === null ? [] : [['local.set', `$${held}`, asF64(num)]]
   ctx.module.include('string')
   ctx.module.include('number')
-  if (v.bigintFork) {
-    const { steps, big, bits, value } = holdBigint(v, node)
+  if (v.bigintRaw === true || typeof v.bigintFork === 'function') {
+    const { steps, big, bits, value } = holdBigint(v)
     inc('__cmp_i64_num')
     return typed(['block', ['result', 'i32'], ...(numA ? [...kept, ...steps] : [...steps, ...kept]),
       ['if', ['result', 'i32'], big, ['then', order(['call', '$__cmp_i64_num', bits, y], ['f64.const', 0])], ['else', order(toNumF64(null, value), y)]]], 'i32')
   }
   inc('__num_beside')
-  const set = ['local.set', `$${t}`, asF64(taggedBigint(v, node))]
+  const set = ['local.set', `$${t}`, asF64(v)]
   return typed(['block', ['result', 'i32'], ...(numA ? [...kept, set] : [set, ...kept]),
     order(typed(['if', ['result', 'f64'], ['f64.eq', x, x], ['then', x], ['else', ['call', '$__num_beside', asI64(x), y]]], 'f64'), y)], 'i32')
 }
@@ -913,7 +913,7 @@ const cmpOp = (i32op, f64op, fn) => (a, b) => {
     ctx.module.include('number')
     inc('__cmp')
     return typed([`f64.${f64op}`, ['call', '$__cmp',
-      asI64(carrierF64(a, taggedBigint(va, a))), asI64(carrierF64(b, taggedBigint(vb, b)))], ['f64.const', 0]], 'i32')
+      asI64(carrierF64(a, taggedBigint(va))), asI64(carrierF64(b, taggedBigint(vb)))], ['f64.const', 0]], 'i32')
   }
   if (vta === VAL.STRING && vtb === VAL.STRING) {
     return typed([`i32.${i32op}`, stringOps(a).cmp(asF64(va), asF64(vb), ctx), ['i32.const', 0]], 'i32')
@@ -927,7 +927,7 @@ const cmpOp = (i32op, f64op, fn) => (a, b) => {
   if (numA !== numB) {
     // A side of no type that may be a BigInt orders with a Number mathematically (ES2024 7.2.13 step 4), which ToNumber
     // would refuse.
-    if (mayBeBigint(numA ? b : a)) return besideNumber(a, b, va, vb, numA, f64op)
+    if (mayBeBigint(numA ? b : a)) return besideNumber(va, vb, numA, f64op)
     // Both sides are evaluated before either is converted (ES2024 13.10.1, 7.2.13):
     // beside a Number on its left, or a literal on its right, a side converts where it
     // stands, by the reads its own node offers (ir/coerce.js toNumF64).
@@ -958,8 +958,8 @@ const cmpOp = (i32op, f64op, fn) => (a, b) => {
       ? ['if', ['result', 'i32'], ['i32.and', ['f64.eq', getA, getA], ['f64.eq', getB, getB]],
         ['then', [`f64.${f64op}`, getA, getB]], ['else', slow]] : slow
     return typed(['block', ['result', 'i32'],
-      ['local.set', `$${ta}`, asF64(taggedBigint(va, a))],
-      ['local.set', `$${tb}`, asF64(taggedBigint(vb, b))], result], 'i32')
+      ['local.set', `$${ta}`, asF64(taggedBigint(va))],
+      ['local.set', `$${tb}`, asF64(taggedBigint(vb))], result], 'i32')
   }
   return typed([`f64.${f64op}`, asF64(va), asF64(vb)], 'i32')
 }

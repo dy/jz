@@ -17,7 +17,7 @@ import print from 'watr/print'
  * @module typed
  */
 
-import { typed, asF64, asI32, asI32Sat, asI64, toInt32, i32Narrowed, i32Word, f64Range, toNumF64, coerceNullishToNum, coerceAtomsToNum, numberNanIR, canonicalNumberIR, numberOfCanonIR, uncanonIR, NULL_NAN, UNDEF_NAN, TOMB_NAN, TRUE_NAN, FALSE_NAN, allocPtr, walk, rawBigInt, toldBigint, ownBigintBox, behind, isBigIntBox, mkPtrIR, ptrOffsetIR, ptrTypeEq, boxedPtrTypeEq, temp, tempI32, tempI64, undefExpr, throwTypeErrorIR, throwCodeIR as throwCodeCall, truthyIR, isLit, isConst, isPureIR, litVal, freshId, readI64, unboxBigInt, fromI64, isNullish, isUndef, lenWord, storeLen } from '../src/ir.js'
+import { typed, asF64, asI32, asI32Sat, asI64, toInt32, i32Narrowed, i32Word, f64Range, toNumF64, coerceNullishToNum, coerceAtomsToNum, numberNanIR, canonicalNumberIR, numberOfCanonIR, uncanonIR, NULL_NAN, UNDEF_NAN, TOMB_NAN, TRUE_NAN, FALSE_NAN, allocPtr, walk, rawBigInt, toldBigint, behind, isBigIntBox, mkPtrIR, ptrOffsetIR, ptrTypeEq, boxedPtrTypeEq, temp, tempI32, tempI64, undefExpr, throwTypeErrorIR, throwCodeIR as throwCodeCall, truthyIR, isLit, isConst, isPureIR, litVal, freshId, readI64, unboxBigInt, fromI64, isNullish, isUndef, lenWord, storeLen } from '../src/ir.js'
 import { isReassigned, T, ASSIGN_OPS, walkAst, some, every, REFS_THROUGH_ARROWS, nodeKey, callNode } from '../src/ast.js'
 import { emit, storedValue, idx, deps, call, positionArgs } from '../src/bridge.js'
 import { markTyped, markHeader } from '../src/ir/mem-alias.js'
@@ -61,14 +61,13 @@ const missingElementRead = (bigint, receiver, index) => {
   rd.indexValid = ['i32.const', 0]
   // (no Number arm: nothing to normalize; no BigInt either, so undefined is what a slot of any kind takes)
   if (!bigint) rd.checkedNumRead = rd.numberArmsCanonical = true
-  else ownBigintBox(rd)
   return rd
 }
 
 
 // A BigInt array's read `rd` that may miss, with the same read taken apart (ir/bigint.js toldBigint): `read(hit, other,
 // type)` is the read of `load` (an f64) where it hits, and `other` where it misses.
-const apart = (rd, load, read) => toldBigint(rd, (hit, other, type) => read(hit(asI64(typed(load, 'f64'))), other(undefExpr()), type))
+const apart = (rd, load, read) => toldBigint(rawBigInt(rd), (hit, other, type) => read(hit(asI64(typed(load, 'f64'))), other(undefExpr()), type))
 
 const typedAux = (name, isView = false) => encodeTypedElemAux(name, isView)
 // The element kind of an aux: every bit but the view bit (the DataView bit stays,
@@ -3603,7 +3602,7 @@ export default (ctx) => {
       ...(!seeded ? [['if', ['i32.eqz', ['local.get', `$${loop.len}`]],
         ['then', ['drop', throwTypeErrorIR()]]]] : []),
       ['local.get', `$${acc}`]], 'f64')
-    return ctx.plans.bigint ? ownBigintBox(out) : out
+    return out
   }
   ctx.core.emit['.typed:reduce'] = (arr, fn, init) => reduceCommon(arr, fn, init, false)
   ctx.core.emit['.typed:reduceRight'] = (arr, fn, init) => reduceCommon(arr, fn, init, true)
@@ -3747,7 +3746,7 @@ export default (ctx) => {
         : elemArg ? ['if', ['result', 'f64'], ['i32.ge_s', ['local.get', `$${foundIdx}`], ['i32.const', 0]],
           ['then', elemArg(typed(['local.get', `$${result}`], 'f64'))], ['else', ['local.get', `$${result}`]]]
         : ['local.get', `$${result}`]], 'f64')
-    return !returnIndex && elemArg ? ownBigintBox(out) : out
+    return out
   }
   ctx.core.emit['.typed:find'] = (arr, fn, thisArg) => findCommon(arr, fn, false, false, thisArg)
   ctx.core.emit['.typed:findIndex'] = (arr, fn, thisArg) => findCommon(arr, fn, true, false, thisArg)

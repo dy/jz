@@ -56,7 +56,7 @@ function bigintBits(self) {
   const [op, a, b, c] = self, misses = !isPresentBigint(self), type = misses ? 'f64' : 'i64'
   const flag = misses ? tempI32('bigF') : null, held = misses ? temp('bigV') : tempI64('bigV')
   const get = typed(['local.get', `$${held}`], type), when = (sense) => extractRefinements(a, new Map(), sense)
-  const take = (ir, e) => misses ? flagBigint(ir, e, flag) : readI64(e, ir), side = (e, refs = null) => withRefinements(refs, e, () => take(emit(e), e))
+  const take = (ir, e) => misses ? flagBigint(ir, flag) : readI64(e, ir), side = (e, refs = null) => withRefinements(refs, e, () => take(emit(e), e))
   const choose = (test, then, other) => typed(['if', ['result', type], test, ['then', then], ['else', other]], type)
   let chosen
   if (op === '?:') {
@@ -66,15 +66,15 @@ function bigintBits(self) {
   } else if (op === '??' && isPresentBigint(a)) { markDropped(b); chosen = side(a) }
   else {
     const left = emit(a), right = side(b, when(op === '&&')), nonzero = ['i64.ne', asI64(get), ['i64.const', 0]]
-    if (op === '??' && !misses) chosen = forkBigint(left, a, asIs, () => right, 'i64')
+    if (op === '??' && !misses) chosen = forkBigint(left, asIs, () => right, 'i64')
     else {
       // (one that is missing is falsy, as 0n is)
-      const value = misses ? take(left, a) : forkBigint(left, a, asIs, () => ['i64.const', 0], 'i64')
+      const value = misses ? take(left, a) : forkBigint(left, asIs, () => ['i64.const', 0], 'i64')
       const test = !misses ? nonzero : op === '??' ? ['local.get', `$${flag}`] : ['i32.and', ['local.get', `$${flag}`], nonzero]
       chosen = typed(['block', ['result', type], ['local.set', `$${held}`, value], op === '&&' ? choose(test, right, get) : choose(test, get, right)], type)
     }
   }
-  return !misses ? rawBigInt(fromI64(chosen)) : toldBigint(chosen, (hit, other, t) => typed(['block', ['result', t], ['local.set', `$${held}`, chosen],
+  return !misses ? rawBigInt(fromI64(chosen)) : toldBigint(rawBigInt(chosen), (hit, other, t) => typed(['block', ['result', t], ['local.set', `$${held}`, chosen],
     ['if', ['result', t], ['local.get', `$${flag}`], ['then', hit(asI64(get))], ['else', other(get)]]], t))
 }
 

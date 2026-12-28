@@ -4,6 +4,7 @@
  * @module compile/emit/method-dispatch
  */
 
+import { schemaValueIR } from '../../../module/schema.js'
 import { positionArgs, storedValue } from '../../bridge.js'
 import { DATA_VIEW_FLAG, i64Hex, oobNanIR, OBJECT_SCHEMA_HI_MASK, objectSchemaGuardHex } from '../../../layout.js'
 import { K, tagOf, tagsOf, paramOf, isNullable, hasTag, UNKNOWN } from '../../summary/index.js'
@@ -378,7 +379,7 @@ const builtinResult = (method, vt, value) => {
 // call's own kind (kind-traits.js) says so, and a Boolean as 0 or 1 where it says that.
 const builtinAlone = (obj, method, vt, value) => {
   const told = methodValType(method, obj, vt, ctx) != null, one = oneKind(kindOf(obj))
-  const boxed = value?.bigintRaw && !(told && one) || value?.bigintFork && !one || !told && methodValType(method, null, vt, ctx) === VAL.BOOL
+  const boxed = (typeof value?.bigintFork === 'function' ? !one : value?.bigintRaw === true && !(told && one)) || !told && methodValType(method, null, vt, ctx) === VAL.BOOL
   return boxed ? builtinResult(method, vt, value) : value
 }
 
@@ -702,7 +703,7 @@ function tryDynamicPropCall({ obj, method, parsed, vt, k, callMethod, leg = fals
     const sid = rk != null && tagOf(rk) === K.OBJECT && paramOf(rk) !== UNKNOWN ? paramOf(rk) : null
     const slot = sid != null ? ctx.schema.list[sid]?.indexOf(method) : -1
     const bits = ['i64.reinterpret_f64', ['local.get', `$${objTmp}`]]
-    const slotLoad = () => ctx.abi.object.ops.load(['i32.wrap_i64', ['i64.and', bits, ['i64.const', LAYOUT.OFFSET_MASK]]], slot)
+    const slotLoad = () => schemaValueIR(['local.get', `$${objTmp}`], slot, ctx.abi.object.ops.load(['i32.wrap_i64', ['i64.and', bits, ['i64.const', LAYOUT.OFFSET_MASK]]], slot), sid)
     // An element read the interval prover puts in bounds is exactly the shape.
     const exact = slot >= 0 && (!isNullable(rk) || isPresentArrayElement(obj))
     let propRead = exact ? typed(slotLoad(), 'f64')

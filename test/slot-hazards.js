@@ -21,47 +21,37 @@ import { run, oracle, compileInProcess, jz, compile, funcWat } from './util.js'
 import { initSchema } from '../module/schema.js'
 import { levels } from './_matrix.js'
 
-// A multi-schema static read unboxes only if EVERY alternative is proven
-// boxed BigInt. Per-schema (raw OR unboxed) does not prove a raw merged read.
-test('slot carriers: refinements require one common read representation', () => {
+// A slot answered for several layouts is one none of them holds in bits (module/schema.js slotBits): such a one is read
+// and written where the one layout is known, or by the runtime.
+test('slot carriers: a slot answered for several layouts holds a value of any kind in each', () => {
   const facts = { schema: { list: [['n'], ['n'], ['n'], []] }, func: { refinements: new Map() } }
   initSchema(facts)
-  const s = facts.schema
-  s.idOf = name => name === 'record' ? 0 : null
-  // Isolate the composition of the writer/read contracts: raw, unboxed,
-  // still-boxed, and missing. These are not executable compiler fixtures.
-  s.slotBigintBoxedBySid = (sid, prop) => prop === 'n' && (sid === 1 || sid === 2)
-  s.slotBigintProvenBySid = (sid, prop) => prop === 'n' && sid === 1
-  is(s.slotBigintRawAt('record', 'n'), true, 'known raw slot')
-  is(s.slotBigintRawAt('missing', 'n'), false, 'unknown receiver')
-  is(s.slotBigintRawAt('record', 'missing'), false, 'off-schema property')
-  for (const [schemaIds, expected] of [
-    [[0, 0], true], [[0, 0], true], [[0, 1], false], [[0, 0], true],
-    [[1, 1], true], [[2], false], [[0, 2], false], [[3], false], [[4], false], [[], true],
-  ]) {
-    facts.func.refinements.set('record', { schemaIds })
-    is(s.slotBigintRawAt('record', 'n'), expected, `schema alternatives ${schemaIds}`)
+  const s = facts.schema, slots = new Map([['n', 0]])
+  s.idOf = () => null
+  s.slotBits = (sid, prop) => prop === 'n' && sid === 1
+  s.poisoned = new Set(['record'])   // no layout of the name's own to fall back on
+  for (const [schemaIds, expected] of [[[0, 2], 0], [[0, 1], -1], [[1, 1], -1], [[2], 0]]) {
+    facts.func.refinements.set('record', { schemaIds, schemaSlots: slots })
+    is(s.slotOf('record', 'n'), expected, `layouts ${schemaIds}`)
   }
-  facts.func.refinements.clear()
-  is(s.slotBigintRawAt('record', 'n'), true, 'unrefined query recovers after other views')
+  facts.func.refinements.set('record', { schemaId: 1, schemaIds: [1], schemaSlots: slots })
+  is(s.slotOf('record', 'n'), 0, 'one layout: its reader asks the form')
 })
 
-test('slot carriers: static brackets share dot access unboxing of uniform BigInt slots', () => {
+test('slot carriers: static brackets share dot access to a slot of BigInts, in a box or in bits', () => {
   const bits = 0x1234567812345678n
-  for (const optimize of levels(false, 1, 2, 3)) {
+  for (const optimize of levels(false, 1, 2, 3)) for (const [observe, raw] of [['', true], ['export const observe = key => table[key]', false]]) {
     const { exports } = jz(`
       const table = {bits: ${bits}n}
       table.bits = ${bits}n
       const high = n => Number((n >> 32n) & 0xffffffffn)
       export const bracket = () => high(table['bits'])
       export const dot = () => high(table.bits)
-      export const observe = key => table[key]
+      ${observe}
     `, { optimize })
-    const sid = ctx.schema.idOf('table')
-    ok(ctx.schema.slotBigintBoxedBySid(sid, 'bits'), 'precondition: writes box the slot')
-    ok(ctx.schema.slotBigintProvenBySid(sid, 'bits'), 'precondition: dot read unboxes the slot')
-    is(exports.bracket(), Number(bits >> 32n), 'bracket reads the payload, not the box address')
-    is(exports.dot(), Number(bits >> 32n), 'dot and bracket use the same carrier')
+    is(ctx.schema.slotBits(ctx.schema.idOf('table'), 'bits'), raw, raw ? 'a slot of BigInts alone holds their bits' : 'one a key of the run reads holds boxes')
+    is(exports.bracket(), Number(bits >> 32n), 'bracket reads the value')
+    is(exports.dot(), Number(bits >> 32n), 'dot reads the same')
   }
 })
 

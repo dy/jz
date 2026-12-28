@@ -6,6 +6,7 @@
  *
  * @module core/error-object
  */
+import { slotStored } from '../schema.js'
 import print from 'watr/print'
 import { typed, asF64, asI64, temp, tempI32, isErrorIR, isUndef, truthyIR, toStrI64, mkPtrIR, NULL_NAN, UNDEF_NAN } from '../../src/ir.js'
 import { emit, storedValue } from '../../src/bridge.js'
@@ -286,7 +287,7 @@ export const registerErrorClasses = () => {
     const nameIR = asF64(emit(['str', className]))
     return typed(['block', ['result', 'f64'],
       ['local.set', `$${t}`, ['call', '$__alloc_hdr', ['i32.const', 0], ['i32.const', ctx.abi.object.ops.allocSlots(cause === null ? 2 : 3)]]],
-      store(0, msgIR), store(1, nameIR), ...(cause === null ? [] : [store(2, cause)]),
+      store(0, msgIR), store(1, nameIR), ...(cause === null ? [] : [store(2, slotStored(sid, 'cause', cause))]),
       mkPtrIR(PTR.OBJECT, sid, ['local.get', `$${t}`])], 'f64')
   }
   const isObject = (name) => {
@@ -326,7 +327,7 @@ export const registerErrorClasses = () => {
     const free = at === 1 ? isErrorIR(get()) : ['if', ['result', 'i32'], isErrorIR(get()), ['then', ['i64.eq', ctx.abi.object.ops.loadBits(off(), 0), asI64(emit(['str', '']))]], ['else', ['i32.const', 0]]]
     return typed(['block', ['result', 'f64'],
       ['local.set', `$${t}`, asF64(emit(obj))],
-      ['local.set', `$${v}`, asF64(emit(value))],
+      ['local.set', `$${v}`, asF64(storedValue(value))],
       ['if', free, ['then', ctx.abi.object.ops.store(off(), at, ['local.get', `$${v}`])]],
       ['f64.const', 0]], 'f64')
   }

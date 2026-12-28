@@ -9,8 +9,8 @@
  */
 
 import { ctx, emitter, registerName } from './ctx.js'
-import { callWithArgs, typed, block64, undefExpr, asF64, asI32, asI32Sat, asI64, carrierF64, carrierF64Narrow, numberCarrierIR, taggedBigint, temp, tempI32, toNumF64, isUndef, flatSlotNumber, flatSlotRaw, readI64, fromI64 } from './ir.js'
-import { isUndefinedLiteral } from './ast.js'
+import { callWithArgs, typed, block64, undefExpr, asF64, asI32, asI32Sat, asI64, carrierF64, carrierF64Narrow, taggedBigint, temp, tempI32, toNumF64, isUndef, flatSlotNumber, flatSlotRaw, rawBigInt, readI64, fromI64 } from './ir.js'
+import { isNullishLit, isUndefinedLiteral } from './ast.js'
 import { hasAmbiguousBoolMerge, valTypeOf } from './kind.js'
 import { NUMBER } from './summary/kind.js'
 import { VAL } from './reps.js'
@@ -33,7 +33,7 @@ export const emitIdentitySafe = (...a) => ctx.bridge.emitIdentitySafe(...a)
 /** `node` as a slot of any kind holds it (an element, a field, a key, a closure's argument): a Boolean its atom, a BigInt
  *  in a box, a Number with its NaN normalized. Emitted once, and a choice of a Boolean beside a Number with each side in
  *  that form: joined first, its `false` and a 0 are the same bits. */
-export const storedValue = (node) => hasAmbiguousBoolMerge(node) ? emitIdentitySafe(node) : carrierF64(node, taggedBigint(emit(node), node))
+export const storedValue = (node) => hasAmbiguousBoolMerge(node) ? emitIdentitySafe(node) : carrierF64(node, taggedBigint(emit(node)))
 
 // Narrow-admission twin of storedValue — same single-emission/BOOL-identity
 // discipline, but routes the non-ambiguous fallback through carrierF64Narrow
@@ -47,27 +47,18 @@ export const storedValueNarrow = (node) => hasAmbiguousBoolMerge(node) ? emitIde
 // in; a slot every read of which is a Number's the Number as it comes, a NaN's bits with it;
 // any other the value as every slot of any kind holds it.
 export const flatStoredValue = (name, key, node) => {
-  if (flatSlotRaw(name, key)) return fromI64(readI64(node, emit(node)))
+  if (flatSlotRaw(name, key)) return rawBigInt(fromI64(readI64(node, emit(node))))
   return flatSlotNumber(name, key) ? storedValueNarrow(node) : storedValue(node)
 }
 
-// Schema storage owns the host decoder's raw-carrier evidence as well as boxing.
-export const storedFieldValue = (node, sid, prop, boxed = ctx.schema.slotBigintBoxedBySid(sid, prop)) => {
-  const host = ctx.summary?.hostSchema(sid)
-  // An exact Number slot takes its value as it comes, a NaN's payload with it: each generic reader
-  // of the slot normalizes what it reads (module/schema.js schemaValueIR, __schema_value). The
-  // host's decoder reads a slot as it lies, so a layout the host sees takes the wide carrier.
-  if (!host && ctx.summary?.fieldKind(sid, prop) === NUMBER) return storedValueNarrow(node)
-  if (host) boxed = true
-  // (a raw slot, one of BigInts alone, takes the payload whatever carrier its value comes in)
-  if (sid != null && !boxed && (valTypeOf(node) === VAL.BIGINT || ctx.schema.slotVTBySid(sid, prop) === VAL.BIGINT)) {
-    let slots = ctx.schema.slotRawBigint.get(sid)
-    if (!slots) ctx.schema.slotRawBigint.set(sid, slots = new Set())
-    slots.add(ctx.schema.list[sid].indexOf(prop))
-    return typed(['f64.reinterpret_i64', readI64(node, emit(node))], 'f64')
-  }
-  return asF64(numberCarrierIR(node, (boxed ? storedValue : storedValueNarrow)(node)))
-}
+/** `node` as the slot `prop` of the layout `sid` holds it: in its bits in a slot of BigInts alone (module/schema.js
+ *  slotBits); a Number as it comes, a NaN's payload with it, in a slot of Numbers alone, which each generic reader
+ *  normalizes as it reads (schemaValueIR, __schema_value); else as every slot of any kind does. The host's decoder reads
+ *  a slot as it lies, so a layout the host sees takes the last form. (The `undefined` a field of BigInts begins with is
+ *  one no read meets, src/summary/definite.js: a class's field ahead of its constructor's own store.) */
+export const storedFieldValue = (node, sid, prop) =>
+  ctx.schema.slotBits(sid, prop) ? rawBigInt(fromI64(isNullishLit(node) ? ['i64.const', 0] : readI64(node, emit(node))))
+    : ctx.summary?.fieldKind(sid, prop) === NUMBER && !ctx.summary.hostSchema(sid) ? storedValueNarrow(node) : asF64(storedValue(node))
 
 // Non-boxing twin of storedValue: for positions guarded by a static-kind-
 // driven fast path downstream (an i32-PROVEN emit shortcut, a typeof-operand
