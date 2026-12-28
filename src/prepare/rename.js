@@ -4,6 +4,7 @@
  */
 
 import { withLoc, collectParamNames, extractParams, MUTATE_OPS } from '../ast.js'
+import { err } from '../ctx.js'
 
 // Every occurrence of a name as an identifier takes its new name: what binds it
 // (a declaration, a parameter, a function's or a class's own name) and what
@@ -35,7 +36,7 @@ function renameNode(node, map, stmt) {
   if (!Array.isArray(node)) return node
   const op = node[0]
   if (op == null || op === 'str' || op === '//' || op === 'break' || op === 'continue') return node
-  if (MODULE_FORM.has(op)) throw Error(`rename: a module's ${op} form`)
+  if (MODULE_FORM.has(op)) err(`\`${op}\` inside a function or a block is not supported: a module's imports and exports stand at its top level`)
   const expr = (n) => rename(n, map, false), st = (n) => rename(n, map, true)
   if (op === '.' || op === '?.') return [op, expr(node[1]), node[2]]
   if (op === ';') return stmt ? node.map((n, i) => i ? st(n) : n) : node.map((n, i) => i ? expr(n) : n)

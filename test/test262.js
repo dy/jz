@@ -294,6 +294,20 @@ const LEGACY_LANG_LIMITATIONS = new Map([
   // are strict, and reads the `this` of one no call hands a receiver as undefined: src/prepare/rename.js receiverless)
   ['test/language/function-code/10.4.3-1-81-s.js', 'a sloppy function\'s `this` read as the global object'],
   ['test/language/function-code/10.4.3-1-81gs.js', 'a sloppy function\'s `this` read as the global object'],
+  ['test/language/function-code/10.4.3-1-1-s.js', 'a sloppy function\'s `this` read as the global object, or as an object of the primitive'],
+  ['test/language/function-code/10.4.3-1-2-s.js', 'a sloppy function\'s `this` read as the global object, or as an object of the primitive'],
+  ['test/language/function-code/10.4.3-1-3-s.js', 'a sloppy function\'s `this` read as the global object, or as an object of the primitive'],
+  ['test/language/function-code/10.4.3-1-4-s.js', 'a sloppy function\'s `this` read as the global object, or as an object of the primitive'],
+  ['test/language/function-code/10.4.3-1-85gs.js', 'a sloppy function\'s `this` read as the global object, or as an object of the primitive'],
+  ['test/language/function-code/10.4.3-1-86gs.js', 'a sloppy function\'s `this` read as the global object, or as an object of the primitive'],
+  ['test/language/function-code/10.4.3-1-91gs.js', 'a sloppy function\'s `this` read as the global object, or as an object of the primitive'],
+  ['test/language/function-code/10.4.3-1-96gs.js', 'a sloppy function\'s `this` read as the global object, or as an object of the primitive'],
+  ['test/language/expressions/typeof/get-value.js', 'the script global object read as `this`'],
+  ['test/language/expressions/assignment/assignment-operator-calls-putvalue-lref--rval--1.js', 'the script global object read as `this`'],
+  // (a sloppy `delete` the object refuses answers false; strict code throws, and jz compiles that)
+  ['test/language/expressions/delete/11.4.1-4.a-12.js', 'a sloppy delete of an array\'s length'],
+  // (README: properties are writable and configurable)
+  ['test/language/expressions/delete/11.4.1-4.a-3.js', '`configurable: false` is not kept'],
   // Scope-chain / execution-context semantics jz does not model.
   ['test/language/function-code/S10.4_A1.1_T1.js', 'fresh execution context per call'],
   ['test/language/identifier-resolution/S10.2.2_A1_T1.js', 'scope-chain identifier resolution'],
@@ -770,14 +784,15 @@ function runTest(src, options = {}) {
     shebang = end < 0 ? code : code.slice(0, end + 1)
     code = end < 0 ? '' : code.slice(end + 1)
   }
-  if (options.strictMode) code = `'use strict';\n${code}`
+  // (a directive is one ahead of every other statement: the harness's and the wrapper's too)
+  const strict = options.strictMode ? `'use strict';\n` : ''
 
   // Negative parse tests must preserve the source's original syntactic
   // context. Wrapping in `_run` turns an invalid top-level `return` into a
   // valid function return and changes declaration/strict-directive scopes.
   // Compile the stripped source directly; no execution export is needed.
   if (options.compileOnly) {
-    try { compile(shebang + code, { jzify: true, sourceType: options.sourceType || 'jz' }); return { status: 'pass' } }
+    try { compile(shebang + strict + code, { jzify: true, sourceType: options.sourceType || 'jz' }); return { status: 'pass' } }
     catch (e) { return { status: 'reject', error: (e.message || '').slice(0, 80) } }
   }
 
@@ -799,7 +814,7 @@ function runTest(src, options = {}) {
   // doneprintHandle.js; the host polls __t262_check (each call drains the
   // module's microtask queue at the boundary; timers ride real setTimeout).
   if (options.asyncDone) code = `${ASYNC_DONE_SHIM}\n${options.assertHarness ? ASSERT_HARNESS : ''}\n${code}`
-  code = shebang + code
+  code = shebang + strict + code
 
   let result
   try {

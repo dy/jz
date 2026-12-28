@@ -1669,3 +1669,18 @@ test('class: extending Array without a constructor makes the array of what it is
     class C extends Array { constructor() { super(); this.k = 2 } two() { return this.length * this.k } }
     export let own = () => { const c = new C(); c.push(3); return c.two() }`)
 })
+
+// An immediately invoked arrow stands in its function's frame: one that names `super`, `arguments` or `new.target` is
+// no function of the module's (prepare/lift-iife.js).
+test('classes: super, arguments and new.target inside an arrow called where it stands', () => {
+  const src = `class A { constructor() { this.v = 1; this.t = (() => new.target === B)() } inc() { return ++this.v } }
+class B extends A { constructor() { (_ => super())(); (() => { this.w = super.inc() })() } m() { return (_ => super.inc())() } n() { return (() => arguments.length)() } }
+export let f = () => { const b = new B(); return [b.v, b.w, b.m(), b.v, b.t, b.n(1, 2, 3)].join() }`
+  for (const optimize of levels(0, 2, 3)) is(jz(src, { optimize }).exports.f(), oracle(src).f(), `level ${optimize}`)
+})
+test('classes: an accessor under an index is called by a store of that index', () => {
+  const src = `class A { set 0(v) { this.z = v } get 0() { return 'g' + this.z } }
+const held = new Map([[1, new A()]])
+export let f = () => { const a = new A(), b = held.get(1); a[0] = 4; b[0] = 5; b['0'] = 6; return [a.z, a[0], b.z, b[0]].join() }`
+  for (const optimize of levels(0, 2, 3)) is(jz(src, { optimize }).exports.f(), oracle(src).f(), `level ${optimize}`)
+})

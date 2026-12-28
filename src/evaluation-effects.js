@@ -123,7 +123,7 @@ export const heldAccessor = (name) => ctx.transform.heldAny || ctx.transform.hel
 /** Whether some class, object literal or define may give a property of this name an accessor. */
 export const accessorName = (name) => ctx.transform.accessorNames?.has(name) === true || heldAccessor(name)
 /** Whether it may give any property one. */
-export const holdsAccessors = () => ctx.transform.heldAny || ctx.transform.heldNames !== null
+export const holdsAccessors = () => ctx.transform.heldAny || ctx.transform.heldNames?.size > 0
 
 /** Whether evaluating `node` itself may run a getter or a setter an object holds, a closure no
  *  census names: an object literal's, in a program whose lowered code builds one

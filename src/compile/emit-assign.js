@@ -631,6 +631,9 @@ function emitElementStore(arr, idx, val, node) {
   // carrier, setter and resize semantics as dot syntax, including expression receivers.
   if (isLiteralStr(idx) && (idx[1] === 'length' || accessorName(idx[1]) && arrayIndexKey(idx[1]) == null ||
     ctx.summary?.at(ctx.func.current).objectSidOfExpr(arr) != null)) return emitPropertyAssign(arr, idx[1], val)
+  // (an accessor named by an index, `set 0(v)`, on an object of a known layout)
+  if (Array.isArray(idx) && idx[0] == null && typeof idx[1] === 'number' && accessorName(String(idx[1])) &&
+    ctx.summary?.at(ctx.func.current).objectSidOfExpr(arr) != null) return emitPropertyAssign(arr, String(idx[1]), val)
   // 0. `obj.prop[idx] = val` where `obj`'s type is fully unknown (so `obj`
   // could be a host EXTERNAL object at runtime) — `__ext_get` (interop.js)
   // always re-marshals a FRESH, disconnected copy of a container-valued

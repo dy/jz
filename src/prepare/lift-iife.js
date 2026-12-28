@@ -30,7 +30,7 @@
  *
  * Bails (leaving the closure path untouched) on: non-plain params (rest / default /
  * destructured), a capture a function of its frame assigns, or a body that names
- * `this`. Everything else folds.
+ * `this`, `super`, `arguments` or `new.target`. Everything else folds.
  *
  * @module prepare/lift-iife
  */
@@ -88,11 +88,13 @@ function functionLocals(paramNodes, body, names = new Set()) {
   return names
 }
 
-// Whether `body`, an arrow's, names the receiver of the function it is written in:
-// a module function has none (a property spelled `this` counts, and only keeps a closure).
-const readsThis = (body) => {
-  let found = body === 'this'
-  walkAst(body, { enter: n => { if (found || n[0] === 'function' || n[0] === 'function*' || n[0] === 'class') return false; if (n.includes('this', 1)) found = true } })
+// Whether `body`, an arrow's, names what only the function it is written in has, its
+// receiver, the class above it, its arguments: a module function has none of them (a
+// property spelled so counts, and only keeps a closure).
+const FRAMED = ['this', 'super', 'arguments', 'new.target']
+const readsFrame = (body) => {
+  let found = FRAMED.includes(body)
+  walkAst(body, { enter: n => { if (found || n[0] === 'function' || n[0] === 'function*' || n[0] === 'class') return false; if (FRAMED.includes(n[0]) || FRAMED.some(k => n.includes(k, 1))) found = true } })
   return found
 }
 
@@ -173,7 +175,7 @@ export function liftIIFEs(ast) {
     if (callArgs.some(a => Array.isArray(a) && a[0] === '...')) return base   // bail: spread into a fixed-arity direct call
 
     const body = arrow[2]
-    if (readsThis(body)) return base                    // bail: the enclosing function's receiver
+    if (readsFrame(body)) return base                    // bail: the enclosing function's receiver
     const captures = [], scope = new Set()
     for (let f = locals; f; f = f.up) for (const n of f.names) scope.add(n)
     findFreeVars(body, new Set(paramNames), captures, scope)

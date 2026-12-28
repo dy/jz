@@ -1391,14 +1391,21 @@ const hasUnseparatedBareClassFields = (node, members, source) => {
   return false
 }
 
-const containsDirectName = (node, name) => {
-  if (node === name) return true
-  if (!isNode(node)) return false
-  if (node[0] === 'function' || node[0] === 'function*' ||
-      node[0] === 'async' && isNode(node[1]) && (node[1][0] === 'function' || node[1][0] === 'function*')) return false
-  for (let i = 1; i < node.length; i++) if (containsDirectName(node[i], name)) return true
+const ungroup = (node) => { while (isNode(node) && node[0] === '()' && node.length === 2) node = node[1]; return node }
+const isFunction = (node) => isNode(node) && (node[0] === 'function' || node[0] === 'function*' || node[0] === 'async' && isFunction(node[1]))
+
+/** ContainsArguments (ECMA-262 15.7.4): `arguments` read in `node`, an arrow's body and a computed name of a class or a
+ *  literal in it among them, a function's body and a property's own name aside. */
+const containsArguments = (node) => {
+  if (typeof node === 'string') return (node.includes('\\u') ? decodeIdentifier(node) : node) === 'arguments'
+  if (!isNode(node) || node[0] == null || isFunction(node)) return false
+  const named = node[0] === '.' || node[0] === '?.' ? 2 : node[0] === ':' ? 1 : 0
+  for (let i = 1; i < node.length; i++) if (!(i === named && typeof node[i] === 'string') && containsArguments(node[i])) return true
   return false
 }
+/** Whether `node`, a constructor's part, calls `super()` itself or through its arrows (HasDirectSuper, 15.7.1). */
+const containsSuperCall = (node) => isNode(node) && node[0] != null && (node[0] === '()' && node.length > 2 && node[1] === 'super' ||
+  node.some((c, i) => i > 0 && !isFunction(c) && !(isNode(c) && c[0] === 'class') && containsSuperCall(c)))
 
 const validateClass = (node, cx, walk, source) => {
   const name = node[1]
@@ -1417,6 +1424,9 @@ const validateClass = (node, cx, walk, source) => {
   // a bare `*`).
   if (members.some(m => m === '*' || isNode(m) && m[0] === 'static' && m[1] === '*'))
     fail('unexpected token in class body')
+  // (a method named `function` parses as a function of no name)
+  const written = (m) => isNode(m) && (m[0] === 'static' || m[0] === 'async') ? written(m[1]) : m
+  if (members.some(m => isFunction(written(m)) && written(m)[1])) fail('a method is written without `function`')
   let constructors = 0
   const privateNames = new Map()
   const parsed = members.map(classMember)
@@ -1455,15 +1465,17 @@ const validateClass = (node, cx, walk, source) => {
         fail('class constructor cannot be an accessor, async function, or generator')
       constructors++
       if (constructors > 1) fail('class cannot declare more than one constructor')
+      if (node[2] == null && isNode(m.value) && m.value.some((part, i) => i > 1 && containsSuperCall(part))) fail('`super()` in a class that extends none')
     }
     if (m.kind === 'static-block') {
       const staticCx = { ...cx, strict: true, staticBlock: true, privateNames: privateSet,
         newTarget: true, functionDepth: 0, loop: 0, switchDepth: 0, labels: new Map() }
+      if (containsArguments(m.member[1])) fail("a class's static block cannot contain 'arguments'")
       validateScopeNames(m.member[1], staticCx, 'block')
       walk(m.member[1], staticCx, true)
       continue
     }
-    if (m.kind === 'field' && m.value && containsDirectName(m.value, 'arguments'))
+    if (m.kind === 'field' && m.value && containsArguments(m.value))
       fail("class field initializer cannot contain 'arguments'")
     if (m.value) {
       const value = sourceAsync && isNode(m.value) && m.value[0] === '=>' ? ['async', m.value] : m.value
@@ -1695,6 +1707,13 @@ export function validateEarlyErrors(ast, source, sourceType = 'jz', sourceBase =
     if (op === '()' && node.length > 2 && isNode(node[2]) && node[2][0] === ',' &&
         node[2].slice(1).some(arg => arg == null))
       fail('call arguments cannot contain an elision')
+
+    // (13.5.1.1: a private name anywhere, a name in strict code, however grouped)
+    if (op === 'delete') {
+      const target = ungroup(node[1])
+      if (isNode(target) && (target[0] === '.' || target[0] === '?.') && typeof target[2] === 'string' && target[2].startsWith('#')) fail(`private name '${target[2]}' cannot be deleted`)
+      if (typeof target === 'string' && cx.strict) fail(`'${target}' is a name, which strict code cannot delete`)
+    }
 
     if (op === 'debugger') {
       if (!statementPosition) fail('debugger is only valid as a statement')
@@ -2087,6 +2106,8 @@ export function validateEarlyErrors(ast, source, sourceType = 'jz', sourceBase =
     }
 
     if (op === 'for' || op === 'for await') {
+      // (14.7.5: it walks an `of` alone; one after an initializer parses as an operator)
+      if (op === 'for await' && !(isNode(node[1]) && node[1][0] === 'of')) fail('`for await` takes `of`')
       const head = node[1]
       if (head == null || isNode(head) && head[0] === ';' && head.length !== 4) needsLexical = true
       // NOTE: a head shape/length check was attempted here (reject anything

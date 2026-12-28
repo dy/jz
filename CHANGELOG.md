@@ -18,6 +18,13 @@
 - `x.m.apply(x, list)` calls a builtin's method; it threw.
 - In a program whose prototypes are values, a builtin held as a value has its static functions (`T.from`, `T.isArray`), the array `slice`, `map`, `filter`, `subarray` make is of the receiver's class, and `o.#x` throws where `o` is no object of the class.
 - In a program whose prototypes are values, and in any unoptimized build, what is done with a value of no known kind (a method called, a member read, a typed array made of it) is one function of the module instead of the same code at every place: a one-megabyte bundle compiles to 11.0 MB for 13.6, and 4.7 MB for 8.7 unoptimized.
+- In a program whose prototypes are values, a member is looked up in the object and up its prototypes by one function of the module: a method of a prototype is called in 36 ns where it took 164, and `new C()` takes 0.4 µs where it took 2.2.
+- A store to a `const` is refused wherever it stands: in a function declared above it, by a pattern, in a loop's head, after an `await` or a `yield`. Those were kept without a word.
+- `for await (let c of xs)` inside a function has a `c` of its own; it wrote the one outside.
+- A generator's helpers evaluate each callback and count once, ahead of the walk (`g().take(f())` called `f` every round), and throw JavaScript's TypeError and RangeError; they threw strings, and `flatMap(() => 5)` never ended.
+- A store over a builtin's member (`Object.keys = f`, `Math.random = () => 0.5`) throws and says why; it was ignored. `!Object.groupBy` is false; it called it.
+- `s.replace(p, f())` of a string `p` replaces `p`: in a program with a regex literal in such a call elsewhere, that regex's match could be replaced instead.
+- `super.m()` and `arguments` inside an arrow called where it stands (`(() => super.m())()`), an accessor under an index (`set 0(v)`, `a[0] = 1`), and `delete name`.
 - `Array.prototype.push.call(this, x)`, `Uint8Array.prototype.fill.call(this, x)` and `super.toString()` inside a method of the same name call the builtin's; they called themselves without end.
 - A declaration under a builtin's name read above its own line (`let g = () => new Map(); class Map { … }`) is the program's.
 - A constructor that may be called without `new` (`if (!(this instanceof F)) return new F(x)`, `!new.target`), one whose prototype is made from a base's (`Object.create(B.prototype)`, `Object.setPrototypeOf`, `inherits`, with `B.call(this, …)`), a prototype given as one literal and an accessor defined on it are the class they spell. What no class says is refused with the reason: the base's call after `this`, or none.

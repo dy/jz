@@ -722,6 +722,11 @@ const EXPECTED_FAIL_FILES = new Map([
   // `arguments` is the array of the call's arguments (jzify/arguments.js lowers it to a rest parameter; README, where
   // behaviour differs). The file passed while `(function fun() { arg = arguments }(1, 2, 3))` came back uncalled.
   ['built-ins/Array/isArray/15.4.3.2-1-13.js', '[DIALECT] `arguments` is an array of the call\'s arguments: Array.isArray(arguments) is true'],
+  // An array's methods make a plain one, whatever the receiver holds under `constructor` (ArraySpeciesCreate, 23.1.3.2.1): an
+  // instance of a class over Array answers its class's, through the prototype it was made with.
+  ['built-ins/Array/prototype/concat/create-ctor-non-object.js', '[DIALECT] a `constructor` stored on an array itself is not asked for the species of what its methods make'],
+  // jz's host blocks: an agent that may not suspend is the embedder's choice (9.7 AgentCanSuspend), a browser's main thread.
+  ['built-ins/Atomics/wait/cannot-suspend-throws.js', '[DIALECT] `Atomics.wait` where the agent cannot suspend is the trap of the host, a RuntimeError'],
   // Array.of.call(CustomCtor, …) — this-constructor protocol on builtins
   ['built-ins/Array/of/return-a-custom-instance.js', '[REJECT] builtin .call with custom this-constructor — out of scope (confirmed: rejects "`this` not supported")'],
   // fix/wrong-values-2: JSON.parse/parseInt/parseFloat/encodeURIComponent/
@@ -739,7 +744,6 @@ const EXPECTED_FAIL_FILES = new Map([
   ['built-ins/JSON/stringify/value-bigint-replacer.js', '[REJECT] runtime JSON.stringify replacers are unsupported'],
   // JSON.stringify — wrapper-object / circular / abrupt-getter / Symbol edges.
   ['built-ins/JSON/stringify/space-string-object.js', '[DIALECT] JSON.stringify space=new String(x) — boxed-primitive-object divergence (same class as the LANGUAGE suite\'s documented `new (Boolean|Number|String)` skip); confirmed a LOUD test262 assertion failure, not a silently-plausible value'],
-  ['built-ins/JSON/stringify/value-object-circular.js', '[REJECT] accessor-built circular input rejects because accessors are unsupported'],
   // GetMethod, ES 7.3.11: a non-callable method value is treated as absent, not
   // invoked. Left open — no flagged entry in either corpus exercises it, and
   // implementing an inherited-toString fallback is a materially bigger feature than a
@@ -772,8 +776,6 @@ const EXPECTED_FAIL_FILES = new Map([
   // 'undefined' per spec §13.5.3's "unresolvable reference" rule — WRONG,
   // because `Promise`/`Iterator` are real, spec-defined globals (not
   // unresolvable), just ones jz has no first-class VALUE for.
-  ['built-ins/Iterator/prototype/take/limit-tonumber.js', '[REJECT] take limit object ToPrimitive coercion — jz has no general dynamic-dispatch ToPrimitive for a value received through an untyped parameter (fixed to an HONEST runtime TypeError in jzify/generators.js\'s __it_lim, was a misleading "limit must not be NaN" RangeError before this pass; confirmed live, still a genuine — if now honestly worded — runtime reject, not silent)'],
-  ['built-ins/Iterator/prototype/drop/limit-tonumber.js', '[REJECT] drop limit object ToPrimitive coercion — same as take/limit-tonumber.js above, same fix, same residual (honest runtime TypeError, not a compile-time reject)'],
   ['built-ins/Iterator/prototype/map/throws-typeerror-when-generator-is-running.js', '[REJECT] test depends on an unsupported generator-constructor value'],
   ['built-ins/Iterator/prototype/filter/throws-typeerror-when-generator-is-running.js', '[REJECT] test depends on an unsupported generator-constructor value'],
   ['built-ins/Iterator/prototype/flatMap/throws-typeerror-when-generator-is-running.js', '[REJECT] test depends on an unsupported generator-constructor value'],
