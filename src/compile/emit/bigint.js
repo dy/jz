@@ -13,13 +13,13 @@ import { fold } from 'watr/optimize'
 import { ERR } from '../../../err-codes.js'
 import { ctx, err, inc } from '../../ctx.js'
 import {
-  asF64, asI64, boxBigInt, canonicalNumberIR, coerceAtomsToNum, fromI64, isBigIntBox, objectToPrimitive, ownBigintBox, rawBigInt,
-  readI64, taggedBigint, temp, tempI32, tempI64, throwCodeIR, toNumF64, typed, unboxBigInt,
+  asF64, asI64, asIs, boxBigInt, canonicalNumberIR, coerceAtomsToNum, forkBigint, fromI64, holdBigint, isBigIntBox, objectToPrimitive,
+  ownBigintBox, rawBigInt, readI64, taggedBigint, temp, tempI64, throwCodeIR, toldBigint, toNumF64, typed, unboxBigInt,
 } from '../../ir.js'
 import { valTypeOf } from '../../kind.js'
 import { VAL } from '../../reps.js'
 import { K, NULL_BITS, bitOf, core, hasTag, tagOf, tagsOf, unknownKind } from '../../summary/kind.js'
-import { emit } from './dispatch.js'
+import { emit, hasEffect } from './dispatch.js'
 
 /** Whether `n` is a Number's literal, bare or prepared (0 is none: the self-hosted compiler's own `0n` was once one). */
 export const numLiteralNode = (n) =>
@@ -43,11 +43,14 @@ function sideOf(node, vt = valTypeOf(node)) {
 const lists = (side) => side === 'bigint' || side === 'absent' || side === 'byRun'
 /** Whether `node` may be a BigInt, by its type or by kinds the summary bounds. */
 export const mayBeBigint = (node) => lists(sideOf(node))
-// `side` beside `other`. Two that are missing at once are refused as one is beside a BigInt (their sum is NaN): an
-// element of a BigInt array read where no proof bounds its index is then one test, and no box.
-const beside = (side, other) => side !== 'absent' ? side : other === 'bigint' || other === 'absent' ? 'bigint' : 'byRun'
-// `side` alone, a unary operator's: missing it is a Number (NaN, -1), but for the element of a BigInt array just named.
-const alone = (node, vt, side) => side !== 'absent' ? side : vt === VAL.BIGINT && !hasTag(viewHere().kindOfExpr(node), K.NULLISH) ? 'bigint' : 'byRun'
+// `side` beside `other`. Two that are missing at once are refused as one is beside a BigInt (their sum is NaN): the sum of
+// two elements read where no proof bounds an index is then a BigInt. One nothing is known of is told by its box.
+const beside = (side, other) => side === null ? lists(other) ? 'byRun' : null
+  : side !== 'absent' ? side : other === 'bigint' || other === 'absent' ? 'bigint' : 'byRun'
+// `side` alone, a unary operator's: missing it is a Number (NaN, -1), but for the element of a BigInt array just named under
+// a number.
+const alone = (node, vt, side) => side !== 'absent' ? side : vt === VAL.BIGINT && isElement(node) && !hasTag(viewHere().kindOfExpr(node), K.NULLISH) ? 'bigint' : 'byRun'
+const isElement = (node) => Array.isArray(node) && (node[0] === '(' ? isElement(node[1]) : node[0] === '[]')
 
 /** The type of `a op b`, `ta` and `tb` the operands' own: none where the run decides between a BigInt and a Number, a
  *  value of any kind then, its BigInt in a box. `b` undefined: a unary operator's. */
@@ -82,9 +85,9 @@ function refuseMix(op, a, b) {
   if (big !== (valTypeOf(b) === VAL.BIGINT) && numLiteralNode(big ? b : a))
     err(`Cannot mix BigInt and other types in \`${op}\` (TypeError in JS) — convert explicitly with BigInt() or Number()`)
 }
-const mixed = () => throwCodeIR(ERR.BIGINT_UNDEF_MIX)
+const mixed = (type) => throwCodeIR(ERR.BIGINT_UNDEF_MIX, type)
 
-// ToNumber of `v`, the read of a local that holds a value of `node`'s kinds and no BigInt.
+// ToNumber of `v`, a value of `node`'s kinds that is no BigInt.
 function numberOf(node, v) {
   const tags = kindTags(node) & ~bitOf(K.BIGINT)
   if (tags === bitOf(K.NUMBER)) return v
@@ -92,47 +95,41 @@ function numberOf(node, v) {
   ctx.module.include('number')
   return toNumF64(null, v)
 }
-// The value of `node` in the form its box tells a BigInt by.
-const anyKind = (node) => asF64(taggedBigint(emit(node), node))
-
-// The bits (i64) of the BigInt `node`: where it may be missing, a TypeError (the BigInt it stands beside meets a Number).
-function payload(node) {
-  const ir = emit(node)
-  if (typeof ir.bigintBox !== 'function' && (valTypeOf(node) === VAL.BIGINT || ir.bigintRaw === true) || viewHere()?.mayBeNullishExpr(node) !== true) return readI64(node, ir)
-  const t = temp('bigP'), v = typed(['local.get', `$${t}`], 'f64')
-  return typed(['block', ['result', 'i64'],
-    ['local.set', `$${t}`, asF64(taggedBigint(ir, node))],
-    ['if', ['i32.eqz', isBigIntBox(v, t)], ['then', ['drop', mixed()]]],
-    unboxBigInt(v)], 'i64')
+// An operand kept until both have run: whether it is a BigInt (null: for certain, or never), its bits, its number.
+function operand(side, node, ir) {
+  if (side === 'byRun') { const h = holdBigint(ir, node); return { steps: h.steps, big: h.big, bits: h.bits, number: () => numberOf(node, h.value) } }
+  const sure = side === 'bigint', t = sure ? tempI64('bigO') : temp('bigO'), v = typed(['local.get', `$${t}`], sure ? 'i64' : 'f64')
+  return { steps: [['local.set', `$${t}`, sure ? readI64(node, ir) : asF64(ir)]], big: null, bits: v, number: () => toNumF64(node, v) }
 }
+const fork = (test, then, other, type) => typed(['if', ['result', type], test, ['then', then], ['else', other]], type)
+// What `other` makes of the Number `value`, which joins a BigInt: its NaN the one NaN.
+const joined = (value, other, type) => {
+  const n = temp('bigN')
+  return typed(['block', ['result', type], ['local.set', `$${n}`, canonicalNumberIR(typed(value, 'f64'))], other(typed(['local.get', `$${n}`], 'f64'))], type)
+}
+// An operator's result that is a BigInt or a Number by the run: a value of any kind, taken apart by `told`.
+const eitherResult = (told) => toldBigint(ownBigintBox(told(boxBigInt, asIs, 'f64')), told)
 
 /** `a op b` where a side may be a BigInt, null where none may and the operator is a Number's. `big` makes the i64 of two
  *  BigInts' bits, `num` the f64 of two Numbers; `join`, a sum's, takes the two where a side may be text (its third
- *  argument: whether a side is a BigInt for certain). Each side is evaluated once, in source order. */
+ *  argument: whether a side is a BigInt for certain). Each side is evaluated once, in source order, and a mix is refused
+ *  once both have been. */
 export function bigIntBinary(op, a, b, big, num, join) {
   const sa = sideOf(a), sb = sideOf(b)
   if (!lists(sa) && !lists(sb)) return null
   refuseMix(op, a, b)
   if (join && (joinsText(a, sa) || joinsText(b, sb))) return join(a, b, sa === 'bigint' || sb === 'bigint')
-  const x = beside(sa, sb), y = beside(sb, sa)
-  if (x === 'bigint' && y === 'bigint') return bigintResult(big(payload(a), payload(b)))
-  const ta = temp('bigA'), tb = temp('bigB'), va = typed(['local.get', `$${ta}`], 'f64'), vb = typed(['local.get', `$${tb}`], 'f64')
-  const held = (side, node) => side === 'bigint' ? fromI64(payload(node)) : side === 'number' ? asF64(emit(node)) : anyKind(node)
-  const steps = [['local.set', `$${ta}`, held(x, a)], ['local.set', `$${tb}`, held(y, b)]]
-  const bits = (side, v) => side === 'bigint' ? asI64(v) : unboxBigInt(v)
-  const number = (side, node, v) => side === 'number' ? toNumF64(node, v) : numberOf(node, v)
-  const bigs = () => big(bits(x, va), bits(y, vb)), nums = () => typed(num(number(x, a, va), number(y, b, vb)), 'f64')
-  const fork = (test, then, other) => typed(['if', ['result', 'f64'], test, ['then', then], ['else', other]], 'f64')
-  const after = (value) => typed(['block', ['result', 'f64'], ...steps, value], 'f64')
-  if (x === 'bigint' || y === 'bigint') {
-    if (x === 'number' || y === 'number') return rawBigInt(after(mixed()))
-    return rawBigInt(after(fork(x === 'bigint' ? isBigIntBox(vb, tb) : isBigIntBox(va, ta), fromI64(bigs()), mixed())))
-  }
-  if (x === 'number' || y === 'number') return after(fork(x === 'number' ? isBigIntBox(vb, tb) : isBigIntBox(va, ta), mixed(), nums()))
-  const f = tempI32('bigF'), second = ['local.get', `$${f}`]
-  steps.push(['local.set', `$${f}`, isBigIntBox(vb, tb)])
-  return ownBigintBox(after(fork(isBigIntBox(va, ta),
-    fork(second, boxBigInt(bigs()), mixed()), fork(second, mixed(), canonicalNumberIR(nums())))))
+  const x = beside(sa, sb), y = beside(sb, sa), certain = x === 'bigint' || y === 'bigint'
+  const ia = emit(a), ib = emit(b), late = x === 'bigint' && sa === 'absent' && hasEffect(b)
+  if (x === 'bigint' && y === 'bigint' && !late) return bigintResult(big(readI64(a, ia), readI64(b, ib)))
+  const l = operand(late ? 'byRun' : x, a, ia), r = operand(y, b, ib)
+  const after = (value, type) => typed(['block', ['result', type], ...l.steps, ...r.steps, value], type)
+  const bigs = () => typed(big(l.bits, r.bits), 'i64'), nums = () => num(l.number(), r.number())
+  if (x === 'number' || y === 'number')
+    return certain ? rawBigInt(after(mixed('f64'), 'f64')) : after(fork(l.big ?? r.big, mixed('f64'), typed(nums(), 'f64'), 'f64'), 'f64')
+  if (certain) return bigintResult(after(fork(l.big && r.big ? ['i32.and', l.big, r.big] : l.big ?? r.big, bigs(), mixed('i64'), 'i64'), 'i64'))
+  return eitherResult((hit, other, type) => after(fork(l.big, fork(r.big, hit(bigs()), mixed(type), type),
+    fork(r.big, mixed(type), joined(nums(), other, type), type), type), type))
 }
 
 /** `-x`, `~x` or `~~x` where the operand may be a BigInt, null where it may not (13.5.5, 13.5.6). `big` makes the i64 of a
@@ -140,12 +137,10 @@ export function bigIntBinary(op, a, b, big, num, join) {
 export function bigIntUnary(node, big, num) {
   const vt = valTypeOf(node), side = alone(node, vt, sideOf(node, vt))
   if (!lists(side)) return null
-  if (side === 'bigint') return bigintResult(big(payload(node)))
-  const t = temp('bigU'), v = typed(['local.get', `$${t}`], 'f64')
-  return ownBigintBox(typed(['block', ['result', 'f64'], ['local.set', `$${t}`, anyKind(node)],
-    ['if', ['result', 'f64'], isBigIntBox(v, t),
-      ['then', boxBigInt(big(unboxBigInt(v)))],
-      ['else', canonicalNumberIR(typed(num(numberOf(node, v)), 'f64'))]]], 'f64'))
+  const ir = emit(node)
+  if (side === 'bigint') return bigintResult(big(readI64(node, ir)))
+  return eitherResult((hit, other, type) =>
+    forkBigint(ir, node, (bits) => hit(typed(big(bits), 'i64')), (v) => joined(num(numberOf(node, v)), other, type), type))
 }
 
 /** An operand of `>>>`, which takes no BigInt (6.1.6.2.11): its Number, or the TypeError `code` where the run finds a
@@ -154,9 +149,7 @@ export function bigIntNumericOperand(node, code, what) {
   const side = sideOf(node)
   if (!lists(side)) return null
   if (valTypeOf(node) === VAL.BIGINT || side === 'bigint') return err(what)
-  const t = temp('bigS'), v = typed(['local.get', `$${t}`], 'f64')
-  return typed(['block', ['result', 'f64'], ['local.set', `$${t}`, anyKind(node)],
-    ['if', ['result', 'f64'], isBigIntBox(v, t), ['then', throwCodeIR(code)], ['else', numberOf(node, v)]]], 'f64')
+  return forkBigint(emit(node), node, () => throwCodeIR(code), (v) => numberOf(node, v), 'f64')
 }
 
 /** `x + 1` or `x - 1` (`fn` its instruction) of an operand that may be a BigInt, a step's: a value of any kind, its BigInt
@@ -167,7 +160,7 @@ export function numericStep(node, fn, old) {
   if (primitive) inc('__is_object', '__to_num')
   const number = primitive ? ['call', '$__to_num', asI64(value)] : numberOf(node, value)
   return ownBigintBox(typed(['block', ['result', 'f64'],
-    ['local.set', `$${t}`, anyKind(node)],
+    ['local.set', `$${t}`, asF64(taggedBigint(emit(node), node))],
     ...(primitive ? [['if', ['call', '$__is_object', asI64(value)], ['then',
       ['local.set', `$${t}`, ['f64.reinterpret_i64', objectToPrimitive(value, 'number')]]]]] : []),
     ['if', ['result', 'f64'], isBigIntBox(value, t),

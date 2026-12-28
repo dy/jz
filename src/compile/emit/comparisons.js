@@ -10,7 +10,7 @@ import { ACCESSOR_GET, T, TYPEOF, isNullishLit } from '../../ast.js'
 import { LAYOUT, PTR, ctx, inc, setLinkDemand, ssoBitI64Hex } from '../../ctx.js'
 import { mayHoldHostValue } from '../func-exports.js'
 import {
-  asF64, asI32, asI64, carrierF64, cloneIR, emitNum, freshId, isBoolAtom, isLit, isLiteralStr, isNull, isNullish, isPresentBigint, isUndef, litVal, materializeDeferredBigint, maybeUnboxBigInt, nullableBoolBoxIR, numberNanIR, ptrTypeEq, boxedPtrTypeEq, readI64, resolveValType, taggedBigint, temp, tempI32, tempI64, throwTypeErrorIR, toNumF64, truthyIR, typed, unboxBigInt,
+  asF64, asI32, asI64, carrierF64, cloneIR, emitNum, freshId, isBoolAtom, isLit, isLiteralStr, isNull, isNullish, isPresentBigint, isPureIR, isUndef, litVal, forkBigint, holdBigint, nullableBoolBoxIR, numberNanIR, ptrTypeEq, boxedPtrTypeEq, readI64, resolveValType, taggedBigint, temp, tempI32, tempI64, throwTypeErrorIR, toNumF64, truthyIR, typed,
 } from '../../ir.js'
 import { hasAmbiguousBoolMerge, valTypeOf } from '../../kind.js'
 import { K, NUMBER, core, hasTag, isNullable, tagOf } from '../../summary/kind.js'
@@ -18,14 +18,13 @@ import { VAL, lookupValType, intCertainOf } from '../../reps.js'
 import { foldIntCompare } from '../../ir/numeric.js'
 import { nonNegIntLiteral, intExprRange } from '../../static.js'
 import { exprType } from '../../type.js'
-import { numLiteralNode } from './bigint.js'
+import { mayBeBigint, numLiteralNode } from './bigint.js'
 import { emit, emitIdentitySafeArms } from './dispatch.js'
 import { numberOrMissing } from './arithmetic.js'
 import { emitInstanceof } from './instanceof.js'
 import { methodTest, typeofOperand } from './method-presence.js'
 import { REF_EQ_KINDS, foldOperandPure, nullableOperand, nullableSide, stringOps, typeofKind } from './shared.js'
 import { positionArgs } from '../../bridge.js'
-import { unbounded } from '../../summary/contract.js'
 import { withRefinements } from '../flow-types.js'
 
 // The kinds whose storage moves as it grows (layout.js FORWARDING_MASK; a
@@ -369,18 +368,10 @@ const equalityKind = (n, strict) => boolOrNullish(n) || strict && hasAmbiguousBo
 // beside a missing value, it is its atom.
 const identityOf = (n) => mayCarryRawBool(n) ? emitIdentitySafeArms(n) : boolOrNullish(n) ? nullableBoolBoxIR(emit(n)) : emit(n)
 
-// A Number's payload can spell any tag; require the complete BigInt box prefix.
-const boxTest = (get) => typed(boxedPtrTypeEq(get, PTR.BIGINT), 'i32')
-
-// Equality with a BigInt carrier on at least one side. A side that may be
-// missing is asked before its carrier is read as a payload, for null and
-// undefined have none: missing, it equals the same of them, loosely either.
-// Two carriers compare their payloads. One beside a partner of another kind
-// (IsLooselyEqual steps 8-14): a Number or a boolean mathematically, a string
-// through StringToBigInt, an unkinded carrier through __bigint_eq's own
-// dispatch. Strictly, only a box of the same payload; a Number's raw bits are
-// never evidence of a BigInt. Both operands evaluate once, in source order.
-// Null when neither side is a BigInt carrier.
+// Equality with a BigInt on at least one side, by the operands' types; null where neither is one. Two BigInts compare their
+// bits, and one that is missing equals what is missing alone. Beside a partner of another kind, loosely (IsLooselyEqual
+// steps 8-14): a Number or a boolean mathematically, a string through StringToBigInt, one of no known kind through
+// __bigint_eq's own dispatch; strictly, only a BigInt of the same bits. Both operands evaluate once, in source order.
 function emitBigintEq(a, b, va, vb, vta, vtb, negate, strict) {
   const bigA = vta === VAL.BIGINT, bigB = vtb === VAL.BIGINT
   if (!bigA && !bigB) return null
@@ -389,29 +380,32 @@ function emitBigintEq(a, b, va, vb, vta, vtb, negate, strict) {
     return typed(sets.length ? ['block', ['result', 'i32'], ...sets, v] : v, 'i32')
   }
   const missA = nullableOperand(a), missB = nullableOperand(b)
-  if (bigA && bigB && !missA && !missB) return answer([], ['i64.eq', readI64(a, va), readI64(b, vb)])
-  const hold = v => {
-    const t = temp('beq')
-    return [['local.set', `$${t}`, asF64(materializeDeferredBigint(v))], typed(['local.get', `$${t}`], 'f64')]
+  const eq = (x, y) => typed(['i64.eq', x, y], 'i32'), no = () => typed(['i32.const', 0], 'i32')
+  const choose = (test, then, other) => ['if', ['result', 'i32'], test, ['then', then], ['else', other]]
+  if (bigA && bigB && !missA && !missB) return answer([], eq(readI64(a, va), readI64(b, vb)))
+  const alike = bigA && bigB || strict
+  // (a BigInt that is there, free to be read where its partner is one too)
+  if (alike && bigB && !missB && isPureIR(vb)) return answer([], forkBigint(va, a, (bits) => eq(bits, readI64(b, vb)), no, 'i32'))
+  if (alike && bigA && !missA && isPureIR(va)) return answer([], forkBigint(vb, b, (bits) => eq(readI64(a, va), bits), no, 'i32'))
+  // Each side kept: a BigInt that is there by its bits, any other told, or, loosely beside a BigInt, as a value of any kind.
+  const hold = (n, v, big, miss) => {
+    if (big ? miss : strict) return holdBigint(v, n)
+    const t = big ? tempI64('beq') : temp('beq'), get = typed(['local.get', `$${t}`], big ? 'i64' : 'f64')
+    return { steps: [['local.set', `$${t}`, big ? readI64(n, v) : asF64(taggedBigint(v, n))]], big: null, bits: get, value: get }
   }
-  const [setA, x] = hold(va), [setB, y] = hold(vb)
-  const payload = (n, v, held) => typeof v.bigintBox === 'function' ? maybeUnboxBigInt(held) : readI64(n, held)
+  const x = hold(a, va, bigA, missA), y = hold(b, vb, bigB, missB), steps = [...x.steps, ...y.steps]
+  if (alike) return answer(steps, !x.big || !y.big ? choose(x.big ?? y.big, eq(x.bits, y.bits), no())
+    : choose(['i32.eq', x.big, y.big], choose(x.big, eq(x.bits, y.bits), strict ? eq(asI64(x.value), asI64(y.value)) : ['i32.const', 1]), no()))
+  const one = bigA ? x : y, o = (bigA ? y : x).value, other = bigA ? b : a, vt = bigA ? vtb : vta
   const present = () => {
-    if (bigA && bigB) return ['i64.eq', payload(a, va, x), payload(b, vb, y)]
-    const p = bigA ? payload(a, va, x) : payload(b, vb, y)
-    const other = bigA ? b : a, o = bigA ? y : x, vt = bigA ? vtb : vta
-    if (strict) return ['if', ['result', 'i32'], boxTest(o), ['then', ['i64.eq', p, unboxBigInt(o)]], ['else', ['i32.const', 0]]]
-    if (vt === VAL.NUMBER || vt === VAL.BOOL) { inc('__bigint_eq_num'); return ['call', '$__bigint_eq_num', p, toNumF64(other, o)] }
-    if (vt === VAL.STRING) { inc('__bigint_eq_str'); return ['call', '$__bigint_eq_str', p, ['i64.reinterpret_f64', o]] }
+    if (vt === VAL.NUMBER || vt === VAL.BOOL) { inc('__bigint_eq_num'); return ['call', '$__bigint_eq_num', one.bits, toNumF64(other, o)] }
+    if (vt === VAL.STRING) { inc('__bigint_eq_str'); return ['call', '$__bigint_eq_str', one.bits, ['i64.reinterpret_f64', o]] }
     ctx.module.include('string')
     inc('__bigint_eq')
-    return ['call', '$__bigint_eq', p, ['i64.reinterpret_f64', o]]
+    return ['call', '$__bigint_eq', one.bits, ['i64.reinterpret_f64', o]]
   }
-  if (!missA && !missB) return answer([setA, setB], present())
-  const missing = missA && missB ? ['i32.or', isNullish(x), isNullish(y)] : isNullish(missA ? x : y)
-  const same = !(missA && missB) ? ['i32.const', 0]
-    : strict ? ['i64.eq', ['i64.reinterpret_f64', x], ['i64.reinterpret_f64', y]] : ['i32.and', isNullish(x), isNullish(y)]
-  return answer([setA, setB], ['if', ['result', 'i32'], missing, ['then', same], ['else', present()]])
+  const missing = bigA ? missB : missA, beside = missing ? choose(isNullish(o), no(), present()) : present()
+  return answer(steps, one.big ? choose(one.big, beside, missing ? isNullish(o) : no()) : beside)
 }
 
 function effectFoldSeq(operands, constIR) {
@@ -830,6 +824,63 @@ function emitStrictEq(a, b, negate) {
   return emitLooseEq(a, b, negate, true)
 }
 
+// `a op b` where a side is a BigInt and the other one too, or a Number for certain (ES2024 7.2.13): two compare as words, a
+// Number's integer literal among them, one with any other Number exactly. A side past its array's end is undefined, which
+// orders with nothing: its read tells it, and no box is made. Null for any other partner, or a side that may be null: the
+// shared helper takes the two as values of any kind.
+function bigintOrder(a, b, va, vb, vta, vtb, i32op, f64op) {
+  const bigA = vta === VAL.BIGINT, bigB = vtb === VAL.BIGINT, view = ctx.summary?.at(ctx.func.current)
+  if (!bigA && !bigB) return null
+  const kind = (n) => view?.kindOfExpr(n) ?? K.NONE
+  const number = (n) => numLiteralNode(n) || tagOf(core(kind(n))) === K.NUMBER && !isNullable(kind(n))
+  const lateA = bigA && nullableSide(a), lateB = bigB && nullableSide(b)
+  if (!bigA && !number(a) || !bigB && !number(b) || lateA && hasTag(kind(a), K.NULLISH) || lateB && hasTag(kind(b), K.NULLISH)) return null
+  const integer = (v) => isLit(v) && !v.unsigned && Number.isSafeInteger(litVal(v)) ? typed(['i64.const', litVal(v) || 0], 'i64') : null
+  const wordA = bigA ? null : integer(va), wordB = bigB ? null : integer(vb), words = (bigA || wordA !== null) && (bigB || wordB !== null)
+  const op = bigintUnsignedBound(a) || bigintUnsignedBound(b) ? i32op.replace('_s', '_u') : i32op
+  if (!words) { ctx.module.include('number'); inc('__cmp_i64_num') }
+  const order = (x, y) => typed(words ? [`i64.${op}`, x, y]
+    : [`f64.${f64op}`, bigA ? ['call', '$__cmp_i64_num', x, y] : ['f64.neg', ['call', '$__cmp_i64_num', y, x]], ['f64.const', 0]], 'i32')
+  const plain = (n, v, big, word) => big ? readI64(n, v) : word ?? asF64(v), never = () => typed(['i32.const', 0], 'i32')
+  const left = () => plain(a, va, bigA, wordA), right = () => plain(b, vb, bigB, wordB)
+  if (!lateA && !lateB && (words || bigA || isPureIR(va))) return order(left(), right())
+  // (a read that may miss, beside a side free to be read where it hits)
+  if (lateA && !lateB && isPureIR(vb)) return forkBigint(va, a, (bits) => order(bits, right()), never, 'i32')
+  if (lateB && !lateA && isPureIR(va)) return forkBigint(vb, b, (bits) => order(left(), bits), never, 'i32')
+  const keep = (n, v, big, word, late) => {
+    if (late) { const h = holdBigint(v, n); return { steps: h.steps, big: h.big, value: h.bits } }
+    if (word !== null) return { steps: [], big: null, value: word }
+    const t = big ? tempI64('cmp') : temp('cmp')
+    return { steps: [['local.set', `$${t}`, plain(n, v, big, null)]], big: null, value: typed(['local.get', `$${t}`], big ? 'i64' : 'f64') }
+  }
+  const x = keep(a, va, bigA, wordA, lateA), y = keep(b, vb, bigB, wordB, lateB), there = x.big && y.big ? ['i32.and', x.big, y.big] : x.big ?? y.big
+  const cmp = order(x.value, y.value)
+  return typed(['block', ['result', 'i32'], ...x.steps, ...y.steps,
+    there === null ? cmp : ['if', ['result', 'i32'], there, ['then', cmp], ['else', ['i32.const', 0]]]], 'i32')
+}
+
+// `a op b` of a Number (the left one where `numA`) and a value of no type that may be a BigInt: a Number compares as it is;
+// a BigInt the run tells, exactly; any other value as its number. One its box tells is asked for by a call, which answers
+// the number that stands to the Number beside it as the BigInt does.
+function besideNumber(a, b, va, vb, numA, f64op) {
+  const node = numA ? b : a, v = numA ? vb : va, num = numA ? va : vb, t = temp('cmp'), held = isLit(num) ? null : temp('cmp')
+  const y = held === null ? asF64(num) : typed(['local.get', `$${held}`], 'f64'), x = typed(['local.get', `$${t}`], 'f64')
+  const order = (x, y) => typed([`f64.${f64op}`, ...(numA ? [y, x] : [x, y])], 'i32')
+  const kept = held === null ? [] : [['local.set', `$${held}`, asF64(num)]]
+  ctx.module.include('string')
+  ctx.module.include('number')
+  if (v.bigintFork) {
+    const { steps, big, bits, value } = holdBigint(v, node)
+    inc('__cmp_i64_num')
+    return typed(['block', ['result', 'i32'], ...(numA ? [...kept, ...steps] : [...steps, ...kept]),
+      ['if', ['result', 'i32'], big, ['then', order(['call', '$__cmp_i64_num', bits, y], ['f64.const', 0])], ['else', order(toNumF64(null, value), y)]]], 'i32')
+  }
+  inc('__num_beside')
+  const set = ['local.set', `$${t}`, asF64(taggedBigint(v, node))]
+  return typed(['block', ['result', 'i32'], ...(numA ? [...kept, set] : [set, ...kept]),
+    order(typed(['if', ['result', 'f64'], ['f64.eq', x, x], ['then', x], ['else', ['call', '$__num_beside', asI64(x), y]]], 'f64'), y)], 'i32')
+}
+
 /** Comparison op factory with constant folding. */
 const cmpOp = (i32op, f64op, fn) => (a, b) => {
   // Number/Boolean payload kinds can still carry nullish atoms. Compare
@@ -852,52 +903,17 @@ const cmpOp = (i32op, f64op, fn) => (a, b) => {
   // Date conversion may run own hooks and return either numeric domain.
   // Keep its number hint in the shared primitive comparator, before selecting
   // a BigInt payload or the timestamp-only fast path.
-  // A BigInt beside a side that may be null or undefined compares as
-  // JavaScript does in the shared helper (ES2024 7.2.13): null is 0, undefined
-  // NaN. Read as an i64, the sentinel's bits would order as a payload.
-  // So does a BigInt beside a string or a boolean the compiler knows: they share no
-  // representation, and a string goes through StringToBigInt (`10n < '1e1'` is false).
-  const bigBeside = vta === VAL.BIGINT ? resolveValType(b, valTypeOf, lookupValType) : vtb === VAL.BIGINT ? resolveValType(a, valTypeOf, lookupValType) : null
-  if ((vta === VAL.DATE || vtb === VAL.DATE) &&
-      (ctx.funcs.runtimeRoots.has('__jz_tp_num') || vta === VAL.BIGINT || vtb === VAL.BIGINT) ||
-      (vta === VAL.BIGINT || vtb === VAL.BIGINT) && (nullableSide(a) || nullableSide(b)) ||
-      bigBeside === VAL.STRING || bigBeside === VAL.BOOL) {
+  // There a BigInt meets any other partner too (ES2024 7.2.13): null is 0, undefined
+  // NaN, and a string goes through StringToBigInt (`10n < '1e1'` is false).
+  const bigint = vta === VAL.BIGINT || vtb === VAL.BIGINT, date = vta === VAL.DATE || vtb === VAL.DATE
+  const words = date ? null : bigintOrder(a, b, va, vb, vta, vtb, i32op, f64op)
+  if (words) return words
+  if (bigint || date && ctx.funcs.runtimeRoots.has('__jz_tp_num')) {
     ctx.module.include('string')
     ctx.module.include('number')
     inc('__cmp')
     return typed([`f64.${f64op}`, ['call', '$__cmp',
       asI64(carrierF64(a, taggedBigint(va, a))), asI64(carrierF64(b, taggedBigint(vb, b)))], ['f64.const', 0]], 'i32')
-  }
-  if (vta === VAL.BIGINT || vtb === VAL.BIGINT) {
-    // Literal-mixed compare is MATHEMATICAL per spec (BigInt vs Number) — 5n > 3
-    // must not compare raw NaN-box bits. Coerce through f64 (exact for literal
-    // magnitudes); an unknown counterpart keeps the same-rep i64 contract
-    // (kernel carriers' NUMBER is a kind-default, not a proof).
-    if ((vta === VAL.BIGINT) !== (vtb === VAL.BIGINT) && numLiteralNode(vta === VAL.BIGINT ? b : a)) {
-      const conv = (node, v, isBig) => isBig
-        ? typed([bigintUnsignedBound(node) ? 'f64.convert_i64_u' : 'f64.convert_i64_s', readI64(node, v)], 'f64')
-        : toNumF64(node, asF64(v))
-      return typed([`f64.${f64op}`, conv(a, va, vta === VAL.BIGINT), conv(b, vb, vtb === VAL.BIGINT)], 'i32')
-    }
-    // A partner the summary proves a Number (no kind default, which may be a BigInt's
-    // carrier): the two compare exactly (step 4), the operands evaluated in source order.
-    const numSide = vta === VAL.BIGINT ? b : a
-    const numKind = (vta === VAL.BIGINT) !== (vtb === VAL.BIGINT) ? ctx.summary?.at(ctx.func.current)?.kindOfExpr(numSide) : null
-    if (numKind != null && tagOf(core(numKind)) === K.NUMBER && !isNullable(numKind)) {
-      ctx.module.include('number')
-      inc('__cmp_i64_num')
-      const ta = temp('cmp'), tb = temp('cmp')
-      const bigLeft = vta === VAL.BIGINT
-      const call = ['call', '$__cmp_i64_num',
-        bigLeft ? ['i64.reinterpret_f64', ['local.get', `$${ta}`]] : ['i64.reinterpret_f64', ['local.get', `$${tb}`]],
-        bigLeft ? ['local.get', `$${tb}`] : ['local.get', `$${ta}`]]
-      return typed(['block', ['result', 'i32'],
-        ['local.set', `$${ta}`, bigLeft ? ['f64.reinterpret_i64', readI64(a, va)] : asF64(va)],
-        ['local.set', `$${tb}`, bigLeft ? asF64(vb) : ['f64.reinterpret_i64', readI64(b, vb)]],
-        [`f64.${f64op}`, bigLeft ? call : ['f64.neg', call], ['f64.const', 0]]], 'i32')
-    }
-    const op = bigintUnsignedBound(a) || bigintUnsignedBound(b) ? i32op.replace('_s', '_u') : i32op
-    return typed([`i64.${op}`, readI64(a, va), readI64(b, vb)], 'i32')
   }
   if (vta === VAL.STRING && vtb === VAL.STRING) {
     return typed([`i32.${i32op}`, stringOps(a).cmp(asF64(va), asF64(vb), ctx), ['i32.const', 0]], 'i32')
@@ -908,19 +924,10 @@ const cmpOp = (i32op, f64op, fn) => (a, b) => {
   // call, or property read. toNumF64 already elides proven numeric carriers.
   const numA = vta === VAL.NUMBER || (vta == null && va.type === 'i32' && va.ptrKind == null)
   const numB = vtb === VAL.NUMBER || (vtb == null && vb.type === 'i32' && vb.ptrKind == null)
-  // A side of no type that may be a BigInt (a box: a value the summary lists a
-  // BigInt for among kinds it bounds, an operator's result the run decides
-  // among them) compares with a Number mathematically (ES2024 7.2.13 step 4),
-  // as the shared helper does: ToNumber would refuse it. A side of unbounded
-  // kind converts as before: a `typeof` anywhere makes a program one that may
-  // hold BigInts, and every comparison of an untyped value in it would grow.
-  const bigintMayReach = (n, vt) => {
-    if (vt != null || !ctx.plans.bigint) return false
-    const k = ctx.summary?.at(ctx.func.current)?.kindOfExpr(n)
-    return k != null && !unbounded(k) && hasTag(k, K.BIGINT)
-  }
-  const boxBeside = numA !== numB && (numA ? bigintMayReach(b, vtb) : bigintMayReach(a, vta))
-  if (numA !== numB && !boxBeside) {
+  if (numA !== numB) {
+    // A side of no type that may be a BigInt orders with a Number mathematically (ES2024 7.2.13 step 4), which ToNumber
+    // would refuse.
+    if (mayBeBigint(numA ? b : a)) return besideNumber(a, b, va, vb, numA, f64op)
     // Both sides are evaluated before either is converted (ES2024 13.10.1, 7.2.13):
     // beside a Number on its left, or a literal on its right, a side converts where it
     // stands, by the reads its own node offers (ir/coerce.js toNumF64).
@@ -939,7 +946,7 @@ const cmpOp = (i32op, f64op, fn) => (a, b) => {
   // Every remaining non-numeric pair may compare as strings after
   // ToPrimitive. Keep the common two-number check inline; share coercion,
   // string dispatch and unordered handling across all four operators.
-  if (!numA && !numB || boxBeside) {
+  if (!numA && !numB) {
     ctx.module.include('string')
     ctx.module.include('number')
     const ta = temp('cmp'), tb = temp('cmp')
@@ -947,12 +954,12 @@ const cmpOp = (i32op, f64op, fn) => (a, b) => {
     const getA = ['local.get', `$${ta}`], getB = ['local.get', `$${tb}`]
     const slow = [`f64.${f64op}`, ['call', '$__cmp',
       ['i64.reinterpret_f64', getA], ['i64.reinterpret_f64', getB]], ['f64.const', 0]]
-    const result = vta == null && vtb == null || boxBeside
+    const result = vta == null && vtb == null
       ? ['if', ['result', 'i32'], ['i32.and', ['f64.eq', getA, getA], ['f64.eq', getB, getB]],
         ['then', [`f64.${f64op}`, getA, getB]], ['else', slow]] : slow
     return typed(['block', ['result', 'i32'],
-      ['local.set', `$${ta}`, asF64(va)],
-      ['local.set', `$${tb}`, asF64(vb)], result], 'i32')
+      ['local.set', `$${ta}`, asF64(taggedBigint(va, a))],
+      ['local.set', `$${tb}`, asF64(taggedBigint(vb, b))], result], 'i32')
   }
   return typed([`f64.${f64op}`, asF64(va), asF64(vb)], 'i32')
 }

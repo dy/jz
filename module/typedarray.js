@@ -17,7 +17,7 @@ import print from 'watr/print'
  * @module typed
  */
 
-import { typed, asF64, asI32, asI32Sat, asI64, toInt32, i32Narrowed, i32Word, f64Range, toNumF64, coerceNullishToNum, coerceAtomsToNum, numberNanIR, canonicalNumberIR, numberOfCanonIR, uncanonIR, NULL_NAN, UNDEF_NAN, TOMB_NAN, TRUE_NAN, FALSE_NAN, allocPtr, walk, boxBigInt, rawBigInt, deferBigintBox, ownBigintBox, behind, isBigIntBox, mkPtrIR, ptrOffsetIR, ptrTypeEq, boxedPtrTypeEq, temp, tempI32, tempI64, undefExpr, throwTypeErrorIR, throwCodeIR as throwCodeCall, truthyIR, isLit, isConst, isPureIR, litVal, freshId, readI64, unboxBigInt, maybeUnboxBigInt, fromI64, isNullish, isUndef, lenWord, storeLen } from '../src/ir.js'
+import { typed, asF64, asI32, asI32Sat, asI64, toInt32, i32Narrowed, i32Word, f64Range, toNumF64, coerceNullishToNum, coerceAtomsToNum, numberNanIR, canonicalNumberIR, numberOfCanonIR, uncanonIR, NULL_NAN, UNDEF_NAN, TOMB_NAN, TRUE_NAN, FALSE_NAN, allocPtr, walk, rawBigInt, toldBigint, ownBigintBox, behind, isBigIntBox, mkPtrIR, ptrOffsetIR, ptrTypeEq, boxedPtrTypeEq, temp, tempI32, tempI64, undefExpr, throwTypeErrorIR, throwCodeIR as throwCodeCall, truthyIR, isLit, isConst, isPureIR, litVal, freshId, readI64, unboxBigInt, fromI64, isNullish, isUndef, lenWord, storeLen } from '../src/ir.js'
 import { isReassigned, T, ASSIGN_OPS, walkAst, some, every, REFS_THROUGH_ARROWS, nodeKey, callNode } from '../src/ast.js'
 import { emit, storedValue, idx, deps, call, positionArgs } from '../src/bridge.js'
 import { markTyped, markHeader } from '../src/ir/mem-alias.js'
@@ -65,6 +65,10 @@ const missingElementRead = (bigint, receiver, index) => {
   return rd
 }
 
+
+// A BigInt array's read `rd` that may miss, with the same read taken apart (ir/bigint.js toldBigint): `read(hit, other,
+// type)` is the read of `load` (an f64) where it hits, and `other` where it misses.
+const apart = (rd, load, read) => toldBigint(rd, (hit, other, type) => read(hit(asI64(typed(load, 'f64'))), other(undefExpr()), type))
 
 const typedAux = (name, isView = false) => encodeTypedElemAux(name, isView)
 // The element kind of an aux: every bit but the view bit (the DataView bit stays,
@@ -2766,28 +2770,25 @@ export default (ctx) => {
                 indexInRange(innerIdx.indexWide, ['local.get', `$${ti}`], leanLen(arr, et, isView))]
               : ['i32.lt_u', ['local.tee', `$${ti}`, innerIdx], leanLen(arr, et, isView)]
           const condition = innerIdx.indexWide && innerIdx.indexValid ? ['i32.and', valid, innerIdx.indexValid] : valid
-          const makeRead = value => typed(['if', ['result', 'f64'], condition,
-            ['then', value], ['else', undefExpr()]], 'f64')
-          const rd = checked(makeRead(hitOf(loadIR)))
-          if (isBigInt) deferBigintBox(rd, () => makeRead(boxBigInt(asI64(typed(loadIR, 'f64')))))
-          return rd
+          const read = (hit, other, type) => typed(['if', ['result', type], condition, ['then', hit], ['else', other]], type)
+          const rd = checked(read(hitOf(loadIR), undefExpr(), 'f64'))
+          return isBigInt ? apart(rd, loadIR, read) : rd
         }
         const tin = tempI32('tbn'), innerIdx = idx(i, false, true), innerValid = innerIdx.indexValid
         if (presentName && innerValid?.[0] === 'i32.const' && innerValid[1] === 0)
           return missingElementRead(isBigInt, emit(arr), innerIdx)
         const ownValid = bundleIn || indexInRange(innerIdx.indexWide, ['local.get', `$${ti}`], leanLen(arr, et, isView))
         const condition = innerValid ? ['i32.and', innerValid, ownValid] : ownValid
-        const makeRead = value => typed(['block', ['result', 'f64'],
+        const read = (hit, other, type) => typed(['block', ['result', type],
           ['local.set', `$${ti}`, innerIdx],
           ['local.set', `$${tin}`, condition],
-          ['if', ['result', 'f64'], ['local.get', `$${tin}`], ['then', value], ['else', undefExpr()]],
-        ], 'f64')
-        const rd = checked(makeRead(hitOf(loadIR)))
-        rd.indexValid = ['local.get', `$${tin}`]
+          ['if', ['result', type], ['local.get', `$${tin}`], ['then', hit], ['else', other]],
+        ], type)
         // number|undefined with the undefined confined to a CONST arm — a numeric
         // consumer (toNumF64) folds ToNumber into that arm statically
-        if (isBigInt) deferBigintBox(rd, () => makeRead(boxBigInt(asI64(typed(loadIR, 'f64')))))
-        return rd
+        const rd = checked(read(hitOf(loadIR), undefExpr(), 'f64'))
+        rd.indexValid = ['local.get', `$${tin}`]
+        return isBigInt ? apart(rd, loadIR, read) : rd
       }
       // BRANCHLESS checked read: `select(load(in ? idx : 0), undefined, in)`. The
       // address clamp makes the load unconditionally safe (index 0 of the data
@@ -2802,12 +2803,11 @@ export default (ctx) => {
       const staticLen = staticTypedLen(arr)
       const lenIR = staticLen != null ? ['i32.const', staticLen] : ['i32.shr_u',
         byteLenIR(emit(arr), isView), ['i32.const', SHIFT[et]]]
-      const off = ['i32.add', typedDataAddr(emit(arr), isView),
-        ['i32.shl', ['select', ['local.get', `$${ti}`], ['i32.const', 0], ['local.get', `$${tin}`]],
-          ['i32.const', SHIFT[et]]]]
+      const base = typedDataAddr(emit(arr), isView), at = (index) => ['i32.add', base, ['i32.shl', index, ['i32.const', SHIFT[et]]]]
+      const off = at(['select', ['local.get', `$${ti}`], ['i32.const', 0], ['local.get', `$${tin}`]])
       // Eager load-IR: see the leanCheckedIdx comment above — the nested
       // `idx(i)` emit below must not run before the receiver's load op is built.
-      const loadIR = loadOf(off)
+      const loadIR = loadOf(off), bareLoad = isBigInt ? loadOf(at(['local.get', `$${ti}`])) : null
       // The index emission (emitIndex) demanded the inner read's miss bit for
       // the nested-read shape; an absent inner index is no element here either.
       const innerIdx = idx(i, false, true)
@@ -2822,10 +2822,8 @@ export default (ctx) => {
       const rd = checked(typed(['block', ['result', 'f64'], ...setup,
         ['select', hitOf(loadIR), undefExpr(), ['local.get', `$${tin}`]]], 'f64'))
       if (ctx.types.indexConsumer) rd.indexValid = ['local.get', `$${tin}`]
-      if (isBigInt) deferBigintBox(rd, () => typed(['block', ['result', 'f64'], ...setup,
-        ['if', ['result', 'f64'], ['local.get', `$${tin}`],
-          ['then', boxBigInt(asI64(typed(loadIR, 'f64')))], ['else', undefExpr()]]], 'f64'))
-      return rd
+      return !isBigInt ? rd : apart(rd, bareLoad, (hit, other, type) => typed(['block', ['result', type], ...setup,
+        ['if', ['result', type], ['local.get', `$${tin}`], ['then', hit], ['else', other]]], type))
     }
     const objIR = emit(arr), post = postIncI32Index(i)
     // A proven range still reads undefined for a key that names no element
@@ -2859,10 +2857,8 @@ export default (ctx) => {
       : loadIR
     if (isBigInt) {
       const rd = typed(value, 'f64')
-      if (indexPre) deferBigintBox(rd, () => typed(['block', ['result', 'f64'], indexPre,
-        ['if', ['result', 'f64'], indexValid,
-          ['then', boxBigInt(asI64(typed(loadIR, 'f64')))], ['else', undefExpr()]]], 'f64'))
-      return indexPre ? rd : rawBigInt(rd)
+      return !indexPre ? rawBigInt(rd) : apart(rd, loadIR, (hit, other, type) => typed(['block', ['result', type], indexPre,
+        ['if', ['result', type], indexValid, ['then', hit], ['else', other]]], type))
     }
     // Non-bigint typed elements are plain NUMBERS — tag the load so numeric-arm
     // predicates (isNumArm: `+` dispatch numSide, ?:/?? canon) skip box guards.
@@ -2899,14 +2895,9 @@ export default (ctx) => {
         ...relIdxSetup,
       ]
       // (the element beside undefined: its NaN the one NaN, as an index read's)
-      const rd = typed(['block', ['result', 'f64'], ...setup,
-        ['if', ['result', 'f64'], oob, ['then', undefExpr()], ['else', r.isBigInt ? loadIR : canonicalNumberIR(typed(loadIR, 'f64'))]]], 'f64')
-      // Keep the proven-present hot path raw. A tagged consumer can invoke the
-      // branch-aware recipe, which boxes only the successful BigInt arm.
-      if (r.isBigInt) deferBigintBox(rd, () => typed(['block', ['result', 'f64'], ...setup,
-        ['if', ['result', 'f64'], oob, ['then', undefExpr()],
-          ['else', boxBigInt(asI64(typed(loadIR, 'f64')))]]], 'f64'))
-      return rd
+      const read = (hit, other, type) => typed(['block', ['result', type], ...setup, ['if', ['result', type], oob, ['then', other], ['else', hit]]], type)
+      const rd = read(r.isBigInt ? loadIR : canonicalNumberIR(typed(loadIR, 'f64')), undefExpr(), 'f64')
+      return r.isBigInt ? apart(rd, loadIR, read) : rd
     }
     // Element kind not provable statically (opaque flow) — same runtime aux-tag
     // dispatch as typedLoop's dynamic fallback, correct for any concrete kind
@@ -3145,16 +3136,12 @@ export default (ctx) => {
         return typed(void_ ? ['block', ...pre, ...take]
           : ['block', ['result', 'f64'], ...pre, ...take, get], void_ ? 'void' : 'f64')
       }
-      if (void_ && (ctx.transform.optFlags & OPTF.leanCheckedIdx) && pureStorable(valIR)) return typed(['block', ...pre,
-        guard(elem('i64.store', off, readI64(val, asF64(valIR))))], 'void')
-      const vt = temp('tw')
-      return typed(void_ ? ['block', ...pre,
-        ['local.set', `$${vt}`, asF64(valIR)],
-        guard(elem('i64.store', off, readI64(val, typed(['local.get', `$${vt}`], 'f64'))))]
-        : ['block', ['result', 'f64'], ...pre,
-        ['local.set', `$${vt}`, asF64(valIR)],
-        guard(elem('i64.store', off, readI64(val, typed(['local.get', `$${vt}`], 'f64')))),
-        ['local.get', `$${vt}`]], void_ ? 'void' : 'f64')
+      const bits = readI64(val, valIR)
+      if (void_ && (ctx.transform.optFlags & OPTF.leanCheckedIdx) && pureStorable(bits)) return typed(['block', ...pre,
+        guard(elem('i64.store', off, bits))], 'void')
+      const word = tempI64('tw'), take = [...pre, ['local.set', `$${word}`, bits], guard(elem('i64.store', off, ['local.get', `$${word}`]))]
+      return void_ ? typed(['block', ...take], 'void')
+        : rawBigInt(typed(['block', ['result', 'f64'], ...take, fromI64(['local.get', `$${word}`])], 'f64'))
     }
     if (et === 7) { // Float64Array
       // ToNumber on the STORED value (spec: TypedArray stores coerce). Via
@@ -3593,12 +3580,8 @@ export default (ctx) => {
     const callback = typedCallback(arr, fn, cbLoc, undefined, [{ tagged: true }])
     // The accumulator lives in the closure ABI's any slot the whole loop (the
     // seed as a closure argument, a BigInt element boxed, the callback's own
-    // boxed result), so the callback sees each value as the kind it is. The
-    // reduce result leaves that slot once, through a tag unbox: the raw
-    // carrier every reader of a typed method result expects (ir/bigint.js
-    // isBoxedStorageMethodRead), every other value passing as itself.
-    // (a program with no BigInt has no box to take it out of)
-    const inDomain = value => ctx.plans.bigint ? fromI64(maybeUnboxBigInt(value)) : value
+    // boxed result), so the callback sees each value as the kind it is, and
+    // leaves it as the result as it is.
     const loop = typedLoop(arr, (load, i, len, _ptr, _exit, receiver, argOf) => {
       const step = ['local.set', `$${acc}`, asF64(callback.stored(
         [typed(['local.get', `$${acc}`], 'f64'), ...itemArgs(callback, argOf(load()), i, receiver, 1)]))]
@@ -3619,11 +3602,8 @@ export default (ctx) => {
       ...loop.setup.slice(1),
       ...(!seeded ? [['if', ['i32.eqz', ['local.get', `$${loop.len}`]],
         ['then', ['drop', throwTypeErrorIR()]]]] : []),
-      inDomain(typed(['local.get', `$${acc}`], 'f64'))], 'f64')
-    // A receiver of no static element kind (the runtime fork's typed arm, a
-    // BigInt64Array) hands a consumer of tagged values the accumulator as the
-    // closure ABI holds it, a BigInt boxed (ir/bigint.js deferBigintBox).
-    return loop.et == null ? deferBigintBox(out, () => typed([...out.slice(0, -1), typed(['local.get', `$${acc}`], 'f64')], 'f64')) : out
+      ['local.get', `$${acc}`]], 'f64')
+    return ctx.plans.bigint ? ownBigintBox(out) : out
   }
   ctx.core.emit['.typed:reduce'] = (arr, fn, init) => reduceCommon(arr, fn, init, false)
   ctx.core.emit['.typed:reduceRight'] = (arr, fn, init) => reduceCommon(arr, fn, init, true)
@@ -3743,11 +3723,11 @@ export default (ctx) => {
     // (the element found beside undefined: a float's NaN the one NaN, as an index read's)
     const r = returnIndex ? null : resolveElem(arr)
     const found = (v) => r ? staticElemArg(r, v) : v
-    // (no static element kind: a hit also marks its index, for the boxed recipe below)
+    // (no static element kind, a BigInt array's among them: a hit marks its index, and is answered as a callback is handed it)
     let elemArg = null
     const loop = typedLoop(arr, (load, i, _len, ptr, exit, receiver, argOf) => {
       const itemLoc = temp('tfit')
-      if (ptr == null) elemArg = argOf
+      if (ptr == null && ctx.plans.bigint) elemArg = argOf
       return [
         ['local.set', `$${itemLoc}`, load()],
         ['if', truthyIR(callback.call(itemArgs(callback, argOf(typed(['local.get', `$${itemLoc}`], 'f64')), i, receiver))),
@@ -3763,14 +3743,11 @@ export default (ctx) => {
       ...(returnIndex || elemArg ? [['local.set', `$${foundIdx}`, ['i32.const', -1]]] : []),
       ...(returnIndex ? [] : [['local.set', `$${result}`, undefExpr()]]),
       ...loop.setup.slice(1),
-      returnIndex
-        ? typed(['f64.convert_i32_s', ['local.get', `$${foundIdx}`]], 'f64')
-        : typed(['local.get', `$${result}`], 'f64')], 'f64')
-    // A receiver of no static element kind hands a consumer of tagged values a
-    // found element in its closure-argument form, a BigInt boxed (deferBigintBox).
-    return returnIndex || !elemArg ? out : deferBigintBox(out, () => typed([...out.slice(0, -1),
-      typed(['if', ['result', 'f64'], ['i32.ge_s', ['local.get', `$${foundIdx}`], ['i32.const', 0]],
-        ['then', elemArg(typed(['local.get', `$${result}`], 'f64'))], ['else', typed(['local.get', `$${result}`], 'f64')]], 'f64')], 'f64'))
+      returnIndex ? ['f64.convert_i32_s', ['local.get', `$${foundIdx}`]]
+        : elemArg ? ['if', ['result', 'f64'], ['i32.ge_s', ['local.get', `$${foundIdx}`], ['i32.const', 0]],
+          ['then', elemArg(typed(['local.get', `$${result}`], 'f64'))], ['else', ['local.get', `$${result}`]]]
+        : ['local.get', `$${result}`]], 'f64')
+    return !returnIndex && elemArg ? ownBigintBox(out) : out
   }
   ctx.core.emit['.typed:find'] = (arr, fn, thisArg) => findCommon(arr, fn, false, false, thisArg)
   ctx.core.emit['.typed:findIndex'] = (arr, fn, thisArg) => findCommon(arr, fn, true, false, thisArg)

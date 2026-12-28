@@ -13,7 +13,7 @@ import { demandHostReceiver } from '../func-exports.js'
 import { INTRINSIC_ARITY, INTRINSIC_VARIADIC } from '../../builtin-signatures.js'
 import { storedValue } from '../../bridge.js'
 import {
-  TOMB_NAN, throwTypeErrorIR, allocPtr, asF64, behind, block64, deferBigintBox, dispatchByPtrType, flat, freshId, isNumericIR, isPureIR, materializeDeferredBigint, multiCount, ptrTypeEq, reconstructArgsWithSpreads, temp, tempI32, typed, undefExpr, walk, lenWord,
+  TOMB_NAN, throwTypeErrorIR, allocPtr, asF64, behind, block64, ownBigintBox, dispatchByPtrType, flat, freshId, isNumericIR, isPureIR, rawBigInt, multiCount, ptrTypeEq, reconstructArgsWithSpreads, taggedBigint, temp, tempI32, typed, undefExpr, walk, lenWord,
 } from '../../ir.js'
 import { valTypeOf } from '../../kind.js'
 import { VAL } from '../../reps.js'
@@ -543,18 +543,15 @@ function emitFixedSpreadMethodCall(objArg, methodEmitter, parsed, method) {
   const max = dynamic ? arity : min
   const calls = Array.from({ length: max - min + 1 }, (_, n) =>
     asF64(emitAsValue(() => methodEmitter(recv, ...slots.slice(0, min + n)))))
-  const result = boxed => {
-    const arms = boxed ? calls.map(materializeDeferredBigint) : calls
-    let call = arms[arms.length - 1]
-    for (let n = arms.length - 2; n >= 0; n--)
-      call = ['if', ['result', 'f64'], ['i32.eq', ['local.get', `$${count}`], ['i32.const', min + n]],
-        ['then', arms[n]], ['else', call]]
-    return block64(...setup, call)
-  }
-  const call = result(false)
-  if (calls.every(ir => ir.bigintRaw)) call.bigintRaw = true
-  if (calls.some(ir => ir.bigintBox)) deferBigintBox(call, () => result(true))
-  return call
+  // (a BigInt each count's call answers in its bits joins as one; else each in its box)
+  const raw = calls.every(ir => ir.bigintRaw), boxed = !raw && calls.some(ir => ir.bigintRaw || ir.bigintBoxed || ir.bigintFork)
+  const arms = boxed ? calls.map(ir => taggedBigint(ir)) : calls
+  let call = arms[arms.length - 1]
+  for (let n = arms.length - 2; n >= 0; n--)
+    call = ['if', ['result', 'f64'], ['i32.eq', ['local.get', `$${count}`], ['i32.const', min + n]],
+      ['then', arms[n]], ['else', call]]
+  const out = block64(...setup, call)
+  return raw ? rawBigInt(out) : boxed ? ownBigintBox(out) : out
 }
 
 // A surplus argument the call need not evaluate: reading a literal, a name or

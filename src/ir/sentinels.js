@@ -494,11 +494,11 @@ export function catchErrorFunc(codes) {
 /** Throw runtime error `code` (err-codes.js) by its shared thrower: the site is a call, the
  *  throw allocates nothing, and a catch or the host makes the Error of the code's class and
  *  message (catchErrorFunc above, interop's decodeThrown). */
-export function throwCodeIR(code) {
+export function throwCodeIR(code, type = 'f64') {
   ctx.runtime.throws = true
   const helper = ctx.core.throwCode(code)
   inc(helper)
-  return typed(['block', ['result', 'f64'], ['call', '$' + helper], ['unreachable']], 'f64')
+  return typed(['block', ['result', type], ['call', '$' + helper], ['unreachable']], type)
 }
 
 /** Throw a schema-branded Error whose message the compile writes (a property's name in it),

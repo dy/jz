@@ -18,7 +18,7 @@ import { STR_HCACHE_BIT, HEAP, ARRAY_RAW } from '../../../layout.js'
 import { ASSIGN_OPS, COMPOUND_OPS, JOIN_OPS, MUTATE_OPS, REFS_THROUGH_ARROWS, T, collectAssignedNames, commaList, firstRefKind, isBlockBody, isNullishLit, isReassigned, lazyWrite, onEveryPath, projectedElementInit, refsName, some, walkAst } from '../../ast.js'
 import { PTR, ctx, err, inc, emitArity, setLinkDemand, here } from '../../ctx.js'
 import {
-  keyIndex, callWithArgs, bindingCarrierIR, FALSE_NAN, MAX_CLOSURE_ARITY, NULL_NAN, TRUE_NAN, UNDEF_NAN, WASM_OPS, bitsOf, boundValue, taggedBigint, asF64, asI32, asI64, asParamType, asPtrOffset, behind, block64, boolBoxIR, carrierF64, numberCarrierIR, emitNum, extractF64Bits, flat, isBoundName, isGlobal, boxedAddr, boxedPtrTypeEq, isLit, isNullish, isPresentBigint, litVal, factsOf, materializeDeferredBigint, ownBigintBox, passedOn, sameFacts, mayYieldUndefOf, mkPtrIR, nullExpr, nullableBoolBoxIR, ptrOffsetIR, readI64, readVar, resolveValType, temp, tempI32, tempI64, toI32, toNumF64, toStrI64, truthyIR, typed, unboxBoolIR, undefExpr, valKindToPtr,
+  keyIndex, callWithArgs, bindingCarrierIR, FALSE_NAN, MAX_CLOSURE_ARITY, NULL_NAN, TRUE_NAN, UNDEF_NAN, WASM_OPS, bitsOf, boundValue, taggedBigint, asF64, asI32, asI64, asParamType, asPtrOffset, behind, block64, boolBoxIR, carrierF64, numberCarrierIR, emitNum, extractF64Bits, flat, isBoundName, isGlobal, boxedAddr, boxedPtrTypeEq, isLit, isNullish, isPresentBigint, litVal, factsOf, ownBigintBox, passedOn, sameFacts, mayYieldUndefOf, mkPtrIR, nullExpr, nullableBoolBoxIR, ptrOffsetIR, readI64, readVar, resolveValType, temp, tempI32, tempI64, toI32, toNumF64, toStrI64, truthyIR, typed, unboxBoolIR, undefExpr, valKindToPtr,
 } from '../../ir.js'
 import { isPresentNumber, isPresentString, hasAmbiguousBoolMerge, valTypeOf, boolTagged, takesRawBool, mixedBoolKind } from '../../kind.js'
 import { VAL, lookupValType, repOf, repOfGlobal, numericStorage, mayBeUndefined, builderCapacity } from '../../reps.js'
@@ -36,9 +36,9 @@ import { SITE, allocatesNothing } from '../analyze/frame-effects.js'
 import { TO_PRIMITIVE, primitiveKind, runsNothing } from '../../evaluation-effects.js'
 import { reachOn } from '../../../module/core/reach.js'
 import { builtinGlobalOf, builtinValueMessage } from '../../prepare/state.js'
-import { CMP_SET, belowDivisorRem, boolEagerBody, eagerSelectOK, isCanonicalBoolExpr, isCmp, nullableOperand, selectOK, sumOfNames, wrapsOf } from './shared.js'
+import { CMP_SET, belowDivisorRem, boolEagerBody, eagerSelectOK, flowFact, isCanonicalBoolExpr, isCmp, nullableOperand, selectOK, sumOfNames, wrapsOf } from './shared.js'
 import { withInitializerScope } from '../flow-state.js'
-import { K, NUMBER, hasTag, isNullable, orAbsent, core as summaryCore, tagOf as summaryTagOf, tagsOf as summaryTagsOf, bitOf as summaryBitOf, NULL_BITS as SUMMARY_NULL_BITS } from '../../summary/kind.js'
+import { K, NUMBER, hasTag, isNullable, orAbsent, tagOf as summaryTagOf, tagsOf as summaryTagsOf, bitOf as summaryBitOf, NULL_BITS as SUMMARY_NULL_BITS } from '../../summary/kind.js'
 import { durableArrSnapNode, hasDurableReset, madeByCall } from '../../../module/collection/durable.js'
 import { flatStoredValue, storedValue } from '../../bridge.js'
 import { noteFieldCacheGuard } from './field-caches.js'
@@ -330,9 +330,11 @@ export function kindTruthyIR(node, ir) {
  *  f64 to ask (a negative one spells a NaN): its bits are compared. Any other value by its IR and, where that
  *  alone asks the generic test, by the summary's kind of `node`. */
 export function truthOf(node, ir) {
-  if (isPresentBigint(node)) return typed(['i64.ne', readI64(node, ir), ['i64.const', 0]], 'i32')
-  const value = materializeDeferredBigint(ir), generic = truthyIR(value)
-  return Array.isArray(generic) && generic[0] === 'call' && generic[1] === '$__is_truthy' ? kindTruthyIR(node, value) ?? generic : generic
+  const nonzero = (bits) => typed(['i64.ne', bits, ['i64.const', 0]], 'i32')
+  if (ir?.bigintRaw === true || isPresentBigint(node)) return nonzero(readI64(node, ir))
+  if (typeof ir?.bigintFork === 'function') return ir.bigintFork(nonzero, truthyIR, 'i32')
+  const generic = truthyIR(ir)
+  return Array.isArray(generic) && generic[0] === 'call' && generic[1] === '$__is_truthy' ? kindTruthyIR(node, ir) ?? generic : generic
 }
 
 /** Coerce an AST node to an i32 boolean, folding && / || at the boolean boundary. */
@@ -1255,13 +1257,7 @@ function setFlowVal(name, vt, expr, value) {
   if (boolTagged(name) && (vt === VAL.BOOL || hasAmbiguousBoolMerge(expr))) { ctx.func.localValTypesOverlay?.delete(name); return }
   const k = value?.checkedNumRead || vt === VAL.NUMBER && mayYieldUndefOf(expr, value) ? orAbsent(NUMBER)
     : value?.presentNumRead || vt === VAL.NUMBER && isPresentNumber(ctx, expr) ? NUMBER : ctx.summary?.at(ctx.func.current).kindOfExpr(expr)
-  // A nullable BigInt operation also produces Number on its absent arm.
-  // Its payload-oriented VT must not turn the stored union into raw BigInt.
-  if (vt === VAL.BIGINT && k != null && hasTag(k, K.NUMBER)) {
-    ctx.func.localValTypesOverlay.set(name, k)
-    return
-  }
-  if (vt) ctx.func.localValTypesOverlay.set(name, k != null && ctx.summary.valOfKind(vt === VAL.NUMBER ? summaryCore(k) : k) === vt ? k : vt)
+  if (vt) ctx.func.localValTypesOverlay.set(name, flowFact(vt, k))
   else ctx.func.localValTypesOverlay.delete(name)
 }
 
@@ -2123,13 +2119,14 @@ const withEscapeFlag = (ir, flag = flagToZero()) => {
 const CONVERTED_PAIR = new Set(['-', '*', '/', '%', '**', '&', '|', '^', '<<', '>>', '>>>'])
 const STAGED = new WeakMap(), STAGED_NAMES = new Map(), STAGE_TAG = 'stg'
 let staging = 0
-const writes = (n) => some(n, m => MUTATE_OPS.has(m[0]) || m[0] === 'delete')
+/** Whether evaluating `n` may run code of the program's or write. */
+export const hasEffect = (n) => !runsNothing(ctx.summary?.at(ctx.func.current), n) || some(n, m => MUTATE_OPS.has(m[0]) || m[0] === 'delete')
 /** Whether `[op, left, right]` must evaluate both operands before it converts either: the program
  *  converts through a method of its own, the left may be no primitive, and the right runs code or writes. */
 function evaluatedFirst(node) {
   if (!ctx.funcs.runtimeRoots?.has(TO_PRIMITIVE.number)) return false
   const view = ctx.summary?.at(ctx.func.current)
-  return !primitiveKind(view, node[1]) && (!runsNothing(view, node[2]) || writes(node[2]))
+  return !primitiveKind(view, node[1]) && hasEffect(node[2])
 }
 /** The read of an operand evaluated ahead of its operator, while the operator emits. */
 function stagedRead(node) {
@@ -2143,17 +2140,15 @@ function stagedRead(node) {
 function stagedOperands(node, run) {
   const view = ctx.summary?.at(ctx.func.current), sets = [], cells = []
   for (const [n, convert] of [[node[1], false], [node[2], primitiveKind(view, node[2]) && !mayBeBigint(view, node[2])]]) {
-    // (a checked BigInt read boxes by a recipe of its own, ir/bigint.js deferBigintBox: it is resolved
-    // before the value goes into a local, whose read is the box)
+    // (a BigInt the run tells is held in its box: a local's read has no other way to tell it)
     const given = emit(n)
-    let ir = materializeDeferredBigint(given)
+    let ir = typeof given?.bigintFork === 'function' ? taggedBigint(given, n) : given
     if (!Array.isArray(ir) || (ir.type !== 'f64' && ir.type !== 'i32' && ir.type !== 'i64')) return null
     if (convert) ir = toNumF64(n, ir)
     const local = escLocal(ir.type, STAGE_TAG)
     sets.push(['local.set', local, ir])
     const read = factsOf(ir, typed(['local.get', local], ir.type))
     if (convert) read.valKind = VAL.NUMBER
-    else if (given.bigintBox) ownBigintBox(read)
     cells.push({ node: n, read, used: false })
   }
   for (const c of cells) (typeof c.node === 'string' ? STAGED_NAMES : STAGED).set(c.node, c)

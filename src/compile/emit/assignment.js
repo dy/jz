@@ -22,7 +22,7 @@ import { plannedTypedStorageCtor } from '../typed-storage-plan.js'
 import { emit, emitIdentitySafe, boolCarrier, toBool, keptAs, buildPlace } from './dispatch.js'
 import { emitArrayViewDef } from '../array-view.js'
 import { primitiveKind, runsImplicitly, runsConversion } from '../../evaluation-effects.js'
-import { isSideEffectFree, wrapsOf, writesNothing } from './shared.js'
+import { flowFact, isSideEffectFree, wrapsOf, writesNothing } from './shared.js'
 
 
 // Updates evaluate effectful receivers/keys and ToPropertyKey once, before
@@ -96,10 +96,7 @@ function stagedReference(name, update = true, rhs) {
     // it names a property (`W[c ? true : i] = v`), where its number names an element.
     const merge = hasAmbiguousBoolMerge(node)
     const vt = merge ? null : valTypeOf(node)
-    if (vt) {
-      const k = ctx.summary?.at(ctx.func.current).kindOfExpr(node)
-      ctx.func.localValTypesOverlay.set(h, k != null && ctx.summary.valOfKind(k) === vt ? k : vt)
-    }
+    if (vt) ctx.func.localValTypesOverlay.set(h, flowFact(vt, ctx.summary?.at(ctx.func.current).kindOfExpr(node)))
     const ctor = vt === VAL.TYPED ? plannedTypedStorageCtor(ctx, node) : null
     if (ctor) (ctx.func.localTypedElemsOverlay ||= new Map()).set(h, ctor)
     const sid = vt === VAL.OBJECT ? ctx.summary?.at(ctx.func.current).objectSidOfExpr(node) : null

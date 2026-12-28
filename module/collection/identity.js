@@ -38,7 +38,7 @@
  * @module collection/identity
  */
 
-import { ctx, PTR, LAYOUT, setLinkDemand } from '../../src/ctx.js'
+import { ctx, inc, PTR, LAYOUT, setLinkDemand } from '../../src/ctx.js'
 import { K, bitOf, tagsOf } from '../../src/summary/kind.js'
 import { recordsOn } from '../../src/compile/array-records.js'
 import { ptrIsWat } from '../../layout.js'

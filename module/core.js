@@ -22,7 +22,7 @@ import print from 'watr/print'
  * @module core
  */
 
-import { typed, asF64, asI32, asI64, NULL_NAN, UNDEF_NAN, TOMB_NAN, FALSE_NAN, TRUE_NAN, temp, tempI32, usesDynProps, ptrOffsetIR, ptrTypeEq, boxedPtrTypeEq, isNullish, isUndef, valKindToPtr, undefExpr, cloneIR, boxBigInt, unboxBigInt, deferBigintBox, throwTypeErrorIR, throwCodeIR, valueTruthyIR, numberNanIR, numberCarrierIR, lenWord, capWord } from '../src/ir.js'
+import { typed, asF64, asI32, asI64, NULL_NAN, UNDEF_NAN, TOMB_NAN, FALSE_NAN, TRUE_NAN, temp, tempI32, usesDynProps, ptrOffsetIR, ptrTypeEq, boxedPtrTypeEq, isNullish, isUndef, valKindToPtr, undefExpr, cloneIR, boxBigInt, unboxBigInt, ownBigintBox, throwTypeErrorIR, throwCodeIR, valueTruthyIR, numberNanIR, numberCarrierIR, lenWord, capWord } from '../src/ir.js'
 import { emit, storedValue, deps, general, wat } from '../src/bridge.js'
 import { valTypeOf } from '../src/kind.js'
 import { ACCESSOR_GET, COMPARE_OPS, isBrand, isArrayIndexKey, callNode } from '../src/ast.js'
@@ -164,6 +164,7 @@ export default (ctx) => {
     __cmp_bigint_with: ['__to_num', '__is_str_key', '__str_to_bigint', '__cmp_i64', '__cmp_i64_num'],
     __is_bigint_box: ['__ptr_type'],
     __cmp_i64_num: ['__cmp_i64'],
+    __num_beside: ['__is_object', '__to_prim_num', '__is_bigint_box', '__to_num', '__cmp_i64_num', '__ptr_offset'],
     __add_slow: () => ['__ptr_type', '__is_object', '__to_prim_dflt', '__is_str_key', '__str_concat_fresh',
       ...(ctx.plans.bigint ? ['__box_bigint', '__ptr_offset'] : [])],
     __eq_strict: ['__str_eq', '__ptr_type', '__ptr_offset', '__same_ref'],
@@ -923,6 +924,16 @@ export default (ctx) => {
     (local.set $k (i64.trunc_f64_s (local.get $t)))
     (if (i64.ne (local.get $x) (local.get $k)) (then (return (call $__cmp_i64 (local.get $x) (local.get $k)))))
     (f64.neg (f64.copysign (f64.convert_i32_u (f64.ne (local.get $y) (local.get $t))) (f64.sub (local.get $y) (local.get $t)))))`
+
+  // The number that stands to `y` as the value `v` does, which is no Number: a BigInt's order with one is exact, so one
+  // below it answers -Infinity, one above it Infinity, and one that equals it the number itself.
+  ctx.core.stdlib['__num_beside'] = () => `(func $__num_beside (param $v i64) (param $y f64) (result f64)
+    (local $c f64)
+    (if (call $__is_object (local.get $v)) (then (local.set $v (call $__to_prim_num (local.get $v)))))
+    (if (i32.eqz (call $__is_bigint_box (local.get $v))) (then (return (call $__to_num (local.get $v)))))
+    (local.set $c (call $__cmp_i64_num (i64.load (call $__ptr_offset (local.get $v))) (local.get $y)))
+    (if (result f64) (f64.eq (local.get $c) (f64.const 0))
+      (then (local.get $y)) (else (f64.mul (local.get $c) (f64.const inf)))))`
 
   // The `+` operator for two carriers that are not both numbers (ES2024
   // 13.15.3): ToPrimitive both, concatenate if either is a string, else add
@@ -2648,10 +2659,8 @@ export default (ctx) => {
         const base = typed(['i32.wrap_i64', ['i64.reinterpret_f64', va]], 'i32')
         base.ptrKind = VAL.OBJECT
         const load = emitSchemaSlotRead(base, common.slot, common.i32Certain ? SLOT_WORD : 0, false, obj)
-        // The union's storage is boxed even when its common slot can unbox.
-        // Keep that producer available to return/storage edges, as checked
-        // typed reads do; numeric consumers can take the raw payload.
-        return common.bigintProven ? deferBigintBox(unboxBigInt(load), () => load) : load
+        // (the union's storage is boxed even where its common slot holds nothing but a BigInt)
+        return common.bigintProven ? ownBigintBox(load) : load
       }
     }
     // No object the receiver may be ever holds the name: undefined, the

@@ -7,7 +7,7 @@ import { BUILTIN_MEMBER, nodeKey, placedArgs, siteArgs } from './ast.js'
 export const DBG_INVARIANTS = typeof process === 'undefined' ? false : process.env?.JZ_DEBUG_INVARIANTS === '1'
 
 const PHASE_ORDER = ['post-reset', 'post-prepare', 'post-compile']
-const FEATURE_KEYS = ['sso', 'bigint', 'error', 'errorClasses', 'timers']
+const FEATURE_KEYS = ['sso', 'error', 'errorClasses', 'timers']
 let sessionPhase = null, _featureSnapshot = null, _postAnalyze = false, _preAssemble = false
 const snapFeatureVal = v => v instanceof Set ? [...v].sort() : v
 const snapFeatureEq = (a, b) => Array.isArray(a)
@@ -22,7 +22,10 @@ export function assertTree(module) {
   const walk = (n, fn) => {
     if (met.has(n) && !(typeof n[0] === 'string' && n[0].endsWith('.const'))) throw new Error(`[ir verify] a node stands at two places of ${fn}: ${nodeKey(n).slice(0, 160)}`)
     met.add(n)
-    for (let i = 1; i < n.length; i++) if (Array.isArray(n[i])) walk(n[i], fn)
+    for (let i = 1; i < n.length; i++) {
+      if (Array.isArray(n[i])) walk(n[i], fn)
+      else if (n[i] == null) throw new Error(`[ir verify] an operand is missing in ${fn}: ${nodeKey(n).slice(0, 160)}`)
+    }
   }
   for (const n of module) if (Array.isArray(n) && n[0] === 'func') walk(n, n[1])
 }

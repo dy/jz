@@ -378,7 +378,7 @@ const builtinResult = (method, vt, value) => {
 // call's own kind (kind-traits.js) says so, and a Boolean as 0 or 1 where it says that.
 const builtinAlone = (obj, method, vt, value) => {
   const told = methodValType(method, obj, vt, ctx) != null, one = oneKind(kindOf(obj))
-  const boxed = value?.bigintRaw && !(told && one) || value?.bigintBox && !one || !told && methodValType(method, null, vt, ctx) === VAL.BOOL
+  const boxed = value?.bigintRaw && !(told && one) || value?.bigintFork && !one || !told && methodValType(method, null, vt, ctx) === VAL.BOOL
   return boxed ? builtinResult(method, vt, value) : value
 }
 

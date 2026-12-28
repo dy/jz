@@ -20,10 +20,10 @@ import { K, bitOf, hasTag, tagOf, NULL_BITS, TAGS, NUMBER_OPS } from '../summary
 import { COMPOUND_NUMERIC_OPS } from '../kind-traits.js'
 import { COMPARE_OPS, literalNumber, callNode } from '../ast.js'
 import { typed } from './tag.js'
-import { temp, tempI64 } from './locals.js'
+import { block64, temp, tempI64 } from './locals.js'
 import { asF64, asI64 } from './numeric.js'
-import { materializeDeferredBigint, readI64 } from './bigint.js'
-import { NULL_NAN, UNDEF_NAN, TRUE_NAN, FALSE_NAN, truthyIR, nullableBoolBoxIR, isNullish, numberCarrierIR, numberOfCanonIR } from './sentinels.js'
+import { forkBigint, readI64, taggedBigint } from './bigint.js'
+import { NULL_NAN, UNDEF_NAN, TRUE_NAN, FALSE_NAN, throwCodeIR, truthyIR, nullableBoolBoxIR, isNullish, numberCarrierIR, numberOfCanonIR } from './sentinels.js'
 import { PURE_F64_OPS, isLit, isNumericIR } from './classify.js'
 
 /** Object coercion uses the same prepared OrdinaryToPrimitive functions as
@@ -215,10 +215,16 @@ export const missToNaN = (v) => {
   return out
 }
 
+// The number of a literal undefined or null.
+const nullishNumber = (v) => !Array.isArray(v) || v[0] !== 'f64.const' ? null
+  : v[1] === `nan:${UNDEF_NAN}` ? typed(['f64.const', 'nan'], 'f64') : v[1] === `nan:${NULL_NAN}` ? typed(['f64.const', 0], 'f64') : null
+
 /** ToNumber for a runtime value that is a Number or an atom (a closure's
  *  result in a program without `__to_num`): true→1, false/null→0, any other
  *  NaN-box→NaN, a real number itself. `valIR` is duplicated (a local read). */
 export const coerceAtomsToNum = (valIR) => {
+  const atom = nullishNumber(valIR)
+  if (atom) return atom
   const bits = () => ['i64.reinterpret_f64', cloneIR(valIR)]
   return typed(['if', ['result', 'f64'],
     ['f64.eq', cloneIR(valIR), cloneIR(valIR)],
@@ -297,10 +303,8 @@ export function toNumF64(node, v, word = false) {
   // UNDEF, no if-form) coerces per ToNumber before the vt fast-outs below —
   // valTypeOf claims NUMBER from the receiver's element type, blind to the
   // OOB path, and the raw payload would ride f64 arithmetic out as `undefined`.
-  if (Array.isArray(v) && v[0] === 'f64.const' && typeof v[1] === 'string') {
-    if (v[1] === `nan:${UNDEF_NAN}`) return typed(['f64.const', 'nan'], 'f64')
-    if (v[1] === `nan:${NULL_NAN}`) return typed(['f64.const', 0], 'f64')
-  }
+  const atom = nullishNumber(v)
+  if (atom) return atom
   // Checked typed-array read (`.typed:[]` tags checkedNumRead): number|undefined
   // with the undefined confined to a CONSTANT miss arm. ToNumber of that arm
   // folds statically (undefined → canonical NaN) — the hit arm is already a
@@ -352,11 +356,8 @@ export function toNumF64(node, v, word = false) {
   }
   const vt = valTypeOf(node)
   if (vt === VAL.BIGINT) {
-    if (!v.bigintRaw && (censusMaybeUndefined(node) || ctx.summary?.at(ctx.func.current)?.mayBeNullishExpr(node) === true)) {
-      ctx.module.include('number')
-      inc('__to_num')
-      return typed(['call', '$__to_num', asI64(materializeDeferredBigint(v))], 'f64')
-    }
+    if (!v.bigintRaw && (censusMaybeUndefined(node) || ctx.summary?.at(ctx.func.current)?.mayBeNullishExpr(node) === true))
+      return forkBigint(v, node, (bits) => block64(['drop', bits], throwCodeIR(ERR.BIGINT_TO_NUMBER)), coerceAtomsToNum, 'f64')
     ctx.runtime.throws = true
     const code = errorCodeLiteral(ERR.BIGINT_TO_NUMBER)
     return typed(['block', ['result', 'f64'], ['drop', asF64(v)],
@@ -605,9 +606,9 @@ export function toStrI64(node, v) {
   // One that may be missing, or beside a value of another kind, is in its box: $__to_str formats what the box holds
   // (its BIGINT arm, module/string.js); a checked read's is made here.
   if (vt === VAL.BIGINT ||
-      censusMaybeUndefinedKind(node) === VAL.BIGINT || typeof v?.bigintBox === 'function') {
+      censusMaybeUndefinedKind(node) === VAL.BIGINT || typeof v?.bigintFork === 'function') {
     inc('__to_str')
-    return typed(['call', '$__to_str', asI64(materializeDeferredBigint(v))], 'i64')
+    return typed(['call', '$__to_str', asI64(taggedBigint(v))], 'i64')
   }
   // An object that may be an Error's layout: its text is Error.prototype.toString's ($__err_str, module/string.js),
   // where another's without a conversion of its own is the inherited tag. A value of no known kind asks at run time

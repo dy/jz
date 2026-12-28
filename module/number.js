@@ -13,7 +13,7 @@
  */
 
 import print from 'watr/print'
-import { typed, asF64, asI32, asI64, toI32, toNumF64, toStrI64, TO_PRIMITIVE, NULL_NAN, UNDEF_NAN, FALSE_NAN, TRUE_NAN, temp, tempI32, tempI64, fromI64, rawBigInt, readI64, isPresentBigint, materializeDeferredBigint, throwCodeIR, isNullish, isUndef, numberNanIR, isNumberIR, mayMissValue } from '../src/ir.js'
+import { typed, asF64, asI32, asI64, toI32, toNumF64, toStrI64, TO_PRIMITIVE, NULL_NAN, UNDEF_NAN, FALSE_NAN, TRUE_NAN, temp, tempI32, tempI64, fromI64, rawBigInt, readI64, isPresentBigint, coerceAtomsToNum, forkBigint, throwCodeIR, isNullish, isUndef, numberNanIR, isNumberIR, mayMissValue } from '../src/ir.js'
 import { ssoBitI64Hex, ptrNanHex, encodePtrHi, ptrIsWat } from '../layout.js'
 import { TO_PRIMITIVE_METHODS, typedClassDefines } from '../src/member-uses.js'
 import { emit, storedValue, toBool, bool, deps, reg } from '../src/bridge.js'
@@ -2440,13 +2440,8 @@ export default (ctx) => {
   ctx.core.emit['Number'] = (x) => {
     if (x === undefined) return typed(['f64.const', 0], 'f64')
     const vt = valTypeOf(x)
-    if (vt === VAL.BIGINT) {
-      const v = emit(x)
-      if (v.bigintRaw || !censusMaybeUndefined(x) && ctx.summary?.at(ctx.func.current)?.mayBeNullishExpr(x) !== true)
-        return typed(['f64.convert_i64_s', readI64(x, v)], 'f64')
-      inc('__number')
-      return typed(['call', '$__number', asI64(materializeDeferredBigint(v))], 'f64')
-    }
+    // (missing it is NaN, or 0 where it is null)
+    if (vt === VAL.BIGINT) return forkBigint(emit(x), x, (bits) => typed(['f64.convert_i64_s', bits], 'f64'), coerceAtomsToNum, 'f64')
     if (vt === VAL.NUMBER || vt === VAL.BOOL || vt === VAL.STRING || vt === VAL.DATE && !ctx.funcs.runtimeRoots.has('__jz_tp_num'))
       return toNumF64(x, emit(x))
     inc('__number')
@@ -2457,7 +2452,7 @@ export default (ctx) => {
   // take ToPrimitive(number), then Boolean, String or BigInt conversion.
   // A BigInt is itself, its bits.
   ctx.core.emit['BigInt'] = (x) => {
-    if (isPresentBigint(x)) return rawBigInt(fromI64(readI64(x, emit(x))))
+    if (valTypeOf(x) === VAL.BIGINT) return rawBigInt(fromI64(readI64(x, emit(x))))
     // Every other path can fault: a non-integral Number is a RangeError and
     // a malformed String is a SyntaxError, both raised via $__jz_err.
     ctx.runtime.throws = true
@@ -2471,7 +2466,7 @@ export default (ctx) => {
 
   // ToBigInt of an operand (ES2024 7.1.13), its bits: a Number is refused, as is what is missing.
   const toBigintI64 = (x) => {
-    if (isPresentBigint(x)) return readI64(x, emit(x))
+    if (valTypeOf(x) === VAL.BIGINT) return readI64(x, emit(x))
     ctx.runtime.throws = true
     inc('__to_bigint_strict')
     return typed(['i64.reinterpret_f64', ['call', '$__to_bigint_strict', asI64(storedValue(x))]], 'i64')

@@ -6,7 +6,7 @@
 
 import { OPTF, ctx } from '../../ctx.js'
 import {
-  numberCarrierIR, isNumericIR, asF64, bigintEraseErr, bigintStrict, block64, boolBoxIR, flat, fromI64, isLit, isNullish, isPresentBigint, litVal, materializeDeferredBigint, maybeUnboxBigInt, rawBigInt, readI64, resolveValType, temp, tempI32, truthyIR, typed, undefExpr,
+  numberCarrierIR, isNumericIR, asF64, bigintEraseErr, bigintStrict, block64, boolBoxIR, flagBigint, flat, forkBigint, fromI64, isLit, isNullish, isPresentBigint, litVal, asI64, asIs, rawBigInt, readI64, resolveValType, temp, tempI32, tempI64, toldBigint, truthyIR, typed, undefExpr,
 } from '../../ir.js'
 import { valTypeOf } from '../../kind.js'
 import { VAL, lookupValType } from '../../reps.js'
@@ -50,24 +50,32 @@ function bigintChoice(self, side) {
     bigintEraseErr('ternary-nullish', 'this ternary\'s BigInt arm')
   return emitIdentitySafeArms(self, side)
 }
-// Each side's bits, read under what the test says of it (a missing side's are its atom's: `c ? 5n : null` is typed a BigInt).
+// Each side's bits, read under what the test says of it; where the choice may be missing (`c ? 5n : null` is typed a BigInt),
+// each side's value with a flag beside it, by which the choice is taken apart.
 function bigintBits(self) {
-  const [op, a, b, c] = self
-  const bits = (e, refs = null) => withRefinements(refs, e, () => readI64(e, emit(e))), when = (sense) => extractRefinements(a, new Map(), sense)
-  const whole = (i64) => { const ir = fromI64(i64); return isPresentBigint(self) ? rawBigInt(ir) : ir }
-  const choose = (test, then, other) => whole(typed(['if', ['result', 'i64'], test, ['then', then], ['else', other]], 'i64'))
+  const [op, a, b, c] = self, misses = !isPresentBigint(self), type = misses ? 'f64' : 'i64'
+  const flag = misses ? tempI32('bigF') : null, held = misses ? temp('bigV') : tempI64('bigV')
+  const get = typed(['local.get', `$${held}`], type), when = (sense) => extractRefinements(a, new Map(), sense)
+  const take = (ir, e) => misses ? flagBigint(ir, e, flag) : readI64(e, ir), side = (e, refs = null) => withRefinements(refs, e, () => take(emit(e), e))
+  const choose = (test, then, other) => typed(['if', ['result', type], test, ['then', then], ['else', other]], type)
+  let chosen
   if (op === '?:') {
     const test = toBool(a)
-    if (isLit(test)) { const taken = litVal(test) !== 0; markDropped(taken ? c : b); return whole(bits(taken ? b : c)) }
-    const then = when(true), other = when(false)
-    return choose(test, bits(b, then), bits(c, other))
+    if (isLit(test)) { const taken = litVal(test) !== 0; markDropped(taken ? c : b); chosen = side(taken ? b : c) }
+    else { const then = when(true), other = when(false); chosen = choose(test, side(b, then), side(c, other)) }
+  } else if (op === '??' && isPresentBigint(a)) { markDropped(b); chosen = side(a) }
+  else {
+    const left = emit(a), right = side(b, when(op === '&&')), nonzero = ['i64.ne', asI64(get), ['i64.const', 0]]
+    if (op === '??' && !misses) chosen = forkBigint(left, a, asIs, () => right, 'i64')
+    else {
+      // (one that is missing is falsy, as 0n is)
+      const value = misses ? take(left, a) : forkBigint(left, a, asIs, () => ['i64.const', 0], 'i64')
+      const test = !misses ? nonzero : op === '??' ? ['local.get', `$${flag}`] : ['i32.and', ['local.get', `$${flag}`], nonzero]
+      chosen = typed(['block', ['result', type], ['local.set', `$${held}`, value], op === '&&' ? choose(test, right, get) : choose(test, get, right)], type)
+    }
   }
-  if (op === '??' && isPresentBigint(a)) { markDropped(b); return whole(bits(a)) }
-  const t = temp(), get = typed(['local.get', `$${t}`], 'f64'), given = emit(a), box = typeof given.bigintBox === 'function'
-  const teed = typed(['local.tee', `$${t}`, asF64(materializeDeferredBigint(given))], 'f64')
-  const test = op === '??' ? isNullish(teed) : box ? truthyIR(teed) : truthOf(a, teed)
-  const left = box ? maybeUnboxBigInt(get) : readI64(a, get), right = bits(b, when(op === '&&'))
-  return op === '||' ? choose(test, left, right) : choose(test, right, left)
+  return !misses ? rawBigInt(fromI64(chosen)) : toldBigint(chosen, (hit, other, t) => typed(['block', ['result', t], ['local.set', `$${held}`, chosen],
+    ['if', ['result', t], ['local.get', `$${flag}`], ['then', hit(asI64(get))], ['else', other(get)]]], t))
 }
 
 // A BOOL arm beside a NUMBER arm carries its ToNumber image (VT's BOOL∪NUMBER

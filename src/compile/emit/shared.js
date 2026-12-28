@@ -13,7 +13,7 @@ import { censusMaybeUndefined, hasAmbiguousBoolMerge, valTypeOf } from '../../ki
 import { VAL, lookupValType, repOf, repOfGlobal } from '../../reps.js'
 import { plannedTypedStorageCtor } from '../typed-storage-plan.js'
 import { typedIdxProven } from '../../type.js'
-import { K, hasTag, isNullable } from '../../summary/kind.js'
+import { K, core, hasTag, isNullable, valOf } from '../../summary/kind.js'
 import { inBoundsElemKind } from '../../type/canonical-bounds.js'
 
 /** An in-bounds read is present only if the array's elements are too. */
@@ -21,6 +21,11 @@ export function isPresentArrayElement(source) {
   const elem = inBoundsElemKind(ctx, source)
   return elem != null && !isNullable(elem)
 }
+
+/** What the flow records of a value of type `vt` and kind `k`: the kind, where it says the type and beside it whether the
+ *  value may be missing. A BigInt that may be missing, or a Number (an operation's absent arm), is what its kind says: it
+ *  has no type. */
+export const flowFact = (vt, k) => k != null && (vt === VAL.BIGINT || valOf(vt === VAL.NUMBER ? core(k) : k) === vt) ? k : vt
 
 /** Captured receivers retain the facts their builtin emitter consumes. */
 export function copyReceiverFacts(source, target) {

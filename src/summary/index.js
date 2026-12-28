@@ -7114,7 +7114,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   const isStringExpr = (e) => tagOf(kindOfExpr(e)) === K.STRING
   const isBigintExpr = (e) => tagOf(kindOfExpr(e)) === K.BIGINT
   const isNumberExpr = (e) => typeof e === 'number' || (Array.isArray(e) && ((e[0] == null && typeof e[1] === 'number') || NUMBER_OPS.has(e[0]) || e[0] === 'u-' || e[0] === 'u+' || (e[0] === '.' && e[2] === 'length'))) || tagOf(kindOfExpr(e)) === K.NUMBER
-  const relCx = (o) => isStringExpr(o) ? OTHER : isNumberExpr(o) ? NUM : COMPAT
+  const relCx = (o) => isStringExpr(o) || isBigintExpr(o) ? OTHER : isNumberExpr(o) ? NUM : COMPAT
   const eqCx = (value, other) => {
     if (kindOfExpr(other) !== NUMBER) return OTHER
     const k = kindOfExpr(value)

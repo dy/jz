@@ -10,12 +10,13 @@
  * question: a binding `holdsBits`, a parameter its `bits` (compile/bigint-params.js), a result its contract
  * (summary/contract.js), a field its layout's slot (module/schema.js), an element its array, a typed one in bits, every
  * other slot in a box. An emitted value says what it is itself where its producer knows (`rawBigInt`, `ownBigintBox`,
- * `deferBigintBox`); one read from a place is what the place holds (`readI64MayUnbox`).
+ * `toldBigint`); one read from a place is what the place holds (`readI64MayUnbox`).
  *
  * @module ir/bigint
  */
 
 import { censusMaybeUndefined, isPresentNumber, valTypeOf } from '../kind.js'
+import { ERR } from '../../err-codes.js'
 import { ctx, inc, PTR } from '../ctx.js'
 import { VAL } from '../reps.js'
 import { valueSource } from '../ast.js'
@@ -26,6 +27,7 @@ import { temp, tempI32, blockTyped } from './locals.js'
 import { staticPropertyKey } from '../static.js'
 import { mkPtrIR, ptrOffsetIR } from './pointers.js'
 import { asF64, asI64, fromI64 } from './numeric.js'
+import { throwCodeIR } from './sentinels.js'
 import { flatSlotOf, flatSlotRaw } from '../compile/flat-slots.js'
 
 /** A box of the bits `i64IR`. */
@@ -48,15 +50,6 @@ export function isBigIntBox(f64expr, t = null) {
   return typed(['i32.and', ['f64.ne', first, get],
     ['i32.eq', ['call', '$__ptr_type', ['i64.reinterpret_f64', get]], ['i32.const', PTR.BIGINT]]], 'i32')
 }
-/** The bits (i64) of a BigInt out of a place that holds a value of any kind; the word of any other value, which its reader
- *  has told apart. */
-export function maybeUnboxBigInt(f64expr) {
-  const t = temp('mbig')
-  return typed(['if', ['result', 'i64'],
-    isBigIntBox(['local.tee', `$${t}`, materializeDeferredBigint(f64expr)], t),
-    ['then', unboxBigInt(['local.get', `$${t}`])],
-    ['else', ['i64.reinterpret_f64', ['local.get', `$${t}`]]]], 'i64')
-}
 
 // What an emitted value says of itself.
 
@@ -65,55 +58,95 @@ export function rawBigInt(ir) {
   ir.bigintRaw = true
   return ir
 }
-/** `ir`, a read of bits that may miss, with the recipe of the same read in its boxed form: the miss's sentinel is a
- *  BigInt's bits too, so the finished read cannot be boxed. A reader of bits takes it as it is. */
-export function deferBigintBox(ir, materialize) {
-  ir.bigintBox = materialize
+/** `ir`, a value of any kind that holds a BigInt in its box: a slot takes it as it is, a reader of bits unboxes. */
+export function ownBigintBox(ir) {
+  ir.bigintBoxed = true
   return ir
 }
-const ITSELF = () => null
-/** `ir`, a value of any kind that holds a BigInt in its box already: a slot takes it as it is, a reader of bits unboxes. */
-export const ownBigintBox = (ir) => deferBigintBox(ir, ITSELF)
-/** The form of `ir` that holds a BigInt in a box, where its producer brings one along. */
-export const materializeDeferredBigint = (ir) =>
-  typeof ir?.bigintBox !== 'function' || ir.bigintBox === ITSELF ? ir : ownBigintBox(ir.bigintBox())
+/** `ir`, which the run finds to be a BigInt or another value, with its producer's own way to tell: `fork(hit, other, type)`
+ *  is the value taken apart, once, what `hit` makes of its BigInt's bits (an i64, evaluated in place) or `other` of the
+ *  value it is else (an f64, free to be read again), an IR of `type`. A read that may miss is one: `ir` itself is then the bits or the miss's atom, which are a BigInt's
+ *  bits too, and only a reader that knows the read present takes it as it is. */
+export function toldBigint(ir, fork) {
+  ir.bigintFork = fork
+  return ir
+}
+const forks = (ir) => typeof ir.bigintFork === 'function'
+/** What a fork hands on as it is. */
+export const asIs = (v) => v
+
+/** The value of `node`, emitted as `ir`, taken apart (toldBigint): by its producer's way, or by its box. */
+export function forkBigint(ir, node, hit, other, type) {
+  if (forks(ir)) return ir.bigintFork(hit, other, type)
+  if (isBits(ir, node)) return hit(asI64(ir))
+  const t = temp('bigV'), v = typed(['local.get', `$${t}`], 'f64')
+  return typed(['if', ['result', type], isBigIntBox(['local.tee', `$${t}`, asF64(ir)], t),
+    ['then', hit(unboxBigInt(v))], ['else', other(v)]], type)
+}
+/** The value of `node`, emitted as `ir`, a BigInt in its bits, and the local `flag` set beside it: whether it is one. */
+export function flagBigint(ir, node, flag) {
+  const set = (is, v) => blockTyped('f64', ['local.set', `$${flag}`, ['i32.const', is]], v)
+  return forkBigint(ir, node, (bits) => set(1, fromI64(bits)), (v) => set(0, v), 'f64')
+}
+/** The value of `node`, emitted as `ir`, kept past what runs next: the steps that take it, whether it is a BigInt (an
+ *  i32), its bits (an i64) and the value it is else (an f64). `wrap`: what it passes through unchanged on its way. */
+export function holdBigint(ir, node, wrap = asIs) {
+  const t = temp('bigV'), f = tempI32('bigF'), value = typed(['local.get', `$${t}`], 'f64')
+  const big = typed(['local.get', `$${f}`], 'i32'), told = forks(ir)
+  // (one its box tells is kept in it: its bits are read where they are asked)
+  const steps = told ? [['local.set', `$${t}`, wrap(flagBigint(ir, node, f))]]
+    : [['local.set', `$${t}`, wrap(asF64(taggedBigint(ir, node)))], ['local.set', `$${f}`, isBigIntBox(value, t)]]
+  return { steps, big, bits: told ? asI64(value) : unboxBigInt(value), value }
+}
 
 // The facts that say what an emitted value's bits are (named, not enumerated: the self-hosted compiler lists no named
 // property of an array).
-const VALUE_FACTS = ['ptrKind', 'ptrAux', 'srcPtrKind', 'schemaSid', 'valKind', 'bigintRaw', 'unsigned']
-export const sameFacts = (a, b) => VALUE_FACTS.every(k => a[k] === b[k]) && a.bigintBox === b.bigintBox
+const VALUE_FACTS = ['ptrKind', 'ptrAux', 'srcPtrKind', 'schemaSid', 'valKind', 'bigintRaw', 'bigintBoxed', 'unsigned']
+export const sameFacts = (a, b) => VALUE_FACTS.every(k => a[k] === b[k]) && a.bigintFork === b.bigintFork
 /** `to`, another read of the value `from` emits, with its facts. */
 export function factsOf(from, to) {
   for (const k of VALUE_FACTS) if (from[k] !== undefined) to[k] = from[k]
-  return from.bigintBox === ITSELF ? ownBigintBox(to) : to
+  return to
 }
-/** What `wrap` makes of the value `ir`, which it passes on unchanged: with its facts, and with the recipe of its box
- *  wrapped alike, or a consumer that takes the box would lose what `wrap` adds. */
-export function passedOn(ir, wrap) {
+/** What `wrap` makes of the value `ir`, which it passes on unchanged: with its facts, and with its way to tell its BigInt
+ *  wrapped alike, or a consumer that takes it apart would lose what `wrap` adds. A box is made inside the wrap, which may
+ *  ask the value it passes on (an escape's test); `any`: one that asks nothing and passes on a value of any type. */
+export function passedOn(ir, wrap, any = false) {
   const out = factsOf(ir, wrap(ir))
-  return typeof ir.bigintBox !== 'function' || ir.bigintBox === ITSELF ? out : deferBigintBox(out, () => passedOn(ir.bigintBox(), wrap))
+  return !forks(ir) ? out : toldBigint(out, (hit, other, type) => {
+    if (any || hit === boxBigInt) return wrap(ir.bigintFork(hit, other, type))
+    const { steps, big, bits, value } = holdBigint(ir, undefined, wrap)
+    return blockTyped(type, ...steps, ['if', ['result', type], big, ['then', hit(bits)], ['else', other(value)]])
+  })
 }
 /** The value `ir` behind `steps`, unchanged. */
 export const behind = (steps, ir) => passedOn(ir, (v) =>
-  typed(['block', ...(v.type === undefined || v.type === 'void' ? [] : [['result', v.type]]), ...steps, v], v.type))
+  typed(['block', ...(v.type === undefined || v.type === 'void' ? [] : [['result', v.type]]), ...steps, v], v.type), true)
 
 // The two forms a place takes a value in.
 
-const unboxed = (ir) => fromI64(maybeUnboxBigInt(asF64(ir)))
 /** Whether `ir`, the emitted value of `node`, is a BigInt's bits: by its producer's mark, or by the node's type where it is
  *  not read from a place that holds a box. */
-const isBits = (ir, node) => ir.bigintRaw === true || node !== undefined && valTypeOf(node) === VAL.BIGINT && !readI64MayUnbox(node)
+const isBits = (ir, node) => ir.bigintRaw === true ||
+  ir.bigintBoxed !== true && node !== undefined && valTypeOf(node) === VAL.BIGINT && !readI64MayUnbox(node)
 /** The emitted value of `node` as a place of any kind takes it: a BigInt that comes in bits in a box, any other value as it
  *  is. */
 export function taggedBigint(ir, node) {
-  if (typeof ir?.bigintBox === 'function') return materializeDeferredBigint(ir)
-  return ir != null && ctx.plans.bigint && isBits(ir, node) ? boxBigInt(asI64(ir)) : ir
+  if (ir == null || ir.bigintBoxed === true) return ir
+  if (forks(ir)) return ownBigintBox(ir.bigintFork(boxBigInt, asIs, 'f64'))
+  return ctx.plans.bigint && isBits(ir, node) ? boxBigInt(asI64(ir)) : ir
 }
 /** The emitted value of `node`, a BigInt, as a place that holds bits takes it (an f64): as it comes, or out of its box. */
 export const bitsOf = (ir, node) =>
-  (typeof ir.bigintBox === 'function' ? ir.bigintBox !== ITSELF : isBits(ir, node)) ? ir : unboxed(ir)
-/** The bits (i64) of `node`, a BigInt, emitted as `ir`. */
-export const readI64 = (node, ir) => asI64(bitsOf(ir, node))
+  forks(ir) && ir.bigintBoxed !== true || isBits(ir, node) ? ir : forkBigint(ir, node, fromI64, asIs, 'f64')
+/** The bits (i64) of `node`, a BigInt, emitted as `ir`: where it may be missing, a TypeError, for nothing else is made of a
+ *  missing one where a BigInt is wanted (7.1.13; 13.15.3 step 5). A value of another kind is its word, which the reader has
+ *  told apart. */
+export function readI64(node, ir) {
+  const misses = ctx.summary?.at(ctx.func.current)?.mayBeNullishExpr(node) === true
+  if (!misses && forks(ir) && ir.bigintBoxed !== true) return asI64(ir)
+  return forkBigint(ir, node, asIs, misses ? () => throwCodeIR(ERR.BIGINT_UNDEF_MIX, 'i64') : asI64, 'i64')
+}
 /** The emitted value of `node` as the plain binding `name` holds it. */
 export const boundValue = (ir, node, name) => !ir || !holdsBits(name) ? taggedBigint(ir, node) : bitsOf(ir, node)
 

@@ -295,7 +295,7 @@ export function makeCallback(fn, argReps, elem = null, thisArg, index = elem ? e
           if (!produce || sunk) return [...stmts, ...effects, ...result]
           // Preserve i32 result type so callers (truthyIR, etc.) can skip f64↔i32 round-trips.
           // (with every fact of it: a bare pointer's kind and class, a word's sign, a BigInt's carrier)
-          return passedOn(result, v => { const ty = v.type === 'i32' ? 'i32' : 'f64'; return typed(['block', ['result', ty], ...stmts, ...effects, v], ty) })
+          return passedOn(result, v => { const ty = v.type ?? 'f64'; return typed(['block', ['result', ty], ...stmts, ...effects, v], ty) }, true)
       }
       return {
         setup: thisArg === undefined ? ['nop'] : ['drop', asF64(storedValue(thisArg))],
