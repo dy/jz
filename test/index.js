@@ -381,7 +381,7 @@ const TESTS = [
   'implicit-code-population',
   'bigint-values-population',
   'bigint-carriers-population',
-  'bigint-answers-population',
+  'bigint-answers-population', 'bigint-places-population',
   'static-accessors-population',
   'rest-population',
   'module-writes-population',

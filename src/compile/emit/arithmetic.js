@@ -6,7 +6,7 @@
 
 import { ctx, inc, LAYOUT } from '../../ctx.js'
 import { asF64, asI32, block64, coerceAtomsToNum, coerceNullishToNum, emitNum, f64rem, isGlobal, isLit, isPureIR, litVal, missToNaN, numberCarrierIR, storedElement, temp, tempI32, tempI64, toNumF64, toStrI64, typed, withTemp } from '../../ir.js'
-import { MUTATE_OPS, some, isReassigned, walkAst, literalNumber } from '../../ast.js'
+import { MUTATE_OPS, isReassigned, walkAst, literalNumber } from '../../ast.js'
 import { censusMaybeUndefinedKind, isPresentNumber, isPresentString, numericDenied, valTypeOf, stringMayMiss } from '../../kind.js'
 import { VAL, mayBeUndefined, repOf } from '../../reps.js'
 import { STRINGISH_KINDS, mayConvert } from '../../kind-traits.js'
@@ -165,7 +165,7 @@ import { emit, emitBoolStr, tryConcatChain } from './dispatch.js'
 import {
   addBoundedFaithful, addFitsI32, addLiteralFitsI32, addRangeFitsI32, mulBoundedFaithful, mulFitsI32, mulRangeFitsI32, subLiteralFitsI32, subRangeFitsI32,
 } from './i32-bounds.js'
-import { belowDivisorRem, foldOperandPure, isI32Num, isNumArm, isSideEffectFree, sumOfNames } from './shared.js'
+import { belowDivisorRem, foldOperandPure, isI32Num, isNumArm, sumOfNames } from './shared.js'
 
 
 // Peel an emitted operand back to its raw i32 value when it carries one: a value already
@@ -568,8 +568,6 @@ export const arithmeticOps = {
       const dyn = (vt) => vt == null || vt === VAL.BOOL
       const eA = dyn(vtA) ? storedValue(a) : null
       const eB = dyn(vtB) ? storedValue(b) : null
-      const checkA = eA ? ['call', '$__is_str_key', ['i64.reinterpret_f64', ['local.tee', `$${tA}`, eA]]] : null
-      const checkB = eB ? ['call', '$__is_str_key', ['i64.reinterpret_f64', ['local.tee', `$${tB}`, eB]]] : null
       // A number literal beside the side tested (`x + 1`, `0.5 + x`) joins the
       // string that side is as its digits, its ToString taken at compile time:
       // the concatenation converts nothing at run time.
@@ -595,39 +593,20 @@ export const arithmeticOps = {
       // have reached adds as NaN, not as the payload of its undefined.
       const numSide = (t, e, node) => e ? ['local.get', `$${t}`] : toNumF64(node, typed(['local.get', `$${t}`], 'f64'))
       const fastAdd = ['f64.add', numSide(tA, eA, a), numSide(tB, eB, b)]
-      let add = fastAdd
-      if (cA || cB) {
-        // Beside a Number, a side no object or BigInt reaches is, where it is
-        // no string, a Number or an atom: it adds as its number, with no
-        // ToPrimitive (module/core.js __add_atoms).
-        const atoms = (vtB === VAL.NUMBER && !eB && stringOrNumericPrimitive(a)) || (vtA === VAL.NUMBER && !eA && stringOrNumericPrimitive(b))
-        const slow = atoms ? '__add_atoms' : '__add_slow'
-        inc(slow)
-        add = ['if', ['result', 'f64'], cA && cB ? ['i32.and', cA, cB] : cA || cB,
-          ['then', fastAdd],
-          ['else', ['call', '$' + slow, ['i64.reinterpret_f64', ['local.get', `$${tA}`]], ['i64.reinterpret_f64', ['local.get', `$${tB}`]]]]]
-      }
-      if (checkA && checkB) {
-        return typed(['if', ['result', 'f64'], ['i32.or', checkA, checkB], ['then', concat], ['else', add]], 'f64')
-      }
-      // Exactly one side is checked. Both evaluate in source order (the left
-      // may write what the right reads: `bump() + a.v`), the branch on the
-      // unknown side last; a known right side that commutes with the left
-      // (both without effects; a literal; a local the left does not assign,
-      // where a call can reach a global or a captured local) is set first, and
-      // the check tees the left.
-      if (eA) {
-        const commutes = (isSideEffectFree(a) && isSideEffectFree(b)) || (Array.isArray(b) && b[0] == null)
-          || (typeof b === 'string' && !isGlobal(b) && !ctx.func.boxed?.has(b) && !some(a, n => MUTATE_OPS.has(n[0]) && n[1] === b))
-        if (commutes) return block64(['local.set', `$${tB}`, knownSide(vtB, b)], ['if', ['result', 'f64'], checkA, ['then', concat], ['else', add]])
-        return block64(
-          ['local.set', `$${tA}`, eA],
-          ['local.set', `$${tB}`, knownSide(vtB, b)],
-          ['if', ['result', 'f64'], ['call', '$__is_str_key', ['i64.reinterpret_f64', ['local.get', `$${tA}`]]], ['then', concat], ['else', add]])
-      }
-      return block64(
-        ['local.set', `$${tA}`, knownSide(vtA, a)],
-        ['if', ['result', 'f64'], checkB, ['then', concat], ['else', add]])
+      const isStr = (t) => ['call', '$__is_str_key', ['i64.reinterpret_f64', ['local.get', `$${t}`]]]
+      const text = eA && eB ? ['i32.or', isStr(tA), isStr(tB)] : isStr(eA ? tA : tB)
+      // Both run in source order (the left may write what the right reads: `bump() + a.v`), then the kinds are asked:
+      // Numbers first, two compares inline, so that a sum of them never asks whether a side is text.
+      const steps = [['local.set', `$${tA}`, eA ?? knownSide(vtA, a)], ['local.set', `$${tB}`, eB ?? knownSide(vtB, b)]]
+      const pick = (test, then, other) => ['if', ['result', 'f64'], test, ['then', then], ['else', other]]
+      if (!cA && !cB) return block64(...steps, pick(text, concat, fastAdd))
+      // Beside a Number, a side no object or BigInt reaches is, where it is no string, a Number or an atom: it adds as
+      // its number, with no ToPrimitive (module/core.js __add_atoms).
+      const atoms = (vtB === VAL.NUMBER && !eB && stringOrNumericPrimitive(a)) || (vtA === VAL.NUMBER && !eA && stringOrNumericPrimitive(b))
+      const slow = atoms ? '__add_atoms' : '__add_slow'
+      inc(slow)
+      return block64(...steps, pick(cA && cB ? ['i32.and', cA, cB] : cA || cB, fastAdd,
+        pick(text, concat, ['call', '$' + slow, ['i64.reinterpret_f64', ['local.get', `$${tA}`]], ['i64.reinterpret_f64', ['local.get', `$${tB}`]]])))
     }
     const va = emit(a), vb = emit(b), _f = foldConst(va, vb, (a, b) => a + b)
     if (_f) return _f
