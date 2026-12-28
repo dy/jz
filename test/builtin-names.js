@@ -5,9 +5,9 @@
 // program's, and the builtin stays the builtin. Beside test/builtin-globals.js, which the
 // quick tier runs: these sweep the module names and the levels.
 import test from 'tst'
-import { is } from 'tst/assert.js'
+import { is, throws } from 'tst/assert.js'
 import { levels, onWasi } from './_matrix.js'
-import { oracle, jz } from './util.js'
+import { oracle, jz, compile } from './util.js'
 import { STDLIB, hasModule } from '../src/autoload.js'
 
 const agree = (cases, sweep) => {
@@ -85,3 +85,23 @@ test('builtin names: a name a function declaration reads holds the builtin decla
   ['members destructured off Number', `const { MAX_VALUE, isInteger } = Number\nexport let f = (x) => isInteger(x) ? MAX_VALUE : x`, 16],
   ['members destructured off Number, renamed', `const { MAX_SAFE_INTEGER, isFinite: fin } = Number\nfunction g(x) { return fin(x) ? MAX_SAFE_INTEGER : -1 }\nexport let f = (x) => [g(x), g(1 / 0)].join('|')`, 16],
 ], SWEEP))
+
+// jz calls its own function where a builtin's member is named, so a store over one was ignored: it is refused where it
+// would run (jzify/index.js sealBuiltins). A polyfill's guard stores nothing over a member jz has.
+test('a store over a builtin\'s member is refused, a polyfill\'s guard is not', () => {
+  for (const [name, src] of [['Object.keys', `Object.keys = () => 5; export const f = () => Object.keys({})`],
+    ['Math.random', `export const f = () => { Math.random = () => 0.5; return Math.random() }`],
+    ['Array.of', `const kept = Array.of; Array.of = (x) => 7; export const f = () => Array.of(1)`]])
+    throws(() => jz(src).exports.f(), new RegExp('store over `' + name.replace('.', '\\.') + '`'), name)
+  const src = `if (!Object.assign) Object.assign = () => 5
+Object.keys ||= () => 5; Object.assign ??= () => 6
+const held = (Object.entries = Object.entries || (() => 7))
+export const f = () => { const Object2 = {}; { const Math = {}; Math.max = 3; Object2.m = Math.max } return JSON.stringify([Object.keys({ a: 1 }), Object.assign({}, { b: 1 }), held({ c: 2 }), Object2, Math.max(1, 2)]) }`
+  is(jz(src).exports.f(), oracle(src).f())
+})
+test('a test of whether a builtin is there calls nothing', () => {
+  const src = `export const f = () => JSON.stringify([!Object.groupBy, !Map.groupBy, !Object.assign, !Object.keys, !Math.max, !Array.from, !Object.fromEntries, !Date.now, typeof Object.groupBy])
+export const g = () => { const m = Map.groupBy, o = Object.groupBy; return JSON.stringify([[...m([1, 2, 3], (x) => x % 2)], o([1, 2, 3], (x) => x % 2 ? 'a' : 'b')]) }`
+  const want = oracle(src), got = jz(src).exports
+  for (const name of ['f', 'g']) is(got[name](), want[name](), name)
+})

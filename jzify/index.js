@@ -28,9 +28,9 @@ import { createArgumentsLowering } from './arguments.js'
 import { HELD, MAKER, createTransform, bindGenerators } from './transform.js'
 import { createGeneratorLowering, closesOnReturn } from './generators.js'
 import { isResourceDecl } from './using.js'
-import { ACCESSOR_GET, ACCESSOR_SET, alwaysReturns, collectParamNames, extractParams, MUTATE_OPS, REFS_IN_EXPR, refsName, withLoc } from '../src/ast.js'
+import { ACCESSOR_GET, ACCESSOR_SET, alwaysReturns, collectParamNames, extractParams, literalString, MUTATE_OPS, REFS_IN_EXPR, refsName, some, withLoc } from '../src/ast.js'
 import { ctx, err } from '../src/ctx.js'
-import { hostGlobalName } from '../src/prepare/state.js'
+import { NS_CTORS, hostGlobalName } from '../src/prepare/state.js'
 import { HOST_GLOBALS } from '../src/autoload.js'
 
 const names = createNames()
@@ -209,7 +209,21 @@ const functionOf = (name) => {
 }
 const declaredFunction = (name) => functionOf(name) !== null
 // `new` of it makes an instance a call does not: it reads `this`, or some way through it returns nothing.
-const makesInstance = (name) => { const f = functionOf(name); return f !== null && (usesThis(f[2]) || usesThis(f[3]) || !alwaysReturns(f[3])) }
+const makes = (f) => usesThis(f[2]) || usesThis(f[3]) || !alwaysReturns(f[3])
+const makesInstance = (name) => { const f = functionOf(name); return f !== null && makes(f) }
+// Whether some name `new` stands before is given such a function by a variable (`var F = function () { return this }`).
+const constructsHeld = (ast) => {
+  const made = new Set(), given = new Set()
+  const walk = (n) => {
+    if (!Array.isArray(n) || n[0] == null || n[0] === 'str') return
+    if (n[0] === 'new') { const c = Array.isArray(n[1]) && n[1][0] === '()' ? n[1][1] : n[1]; if (typeof c === 'string') made.add(c) }
+    else if (n[0] === '=' && typeof n[1] === 'string' && Array.isArray(n[2]) && n[2][0] === 'function' && n[2][1] !== null && makes(n[2])) given.add(n[1])
+    for (let i = 1; i < n.length; i++) walk(n[i])
+  }
+  walk(ast)
+  for (const name of made) if (given.has(name)) return true
+  return false
+}
 // The nearest declaration of `name` binds a value (`var OBJECT = Object`, a
 // parameter): its spelling names no constructor.
 const declaredValue = (name) => {
@@ -813,6 +827,37 @@ const forUsing = (n) => {
   return withLoc([out[0], ['of', ['const', t], out[1][2]], ['{}', [';', withLoc([lhs[0], ['=', lhs[1], t]], out[1]), ...(out[2] == null ? [] : [out[2]])]]], n)
 }
 
+/**
+ * A store over a member of a builtin named where it stands (`Object.keys = f`, `Math.random = () => 0.5`): jz calls its own
+ * there, so none is kept, and one that runs throws. A polyfill that asks first (`if (!Object.groupBy) Object.groupBy = f`,
+ * `Object.groupBy ||= f`, `Object.groupBy = Object.groupBy || f`) finds the member and stores nothing. What V8 alone keeps
+ * on Error (`Error.stackTraceLimit = 0`) says how a stack is made, which jz makes none of.
+ */
+const sealBuiltins = (ast) => {
+  const ungroup = (n) => { while (Array.isArray(n) && n[0] === '()' && n.length === 2) n = n[1]; return n }
+  const member = (n) => { n = ungroup(n); const key = Array.isArray(n) ? n[0] === '.' ? n[2] : n[0] === '[]' && n.length === 3 ? literalString(n[2]) : null : null; return typeof key === 'string' && typeof n[1] === 'string' && n[1] !== 'Error' && (NS_CTORS.has(n[1]) || NAMESPACES.has(n[1])) ? `${n[1]}.${key}` : null }
+  const stored = (n) => MUTATE_OPS.has(n[0]) ? member(n[1]) : null
+  if (!some(ast, n => stored(n) !== null, { skipArrow: false })) return ast
+  activeBuiltinScope = null
+  builtinScopes = buildBuiltinScopes(ast)
+  const walk = (n, statement) => {
+    if (!Array.isArray(n) || n[0] == null || n[0] === 'str') return n
+    const prior = enterBuiltinScope(n)
+    try {
+      let out = n
+      for (let i = 1; i < n.length; i++) { const c = walk(n[i], n[0] === ';' || n[0] === '{}' || n[0] === 'if' && i > 1); if (c !== n[i]) { if (out === n) out = withLoc(n.slice(), n); out[i] = c } }
+      const name = stored(out)
+      if (name === null || scopeHasBuiltin(activeBuiltinScope, name.slice(0, name.indexOf('.')))) return out
+      const value = ungroup(out[2]), kept = statement ? [null, undefined] : out[1]
+      if (out[0] === '||=' || out[0] === '??=' || out[0] === '=' && Array.isArray(value) && (value[0] === '||' || value[0] === '??') && member(value[1]) === name) return kept
+      const refuse = ['()', ['=>', ['()', null], ['{}', ['throw', ['new', ['()', 'TypeError', [null, `a store over \`${name}\` is not supported: jz calls its own where a builtin's member is named`]]]]]], null]
+      return withLoc(['()', out.length > 2 ? [',', out[2], refuse] : refuse], out)
+    } finally { leaveBuiltinScope(prior) }
+  }
+  try { return walk(ast, true) } finally { activeBuiltinScope = null }
+}
+const NAMESPACES = new Set(['Math', 'JSON', 'Atomics', 'Reflect', 'console'])
+
 /** Whether a class is called by its name without `new`: one the module declares by `class`, under a name nothing else has. */
 const callsClass = (ast) => {
   const classes = new Set(), called = new Set()
@@ -840,6 +885,7 @@ export default function jzify(ast, { structs = true, importedBinding = null, std
   // One handed its receiver where it is written reads it by name (es5.js bindReceivers).
   const noReceiver = (member) => member ? 'this' : [null, undefined]
   const open = ctx.transform.open && !std
+  if (!std) ast = sealBuiltins(ast)
   if (open) { activeBuiltinScope = null; builtinScopes = buildBuiltinScopes(ast); ast = openModel(ast, ctx.transform.openMembers ??= new Set(), ctx.transform.openBuiltins ??= openBuiltins()) }
   else if (!std) ast = dropAttributes(ast)
   ast = bindReceivers(ast, () => names.genTemp('rv'))
@@ -902,6 +948,7 @@ export default function jzify(ast, { structs = true, importedBinding = null, std
   // same implicit import as a user-visible global. A sync program references
   // none and compiles byte-identically.
   out = implicitStdImports(out)
+  if (ctx.transform.constructs === HELD && !open && constructsHeld(entry)) ctx.transform.constructs |= MAKER
   out = foldStaticExportHelpers(canonicalizeObjectIdioms(out))
   // (the open model makes the helpers' prototypes and descriptors as they are)
   return ctx.transform.open ? out : foldStaticBundlerHelpers(out)
