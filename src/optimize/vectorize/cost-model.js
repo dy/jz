@@ -59,8 +59,10 @@ const CALLS = {
 }
 // A branch the data takes at random costs its pass this much, half of some fifteen cycles less what runs meanwhile.
 const MISS = 4
-// (a float's lane is the register's own: the lowest is read for nothing)
-const FLOAT_LANE = { 'f64x2.extract_lane': 1, 'f32x4.extract_lane': 1, 'f64x2.replace_lane': 1, 'f32x4.replace_lane': 1 }
+// (a float's lane is the register's own: the lowest is read for nothing. A single's put among four takes the one
+// unit Intel's cores shuffle on: two gathers of four words, their sum and its store ran 1.36 of the loop's time on
+// a Xeon 8370C and 1.60 on a 6973P-C, 0.88 on the M4)
+const FLOAT_LANE = { 'f64x2.extract_lane': 1, 'f32x4.extract_lane': 1, 'f64x2.replace_lane': 1, 'f32x4.replace_lane': 2.25 }
 /** A vector of zeros. */
 export const isZero = (v) => isArr(v) && (v[0] === 'v128.const' ? v.slice(2).every(c => Number(c) === 0) : v[0].endsWith('.splat') && isArr(v[1]) && v[1][0].endsWith('.const') && Object.is(Number(v[1][1]), 0))
 /** Arms a lift takes for values past its lanes' own conversion: they weigh nothing. */
