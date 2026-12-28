@@ -29,7 +29,7 @@ import { ARRAY_METHODS, K, MAP_METHODS, PROTO_NAMES, SET_METHODS, TYPED_MEMBERS 
 import { HOST_GLOBALS, isNamedCallee, COLLECTION_CTORS, CTORS, hasModule, includeForArrayAccess, includeForArrayLiteral, includeForCallableValue, includeForGenericMethod, includeForNamedCall, includeForNumericCoercion, includeForObjectLiteral, includeForObjectPattern, includeForOp, includeForProperty, includeForRuntimeCtor, includeForStringOnly, includeForStringValue, includeMods, includeModule } from '../autoload.js'
 import { censusShapedNode } from '../kind.js'
 import { anyMethod } from '../kind/methods.js'
-import { REJECT_IDENTS, deletedBuiltin, rejectHandlers } from '../op-policy.js'
+import { REJECT_IDENTS, constantStore, deletedBuiltin, rejectHandlers } from '../op-policy.js'
 import { recordGlobalRep } from '../compile/infer.js'
 import { definitelyAssigned } from '../summary/definite.js'
 import { NO_VALUE, staticObjectProps, staticPropertyKey, staticValue } from '../static.js'
@@ -357,7 +357,7 @@ function prepNode(node) {
     const local = scopes.length > 0 && isDeclared(name), target = local ? resolveScope(name) : name
     if (typeof target === 'string' && !prepState.binding?.has(target) && (staticConstScopes.some(f => f[STATIC_CONSTS]?.has(target)) ||
         !local && (prepState.constants?.has(name) || ctx.module.hostFns.has(ctx.scope.chain[name]) || ctx.scope.hostConsts?.[name] !== undefined)))
-      err(`Assignment to constant '${name}' (TypeError in JS)`)
+      err(constantStore(name))
   }
   if (op == null) {
     if (typeof node[1] === 'string') {
@@ -482,7 +482,7 @@ const handlers = {
       return prep([',', target, [null, place.length > 0 && place[0] !== 'nan' && !(place[0] == null && place[1] === Infinity)]])
     // A name the program binds stays bound, and the answer is no (9.1.1.1.7); strict code has no such delete (early-errors.js).
     if (typeof place === 'string') return prep([null, !(isDeclared(place) || hasFunc(place) || ctx.scope.userGlobals.has(place) || ctx.scope.globals.has(place))])
-    if (typeof place[1] === 'string' && (NS_CTORS.has(place[1]) || NS_OBJECTS.has(place[1])) && !shadowsBuiltin(place[1]) && !isDeclared(place[1]))
+    if (typeof place[1] === 'string' && (NS_CTORS.has(place[1]) || NS_OBJECTS.has(GLOBALS[place[1]] ?? place[1])) && !shadowsBuiltin(place[1]) && !isDeclared(place[1]))
       err(deletedBuiltin(place[1]))
     if (hasOptionalChain(place)) return prepChain(place, () => prep([null, true]), (rest) => ['delete', rest])
     ctx.types.anyDelete = true
@@ -2603,7 +2603,7 @@ function prepDecl(op, ...inits) {
     // functions. A destructure of one (`const { sin, PI } = Math`) aliases each member.
     const ns = namespaceNamed(init)
     if (ns && typeof name === 'string') {
-      if (op === 'const' && bindingWritten(name)) err(`Assignment to constant '${name}' (TypeError in JS)`)
+      if (op === 'const' && bindingWritten(name)) err(constantStore(name))
       if (registerBuiltinAlias(name, modKey(ns))) continue
     }
     const recv = isDestructPattern(name) ? memberRecvMod(init) : null

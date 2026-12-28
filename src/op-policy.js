@@ -43,6 +43,9 @@ export const REJECT_IDENTS = Object.assign(Object.create(null), {
   const: '`const` is a reserved word, not a valid name',
 })
 
+/** Why a store to the constant `name` is refused. */
+export const constantStore = (name) => `Assignment to const '${name}' (TypeError in JS): it takes no value after its initializer; declare it with let instead`
+
 /** Why `delete Name.member` of a builtin is refused. */
 export const deletedBuiltin = (name) => `\`delete\` of a member of \`${name}\` is not supported: jz resolves a builtin's members where they are named, and none goes away`
 

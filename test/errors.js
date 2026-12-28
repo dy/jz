@@ -802,9 +802,9 @@ test('unknown method on KNOWN receiver rejects in default mode', () => {
   throws('export let f = () => new Set([1]).union(new Set([2])).size', 'not implemented', 'removed Set.union should fail at compile')
 })
 test('const reassignment rejects (every operator, local + module scope)', () => {
-  throws('export let f = () => { const c = 2; c = 3; return c }', 'constant', 'const = should error')
-  throws('export let f = () => { const c = 2; c += 3; return c }', 'constant', 'const += should error')
-  throws('export let f = () => { const c = 2; c++; return c }', 'constant', 'const ++ should error')
+  throws('export let f = () => { const c = 2; c = 3; return c }', "const 'c'", 'const = should error')
+  throws('export let f = () => { const c = 2; c += 3; return c }', "const 'c'", 'const += should error')
+  throws('export let f = () => { const c = 2; c++; return c }', "const 'c'", 'const ++ should error')
 })
 
 // Arena-rewind return wrapper: rewrite the return's VALUE (return stays

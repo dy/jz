@@ -5,6 +5,7 @@
  */
 
 import { ctx, err } from '../../ctx.js'
+import { constantStore } from '../../op-policy.js'
 import {
   asF64, asI32, asI64, boxBigInt, fromI64, payloadOp, rawBigInt, isConst, holdsBits, readI64, readVar, temp, tempI32, toNumF64, typed, writeVar,
 } from '../../ir.js'
@@ -84,7 +85,7 @@ export const incdecOps = {
   // The optional old-value local belongs to the postfix wrapper above.
 
   ...Object.fromEntries([['++', 'add'], ['--', 'sub']].map(([op, fn]) => [op, (name, old) => {
-    if (typeof name === 'string' && isConst(name)) err(`Assignment to const '${name}' — const bindings can't be reassigned after initialization; declare it with let instead`)
+    if (typeof name === 'string' && isConst(name)) err(constantStore(name))
     const void_ = ctx.func._expect === 'void'
     const v = readVar(name)
     // BigInt local: readVar's carrier type is 'f64' (a bigint local's f64.reinterpret_i64

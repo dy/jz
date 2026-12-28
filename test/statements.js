@@ -2010,7 +2010,7 @@ test('const: a write is refused where a function above it, a pattern, a loop or 
     `export const f = async () => { for (const c of [1, 2]) { await 0; ({ c } = { c: 4 }) } }`,
     `export const f = async () => { const c = null; for await ([c] of [[1]]) ; }`,
     `const c = 0; export function* f() { c = yield 1 }`,
-  ]) throws(() => compile(src), /Assignment to constant 'c'/, src)
+  ]) throws(() => compile(src), /Assignment to const 'c'/, src)
 })
 test('const: a name shadowed, read above its declaration or bound by a pattern is no write', () => {
   const src = `const [x] = [1].map(q => q)
@@ -2026,10 +2026,10 @@ export let rounds = () => { let t = 0; for (let i = 0; i < 7; i++) { const [x, y
 // program's). A builtin's own member is not kept as a property, so its delete is refused.
 test('delete: a name, and a builtin\'s member', () => {
   is(run(`var v = 1; function g() {} export let f = (p) => { let q = 2; return [delete p, delete q, delete v, delete g, delete nowhere].join() + v + q }`).f(1), 'false,false,false,false,true12')
-  throws(() => compile(`export let f = () => delete Math.max`), /delete/)
+  for (const place of ['Math.max', 'JSON.parse', 'Array.from']) throws(() => compile(`export let f = () => delete ${place}`), /`delete` of a member of/, place)
 })
 
-// An expression in a statement's place is the statements it stands for (prepare/steps.js): a minifier's spelling compiles
+// An expression in a statement's place is the statements it stands for (jzify/steps.js): a minifier's spelling compiles
 // to the code of the one written out.
 test('steps: a comma, a choice and a short circuit whose value nobody reads are statements', () => {
   for (const [name, small, whole] of [
@@ -2057,4 +2057,11 @@ export const last = (a) => (t(1), a && t(2), a ? t(3) : t(4))
 export const directive = (a) => { 'x', t(1), 'y'; ({}), t(2); return done(a) }`
   const want = oracle(src), got = run(src)
   for (const name of Object.keys(want)) for (const a of [0, 1, 2]) is(got[name](a), want[name](a), `${name}(${a})`)
+})
+// `??` beside `||` or `&&` is a syntax error (ECMA-262 13.13): the source's to say, before a statement of the kind becomes an `if`
+test('steps: `??` takes no `||` or `&&` beside it without parentheses', () => {
+  for (const src of ['a ?? b || c', 'a || b ?? c', 'a && b ?? c', 'a ?? b && c'])
+    for (const at of [`{ ${src}; return 1 }`, src, `{ if (${src}) return 1; return 0 }`])
+      throws(() => compile(`export let f = (a, b, c) => ${at}`), /parentheses/, at)
+  is(run(`export let f = (a, b) => { let c = 0; (a ?? b) || (c = 1); a ?? (b && (c += 2)); return c }`).f(undefined, 0), 1)
 })

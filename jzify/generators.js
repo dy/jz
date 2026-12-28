@@ -48,6 +48,7 @@
 
 import { MUTATE_OPS, walkAst, some, TDZ_VALUE, withLoc, noted, collectParamName, extractParams, CLASS_T } from '../src/ast.js'
 import { ctx } from '../src/ctx.js'
+import { constantStore } from '../src/op-policy.js'
 import { isResourceDecl, resourceScope, resourceSteps } from './using.js'
 
 // a suspension: an await or a yield, or an `await using`, whose disposals await at its block's end
@@ -495,7 +496,7 @@ export function createGeneratorLowering({ transform, transformStatement, transfo
     }
     // A constant the machine keeps among its variables is no constant to what lowers after it: a write of one is refused here.
     const assigned = (t, s) => {
-      if (typeof t === 'string') { if (lookup(t, s)?.constant) err(`Assignment to constant '${t}' (TypeError in JS)`) }
+      if (typeof t === 'string') { if (lookup(t, s)?.constant) err(constantStore(t)) }
       else if (Array.isArray(t) && t[0] != null && t[0] !== '.' && !(t[0] === '[]' && t.length === 3))
         for (const c of t[0] === ':' ? [t[2]] : t[0] === '=' ? [t[1]] : t.slice(1)) assigned(c, s)
     }

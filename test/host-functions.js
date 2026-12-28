@@ -81,8 +81,8 @@ test('host functions: a local of the name is not the host\'s', () => {
     'a block\'s own': '{ let log = (x) => x + 1; log(1) } log(9)',
     'one written': 'let two = 1; two = two + 1; return two',
   })
-  throws(() => compile(`${HEAD}export let f = () => { log = 5 }`, { imports: { h: host() } }), /constant 'log'/, 'an import takes no value')
-  throws(() => compile(`${HEAD}export let f = () => { PI = 5 }`, { imports: { h: host() } }), /constant 'PI'/, 'nor does a number')
+  throws(() => compile(`${HEAD}export let f = () => { log = 5 }`, { imports: { h: host() } }), /const 'log'/, 'an import takes no value')
+  throws(() => compile(`${HEAD}export let f = () => { PI = 5 }`, { imports: { h: host() } }), /const 'PI'/, 'nor does a number')
 })
 
 test('host functions: exported, by every spelling', () => {

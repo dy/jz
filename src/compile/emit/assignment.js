@@ -6,6 +6,7 @@
  */
 
 import { ctx, err, inc } from '../../ctx.js'
+import { constantStore } from '../../op-policy.js'
 import { isNullishLit, isReassigned } from '../../ast.js'
 import {
   behind, boundValue, asF64, asI32, block64, isBoundName, isConst, isLit, isNullish, litVal, temp, throwTypeErrorIR, toStrI64, typed, writeVar,
@@ -183,7 +184,7 @@ export const assignmentOps = {
   // === Assignment ===
 
   '=': (name, val) => {
-    if (typeof name === 'string' && isConst(name)) err(`Assignment to const '${name}' — const bindings can't be reassigned after initialization; declare it with let instead`)
+    if (typeof name === 'string' && isConst(name)) err(constantStore(name))
     // A member write takes its reference once, before the RHS: the element
     // store emits the receiver in more than one position (the address, the
     // bounds guard), and a member's `++`/`--` (prepare: `m = m ± 1`, `+1`/`-1`
