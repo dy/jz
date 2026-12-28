@@ -145,6 +145,15 @@ const spelled = (body, param, fn) => {
   return out
 }
 
+/** The copy of `func` whose parameter `param` reads the string `text`: made in an earlier round (the copies' own calls
+ *  take copies too), or a name none has. */
+const stringCopy = (func, param, text) => {
+  for (let n = 0; ; n++) {
+    const name = `${func.name}${T}s${param}${n}`, held = ctx.funcs.map.get(name)
+    if (!held || held.stringArg === text) return name
+  }
+}
+
 export const specializeCalledArgs = (programFacts, ast) => {
   if (ctx.transform.optimize?.specializeCalledArgs === false || !ctx.funcs.names?.size) return false
   // the parameters of each function that are only called: index → name
@@ -204,15 +213,15 @@ export const specializeCalledArgs = (programFacts, ast) => {
   for (const [func, byParam] of groups) for (const [param, byFn] of byParam) {
     // a string copy each for a few strings only: past them, the one body
     const strings = [...byFn.keys()].filter(fn => fn[0] === '"')
-    let n = 0
     for (const [fn, sites] of byFn) {
       const str = fn[0] === '"'
       if (str && strings.length > MAX_STRINGS) continue
-      const name = str ? `${func.name}${T}s${param}${n++}` : `${func.name}${T}c${fn}`
-      materializeVariant({
+      const name = str ? stringCopy(func, param, fn) : `${func.name}${T}c${param}${T}${fn}`
+      const copy = materializeVariant({
         origin: func, key: name, name, kind: str ? 'string-arg' : 'called-arg',
         body: str ? settled(substituted(func.body, param, sites[0].argList[called(func, param)])) : spelled(func.body, param, fn), eligibleSites: sites, fallback: func,
       })
+      if (str) copy.stringArg = fn
       for (const site of sites) {
         if (!str) {
           const args = siteArgs(site.node), k = called(func, param)
@@ -290,7 +299,7 @@ export const splitByClosureArgs = (programFacts) => {
     kinds.forEach((key, n) => {
       const name = `${func.name}${T}k${n}`
       const eligible = sites.filter((_, i) => combos[i] === key)
-      const copy = materializeVariant({ origin: func, key: name, name, kind: 'closure-arg', eligibleSites: eligible, fallback: func })
+      const copy = materializeVariant({ origin: func, name, kind: 'closure-arg', eligibleSites: eligible, fallback: func })
       if (selfCalls.size) walkAst(copy.body, { enter: n => { if (n[0] === '()' && n[1] === func.name) n[1] = copy.name } })
       for (const site of eligible) touched.add(site.callerFunc?.body ?? null)
     })

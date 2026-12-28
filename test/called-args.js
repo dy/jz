@@ -215,3 +215,13 @@ test('called args: a function passing itself another closure keeps one body', ()
   agrees(relay, [['count', [1, [2, [3]], 4]], ['sum', [1, [2, [3]], 4]]])
   if (!belowOpt(2)) ok(!wat(relay, { optimize: 2 }).includes(`walk${T}k`), 'no copy of the walker')
 })
+
+test('called args: a function that calls itself with other strings: a copy a string, whichever round makes it', () => agrees(`const walk = (kind, n) => { let t = 0; for (let i = 0; i < n; i++) t += kind === 'leaf' ? 1 : kind === 'node' ? 10 : 100; return kind === 'root' ? t + walk('node', n) : kind === 'node' ? t + walk('leaf', n) : t }
+export const run = () => walk('root', 3)`, [['run']]))
+
+test('called args: three modes each calling the next', () => agrees(`const f = (mode, n) => { let s = 0; for (let i = 0; i < n; i++) s += mode === 'a' ? 1 : mode === 'b' ? 2 : 3; return n < 1 ? 'end' : mode === 'a' ? s + f('b', n - 1) : mode === 'b' ? s + f('c', n - 1) : 'c' + s + f('a', n - 1) }
+export const run = () => f('a', 5)`, [['run']]))
+
+test('called args: one function passed at two places, each a copy of its own', () => agrees(`const g = (x) => x + 1
+const app = (a, b, v) => { let s = 0; for (let i = 0; i < 3; i++) s += a(v + i) * 100 + b(v + i); return s }
+export const run = () => { const ks = [2, 3], u = (x) => x * ks[x & 1]; return app(g, u, 1) + ',' + app(u, g, 1) }`, [['run']]))
