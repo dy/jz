@@ -34,6 +34,7 @@ import { errorCodeLiteral, ERR } from '../err-codes.js'
 import { runsOnce } from '../src/compile/flow-state.js'
 import { plannedTypedStorageCtor, plannedTypedStorageInfo, plannedTypedPayloadInfo } from '../src/compile/typed-storage-plan.js'
 import { copyReceiverFacts, isSideEffectFree } from '../src/compile/emit/shared.js'
+import { apartFn, apartCall, isAnything, isApart, toldOf } from '../src/compile/emit/apart.js'
 import { withRefinements } from '../src/compile/flow-types.js'
 import { isNullable, receiverMayMiss } from '../src/summary/kind.js'
 import { activeBoundsAssumption, activeBoundsFrame } from '../src/type/canonical-bounds.js'
@@ -604,6 +605,11 @@ export default (ctx) => {
       const decl = ctx.func.declInit
       ctx.func.declInit = null
       const fill = decl?.noFill !== true, own = decl?.own === true
+      // (made of anything: one function of the module a constructor)
+      if (lenExpr != null && fill && !own && isApart() && isAnything(lenExpr)) {
+        const args = [lenExpr, offsetExpr, lenExpr2].filter(a => a != null), told = toldOf(args)
+        if (told) return apartCall(apartFn(`new.${name}(${told})`, told, (args) => ctx.core.emit[`new.${name}`](...args), { receives: false }), [], args)
+      }
       setLinkDemand('typedarray')
       if (name === 'Float16Array') setLinkDemand('f16')
       if (name === 'Uint8ClampedArray') setLinkDemand('clamped')

@@ -1119,7 +1119,7 @@ test('plain-array index with bounded literal terms stays pure i32', () => {
   const fn=funcWat(wat,'f')
   is(count(fn,/i32\.trunc_sat_f64_s|f64\.mul\b/g),0,'bounded indices need no float multiply or index conversion')
   // The unknown receiver can be an object: its property key still crosses boxed.
-  const dynGetCalls=count(fn,/call \$__dyn_get_(?:expr|any)\b/g)
+  const dynGetCalls=count(fn,/call \$(?:__dyn_get_(?:expr|any)|__key_read\w*)\b/g)
   is(count(fn,/f64\.convert_i32_s/g),dynGetCalls,'only the computed property key widens')
 })
 

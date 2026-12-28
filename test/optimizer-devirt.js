@@ -520,7 +520,7 @@ test('monomorphic schema-slot devirtualization: singleton-schema dot-read compil
     const mk = () => ({ a: 1, b: 2, c: 3 })
     export const build = () => mk()
     export const getA = (o) => o.a
-  `, { wat: true, optimize: 0 })
+  `, { wat: true, optimize: { level: 0, inlineDynCalls: true } })
   // Guard: one masked i64 compare against the packed (NAN_PREFIX|tag|schemaId)
   // high word — proves "is an OBJECT" AND "is exactly this schema" at once.
   ok(/0xFFFFFFFF00000000/.test(wat), 'expected the tag+aux guard mask constant')

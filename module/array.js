@@ -39,6 +39,7 @@ import { recordsOn } from '../src/compile/array-records.js'
 import { errorCodeLiteral, ERR } from '../err-codes.js'
 import { requireReceiverWat, requireObjectWat } from './core/error-object.js'
 import { openObjects } from '../src/compile/emit/open-objects.js'
+import { isApart } from '../src/compile/emit/apart.js'
 import { accessorName, heldAccessor, runsImplicitly, runsConversion } from '../src/evaluation-effects.js'
 import { DATA_VIEW_FLAG, nanPrefixHex, ATOM, atomNanHex, numTypedElemWat, ptrIsWat, arrBaseWat } from '../layout.js'
 
@@ -975,6 +976,25 @@ export default (ctx) => {
 
   // set while the plain arm of a computed read beside the method-value reader emits
   let plainComputed = false
+  // `o[k]` of values of no known kind: a string's unit and a typed array's element at a Number, a Map's or a Set's own members
+  // by the reader `collections` where the program may ask one, everything else the runtime's lookup.
+  const keyReader = (collections) => {
+    const name = `__key_read${collections ? '_of' : ''}`, hosts = ctx.transform.targetProfile.envImports, lookup = hosts ? '__dyn_get_any_t' : '__dyn_get_expr_t'
+    const tagged = ctx.plans.bigint ? '__typed_idx_tagged' : '__typed_idx', is = (t) => `(i32.eq (local.get $t) (i32.const ${t}))`
+    if (hosts && hasExternalIngress()) setLinkDemand('external')
+    ctx.module.include('collection'); ctx.module.include('string')
+    inc(name, lookup, tagged, '__str_idx', '__ptr_type')
+    ctx.core.stdlib[name] ??= () => `(func $${name} (param $o i64) (param $k f64) (result f64) (local $t i32) (local $i i32)
+      (local.set $t (call $__ptr_type (local.get $o)))
+      ${collections ? `(if (i32.or ${is(PTR.MAP)} ${is(PTR.SET)}) (then (return (call $${collections} (f64.reinterpret_i64 (local.get $o)) (local.get $k)))))` : ''}
+      (if (f64.eq (local.get $k) (local.get $k)) (then
+        (local.set $i (i32.trunc_sat_f64_s (local.get $k)))
+        (if (f64.ne (f64.convert_i32_s (local.get $i)) (local.get $k)) (then (local.set $i (i32.const -1))))
+        (if ${is(PTR.STRING)} (then (return (call $__str_idx (local.get $o) (local.get $i)))))
+        (if ${is(PTR.TYPED)} (then (return (call $${tagged} (local.get $o) (local.get $i)))))))
+      (f64.reinterpret_i64 (call $${lookup} (local.get $o) (i64.reinterpret_f64 (local.get $k)) (local.get $t))))`
+    return name
+  }
   ctx.core.emit['[]'] = (arr, idx, node = null) => {
     // A rest slot view reads the argument slot (compile/rest-view.js).
     if (typeof arr === 'string' && ctx.func.restView?.has(arr)) return restViewRead(ctx.func.restView.get(arr), idx)
@@ -1233,6 +1253,11 @@ export default (ctx) => {
     if (litKey != null && vt !== VAL.ARRAY && vt !== VAL.TYPED && vt !== VAL.STRING)
       return emit(['.', arr, litKey])
     const methodReader = ctx.funcs.builtinMethodReaders?.get(null)
+    // (one read of every kind, where nothing is laid out at the site)
+    if (vt == null && isApart() && (typeof arr !== 'string' || ctx.func.localReps?.get(arr)?.presentVal == null)) {
+      const reader = keyReader(methodReader?.active && !numericKey ? methodReader.name : null)
+      return typed(['call', `$${reader}`, asI64(emit(arr)), asF64(storedValue(idx))], 'f64')
+    }
     // (the size tier keeps the one call: the plain arm below is a copy of a
     // computed read at every such site)
     const lean = !!ctx.transform.optimize?.leanRuntime

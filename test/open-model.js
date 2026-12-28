@@ -352,3 +352,23 @@ test('open model: every static member a held builtin is given is one jz has', ()
 export let f = () => [${Object.entries(STATICS).flatMap(([n, of]) => Object.keys(of).map(m => `typeof T.${n}.${m}`)).join()}]`
   is(jz(src, { optimize: false }).exports.f(), oracle(src).f())
 })
+test('open model: a getter runs once, whatever it answers', () => answers([
+  `const _P = (C) => Reflect.getPrototypeOf(C), _z = _P(class {}); const m = new Map(); let n = 0;
+class A { get u() { n++; return undefined } get v() { n++; return null } get w() { n++; return 3 } } m.set(1, new A()); m.set(2, {}); Object.defineProperty(m.get(2), 'u', { get() { n++; return undefined } })
+export let f = () => { const a = m.get(1), b = m.get(2), r = []; n = 0; r.push(a.u, n); n = 0; r.push(b.u, n); n = 0; r.push(a.v, n); n = 0; r.push(a?.u, n); n = 0; const { u, w } = a; r.push(u, w, n); n = 0; const k = 'u'; r.push(a[k], n); n = 0; for (const q of ['u', 'v', 'w']) r.push(a[q], b[q], n); n = 0; for (let i = 0; i < 3; i++) r.push(a.u, a.w, n); return r }`,
+]))
+// Where nothing is laid out at a site, an operation on a value of no known kind is a call of one function
+// (src/compile/emit/apart.js): the receiver, the member, then the arguments, as ECMA-262 13.3.6.1 has them.
+test('open model: a member called is read before its arguments are, and after its receiver', () => answers([
+  `const _P = (C) => Reflect.getPrototypeOf(C), _z = _P(class {}); const m = new Map(), log = []; const t = (k, v) => { log.push(k); return v }
+class A { get push() { log.push('get'); return (...a) => { log.push('call'); return a.length } } slice(a, b) { return 'own' + a + b } at(i) { return 'at' + i } }
+m.set(1, new A()); m.set(2, [1, 2, 3]); m.set(3, 'abc'); m.set(4, new Uint8Array([4, 5, 6])); m.set(5, null); m.set(6, { slice: 5 }); m.set(7, {})
+export let f = () => { const r = []; for (const k of [1, 2, 3, 4, 5, 6, 7]) { const o = m.get(k); try { r.push(String(o.slice(t('a', 0), t('b', 2)))) } catch (e) { r.push(e.name) } try { r.push(o.at(1)) } catch (e) { r.push(e.name) } }
+  r.push(m.get(1).push(t('x', 1), t('y', 2)), m.get(2).push(t('z', 4)), m.get(2).length); const one = m.get(2); r.push(one.slice(1).length, one.indexOf(3), one.length); return [r, log] }`,
+  `const _P = (C) => Reflect.getPrototypeOf(C), _z = _P(class {}); const m = new Map(); m.set(1, [1, 2, 3, 4]); m.set(2, new Uint8Array([1, 2, 3])); m.set(3, 'word'); m.set(4, { length: 9 }); m.set(5, 7); m.set(6, () => 1); m.set(7, null)
+export let f = () => { const r = []; for (const k of [1, 2, 3, 4, 5, 6, 7]) { const o = m.get(k); try { r.push(o.length, o[1], new Uint8Array(o).length) } catch (e) { r.push(e.name) } } const a = m.get(1), b = m.get(2), c = m.get(4); r.push(a.length, b.length, c.length, a[0], b['length'], new Uint8Array(b).length, new Float64Array(a)[3]); return r }`,
+]))
+test('open model: a copy takes the own keys, the Symbols among them', () => answers([
+  `const _P = (C) => Reflect.getPrototypeOf(C), _z = _P(class {}); const m = new Map(), S = Symbol('s'); m.set(1, { a: 1, b: 'x', [S]: 5 }); m.set(2, [7, 8]); m.set(3, 'hi'); m.set(4, null); m.set(5, 5); m.set(6, { get g() { return 4 } })
+export let f = () => { const r = []; for (let i = 1; i < 7; i++) { const o = m.get(i); r.push(Object.assign({}, o, { t: i }), { ...o, k: 1 }, Object.assign({}, o)[S], { ...o }[S]); const { a, ...rest } = o ?? {}; r.push(rest) } return JSON.stringify(r) }`,
+]))

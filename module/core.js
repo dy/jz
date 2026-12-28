@@ -58,6 +58,7 @@ import { kindInBounds } from '../src/type/canonical-bounds.js'
 import { sidecarOverride } from '../src/compile/emit/own-method.js'
 import { markField } from '../src/ir/mem-alias.js'
 import { heldRead } from '../src/compile/emit/open-objects.js'
+import { RECEIVER, apartFn, apartCall, isAnything, isApart } from '../src/compile/emit/apart.js'
 
 const NAN_BITS = nanPrefixHex()
 // The RangeError of an allocation linear memory cannot hold: the code goes to
@@ -2595,12 +2596,15 @@ export default (ctx) => {
     }
     // Monomorphic devirtualization first (emitSchemaSlotGuarded's doc), then
     // the summary's shape set (emitSchemaSlotGuardedMulti), else `slow`.
+    // (none where nothing is laid out at the site, the lookup being one call: an advisory still says what the summary knows)
     const guarded = (vt, slow) => {
+      const inline = !!ctx.transform.optimize?.inlineDynCalls
+      if (!inline && !ctx.warnings) return slow()
       const guard = (schemaGuardOk(va) && !ctx.func._schemaSpecSlow) ? ctx.schema.guardedSlotOf(prop) : null
-      if (guard) { advise('guard', vt); return emitSchemaSlotGuarded(va, guard, slow, prop) }
-      const guards = shapeGuards(va, obj, prop)
-      advise(guards ? `guards:${guards.length}` : 'dynamic', vt)
-      return guards ? emitSchemaSlotGuardedMulti(va, guards, slow, prop) : slow()
+      const guards = guard ? null : shapeGuards(va, obj, prop)
+      advise(guard ? 'guard' : guards ? `guards:${guards.length}` : 'dynamic', vt)
+      if (!inline) return slow()
+      return guard ? emitSchemaSlotGuarded(va, guard, slow, prop) : guards ? emitSchemaSlotGuardedMulti(va, guards, slow, prop) : slow()
     }
     // A receiver of a few named layouts that all hold `prop` in one slot with one
     // representation (a method inherited by classes whose fields extend the
@@ -3018,7 +3022,10 @@ export default (ctx) => {
     if (ctx.transform.targetProfile.envImports && hasExternalIngress()) setLinkDemand('external')
     return emitDynGetAnyTyped(storedValue(obj), asI64(storedValue(key)), null)
   }
-  ctx.core.emit['.'] = (obj, prop) => heldRead(obj, prop, (recv) => dotRead(recv, prop, false))
+  // (of a value of no known kind, one function of the module a name)
+  ctx.core.emit['.'] = (obj, prop) => isApart() && isAnything(obj)
+    ? apartCall(apartFn(`.${prop}`, [], () => ctx.core.emit['.'](RECEIVER, prop)), [asF64(storedValue(obj))], [], obj)
+    : heldRead(obj, prop, (recv) => dotRead(recv, prop, false))
   const dotRead = (obj, prop, raw, symbolRead) => {
     // A rest slot view's length is its argument count (compile/rest-view.js).
     if (prop === 'length' && typeof obj === 'string' && ctx.func.restView?.has(obj))

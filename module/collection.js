@@ -423,6 +423,8 @@ export default (ctx) => {
     __dyn_get_any_t_h: () => [
       '__dyn_get_t_h', '__hash_get_local_h', ...(ctx.linkDemand.external ? ['__ext_get'] : []),
     ],
+    __dyn_get_expr_own_t_h: ['__dyn_get_own'],
+    __dyn_get_any_own_t_h: () => ['__dyn_get_own', ...(ctx.linkDemand.external ? ['__ext_get'] : [])],
     __dyn_get_or: ['__dyn_get'],
     __dyn_set: () => openObjects() ? ['__dyn_set_any', '__dyn_get_own', '__ptr_type', '__str_hash', '__to_key', '__is_nullish'] : dynSetDeps(),
     __dyn_set_any: () => dynSetDeps(),
@@ -2737,7 +2739,7 @@ export default (ctx) => {
   // Receiver dispatch is shared by expression/unknown reads, with optional
   // prehashing and host fallback. Normalize in the selected path: doing it
   // before dispatch hides raw typed indices and repeats the string test.
-  const dynGetExpr = (name, prehashed, external = false) => {
+  const dynGetExpr = (name, prehashed, external = false, lookup = prehashed ? '__dyn_get_t_h' : '__dyn_get_t') => {
     const normalize = prehashed ? '' : `(if (i32.eqz (call $__is_str_key (local.get $key)))
       (then (local.set $key (call $__to_key (local.get $key)))))`
     const h = prehashed ? '(local.get $h)' : '(call $__str_hash (local.get $key))'
@@ -2775,10 +2777,10 @@ export default (ctx) => {
     ${external ? `;; Capture ToPropertyKey once for both own-property and host lookups.
     (if (i32.eq (local.get $t) (i32.const ${PTR.EXTERNAL}))
       (then ${normalize}
-        (local.set $val (call $__dyn_get_t_h (local.get $obj) (local.get $key) (local.get $t) ${h}))
+        (local.set $val (call $${prehashed ? lookup : '__dyn_get_t_h'} (local.get $obj) (local.get $key) (local.get $t) ${h}))
         (if (i64.ne (local.get $val) (i64.const ${UNDEF_NAN})) (then (return (local.get $val))))
         (return (call $__ext_get (local.get $obj) (local.get $key)))))` : ''}
-    (call $${prehashed ? '__dyn_get_t_h' : '__dyn_get_t'}
+    (call $${lookup}
       (local.get $obj) (local.get $key) (local.get $t) ${prehashed ? h : ''}))`
   }
   ctx.core.stdlib['__dyn_get_expr_t'] = () => dynGetExpr('__dyn_get_expr_t', false)
@@ -2812,6 +2814,9 @@ export default (ctx) => {
   // Hot for the layered-parser pattern — `parse.step`/`parse.space`/… reads a
   // function-object property with a literal key on every parser step.
   ctx.core.stdlib['__dyn_get_any_t_h'] = () => dynGetExpr('__dyn_get_any_t_h', true, ctx.linkDemand.external)
+  // The same two in a program of accessors, for a site that asks for one itself (compile/emit/open-objects.js heldRead).
+  ctx.core.stdlib['__dyn_get_expr_own_t_h'] = () => dynGetExpr('__dyn_get_expr_own_t_h', true, false, '__dyn_get_own')
+  ctx.core.stdlib['__dyn_get_any_own_t_h'] = () => dynGetExpr('__dyn_get_any_own_t_h', true, ctx.linkDemand.external, '__dyn_get_own')
 
   // Hot for `node.loc = pos` patterns (e.g. watr's parser tags every nested level).
   // Defer the root insert to the end and gate it on props-ptr change: most calls hit

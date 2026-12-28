@@ -147,6 +147,7 @@ function buildSchemaInit() {
     ctx.core.includes.has('__dyn_get_expr') ||
     ctx.core.includes.has('__dyn_get_expr_t') ||
     ctx.core.includes.has('__dyn_get_or') ||
+    ctx.core.includes.has('__dyn_get_own') || ctx.core.includes.has('__dyn_get_expr_own_t_h') || ctx.core.includes.has('__dyn_get_any_own_t_h') ||
     // Runtime-key writes and deletes must update a matching fixed schema slot,
     // or later static reads see the old value. Both helpers gate that update on
     // `$__schema_tbl != 0`, so modules with no dynamic reads still need the table.

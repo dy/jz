@@ -1117,7 +1117,10 @@ const firstLoc = (n) => {
 export function warnDeopt(code, message, meta = {}) {
   if (!ctx.warnings) return
   // the active frame names the function by its signature record
-  const cur = ctx.func.current, fn = typeof cur === 'string' ? cur : cur?.name ?? ctx.funcs.list.find(f => f.sig === cur)?.name
+  const cur = ctx.func.current
+  // (a function every site of an operation calls says it at each of them: compile/emit/apart.js)
+  if (cur?.apart) { cur.apart.said.push([code, message, meta]); return }
+  const fn = typeof cur === 'string' ? cur : cur?.name ?? ctx.funcs.list.find(f => f.sig === cur)?.name
   warn(code, message, { fn, ...meta }, here())
 }
 

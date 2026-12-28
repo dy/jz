@@ -61,6 +61,17 @@ const mayHold = (obj, prop) => {
   return k == null || tagOf(core(k)) === K.ANY
 }
 
+/** Whether a read is the runtime's lookup, whole: it asks for an accessor itself (module/collection.js __held_value). Where a
+ *  layout's slot may be read in its place (optimize/devirt.js, by the mark `dvProp`) the site asks for either, once: the
+ *  lookup is the one that does not. */
+const LOOKUP = /^\$(__dyn_get_(?:any|expr))_(t_)?h$/
+const isLookup = (ir) => {
+  const call = ir[0] === 'f64.reinterpret_i64' && ir[1][0] === 'call' ? ir[1] : null, name = call && LOOKUP.exec(call[1])?.[1]
+  if (!name || call.dvProp === undefined) return !!name
+  inc(`${name}_own_t_h`)
+  call[1] = `$${name}_own_t_h`
+  return false
+}
 /** `obj.prop`, read by `read(receiver)`: an accessor's getter answers for it. */
 export function heldRead(obj, prop, read) {
   if (!mayHold(obj, prop)) return read(obj)
@@ -68,7 +79,13 @@ export function heldRead(obj, prop, read) {
   if (!named) { copyReceiverFacts(obj, recv); view?.alias(recv, obj, false) }
   try {
     const held = read(recv)
-    if (held.type !== 'f64' || held.ptrKind != null) return named ? held : typed(['block', ['result', held.type], ['local.set', `$${recv}`, asF64(emit(obj))], held], held.type)
+    if (held.type !== 'f64' || held.ptrKind != null || isLookup(held)) return named ? held : typed(['block', ['result', held.type], ['local.set', `$${recv}`, asF64(emit(obj))], held], held.type)
+    // (one call, where nothing is laid out at the site)
+    if (!ctx.transform.optimize?.inlineDynCalls) {
+      inc('__held_value')
+      const asked = typed(['f64.reinterpret_i64', ['call', '$__held_value', asI64(emit(recv)), asI64(emit(['str', prop])), asI64(held)]], 'f64')
+      return named ? asked : typed(['block', ['result', 'f64'], ['local.set', `$${recv}`, asF64(emit(obj))], asked], 'f64')
+    }
     const value = () => typed(['local.get', `$${v}`], 'f64')
     return typed(['block', ['result', 'f64'],
       ...named ? [] : [['local.set', `$${recv}`, asF64(emit(obj))]],

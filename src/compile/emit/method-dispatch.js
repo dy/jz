@@ -11,9 +11,10 @@ import { K, tagOf, tagsOf, paramOf, isNullable, hasTag, UNKNOWN } from '../../su
 import { bitOf, isDataView, isTypedArray, kindBeside, oneKind } from '../../summary/kind.js'
 import { T, ACCESSOR_GET, BUILTIN_MEMBER, commaList, isLeaf, isReassigned, callNode } from '../../ast.js'
 import { RESOLVED_PROP_MODULES, includeForRuntimeKeyIteration, includeModule } from '../../autoload.js'
+import { BOX_TAG0 } from '../../../layout.js'
 import { LAYOUT, PTR, ctx, err, strictCode, inc, setLinkDemand, warnDeopt, holds, exprText } from '../../ctx.js'
 import {
-  BOXED_MUTATORS, MAX_CLOSURE_ARITY, TRUE_NAN, UNDEF_NAN, allocPtr, asF64, asI32, asI64, block64, boolBoxIR, behind, boxedPtrTypeEq, cloneIR, dispatchByPtrType, isBoolAtom, isNullish, isNumberIR, mintsBigint, ptrOffsetIR, ptrTypeEq, reconstructArgsWithSpreads, taggedBigint, temp, tempI32, tempI64, throwTypeErrorIR, typed, undefExpr, usesDynProps, lenWord, storeLen,
+  BOXED_MUTATORS, MAX_CLOSURE_ARITY, NULL_NAN, TRUE_NAN, UNDEF_NAN, allocPtr, asF64, asI32, asI64, block64, boolBoxIR, behind, boxedPtrTypeEq, cloneIR, dispatchByPtrType, isBoolAtom, isNullish, isNumberIR, mintsBigint, ptrOffsetIR, ptrTypeEq, reconstructArgsWithSpreads, taggedBigint, temp, tempI32, tempI64, throwTypeErrorIR, typed, undefExpr, usesDynProps, lenWord, storeLen,
 } from '../../ir.js'
 import { censusMaybeUndefined, valTypeOf } from '../../kind.js'
 import { hostResultAs, methodValType } from '../../kind-traits.js'
@@ -29,6 +30,7 @@ import { copyReceiverFacts, isPresentArrayElement, stringOps } from './shared.js
 import { builtinOnly, mayOwnMethod, heldFunction } from './own-method.js'
 import { kindOf, methodReceivers } from './method-presence.js'
 import { liftedPropOf } from '../analyze/func-namespaces.js'
+import { RECEIVER, apartFn, apartCall, isAnything, isApart, isLent, laidApart, lentMember, toldOf } from './apart.js'
 
 
 // Internal index hooks and property getters share the emitter table with
@@ -387,7 +389,7 @@ const builtinAlone = (obj, method, vt, value) => {
  *  receiver by its own name where no argument may write it: a builtin that moves an array writes the pointer there. */
 function forked(c, builtin, blocks = false) {
   const { obj, method, vt, k } = c, count = countHeld(c.parsed, blocks), own = mayOwnMethod(method, k), expect = ctx.func._expect
-  const hosts = mayBeHosts(c) && (own || count >= 0), named = typeof obj === 'string' && !blocks && (count < 0 || keepsName(obj, method))
+  const hosts = mayBeHosts(c) && (own || count >= 0 || isLent()), named = typeof obj === 'string' && !blocks && (count < 0 || keepsName(obj, method))
   return onceHeld(obj, (o) => heldArgs(c.parsed, count, blocks, (parsed, setup) => {
     const held = { ...c, obj: o, parsed, callMethod: caller(parsed, method), hosted: hosts }
     if (!own && !hosts) { ctx.func._expect = expect; return behind(setup, builtin(o, held)) }
@@ -401,7 +403,7 @@ function forked(c, builtin, blocks = false) {
       const got = asI64(emit(['.', o, method])), other = hosts ? heldFunction(asI64(recv()), method, { own: false, hosts }) : ['i64.const', 0]
       read = ['block', ['result', 'i64'], ['local.set', `$${p}`, got],
         ['if', ['result', 'i64'], ['i32.or', ptrTypeEq(fn(), PTR.CLOSURE), ptrTypeEq(fn(), PTR.EXTERNAL)], ['then', member()], ['else', other]]]
-    } else read = heldFunction(asI64(recv()), method, { own, hosts })
+    } else read = lentMember((bits) => heldFunction(bits, method, { own, hosts }), asI64(recv()))
     const as = hostResultAs(methodValType(method, obj, vt, ctx))
     // One call of either function; a list spread, more arguments than a closure's slots and a fixed memory, whose refusal
     // names the call, have each its own (a function written among the arguments is one closure of the two).
@@ -650,6 +652,21 @@ function tryGenericEmitter(c) {
     return behind([['if', ['i32.eqz', has], ['then', ['drop', emitNonCallable(undefExpr(), held.parsed)]]]], builtinAlone(obj, method, kind, run(o, held)))
   })
 }
+// What a receiver of no known kind holds under a name (`$__member_of`), read by the host of its own (`$__member_of_host`):
+// GetV, which throws of a nullish one; undefined of a Number or a string, whose methods the strategies before have tried.
+const memberOf = (hosts) => {
+  const fn = hosts ? '__member_of_host' : '__member_of', tag = (t) => `(i32.eq (local.get $t) (i32.const ${BOX_TAG0 + t}))`
+  ctx.runtime.throws = true
+  inc(fn, '__dyn_get_expr', '__throw_property_nullish')
+  if (hosts) { inc('__ext_method'); setLinkDemand('external') }
+  ctx.core.stdlib[fn] ??= () => `(func $${fn} (param $o i64) (param $k i64) (result i64) (local $t i32)
+    (if (i32.or (i64.eq (local.get $o) (i64.const ${NULL_NAN})) (i64.eq (local.get $o) (i64.const ${UNDEF_NAN}))) (then (call $__throw_property_nullish) (unreachable)))
+    (local.set $t (i32.wrap_i64 (i64.shr_u (local.get $o) (i64.const ${LAYOUT.TAG_SHIFT}))))
+    ${hosts ? `(if ${tag(PTR.EXTERNAL)} (then (return (call $__ext_method (local.get $o) (local.get $k)))))` : ''}
+    (if (i32.or (f64.eq (f64.reinterpret_i64 (local.get $o)) (f64.reinterpret_i64 (local.get $o))) ${tag(PTR.STRING)}) (then (return (i64.const ${UNDEF_NAN}))))
+    (call $__dyn_get_expr (local.get $o) (local.get $k)))`
+  return fn
+}
 // `use` of the receiver's name, read again as often as its code asks: any other expression is evaluated once, into a
 // local that keeps what is known of it, and so is a name where code between may write it (`always`).
 function onceHeld(obj, use, always = false) {
@@ -738,6 +755,15 @@ function tryDynamicPropCall({ obj, method, parsed, vt, k, callMethod }) {
     const hostRecv = slot < 0 && !usesDynProps(vt) && ctx.transform.targetProfile.envImports
     const hostFn = mayBeHostFn(ctx.summary.at(ctx.func.current).kindOfExpr(['.', obj, method]))
     const closureOnly = !hostRecv && !hostFn
+    if (!parsed.hasSpread && method !== 'call' && method !== 'apply' && method !== 'bind' && ctx.closure.apart(parsed.normal)) {
+      // (the member read by a function of the module too, a nullish receiver its throw)
+      const known = slot >= 0 || ctx.transform.accessorNames?.has(method), as = hostResultAs(methodValType(method, obj, vt, ctx)), recv = typed(['local.get', `$${objTmp}`], 'f64')
+      if (!closureOnly) setLinkDemand('external')
+      const read = known ? propRead : typed(['f64.reinterpret_i64', ['call', `$${memberOf(hostRecv)}`, bits, asI64(emit(['str', method]))]], 'f64')
+      return block64(['local.set', `$${objTmp}`, asF64(emit(obj))],
+        ...(known && slot < 0 && (vt == null || censusMaybeUndefined(obj)) ? [['if', isNullish(recv), ['then', ['drop', throwTypeErrorIR()]]]] : []),
+        ctx.closure.callApart(read, parsed.normal, recv, closureOnly ? null : { as, quiet: handsPrimitives(parsed) }, true))
+    }
     if (slot >= 0) inc('__ptr_type'); else inc('__dyn_get_expr', '__ptr_type')
     const as = hostResultAs(methodValType(method, obj, vt, ctx))
     if (!closureOnly) { includeHostInvoke(as); setLinkDemand('external') }
@@ -820,7 +846,7 @@ const hostMethod = (recv, name) => {
   inc('__ext_method')
   return ['call', '$__ext_method', recv, asI64(emit(['str', name]))]
 }
-const handsPrimitives = (parsed) => !parsed.hasSpread && parsed.normal.length <= 4 &&
+export const handsPrimitives = (parsed) => !parsed.hasSpread && parsed.normal.length <= 4 &&
   parsed.normal.every(a => primitiveKind(ctx.summary?.at(ctx.func.current)?.kindOfExpr(a)))
 function hostCall(fn, recv, parsed, as) {
   if (handsPrimitives(parsed)) {
@@ -935,8 +961,19 @@ const caller = (parsed, method) => (objArg, methodEmitter) => {
 // The temporary `held` stands for the binding `name`, which follows an array it moves (emit-assign.js persistBindingPtr).
 const staged = (held, name) => { (ctx.func.stagedBindings ??= new Map()).set(held, name) }
 
-const guardMethodReceiver = (recv, value, result) => behind([['local.set', `$${recv}`, value],
-  ['if', isNullish(typed(['local.get', `$${recv}`], 'f64')), ['then', ['drop', throwTypeErrorIR('read')]]]], result)
+const guardMethodReceiver = (recv, value, result) => laidApart()
+  ? behind([['local.set', `$${recv}`, ['call', `$${present()}`, asF64(value)]]], result)
+  : behind([['local.set', `$${recv}`, value],
+    ['if', isNullish(typed(['local.get', `$${recv}`], 'f64')), ['then', ['drop', throwTypeErrorIR('read')]]]], result)
+// Its argument, which is no nullish one: the test and the throw in one function of the module.
+const present = () => {
+  ctx.runtime.throws = true
+  inc('__present', '__throw_property_nullish')
+  ctx.core.stdlib.__present ??= () => `(func $__present (param $v f64) (result f64)
+    (if (i32.or (i64.eq (i64.reinterpret_f64 (local.get $v)) (i64.const ${NULL_NAN})) (i64.eq (i64.reinterpret_f64 (local.get $v)) (i64.const ${UNDEF_NAN}))) (then (call $__throw_property_nullish) (unreachable)))
+    (local.get $v))`
+  return '__present'
+}
 
 // 0. A class method (jzify/classes.js): a direct call of the class's function
 // with the receiver when the summary names the receiver's class; a schema-id
@@ -956,6 +993,23 @@ function classCall(c) {
     if (pos < parsed.normal.length) args.push(parsed.normal[pos])
   }
   return classMethodCall(obj, method, args, (recv) => runTyped({ ...c, obj: recv, vt: null }))
+}
+
+// The methods of a string that take a pattern or a text (module/regex.js byValue).
+const MATCHED = new Set(['search', 'match', 'matchAll', 'replace', 'replaceAll', 'split'])
+// A method of a receiver of no known kind as a call of one function of the module (emit/apart.js), a method and what is told of
+// its arguments. Ahead of arguments that compute, the member is read here: a builtin's name, that is, whose member is one read.
+function methodApart(obj, method, parsed) {
+  if (!isApart() || parsed.hasSpread || !isAnything(obj)) return
+  const told = toldOf(parsed.normal), lends = countHeld(parsed) >= 0
+  // (a pattern's method at a site that hands it none stays there: the function would hold the runtime's matcher for any value)
+  if (told?.[0] === 0 && MATCHED.has(method) && ctx.module.demanded.has('regex') && !hasTag(kindOf(parsed.normal[0]), K.REGEX)) return
+  if (!told || lends && (!RESOLVED_PROP_MODULES[method] || ctx.transform.accessorNames?.has(method))) return
+  const fn = apartFn(`${method}(${told})${lends ? ' lent' : ''}`, told, (args) => emitMethodCall(['.', RECEIVER, method], parseCallArgs(args), args), { lends })
+  if (!lends) return apartCall(fn, [asF64(storedValue(obj))], parsed.normal, obj)
+  const recv = temp('ar'), held = () => typed(['local.get', `$${recv}`], 'f64')
+  return behind([['local.set', `$${recv}`, ['call', `$${present()}`, asF64(storedValue(obj))]]],
+    apartCall(fn, [held(), ...(fn.lent ? [fn.lent(asI64(held()))] : [])], parsed.normal, obj))
 }
 
 /** Method-call dispatch: `obj.method(args)`. Linear strategy chain, first
@@ -996,6 +1050,8 @@ function emitBuiltinMember(recv, method, given) {
 export function emitMethodCall(callee, parsed, callArgs) {
   const [, obj, method] = callee
   if (Array.isArray(obj) && obj[0] === '()' && obj[1] === BUILTIN_MEMBER) return emitBuiltinMember(obj[2], method, commaList(callArgs))
+  const shared = methodApart(obj, method, parsed)
+  if (shared) return shared
   // GetV rejects a nullish receiver before any method strategy or argument.
   // Keep the surviving value present throughout nested fallback dispatch.
   const view = ctx.summary?.at(ctx.func.current)

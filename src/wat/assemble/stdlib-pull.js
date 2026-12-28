@@ -699,7 +699,13 @@ export function pullStdlib(sec) {
     }
   }
   for (const n of ctx.core.includes) if (!ctx.core.stdlib[n]) err(`internal: stdlib '${n}' was requested but never registered (this is a jz bug — feature pulled in something it can't deliver)`)
-  sec.stdlib.push(...[...ctx.core.includes].map(n => instrumentHelperCounter(n, parseTemplate(stdlibStr(n)))))
+  // (compile/emit/apart.js: the reads of a function it printed, marked again)
+  const reads = ctx.funcs.apartReads, marked = (name, fn) => {
+    let calls = 0
+    if (reads && name.startsWith('__apart')) walkAst(fn, { enter: (n) => { if (n[0] === 'call') { const prop = reads.get(`${name} ${calls++}`); if (prop !== undefined) { n.dvProp = prop; n.dvObject = false } } } })
+    return fn
+  }
+  sec.stdlib.push(...[...ctx.core.includes].map(n => instrumentHelperCounter(n, marked(n, parseTemplate(stdlibStr(n))))))
 }
 
 export function syncImports(sec) {

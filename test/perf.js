@@ -1527,7 +1527,7 @@ test('codegen: unknown-receiver index with NUMBER key guards receiver kind once,
   const unopt = compile(`
     const f = (a) => { let s = 0; for (let i = 0; i < 100; i++) s = s + (a[i] | 0); return s }
     export let g = (o) => f(o.list) + f(o.other)
-  `, { wat: true, optimize: false })
+  `, { wat: true, optimize: { level: 0, inlineDynCalls: true } })
   const fUnopt = unopt.match(/\(func \$f[\s\S]*?\n  \)/)?.[0] || ''
   const nu = (re) => (fUnopt.match(re) || []).length
   is(nu(/__is_str_key/g), 0, 'NUMBER key never needs the call-site string-key dispatch')
@@ -1535,6 +1535,7 @@ test('codegen: unknown-receiver index with NUMBER key guards receiver kind once,
   is(nu(/call \$__typed_idx\b/g), 1, 'ARRAY/TYPED receiver still takes the lean typed-index read')
   is(nu(/call \$__dyn_get_(?:expr|any)\b/g), 1, 'OBJECT/HASH receiver takes the ToPropertyKey dyn-props read')
 
+  if (belowOpt(1)) return
   // Optimized shape: watr's inliner may dissolve __typed_idx (and, in this
   // isolated single-call-site snippet, __dyn_get_expr too) entirely into $f —
   // the pin's intent is that the ARRAY hot arm stays a raw i32 index, no f64

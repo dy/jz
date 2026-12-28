@@ -11,7 +11,8 @@ import { encodePtrHi, i64Hex } from '../../../layout.js'
 import {
   PARAM_DEFAULT, PARAM_KIND, PARAM_NAME, PARAM_PATTERN, T, classifyParam, commaList, extractParams, isReassigned, walkAst, callNode,
 } from '../../ast.js'
-import { LAYOUT, OPTF, PTR, ctx, err, inc, emitArity } from '../../ctx.js'
+import { includeForArrayAccess } from '../../autoload.js'
+import { LAYOUT, OPTF, PTR, ctx, err, inc, emitArity, setLinkDemand } from '../../ctx.js'
 import {
   MAX_CLOSURE_ARITY, allocPtr, asF64, freshId, isBoundName, isNumericIR, reconstructArgsWithSpreads, temp, tempI32, typed, undefExpr, lenWord, capWord,
 } from '../../ir.js'
@@ -23,7 +24,7 @@ import { plannedTypedStorageCtor } from '../typed-storage-plan.js'
 import { attachSigMeta, buildArrayWithSpreads, builtinArity, callMaybeHost, emitNonCallable, materializeMulti, materializeMultiIR, mayBeHostFn, parseCallArgs, withSurplusArgs } from './call-args.js'
 import { INTRINSIC_VARIADIC } from '../../builtin-signatures.js'
 import { TYPED_HI_MASK, argIR, coerceArg, emit, emitReference, emitCallArgs, emitVoid } from './dispatch.js'
-import { emitMethodCall } from './method-dispatch.js'
+import { emitMethodCall, handsPrimitives } from './method-dispatch.js'
 import { isHeldMethod } from '../../function.js'
 
 
@@ -448,7 +449,11 @@ export function emitGenericClosureCall(callee, parsed, receiver = null) {
     receiver = typed(['local.get', `$${t}`], 'f64')
     calleeIR = asF64(emitReference(member, t))
   } else calleeIR = asF64(emit(callee))
-  if (!open || !ctx.transform.targetProfile.envImports) {
+  if (!dvName && !parsed.hasSpread && ctx.closure.apart?.(parsed.normal) && (open || !ctx.transform.optimize?.inlineDynCalls)) {
+    const host = open && ctx.transform.targetProfile.envImports
+    if (host) { includeForArrayAccess(); setLinkDemand('external') }
+    ir = ctx.closure.callApart(calleeIR, parsed.normal, receiver, host ? { as: 0, quiet: handsPrimitives(parsed) } : null, open || nullable)
+  } else if (!open || !ctx.transform.targetProfile.envImports) {
     const args = parsed.hasSpread
       ? [buildArrayWithSpreads(reconstructArgsWithSpreads(parsed.normal, parsed.spreads))]
       : parsed.normal

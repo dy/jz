@@ -736,6 +736,11 @@ function emitLooseEq(a, b, negate, strict) {
     const call = typed(['call', '$__eq', asI64(va), asI64(vb)], 'i32')
     return negate ? typed(['i32.eqz', call], 'i32') : call
   }
+  // (one call of the helper, where nothing is laid out at the site)
+  if (!ctx.transform.optimize?.inlineDynCalls) {
+    const call = typed(['call', '$__eq_strict', asI64(va), asI64(vb)], 'i32')
+    return negate ? typed(['i32.eqz', call], 'i32') : call
+  }
   // Strict equality inline for the two answers a bit test settles: equal
   // bits are equal values (a NaN's own bits excepted), and two packed strings
   // with different bits are different strings (an AST walker compares its

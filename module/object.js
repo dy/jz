@@ -467,7 +467,7 @@ export default (ctx) => {
   // The own enumerable keys, the Symbols among them (src/std/open.js): what `Object.assign` copies (ECMA-262 20.1.2.1).
   ctx.core.emit.__keys_own = (obj) => {
     const t = temp('ko')
-    return typed(['block', ['result', 'f64'], ['local.set', `$${t}`, asF64(emit(obj))], requireEnumReceiver(t), runtimeKeysFromTemp(t, 'ko', false, true)], 'f64')
+    return typed(['block', ['result', 'f64'], ['local.set', `$${t}`, asF64(emit(obj))], requireEnumReceiver(t), copiedKeys(t)], 'f64')
   }
 
   // for-in's read-only key enumeration (src/prepare for…in lowering). Identical to
@@ -1017,7 +1017,7 @@ function emitObjectAssignDynamic(target, sources) {
       continue
     }
     body.push(
-      ['local.set', `$${keys}`, runtimeKeysFromTemp(s, 'oak', false, true)],
+      ['local.set', `$${keys}`, copiedKeys(s)],
       ['local.set', `$${keysBase}`, ['call', '$__ptr_offset', ['i64.reinterpret_f64', ['local.get', `$${keys}`]]]],
       ['local.set', `$${len}`, ['call', '$__len', ['i64.reinterpret_f64', ['local.get', `$${keys}`]]]],
       ...walk(i, ['local.get', `$${len}`], [
@@ -1367,7 +1367,7 @@ function emitDynamicSpread(props, excluded = null) {
       continue
     }
     body.push(
-      ['local.set', `$${keys}`, runtimeKeysFromTemp(s, 'dsk', false, true)],
+      ['local.set', `$${keys}`, copiedKeys(s)],
       ['local.set', `$${keysBase}`, ['call', '$__ptr_offset', ['i64.reinterpret_f64', ['local.get', `$${keys}`]]]],
       ['local.set', `$${len}`, ['call', '$__len', ['i64.reinterpret_f64', ['local.get', `$${keys}`]]]],
       ...walk(i, ['local.get', `$${len}`], [
@@ -1563,6 +1563,9 @@ function runtimeEnumCall(name, build, obj, checked = true) {
   inc(name)
   return typed(['call', `$${name}`, asF64(emit(obj))], 'f64')
 }
+
+// The keys a copy takes of the value in the local `s`, Symbols among them: one function of the module.
+const copiedKeys = (s) => runtimeEnumCall('__copied_keys', t => runtimeKeysFromTemp(t, 'cok', false, true), s, false)
 
 // The clone walker needs the same key snapshot as source enumeration. Build
 // this raw helper before schema assembly, under its own complete local frame.

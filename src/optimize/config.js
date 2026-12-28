@@ -83,7 +83,7 @@ const LEVEL_PRESETS = Object.freeze({
   1: Object.freeze({ ...ALL_OFF, treeshake: true, sortLocalsByUse: true, coalesceLocals: true, fusedRewrite: true, promoteCells: true,
     // The formerly-implicit emit-time transforms ran at every truthy cfg — L1 keeps them.
     inlineToNum: true, hashRmwFusion: true, inplaceStore: true,
-    devirtClosureTables: true, devirtDynProps: true, devirtSchemaReads: true }),
+    devirtClosureTables: true, devirtDynProps: true, devirtSchemaReads: true, inlineDynCalls: true }),
   // Default (level 2 / 'balanced'): every stable pass + full watr. Pre-4.6.9 had to
   // force 'light' mode here (inline / inlineOnce / coalesce all off) to dodge the
   // W1a/W1b miscompiles; watr 4.6.9 fixes both, and the L2 default now runs the full

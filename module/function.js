@@ -22,6 +22,7 @@ import { reachOn } from './core/reach.js'
 import { compactOn } from './core/compact.js'
 import { BOX_TAG0, ptrTagWat } from '../layout.js'
 import { functionLength } from '../src/function.js'
+import { laidApart } from '../src/compile/emit/apart.js'
 
 const topLevelIntConsts = (body, captures) => {
   if (!captures.length) return null
@@ -516,29 +517,35 @@ export default (ctx) => {
   /** The call of a function found at run time beside what a site runs in its place nearly always: through one function of
    *  the module an argument count, where the site would hold the slots left out, the table's index and the list the host
    *  takes. `host`: it may be the host's; its answer is taken as `as` says (kind-traits.js hostResultAs), and with
-   *  `quiet` it is handed at most four primitives, which it cannot keep. */
-  ctx.closure.callApart = (fn, args, thisArg, host = null) => {
-    const n = args.length, name = `__closure_call${n}${host ? host.quiet ? '_quiet' : '_host' : ''}`
+   *  `quiet` it is handed at most four primitives, which it cannot keep. `checked`: it may be no function, and throws.
+   *  Without `thisArg` it is called on nothing. */
+  ctx.closure.callApart = (fn, args, thisArg, host = null, checked = false) => {
+    const n = args.length, name = `__closure_call${n}${host ? host.quiet ? '_quiet' : '_host' : ''}${checked ? '_checked' : ''}${thisArg ? '' : '_bare'}`
     if (host) inc(host.quiet ? '__ext_invoke_inline' : '__ext_invoke_as')
-    ctx.core.stdlib[name] ??= () => callApartWat(name, n, host)
+    if (checked) { ctx.runtime.throws = true; inc('__throw_not_callable') }
+    ctx.core.stdlib[name] ??= () => callApartWat(name, n, host, checked, !!thisArg)
     if (host && !host.quiet) ctx.core.stdlibDeps[name] = ['__alloc_hdr', '__mkptr']
     inc(name)
-    return typed(['call', `$${name}`, asF64(fn), asF64(thisArg), ...(host ? [['i32.const', host.as]] : []), ...args.map(a => ctx.closure.argIR(a))], 'f64')
+    return typed(['call', `$${name}`, asF64(fn), ...(thisArg ? [asF64(thisArg)] : []), ...(host ? [['i32.const', host.as]] : []), ...args.map(a => ctx.closure.argIR(a))], 'f64')
   }
-  const callApartWat = (name, n, host) => {
+  /** Whether a call of `args`, of a value of no known kind, is one of those (none where bytes are counted). */
+  ctx.closure.apart = (args) => laidApart() && args.length <= (ctx.closure.width ?? MAX_CLOSURE_ARITY) && !ctx.memory.fixed
+  const callApartWat = (name, n, host, checked, called) => {
     const W = ctx.closure.width ?? MAX_CLOSURE_ARITY, lanes = Array.from({ length: n }, (_, i) => i)
     const bits = (v) => `(i64.reinterpret_f64 (local.get $${v}))`, none = `(f64.const nan:${UNDEF_NAN})`
-    const byHost = !host ? '' : `(if (i32.eq (i32.wrap_i64 (i64.shr_u ${bits('fn')} (i64.const ${LAYOUT.TAG_SHIFT}))) (i32.const ${BOX_TAG0 + PTR.EXTERNAL})) (then
+    const tag = `(i32.wrap_i64 (i64.shr_u ${bits('fn')} (i64.const ${LAYOUT.TAG_SHIFT})))`, self = called ? bits('this') : `(i64.const ${UNDEF_NAN})`
+    const byHost = !host ? '' : `(if (i32.eq ${tag} (i32.const ${BOX_TAG0 + PTR.EXTERNAL})) (then
         ${host.quiet
-          ? `(return (f64.reinterpret_i64 (call $__ext_invoke_inline ${bits('fn')} ${bits('this')} (i32.const ${n}) (local.get $as) ${[0, 1, 2, 3].map(i => i < n ? bits(`a${i}`) : `(i64.const ${UNDEF_NAN})`).join(' ')})))`
+          ? `(return (f64.reinterpret_i64 (call $__ext_invoke_inline ${bits('fn')} ${self} (i32.const ${n}) (local.get $as) ${[0, 1, 2, 3].map(i => i < n ? bits(`a${i}`) : `(i64.const ${UNDEF_NAN})`).join(' ')})))`
           : `(local.set $list (call $__alloc_hdr (i32.const ${n}) (i32.const ${Math.max(n, 1)})))
         ${lanes.map(i => `(f64.store offset=${i * 8} (local.get $list) (local.get $a${i}))`).join(' ')}
-        (return (f64.reinterpret_i64 (call $__ext_invoke_as ${bits('fn')} ${bits('this')}
+        (return (f64.reinterpret_i64 (call $__ext_invoke_as ${bits('fn')} ${self}
           (i64.reinterpret_f64 (call $__mkptr (i32.const ${PTR.ARRAY}) (i32.const 0) (local.get $list))) (local.get $as))))`}))`
-    return `(func $${name} (param $fn f64) (param $this f64) ${host ? '(param $as i32)' : ''} ${lanes.map(i => `(param $a${i} f64)`).join(' ')} (result f64)
+    return `(func $${name} (param $fn f64) ${called ? '(param $this f64)' : ''} ${host ? '(param $as i32)' : ''} ${lanes.map(i => `(param $a${i} f64)`).join(' ')} (result f64)
       ${host && !host.quiet ? '(local $list i32)' : ''}
       ${byHost}
-      (call_indirect (type $ftN) (local.get $fn) (i32.const ${n}) ${lanes.map(i => `(local.get $a${i})`).join(' ')} ${`${none} `.repeat(W - n)}${ctx.closure.receiver ? '(local.get $this)' : ''}
+      ${checked ? `(if (i32.ne ${tag} (i32.const ${BOX_TAG0 + PTR.CLOSURE})) (then (call $__throw_not_callable) (unreachable)))` : ''}
+      (call_indirect (type $ftN) (local.get $fn) (i32.const ${n}) ${lanes.map(i => `(local.get $a${i})`).join(' ')} ${`${none} `.repeat(W - n)}${ctx.closure.receiver ? called ? '(local.get $this)' : none : ''}
         (i32.wrap_i64 (i64.and (i64.shr_u ${bits('fn')} (i64.const ${LAYOUT.AUX_SHIFT})) (i64.const ${LAYOUT.AUX_MASK})))))`
   }
 }

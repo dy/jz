@@ -81,7 +81,7 @@ test('Nested external dispatch follows imported results and remains ingress-gate
   const ingressWat = compile(`
     let internal = value => value.a.b
     export let f = value => internal(value)
-  `, { wat: true, optimize: 0 })
+  `, { wat: true, optimize: { level: 0, inlineDynCalls: true } })
   const body = funcWat(ingressWat, 'internal')
   is((body.match(/\$__dyn_get_any/g) || []).length, 2,
     'both reads in an unknown helper chain retain runtime tag dispatch')

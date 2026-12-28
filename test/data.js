@@ -8,8 +8,9 @@ import { BIGINT_TYPED_STORE_CALLS, BIGINT_TYPED_STORE_CATCH_SOURCE, BIGINT_TYPED
 import { cases, oracle, compileInProcess, jz, jzWat, compile, funcWat } from './util.js'
 import parseWat from 'watr/parse'
 
-// A read by name at run time, or the question whether a value holds a function of its own under a builtin's name
-const ASKS = /__dyn_get_(?:expr|any)|\$__own(?:host)?_/
+// A read by name at run time, the question whether a value holds a function of its own under a builtin's name, or the
+// function of the module that asks for every site (src/compile/emit/apart.js)
+const ASKS = /__dyn_get_(?:expr|any)|\$__own(?:host)?_|\$__apart\d+_|\$__key_read/
 
 // Prepared method readers can own the generic fallback for a source read.
 // Follow actual direct/tail calls, never an unrelated helper elsewhere in WAT.
@@ -4585,10 +4586,11 @@ test('object read via a parameter: a method call asks for an own member where th
   `
   const extractBody = (wat) => funcWat(wat, 'firstCode')
   const provenBody = extractBody(String(compile(provenSrc, { optimize: false, wat: true })))
-  const unprovenBody = extractBody(String(compile(unprovenSrc, { optimize: false, wat: true })))
+  const unprovenWat = String(compile(unprovenSrc, { optimize: false, wat: true })), unprovenBody = extractBody(unprovenWat)
   ok(!ASKS.test(provenBody), 'O0: a call-site-proven (paramReps) string param keeps direct STRING dispatch — no shadow probe inserted')
   ok(/ccbase/.test(provenBody), 'O0: the proven param still reaches the SSO/heap charCodeAt fast decoder')
-  ok(!ASKS.test(unprovenBody) && /__throw_not_callable/.test(unprovenBody), 'O0: a param of any kind asks whether it is a string, and for no own member: the program gives none that name')
+  const [asked] = /__apart\d+_charCodeAt/.exec(unprovenBody), unprovenAsks = funcWat(unprovenWat, asked)
+  ok(!ASKS.test(unprovenAsks.slice(8 + asked.length)) && /__throw_not_callable/.test(unprovenAsks), 'O0: a param of any kind asks whether it is a string, and for no own member: the program gives none that name')
   ok(ASKS.test(extractBody(String(compile(ownSrc, { optimize: false, wat: true })))), 'O0: a param an array with its own `charCodeAt` reaches gets the own-property shadow probe')
   for (const optimize of levels(false, 2, 3)) {
     const { main } = jz(ownSrc, { optimize }).exports
@@ -4637,8 +4639,8 @@ test('closed computed-dispatch table: a member forwarded into a named function g
   `
   const closedWat = String(compile(closedSrc, { optimize: false, wat: true }))
   const escapedWat = String(compile(escapedSrc, { optimize: false, wat: true }))
-  ok(!/__dyn_get_(?:expr|any)|\$__own(?:host)?_|__throw_not_callable/.test(funcWat(closedWat, 'push2')), "O0: push2's buf param, forwarded through a closed HANDLER table member reached only by computed dispatch, keeps direct array codegen — no shadow probe, no test of its kind")
-  ok(/__throw_not_callable/.test(funcWat(escapedWat, 'push2')), 'O0: identical shape, but HANDLER also reaches the host — push2 asks at run time whether its buf is an array, confirms the fix never guesses through an unsafe receiver')
+  ok(!ASKS.test(funcWat(closedWat, 'push2')) && !/__throw_not_callable/.test(funcWat(closedWat, 'push2')), "O0: push2's buf param, forwarded through a closed HANDLER table member reached only by computed dispatch, keeps direct array codegen — no shadow probe, no test of its kind")
+  ok(ASKS.test(funcWat(escapedWat, 'push2')), 'O0: identical shape, but HANDLER also reaches the host — push2 asks at run time whether its buf is an array, confirms the fix never guesses through an unsafe receiver')
   for (const optimize of levels(false, 2, 3)) {
     is(jz(closedSrc, { optimize }).exports.main(), 2, `O${optimize || 0}: closed-table computed dispatch still computes the correct value (push2 pushes 5 then 6)`)
   }
