@@ -137,6 +137,22 @@ test('parameter hull: a callee of a recursion stores inside the array\'s length'
   for (const optimize of levels(0, 1, 2, 3, 'size', 'speed')) agree(fraction, 'run', [], { optimize })
 })
 
+// A round walks a function after those that call it: the arguments of a call three functions deep are settled
+// with its caller's, in any order of the declarations, before a store under them decides what the array is.
+test('parameter hull: a recursion called through another function keeps its callee\'s stores inside', () => {
+  const fns = [
+    'const swap = (i, j) => { const t = v[i]; v[i] = v[j]; v[j] = t }',
+    'const permute = (n) => { count += 1; if (n !== 0) { const m = n - 1; permute(m); for (let i = m; i >= 0; i--) { swap(m, i); permute(m); swap(m, i) } } }',
+    'const go = (k) => { count = 0; for (let i = 0; i < k; i++) permute(4); return count * 10 + v[3] }']
+  for (const order of [fns, [...fns].reverse()]) {
+    const src = `const v = [0, 1, 2, 3, 4, 5]\nlet count = 0\n${order.join('\n')}\nexport let f = (n) => go(n)`
+    for (const optimize of levels(0, 2, 3, 'size')) agree(src, 'f', [3], { optimize })
+    if (belowOpt(2)) continue
+    const text = wat(src, { optimize: { level: 2, sourceInline: false, inlineFns: false } })
+    is(/\$__arr_set|\$__arr_prop|\$__ptr_offset_fwd|\$__esc_elem/.test(funcWat(text, 'swap')), false, 'the swap stores in place')
+  }
+})
+
 // A class member's dispatcher forwards its callers' arguments and notes none of its own: with
 // every call of a method turned into a call of the class's own function, the method's parameters
 // keep the hull those calls give.

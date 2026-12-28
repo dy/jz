@@ -1160,8 +1160,11 @@ let w = ${from}\nexport let f = (x) => { const old = buf[w]; buf[w] = x; ${step}
     ['a step of three, masked', ring('w = (w + 3) & 7'), true],
     ['a step back from the top, masked', ring('w = (w - 1) & 7', '', 7), true],
     ['a second writer inside it', ring('w = (w + 1) & 7', 'export let g = () => { w = 2 }'), true],
-    // (a guess a binding: the second assignment that leaves loses it, in range as its value is)
-    ['a second mask past the first', ring('w = (w + 1) & 7', 'export let g = () => { w = (w + 9) & 15 }', 0, 16), false],
+    ['a second writer inside it, walked first', ring('w = (w + 1) & 7').replace('let w = 0', 'let w = 0\nexport let g = () => { w = 2 }'), true],
+    ['a second mask past the first', ring('w = (w + 1) & 7', 'export let g = () => { w = (w + 9) & 15 }', 0, 16), true],
+    ['a second remainder past the first', ring('w = (w + 1) % 8', 'export let g = () => { w = (w + 9) % 16 }', 0, 16), true],
+    // (a guess an assignment: one that leaves a second time loses the hull)
+    ['a second remainder that steps back', ring('w = (w + 1) % 8', 'export let g = () => { w = (w - 9) % 16 }', 0, 16), false],
     ['a step back, remainder', ring('w = (w - 1) % 8'), false],
     ['a wider mask', ring('w = (w + 1) & 15'), false],
     ['a count', ring('w = w + 1'), false],

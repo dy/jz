@@ -1902,16 +1902,15 @@ export let f = (n) => {
 })
 
 test('closure-table call-site param lattice, IMPERATIVE-CONSTRUCTION class: FAIL-OPEN pins', () => {
-  // Three independent shapes that must each disqualify the imperative param
-  // lattice (result stays correct — no false proof — just generic codegen):
+  // Shapes the imperative param lattice alone would not decide: every answer as in JavaScript, and
+  // numbers where each call of the table is in sight:
   const moduleTouch = `let tbl = []
 function writer() { tbl[0] = (x, k) => (x + k) | 0; tbl[1] = (x, k) => x ^ k }
 writer(), writer()
 let seed = tbl[0](1, 2)
 export let f = (n) => { let h = seed; for (let i = 0; i < n; i++) h = tbl[i & 1](h, i); return h }`
   is(run(moduleTouch).f(4), 7)
-  ok(wat(moduleTouch).includes('__str_concat'),
-    'module-scope touch: fail-open, no false proof (generic dispatch kept)')
+  ok(!wat(moduleTouch).includes('__str_concat'), 'a table the module\'s own statements call as well: every call is seen, its first through numbers')
 
   const loopBuilt = `let tbl = []
 function writer() { for (let c = 0; c < 2; c++) { let cc = c; tbl[cc] = (x, k) => (x + k + cc) | 0 } }
