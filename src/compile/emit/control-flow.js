@@ -1322,39 +1322,6 @@ export const controlFlowOps = {
             }
           }
         }
-        // FLAT-CURSOR endpoint guards: `j++` once per pixel across the nest —
-        // value spans [j0, j0 + slope·(Π trips − (pre ? 1 : 0))]; the steps cap
-        // keeps the slope product overflow-free, a negative trip (empty level)
-        // fails its conjunct into the checked arm
-        for (const cur of levels.cursors ?? []) {
-          const j0 = slotI64(cur.name, cur.kind)
-          let steps = null
-          for (const L of cur.chain) {
-            const info = levelInfo.get(L)
-            if (!info) { steps = null; break }
-            const trip = tempI64('tvt')
-            result.push(['local.set', `$${trip}`,
-              ['i64.add', ['i64.sub', ['local.get', `$${info.maxIv}`], info.entryIR()], i64c(1)]])
-            conjs.push(['i64.ge_s', ['local.get', `$${trip}`], i64c(0)])
-            steps = steps ? ['i64.mul', steps, ['local.get', `$${trip}`]] : ['local.get', `$${trip}`]
-          }
-          if (!steps) { cur.dead = true; continue }
-          const stepsT = tempI64('tvs')
-          result.push(['local.set', `$${stepsT}`, steps])
-          conjs.push(['i64.le_s', ['local.get', `$${stepsT}`], i64c(2147483648)])
-          const seen = new Set()
-          for (const c of cur.cands) {
-            const gk = c.recv + '\x00' + c.post
-            if (seen.has(gk)) continue
-            seen.add(gk)
-            const endT = tempI64('tvz')
-            result.push(['local.set', `$${endT}`, ['i64.add', j0,
-              ['i64.mul', i64c(cur.slope), c.post ? ['local.get', `$${stepsT}`]
-                : ['i64.sub', ['local.get', `$${stepsT}`], i64c(1)]]]])
-            conjs.push(['i64.ge_s', j0, i64c(0)])
-            conjs.push(['i64.lt_s', ['local.get', `$${endT}`], len64Of(c.recv)])
-          }
-        }
         const words = wordLoop ? proveGuardedWords(wordEntries, wordProofs, wordDefs, init, cond, step, body, e => slotRanges.get(slotKey(e)) ?? null) : null
         if (words) for (const proof of words.values()) conjs.push(...proof.tests)
         const tests = undecidedConjuncts(conjs, result.slice(guardFrom))
@@ -1398,9 +1365,6 @@ export const controlFlowOps = {
             // same key, so top-ownership loses no safety.
             ctx.types.assumedBounds.set(idxKey(c.as ?? c.recv, c.idx), body)
           }
-        // cursor claims hold across the WHOLE nest (entry → end) — owned by the top
-        for (const cur of levels.cursors ?? [])
-          if (!cur.dead) for (const c of cur.cands) ctx.types.assumedBounds.set(idxKey(c.recv, c.idx), body)
         // Bound-name refinements apply ONLY to the fast arm's own re-emission — the
         // checked arm runs exactly when the guard's conjuncts (including the new
         // per-name integral+magnitude ones) DIDN'T all hold, so it must stay

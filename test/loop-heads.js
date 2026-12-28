@@ -67,3 +67,24 @@ test('loop heads: a stride the loop itself writes is no stride of one', () => ch
       return [s, ix, sx].join()
     }`, [3, 1], [5, 1]],
 ]))
+
+test('loop heads: a cursor stepped in a nest runs as far as its loops do, their heads, tests and steps included', () => check([
+  // (its end was taken from the trips of the loops whose bodies step it: the store ran past its array)
+  ['moved by a nested loop\'s step', `const a = new Float64Array(12), b = new Float64Array(8), g = new Float64Array(12)
+    export let f = (n, m, r0) => {
+      let r = r0, h = 0
+      for (let i = 0; i < n; i++) { h = b[i]; for (let j = 0; j < m; j++, r++) { } a[r] = 1 }
+      return g.join() + '|' + h
+    }`, [6, 4, 0], [2, 3, 0]],
+  ['by its test', `const a = new Float64Array(12), b = new Float64Array(8), g = new Float64Array(12)
+    export let f = (n, m, r0) => {
+      let r = r0, h = 0
+      for (let i = 0; i < n; i++) { h = b[i]; for (let j = 0; j < m && r++ >= 0; j++) { } a[r] = 1 }
+      return g.join() + '|' + h
+    }`, [6, 4, 0], [2, 3, 0]],
+  ['beside a nested loop that counts down', `export let f = (r0, n, m) => {
+      const a = new Uint32Array(12), g = new Uint32Array(6).fill(1); let r = 0, s = 0, i = m
+      while (i) { for (let j = m; j >= 0; j--) { s = a[j] ? 1 : 1; a[r++] = j } a[r] = 2; i-- }
+      return g.join() + s
+    }`, [0, 0, 3], [0, 0, 5], [0, 0, 2]],
+]))

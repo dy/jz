@@ -771,7 +771,7 @@ export function versionableTypedFor(init, cond, step, body, locals, entryHint = 
   // compiles to an env.globalThis import in the self-compile build; typeof folds dead
   if (typeof process !== 'undefined' && process.env.JZ_DBG_VS) console.error('VS', iv, 'cands', cands.length, 'bump', bump, 'ivWriteAt', ivWriteAt, 'body0', Array.isArray(body) ? body[0] : typeof body, cands.slice(0,4).map(c => c.recv + (c.range ? ':hull' : c.ind ? ':ind' : c.cursor != null ? `:cursor(${c.cursor},K=${c.K}${c.Kw ? `+${c.Km}*${c.Kw}` : ''})` : ':aff') + (c.post ? ':POST' : '')).join(' '))
   return cands.length
-    ? { iv, ivKind: exprType(iv, locals) === 'i32' ? 'i32' : 'f64', startC, bump, counts, wraps, bound, bKind, incl, stepBy, cands, down, offset }
+    ? { iv, ivKind: exprType(iv, locals) === 'i32' ? 'i32' : 'f64', startC, bump, wraps, bound, bKind, incl, stepBy, cands, down, offset }
     : null
 }
 

@@ -9,7 +9,7 @@
  * @module type/loop-versioning-nest
  */
 import {
-  MUTATE_OPS, walkAst, some, someDeep, nodesWithin, REFS_THROUGH_ARROWS, isReassigned, callArgs, callNode, siteArgs,
+  MUTATE_OPS, walkAst, someDeep, nodesWithin, isReassigned, callArgs, callNode, siteArgs,
 } from '../ast.js'
 import { ctx } from '../ctx.js'
 import { core, NUMBER } from '../summary/kind.js'
@@ -18,7 +18,7 @@ import { STRIDE } from '../../module/typedarray/elem-tables.js'
 import { typedStorageNameCtor } from '../typed-context.js'
 import { typedCtorBase } from '../typed-provenance.js'
 import { intLiteralValue, intExprRange, counterInit } from '../static.js'
-import { idxKey, redeclaresName, lengthRecv } from './canonical-bounds.js'
+import { idxKey, lengthRecv } from './canonical-bounds.js'
 import { intervalIdxRanges } from './interval-proof.js'
 import { containsNestedClosure } from './loop-unroll.js'
 import { versionableTypedFor, typedIdxProven, stableLoopNames, sourceVersionedLoop, affineIdxOfIV, SLOT_OPS } from './loop-versioning.js'
@@ -464,73 +464,6 @@ export function versionableTypedNest(init, cond, step, body, locals, entry = nul
   const keep = levels.map(L => keepLevel(L) ? L : L.hullAlt != null && keepLevel(L.hullAlt) ? L.hullAlt : null).filter(L => L != null)
   if (!keep.length) return null
   for (const L of keep) if (excludedExtent(L, locals)) { keep.checkedOnly = true; return keep }
-  // FLAT-CURSOR inductions: `j++` exactly once in the whole nest (the universal
-  // image-kernel pixel cursor `px[j] = …; j++`). Its value spans
-  // [j0, j0 + slope·(Π level-trips − 1 or − 0)] — every containing loop must be a
-  // LIFTED level (trip = maxIv − entry + 1 known at the guard); a pre-increment
-  // read tops out one slope earlier than a post-increment one, so each access
-  // carries its position. Entry j0 reads at the nest top (the cursor lives in an
-  // enclosing scope by construction — a body-declared cursor is rejected by
-  // redeclaresName).
-  const cursorWrites = new Map()   // name → { node, slope } | null (disqualified)
-  walkAst(body, { enter: n => {
-    if (MUTATE_OPS.has(n[0]) && typeof n[1] === 'string') {
-      const name = n[1]
-      const L = n[0] === '++' ? 1
-        : n[0] === '--' ? null
-        : n[0] === '+=' ? intLiteralValue(n[2])
-        : n[0] === '=' ? (() => {
-            let rhs = n[2]
-            if (Array.isArray(rhs) && rhs[0] === '|' && intLiteralValue(rhs[2]) === 0) rhs = rhs[1]
-            if (Array.isArray(rhs) && rhs[0] === '+' && rhs.length === 3) {
-              if (rhs[1] === name) return intLiteralValue(rhs[2])
-              if (rhs[2] === name) return intLiteralValue(rhs[1])
-            }
-            return null
-          })()
-        : null
-      cursorWrites.set(name, cursorWrites.has(name) || L == null || L < 1 || !Number.isInteger(L)
-        ? null : { node: n, slope: L })
-    }
-  } })
-  const contains = (hay, needle) => some(hay, n => n === needle, REFS_THROUGH_ARROWS)
-  const allLoopBodies = []
-  walkAst(body, { enter: n => {
-    if (n[0] === '=>') return false
-    if (n[0] === 'while' && n.length === 3) allLoopBodies.push(n[2])
-    else if (n[0] === 'for' && n.length === 5) allLoopBodies.push(n[4])
-  } })
-  // (a level whose bound or entry moves with the top counter, `tdep`, runs no number of trips the guard knows, nor
-  // one whose round may leave its counter where it is)
-  const keptBodies = new Set(keep.filter(L => L.counts && L.tdep == null && !L.start?.terms.some(t => t.e === topIv)).map(L => L.bodyNode))
-  const covered = new Set(keep.filter(L => L.top).flatMap(L => L.cands.filter(c => !c.presence).map(c => idxKey(c.recv, c.idx))))
-  const cursors = []
-  for (const [name, w] of cursorWrites) {
-    if (w == null) continue
-    if (redeclaresName(body, name)) continue
-    // every loop containing the write must be a lifted level (trips known);
-    // the top level's own body contains it by construction
-    const containing = allLoopBodies.filter(b => contains(b, w.node))
-    if (!containing.every(b => keptBodies.has(b) || b === body)) continue
-    if (!keptBodies.has(body) && containing.length === 0) continue
-    const chain = keep.filter(L => contains(L.bodyNode, w.node) || L.bodyNode === body)
-    if (!chain.length) continue
-    // accesses arr[name]: position vs the write decides the endpoint
-    const cands = []
-    let seenWrite = false
-    const scanC = (n) => {
-      if (n === w.node) { seenWrite = true }
-      if (n[0] === '[]' && n.length === 3 && typeof n[1] === 'string' && n[2] === name
-          && !covered.has(idxKey(n[1], n[2]))
-          && ctx.func.typedElem?.has(n[1])
-          && stableTop(n[1]))
-        cands.push({ recv: n[1], idx: n[2], post: seenWrite })
-    }
-    walkAst(body, { enter: scanC })
-    if (cands.length) cursors.push({ name, slope: w.slope, chain, cands,
-      kind: exprType(name, locals) === 'i32' ? 'i32' : 'f64' })
-  }
-  keep.cursors = cursors
   keep.topExtent = topExtent
   return keep
 }
