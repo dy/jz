@@ -11,7 +11,7 @@
 import { DBG_INVARIANTS } from '../../debug.js'
 import { ctx, getFactStore } from '../../ctx.js'
 import {
-  ASSIGN_OPS, extractParams, classifyParam, PARAM_KIND, PARAM_NAME,
+  ASSIGN_OPS, MUTATE_OPS, extractParams, classifyParam, PARAM_KIND, PARAM_NAME, isReassigned, walkAst,
 } from '../../ast.js'
 import { typedElemCtor } from '../../type.js'
 import { typedElemAux } from '../../../layout.js'
@@ -30,6 +30,16 @@ import { invalidateBodies } from '../analyze.js'
 // A call-site argument's kind is the summary's, read in the caller's scope
 // (src/summary): the typed constructor it holds under every assignment, its value kind.
 const siteTypedCtor = (site, k) => ctx.summary.at(site.callerFunc?.sig).typedCtorOfExpr(site.argList[k])
+/** Whether the body leaves in the parameter `name` nothing but typed arrays of `ctor`: a copy that takes the array's
+ *  address there holds no other value under the name (param-abi.js applyPointerParamAbi, the same rule). */
+const keepsCtor = (func, name, ctor) => {
+  const view = ctx.summary.at(func.sig)
+  let keeps = true
+  walkAst(frameNode(func), { enter: (n) => {
+    if (MUTATE_OPS.has(n[0]) && n[1] === name && !(n[0] === '=' && view.typedCtorOfExpr(n[2]) === ctor)) keeps = false
+  } })
+  return keeps
+}
 // The scope a site's arguments are values of: the closure it runs in, which the
 // summary knows by its parameter node or, with none, its body (summary/query.js
 // `at`), else the function around it.
@@ -238,7 +248,7 @@ export function specializeBimorphicTyped(programFacts) {
       if (!r || r.val !== VAL.TYPED || r.typedCtor !== null) continue
       const p = func.sig.params[k]
       if (p.type === 'i32') continue
-      if (func.defaults?.[p.name] != null) continue
+      if (func.defaults?.[p.name] != null || isReassigned(frameNode(func), p.name)) continue
       bimorphic.push(k)
     }
     if (bimorphic.length === 0) continue
@@ -751,7 +761,7 @@ export function speculateTypedParams(programFacts, ast) {
         if (ctor && c !== ctor) { dead = true; break }
         ctor = c
       }
-      if (dead || !ctor) continue
+      if (dead || !ctor || !keepsCtor(func, func.sig.params[k].name, ctor)) continue
       const aux = typedElemAux(ctor)
       if (aux == null) continue
       specs.push({ k, ctor, aux })

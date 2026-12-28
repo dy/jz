@@ -158,3 +158,27 @@ export let nul = (n) => sum(null, n)`
   throws(() => exports.nul(4), TypeError)
   throws(() => control.nul(4), TypeError)
 })
+
+test('speculate: a parameter whose body stores a value of another kind in it takes no typed copy', () => {
+  // The copy's parameter is the array's address: an array, a view, a string or an object stored under the name was read
+  // as elements of the array it had come as, or past the memory's end. Two element types make two copies (narrow/specialize.js).
+  const src = `const over = (v, w) => { if (w) v = w; let s = 0; for (let i = 0; i < v.length; i++) s += v[i]; return s }
+    const made = (v) => { if (v.length > 3) v = Array.from(v, x => x + 0.5); let s = 0; for (let i = 0; i < v.length; i++) s += v[i]; return s }
+    const both = (v) => { if (v.length > 3) v = Array.from(v, x => x + 0.5); let s = 0; for (let i = 0; i < v.length; i++) s += v[i]; return s }
+    const views = (v) => { let n = 0; while (v.length > 0) { n += v.length; v = v.subarray(1) } return n }
+    const texts = (v, w) => { if (w) v = 'abc'; let s = 0; for (let i = 0; i < v.length; i++) s += v[i]; return s }
+    const turns = (v) => { if (v.mk != null) v = v.mk(); if (v.next == null) return -1; let s = 0; for (let i = 0; i < 3; i++) s += v.next(); return s }
+    const same = (v, n) => { if (n > 2) v = new Float64Array(n); let s = 0; for (let i = 0; i < v.length; i++) { v[i] += i; s += v[i] } return s }
+    const f = () => new Float64Array([1, 2]), u = () => new Uint8Array([3, 4]), four = [1, 2, 3, 4]
+    export const main = () => {
+      const o = { a: f(), b: [3, 4, 5.5], c: 'ab' }, t = u(); let n = 3
+      t.mk = () => ({ next: () => n++ })
+      return [over(o.a), over(o.a, o.b), over(o.a, o.c), over(u(), f()), made(f()), made(new Float64Array(four)), both(f()), both(new Float64Array(four)), both(u()), both(new Uint8Array(four)),
+        views(new Float64Array(3)), views(u()), texts(f()), texts(f(), 1), texts(u(), 1), turns(t), turns(u()), same(f(), 1), same(f(), 5)]
+    }`
+  for (const optimize of levels(0, 1, 2, 3, 'size', 'speed')) is(jz(src, { optimize }).exports.main(), oracle(src).main(), `O${optimize}`)
+  // (one made of the same kind keeps the copy)
+  const kept = `const same = (v, n) => { if (n > 2) v = new Float64Array(n); let s = 0; for (let i = 0; i < v.length; i++) s += v[i]; return s }
+    export const main = (n) => { const o = { a: new Float64Array([1, 2]), b: 1 }; return same(o.a, n) }`
+  if (levels(2).length) ok(compile(kept, { wat: true, optimize: { level: 2, sourceInline: false, inlineFns: false, watr: false } }).includes('$same$spec'), 'the copy stands')
+})
