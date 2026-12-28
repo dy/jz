@@ -169,6 +169,9 @@ export function collectDecls(node, out) {
   }
 }
 
+/** What a loop's head gives a name it declares, where that is the one value the head gives it (counterInit), else null. */
+export const headGives = (init, name) => redeclaresName(init, name) ? counterInit(init, name) : null
+
 /** Walk `node`, recording in `set` the `charCodeAt` callee nodes proven in-bounds
  *  by an enclosing canonical induction loop `for (let i = C; i < recv.length; i++)`.
  *  Matches the post-`prepare` shape, where the `.length` bound is hoisted into a
@@ -190,15 +193,13 @@ export function scanBoundedLoops(node, set, view = ctx.summary?.at(ctx.func.curr
     const [, init, cond, step, body] = node
     let idx = null, recv = null, boundVar = null
     if (Array.isArray(cond) && cond[0] === '<' && typeof cond[1] === 'string') {
-      const decls = new Map()
-      collectDecls(init, decls)
       idx = cond[1]
       // index must be declared in `init` as `let i = C`, C a constant integer ≥ 0 (`N + 1` of a module const)
-      const start = decls.has(idx) ? constIntExpr(counterInit(init, idx)) : null
+      const start = constIntExpr(headGives(init, idx))
       if (start == null || start < 0) idx = null
       // bound is `recv.length`, directly or via a hoisted temp declared in `init`
       let bound = cond[2]
-      if (typeof bound === 'string') { boundVar = bound; bound = decls.get(bound) }
+      if (typeof bound === 'string') { boundVar = bound; bound = headGives(init, bound) }
       recv = lengthRecv(bound)
       if (recv == null && boundVar != null) recv = ctx.func.lenBoundOf?.get(boundVar) ?? null
     }
@@ -337,14 +338,12 @@ export function scanBoundedArrIdx(node, set, litSet, nodes, view = ctx.summary?.
     const [, init, cond, step, body] = node
     let idx = null, forms = [], boundVar = null
     if (Array.isArray(cond) && cond[0] === '<' && typeof cond[1] === 'string') {
-      const decls = new Map()
-      collectDecls(init, decls)
       idx = cond[1]
-      const start = decls.has(idx) ? constIntExpr(counterInit(init, idx)) : null
+      const start = constIntExpr(headGives(init, idx))
       if (start == null || start < 0) idx = null
       let bound = cond[2]
-      if (typeof bound === 'string') { boundVar = bound; bound = decls.get(bound) }
-      forms = bound === undefined && boundVar != null ? [...(known.get(boundVar) ?? [])] : lengthForms(bound)
+      if (typeof bound === 'string') { boundVar = bound; bound = headGives(init, bound) }
+      forms = bound == null ? [...(known.get(boundVar) ?? [])] : lengthForms(bound)
     }
     const recv = forms.length > 0
     forms = forms.filter(f => f.recv !== idx && !isReassigned(body, f.recv))
@@ -385,12 +384,11 @@ export function scanBoundedArrIdx(node, set, litSet, nodes, view = ctx.summary?.
       // re-derive idx with the same start guard (the .length branch nulled it only
       // when recv didn't resolve — recompute cleanly for the literal branch)
       if (Array.isArray(cond) && cond[0] === '<' && typeof cond[1] === 'string') {
-        const decls = new Map()
-        collectDecls(init, decls)
         const idx2 = cond[1]
-        const start = decls.has(idx2) ? constIntExpr(counterInit(init, idx2)) : null
+        const start = constIntExpr(headGives(init, idx2))
+        // (a bound the head declares, `n = 4`, where the loop leaves it at that)
         let bound = cond[2]
-        if (typeof bound === 'string' && decls.has(bound)) bound = decls.get(bound)
+        if (typeof bound === 'string' && redeclaresName(init, bound)) bound = isReassigned(body, bound) ? null : counterInit(init, bound)
         const B = constIntExpr(bound)
         if (start != null && start >= 0 && B != null && B >= 0
             && isUnitIncrement(step, idx2) && !isReassigned(body, idx2) && !redeclaresName(body, idx2)) {
