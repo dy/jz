@@ -1985,6 +1985,9 @@ export function validateEarlyErrors(ast, source, sourceType = 'jz', sourceBase =
       return
     }
 
+    // A declaration's `in` stands in a for head alone, where the walk of the `for` above takes the two apart.
+    if (op === 'in' && isNode(node[1]) && (node[1][0] === 'let' || node[1][0] === 'const' || node[1][0] === 'var'))
+      fail("a declaration's 'in' is a for-in head's")
     if (op === 'let' || op === 'const' || op === 'var') {
       // Declaration is excluded from the single-Statement grammar slot
       // (if/while/do/for body, label target) — but 'let' is not unconditionally
@@ -2096,6 +2099,10 @@ export function validateEarlyErrors(ast, source, sourceType = 'jz', sourceBase =
       // carries no source position to tell them apart. Confirmed by direct
       // A/B against dozens of newline placements, not a guess.
       const next = { ...cx, loop: cx.loop + 1 }
+      // for-of's source is an AssignmentExpression, which a comma ends (`for (x of a, b)` needs parens);
+      // for-in's is a full Expression, the comma its own
+      if (isNode(head) && head[0] === ',' && isNode(head[1]) && head[1][0] === 'of')
+        fail('for-of iteration expression cannot be an unparenthesized comma expression')
       if (isNode(head) && (head[0] === 'in' || head[0] === 'of')) {
         const lhs = head[1]
         if (op === 'for' && head[0] === 'of' && lhs === 'async')
@@ -2131,11 +2138,6 @@ export function validateEarlyErrors(ast, source, sourceType = 'jz', sourceBase =
           checkPattern(lhs, { ...cx, unique: false }, false)
         } else if (!isAssignmentTarget(lhs, true)) fail('invalid for-in/of assignment target')
         if (head[2] == null) fail('for-in/of requires a right-hand expression')
-        // for-of's source is an AssignmentExpression (no bare comma allowed —
-        // `for (x of a, b)` needs parens); for-in's source is a full
-        // Expression, where a top-level comma is legal.
-        if (head[0] === 'of' && isNode(head[2]) && head[2][0] === ',')
-          fail('for-of iteration expression cannot be an unparenthesized comma expression')
         walk(head[2], cx)
       } else if (isSeq(head)) {
         // A classic for header's three slots are expression/declaration

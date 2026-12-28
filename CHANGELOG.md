@@ -24,6 +24,7 @@
 - `Math.abs(xs[i])` of an `Int32Array` runs in its own lanes, however the magnitude is spelled (`v < 0 ? -v : v`), and `-xs[i]` of any integer array does.
 - A host function hears the arguments the source gives it: held as a value (`xs.forEach(log)`, `const g = log`) it was called with none, `log(...args)` gave it the first alone, and after a wider call elsewhere in the program `log(1)` gave it `(1, undefined)`.
 - `import * as host from "host"`, `export { log } from "host"`, `export * from "host"` and `log.call(…)` work for the host's modules; an export of one was dropped without a word, one of a builtin too (`export { sin } from "math"`, `const f = Math.sin; export { f }`).
+- subscript 10.8.10: `for (const k in 'a' in o ? o.a : o)`, `case 1, 2:` and a NUL inside a template compile; `for (using x = 1 of xs)` is refused.
 - Two bundled modules that import one name from two host modules each call their own; one host was called for both.
 - An export that only hands its argument on (`x => x`, `x => log(x)`, `(...r) => r`) takes arrays, objects and long strings: an array or an object arrived as null, and a long string threw.
 - `Object.defineProperties(o, map)` takes a map the program makes as it runs; only a literal one was taken.

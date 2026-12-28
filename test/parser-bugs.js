@@ -572,6 +572,29 @@ test('for-of: unparenthesized comma expression as the iterated source (other-jes
     is(jz('export let f = () => { let s = 0; for (const x of [3,4]) s += x; for (const y in {a:1,b:2}) s += 1; return s }').exports.f(), 9)
 })
 
+// A for head's own `in` and `of` bind below every other operator (14.7.5: the source of a for-in is an Expression, of a
+// for-of an AssignmentExpression), a relation's `in` where it always did; a case's selector is an Expression (14.12), its
+// commas in it; and any code unit but a backslash, a backtick or a `$` ahead of a brace is a template's text (12.9.6).
+// subscript 10.8.10 reads each of them, which jz refused before.
+test('for heads, case selectors and templates: the grammar\'s whole operand', () => {
+    const src = `
+      export let chosen = () => { const o = { a: { b: 1 } }; let s = ''; for (const k in 'a' in o ? o.a : o) s += k; return s }
+      export let related = () => { const o = { a: 1 }, p = [o]; let n = 0, k; for (k in 0 in p) n++; return n }
+      export let sequence = () => { const o = { a: 1 }; let s = ''; for (const k in o, { z: 1 }) s += k; return s }
+      export let within = () => { const k = {}, a = 'a', b = { a: 0 }; for (k[a in b] in { q: 1 }); return Object.keys(k).join() }
+      export let named = () => { let n = 0; for (let of = 1; of < 3; of++) n += of; for (const of of [4, 5]) n += of; return n }
+      export let selected = (x) => { switch (x) { case 1, 2: return 'last'; case 1: return 'one'; default: return 'none' } }
+      export let nul = () => \`a\0b\`.length`
+    const want = oracle(src)
+    for (const optimize of levels(false, true, 'speed')) {
+        const got = jz(src, { optimize }).exports
+        for (const name of ['chosen', 'related', 'sequence', 'within', 'named', 'nul']) is(got[name](), want[name](), `${name} at ${optimize}`)
+        for (const x of [1, 2, 3]) is(got.selected(x), want.selected(x), `selected(${x}) at ${optimize}`)
+    }
+    for (const head of ['var x in y;', 'let x in y;', 'if (y) var x in y;', 'for (;;) var x in y;']) rejects(`export let f = (y) => { ${head} return 1 }`, "for-in head's")
+    rejects('export let f = (y) => { for (using x = null of y) return 1 }', 'must bind one identifier')
+})
+
 test('sole-statement position excludes Declaration, except a safe let-ASI escape hatch (asi-and-line-terminator-context)', () => {
     // if/while/do/for bodies and label targets fill Statement, which excludes
     // Declaration outright — `const`/`class` have no other parse (both are

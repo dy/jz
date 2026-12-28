@@ -336,10 +336,13 @@ atWord('class', (read) => {
 // `let a\n(x)` is two statements. Initializers and ordinary expressions keep
 // call/index continuations across any line terminator. Group depth prevents
 // a comma inside an initializer's argument list from looking like a binding.
+// (the first binding is read alone, at a relation's precedence: a for head's `in` or `of` ends it)
+const FIRST = prec['<']
+let first = false   // whether the operand read next at that precedence is a declaration's first binding
 for (const name of ['let', 'const', 'var']) atWord(name, (read) => {
-  const outer = declDepth
-  declDepth = groupDepth
-  try { return read() } finally { declDepth = outer }
+  const outer = declDepth, within = first
+  declDepth = groupDepth; first = true
+  try { return read() } finally { declDepth = outer; first = within }
 })
 const arrowRule = lookup[61].ops.find(d => d.op === '=>'), readArrow = arrowRule.map
 arrowRule.map = a => {
@@ -355,7 +358,7 @@ const endsInArrow = a => {
   if (a[0] === '=' || a[0] === ',') return endsInArrow(a[a.length - 1])
   return a[0] === '=>' && a[2]?.[0] === '{}' || a[0] === '{}' && arrowDepth === groupDepth
 }
-const bareDeclarator = (a, p) => declDepth === groupDepth && (p === prec[','] - 1 || p === prec[',']) &&
+const bareDeclarator = (a, p) => declDepth === groupDepth && (p === prec[','] - 1 || p === prec[','] || p === FIRST && first) &&
   typeof (Array.isArray(a) && a[0] === ',' ? a[a.length - 1] : a) === 'string'
 // A member's name is any IdentifierName (§15.7 ClassElementName, §13.2.5
 // PropertyName), a reserved word too: `delete(k) {}`, `return() {}`, `class = 5`,
@@ -416,6 +419,7 @@ jessieParse.step = (a, p, cc, expr) => {
   if (isNode(a)) {
     const continuation = cc === 91 || cc === 40 || cc === 96
     if (continuation && endBefore(idx) === -1 && (bareDeclarator(a, p) || endsInArrow(a))) return asi(a, p, expr) ?? null
+    if (p === FIRST && declDepth === groupDepth) first = false
     // (a statement that ended is no operand: a `(`, a `[` or a sign after it starts the next, a `/` a regex;
     // a declaration's own `in` or `of` is a for head's, so the rest of the tokens are left to a declaration alone)
     if (jessieParse.semi || (declared.has(a) ? cc !== 59 : (cc === 91 || cc === 40 || cc === 43 || cc === 45 || cc === 47) && isStmt(a)) || cc === 105 && nextMember(a, p))
