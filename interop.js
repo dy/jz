@@ -848,12 +848,12 @@ const codec = (mem, src) => {
     const off = offset(p), m = dv(), view = aux(p) & TYPED_ELEM_VIEW_FLAG
     new Uint8Array(copy.buffer, copy.byteOffset, copy.byteLength).set(new Uint8Array(mem.buffer, view ? m.getUint32(off + 4, true) : off, copy.byteLength))
   }
-  // whether an object names one it inherits from: a member its dictionary holds and no listing shows (std/open.js `@@proto`)
+  // whether an object names one it inherits from: a member its dictionary holds and no listing shows (std/open.js `@@up`)
   const inherits = (off) => {
     if (!off) return false
     const m = dv(), cap = m.getInt32(off - 4, true)
     for (let i = 0; i < cap; i++) if (m.getUint32(off + i * 24 + 4, true) === HIDDEN_PROPERTY_SEQ && m.getInt32(off + i * 24, true) &&
-      S.read(m.getBigInt64(off + i * 24 + 8, true)) === '@@proto') return m.getBigInt64(off + i * 24 + 16, true) !== NULL_NAN
+      S.read(m.getBigInt64(off + i * 24 + 8, true)) === '@@up') return m.getBigInt64(off + i * 24 + 16, true) !== NULL_NAN
     return false
   }
   // The properties an object holds outside its layout, by key: the slot that holds each now.

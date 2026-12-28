@@ -39,7 +39,7 @@ import { arrArg, makeCallback } from './array/callback.js'
 import { demandHostReceiver, mayHoldHostValue } from '../src/compile/func-exports.js'
 import { ENUM_DATA, ENUM_GET, bitSlots, ownKeys, presentKeys, inheritingSids, viewsOn, accessorTable, hasSchemaRow } from './schema.js'
 import { ACCESSOR_CALL } from '../src/compile/emit/accessor-call.js'
-import { heldReader, heldWriter, isHeldIR, openObjects } from '../src/compile/emit/open-objects.js'
+import { LINK, heldReader, heldWriter, isHeldIR, openObjects } from '../src/compile/emit/open-objects.js'
 
 const SSO_BIT_I64 = ssoBitI64Hex()
 // Inline only compact closed schemas. SSO bit compares are tiny; heap-string
@@ -257,6 +257,7 @@ import { collectionLaneBytes, genRehash, genUpsert, genLookup, genDelete, genUps
 import { genOrdUpsert, genOrdLookup, genOrdDelete, genOrdGrow, genOrdRebuild, genOrdCopy, genOrdLive, genOrdIndex, genCollStep, genOrdFind, genOrdPutAt, genSlotHeal, genOrdCap, ordInitCap, ordStride, ordStrideWat, ordBytesWat, genHashBits, genHashStr, genEqBits, genEqStr, genOrdProbe, genOrdProbeForm, genOrdInsert, genOrdFull } from './collection/ordered.js'
 import { includeCopyKeys } from './object.js'
 import registerRecords, { isRecordWat, orRecordWat } from './collection/record.js'
+import registerLinked from './collection/linked.js'
 import registerIdentity, { arrayKeysOn, noteKeys, noteProbeKeyOf, keyArmsOn, pinKeyWat } from './collection/identity.js'
 import { setLinkDemand as noteDemand } from '../src/ctx.js'
 import { recordsOn } from '../src/compile/array-records.js'
@@ -287,6 +288,7 @@ export default (ctx) => {
   // The inline-cache handoff globals (buildObjectSchemaArm → optimize/devirt.js).
   if (!lean) { declGlobal('__ic_found_hi', 'i64'); declGlobal('__ic_found_slot', 'i32') }
   registerRecords()
+  if (ctx.transform.open) registerLinked(strHashLiteral(LINK), MAP_ENTRY)
   registerIdentity()
   // Feature-gated deps: EXTERNAL-dependent symbols are only pulled when linkDemand.external.
   // Evaluated lazily at resolveIncludes() time — after emission has finalized ctx.linkDemand.
@@ -404,8 +406,8 @@ export default (ctx) => {
     __ihash_get_local: ['__map_hash'],
     __ihash_set_local: () => ['__map_hash', '__alloc_hdr_n', '__mkptr', '__zomb_scan', '__coll_rehash', ...tblSnapDeps(), ...noteDeps()],
     __dyn_get_t: () => ['__dyn_get_t_h', '__str_hash', '__is_str_key', '__to_key', ...(ctx.core.stdlib['__str_idx'] ? ['__str_idx', '__str_arr_idx', '__str_length'] : [])],
-    __dyn_get_t_h: () => openObjects() ? ['__dyn_get_own', '__held_value'] : dynGetDeps(),
-    __held_value: [],
+    __dyn_get_t_h: () => !openObjects() ? dynGetDeps() : ctx.transform.open ? ['__linked_own', '__linked_value'] : ['__dyn_get_own', '__held_value'],
+    __held_value: () => ctx.transform.open ? ['__linked_own', '__linked_value', '__str_hash'] : [],
     __dyn_get_own: () => dynGetDeps(),
     __dyn_get_t_hm: () => [...viewDeps('__view_get'), ...(recordsOn() ? ['__rec_get'] : []), ...builtinPropDeps(), '__is_str_key', '__schema_slot_h', '__schema_value', '__ihash_get_local', '__key_eq', '__is_nullish', '__hash_get_local_hm', '__str_arr_idx', '__str_length', '__ptr_aux', ...(ctx.linkDemand.typedProperties ? ['__typed_str_idx', '__typed_prop_get', '__len', ctx.plans.bigint ? '__typed_idx_tagged' : '__typed_idx'] : [])],
     __dyn_has: ['__dyn_get_t_hm', '__ptr_type', '__str_hash', '__is_str_key', '__to_key'],
@@ -426,7 +428,7 @@ export default (ctx) => {
     __dyn_get_expr_own_t_h: ['__dyn_get_own'],
     __dyn_get_any_own_t_h: () => ['__dyn_get_own', ...(ctx.linkDemand.external ? ['__ext_get'] : [])],
     __dyn_get_or: ['__dyn_get'],
-    __dyn_set: () => openObjects() ? ['__dyn_set_any', '__dyn_get_own', '__ptr_type', '__str_hash', '__to_key', '__is_nullish'] : dynSetDeps(),
+    __dyn_set: () => ctx.transform.open && openObjects() ? ['__dyn_set_any', '__linked_set', '__to_key'] : openObjects() ? ['__dyn_set_any', '__dyn_get_own', '__ptr_type', '__str_hash', '__to_key', '__is_nullish'] : dynSetDeps(),
     __dyn_set_any: () => dynSetDeps(),
     __dyn_set_own: () => [...(bitSlots().length ? ['__schema_bits'] : []), ...viewDeps('__view_set'), ...(hasDurableReset() && ctx.types.anyDelete ? ['__durable_words_snap'] : []), ...(recordsOn() ? ['__rec_slot', '__rec_put', '__rec_hash'] : []), ...(ctx.linkDemand.external ? ['__ext_set'] : []), ...(hasDurableReset() ? ['__durable_obj_snap'] : []), '__schema_slot', '__hash_new', '__hash_new_small', '__ihash_get_local', '__ihash_set_local', '__hash_set_local', '__ptr_offset', '__ptr_offset_fwd', '__is_nullish', '__key_eq', '__ptr_aux', '__obj_props'],
     __arr_set_num: ['__arr_set_idx_ptr', '__dyn_set_own', '__to_str'],
@@ -2687,13 +2689,25 @@ export default (ctx) => {
   // and a getter answers for one it finds.
   ctx.core.stdlib['__dyn_get_t_h'] = () => !openObjects() ? dynGetBody('__dyn_get_t_h', UNDEF_NAN, '__hash_get_local_h')
     : `(func $__dyn_get_t_h (param $obj i64) (param $key i64) (param $type i32) (param $h i32) (result i64)
-    (call $__held_value (local.get $obj) (local.get $key) (call $__dyn_get_own (local.get $obj) (local.get $key) (local.get $type) (local.get $h))))`
+    ${ctx.transform.open
+      ? `(call $__linked_value (local.get $obj) (local.get $key) (call $__linked_own (local.get $obj) (local.get $key) (local.get $h)) (i64.const ${UNDEF_NAN}))`
+      : '(call $__held_value (local.get $obj) (local.get $key) (call $__dyn_get_own (local.get $obj) (local.get $key) (local.get $type) (local.get $h)))'})`
   ctx.core.stdlib['__held_value'] = () => `(func $__held_value (param $obj i64) (param $key i64) (param $val i64) (result i64)
     (if (result i64) ${print(isHeldIR(['local.get', '$val']))}
-      (then (i64.reinterpret_f64 (call $${heldReader()} (f64.reinterpret_i64 (local.get $obj)) (f64.reinterpret_i64 (local.get $key)) (f64.reinterpret_i64 (local.get $val)))))
+      (then ${ctx.transform.open
+        ? `(call $__linked_value (local.get $obj) (local.get $key)
+          (if (result i64) (i64.eq (local.get $val) (i64.const ${UNDEF_NAN})) (then (call $__linked_own (local.get $obj) (local.get $key) (call $__str_hash (local.get $key)))) (else (local.get $val)))
+          (i64.const ${UNDEF_NAN}))`
+        : `(i64.reinterpret_f64 (call $${heldReader()} (f64.reinterpret_i64 (local.get $obj)) (f64.reinterpret_i64 (local.get $key)) (f64.reinterpret_i64 (local.get $val))))`})
       (else (local.get $val))))`
   ctx.core.stdlib['__dyn_get_own'] = () => dynGetBody('__dyn_get_own', UNDEF_NAN, '__hash_get_local_h')
   ctx.core.emit.__o_own = (obj, key) => {
+    if (isLiteralStr(key)) {
+      inc('__dyn_get_own', '__ptr_type')
+      const o = tempI64('oo')
+      return typed(['f64.reinterpret_i64', ['call', '$__dyn_get_own', ['local.tee', `$${o}`, asI64(storedValue(obj))], asI64(emit(key)),
+        ['call', '$__ptr_type', ['local.get', `$${o}`]], ['i32.const', strHashLiteral(key[1])]]], 'f64')
+    }
     inc('__dyn_get_own', '__ptr_type', '__to_key', '__str_hash')
     const o = tempI64('oo'), k = tempI64('ok'), get = (x) => ['local.get', `$${x}`]
     return typed(['f64.reinterpret_i64', ['call', '$__dyn_get_own', ['local.tee', `$${o}`, asI64(storedValue(obj))],
@@ -2848,17 +2862,18 @@ export default (ctx) => {
     (local.set $off (i32.wrap_i64 (i64.and (local.get $bits) (i64.const ${LAYOUT.OFFSET_MASK}))))
     ${deletedMaskWat('$off')})`
 
-  // (a program that holds accessors as values asks for one first: src/std/objects.js)
+  // (a program that holds accessors as values asks for one first: src/std/objects.js; a Number names one of an object's alone)
   ctx.core.stdlib['__dyn_set'] = () => !openObjects() ? dynSetBody('__dyn_set') : `(func $__dyn_set (param $obj i64) (param $key i64) (param $val i64) (result i64) (local $own i64)
     (if (i32.and (f64.ne (f64.reinterpret_i64 (local.get $obj)) (f64.reinterpret_i64 (local.get $obj)))
-          (f64.ne (f64.reinterpret_i64 (local.get $key)) (f64.reinterpret_i64 (local.get $key))))
+          (i32.or (f64.ne (f64.reinterpret_i64 (local.get $key)) (f64.reinterpret_i64 (local.get $key)))
+            (i32.shr_u (i32.const ${1 << PTR.OBJECT | 1 << PTR.HASH}) (call $__ptr_type (local.get $obj)))))
       (then
         ${requireReceiverWat('(local.get $obj)')}
-        (local.set $key (call $__to_key (local.get $key)))
+        ${ctx.transform.open ? '(return (call $__linked_set (local.get $obj) (call $__to_key (local.get $key)) (local.get $val)))' : `(local.set $key (call $__to_key (local.get $key)))
         (if ${print(isHeldIR(['local.tee', '$own', ['call', '$__dyn_get_own', ['local.get', '$obj'], ['local.get', '$key'], ['call', '$__ptr_type', ['local.get', '$obj']], ['call', '$__str_hash', ['local.get', '$key']]]]))}
           (then
             (if (f64.ne (call $${heldWriter()} (f64.reinterpret_i64 (local.get $obj)) (f64.reinterpret_i64 (local.get $key)) (f64.reinterpret_i64 (local.get $val))) (f64.const 0))
-              (then (return (local.get $val))))))))
+              (then (return (local.get $val))))))`}))
     (call $__dyn_set_any (local.get $obj) (local.get $key) (local.get $val)))`
   ctx.core.stdlib['__dyn_set_any'] = () => dynSetBody('__dyn_set_any')
   const dynSetBody = (name) => `(func $${name} (param $obj i64) (param $key i64) (param $val i64) (result i64)

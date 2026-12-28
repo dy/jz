@@ -11,7 +11,7 @@
  */
 import { ctx, inc } from '../../ctx.js'
 import { callNode } from '../../ast.js'
-import { typed, asF64, asI64, temp, undefExpr, TOMB_NAN, UNDEF_NAN } from '../../ir.js'
+import { typed, asF64, asI64, temp, TOMB_NAN, UNDEF_NAN } from '../../ir.js'
 import { emit, storedValue } from '../../bridge.js'
 import { objectSchemaGuardHex, OBJECT_SCHEMA_HI_MASK } from '../../../layout.js'
 import { K, core, tagOf } from '../../summary/kind.js'
@@ -23,13 +23,15 @@ export const openObjects = () => ctx.module.resolvedModules.has(ctx.transform.op
 /** A function of `jz:objects` as the program names it. */
 export const objectsFn = (name) => ctx.module.resolvedModules.get('jz:objects').exports.get(name)
 
-/** The function that answers for a value a read or a store cannot use as it stands: an accessor, and in the open model
- *  (jzify/open-model.js) nothing at all, which a prototype may hold. */
-export const heldReader = () => ctx.transform.open ? openFn('__o_read') : objectsFn('__o_get')
+/** The property an object names what it inherits from under (module/collection/linked.js), which no listing shows. */
+export const LINK = '@@up'
+/** The function that answers for a value a read or a store cannot use as it stands, an accessor. */
+export const heldReader = () => objectsFn('__o_get')
 export const heldWriter = () => ctx.transform.open ? openFn('__o_write') : objectsFn('__o_set')
 /** A function of `jz:open` as the program names it. */
 export const openFn = (name) => ctx.module.resolvedModules.get('jz:open').exports.get(name)
-/** Whether the value with these bits is one such. */
+/** Whether the value with these bits is one such, or in the open model (jzify/open-model.js) nothing at all, which a
+ *  prototype may hold. */
 export const isHeldIR = (bits) => !ctx.transform.open ? isAccessorIR(bits)
   : ['i32.or', isAccessorIR(bits), ['i64.eq', bits[0] === 'local.tee' ? ['local.get', bits[1]] : bits, ['i64.const', UNDEF_NAN]]]
 
@@ -44,13 +46,8 @@ export const isAccessorIR = (bits) => ['i64.eq', ['i64.and', bits, ['i64.const',
  *  (TOMB for none): in the open model what its prototypes give, an accessor's getter called, TOMB where they give none. */
 export function heldMember(recv, key, own) {
   if (!ctx.transform.open || !openObjects()) return own
-  const p = temp('hp'), v = temp('hm'), get = (t) => typed(['local.get', `$${t}`], 'f64'), none = () => ['i64.eq', asI64(get(p)), ['i64.const', TOMB_NAN]]
-  return typed(['block', ['result', 'f64'], ['local.set', `$${p}`, asF64(own)],
-    ['if', ['result', 'f64'], ['i32.or', none(), isAccessorIR(asI64(get(p)))],
-      ['then', ['local.set', `$${v}`, ['select', undefExpr(), get(p), none()]],
-        ['local.set', `$${v}`, asF64(emit(callNode(heldReader(), recv, key, v)))],
-        ['select', get(p), get(v), ['i32.and', none(), ['i64.eq', asI64(get(v)), ['i64.const', UNDEF_NAN]]]]],
-      ['else', get(p)]]], 'f64')
+  inc('__linked_value')
+  return typed(['f64.reinterpret_i64', ['call', '$__linked_value', asI64(emit(recv)), asI64(emit(key)), asI64(own), ['i64.const', TOMB_NAN]]], 'f64')
 }
 
 /** Whether `obj.prop` may be one: a define may name it, and the summary holds the value to no kind. An object kept as its
@@ -80,10 +77,10 @@ export function heldRead(obj, prop, read) {
   try {
     const held = read(recv)
     if (held.type !== 'f64' || held.ptrKind != null || isLookup(held)) return named ? held : typed(['block', ['result', held.type], ['local.set', `$${recv}`, asF64(emit(obj))], held], held.type)
+    const answer = (v) => { inc('__held_value'); return typed(['f64.reinterpret_i64', ['call', '$__held_value', asI64(emit(recv)), asI64(emit(['str', prop])), asI64(v)]], 'f64') }
     // (one call, where nothing is laid out at the site)
     if (!ctx.transform.optimize?.inlineDynCalls) {
-      inc('__held_value')
-      const asked = typed(['f64.reinterpret_i64', ['call', '$__held_value', asI64(emit(recv)), asI64(emit(['str', prop])), asI64(held)]], 'f64')
+      const asked = answer(held)
       return named ? asked : typed(['block', ['result', 'f64'], ['local.set', `$${recv}`, asF64(emit(obj))], asked], 'f64')
     }
     const value = () => typed(['local.get', `$${v}`], 'f64')
@@ -91,7 +88,7 @@ export function heldRead(obj, prop, read) {
       ...named ? [] : [['local.set', `$${recv}`, asF64(emit(obj))]],
       ['local.set', `$${v}`, asF64(held)],
       ['if', ['result', 'f64'], isHeldIR(asI64(value())),
-        ['then', asF64(emit(callNode(heldReader(), recv, ['str', prop], v)))], ['else', value()]]], 'f64')
+        ['then', ctx.transform.open ? answer(value()) : asF64(emit(callNode(heldReader(), recv, ['str', prop], v)))], ['else', value()]]], 'f64')
   } finally { if (!named) view?.unalias(recv) }
 }
 

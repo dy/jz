@@ -43,6 +43,9 @@ export const REJECT_IDENTS = Object.assign(Object.create(null), {
   const: '`const` is a reserved word, not a valid name',
 })
 
+/** Why `delete Name.member` of a builtin is refused. */
+export const deletedBuiltin = (name) => `\`delete\` of a member of \`${name}\` is not supported: jz resolves a builtin's members where they are named, and none goes away`
+
 /** jzify-only errors for class lowering (no prepare counterpart). */
 export const JZIFY_CLASS_ERRORS = {
   computedMember: 'this class member name is not supported: name a member with an identifier, a string or a computed `[expression]`',

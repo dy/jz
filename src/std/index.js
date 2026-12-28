@@ -46,7 +46,7 @@ export const STD_SOURCES = {
 export const STD_HOST_EXPORTS = { 'jz:async': ['__mt_drain', '__p_state', '__p_value', '__p_make', '__p_finish'], 'jz:symbol': ['__sym_desc'], 'jz:open': ['__o_host'] }
 /** The functions of a std module the runtime calls by name (module/symbol.js `__sym_described`): roots of the program (src/compile/program-index.js). */
 export const STD_RUNTIME_ROOTS = { 'jz:symbol': ['__sym_desc'], 'jz:objects': ['__o_get', '__o_set', '__o_settle', '__o_values', '__o_entries'],
-  'jz:open': ['__o_read', '__o_write', '__o_tag'], 'jz:regexp': ['__re_find', '__re_end', '__re_mark'] }
+  'jz:open': ['__o_ask', '__o_write', '__o_tag'], 'jz:regexp': ['__re_find', '__re_end', '__re_mark'] }
 
 /** Node's modules, by either of its names, that a `jz:` module serves where the program brings none of its own. */
 export const STD_NODE_MODULES = { 'buffer': 'jz:buffer', 'node:buffer': 'jz:buffer' }

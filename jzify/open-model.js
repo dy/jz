@@ -28,6 +28,7 @@ import { BUILTIN_MEMBER, MUTATE_OPS, withLoc } from '../src/ast.js'
 import { ARRAY_METHODS, MAP_METHODS, OBJECT_PROTO_METHODS, SET_METHODS, TYPED_MEMBERS } from '../src/summary/kind.js'
 import { TYPED_CTORS } from '../src/std/typed.js'
 import { err } from '../src/ctx.js'
+import { deletedBuiltin } from '../src/op-policy.js'
 import { givenMembers, isArrays, openBuiltins } from './open-builtins.js'
 
 const str = (s) => [null, s]
@@ -194,6 +195,12 @@ export function createOpenModel({ genTemp, enterScope, leaveScope, isBound }) {
   const method = (value) => Array.isArray(value) && value[0] === 'async' ? ['async', method(value[1])] : fnNode(value).node
   const define = (on, m, value) => isPrivate(m.key) ? call('__o_private', on, keyOf(m.key), value) : call('__o_method', on, keyOf(m.key), value)
 
+  // The names a constructor gives `this`.
+  const settles = (written) => {
+    const names = new Set(), walk = (n) => { if (!Array.isArray(n) || isFn(n) || isClass(n)) return; if (n[0] === '=' && Array.isArray(n[1]) && n[1][0] === '.' && n[1][1] === 'this') names.add(n[1][2]); for (let i = 1; i < n.length; i++) walk(n[i]) }
+    if (written) walk(written.value[3])
+    return names
+  }
   /** The class's value: an expression. `name` binds inside it; `called` is what its `name` reads. */
   const classValue = (node, called = node[1]) => {
     const [, name, heritage, body] = node, derived = heritage != null
@@ -219,7 +226,7 @@ export function createOpenModel({ genTemp, enterScope, leaveScope, isBound }) {
         ...listOf(stmts),
         ...derived && !written ? init : [],
         ['return', S]]], written?.value ?? node)
-      pre.push(['const', ['=', C, call('__o_class', ctor, derived ? base : 'undefined', ['bool', derived], str(called || ''))]])
+      pre.push(['const', ['=', C, call('__o_class', ctor, derived ? base : 'undefined', ['bool', derived], str(called || ''), [null, own.length + settles(written).size])]])
       if (name) pre.push(['const', ['=', name, C]])
       pre.push(['const', ['=', home, call('__o_prototype', C)]])
       // the members in their order, a field's computed key read among them
@@ -256,12 +263,15 @@ export function createOpenModel({ genTemp, enterScope, leaveScope, isBound }) {
   // Whether the literal's properties may be made at once and its accessors after them: no name twice but an accessor's
   // two halves, none the run computes, no copy after an accessor, no `super` in one.
   const namesSuper = (n) => n === 'super' || Array.isArray(n) && n.some(namesSuper)
+  // (a method written as one has the literal for its home, a property's function none: ECMA-262 13.2.5.5)
+  const written = (v) => Array.isArray(v) && (isFn(v) ? v[1] === null : v[0] === 'async' && written(v[1]))
+  const above = (p) => Array.isArray(p) && p[0] === ':' && written(p[2]) && namesSuper(p[2])
   const ordered = (items) => {
     const seen = new Map()
     return items.every((p, i) => {
       if (Array.isArray(p) && p[0] === '...') return seen.size === 0 || ![...seen.values()].some(k => k !== ':')
       const kind = Array.isArray(p) && (p[0] === 'get' || p[0] === 'set') ? p[0] : ':', key = typeof p === 'string' ? p : literal(p[1]) ?? p[1]
-      if (typeof key !== 'string' || kind !== ':' && namesSuper(p[3])) return false
+      if (typeof key !== 'string' || kind !== ':' && namesSuper(p[3]) || above(p)) return false
       const old = seen.get(key)
       seen.set(key, kind)
       return old === undefined || old !== ':' && kind !== ':' && old !== kind
@@ -272,7 +282,7 @@ export function createOpenModel({ genTemp, enterScope, leaveScope, isBound }) {
   const objectLiteral = (node) => {
     const items = argsOf(node[1])
     const proto = items.find(p => Array.isArray(p) && p[0] === ':' && (p[1] === '__proto__' || literal(p[1]) === '__proto__') && !(Array.isArray(p[2]) && p[2][0] == null && p[2][1] === null))
-    const from = items.findIndex(p => Array.isArray(p) && (p[0] === 'get' || p[0] === 'set'))
+    const from = items.findIndex(p => Array.isArray(p) && (p[0] === 'get' || p[0] === 'set' || above(p)))
     for (const p of items) if (Array.isArray(p) && (p[0] === 'get' || p[0] === 'set' || p[0] === ':' && Array.isArray(p[2]) && (isFn(p[2]) || p[2][0] === '=>' || p[2][0] === 'async'))) stores(p[1])
     const prop = (p) => {
       if (typeof p === 'string') { const v = expr(p); return v === p ? p : withLoc([':', p, v], node) }
@@ -301,14 +311,14 @@ export function createOpenModel({ genTemp, enterScope, leaveScope, isBound }) {
         if (typeof p === 'string') return call('__o_field', o, str(p), expr(p))
         if (p[0] === '...') return call('__o_spread', o, expr(p[1]))
         const key = keyOf(p[1])
-        if (p[0] === ':') return call('__o_field', o, key, isFn(p[2]) || Array.isArray(p[2]) && p[2][0] === 'async' ? method2(p[2]) : expr(p[2]))
+        if (p[0] === ':') return call('__o_field', o, key, isFn(p[2]) || Array.isArray(p[2]) && p[2][0] === 'async' ? method2(p[2], o) : expr(p[2]))
         const [params, body] = fnParts(p[2], p[3], { home: o }), f = withLoc(['function', null, params, body], p)
         return call('__o_listed', o, key, ...p[0] === 'get' ? [f, 'undefined'] : ['undefined', f])
       }), ['return', o])]], literalOf(items.slice(0, from).filter(p => p !== proto).map(prop))]
     }
     return proto ? call('__o_literal', value, expr(proto[2])) : value
   }
-  const method2 = (value) => value[0] === 'async' ? ['async', method2(value[1])] : value[1] === null ? fnNode(value).node : functionValue(value)
+  const method2 = (value, home = null) => value[0] === 'async' ? ['async', method2(value[1], home)] : value[1] === null ? within({ home }, () => fnNode(value).node) : functionValue(value)
   const functionValue = (n) => { const { targeted, node } = fnNode(n); return targeted ? call('__o_targeted', node) : node }
 
   // ── Expressions ────────────────────────────────────────────────────────────
@@ -330,11 +340,13 @@ export function createOpenModel({ genTemp, enterScope, leaveScope, isBound }) {
   // `N.prototype.m`, N a builtin named by itself: [N, m]
   const lent = (n) => Array.isArray(n) && (n[0] === '.' || n[0] === '?.') && isProtoOf(n[1]) && typeof n[1][1] === 'string' && isGlobal(n[1][1]) && heldBuiltin(n[1][1]) ? [n[1][1], n[2]] : null
 
+  // the function of `jz:open` that takes this many arguments by themselves, or the one that takes any
+  const counted = (fn, args, most) => args.length <= most && !args.some(a => Array.isArray(a) && a[0] === '...') ? fn + args.length : fn
   const newOf = (n) => {
     const made = n[1], hasArgs = Array.isArray(made) && made[0] === '()' && made.length > 2
     const callee = hasArgs ? made[1] : made, args = hasArgs ? argsOf(made[2]) : []
     if (resolved(callee)) return withLoc(['new', hasArgs ? withLoc(['()', callee, made[2] == null ? null : expr(made[2])], made) : callee], n)
-    return withLoc(call('__o_new', expr(callee), ...args.map(expr)), n)
+    return withLoc(call(counted('__o_new', args, 3), expr(callee), ...args.map(expr)), n)
   }
 
   const memberOf = (n) => {
@@ -357,7 +369,8 @@ export function createOpenModel({ genTemp, enterScope, leaveScope, isBound }) {
     builtins.asked.add(prop)
     return o === obj ? n : withLoc([op, o, prop], n)
   }
-  /** The place a write names, kept a place. */
+  const isPattern = (t) => t[0] === '=' || t[0] === ':' || t[0] === '...' || t[0] === '{}' || t[0] === ',' || t[0] === '[]' && t.length === 2
+  /** The place a write names, kept a place; what a `delete` is of may be none, a value. */
   const place = (t) => {
     if (typeof t === 'string') return t
     if (!Array.isArray(t)) return t
@@ -368,7 +381,7 @@ export function createOpenModel({ genTemp, enterScope, leaveScope, isBound }) {
     }
     if (t[0] === '[]' && t.length === 3) return withLoc(['[]', unparen(t[1]) === 'super' ? self() : expr(t[1]), expr(t[2])], t)
     if (t[0] === '()' && t.length === 2) return withLoc(['()', place(t[1])], t)
-    return pattern(t)
+    return isPattern(t) ? pattern(t) : expr(t)
   }
   // A pattern's places and defaults; a declaration's names are its own (`binding`).
   const pattern = (t) => {
@@ -394,7 +407,7 @@ export function createOpenModel({ genTemp, enterScope, leaveScope, isBound }) {
     if (callee === 'super') {
       const { ctor } = code
       if (!ctor) err('jzify: `super()` outside a derived class\'s constructor')
-      const made = ['=', code.self, withLoc(call('__o_super', ctor.cls, ['.', ctor.made, 'target'], ...argsOf(args)), n)]
+      const made = ['=', code.self, withLoc(call(counted('__o_super', argsOf(args), 2), ctor.cls, ['.', ctor.made, 'target'], ...argsOf(args)), n)]
       return withLoc(['()', ctor.init ? [',', made, call(ctor.init, code.self), code.self] : made], n)
     }
     if (Array.isArray(written) && (written[0] === '.' || written[0] === '?.' || written[0] === '[]' && written.length === 3) && unparen(written[1]) === 'super') {
@@ -453,7 +466,14 @@ export function createOpenModel({ genTemp, enterScope, leaveScope, isBound }) {
         : resolved(n[2]) ? withLoc(['instanceof', expr(n[1]), n[2]], n) : withLoc(call('__o_is', expr(n[1]), expr(n[2])), n)
       case 'in': return withLoc(call('__o_in', typeof n[1] === 'string' && n[1][0] === '#' ? str(privateName(n[1])) : expr(n[1]), expr(n[2])), n)
       case 'typeof': return typeof n[1] === 'string' && n[1] !== 'this' ? n : each(n)
-      case 'delete': return withLoc(['delete', place(n[1])], n)
+      case 'delete': {
+        const target = unparen(n[1]), base = Array.isArray(target) && (target[0] === '.' || target[0] === '[]' && target.length === 3) ? unparen(target[1]) : null
+        // (13.5.1.2: a member of `super` is a ReferenceError, its key evaluated first)
+        if (base === 'super') return withLoc(['()', ['=>', ['()', null], ['{}', [';', ...(target[0] === '[]' ? [expr(target[2])] : []),
+          ['throw', ['new', call('ReferenceError', str("Unsupported reference to 'super'"))]]]]], null], n)
+        if (typeof base === 'string' && isGlobal(base) && heldBuiltin(base)) err(deletedBuiltin(base))
+        return withLoc(['delete', place(n[1])], n)
+      }
       case ':': return withLoc([':', Array.isArray(n[1]) ? expr(n[1]) : n[1], expr(n[2])], n)
       case 'let': case 'const': case 'var': case 'using': case 'await using': return declaration(n)
       case 'return': return code.returns ? withLoc(returned(n[1]), n) : each(n)
@@ -572,6 +592,8 @@ export function createOpenModel({ genTemp, enterScope, leaveScope, isBound }) {
     const isImport = (s) => Array.isArray(s) && (s[0] === 'import' || s[0] === ',' && Array.isArray(s[1]) && s[1][0] === 'import')
     const stmts = Array.isArray(out) && out[0] === ';' ? out.slice(1) : [out]
     const given = givenMembers(builtins, SERVED, borrowed, (m) => stored.add(m))
-    return [';', ...stmts.filter(isImport), ...[...natives].map(nativeDecl), ...given, ...stmts.filter(s => !isImport(s))]
+    // (a directive, `'use strict'`, is one ahead of every other statement alone)
+    const first = stmts.findIndex(s => !(Array.isArray(s) && s[0] == null && typeof s[1] === 'string')), at = first < 0 ? stmts.length : first
+    return [';', ...stmts.slice(0, at), ...stmts.filter(isImport), ...[...natives].map(nativeDecl), ...given, ...stmts.slice(at).filter(s => !isImport(s))]
   }
 }

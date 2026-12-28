@@ -372,3 +372,44 @@ test('open model: a copy takes the own keys, the Symbols among them', () => answ
   `const _P = (C) => Reflect.getPrototypeOf(C), _z = _P(class {}); const m = new Map(), S = Symbol('s'); m.set(1, { a: 1, b: 'x', [S]: 5 }); m.set(2, [7, 8]); m.set(3, 'hi'); m.set(4, null); m.set(5, 5); m.set(6, { get g() { return 4 } })
 export let f = () => { const r = []; for (let i = 1; i < 7; i++) { const o = m.get(i); r.push(Object.assign({}, o, { t: i }), { ...o, k: 1 }, Object.assign({}, o)[S], { ...o }[S]); const { a, ...rest } = o ?? {}; r.push(rest) } return JSON.stringify(r) }`,
 ]))
+// The runtime's own lookup (module/collection/linked.js): an object of the open model is a table of its own keys and a
+// link to its prototype; a constructor's table is made for the names it gives `this`.
+test('open model: a constructor takes as many arguments as it is given, spread ones among them', () => answers([
+  `const _P = (C) => Reflect.getPrototypeOf(C), _z = _P(class {});
+class A { constructor(...a) { this.n = a.length; this.s = a.join('-') } } class B extends A { constructor(a, b, c, d, e) { super(a, b, c, d, e); this.e = e } } class C extends A {} class D extends B { constructor() { super(...arguments); this.k = arguments.length } }
+class E extends A { constructor() { super() } } class F extends A { constructor(x) { super(x) } } class G extends A { constructor(x, y) { super(x, y) } } class H extends A { constructor(x, y, z) { super(x, y, z) } }
+export let f = () => { const r = [], l = [1, 2, 3, 4, 5, 6]; const t = (o) => r.push([o.n, o.s, o.e, o.k, Object.keys(o).join()])
+  t(new A()); t(new A(1)); t(new A(1, 2)); t(new A(1, 2, 3)); t(new A(1, 2, 3, 4)); t(new A(1, 2, 3, 4, 5)); t(new A(...l)); t(new A(0, ...l, 7)); t(new B()); t(new B(1, 2)); t(new B(...l)); t(new C(1, 2, 3, 4)); t(new C(...l)); t(new D(1)); t(new D(...l)); t(new E(9)); t(new F(1, 2)); t(new G(1)); t(new H(1, 2, 3, 4)); return JSON.stringify(r) }`,
+  `const _P = (C) => Reflect.getPrototypeOf(C), _z = _P(class {}); const held = new Map(); class A { constructor(x, y) { this.x = x; this.y = y; this.t = new.target === A } } function F(x, y, z, w) { this.a = [x, y, z, w]; this.l = arguments.length }
+held.set('A', A); held.set('F', F)
+export let f = () => { const r = []; for (const k of ['A', 'F']) { const C = held.get(k), l = [1, 2, 3, 4, 5]; r.push(new C, new C(1), new C(1, 2), new C(1, 2, 3), new C(1, 2, 3, 4), new C(...l), Reflect.construct(C, l)) } return JSON.stringify(r) }`,
+]))
+test('open model: an instance grows past the names its constructor gives it, and a base past its own', () => answers([
+  `const _P = (C) => Reflect.getPrototypeOf(C), _z = _P(class {});
+class A { constructor() { this.a = 1; this.b = 2 } } class B extends A { constructor() { super(); this.c = 3; this.d = 4; this.e = 5; this.f = 6 } more(n) { for (let i = 0; i < n; i++) this['k' + i] = i; return this } }
+class Z { } class Y extends Z { q = 1; r = 2; s; t = 4 }
+export let f = () => { const r = []; for (const n of [0, 1, 2, 5, 9, 30, 200]) { const o = new B().more(n); let s = 0; for (const k in o) if (typeof o[k] === 'number') s += o[k]; r.push(Object.keys(o).length, s, o.a, o.f, o['k' + (n - 1)], Object.keys(o).slice(0, 8).join()) }
+  const y = new Y(), z = new Z(); z.p = 1; y.p = 5; delete y.q; y.q = 7; r.push(Object.keys(y).join(), JSON.stringify(y), JSON.stringify(z), y instanceof Z); return JSON.stringify(r) }`,
+]))
+test('open model: what stands nearest answers, a missing value and an accessor as any other', () => answers([
+  `const _P = (C) => Reflect.getPrototypeOf(C), _z = _P(class {}); const m = new Map();
+class A { get g() { return 'up' + this.v } set g(x) { this.v = x * 2 } m() { return 'A' } } class B extends A { m() { return 'B' + super.m() } } class C extends B {}
+A.prototype.d = 'data'; A.prototype.z = 0; m.set(1, new C()); m.set(2, new B())
+export let f = () => { const r = [], a = m.get(1), b = m.get(2); r.push(a.d, a.z, 'd' in a, Object.hasOwn(a, 'd')); a.d = undefined; r.push(a.d === undefined, 'd' in a, Object.hasOwn(a, 'd'), b.d); delete a.d; r.push(a.d)
+  a.g = 4; b.g = 5; r.push(a.g, b.g, a.v, Object.keys(a).join()); a.m = () => 'own'; r.push(a.m(), b.m()); delete a.m; r.push(a.m()); C.prototype.m = () => 'C'; r.push(a.m(), b.m()); a.z++; r.push(a.z, b.z); for (const k of ['g', 'z', 'm', 'none']) r.push(typeof a[k], k in b); return JSON.stringify(r) }`,
+  `const p = { get full() { return this.a + '/' + this.b }, set full(v) { [this.a, this.b] = v.split('/') }, k: 1 }, o = Object.create(p), q = Object.create(o, { b: { value: 'own', writable: true, enumerable: true, configurable: true } })
+export let f = () => { const r = []; o.a = 'x'; o.b = 'y'; r.push(o.full, q.full); q.full = '1/2'; r.push(o.full, q.full, Object.keys(q).join(), q.k); p.k = 2; r.push(q.k, o.k); q.k = undefined; r.push(q.k === undefined, o.k); Object.setPrototypeOf(q, null); r.push(q.full === undefined, q.a, Object.getPrototypeOf(q)); return JSON.stringify(r) }`,
+]))
+
+test('open model: accessors under an index, a constructor held by a var, strict code, delete through super', () => answers([
+  `const _P = (C) => Reflect.getPrototypeOf(C), _z = _P(class {}); let log = []
+const o = { get 0() { log.push('g0'); return 'zero' }, set 0(v) { log.push('s0' + v) }, get [1]() { return 'one' }, set [1](v) { log.push('s1' + v) } }
+class A { get 0() { return 'A' + this.z } set 0(v) { this.z = v } 5() { return 'five' } } const m = new Map([[1, new A()]])
+export let f = () => { const r = [o[0], o['0'], o[1]], b = m.get(1); o[0] = 4; o['0'] = 5; for (let i = 0; i < 2; i++) { r.push(o[i]); o[i] = i + 7 } const k = '1'; r.push(o[k]); o[k] = 9; b[0] = 2; for (let i = 0; i < 6; i += 5) r.push(typeof b[i]); return [r, log, 0 in o, Object.keys(o), b[0], b[5]()] }`,
+  `var F = function () { return this }, G = function () { this.a = 1; return this }; function H() { return [this] }
+export let f = () => [typeof new F(), new F() instanceof F, new G().a, Array.isArray(new H())]`,
+  `'use strict'; const _P = (C) => Reflect.getPrototypeOf(C), _z = _P(class {}); function g() { return this === undefined } const held = new Map([[1, g]])
+export let f = () => { const h = held.get(1); return [g(), h()] }`,
+  `const _P = (C) => Reflect.getPrototypeOf(C), _z = _P(class {}); class A { get x() { return 1 } } class B extends A { m() { try { return delete super.x } catch (e) { return e.name } } }
+export let f = () => [new B().m(), new B().x]`,
+]))

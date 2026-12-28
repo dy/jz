@@ -129,7 +129,9 @@ const leanRuntime = () => !!ctx.transform.optimize?.leanRuntime
 // The element stores' whole bodies (their tails, or the helper itself at the size tier).
 const arrTypedSetDeps = () => ['__ptr_type', '__ptr_aux', '__len', '__arr_set_idx_ptr',
   ctx.plans.bigint || ctx.core.includes.has('__typed_set_idx_tagged') ? '__typed_set_idx_tagged' : '__typed_set_idx']
-const ARR_TYPED_OBJ_SET_DEPS = ['__is_nullish', '__arr_typed_set_idx', '__ptr_type', '__dyn_set_own', '__i32_to_str']
+// (an index may name an accessor an object holds: `__dyn_set` asks, src/std/objects.js, src/std/open.js)
+const objectIndexSetter = () => openObjects() ? '__dyn_set' : '__dyn_set_own'
+const ARR_TYPED_OBJ_SET_DEPS = () => ['__is_nullish', '__arr_typed_set_idx', '__ptr_type', objectIndexSetter(), '__i32_to_str']
 // knownArray=true (__arr_grow_known): the raw offset + inline forwarding chase (see
 // arrGrow below) calls $__ptr_offset_fwd directly, not the generic $__ptr_offset.
 // '__durable_arr_snap' is an EXPLICIT edge (not left to the auto-dep scan): arrGrow's
@@ -288,7 +290,7 @@ export default (ctx) => {
     __arr_set_idx_ptr: ['__arr_grow', '__ptr_offset', ...(needsDurableFwdLog() ? ['__durable_arr_snap'] : [])],
     __arr_typed_set_idx: () => [...(leanRuntime() ? arrTypedSetDeps() : ['__arr_typed_set_idx_tail', '__ptr_offset_fwd', ...(needsDurableFwdLog() ? ['__durable_arr_snap'] : [])]), ...viewDeps()],
     __arr_typed_set_idx_tail: () => arrTypedSetDeps(),
-    __arr_typed_obj_set_idx: () => [...(leanRuntime() ? ARR_TYPED_OBJ_SET_DEPS : ['__arr_typed_obj_set_idx_tail', '__ptr_offset_fwd', ...(needsDurableFwdLog() ? ['__durable_arr_snap'] : [])]), ...viewDeps()],
+    __arr_typed_obj_set_idx: () => [...(leanRuntime() ? ARR_TYPED_OBJ_SET_DEPS() : ['__arr_typed_obj_set_idx_tail', '__ptr_offset_fwd', ...(needsDurableFwdLog() ? ['__durable_arr_snap'] : [])]), ...viewDeps()],
     __arr_typed_obj_set_idx_tail: ARR_TYPED_OBJ_SET_DEPS,
     __arr_push1: ['__arr_grow_known', '__ptr_offset_fwd', ...(needsDurableFwdLog() ? ['__durable_arr_snap'] : [])],
     __arr_room: ['__arr_grow_known', '__ptr_offset_fwd'],
@@ -752,7 +754,7 @@ export default (ctx) => {
     (if (i32.or (i32.eq (local.get $t) (i32.const ${PTR.ARRAY}))
                 (i32.eq (local.get $t) (i32.const ${PTR.TYPED})))
       (then (return (call $__arr_typed_set_idx (local.get $ptr) (local.get $i) (local.get $val) (local.get $domain)))))
-    (drop (call $__dyn_set_own (local.get $ptr)
+    (drop (call $${objectIndexSetter()} (local.get $ptr)
       (i64.reinterpret_f64 (call $__i32_to_str (local.get $i)))
       (i64.reinterpret_f64 (local.get $val))))
     (f64.reinterpret_i64 (local.get $ptr)))`
