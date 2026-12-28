@@ -654,9 +654,9 @@ const codec = (mem, src) => {
     const sid = pick(matches)
     if (sid === -2) throw Error(`Ambiguous schema for {${key}} — ${matches.length} compiled shapes match this key set; pass keys in one of these orders: ${matches.map(i => schemas[i].join(',')).join(' | ')}`)
     if (sid === -1) return S.Hash(obj)   // no compiled schema: first-class hash (External loses nested-mutation identity)
-    const schema = schemas[sid], raw = S.alloc(schema.length * 8), slots = schema.map((k, i) => bits(wrapField(sid, i, obj[k])))
-    new BigInt64Array(mem.buffer, raw, slots.length).set(slots)
-    return ptr(6, sid, raw)
+    const schema = schemas[sid], n = schema.length, off = hdr(0, n, n * 8), slots = schema.map((k, i) => bits(wrapField(sid, i, obj[k])))
+    new BigInt64Array(mem.buffer, off, n).set(slots)
+    return ptr(6, sid, off)
   }
 
   // The live entries of a HASH (7), SET (8) or MAP (9) at `off` in insertion

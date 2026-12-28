@@ -1252,6 +1252,27 @@ test('host fields: a tag the host writes anew is the one a test reads', () => {
   }
 })
 
+// memory.Object laid its slots straight on the heap, where every object of the program's own carries a header of its
+// properties: a key only the run knows was read of whatever stood ahead of the object, and written over it.
+test('host fields: an object the host makes answers keys only the run knows, and keeps what stands ahead of it', () => {
+  const written = () => ({ s: [1e300, 7.25, 9.5], x: { k: 7 } })
+  const uses = { index: 'typeof a.x[i]', presence: 'i in a.x', keys: 'Object.keys(a.x).join()', store: "(a.x[i] = 5, a.s.join() + ':' + a.x[i])" }
+  for (const [name, use] of Object.entries(uses)) {
+    const src = `const a = { s: [1.5, 2.5], x: [1, 2] }, b = { s: [1.5, 2.5], x: { k: 5 } }
+      export const get = () => a
+      export const other = () => b
+      export const f = (i) => ${use}`
+    const js = oracle(src)
+    Object.assign(js.get(), written())
+    const want = js.f('someotherkey')
+    for (const optimize of levels(0, 1, 2, 'size', 3)) {
+      const m = jz(src, { optimize })
+      m.memory.write(m.instance.exports.get(), written())
+      is(m.exports.f('someotherkey'), want, `${name} at ${optimize}`)
+    }
+  }
+})
+
 test('host array handles: element writes invalidate closed element proofs', () => {
   for (const optimize of levels(0, 2, 3)) {
     const m = jz('const a=[1,2];export const get=()=>a;export const value=()=>a[0]+1', { optimize })
