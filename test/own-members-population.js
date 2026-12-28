@@ -62,3 +62,28 @@ const ANSWERS = Object.entries(CALLS).flatMap(([kind, [make, calls]]) => Object.
 test(sampled('own members: a call answers what the own function does'), () => {
   population('own answers', everyPair(ANSWERS), { configs: [0, 'size', 'speed'], chunk: 6 })
 })
+
+// The same of a class's method: an instance given its own under the name, from outside the class, by a method of it or under a
+// key only the run knows, answers by it, its kind whatever the method's is, and every other instance by the method.
+const STORES = {
+  'by its name': 'a.cb = OWN', 'by a function': 'put(a, OWN)', 'in a list': '[a][n & 0].cb = OWN', 'beside other kinds': 'ls[n & 0] = a; ls[n & 0].cb = OWN', 'by Object.assign': 'Object.assign(a, { cb: OWN })', 'in an object': 'const box = { a }; box.a.cb = OWN',
+  'under a key': "a[n > 90 ? 'zz' : 'cb'] = OWN", 'by a method': 'a.on(OWN)', 'by a method, under a key': "a.set(n > 90 ? 'zz' : 'cb', OWN)", 'on a branch': 'if (n) a.cb = OWN',
+}
+const OWNS = { 'a number\'s': '(x) => 50 + x', 'a text\'s': '(x) => `own ${x}`', 'a list\'s': '(x) => [7, x]', 'several kinds\'': 'named', 'another method': 'b.other', 'no function, null': 'null', 'no function, a number': '4.5' }
+const CLASSES = { 'a class': 'class Q { k = 6; BODY }', 'its base': 'class P { k = 6; BODY } class Q extends P { z = 1 }', 'the class over its base': "class P { k = 6; cb(x) { return 'base' } } class Q extends P { BODY }" }
+const ASKED = {
+  'both called': 'return show(() => a.cb(3)) + show(() => b.cb(4))', 'the other first': 'return show(() => b.cb(4)) + show(() => a.cb(3))', 'from a method': 'return show(() => a.run(3)) + show(() => b.run(4))', 'one of the two': 'return show(() => (n & 1 ? a : b).cb(3))',
+  'where it is there': 'return show(() => a.cb?.(3)) + show(() => b.cb?.(4))', 'beside other kinds': 'ls[1] = a; ls[2] = b; return show(() => ls[1].cb(3)) + show(() => ls[2].cb(4))', 'with a receiver': 'return show(() => a.cb.call(a, 3)) + show(() => b.cb.call(b, 4))',
+  'added to': 'return show(() => a.cb(3) + 1)', summed: 'return show(() => { let s = 0; for (const q of [a, b]) s += q.cb(3); return s })', 'read, then called': 'const g = a.cb, h = b.cb; return show(() => typeof g === "function" ? g(1) : g) + show(() => typeof h)',
+  'its type': 'return typeof a.cb + typeof b.cb', 'read or another': 'const g = a.cb ?? ((x) => x); return show(() => typeof g === "function" ? g(1) : g)', 'tested': 'return (a.cb ? 1 : 2) + (b.cb ? 10 : 20)', 'in an object': 'const o = { g: a.cb, h: b.cb }; return typeof o.g + typeof o.h',
+}
+const METHODS = Object.entries(STORES).flatMap(([store, st]) => Object.entries(OWNS).flatMap(([own, v]) => Object.entries(CLASSES).flatMap(([cls, c]) => Object.entries(ASKED).map(([asked, use]) => ({
+  name: `an instance of ${cls} given ${own} ${store}, ${asked}`, sides: [store, own, cls, asked], args: [[0], [1]],
+  src: `${c.replace('BODY', `cb(x) { return x * 2 } other(x) { return 'other' + x } run(x) { return this.cb(x) } ${/a\.on/.test(st) ? 'on(c) { this.cb = c }' : /a\.set/.test(st) ? 'set(k, v) { this[k] = v }' : ''}`)}
+const named = (x) => x > 3 ? 'named four' : { a: x }, ls = [1, 'some text', null], put = (o, g) => { o.cb = g }
+const show = (h) => { try { const v = h(); return typeof v === 'object' ? JSON.stringify(v) : String(v) } catch (e) { return 'threw ' + e.name } }
+export let f = (n) => { const a = new Q(), b = new Q(); ${st.replace('OWN', v)}; ${use} }` })))))
+
+test(sampled("own members: an instance's own function is called in its method's place, whatever the two answer"), () => {
+  population("a method's name", everyPair(METHODS), { configs: [0, 'size', 'speed'], chunk: 6, own: ['P', 'Q', 'named', 'ls', 'put', 'show'] })
+})

@@ -709,7 +709,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     for (const [sid, i] of byProp.get(prop) ?? NO_SLOTS) if (lostSchema(sid)) raiseSlot(sid, i, k)
   }
   const poisonLost = (sid) => {
-    if (wildStore.all) raiseAllSlots(sid, wildStore.values)
+    if (wildStore.all) { raiseAllSlots(sid, wildStore.values); shadowAny(sid, wildStore.values) }
     if (pendingIndexed) storeIndexed(sid, wildStore.indexed, false)
     if (wildProps.size) schemas[sid].forEach((p, i) => { const k = wildProps.get(p); if (k !== undefined) raiseSlot(sid, i, k) })
   }
@@ -2227,9 +2227,9 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   /** An object handed to code the summary cannot see: its fields may be stored to. */
   // An own property stored under a class member's name shadows the member
   // (jzify/classes.js): a store of a non-field property on an instance, or
-  // through a receiver of unknown shape. The name must be literal: a
-  // computed-key store, or a store by code the summary cannot see, does not
-  // reach a class member (the class contract, jzify/classes.js).
+  // through a receiver of unknown shape, under the name or, for a value that may
+  // be a function, under a key only the run knows (`shadowAny`). A store by code the
+  // summary cannot see does not reach a class member (the class contract, jzify/classes.js).
   // The table keeps, by name, the kinds of the values a store gives it, so that `{ push: fn }` costs no array its `push`;
   // under ANY_NAME, those a function is stored on by a key only the run knows, but for a store through a receiver of
   // unknown kind (`x[k] = f`), which reaches no builtin's method either.
@@ -3603,8 +3603,8 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   /** The class member's result, or ANY when an own property may shadow it. */
   const memberResult = (recv, name, r) => memberMayBeOwn(name) ? orAny(r) : r
   // A member read through a shape with a slot of its name: the slot's value
-  // where one was stored (a closure of its own), the bound member where none.
-  const shadowedBy = (own, bound) => tagOf(core(own)) === K.NONE ? bound : knownClosure(core(own)) ? merge(own, bound) : orAny(merge(own, bound))
+  // where one was stored (a closure of its own, a null), the bound member where none.
+  const shadowedBy = (own, bound) => { const k = merge(own, bound); return tagOf(core(own)) === K.NONE || knownClosure(core(own)) ? k : orAny(k) }
   const unknownReceiver = (recv) => { const t = tagOf(recv); return t === K.ANY || (t === K.OBJECT && paramOf(recv) === UNKNOWN) }
   // The class members by name (a receiver the summary cannot name calls each class's).
   const membersByName = new Map()   // member name → the class functions bearing it
@@ -4006,11 +4006,16 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     if (classFn) {
       const r = callWith(classFn, core(recv), base, n)
       if (!memberMayBeOwn(name)) return r
-      // The name is a field of some class too (`this._tick = fn` on a disposed
-      // node): this shape's own slot says whether the member is shadowed here.
-      const i = schemas[sidOf(recv)].indexOf(name), own = i >= 0 ? slots(sidOf(recv))[i] : K.NONE
-      if (tagOf(core(own)) === K.NONE) return r
-      if (knownClosure(core(own))) return merge(r, callClosure(paramOf(own), base, n, node, recv))
+      // Some object holds its own under the name (`this._tick = fn` on a disposed node, `a.cb = f` from outside the
+      // class): this shape's slot, or what was stored beside its slots, says whether one shadows the member here. A lost
+      // shape holds there besides what a receiver the summary cannot name stored.
+      const sid = sidOf(recv), i = schemas[sid].indexOf(name), own = core(i >= 0 ? slots(sid)[i] : sideOf(sid, name)), lost = i < 0 && lostSchema(sid)
+      if (tagOf(own) === K.NONE && !lost) return r
+      if (knownClosure(own)) {
+        const held = callClosure(paramOf(own), base, n, node, recv)
+        if (!lost) return merge(r, held)
+        escape(held)
+      }
       escapeArgs(base, n)
       return orAny(r)
     }
@@ -5114,12 +5119,14 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     for (let i = 0; i < props.length; i++) if (canonicalNumeric(props[i])) l.push(i)
     return indexSlots[sid] = l
   }
+  // Such a store may give an instance its own under the name of any method of its class (under an accessor's name it runs the setter).
+  const shadowAny = (sid, v) => { if (mayBeFunction(v)) for (const [name] of classOfSid(sid)?.methods ?? NO_MEMBERS) if (!accessorName(name)) ownStored(name, v) }
   // (`beside` false: what a receiver of unknown shape stored, which the reads of a lost shape take from `wildStore`)
   const storeIndexed = (sid, v, beside) => { openSchema(sid); indexSchema(sid); for (const i of indexSlotsOf(sid)) raiseSlot(sid, i, v); if (beside) raiseSideWild(sid, v) }
   const poisonAll = (recv, key = ANY, v = ANY) => {
     if (tagOf(key) === K.NONE || !hasTag(recv, K.OBJECT)) return
     const numeric = key === NUMBER
-    if (tagOf(recv) === K.OBJECT && paramOf(recv) !== UNKNOWN) { for (const sid of shapesOf(paramOf(recv))) if (numeric) storeIndexed(sid, v, true); else { raiseAllSlots(sid, v); raiseSideWild(sid, v) } return }
+    if (tagOf(recv) === K.OBJECT && paramOf(recv) !== UNKNOWN) { for (const sid of shapesOf(paramOf(recv))) if (numeric) storeIndexed(sid, v, true); else { raiseAllSlots(sid, v); raiseSideWild(sid, v); shadowAny(sid, v) } return }
     if (numeric) {
       const k = merge(wildStore.indexed, v)
       if (pendingIndexed && k === wildStore.indexed) return
@@ -5134,8 +5141,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     const k = merge(wildStore.values, v)
     if (!first && k === wildStore.values) return
     if (k !== wildStore.values) { wildStore.values = k; wildStore.indexed = merge(wildStore.indexed, k); wildStore.any = merge(wildStore.any, k); changed = true }
-    for (const sid of opaqueSchemas) raiseAllSlots(sid, wildStore.values)
-    for (const sid of hostSchemas) raiseAllSlots(sid, wildStore.values)
+    for (const lost of [opaqueSchemas, hostSchemas]) for (const sid of lost) { raiseAllSlots(sid, wildStore.values); shadowAny(sid, wildStore.values) }
   }
 
   // Definite initialization: `let self = { f: undefined, … }` followed, in the

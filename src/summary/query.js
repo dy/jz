@@ -587,9 +587,12 @@ export function summaryQueries(facts, internal = false) {
         if (iterRecord(paramOf(r))) return ITER_RECORD_KEYS.includes(prop) ? kind(K.CLOSURE) : NULLISH
         const i = schemas[paramOf(r)].indexOf(prop)
         if (i >= 0) {
-          // (a slot under a getter's name: what the instance holds there, or what the class's getter answers)
-          const got = classMember(r, getterOf(prop))
-          return got ? merge(slotKind(paramOf(r), i), results.has(got) ? resultOfId(got) : ANY) : slotKind(paramOf(r), i)
+          // (a slot under a member's name: what the instance holds there, or where it holds nothing the member bound, or what a
+          // getter answers: the solver's shadowedBy)
+          const own = slotKind(paramOf(r), i), method = classMember(r, prop), fn = method ? binderOf(method) : classMember(r, getterOf(prop))
+          if (!fn) return own
+          const told = !method || tagOf(core(own)) === K.NONE || tagOf(core(own)) === K.CLOSURE && paramOf(own) !== UNKNOWN
+          return told && results.has(fn) ? merge(own, resultOfId(fn)) : ANY
         }
         const gi = schemas[paramOf(r)].indexOf(getterOf(prop))
         if (gi >= 0) {

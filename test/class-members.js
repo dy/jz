@@ -39,6 +39,10 @@ test('class members: an own property stored under a method\'s name is called in 
   ['in a class declared inside a function', `export const f = () => { class Q { hit() { return this.cb() } on(cb) { this.cb = cb; return this } cb() { return 1 } } return new Q().on(() => 40).hit() + new Q().hit() }`],
   ['a field of the name in another class stays a field', `class A { constructor() { this.size = 3 } } class B { size() { return 5 } }
     export const f = () => new A().size * 10 + new B().size()`],
+  // (fault 97: the class's method was taken for what answers, and its kind for the answer's)
+  ['stored from outside, a function of another kind', `class Q { cb() { return 1 } } export const f = () => { const a = new Q(), b = new Q(); a.cb = () => 'its own'; return a.cb() + b.cb() }`],
+  ['stored under a key only the run knows', `class Q { cb() { return 1 } set(k, v) { this[k] = v } } export const f = () => { const a = new Q(), b = new Q(), k = ['cb', 'zz']; a.set(k[0], () => 'its own'); return a.cb() + b.cb() }`],
+  ['a null of its own', `class Q { on(c) { this.cb = c } cb() { return 1 } } const s = (h) => typeof h === 'function' ? h() : String(h); export const f = () => { const a = new Q(), b = new Q(); a.on(null); return s(a.cb) + s(b.cb) }`],
   // three.js Object3D: rotation and quaternion notify each other through `_onChange`
   ['two objects keeping each other in sync', `class E { constructor() { this._x = 0 } get x() { return this._x } set x(v) { this._x = v; this._onChangeCallback() } _onChange(cb) { this._onChangeCallback = cb; return this } _onChangeCallback() {} }
     class O { constructor() { const rotation = new E(), quaternion = new E()
