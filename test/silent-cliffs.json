@@ -225,51 +225,48 @@
   "typed_idx_tagged?": 2,
   "typed_set_idx_tagged?": 2
  },
- "webaudio/~closure114": {
+ "webaudio/~closure113": {
   "typed_idx_tagged?": 5,
   "typed_set_idx_tagged?": 3
  },
- "webaudio/~closure117": {
+ "webaudio/~closure116": {
   "typed_idx_tagged?": 6,
   "typed_set_idx_tagged?": 3
  },
  "webaudio/i0": {
   "to_num?": 2
  },
- "webaudio/~closure116": {
+ "webaudio/~closure115": {
   "typed_idx_tagged?": 2,
   "typed_set_idx_tagged?": 1
  },
- "webaudio/~closure119": {
+ "webaudio/~closure118": {
   "typed_idx_tagged?": 8,
   "typed_set_idx_tagged?": 4
  },
- "webaudio/~closure120": {
+ "webaudio/~closure119": {
   "typed_idx_tagged?": 4,
   "typed_set_idx_tagged?": 1
  },
- "webaudio/~closure121": {
+ "webaudio/~closure120": {
   "typed_idx_tagged?": 8,
   "typed_set_idx_tagged?": 1
  },
- "webaudio/~closure122": {
+ "webaudio/~closure121": {
   "typed_idx_tagged?": 10,
   "typed_set_idx_tagged?": 3
  },
- "webaudio/~closure123": {
+ "webaudio/~closure122": {
   "typed_idx_tagged?": 10,
   "typed_set_idx_tagged?": 1
  },
- "webaudio/~closure124": {
+ "webaudio/~closure123": {
   "typed_idx_tagged?": 13,
   "typed_set_idx_tagged?": 3
  },
- "webaudio/~closure125": {
+ "webaudio/~closure124": {
   "typed_idx_tagged?": 10,
   "typed_set_idx_tagged?": 4
- },
- "webaudio/m5_index$~__next~lf0": {
-  "arr_prop?": 2
  },
  "webaudio/ChannelMixing.identityProcess": {
   "to_num?": 1,
@@ -299,31 +296,6 @@
   "dyn_get_any?": 3,
   "to_num?": 3,
   "typed_idx_tagged?": 3
- },
- "webaudio/~closure9": {
-  "ext_invoke?": 1
- },
- "webaudio/~closure10": {
-  "ext_invoke?": 1
- },
- "webaudio/~closure11": {
-  "ext_invoke?": 1
- },
- "webaudio/~closure12": {
-  "ext_invoke?": 1
- },
- "webaudio/~closure13": {
-  "ext_invoke?": 1
- },
- "webaudio/~closure101": {
-  "ext_invoke?": 1
- },
- "webaudio/~closure104": {
-  "dyn_get_any_t_h?": 1,
-  "dyn_get_expr?": 1,
-  "ext_invoke?": 2,
-  "ext_method?": 1,
-  "is_truthy?": 1
  },
  "webaudio/GainNode._dsp": {
   "typed_idx_tagged?": 2,
