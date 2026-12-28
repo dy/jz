@@ -96,7 +96,7 @@
 import { createHash } from 'node:crypto'
 import {
   readFileSync, writeFileSync, readdirSync, existsSync, mkdtempSync, rmSync,
-  realpathSync, symlinkSync, mkdirSync,
+  mkdirSync,
 } from 'node:fs'
 import { join, dirname, resolve as pathResolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -104,6 +104,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { GRAPH_CASES, graphSources } from '../bench/_lib/graph.js'
 import { BIGINT_TYPED_STORE_SOURCE } from '../test/_bigint-typed-store-corpus.js'
+import { linkModules } from './test-tasks.mjs'
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
 const LEVELS = [0, 2, 3, 'size']
@@ -339,8 +340,7 @@ function makeDetachedWorktree(gitref) {
   const base = mkdtempSync(join(tmpdir(), 'jz-oracle-'))
   const dir = join(base, 'wt')
   execFileSync('git', ['-C', ROOT, 'worktree', 'add', '--detach', dir, gitref], { stdio: 'pipe' })
-  const realNodeModules = realpathSync(join(ROOT, 'node_modules'))
-  symlinkSync(realNodeModules, join(dir, 'node_modules'))
+  linkModules(ROOT, dir)
   return dir
 }
 

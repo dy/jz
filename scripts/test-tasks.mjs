@@ -243,16 +243,33 @@ export async function runBeside(tasks, sha, { root, logDir, timeout, jobs }) {
   const [ours, theirs] = await Promise.all([runTasks(on('beside'), { logDir, timeout, cwd: root }), runOnTree(on('base'), sha, { root, logDir, timeout })])
   return ours.map((r, i) => [cpuOf(r), theirs[i].cpu])
 }
-// The tasks run in a copy of the tree of commit `sha` (git archive, the checkout's
-// node_modules linked in), one at a time, the copy removed after. The copy holds no repository and a task's git is
+// The packages a tree's lock names, the tree's own entry apart (a release moves its version alone).
+const locked = dir => JSON.stringify({ ...JSON.parse(readFileSync(join(dir, 'package-lock.json'), 'utf8')).packages, '': null })
+/** Gives `dir`, another commit's tree, the packages it runs on: the checkout's, or where its lock names others, those. */
+export function linkModules(root, dir) {
+  if (locked(root) === locked(dir)) { symlinkSync(realpathSync(join(root, 'node_modules')), join(dir, 'node_modules')); return }
+  for (const args of [['ci', '--ignore-scripts', '--prefer-offline', '--no-audit', '--no-fund'], ['rebuild', 'esbuild']]) {
+    const r = spawnSync('npm', args, { cwd: dir, encoding: 'utf8' })
+    if (r.status !== 0) throw new Error(`npm ${args[0]} in ${dir}: ${r.stderr.trim()}`)
+  }
+}
+/** A new directory that holds the tree of commit `sha` (git archive) and its packages. (At its real path:
+ *  bench/_lib/compile.js swaps the bench library into a case's module graph by its own real path and the graph holds
+ *  each file by the path it was entered through, so under a linked path, as the system's temporary directory is on
+ *  macOS, the swap misses and a case with a graph compiles to other bytes.) */
+export function copyOfTree(sha, root, prefix) {
+  const dir = mkdtempSync(join(realpathSync(tmpdir()), prefix))
+  const tar = spawnSync('sh', ['-c', 'git archive "$1" | tar -x -C "$2"', 'sh', sha, dir], { cwd: root, encoding: 'utf8' })
+  if (tar.status !== 0) { rmSync(dir, { recursive: true, force: true }); throw new Error(`git archive ${sha}: ${tar.stderr.trim()}`) }
+  linkModules(root, dir)
+  return dir
+}
+// The tasks run in a copy of the tree of commit `sha`, one at a time, the copy removed after. The copy holds no repository and a task's git is
 // answered by the checkout's (`GIT_DIR`): the bench-bytes leg names its base by a ref. Each
 // result carries its log's CPU seconds (a `timed` task's), null where the task failed or left none.
 export async function runOnTree(tasks, sha, { root, logDir, timeout }) {
-  const dir = mkdtempSync(join(realpathSync(tmpdir()), 'jz-tree-'))
+  const dir = copyOfTree(sha, root, 'jz-tree-')
   try {
-    const tar = spawnSync('sh', ['-c', 'git archive "$1" | tar -x -C "$2"', 'sh', sha, dir], { cwd: root, encoding: 'utf8' })
-    if (tar.status !== 0) throw new Error(`git archive ${sha}: ${tar.stderr.trim()}`)
-    symlinkSync(join(root, 'node_modules'), join(dir, 'node_modules'))
     const repo = spawnSync('git', ['rev-parse', '--absolute-git-dir'], { cwd: root, encoding: 'utf8' }).stdout.trim()
     const results = await runTasks(tasks.map(t => ({ ...t, env: { ...t.env, GIT_DIR: repo } })), { logDir, timeout, cwd: dir })
     return results.map(r => ({ ...r, cpu: cpuOf(r) }))

@@ -1,7 +1,7 @@
 import test from 'tst'
 import { is, ok, throws } from 'tst/assert.js'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, writeFileSync, rmSync, existsSync, statSync } from 'node:fs'
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync, existsSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { suiteArgs, suiteOf, splits, SUITES, QUICK, dividesLevels } from './_suites.js'
@@ -9,7 +9,7 @@ import { shards, plan, arcs, slices, measured, estimated } from './_jobs.js'
 import { sharedKernel, kernelHash } from './_shared-kernel.js'
 import { collector } from './_gc.js'
 import { compareRows, memoryGrown, sizeBands, tiersApart, uncounted, workGrown } from '../scripts/bench-bytes.mjs'
-import { runTasks, runOnTree, runBeside, suiteJobs, matrixTasks, invariantTask, extendedTasks, landingTasks, timed, cpuSeconds, landingVerdict, landingRecord, legEnv, legOf } from '../scripts/test-tasks.mjs'
+import { linkModules, runTasks, runOnTree, runBeside, suiteJobs, matrixTasks, invariantTask, extendedTasks, landingTasks, timed, cpuSeconds, landingVerdict, landingRecord, legEnv, legOf } from '../scripts/test-tasks.mjs'
 
 const root = join(import.meta.dirname, '..')
 const clean = env => Object.fromEntries(Object.entries({ ...process.env, ...legEnv(env) }).filter(([, v]) => v != null))
@@ -116,6 +116,28 @@ while (!fs.existsSync(at(other))) if (Date.now() > end) process.exit(5); else At
     is(['ours', 'base'].map(n => readFileSync(join(logDir, `met-${n}`), 'utf8')), ['3 of 60000', '3 of 60000'], 'half the processes each, a process with the leg\'s own time')
     ok(half[0] > 0 && half[1] === null, 'a run that failed on one tree leaves no CPU seconds')
   } finally { rmSync(logDir, { recursive: true, force: true }) }
+})
+
+test('landing check: a commit whose lock names other packages runs on its own', () => {
+  // the pin of a parser: the base's text read by the new one failed its quick tier, and the leg was held to the record
+  const at = mkdtempSync(join(tmpdir(), 'jz-lock-test-')), tree = (name, version, link) => {
+    const dir = join(at, name)
+    mkdirSync(join(dir, 'dep'), { recursive: true })
+    writeFileSync(join(dir, 'dep/package.json'), JSON.stringify({ name: 'dep', version: '1.0.0' }))
+    const own = { name: 'base', version, ...link && { dependencies: { dep: 'file:dep' } } }
+    writeFileSync(join(dir, 'package.json'), JSON.stringify(own))
+    writeFileSync(join(dir, 'package-lock.json'), JSON.stringify({ name: 'base', version, lockfileVersion: 3, requires: true,
+      packages: { '': own, ...link && { dep: { version: '1.0.0' }, 'node_modules/dep': { resolved: 'dep', link: true } } } }))
+    return dir
+  }
+  try {
+    const root = tree('root', '2.0.0'), same = tree('same', '1.0.0'), other = tree('other', '1.0.0', true)
+    mkdirSync(join(root, 'node_modules'))
+    linkModules(root, same)
+    ok(lstatSync(join(same, 'node_modules')).isSymbolicLink(), 'another version of the tree itself: the checkout\'s')
+    linkModules(root, other)
+    ok(!lstatSync(join(other, 'node_modules')).isSymbolicLink() && readFileSync(join(other, 'node_modules/dep/package.json'), 'utf8').includes('"dep"'), 'other packages: its own')
+  } finally { rmSync(at, { recursive: true, force: true }) }
 })
 
 test('landing check: a leg fails on its tests, past its budget at its count of processes or with none; the quarter of an hour is a target', () => {
