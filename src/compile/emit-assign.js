@@ -1318,7 +1318,8 @@ export function emitPropertyAssign(obj, prop, val, raw = false) {
     if (objType == null && ctx.transform.targetProfile.envImports) {
       setLinkDemand('external')
     }
-    const setter = objType === VAL.HASH ? '__hash_set_local' : '__hash_set'
+    // (the helper for a dictionary asks nothing of it: one that may be missing is asked here)
+    const setter = objType === VAL.HASH ? '__hash_set_local' : '__hash_set', test = objType === VAL.HASH ? missingTest(obj) : null
     inc(setter)
     // `__hash_set` returns the (possibly reallocated) HASH pointer, which must be
     // written back into `obj`. But JS `(obj.prop = v)` evaluates to `v`, not the
@@ -1335,7 +1336,7 @@ export function emitPropertyAssign(obj, prop, val, raw = false) {
         // Closure-captured (boxed) locals store at the cell address, not the slot.
         : ctx.func.boxed?.has(obj) ? writeVar(obj, setCall, true)
         : ['local.set', `$${obj}`, setCall]
-      return [writeback, tget]
+      return test ? [test(asF64(emit(obj))), writeback, tget] : [writeback, tget]
     })
   }
   if (ctx.transform.targetProfile.envImports) setLinkDemand('external')

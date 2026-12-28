@@ -486,3 +486,8 @@ export const deletedSlotIR = (mask, idx, val) =>
     ['then', ['i32.and', ['i32.shr_u', ['local.get', `$${mask}`], ['local.get', `$${idx}`]], ['i32.const', 1]]],
     ['else', ['i32.and', ['i32.shr_u', ['local.get', `$${mask}`], ['i32.const', DELETED_STICKY_BIT]],
       ['i64.eq', val, ['i64.const', atomNanHex(ATOM.UNDEF)]]]]]
+
+// The i64 operators whose answer is a 64-bit word, whatever it was made of (a box is put together by `i64.or` alone).
+const WORD_OPS = new Set(['i64.add', 'i64.sub', 'i64.mul', 'i64.div_s', 'i64.div_u', 'i64.rem_s', 'i64.rem_u', 'i64.xor', 'i64.and',
+  'i64.shl', 'i64.shr_s', 'i64.shr_u', 'i64.extend_i32_s', 'i64.extend_i32_u'])
+export const isWordOp = (op) => WORD_OPS.has(op)

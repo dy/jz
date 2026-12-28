@@ -1,6 +1,6 @@
 /**
  * Result-type tagging for emitted IR nodes — the single foundational primitive
- * every other src/ir/* module builds on. No dependencies, by design: everything
+ * every other src/ir/* module builds on. No dependencies but the boxes' layout, by design: everything
  * downstream (numeric coercions, pointer construction, sentinels, ...) needs this,
  * so it must not need any of them back (see .work/archive/ir-split.md's dependency-order note).
  *
@@ -9,6 +9,7 @@
  *
  * @module ir/tag
  */
+import { isWordOp } from '../../layout.js'
 
 /** Tag a WASM node with its result type. */
 export const typed = (node, type) => (node.type = type, node)
@@ -25,11 +26,6 @@ export function factsOf(from, to) {
   for (const k of VALUE_FACTS) if (from[k] !== undefined) to[k] = from[k]
   return to
 }
-
-// The i64 operators whose answer is a 64-bit word, whatever it was made of (a box is put together by `i64.or` alone).
-const WORD_OPS = new Set(['i64.add', 'i64.sub', 'i64.mul', 'i64.div_s', 'i64.div_u', 'i64.rem_s', 'i64.rem_u', 'i64.xor', 'i64.and',
-  'i64.shl', 'i64.shr_s', 'i64.shr_u', 'i64.extend_i32_s', 'i64.extend_i32_u'])
-export const isWordOp = (op) => WORD_OPS.has(op)
 
 /** `held`, the locals of the function `fn` (by `$name`) known to hold a BigInt's bits, with those its code gives some: a
  *  value marked so, a copy of one, an operator's word over one, and an i64 local that is given words alone. */
@@ -50,10 +46,10 @@ export function bitLocals(fn, held) {
     if (op === 'local.tee') return held.has(n[1]) || bits(n[2])
     if (op === 'block' || op === 'then' || op === 'else') return bits(n[n.length - 1])
     if (op === 'if') return n.some(arm => Array.isArray(arm) && (arm[0] === 'then' || arm[0] === 'else') && bits(arm))
-    if (op === 'select' || op === 'i64.or' || WORD_OPS.has(op)) return bits(n[1]) || bits(n[2])
+    if (op === 'select' || op === 'i64.or' || isWordOp(op)) return bits(n[1]) || bits(n[2])
     return (op === 'f64.reinterpret_i64' || op === 'i64.reinterpret_f64') && bits(n[1])
   }
-  const word = (n) => Array.isArray(n) && (n[0] === 'i64.const' || WORD_OPS.has(n[0]))
+  const word = (n) => Array.isArray(n) && (n[0] === 'i64.const' || isWordOp(n[0]))
   for (let more = true; more;) {
     more = false
     for (const [name, values] of given) {

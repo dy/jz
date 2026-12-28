@@ -2,7 +2,7 @@
  * release builds remove the calls and this module. No compiler policy lives here. */
 import { isInactiveFunction } from './compile/active-function.js'
 import { frameRoots } from './function.js'
-import { isWordOp } from './ir/tag.js'
+import { isWordOp } from '../layout.js'
 import { BUILTIN_MEMBER, nodeKey, placedArgs, siteArgs } from './ast.js'
 
 export const DBG_INVARIANTS = typeof process === 'undefined' ? false : process.env?.JZ_DEBUG_INVARIANTS === '1'
