@@ -245,7 +245,7 @@ import { enterActiveFunction, restoreActiveFunction } from '../active-function.j
 import { nrWord } from '../../summary/num-range.js'
 import { MAX_SMALL_FOR_UNROLL } from '../../type/loop-unroll.js'
 import { maxAdvanceBudget, minAdvanceBudget, maxMovementBudget } from '../../type/canonical-bounds.js'
-import { runsImplicitly, pureMath } from '../../evaluation-effects.js'
+import { runsImplicitly, runsCode, pureMath } from '../../evaluation-effects.js'
 import { K, core, hasTag, tagOf, NUMBER } from '../../summary/kind.js'
 import { viewThrough } from '../../summary/query.js'
 import { invalidateBodies } from '../analyze.js'
@@ -492,7 +492,8 @@ const wordSteps = (root, words, stepped) => {
  *  a lowering wrote, `min(len, src.length)`, keeps its form.) The same
  *  program where no closure sees the head's bindings (the pass copies no loop
  *  with one), no `continue` of the loop's own skips to the steps, the counter
- *  enters from a literal or a name, and neither the steps moved nor the other
+ *  enters from a literal or a name no declaration after its own may write (its
+ *  start is read past them), and neither the steps moved nor the other
  *  declarations read it. `{ wrap, loop }`, or null for any other loop. */
 /** A loop's negated test in the one form where its names are Numbers (`!(i >= n)` is
  *  `i < n`): { loop, at, orig, test }, else null. */
@@ -509,7 +510,7 @@ const negatedTest = (loop) => {
   return Array.isArray(test) && BOUND_TESTS.has(test[0]) && test.length === 3 ? { loop, at, orig, test } : null
 }
 
-const canonicalHead = (loop) => {
+const canonicalHead = (loop, view, shared) => {
   if (loop[0] !== 'for' || !Array.isArray(loop[1]) || (loop[1][0] !== 'let' && loop[1][0] !== 'const')) return null
   const [, head, test, update, body] = loop
   const counter = Array.isArray(test) && BOUND_TESTS.has(test[0]) && typeof test[1] === 'string' ? test[1] : null
@@ -519,7 +520,8 @@ const canonicalHead = (loop) => {
   const steps = update == null ? [] : Array.isArray(update) && update[0] === ',' ? update.slice(1) : [update]
   if (at < 0 || steps.length < 2 && !decls.some((d, i) => i !== at && isReassigned(body, d[1]))) return null
   const init = decls[at][2]
-  if (!(typeof init === 'string' && !decls.some(d => d[1] === init) || Array.isArray(init) && init[0] == null && typeof init[1] === 'number')) return null
+  const mayWrite = (e) => isReassigned(e, init) || shared(init) && runsCode(view, e)
+  if (!(typeof init === 'string' && !decls.some((d, i) => d[1] === init || i > at && mayWrite(d[2])) || Array.isArray(init) && init[0] == null && typeof init[1] === 'number')) return null
   const target = (st) => { const n = st?.[0] === 'postfix' ? st[1] : st; return Array.isArray(n) && MUTATE_OPS.has(n[0]) ? n[1] : null }
   const own = steps.filter(st => target(st) === counter)
   const moved = steps.filter(st => target(st) !== counter)
@@ -976,7 +978,7 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     if (parent[idx] !== loop) continue
     // (a loop a version left as written, here or in prepare/split-bindings.js: not copied again)
     if (loop.cold === true) continue
-    const canon = canonicalHead(loop)
+    const canon = canonicalHead(loop, view, n => !locals.has(n) || closureAssigned.has(n))
     if (canon) {
       tentative.push({ parent, idx, orig: loop, wrap: canon.wrap, loop: canon.loop })
       parent[idx] = canon.wrap
