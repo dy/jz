@@ -396,3 +396,20 @@ test('method receiver: a computed read beside a collection method reader takes t
   const sum = funcWat(compile(SRC, { optimize: 3, wat: true }), 'sum')
   ok(/br_computed/.test(sum) && /__typed_idx|__dyn_get|__arr_prop/.test(sum), 'speed: the reader for a collection, the plain read beside it')
 })
+
+// An argument the call leaves out is undefined, spread from an empty list too, and one past what the method takes is
+// evaluated and dropped: `m.set(k)` and `n.toFixed(...[1], 2)` had stopped the compiler.
+test('method receiver: a builtin\'s method takes what the call leaves out as undefined', () => {
+  const programs = {
+    'a map\'s key alone': 'const m = new Map(); m.set(3); m.set("a key of some length"); return [m.size, m.get(3), m.has(3), m.has("a key of some length")].join()',
+    'a key of the run': 'const m = new Map(), k = "a key of length " + m.size; m.set(k); return m.size + ":" + m.has(k)',
+    'deleted by an empty spread': 'const x = new Set([1, undefined]); return x.delete(...[]) + ":" + x.size',
+    'an argument past the last': 'const n = 1.25; return n.toFixed(...[1], 2)',
+    'an own property of no name': 'const x = { undefined: 1 }, y = { a: 1 }; return x.hasOwnProperty() + ":" + y.hasOwnProperty()',
+    'a function\'s own `call`': 'const g = (a) => a + 1; g.call = (a) => a * 10; return g.call(3) + ":" + g(3)',
+  }
+  for (const [name, body] of Object.entries(programs)) {
+    const src = `export const f = () => { ${body} }`, want = oracle(src).f()
+    for (const optimize of levels(0, 2, 3, 'size')) is(jz(src, { optimize }).exports.f(), want, `${name} at ${optimize}`)
+  }
+})
