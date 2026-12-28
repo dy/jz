@@ -28,6 +28,7 @@ import { collectBindings } from './common.js'
 import { K, core, hasTag, isNullable, tagOf, typedAux, UNKNOWN } from '../../summary/kind.js'
 import { jsstringShaped } from '../narrow/jsstring-carrier.js'
 import { CLOSURES, NEST, copyLoop, versionLoops } from './versions.js'
+import { readsBytes } from './byte-reads.js'
 
 const MAX_SIZE = 4000, MAX_CTORS = 3, MAX_ARMS = 4
 
@@ -274,6 +275,7 @@ const split = (loop, at) => {
     const ctors = new Set()
     m.sites ??= programFacts?.callSites.filter(cs => cs.callee === func.name && !cs.synthetic && func.body === body) ?? []
     ctorsOf(n, { view, params, rest, sites: m.sites, func, body, programFacts }, ctors)
+    if (!ctors.size && readsBytes(bare, [n], view).bytes.length) ctors.add('Uint8Array')
     if (ctors.size === 1) split.push([n, [...ctors][0]])
     else if (ctors.size > 1 && ctors.size <= MAX_CTORS) several.push([n, ctors])
   }

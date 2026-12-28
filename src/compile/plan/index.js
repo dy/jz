@@ -65,6 +65,7 @@ import { forwardConditions } from './forward-conditions.js'
 import { unswitchLoops } from './unswitch-loops.js'
 import { reciprocalLoopDivisors } from './reciprocal-loops.js'
 import { splitLoopKinds } from './kind-split.js'
+import { versionByteReads } from './byte-reads.js'
 import { unitCodes } from './unit-codes.js'
 import { callChosenFunctions } from './chosen-calls.js'
 import { specializeCalledArgs, splitByClosureArgs } from './called-args.js'
@@ -347,6 +348,8 @@ export default function plan(ast, profiler, summarize) {
     () => sweep('forwardConditions', forwardConditions),
     // A loop testing a name it never writes: a copy for each answer.
     () => sweep('unswitchLoops', unswitchLoops),
+    // A body reading bytes through a parameter no caller gives a kind: a copy where it holds a Uint8Array.
+    () => resweep('versionByteReads', () => versionByteReads(ast)),
     // A loop reading a name of several kinds, a typed array among them: a copy where it holds that array.
     () => sweep('splitLoopKinds', () => splitLoopKinds(facts())),
     // Peel canonical tap domains before integral copies change their loop tests.
