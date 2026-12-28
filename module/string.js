@@ -283,6 +283,7 @@ export default (ctx) => {
     __to_str: () => [...(errorSids().length ? ['__err_str'] : []), ...(ctx.schema.regexSids.size ? ['__is_regexp', '__regex_string'] : []), '__ftoa', '__static_str', '__str_join', '__mkptr',
       ...(ctx.module.required.has('date') && ctx.schema.dateSid != null ? ['__ptr_aux', '__date_to_string'] : []),
       ...(symbolsMade() ? ['__is_symbol', symbolToStringThrow()] : [])],
+    __builtin_str: ['__ptr_type', '__static_str', '__str_join', '__mkptr'],
     __str_length: ['__ptr_type', '__ptr_aux', '__str_len'],
   })
 
@@ -1187,6 +1188,21 @@ export default (ctx) => {
     (i64.reinterpret_f64 (call $__str_concat_fresh
       (i64.reinterpret_f64 (call $__str_concat_fresh (local.get $n) ${text(': ')}))
       (local.get $m))))`)
+  // The text of a builtin's value, its tag in `$type`, by its own toString: an array and a typed array join (the latter's
+  // @@toStringTag is not consulted by %TypedArray%.prototype.toString), a Map, a Set, a buffer and a function print a constant.
+  const joinText = (tag) => `(if (i32.eq (local.get $type) (i32.const ${tag}))
+      (then (return (i64.reinterpret_f64 (call $__str_join (local.get $val)
+        (i64.reinterpret_f64 (call $__mkptr (i32.const ${PTR.STRING}) (i32.const ${ssoAux(1)}) (i32.const 44))))))))`
+  const tagTexts = () => [[PTR.MAP, 13], [PTR.SET, 14], [PTR.BUFFER, 15], [PTR.CLOSURE, 16]].map(([tag, text]) => `(if (i32.eq (local.get $type) (i32.const ${tag}))
+      (then (return (i64.reinterpret_f64 (call $__static_str (i32.const ${text}))))))`).join('\n    ')
+  // The same of a value a method of its own did not convert (compile/emit/to-primitive.js).
+  wat('__builtin_str', () => `(func $__builtin_str (param $val i64) (result i64)
+    (local $type i32)
+    (local.set $type (call $__ptr_type (local.get $val)))
+    ${joinText(PTR.ARRAY)}
+    ${joinText(PTR.TYPED)}
+    ${tagTexts()}
+    (local.get $val))`)
   // A user conversion's primitive (ToString, ECMA-262 7.1.19 steps 10-12) is
   // taken first and takes the arms below: it is no object (step 11), so one
   // pass serves, and the helper never calls itself.
@@ -1216,16 +1232,11 @@ export default (ctx) => {
     (if (i32.eqz (local.get $type))
       (then (return (i64.reinterpret_f64 (call $__static_str (i32.const 0))))))
     ;; Array (type=1) → join(",") like JS Array.toString()
-    (if (i32.eq (local.get $type) (i32.const ${PTR.ARRAY}))
-      (then (return (i64.reinterpret_f64 (call $__str_join (local.get $val)
-        (i64.reinterpret_f64 (call $__mkptr (i32.const ${PTR.STRING}) (i32.const ${ssoAux(1)}) (i32.const 44))))))))
+    ${joinText(PTR.ARRAY)}
     ${ctx.plans.bigint && ctx.core.stdlib['__radix_str'] ? `;; A boxed BigInt: its payload in decimal
     (if (i32.eq (local.get $type) (i32.const ${PTR.BIGINT}))
       (then (return (i64.reinterpret_f64 (call $${wideBig() ? '__big_str' : '__radix_str'} (i64.load (call $__ptr_offset (local.get $val))) (i32.const 10))))))` : ''}
-    ${ctx.module.required.has('typedarray') ? `;; A typed array joins like an Array (its @@toStringTag is not consulted by %TypedArray%.prototype.toString)
-    (if (i32.eq (local.get $type) (i32.const ${PTR.TYPED}))
-      (then (return (i64.reinterpret_f64 (call $__str_join (local.get $val)
-        (i64.reinterpret_f64 (call $__mkptr (i32.const ${PTR.STRING}) (i32.const ${ssoAux(1)}) (i32.const 44))))))))` : ''}
+    ${ctx.module.required.has('typedarray') ? joinText(PTR.TYPED) : ''}
     ;; An object: a Date renders its time, a user toString/valueOf goes through
     ;; the ToPrimitive prelude (compile/emit/to-primitive.js), else the
     ;; inherited Object.prototype.toString tag. A dictionary is a plain object.
@@ -1239,14 +1250,7 @@ export default (ctx) => {
         (return (i64.reinterpret_f64 (call $__static_str (i32.const 12))))))
     (if (i32.eq (local.get $type) (i32.const ${PTR.HASH}))
       (then (return (i64.reinterpret_f64 (call $__static_str (i32.const 12))))))`}
-    (if (i32.eq (local.get $type) (i32.const ${PTR.MAP}))
-      (then (return (i64.reinterpret_f64 (call $__static_str (i32.const 13))))))
-    (if (i32.eq (local.get $type) (i32.const ${PTR.SET}))
-      (then (return (i64.reinterpret_f64 (call $__static_str (i32.const 14))))))
-    (if (i32.eq (local.get $type) (i32.const ${PTR.BUFFER}))
-      (then (return (i64.reinterpret_f64 (call $__static_str (i32.const 15))))))
-    (if (i32.eq (local.get $type) (i32.const ${PTR.CLOSURE}))
-      (then (return (i64.reinterpret_f64 (call $__static_str (i32.const 16))))))
+    ${tagTexts()}
     (local.get $val))` })
 
   // Copy bytes of a string (SSO or heap) into memory at dst. Uses memory.copy for

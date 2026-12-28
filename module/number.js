@@ -14,8 +14,8 @@
 
 import print from 'watr/print'
 import { typed, asF64, asI32, asI64, toI32, toNumF64, toStrI64, TO_PRIMITIVE, NULL_NAN, UNDEF_NAN, FALSE_NAN, TRUE_NAN, temp, tempI32, tempI64, fromI64, rawBigInt, readI64, isPresentBigint, coerceAtomsToNum, forkBigint, throwCodeIR, isNullish, isUndef, numberNanIR, isNumberIR, mayMissValue, payloadEqWat, payloadNum, payloadText, wideBig, wideCall } from '../src/ir.js'
-import { ssoBitI64Hex, ptrNanHex, encodePtrHi, ptrIsWat } from '../layout.js'
-import { TO_PRIMITIVE_METHODS, typedClassDefines } from '../src/member-uses.js'
+import { ssoBitI64Hex, ptrNanHex, encodePtrHi, nanPrefixHex, nanPrefixMaskHex } from '../layout.js'
+import { TO_PRIMITIVE_METHODS, owningTags } from '../src/member-uses.js'
 import { emit, storedValue, toBool, bool, deps, reg } from '../src/bridge.js'
 import { isUndefinedLiteral } from '../src/ast.js'
 import { dataPush, dataAlign, dataLen, hexBytes } from '../src/static-data.js'
@@ -54,9 +54,12 @@ const SSO_BIT_I64 = ssoBitI64Hex()
 const OBJECT_HI16 = encodePtrHi(PTR.OBJECT, 0) >>> 16
 if (OBJECT_HI16 !== encodePtrHi(PTR.HASH, 0) >>> 16) throw new Error('layout: an OBJECT box and a HASH box no longer share their top 16 bits')
 const objectBoxWat = (v) => `(i64.eq (i64.shr_u ${v} (i64.const 48)) (i64.const ${OBJECT_HI16}))`
-/** Whether the i64 `v` is of a kind a method of the program's may convert: an object, and a typed array where a class
- *  over one has such a method. */
-export const convertsWat = (v) => typedClassDefines(TO_PRIMITIVE_METHODS) ? `(i32.or ${objectBoxWat(v)} ${ptrIsWat(PTR.TYPED, v)})` : objectBoxWat(v)
+/** Whether the i64 `v` is of a kind a method of the program's may convert: an object, and a builtin's value it gives one. */
+export const convertsWat = (v) => {
+  const tags = owningTags(TO_PRIMITIVE_METHODS)
+  return !tags ? objectBoxWat(v) : `(i32.and (i64.eq (i64.and ${v} (i64.const ${nanPrefixMaskHex()})) (i64.const ${nanPrefixHex()}))
+    (i32.shr_u (i32.const ${tags | 1 << PTR.OBJECT | 1 << PTR.HASH}) (i32.wrap_i64 (i64.and (i64.shr_u ${v} (i64.const ${LAYOUT.TAG_SHIFT})) (i64.const ${LAYOUT.TAG_MASK})))))`
+}
 const SBASE_INIT = '(local.set $sbase (i32.wrap_i64 (i64.and (local.get $v) (i64.const 4294967295))))'
 
 // Decimal width of an unsigned i32; shared by sizing and writing.

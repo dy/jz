@@ -26,7 +26,7 @@ import { typed, asF64, asI32, asI64, NULL_NAN, UNDEF_NAN, TOMB_NAN, FALSE_NAN, T
 import { emit, storedValue, deps, general, wat } from '../src/bridge.js'
 import { valTypeOf } from '../src/kind.js'
 import { ACCESSOR_GET, COMPARE_OPS, isBrand, isArrayIndexKey, callNode } from '../src/ast.js'
-import { TO_PRIMITIVE_METHODS, typedClassDefines } from '../src/member-uses.js'
+import { TO_PRIMITIVE_METHODS, owningTags } from '../src/member-uses.js'
 import { PROMISE_KEYS } from '../src/std/async.js'
 import { classAccessor, classMethodValue, classHasMember, noOwnProps } from '../src/compile/emit/class-dispatch.js'
 import { copyReceiverFacts, isPresentArrayElement, typeofKind } from '../src/compile/emit/shared.js'
@@ -842,10 +842,12 @@ export default (ctx) => {
   // one, else the kind's inherited string. Callers pass a heap value. A
   // program with a `[Symbol.toPrimitive]` has the default hint's own prelude,
   // which takes a Date too.
-  const userConverts = (v) => typedClassDefines(TO_PRIMITIVE_METHODS)
-    ? `(i32.and (i32.shr_u (i32.const ${1 << PTR.OBJECT | 1 << PTR.HASH | 1 << PTR.TYPED}) (call $__ptr_type ${v})) (i32.const 1))`
-    : `(i32.or (i32.eq (call $__ptr_type ${v}) (i32.const ${PTR.OBJECT}))
+  const userConverts = (v) => {
+    const tags = owningTags(TO_PRIMITIVE_METHODS)
+    return tags ? `(i32.and (i32.shr_u (i32.const ${tags | 1 << PTR.OBJECT | 1 << PTR.HASH}) (call $__ptr_type ${v})) (i32.const 1))`
+      : `(i32.or (i32.eq (call $__ptr_type ${v}) (i32.const ${PTR.OBJECT}))
       (i32.eq (call $__ptr_type ${v}) (i32.const ${PTR.HASH})))`
+  }
   ctx.core.stdlib['__to_prim_dflt'] = () => ctx.funcs.runtimeRoots.has('__jz_tp_dflt') ? `(func $__to_prim_dflt (param $v i64) (result i64)
     (if ${userConverts('(local.get $v)')}
       (then (return (i64.reinterpret_f64 (call $__jz_tp_dflt (f64.reinterpret_i64 (local.get $v)))))))

@@ -6,7 +6,7 @@
 import { VAL } from './reps.js'
 import { ctx } from './ctx.js'
 import { ACCESSOR_GET } from './ast.js'
-import { TO_PRIMITIVE_METHODS, typedClassDefines } from './member-uses.js'
+import { TO_PRIMITIVE_METHODS, builtinOwns } from './member-uses.js'
 import { TYPED_ELEM_CODE } from '../layout.js'
 import { typedCtorName } from './typed-provenance.js'
 import { summaryTypedCtor, typedStorageCtorFromContext } from './typed-context.js'
@@ -26,9 +26,10 @@ export const COMPOUND_NUMERIC_OPS = new Set([
 // where none may run (compile/emit/arithmetic.js stringishOperand).
 export const STRINGISH_KINDS = new Set([VAL.ARRAY, VAL.TYPED, VAL.MAP, VAL.SET, VAL.HASH, VAL.DATE, VAL.CLOSURE, VAL.BUFFER, VAL.REGEX])
 const CONVERTING_KINDS = new Set([VAL.OBJECT, VAL.HASH, VAL.DATE])
-/** Whether a value of kind `vt` may carry a user's conversion method: an object, and a typed array where a class over
- *  one converts itself. */
-export const mayConvert = (vt) => CONVERTING_KINDS.has(vt) || vt === VAL.TYPED && typedClassDefines(TO_PRIMITIVE_METHODS)
+/** Whether a value of kind `vt` may carry a user's conversion method: an object, and a builtin's value the program gives one,
+ *  where it converts by any (compile/emit/to-primitive.js). */
+export const mayConvert = (vt) => CONVERTING_KINDS.has(vt) ||
+  STRINGISH_KINDS.has(vt) && ctx.funcs.runtimeRoots.has('__jz_tp_num') && builtinOwns(TO_PRIMITIVE_METHODS, vt)
 
 const STRING_METHODS = new Set([
   'toUpperCase', 'toLowerCase', 'toLocaleLowerCase', 'trim', 'trimStart', 'trimEnd',

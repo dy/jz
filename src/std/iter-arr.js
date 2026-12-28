@@ -9,14 +9,13 @@
 export default `
 export let __it_arr = (v) => {
   if (v == null) throw new TypeError('value is not iterable')
-  // Native collection methods expose snapshot views (README.md), as __it_open.
-  if (v instanceof Map) v = v.entries()
+  // The value's own iterator, then a collection's snapshot view (README.md), as __it_open.
+  if ((typeof v === 'object' || typeof v === 'function') && v[Symbol.iterator] != null) v = v[Symbol.iterator]()
+  else if (v instanceof Map) v = v.entries()
   else if (v instanceof Set) v = v.values()
-  let w = v
-  if (typeof w === 'object' && w[Symbol.iterator] != null) w = w[Symbol.iterator]()
-  if (typeof w === 'object' && w.next != null) {
-    let a = [], r = w.next()
-    while (!r.done) { a.push(r.value); r = w.next() }
+  if (typeof v === 'object' && v.next != null) {
+    let a = [], r = v.next()
+    while (!r.done) { a.push(r.value); r = v.next() }
     return a
   }
   let a = [], n = v.length

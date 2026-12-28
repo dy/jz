@@ -7,7 +7,8 @@
  * conversion (`definesToPrimitive`) decides, before emission, whether an
  * arithmetic operator over a value of unknown kind may run user code.
  */
-import { ctx } from './ctx.js'
+import { ctx, PTR } from './ctx.js'
+import { VAL } from './reps.js'
 import { frameRoots } from './function.js'
 import { ACCESSOR_GET, ACCESSOR_SET, BUILTIN_MEMBER, MUTATE_OPS, commaList, isAccessorSlot, walkAst } from './ast.js'
 
@@ -101,10 +102,15 @@ export const mayHoldConversion = (name) => !ctx.summary || ctx.summary.anyMayCal
 /** Whether the program defines or stores a conversion method anywhere: the
  *  user conversions ToPrimitive would run (compile/emit/to-primitive.js). */
 export const definesToPrimitive = (uses) => definesAny(uses, TO_PRIMITIVE_METHODS) || ctx.transform.openMembers?.has('@@toStringTag') === true
-/** Whether a class over a typed array (in the open model any prototype) has one of the members `names`: a program with none converts and prints its typed
- *  arrays as the builtins do, and its helpers ask no typed array for a method. */
-export const typedClassDefines = (names) => names.some(n => ctx.transform.openMembers?.has(n)) || !!ctx.transform.classes && [...ctx.transform.classes.values()].some(e => e.typed &&
-  names.some(n => e.members.has(n) || e.members.has(n + ACCESSOR_GET)))
+// The heap kinds that are no object's, by the tag of their boxes.
+const BUILTIN_TAGS = [[PTR.ARRAY, VAL.ARRAY], [PTR.TYPED, VAL.TYPED], [PTR.MAP, VAL.MAP], [PTR.SET, VAL.SET], [PTR.CLOSURE, VAL.CLOSURE], [PTR.BUFFER, VAL.BUFFER]]
+/** Whether a value of the builtin kind `vt` may own one of the members `names`: a store of the program's gives it one, a class over a
+ *  typed array has it, or, in the open model, a prototype. A program where none does converts and prints its builtins' values as the
+ *  language does, and its helpers ask them for no method. */
+export const builtinOwns = (names, vt) => names.some(n => ctx.summary?.memberMayBeOwnOn(n, vt) ?? true) || vt === VAL.TYPED &&
+  !!ctx.transform.classes && [...ctx.transform.classes.values()].some(e => e.typed && names.some(n => e.members.has(n) || e.members.has(n + ACCESSOR_GET)))
+/** The kinds it holds for, a bit for each tag. */
+export const owningTags = (names) => BUILTIN_TAGS.reduce((m, [tag, vt]) => builtinOwns(names, vt) ? m | 1 << tag : m, 0)
 /** Whether it defines or stores a `[Symbol.toPrimitive]`: no object of a
  *  program that names none has one, as jzify spells every such key. */
 export const definesExoticToPrimitive = (uses) => definesAny(uses, ['@@toPrimitive'])

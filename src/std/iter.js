@@ -100,7 +100,7 @@ export let __it_close = (r, abrupt) => {
 }
 export let __it_drain = (v) => {
   if (v == null) return v
-  if (typeof v === 'object' && v['@@iterator'] != null) v = v['@@iterator']()
+  if ((typeof v === 'object' || typeof v === 'function') && v['@@iterator'] != null) v = v['@@iterator']()
   if (typeof v !== 'object' || v.next == null) return v
   let r = v.next(), a = []
   while (!r.done) { a.push(r.value); r = v.next() }

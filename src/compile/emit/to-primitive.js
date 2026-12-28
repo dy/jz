@@ -33,7 +33,7 @@ import { emit } from '../../bridge.js'
 import { errorCodeLiteral, ERR } from '../../../err-codes.js'
 import { stringHash } from '../../string-data.js'
 import { heldMember, openFn } from './open-objects.js'
-import { memberUses, definesToPrimitive, definesExoticToPrimitive, typedClassDefines, mayHoldConversion, TO_PRIMITIVE_METHODS } from '../../member-uses.js'
+import { memberUses, definesToPrimitive, definesExoticToPrimitive, owningTags, mayHoldConversion, TO_PRIMITIVE_METHODS } from '../../member-uses.js'
 import { setFuncBody } from '../analyze/body-facts.js'
 
 const T = '__jz_tp_'
@@ -141,12 +141,14 @@ export function synthesizeToPrimitive() {
     ctx.core.emit.__tp_iserror = r => isErrorIR(asF64(emit(r)))
     ctx.core.emit.__tp_error_string = r => { inc('__err_str'); return typed(['f64.reinterpret_i64', ['call', '$__err_str', asI64(emit(r))]], 'f64') }
   }
-  // The kernels hand on a typed array where a class over one converts itself: any other joins, as an Array does.
-  const typedArray = typedClassDefines(TO_PRIMITIVE_METHODS)
-  if (typedArray) {
-    ctx.core.emit.__tp_istyped = r => boxedPtrTypeEq(asF64(emit(r)), PTR.TYPED)
-    ctx.core.emit.__tp_typed_string = r => { inc('__str_join'); return typed(['call', '$__str_join', asI64(emit(r)), asI64(emit(['str', ',']))], 'f64') }
+  // The kernels hand on an array, a Map, a function where the program gives one of its kind a method: where this one has none,
+  // its text is the builtin's.
+  ctx.core.emit.__tp_isbuiltin = r => {
+    if (!owningTags(TO_PRIMITIVE_METHODS)) return typed(['i32.const', 0], 'i32')
+    inc('__ptr_type')
+    return typed(['i32.eqz', ['i32.and', ['i32.shr_u', ['i32.const', 1 << PTR.OBJECT | 1 << PTR.HASH], ['call', '$__ptr_type', asI64(asF64(emit(r)))]], ['i32.const', 1]]], 'i32')
   }
+  ctx.core.emit.__tp_builtin_string = r => { inc('__builtin_str'); return typed(['f64.reinterpret_i64', ['call', '$__builtin_str', asI64(asF64(emit(r)))]], 'f64') }
   const call = (fn, arg) => callNode(fn, arg)
   const block = (...stmts) => ['{}', [';', ...stmts]]
   const accept = (value) => block(['=', V, value], ['if', ['__isprim', V], ['return', V]])
@@ -158,7 +160,7 @@ export function synthesizeToPrimitive() {
     if (error && prop === 'toString') inherited = ['if', ['__tp_iserror', R], ['return', call('__tp_error_string', R)], inherited]
     if (date) inherited = ['if', ['__tp_isdate', R],
       ['return', call(prop === 'toString' ? '__tp_date_string' : '__tp_date_value', R)], inherited]
-    if (typedArray && prop === 'toString') inherited = ['if', ['__tp_istyped', R], ['return', call('__tp_typed_string', R)], inherited]
+    if (prop === 'toString') inherited = ['if', ['__tp_isbuiltin', R], ['return', call('__tp_builtin_string', R)], inherited]
     for (const e of classesWith(prop).reverse()) {
       const members = membersOf(e), getter = members.get(prop + ACCESSOR_GET)
       const method = getter ? block(['=', M, call(getter, R)],

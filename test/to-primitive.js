@@ -975,3 +975,39 @@ test('ToNumber and ToString of a user conversion: the primitive converted once m
     }
   }
 })
+
+// ToPrimitive (7.1.1) asks any object: an array, a Map, a function the program gave a method converts by it, one it gave none
+// as the builtin it is (23.1.3.36, 23.2.3.31, 20.1.3.6). The closed model and the open one (jzify/open-model.js).
+test('ToPrimitive: a method stored on an array, a typed array, a Map, a Set, a buffer or a function converts it', () => {
+  const makes = { array: '[1, 2]', typed: 'new Uint8Array([1, 2])', map: 'new Map([[1, 2]])', set: 'new Set([1])', buffer: 'new ArrayBuffer(2)', fn: '() => 1' }
+  const gives = { value: 'v.valueOf = () => 7', text: "v.toString = () => 'z'", both: "v.valueOf = () => 7; v.toString = () => 'z'", hint: 'v[Symbol.toPrimitive] = (h) => h',
+    object: 'v.valueOf = () => ({}); v.toString = () => v', nothing: 'v.toString = null', data: 'v.x = 1', none: '' }
+  // (a function's text is the source to Node: no row prints one that keeps its own)
+  const prints = (kind, given) => kind !== 'fn' || !['value', 'nothing', 'data', 'none'].includes(given)
+  const program = (kind) => `const said = (f) => { try { return String(f()) } catch (e) { return e.name } }
+    ${Object.keys(gives).map(given => `export const ${given} = () => { const v = ${makes[kind]}; ${gives[given]}; const held = [v, 5, 'q'], any = held[held.length - 3]
+      return [said(() => v * 2), said(() => any * 2), said(() => v == 7), said(() => any == 7), said(() => v > 6), said(() => any > 6), said(() => +any)${prints(kind, given)
+      ? ", said(() => v + 1), said(() => any + 1), said(() => `${v}!`), said(() => `${any}!`), said(() => String(any)), said(() => ({ z: 3 })[any]), said(() => [any, 1].join('|'))" : ''}] }`).join('\n    ')}`
+  for (const kind of Object.keys(makes)) for (const open of ['', 'const base = (C) => Reflect.getPrototypeOf(C); base(class {});']) for (const optimize of ownedLevels(0, 2, 3, 'size')) {
+    const src = program(kind), want = oracle(src), got = jz(open + src, { optimize }).exports
+    for (const given of Object.keys(gives)) is(got[given](), want[given](), `${kind}, ${given}, ${open ? 'open' : 'closed'}, O${optimize}`)
+  }
+})
+
+test('ToPrimitive: a class over an array, a Map or a Set converts by its method', () => {
+  const src = `const said = (f) => { try { return String(f()) } catch (e) { return e.name } }
+    ${['Array', 'Map', 'Set'].map(base => `class ${base[0]}V extends ${base} { valueOf() { return 5 } } class ${base[0]}T extends ${base} { toString() { return 'T' } }
+    export const ${base.toLowerCase()} = () => { const v = new ${base[0]}V(), t = new ${base[0]}T(), plain = new ${base}(); return [said(() => v * 2), said(() => v + 1), said(() => t + 1), said(() => \`\${t}\`), said(() => plain + 1)] }`).join('\n    ')}`
+  for (const optimize of ownedLevels(0, 2, 3, 'size')) {
+    const want = oracle(src), got = jz(src, { optimize }).exports
+    for (const name of ['array', 'map', 'set']) is(got[name](), want[name](), `${name}, O${optimize}`)
+  }
+})
+
+test('JSON.stringify calls a toJSON stored on any object: SerializeJSONProperty step 2 (25.5.2.2)', () => {
+  const src = `const given = (v) => { v.toJSON = (k) => 'j' + k; return [JSON.stringify(v), JSON.stringify([v]), JSON.stringify({ k: v })] }
+    class M extends Map { toJSON() { return 'M' } }
+    export const f = () => [given([1]), given(new Map([[1, 2]])), given(new Set([1])), given(new Uint8Array(2)), given(new ArrayBuffer(1)), given(() => 1),
+      JSON.stringify([new M(), new Map(), new Set(), [2], () => 1])]`
+  for (const optimize of ownedLevels(0, 2, 3, 'size')) is(jz(src, { optimize }).exports.f(), oracle(src).f(), `O${optimize}`)
+})

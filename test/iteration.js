@@ -805,6 +805,22 @@ test('a spread of a Map, a Set or an array the program gave an iterator reads wh
   }
 })
 
+test('a function that holds an iterator is spread, copied and destructured by it, as a loop walks it', () => {
+  const src = `const held = () => { const f = () => 1; f[Symbol.iterator] = function* () { yield 4; yield 5 }; return f }
+    export const spread = () => [...held(), 6]
+    export const args = () => Math.max(...held())
+    export const from = () => Array.from(held())
+    export const sets = () => new Set(held()).size
+    export const parts = () => { const [a, b] = held(); return a * 10 + b }
+    export const walked = () => { let s = 0; for (const x of held()) s += x; return s }
+    export const own = () => { const m = new Map([[1, 2]]); m[Symbol.iterator] = function* () { yield 9 }; return Array.from(m) }
+    export const without = () => { try { const f = () => 1; return [...f] } catch (e) { return e.name } }`
+  for (const optimize of levels(0, 2, 3, 'size')) {
+    const got = jz(src, { optimize }).exports, want = oracle(src)
+    for (const name of Object.keys(want)) is(got[name](), want[name](), `${name} O${optimize}`)
+  }
+})
+
 test('an empty collection constructor keeps its own allocation beside custom iteration', () => {
   // `new Map()` consumes nothing: routed through the iterator-protocol helper
   // (as `new Map(iterable)` is once a program iterates by protocol) every

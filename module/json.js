@@ -28,7 +28,7 @@ import { ENUM_DATA, ENUM_GET, bitSlots, viewsOn, enumViewsOn, hasSchemaRow } fro
 import { ACCESSOR_CALL } from '../src/compile/emit/accessor-call.js'
 import { TO_JSON } from '../src/compile/emit/to-json.js'
 import { openObjects } from '../src/compile/emit/open-objects.js'
-import { typedClassDefines } from '../src/member-uses.js'
+import { owningTags } from '../src/member-uses.js'
 import { demandHostReceiver } from '../src/compile/func-exports.js'
 import print from 'watr/print'
 import { internProbeWat } from './string.js'
@@ -678,15 +678,13 @@ export default (ctx) => {
     (global.set $__jsp (i32.sub (global.get $__jsp) (i32.const 1))))`
 
   // __json_val(val: i64) — stringify any value, append to buffer
-  // A value keyed `key` through its toJSON (to-json.js): an object, a
-  // dictionary or an array; anything else serializes as itself.
+  // A value keyed `key` through its toJSON (to-json.js): an object, a dictionary, an array, or a builtin's value the
+  // program gives one; anything else serializes as itself.
   ctx.core.stdlib['__json_to'] = () => `(func $__json_to (param $val i64) (param $key i64) (result i64)
     (local $t i32)
     (if (f64.eq (f64.reinterpret_i64 (local.get $val)) (f64.reinterpret_i64 (local.get $val))) (then (return (local.get $val))))
     (local.set $t (call $__ptr_type (local.get $val)))
-    (if (i32.or (i32.eq (local.get $t) (i32.const ${PTR.OBJECT}))
-          (i32.or (i32.eq (local.get $t) (i32.const ${PTR.HASH})) ${typedClassDefines(['toJSON'])
-      ? `(i32.or (i32.eq (local.get $t) (i32.const ${PTR.ARRAY})) (i32.eq (local.get $t) (i32.const ${PTR.TYPED})))` : `(i32.eq (local.get $t) (i32.const ${PTR.ARRAY}))`}))
+    (if (i32.and (i32.shr_u (i32.const ${1 << PTR.OBJECT | 1 << PTR.HASH | 1 << PTR.ARRAY | owningTags(['toJSON'])}) (local.get $t)) (i32.const 1))
       (then (return (i64.reinterpret_f64 (call $${TO_JSON} (f64.reinterpret_i64 (local.get $val)) (f64.reinterpret_i64 (local.get $key)))))))
     (local.get $val))`
   // `wat` keyed `key`, through its toJSON where the program defines one.
