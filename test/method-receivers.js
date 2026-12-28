@@ -24,8 +24,9 @@ test('method receiver: own properties shadow an array builtin through an unknown
     const ex = jz(SRC, { optimize }).exports
     for (let k = 0; k <= 5; k++) is(ex.f(k), host.f(k), `O${optimize}: receiver ${k}`)
   }
-  const put = funcWat(compile(SRC, { optimize: 3, wat: true }), 'put')
-  ok(put.includes('$__dyn_get_expr_t_h') && !/\$__dyn_get_expr[\s)]/.test(put), 'speed: one prehashed probe, no key hash per call')
+  const text = compile(SRC, { optimize: 3, wat: true }), put = funcWat(text, 'put'), asked = funcWat(text, '__own_push')
+  is(put.split('$__own_push').length, 2, 'speed: the site asks the one question of the name, once')
+  ok(/\$__dyn_get_(expr_)?t_h\s/.test(asked) && !/\$__(dyn_get_expr|str_hash)[\s)]/.test(asked), 'speed: one prehashed probe, no key hash per call')
 })
 
 test('method receiver: internal emitter keys and getter names are ordinary callable properties', () => {

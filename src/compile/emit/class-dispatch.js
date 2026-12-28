@@ -228,6 +228,13 @@ function closedArms(known, fns, build, held, obj) {
   return bits ? rawBigInt(out) : out
 }
 
+/** Whether a call of `obj.method` lowers its arguments in more than one arm: the receiver's classes answer it by several
+ *  functions, or an own property may shadow the one. */
+export function forksByClass(obj, method) {
+  const known = !classes() || inDispatcher() || typeof obj === 'string' && ctx.func.flatObjects?.has(obj) ? null : receiverClass(obj)
+  return known != null && (ctx.summary.memberMayBeOwn(method) || known.entries.some(e => e.methods.get(method) !== known.entries[0].methods.get(method)))
+}
+
 /** The class function's result in the representation the access `node` has
  *  to its readers: a BOOL result stays the raw 0/1 only where the reader's
  *  own valTypeOf proves the access BOOL (a receiver of one named class);

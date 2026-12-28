@@ -18,6 +18,7 @@
  * @module array
  */
 
+import { persistBindingPtr } from '../src/compile/emit-assign.js'
 import { throwCodeIR, flatSlotRead, numberCarrierIR, canonicalNumberIR, isNumberIR, typed, asF64, asI64, asI32, keyIndex, exactWord, UNDEF_NAN, TOMB_NAN, temp, tempI32, tempI64, allocPtr, staticArrayPtr, walk, arrayLoop, arrayValue, behind, elemStore, throwTypeErrorIR, extractF64Bits, slotAddr, isLiteralStr, resolveValType, isGlobal, undefExpr, ptrTypeEq, boxedPtrTypeEq, isPureIR, freshId, isNullish, isUndef, toStrI64, fwdOffsetIR, ptrOffsetIR, cloneIR, lenWord, capWord, storeLen } from '../src/ir.js'
 import { inBoundsArrIdx, typedIdxProven, wholeKey, idxKey } from '../src/type.js'
 import { emit, spread, deps, idx as emitIndex, storedValue, storedFieldValue, storedValueNarrow, positionArgs } from '../src/bridge.js'
@@ -1930,15 +1931,11 @@ export default (ctx) => {
     // push-heavy code (e.g. watr's WASM emitter).
     if (copied == null && !inPlace && !reserved && vals.length === 1 && typeof arr === 'string' && lookupValType(arr) === VAL.ARRAY && !ctx.func.fieldCaches?.has(arr)) {
       inc('__arr_push1')
-      const box = ctx.func.boxed?.get(arr)
-      const isGlobal = !box && ctx.scope.globals.has(arr) && !ctx.func.locals?.has(arr)
-      const readVar = box ? ['f64.load', ['local.get', `$${box}`]] : isGlobal ? ['global.get', `$${arr}`] : ['local.get', `$${arr}`]
-      const writeVar = v => box ? ['f64.store', ['local.get', `$${box}`], v] : isGlobal ? ['global.set', `$${arr}`, v] : ['local.set', `$${arr}`, v]
-      const vv = elemStoredValue(arr, vals[0])
-      const pushed = ['call', '$__arr_push1', ['i64.reinterpret_f64', readVar], vv]
-      if (void_) return typed(['block', writeVar(pushed)], 'void')
+      const readVar = asF64(emit(arr)), vv = elemStoredValue(arr, vals[0])
+      const moved = persistBindingPtr(arr, ['call', '$__arr_push1', ['i64.reinterpret_f64', cloneIR(readVar)], vv])
+      if (void_) return typed(['block', moved], 'void')
       return typed(['block', ['result', 'f64'],
-        writeVar(pushed),
+        moved,
         ['f64.convert_i32_s', ['i32.load', ['i32.sub',
           ['call', '$__ptr_offset', ['i64.reinterpret_f64', readVar]], ['i32.const', 8]]]]], 'f64')
     }
@@ -1946,15 +1943,7 @@ export default (ctx) => {
     const t = temp('pp'), len = tempI32('pl')
     // The pointer may relocate on grow: a named receiver is rebound to it (an
     // expression receiver reaches the moved buffer through forwarding).
-    const writeBack = (body) => {
-      if (typeof arr !== 'string') return
-      if (ctx.func.boxed?.has(arr))
-        body.push(['f64.store', ['local.get', `$${ctx.func.boxed.get(arr)}`], ['local.get', `$${t}`]])
-      else if (ctx.scope.globals.has(arr) && !ctx.func.locals?.has(arr))
-        body.push(['global.set', `$${arr}`, ['local.get', `$${t}`]])
-      else
-        body.push(['local.set', `$${arr}`, ['local.get', `$${t}`]])
-    }
+    const writeBack = (body) => { if (typeof arr === 'string') body.push(persistBindingPtr(arr, ['local.get', `$${t}`])) }
     // A receiver read from a slot — a field of fixed layout (`o.xs`), an
     // element of a known array at a variable or literal index (`rows[i]`) —
     // is rebound there when a grow moves it, as a named one is: `o.xs = o.xs`,

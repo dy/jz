@@ -2815,3 +2815,38 @@ test('from: a map function that is undefined at run time is none', () => {
   const want = oracle(src).f()
   for (const optimize of levels(0, 2, 3)) is(jz(src, { optimize }).exports.f(), want, `O${optimize}`)
 })
+
+// A push past an array's room moves it, and the name pushed to follows: where a call may meet a function the array
+// holds under `push` (its receiver is asked ahead of the call), and only while the name still holds that array (an
+// argument may give it another; ECMA-262 13.3.6.1 reads the receiver first).
+test('push: a name follows the array it moved, and no other', () => {
+  const src = `const pool = [[], [], {}], names = ['push', 'q', 'pop', 'unshift', 'splice']
+    export const mark = (i, k) => { const f = (...a) => a.length + 100; pool[i][names[k]] = f; return typeof pool[i][names[k]] }
+    export const viaPool = (i, n) => { const a = pool[i]; return a.push(n) }
+    let mut = [], mod = []; const twice = (v) => v * 2, sum = (xs) => { let s = 0; for (let i = 0; i < xs.length; i++) s = (s * 3 + xs[i]) % 1009; return s }
+    const swap = (x) => { if (x === 4) mod = [7]; return x }
+    ` + Object.values({
+    local: `let per = [0]; for (let i = 0; i < n; i++) per.push([i]); let s = 0; for (let i = 1; i < per.length; i++) s += per[i][0]; return s`,
+    constant: `const per = []; for (let i = 0; i < n; i++) per.push({ i, s: [i] }); let s = 0; for (const { i, s: [t] } of per) s += i * 3 + t; return s + per.length`,
+    held: `const per = []; for (let i = 0; i < n; i++) per.push(twice(i), twice(i + 1)); return sum(per)`,
+    captured: `let per = [1]; const add = (v) => { per.push(v) }; for (let i = 0; i < n; i++) { add(i); per.push(-i, i * 2) } return sum(per)`,
+    param: `const fill = (xs, m) => { for (let i = 0; i < m; i++) xs.push(i + 0.5); return xs.length }; const a = [1], k = fill(a, n); return sum(a) + k`,
+    module: `mut = [3]; for (let i = 0; i < n; i++) mut.push(i); return sum(mut)`,
+    open: `let u = [[1], 'a', { v: 1 }][n > 2000 ? 1 : 0]; for (let i = 0; i < n; i++) { u.push(twice(i)); if (i === 4) u = [[2], 'b'][0] } return sum(u)`,
+    'argument gives another': `let per = [], old = per; for (let i = 0; i < n; i++) per.push(i === 4 ? (per = [7], i) : i); return sum(per) * 10000 + sum(old)`,
+    'closure gives another': `let per = [], old = per; const g = (x) => { if (x === 4) per = [7]; return x }; for (let i = 0; i < n; i++) per.push(g(i), 0); return sum(per) * 10000 + sum(old)`,
+    'call gives the module another': `mod = []; const old = mod; for (let i = 0; i < n; i++) mod.push(swap(i)); return sum(mod) * 10000 + sum(old)`,
+    'argument pushes too': `let per = [1]; for (let i = 0; i < n; i++) per.push((per = [i, 2], per.push(9), i)); return sum(per)`,
+    'spread gives another': `let per = [], old = per; const g = (x) => { if (x === 4) per = [7]; return [x, x] }; for (let i = 0; i < n; i++) per.push(...g(i)); return sum(per) * 10000 + sum(old)`,
+    unshift: `let per = [], old = per; const g = (x) => { if (x === 4) per = [7]; return x }; for (let i = 0; i < n; i++) per.unshift(g(i)); return sum(per) * 10000 + sum(old)`,
+    splice: `let per = [], old = per; const g = (x) => { if (x === 4) per = [7]; return x }; for (let i = 0; i < n; i++) per.splice(0, 0, g(i)); return sum(per) * 10000 + sum(old)`,
+    'element past the end': `let per = [], old = per; const g = (x) => { if (x === 4) per = [7]; return x }; for (let i = 0; i < n; i++) per[per.length] = g(i); return sum(per) * 10000 + sum(old)`,
+  }).map((body, i) => `export const f${i} = (n) => { ${body} }`).join('\n')
+  const count = 15
+  for (const optimize of levels(0, 1, 2, 'size', 'speed')) for (const marks of [[], [[1, 0], [0, 3], [0, 4]]]) {
+    const got = jz(src, { optimize }).exports, want = oracle(src)
+    for (const [i, k] of marks) is(got.mark(i, k), want.mark(i, k))
+    if (marks.length) is(got.viaPool(1, 5), want.viaPool(1, 5), 'the array\'s own push')
+    for (let i = 0; i < count; i++) is([1, 6, 40, 700].map(n => got[`f${i}`](n)), [1, 6, 40, 700].map(n => want[`f${i}`](n)), `f${i}, O${optimize}, ${marks.length} own`)
+  }
+})

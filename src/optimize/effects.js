@@ -45,6 +45,7 @@ const LEAVES = new Set(['return', 'return_call', 'return_call_indirect', 'return
  *            method: the solve keeps such a row whole)
  *   log      it writes only the runtime's own records, which hold no program value
  *   throw    it never returns (its body shows it; this is for a pass that asks with no module)
+ *   program  it calls a function of the program (its body shows it; the same)
  *   null     nothing beyond its body
  */
 export const HELPERS = [
@@ -73,6 +74,7 @@ export const HELPERS = [
   ['$__str_hash', 'log', 'writes only a built string\'s hash cell, a memo of code units that never change, which every reader computes where it reads 0'],
   ['$__root', 'log', 'writes the roots\' log made as the module starts'],
   ['$__throw_*', 'throw', 'throws the runtime\'s error'],
+  ['$__closure_call*', 'program', 'calls the closure it is handed'],
 ]
 const EXACT = new Map(), PREFIXES = []
 for (const e of HELPERS) e[0].endsWith('*') ? PREFIXES.push([e[0].slice(0, -1), e]) : EXACT.set(e[0], e)

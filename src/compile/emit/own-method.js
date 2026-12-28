@@ -7,16 +7,14 @@
  *
  * @module compile/emit/own-method
  */
-import { ctx, inc, PTR, LAYOUT, OPTF } from '../../ctx.js'
-import { typed, asF64, asI64, ptrTypeEq, boxedPtrTypeEq, ptrOffsetIR, block64, temp, tempI32, undefExpr, TOMB_NAN, UNDEF_NAN } from '../../ir.js'
+import print from 'watr/print'
+import { ctx, inc, PTR, LAYOUT } from '../../ctx.js'
+import { typed, asF64, asI64, ptrTypeEq, block64, temp, tempI64, TOMB_NAN, UNDEF_NAN } from '../../ir.js'
 import { emit } from '../../bridge.js'
 import { strHashLiteral } from '../../../module/collection.js'
-import { i64Hex } from '../../../layout.js'
-import { VAL } from '../../reps.js'
+import { BOX_TAG0 } from '../../../layout.js'
 import { K, hasTag } from '../../summary/kind.js'
-
-const TAG_MASK_HEX = i64Hex(BigInt(LAYOUT.TAG_MASK) << BigInt(LAYOUT.TAG_SHIFT))
-const STRING_TAG_HEX = i64Hex(BigInt(PTR.STRING) << BigInt(LAYOUT.TAG_SHIFT))
+import { unbounded } from '../../summary/contract.js'
 
 /** Whether an expression's value, of kind `k` (summary/kind.js), may own a function under the name of a builtin's method: one of the
  *  program's stores gives such a value one, or a slot of some object's layout. The modules its lookup reads come with the
@@ -29,54 +27,62 @@ export function mayOwnMethod(name, k) {
 
 /** An own property named like a builtin shadows it (ES2024 10.1.8.1): the
  *  receiver `objIR`'s own `name` where it holds a closure yields
- *  `onOverride($p, $o)`, else `onFallback($o)` (both f64). A number or a string
- *  owns no such property (string writes drop, module/collection.js). Neither
- *  does an array whose word before its header is zero, here or in the global
- *  table (`__dyn_get_expr_t` reads the same word), so a plain array reaches
- *  the builtin without a lookup: a `push` through a receiver of no known kind
- *  paid a key hash and a probe per element. The rest look the key up prehashed,
- *  and a layout that holds the key is a slot load (optimize/devirt.js).
- *  A receiver of the known kind `vt` is asked only what its kind leaves open:
- *  the zero word of an array, nothing of the others. */
-export function sidecarOverride(objIR, name, onOverride, onFallback, vt = null) {
-  const o = temp('vo'), p = temp('vp')
-  const box = () => typed(['local.get', `$${o}`], 'f64')
-  const bits = () => ['i64.reinterpret_f64', ['local.get', `$${o}`]]
-  const key = asI64(emit(['str', name]))
-  let probe
-  // Without the collection module no value has own properties: its stub misses.
-  // The size tier keeps one call a site (it builds no slot loads either).
-  if (ctx.core.stdlib.__dyn_get_expr_t_h && !ctx.transform.optimize?.leanRuntime) {
-    inc('__dyn_get_expr_t_h')
-    const call = ['call', '$__dyn_get_expr_t_h', bits(), key,
-      ['i32.wrap_i64', ['i64.and', ['i64.shr_u', bits(), ['i64.const', LAYOUT.TAG_SHIFT]], ['i64.const', LAYOUT.TAG_MASK]]],
-      ['i32.const', strHashLiteral(name)]]
-    if ((ctx.transform.optFlags & OPTF.devirtDynProps) && !ctx.func._schemaSpecSlow) call.dvProp = name
-    const base = tempI32('vb')
-    probe = vt && vt !== VAL.ARRAY ? ['f64.reinterpret_i64', call] : ['if', ['result', 'f64'],
-      ['if', ['result', 'i32'], boxedPtrTypeEq(box(), PTR.ARRAY),
-        ['then', ['local.set', `$${base}`, ptrOffsetIR(box(), VAL.ARRAY)],
-          ['if', ['result', 'i32'], ['i32.ge_u', ['local.get', `$${base}`], ['i32.const', 16]],
-            ['then', ['i64.eqz', ['i64.load', ['i32.sub', ['local.get', `$${base}`], ['i32.const', 16]]]]],
-            ['else', ['i32.const', 0]]]],
-        ['else', ['i32.const', 0]]],
-      ['then', undefExpr()],
-      ['else', ['f64.reinterpret_i64', call]]]
-  } else {
-    inc('__dyn_get_expr')
-    probe = ['f64.reinterpret_i64', ['call', '$__dyn_get_expr', bits(), key]]
-  }
+ *  `onOverride($p, $o)` (`p` its bits), else `onFallback($o)` (both f64). */
+export function sidecarOverride(objIR, name, onOverride, onFallback) {
+  const o = temp('vo'), p = tempI64('vp')
   return block64(
     ['local.set', `$${o}`, asF64(objIR)],
-    ['local.set', `$${p}`, vt ? probe : ['if', ['result', 'f64'],
-      ['i32.and', ['f64.ne', box(), box()],
-        ['i64.ne', ['i64.and', bits(), ['i64.const', TAG_MASK_HEX]], ['i64.const', STRING_TAG_HEX]]],
-      ['then', probe],
-      ['else', undefExpr()]]],
-    ['if', ['result', 'f64'],
-      ptrTypeEq(['local.get', `$${p}`], PTR.CLOSURE),
-      ['then', onOverride(p, o)],
-      ['else', onFallback(o)]])
+    ['local.set', `$${p}`, heldFunction(['i64.reinterpret_f64', ['local.get', `$${o}`]], name)],
+    ['if', ['result', 'f64'], ['i64.eqz', ['local.get', `$${p}`]],
+      ['then', onFallback(o)],
+      ['else', onOverride(p, o)]])
+}
+
+/** The bits of the function the value `bits` holds of its own under `name`, zero where it holds none: one function of the
+ *  module a name, which every call that may reach such a member asks. With `hosts` a host object answers with the host's
+ *  method of the name; without `own` it alone is asked. */
+export function heldFunction(bits, name, { own = true, hosts = false } = {}) {
+  const fn = `__${own ? 'own' : ''}${hosts ? 'host' : ''}_${name}`
+  if (ctx.core.stdlib[fn] == null) {
+    const key = print(asI64(emit(['str', name])))
+    // (stated: the start code builds the layouts' keys for what the module is known to look up, before any text is made)
+    ctx.core.stdlibDeps[fn] = [...(own ? ['__dyn_get_expr_t_h', '__ptr_offset'] : []), ...(hosts ? ['__ext_method'] : [])]
+    ctx.core.stdlib[fn] = () => heldFunctionWat(fn, name, key, own, hosts)
+  }
+  inc(fn)
+  return ['call', `$${fn}`, bits]
+}
+
+// A Number or a string owns no property (string writes drop, module/collection.js), nor does an array whose word before
+// its header is zero, here or in the global table (`__dyn_get_t_h` reads the same word). A record's layout that holds the
+// key says where its value stands (the layouts are all known by the time the text is asked for); the rest look it up.
+function heldFunctionWat(fn, name, key, own, hosts) {
+  const none = '(return (i64.const 0))', is = (tag) => `(i32.eq (local.get $t) (i32.const ${tag}))`
+  const rows = own && !ctx.transform.optimize?.leanRuntime ? ctx.schema._byProp?.get(name) ?? [] : []
+  const holds = ({ id }) => { const k = ctx.summary?.fieldKind(id, name); return k == null || hasTag(k, K.CLOSURE) || unbounded(k) }
+  const lo = rows[0]?.id, span = rows.length ? rows[rows.length - 1].id - lo + 1 : 0
+  const slots = [...new Set(rows.filter(holds).map(r => r.slot))], to = new Array(span).fill('$rest')
+  for (const r of rows) to[r.id - lo] = holds(r) ? `$s${r.slot}` : '$none'
+  const table = !span || span > rows.length * 4 + 16 ? '' : `(if ${is(PTR.OBJECT)} (then
+      (block $rest (block $none ${slots.map(i => `(block $s${i}`).join(' ')}
+        (br_table ${to.join(' ')} $rest (i32.sub (i32.wrap_i64 (i64.and (i64.shr_u (local.get $o) (i64.const ${LAYOUT.AUX_SHIFT})) (i64.const ${LAYOUT.AUX_MASK}))) (i32.const ${lo})))
+        ${slots.reverse().map(i => `) (local.set $v (i64.load offset=${i * 8} (i32.wrap_i64 (local.get $o)))) (br $found)`).join('\n        ')}) ${none})))`
+  return `(func $${fn} (param $o i64) (result i64)
+    (local $v i64) (local $t i32)
+    (local.set $t (i32.sub (i32.wrap_i64 (i64.shr_u (local.get $o) (i64.const ${LAYOUT.TAG_SHIFT}))) (i32.const ${BOX_TAG0})))
+    (if (i32.gt_u (local.get $t) (i32.const ${LAYOUT.TAG_MASK})) (then ${none}))
+    (block $found
+      ${hosts ? `(if ${is(PTR.EXTERNAL)} (then (local.set $v (call $__ext_method (local.get $o) ${key})) (br $found)))` : ''}
+      ${!own ? none : `(if ${is(PTR.STRING)} (then ${none}))
+      (if ${is(PTR.ARRAY)} (then
+        (local.set $t (call $__ptr_offset (local.get $o)))
+        (if (i32.ge_u (local.get $t) (i32.const 16)) (then (if (i64.eqz (i64.load (i32.sub (local.get $t) (i32.const 16)))) (then ${none}))))
+        (local.set $t (i32.const ${PTR.ARRAY}))))
+      ${table}
+      (local.set $v (call $__dyn_get_expr_t_h (local.get $o) ${key} (local.get $t) (i32.const ${strHashLiteral(name)})))`})
+    (local.set $t (i32.wrap_i64 (i64.shr_u (local.get $v) (i64.const ${LAYOUT.TAG_SHIFT}))))
+    (select (local.get $v) (i64.const 0) (i32.eq ${ctx.linkDemand.external
+      ? `(i32.or (local.get $t) (i32.const 1)) (i32.const ${BOX_TAG0 + PTR.EXTERNAL})` : `(local.get $t) (i32.const ${BOX_TAG0 + PTR.CLOSURE})`})))`
 }
 
 export function defineOwnMethodOps() {

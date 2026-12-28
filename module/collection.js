@@ -232,7 +232,8 @@ const tableProbe = (base, vt, ret, insert = false) => (recv, key, ...rest) => {
   // (the size tier may collapse it into the general key's form, stdlib-pull.js collapseTwins)
   inc(name)
   if (ctx.transform.optimize?.leanRuntime) inc(base + '_o')
-  const c = ['call', `$${name}`, off, asI64(storedValue(key)), ...rest.map(v => asI64(storedValue(v)))]
+  // (a value left out is undefined)
+  const c = ['call', `$${name}`, off, asI64(storedValue(key)), ...rest.map(v => asI64(storedValue(v === undefined ? [, undefined] : v)))]
   if (ret === 'i64') return typed(['f64.reinterpret_i64', c], 'f64')
   if (ret === 'i32') return typed(['f64.convert_i32_s', c], 'f64')
   return typed(['block', ['result', 'f64'], c, void_ ? ['f64.const', 0] : asF64(emit(recv))], 'f64')

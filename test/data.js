@@ -8,6 +8,9 @@ import { BIGINT_TYPED_STORE_CALLS, BIGINT_TYPED_STORE_CATCH_SOURCE, BIGINT_TYPED
 import { cases, oracle, compileInProcess, jz, jzWat, compile, funcWat } from './util.js'
 import parseWat from 'watr/parse'
 
+// A read by name at run time, or the question whether a value holds a function of its own under a builtin's name
+const ASKS = /__dyn_get_(?:expr|any)|\$__own(?:host)?_/
+
 // Prepared method readers can own the generic fallback for a source read.
 // Follow actual direct/tail calls, never an unrelated helper elsewhere in WAT.
 const dynamicReadIn = wat => {
@@ -4092,8 +4095,8 @@ test('receiver kinds: a forwarded, genuinely monomorphic array param is trusted 
   `
   const wat = String(compile(src, { optimize: false, wat: true }))
   const extractBody = (fname) => funcWat(wat, fname)
-  ok(!/__dyn_get_(?:expr|any)/.test(extractBody('uleb')), "O0: uleb's forwarded, genuinely-monomorphic array param keeps direct array codegen — no shadow probe")
-  ok(/__dyn_get_(?:expr|any)/.test(extractBody('pushInto')), 'O0: pushInto (exported, genuinely unprovable) DOES get the shadow probe — confirms the probe machinery is live in this exact compiled unit, so the uleb result above is not vacuous')
+  ok(!ASKS.test(extractBody('uleb')), "O0: uleb's forwarded, genuinely-monomorphic array param keeps direct array codegen — no shadow probe")
+  ok(ASKS.test(extractBody('pushInto')), 'O0: pushInto (exported, genuinely unprovable) DOES get the shadow probe — confirms the probe machinery is live in this exact compiled unit, so the uleb result above is not vacuous')
   is(jz(src, { optimize: false }).exports.useIt(), 9, 'O0: uleb(300) ULEB128-encodes to 2 bytes (0xAC,0x02) — .length=2, plus useClosure()=7')
 })
 
@@ -4126,7 +4129,7 @@ test('receiver kinds: a forwarded param stays untrusted when its OWN source is g
   `
   const wat = String(compile(src, { optimize: false, wat: true }))
   const body = funcWat(wat, 'sink')
-  ok(/__dyn_get_(?:expr|any)/.test(body), "O0: sink's buf param stays runtime-dispatched — the wider census still catches the genuine polymorphism reaching it through forward, not just the ordering artifact the positive pin above fixes")
+  ok(ASKS.test(body), "O0: sink's buf param stays runtime-dispatched — the wider census still catches the genuine polymorphism reaching it through forward, not just the ordering artifact the positive pin above fixes")
   for (const optimize of levels(false, 2, 3)) {
     // makeHijack's object has no .length — buf.length legitimately reads
     // undefined -> NaN through the real (runtime-dispatched) property read,
@@ -4472,7 +4475,7 @@ test('object passed as a parameter: a param that is only READ keeps its direct (
   is(jz(src, { optimize: false }).exports.main(), 15, 'O0: sum of a literal-array argument through a read-only parameter')
   const wat = String(compile(src, { optimize: false, wat: true }))
   const body = funcWat(wat, 'sumArr')
-  ok(!/__dyn_get_(?:expr|any)/.test(body), 'O0: sumArr never probes for an own-property shadow — a.length/a[i] compile straight through')
+  ok(!ASKS.test(body), 'O0: sumArr never probes for an own-property shadow — a.length/a[i] compile straight through')
   ok(/(?:i32|f64)\.const 5/.test(body), 'O0: unanimous caller length lowers directly to a constant')
 })
 
@@ -4583,10 +4586,10 @@ test('object read via a parameter: a method call asks for an own member where th
   const extractBody = (wat) => funcWat(wat, 'firstCode')
   const provenBody = extractBody(String(compile(provenSrc, { optimize: false, wat: true })))
   const unprovenBody = extractBody(String(compile(unprovenSrc, { optimize: false, wat: true })))
-  ok(!/__dyn_get_(?:expr|any)/.test(provenBody), 'O0: a call-site-proven (paramReps) string param keeps direct STRING dispatch — no shadow probe inserted')
+  ok(!ASKS.test(provenBody), 'O0: a call-site-proven (paramReps) string param keeps direct STRING dispatch — no shadow probe inserted')
   ok(/ccbase/.test(provenBody), 'O0: the proven param still reaches the SSO/heap charCodeAt fast decoder')
-  ok(!/__dyn_get_(?:expr|any)/.test(unprovenBody) && /__throw_not_callable/.test(unprovenBody), 'O0: a param of any kind asks whether it is a string, and for no own member: the program gives none that name')
-  ok(/__dyn_get_(?:expr|any)/.test(extractBody(String(compile(ownSrc, { optimize: false, wat: true })))), 'O0: a param an array with its own `charCodeAt` reaches gets the own-property shadow probe')
+  ok(!ASKS.test(unprovenBody) && /__throw_not_callable/.test(unprovenBody), 'O0: a param of any kind asks whether it is a string, and for no own member: the program gives none that name')
+  ok(ASKS.test(extractBody(String(compile(ownSrc, { optimize: false, wat: true })))), 'O0: a param an array with its own `charCodeAt` reaches gets the own-property shadow probe')
   for (const optimize of levels(false, 2, 3)) {
     const { main } = jz(ownSrc, { optimize }).exports
     is([main('ab'), main('')], [99, 10], `O${optimize || 0}: the string's own code, the array's own member`)
@@ -4634,7 +4637,7 @@ test('closed computed-dispatch table: a member forwarded into a named function g
   `
   const closedWat = String(compile(closedSrc, { optimize: false, wat: true }))
   const escapedWat = String(compile(escapedSrc, { optimize: false, wat: true }))
-  ok(!/__dyn_get_(?:expr|any)|__throw_not_callable/.test(funcWat(closedWat, 'push2')), "O0: push2's buf param, forwarded through a closed HANDLER table member reached only by computed dispatch, keeps direct array codegen — no shadow probe, no test of its kind")
+  ok(!/__dyn_get_(?:expr|any)|\$__own(?:host)?_|__throw_not_callable/.test(funcWat(closedWat, 'push2')), "O0: push2's buf param, forwarded through a closed HANDLER table member reached only by computed dispatch, keeps direct array codegen — no shadow probe, no test of its kind")
   ok(/__throw_not_callable/.test(funcWat(escapedWat, 'push2')), 'O0: identical shape, but HANDLER also reaches the host — push2 asks at run time whether its buf is an array, confirms the fix never guesses through an unsafe receiver')
   for (const optimize of levels(false, 2, 3)) {
     is(jz(closedSrc, { optimize }).exports.main(), 2, `O${optimize || 0}: closed-table computed dispatch still computes the correct value (push2 pushes 5 then 6)`)
@@ -4688,7 +4691,7 @@ test('closed computed-dispatch table: an unresolvable SIBLING argument no longer
     }
   `
   const wat = String(compile(src, { optimize: false, wat: true }))
-  ok(!/__dyn_get_(?:expr|any)/.test(funcWat(wat, 'grab')), "O0: grab's buf param (2nd position) proves ARRAY and keeps direct codegen even though its sibling argument (lookup(idx, list)) only resolves through a genuinely-unknown body-local — one unresolvable position no longer poisons the whole synthesized call")
+  ok(!ASKS.test(funcWat(wat, 'grab')), "O0: grab's buf param (2nd position) proves ARRAY and keeps direct codegen even though its sibling argument (lookup(idx, list)) only resolves through a genuinely-unknown body-local — one unresolvable position no longer poisons the whole synthesized call")
   for (const optimize of levels(false, 2, 3))
     is(jz(src, { optimize }).exports.main(), 1, `O${optimize || 0}: list.shift() empties the array (idx=7, list=[]), lookup(7,[]) is undefined, grab pushes it once — computes the JS-correct length regardless of which positions the census could prove`)
 })
@@ -4717,7 +4720,7 @@ test('closed computed-dispatch table: a member reached by a SHORT outer call dec
     }
   `
   const wat = String(compile(src, { optimize: false, wat: true }))
-  ok(!/__dyn_get_(?:expr|any)/.test(funcWat(wat, 'write')), "O0: write's buf param, fed only by relay's own if(out)-guarded internal call, proves ARRAY and keeps direct codegen — relay.out stays clean because the SHORT 2-arg call from `short`/`b` (relay's own out unsuppliable there) is declined outright instead of poisoning relay.out with a false 'missing, no default' fact")
+  ok(!ASKS.test(funcWat(wat, 'write')), "O0: write's buf param, fed only by relay's own if(out)-guarded internal call, proves ARRAY and keeps direct codegen — relay.out stays clean because the SHORT 2-arg call from `short`/`b` (relay's own out unsuppliable there) is declined outright instead of poisoning relay.out with a false 'missing, no default' fact")
   for (const optimize of levels(false, 2, 3))
     is(jz(src, { optimize }).exports.main(), 3, `O${optimize || 0}: instr(a) pushes 5 into out and 5 into scratch (out.length=1, scratch.length=1); short(b) pushes 9 into out with no 3rd arg, out param undefined so write never runs (out.length=2) — total scratch(1)+out(2)=3, JS-correct regardless of which positions the census could prove`)
 })
@@ -4767,7 +4770,7 @@ test('receiver kinds: a `.`-property read chained off a proven array-element rea
     }
   `
   const wat = String(compile(src, { optimize: false, wat: true }))
-  ok(!/__dyn_get_(?:expr|any)/.test(funcWat(wat, 'grab')), "O0: grab's list param, fed rows[i].items (an array-element read chained with a property), proves ARRAY and keeps direct array codegen")
+  ok(!ASKS.test(funcWat(wat, 'grab')), "O0: grab's list param, fed rows[i].items (an array-element read chained with a property), proves ARRAY and keeps direct array codegen")
   for (const optimize of levels(false, 2, 3))
     is(jz(src, { optimize }).exports.useArrElem(), 40, `O${optimize || 0}: rows[1].items[0] === 40, JS-correct`)
 })
@@ -4784,7 +4787,7 @@ test('receiver kinds: unrelated records share storage without poisoning call arg
     export function pick(flag) { return (flag ? B : A).items }
   `
   const wat = String(compile(src, { optimize: false, wat: true }))
-  ok(!/__dyn_get_(?:expr|any)/.test(funcWat(wat, 'grab')), 'grab receives only A.items, a proven array')
+  ok(!ASKS.test(funcWat(wat, 'grab')), 'grab receives only A.items, a proven array')
   const { useA, pick } = jz(src, { optimize: false }).exports
   is(useA(), 20)
   is(pick(1), 'oops')
@@ -4988,7 +4991,7 @@ test('DictKindIndex: `??=`/`||=`/`&&=` fold their RHS the same as a plain `=` wr
     export function otherUse(o, k) { return useUnproven(o, k) }
   `
   const wat = String(compile(src, { optimize: false, wat: true }))
-  ok(!/__dyn_get_(?:expr|any)/.test(funcWat(wat, 'id')), "O0: id's list param proves ARRAY even though its target's `meta` key is only ever ??='d, never poisoning the OTHER, unrelated `type` key")
+  ok(!ASKS.test(funcWat(wat, 'id')), "O0: id's list param proves ARRAY even though its target's `meta` key is only ever ??='d, never poisoning the OTHER, unrelated `type` key")
   for (const optimize of levels(false, 2, 3))
     is(jz(src, { optimize }).exports.main(), 9, `O${optimize || 0}: JS-correct through the ??= write`)
 })
@@ -5010,7 +5013,7 @@ test('DictKindIndex: an alias through a function that returns its argument is th
     export function otherUse(o, k) { return useUnproven(o, k) }
   `
   const wat = String(compile(src, { optimize: false, wat: true }))
-  ok(!/__dyn_get_(?:expr|any)/.test(funcWat(wat, 'id')), "O0: leak() returns its argument, so `alias` and `ctx` are one array in the summary: `alias.type = [5]` reaches ctx.type, an array still, direct codegen")
+  ok(!ASKS.test(funcWat(wat, 'id')), "O0: leak() returns its argument, so `alias` and `ctx` are one array in the summary: `alias.type = [5]` reaches ctx.type, an array still, direct codegen")
   is(jz(src, { optimize: false }).exports.main(), 5, 'O0: JS-correct')
 })
 
@@ -5032,8 +5035,8 @@ test('DictKindIndex negative: a same-key kind disagreement declines only that ke
     export function otherUse(o, k) { return useUnproven(o, k) }
   `
   const wat = String(compile(src, { optimize: false, wat: true }))
-  ok(/__dyn_get_(?:expr|any)/.test(funcWat(wat, 'idA')), "O0: idA reads ctx.type, the KEY a conditional write disagrees with — must decline (precise, per-key poison, never guess)")
-  ok(!/__dyn_get_(?:expr|any)/.test(funcWat(wat, 'idB')), 'O0: idB reads ctx.func, a SIBLING key of the SAME target that never disagreed — must stay clean, proving the poison is per-key, not whole-target')
+  ok(ASKS.test(funcWat(wat, 'idA')), "O0: idA reads ctx.type, the KEY a conditional write disagrees with — must decline (precise, per-key poison, never guess)")
+  ok(!ASKS.test(funcWat(wat, 'idB')), 'O0: idB reads ctx.func, a SIBLING key of the SAME target that never disagreed — must stay clean, proving the poison is per-key, not whole-target')
 })
 
 test('DictKindIndex: a non-constant (reassignable) source object: the read of a never-written key is absent', () => {
@@ -5079,7 +5082,7 @@ test('DictKindIndex: pass-order-independent — swapping the target/reader decla
   // (at level 3 id() inlines into main's export entry: the read is there)
   const bodies = perms.map(src => funcWat(String(compile(src, { optimize: 3, wat: true })), 'id', 'main'))
   ok(bodies.every(b => b === bodies[0]), "O3: id()'s compiled body is byte-identical across every declaration-order permutation of SECTION/ctx/id/assemble")
-  ok(!/__dyn_get_(?:expr|any)/.test(bodies[0]), 'O3: and the census genuinely resolved (no shadow probe), not vacuously identical because every permutation declined equally')
+  ok(!ASKS.test(bodies[0]), 'O3: and the census genuinely resolved (no shadow probe), not vacuously identical because every permutation declined equally')
 })
 
 // Each was re-run against MAIN's own fix (not the branch's) at every optimize level

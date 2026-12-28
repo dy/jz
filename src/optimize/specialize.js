@@ -62,7 +62,7 @@
 
 import { integerPlan } from './int-narrow.js'
 import { plainNaN, conditional, boundOf, boxBits, constBits, pure, testedProduct, LIMIT } from './int-range.js'
-import { mathKernel } from './effects.js'
+import { helperKind, mathKernel } from './effects.js'
 import { IR_FULL, kernelLoopIR } from '../growth.js'
 import { TOMB_NAN, atomNanHex, ATOM } from '../../layout.js'
 import { shareFacts } from '../ir.js'
@@ -109,7 +109,7 @@ const handsOn = (holder, n) => !!holder && (CALLS.has(holder[0]) || holder[0] ==
 const quiet = name => mathKernel(name) || name === '$__to_int32' || name === '$__rem' || name === '$__ptr_offset_fwd' || /^\$__(alloc|mkptr|is_)/.test(name)
 const calls = n => n[0] === 'call' || n[0] === 'return_call' ? !(typeof n[1] === 'string' && quiet(n[1])) : n[0] === 'call_indirect' || n[0] === 'call_ref'
 // A call to a function of the program, by its name or through a table: none of the runtime's.
-const callsProgram = n => isArr(n) && ((n[0] === 'call' || n[0] === 'return_call') && typeof n[1] === 'string' && !n[1].startsWith('$__') && !quiet(n[1]) ||
+const callsProgram = n => isArr(n) && ((n[0] === 'call' || n[0] === 'return_call') && typeof n[1] === 'string' && (!n[1].startsWith('$__') && !quiet(n[1]) || helperKind(n[1]) === 'program') ||
   n[0] === 'call_indirect' || n[0] === 'call_ref' || n[0] === 'return_call_indirect' || n[0] === 'return_call_ref' || n.some(callsProgram))
 // Whether a read's test holds the chase: the read of a plain array, whose element is of any kind. Past
 // its guard such an element is what it was unless the emitter marked it a Number's, so the read is

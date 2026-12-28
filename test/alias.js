@@ -106,7 +106,7 @@ test('alias: the kernel is a loop over locals', () => {
       const body = funcWat(text, fn)
       ok(body.length > 0, `${name}: ${fn}`)
       ok(!/call_indirect/.test(body), `${name}: ${fn} calls through no table`)
-      ok(!/\(call \$__alloc|\(call \$__mkptr|\(call \$__dyn_get/.test(body), `${name}: ${fn} makes no object and reads no key`)
+      ok(!/\(call \$__alloc|\(call \$__mkptr|\(call \$__dyn_get|\(call \$__own(?:host)?_/.test(body), `${name}: ${fn} makes no object and reads no key`)
       // a read the literal does not declare is `undefined`, and `undefined || d` is `d`: no value is tested for what kind it is
       ok(!/\(call \$__ptr_offset|\(call \$__is_truthy|i64\.const 47\b/.test(body), `${name}: ${fn} tests no value for its kind`)
     }
@@ -223,7 +223,7 @@ test('alias: a series with its options and one with none are loops over locals',
   }
   if (belowOpt(3)) return
   const text = wat(src, { jzify: true, optimize: 3 })
-  ok(!/\(call \$__alloc|\(call \$__mkptr|\(call \$__dyn_get|call_indirect/.test(text), 'the module makes no object, reads no key and calls through no table')
+  ok(!/\(call \$__alloc|\(call \$__mkptr|\(call \$__dyn_get|\(call \$__own(?:host)?_|call_indirect/.test(text), 'the module makes no object, reads no key and calls through no table')
 })
 
 test('alias: a driver of many loops is not one function', () => {

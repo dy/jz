@@ -3268,7 +3268,7 @@ export default (ctx) => {
         ctx.module.include('collection')
         ctx.module.include('array')
         return sidecarOverride(emit(obj), prop,
-          (p) => ['local.get', `$${p}`],          // READ: yield the override closure value
+          (p) => ['f64.reinterpret_i64', ['local.get', `$${p}`]],   // READ: yield the override closure value
           (o) => asF64(builtin(o)))               // else the arity-≤1 builtin's value
       }
     }

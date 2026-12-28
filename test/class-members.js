@@ -769,7 +769,7 @@ test('classes: a method called off the prototype with its receiver is a direct c
   if (belowOpt(2)) return
   const wat = compile(`class A { constructor(x) { this.x = x } m(a) { return this.x * a } }
     export let f = (n) => { const a = new A(3); let s = 0; for (let i = 0; i < n; i++) s += A.prototype.m.call(a, i); return s }`, { wat: true })
-  ok(!/call_indirect|__dyn_get/.test(funcWat(wat, 'f')), 'no table call and no read by name')
+  ok(!/call_indirect|__closure_call|__dyn_get|\$__own(?:host)?_/.test(funcWat(wat, 'f')), 'no table call and no read by name')
 })
 
 // As a value a prototype is an empty object: a class body's methods are not enumerable (ECMA-262 15.7.14

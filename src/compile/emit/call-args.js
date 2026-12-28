@@ -559,6 +559,55 @@ const passive = n => !Array.isArray(n) || n[0] == null || n[0] === 'str' || n[0]
 // An operand that reads the same after a later argument's effects: a literal
 // or a function expression (a name could be written by one).
 const inert = n => Array.isArray(n) ? n[0] == null || n[0] === 'str' || n[0] === '=>' : typeof n !== 'string'
+/** How many arguments of a call are evaluated once, ahead of the arms a fork lowers the call in: those up to the last
+ *  that computes, whose code would stand in each arm, and in each arm of a call it holds in turn. A literal, a name and
+ *  a function expression stay in place (`blocks`: but a function of statements, whose closure is made once). -1 where
+ *  none computes, or where a list spread ahead of one that does would be walked after it. */
+export function countHeld({ normal, spreads }, blocks = false) {
+  const computes = (n) => !passive(n) || blocks && isBlockFn(n)
+  let n = normal.length
+  while (n > 0 && !computes(normal[n - 1])) n--
+  if (!spreads.length) return n || -1
+  return spreads.length === 1 && n <= spreads[0].pos && (n > 0 || computes(spreads[0].expr)) ? spreads[0].pos : -1
+}
+const isBlockFn = n => isArrow(n) && n[2]?.[0] === '{}'
+
+/** `lower(parsed, setup)` with the first `count` arguments (`countHeld`) and a list spread after them held in
+ *  temporaries, by their names; `setup` evaluates them in order. A name among them is held too: a later argument may
+ *  write it. */
+export function heldArgs(parsed, count, blocks, lower) {
+  if (count < 0) return lower(parsed, [])
+  const setup = [], names = []
+  const hold = (node) => inert(node) && !(blocks && isBlockFn(node)) ? node : holdOperand(node, setup, names)
+  try {
+    const normal = parsed.normal.map((node, i) => i < count ? hold(node) : node)
+    return lower({ ...parsed, normal, spreads: parsed.spreads.map(s => ({ ...s, expr: hold(s.expr) })) }, setup)
+  } finally { releaseOperands(names) }
+}
+
+/** `lower(parsed, setup)` with each function written among the arguments held as its closure. */
+export function heldFns(parsed, lower) {
+  const setup = [], names = []
+  try {
+    return lower({ ...parsed, normal: parsed.normal.map(node => isArrow(node) ? holdOperand(node, setup, names) : node) }, setup)
+  } finally { releaseOperands(names) }
+}
+export const isArrow = n => Array.isArray(n) && n[0] === '=>'
+
+// `node`'s value in a temporary that keeps what is known of it, until `releaseOperands`.
+function holdOperand(node, setup, names) {
+  const stored = storedValue(node), word = stored[0] === 'f64.convert_i32_s' && valTypeOf(node) === VAL.NUMBER
+  const value = word ? stored[1] : stored, name = word ? tempI32('arg') : temp('arg')
+  copyReceiverFacts(node, name)
+  // A guarded read or conversion may be narrower than its source kind.
+  if (isNumericIR(value)) (ctx.func.refinements ??= new Map()).set(name, { val: VAL.NUMBER, notNullish: true })
+  ctx.summary?.at(ctx.func.current).alias(name, node, false)
+  setup.push(['local.set', `$${name}`, value])
+  names.push(name)
+  return name
+}
+const releaseOperands = (names) => { for (const name of names) { ctx.summary?.at(ctx.func.current).unalias(name); ctx.func.refinements?.delete(name) } }
+
 const prefixed = (setup, ir) => !setup.length ? ir
   : !ir?.type || ir.type === 'void' ? typed(['block', ...setup, ...flat(ir)], 'void') : behind(setup, ir)
 
@@ -572,22 +621,12 @@ export function withSurplusArgs(nodes, max, lower) {
   let last = nodes.length - 1
   while (last >= max && passive(nodes[last])) last--
   if (last < max) return lower(nodes)
-  const view = ctx.summary?.at(ctx.func.current), setup = [], held = [], operands = []
+  const setup = [], names = []
   try {
-    for (let i = 0; i < max; i++) {
-      const node = nodes[i]
-      if (inert(node)) { operands.push(node); continue }
-      const name = temp('arg'), value = storedValue(node)
-      copyReceiverFacts(node, name)
-      // A guarded read or conversion may be narrower than its source kind.
-      if (isNumericIR(value)) (ctx.func.refinements ??= new Map()).set(name, { val: VAL.NUMBER, notNullish: true })
-      view?.alias(name, node, false)
-      setup.push(['local.set', `$${name}`, value])
-      held.push(name); operands.push(name)
-    }
+    const operands = nodes.slice(0, max).map(node => inert(node) ? node : holdOperand(node, setup, names))
     for (let i = max; i <= last; i++) setup.push(...emitVoid(nodes[i]))
     return prefixed(setup, lower(operands))
-  } finally { for (const name of held) { view?.unalias(name); ctx.func.refinements?.delete(name) } }
+  } finally { releaseOperands(names) }
 }
 
 /** The operands a builtin emitter lowers, its receiver included: its own

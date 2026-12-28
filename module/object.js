@@ -504,7 +504,9 @@ export default (ctx) => {
   // ptr-type dispatch + __hash_has for HASH, dyn_props probe for OBJECT).
   // A boolean, as `in` is (kind-traits BOOL_METHODS; the i32 carrier boxes to
   // true/false where identity is observed).
+  // (a key left out is undefined, whose key is "undefined")
   const stringHasOwn = (obj, key) => {
+    if (key === undefined) key = [, undefined]
     ctx.module.include('collection')
     ctx.module.include('string')
     inc('__str_arr_idx', '__str_length', '__is_str_key', '__to_key', '__key_eq')
@@ -519,6 +521,7 @@ export default (ctx) => {
         ['call', '$__key_eq', ['local.get', `$${k}`], asI64(emit(['str', 'length']))]]], 'i32')
   }
   ctx.core.emit['.hasOwnProperty'] = (obj, key) => {
+    if (key === undefined) key = [, undefined]
     const litKey = Array.isArray(key) && key[0] === 'str' ? String(key[1]) : null
     if (litKey != null) {
       // a literal's own named keys; a spread's are its source's (the probe below)
