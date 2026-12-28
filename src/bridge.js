@@ -9,7 +9,7 @@
  */
 
 import { ctx, emitter, registerName } from './ctx.js'
-import { callWithArgs, typed, block64, undefExpr, asF64, asI32, asI32Sat, asI64, applyBigintRepresentationAction, bigintEraseErr, bigintStrict, carrierF64, carrierF64Narrow, numberCarrierIR, temp, tempI32, toNumF64, isUndef, flatSlotNumber, flatSlotRaw, isPlanRawBigint, readI64, readI64MayUnbox } from './ir.js'
+import { callWithArgs, typed, block64, undefExpr, asF64, asI32, asI32Sat, asI64, applyBigintRepresentationAction, bigintEraseErr, bigintStrict, carrierF64, carrierF64Narrow, numberCarrierIR, taggedBigint, temp, tempI32, toNumF64, isUndef, flatSlotNumber, flatSlotRaw, readI64, fromI64 } from './ir.js'
 import { isUndefinedLiteral } from './ast.js'
 import { REP_EDGE_BOX, REP_EDGE_REJECT, representationStorageWriteAction } from './compile/representation-plan.js'
 import { hasAmbiguousBoolMerge, valTypeOf } from './kind.js'
@@ -46,7 +46,7 @@ export const emitIdentitySafe = (...a) => ctx.bridge.emitIdentitySafe(...a)
 // unguarded clone), module/function.js — this promotion is the fix (MECHANISM
 // A). Formerly local to src/compile/emit-assign.js:42 (the same pattern
 // module/*.js already bridges emit/emitIdentitySafe through).
-const storedValueLegacy = node => hasAmbiguousBoolMerge(node) ? emitIdentitySafe(node) : carrierF64(node, emit(node))
+const storedValueLegacy = node => hasAmbiguousBoolMerge(node) ? emitIdentitySafe(node) : carrierF64(node, taggedBigint(emit(node), node))
 
 /** Plan-driven BigInt twin for tagged ABI slots; BOOL handling stays exactly
  * on storedValue's established path when no BigInt transform is selected. */
@@ -71,17 +71,13 @@ export const storedValue = node => {
 // whose carrier flatStoredValue below decides).
 export const storedValueNarrow = (node) => hasAmbiguousBoolMerge(node) ? emitIdentitySafe(node) : carrierF64Narrow(node, emit(node))
 
-// A write of a flat (SRoA) slot `name.key` takes the slot's own carrier
-// (ir/bigint.js flatSlotRaw): a raw slot the payload, unboxed where the
-// source is tagged; a tagged slot a BigInt boxed, as every ordinary storage
-// slot does, and anything else as the narrow slot takes it: a Number as it comes
-// where every read is a Number's, else with the one NaN (ir/sentinels.js).
+// A write of a flat (SRoA) slot `name.key` takes the slot's own carrier: a raw slot, one of
+// BigInts alone (compile/flat-slots.js flatSlotRaw), the payload, whatever carrier its value comes
+// in; a slot every read of which is a Number's the Number as it comes, a NaN's bits with it;
+// any other the value as every slot of any kind holds it.
 export const flatStoredValue = (name, key, node) => {
-  if (flatSlotRaw(name, key))
-    return readI64MayUnbox(node) ? typed(['f64.reinterpret_i64', readI64(node, emit(node))], 'f64') : storedValueNarrow(node)
-  if (valTypeOf(node) === VAL.BIGINT || isPlanRawBigint(node)) return storedValue(node)
-  const value = storedValueNarrow(node)
-  return flatSlotNumber(name, key) ? value : asF64(numberCarrierIR(node, value))
+  if (flatSlotRaw(name, key)) return fromI64(readI64(node, emit(node)))
+  return flatSlotNumber(name, key) ? storedValueNarrow(node) : storedValue(node)
 }
 
 // Schema storage owns the host decoder's raw-carrier evidence as well as boxing.

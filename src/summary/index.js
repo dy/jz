@@ -68,7 +68,8 @@ import { PROMISE_KEYS } from '../std/async.js'
 import { VAL } from '../reps.js'
 import { typedElementKey, typedCtorName, keepsTypedLength, RECEIVER_TYPED_RESULT_METHODS } from '../typed-provenance.js'
 import { ATOMICS_VALUE_OPS, builtinCalleeVal, methodValType } from '../kind-traits.js'
-import { DBG_INVARIANTS, assertSettled } from '../debug.js'
+import { DBG_INVARIANTS } from '../debug.js'
+import { assertAnswers, assertSettled, noteKind } from './invariants.js'
 import { literalNullish, literalTruthiness } from '../kind/lattice.js'
 import { summaryQueries } from './query.js'
 import { buildResultContracts, unbounded, unboundedPresent } from './contract.js'
@@ -80,9 +81,10 @@ export { CARRIER, PRESENCE, contractVal, unbounded } from './contract.js'
 import {
   K, UNKNOWN, bitOf, TAGS, NULL_BITS, NO_OPTIONS, kind, tagOf, tagsOf, paramOf, hasTag, isNullable,
   ANY, NUMBER, STRING, BOOL, BIGINT, NULLISH, ABSENT, core, orAbsent, join,
-  valOf, kindOfVal, TYPED_CTOR, TYPED_STATIC, isCount, ARRAY_METHODS, OBJECT_PROTO_METHODS, objectProtoResult, NUMBER_OPS, BOOL_OPS,
+  valOf, kindOfVal, TYPED_CTOR, TYPED_STATIC, typedMade, DATA_VIEW, isCount, ARRAY_METHODS, OBJECT_PROTO_METHODS, objectProtoResult, NUMBER_OPS, BOOL_OPS,
   plus, arith, typedStore, typedAux, typedElemKind, typedMethodKind, typedInstance, instanceIds, ofClass, refineAux, logicalMask, selectKind, outsideKind, emptySpreadKind,
-  primArray, keyKind, canonicalNumeric, FUNCTION_MEMBERS, PROTO_NAMES, TYPED_MEMBERS } from './kind.js'
+  primArray, primitiveLacks, keyKind, canonicalNumeric, FUNCTION_MEMBERS, TYPED_MEMBERS, MAP_METHODS, SET_METHODS, UNION_TAGS, builtinUnion, unionPart,
+  OWNERS, BUILTIN_OWNERS, ANY_NAME, LOST_NAME, CELL_TAGS, mayOwn, mayOwnHere, mayName, unknownKind } from './kind.js'
 export { K, UNKNOWN, kind, tagOf, paramOf, isNullable, tagsOf, hasTag, orNull, join, valOf, valsOf, core } from './kind.js'
 
 /** The depth `flat(depth)` flattens to (ToIntegerOrInfinity, at least 0): 1 when
@@ -131,7 +133,6 @@ const IMPLICIT_CALLS = ['valueOf', 'toString', 'toLocaleString', 'toJSON', 'then
 // argument it can see (a thenable's `then` and an iterator's methods have the
 // awaits and the protocol's helpers, answered at their calls)
 const CONVERSION_CALLS = new Set(['valueOf', 'toString', 'toLocaleString', 'toJSON', '@@toPrimitive'])
-const PRIMITIVE_METHODS = new Set([...STRING_METHODS, ...STRING_NUMBER_METHODS, ...STRING_BOOL_METHODS, 'split', 'at', 'charAt', 'match', 'matchAll', 'toString', 'valueOf', 'toLocaleString', 'toFixed', 'toPrecision', 'toExponential', 'toLocaleUpperCase', 'toLocaleLowerCase', 'isWellFormed', 'toWellFormed', 'constructor', 'length'])
 const RANGE_BINARY = new Set(['+', '-', '*', '/', '%'])
 const memberBefore = (a, b) => typeof a === typeof b ? a < b : typeof a === 'number'
 
@@ -173,6 +174,7 @@ export function summarize(ast, options) {
  *  contracts (contract.js) from its settled results. */
 function publish({ facts, unnamedLayouts, contract }) {
   const published = summaryQueries(facts)
+  if (DBG_INVARIANTS) assertAnswers(published, facts, SET_BASE)
   published.unnamedLayouts = unnamedLayouts
   const { funcs, closureCount, certain, returns, exportedNames, dispatcher } = contract
   const { closureSets, closureSetIds, escaped } = facts
@@ -189,10 +191,12 @@ const ARRAY_RESULTS = new Set(['map', 'filter', 'slice', 'concat', 'flat', 'flat
 const STRING_RESULTS = new Set(['slice', 'substring', 'trim', 'trimStart', 'trimEnd', 'toLowerCase', 'toUpperCase', 'padStart', 'padEnd', 'repeat', 'concat', 'charAt', 'at', 'normalize'])
 // Receivers whose methods are the builtins' alone: no program code runs in them but what they are passed.
 const BUILTIN_RECEIVERS = new Set([K.STRING, K.NUMBER, K.BOOL, K.BIGINT, K.TYPED, K.MAP, K.SET, K.DATE, K.REGEX, K.BUFFER])
+// The operators whose value is one of their operands'.
+const ONE_OF = new Set(['||', '&&', '??', '?', '?:', ','])
 // The operators besides `=` and `,` whose value is one of two operands' (a choice's two arms).
 const OPERAND_VALUE = new Set(['||', '&&', '??', '?:'])
 
-function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = () => undefined, classes, accessors = null, hidden = null, exported, imports, hostGlobals = [], moduleGlobals = new Map(), constString = () => null, constStrings = () => null, onLose = null, onOpen = null, discover = false, liftedProp = () => null, guardedClone = () => null, isConst = () => true, hasMethod = () => false, conversions = true, patternGroups = false, byCalls = true }) {
+function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = () => undefined, classes, accessors = null, hidden = null, exported, imports, hostGlobals = [], moduleGlobals = new Map(), constString = () => null, constStrings = () => null, onLose = null, onOpen = null, discover = false, liftedProp = () => null, guardedClone = () => null, isConst = () => true, hasMethod = () => false, conversions = true, patternGroups = false, resizable = false, byCalls = true }) {
   // Numeric entry contracts restart the kind solve. Report its final losses,
   // not the discarded unknown-parameter solve's intermediate escapes, and the
   // arrays its final lengths open.
@@ -288,7 +292,12 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   for (const f of funcs) { funcByName.set(f.name, f); if (exported(f)) exportedNames.add(f.name) }
   let changed = false
 
-  const escapeId = (id) => { if (!escaped.has(id)) { escaped.add(id); changed = true; escape(results.get(id) ?? K.NONE); for (const k of closureProps.get(id)?.values() ?? []) escape(k); escape(closureWild.get(id) ?? K.NONE) } }
+  // Whether a value of several kinds may be a function: one the walk follows has left its sight, but for what emitted code hands
+  // on (a dispatcher's result), or the program meets one no id names: a bound one, an iterator's own, a collection's method read as a value.
+  let loose = false
+  const loosen = () => { if (!loose) { loose = true; changed = true } }
+  const looseFunction = () => { loosen(); return kind(K.CLOSURE) }
+  const escapeId = (id) => { if (!loose && !inDispatcher()) loosen(); if (!escaped.has(id)) { escaped.add(id); changed = true; escape(results.get(id) ?? K.NONE); for (const k of closureProps.get(id)?.values() ?? []) escape(k); escape(closureWild.get(id) ?? K.NONE) } }
   // Members use existing scope keys: names for declared functions, numeric
   // IDs for anonymous closures. Taking a function's address preserves its
   // identity; only an unknown use opens its parameters.
@@ -750,9 +759,9 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   const arrayCell = (k) => (tagOf(k) === K.ARRAY || primArray(k)) && paramOf(k) !== UNKNOWN ? cell(paramOf(k)) : UNKNOWN
   // the array part of a primitive beside an array
   const arrayPart = (k) => kind(K.ARRAY, paramOf(k)) | (k & NULL_BITS)
+  // what a store through a value of kind `k` reaches: of a primitive beside an array, the array
+  const storedInto = (k) => primArray(k) ? arrayPart(k) : k
   const PRIMITIVE_TAGS = [K.NUMBER, K.STRING, K.BOOL, K.BIGINT]
-  // the tags whose union `method` answers kind by kind
-  const BUILTIN_UNION = PRIMITIVE_TAGS.reduce((m, t) => m | bitOf(t), bitOf(K.ARRAY) | bitOf(K.TYPED) | NULL_BITS)
   const dictOrObject = (k) => paramOf(k) !== UNKNOWN && hasTag(k, K.HASH) && tagOf(k) === K.ANY && (k & TAGS & ~NULL_BITS & ~MIXABLE_TAGS) === 0
   const celled = (k) => (tagOf(k) === K.ARRAY || tagOf(k) === K.MAP || tagOf(k) === K.HASH || tagOf(k) === K.SET || dictOrObject(k) || primArray(k)) && paramOf(k) !== UNKNOWN
   const isDict = (k) => celled(k) && hasTag(k, K.HASH)
@@ -842,12 +851,13 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // follow and knows the length. After init: a function the initializers run
   // before the last of those pushes reads the array short of its count, so an
   // array such a function holds under any name is none of these (`short`,
-  // settleInitOrder; the module's own statements read it by what it holds then).
+  // settleAssumed; the module's own statements read it by what it holds then).
   const built = []               // dense cell root → count | LEN_OPEN
   const grown = new Map()        // cell root → { n, name, steady, sites }: init pushes' count, the one name they went through, whether it is a `const`, the pushes
   const short = new Set()        // cell roots a function may hold before the init pushes end
   const unknown = new Set()      // cell roots resized in a way no count follows
   const resizedElsewhere = new Set()   // the same but for the pushes of a function building the array (`builds`)
+  const shortened = new Set()    // cell roots of the arrays something may take elements from (`shorten`)
   const initStored = new Set()   // cell roots the module's own statements store to at or past the count they were constructed with
   let countedDepth = 0           // how many of the paths `branch` counts are counted loops
   // An array a function builds: a literal declared `const` among the
@@ -871,13 +881,28 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   const builds = new Map()       // cell root → { key, pushes: Map(push node → elements) } | null
   const exactTrips = []          // per counted loop being walked: its exact trip count, or -1
   const multiSite = new Set()    // cell roots joining several construction sites
+  // What the walk finds of a node is kept by the node, for the one body the program has. A class's body is walked once a
+  // round for each of its constructions, the bindings apart (`initContexts`): a proof stands where every walk of the round
+  // that met the node made it, and a call answers the join of what they found. `severally` is on in such a body's walks;
+  // `refused` and `answered` hold the round in which a walk of one met the node.
+  let severally = false
+  const keepProof = (proofs, refused, node, holds) => {
+    if (!holds) { proofs.delete(node); if (severally) refused.set(node, numRound) }
+    else if (!severally || refused.get(node) !== numRound) proofs.add(node)
+  }
+  const keepAnswer = (answers, answered, node, k) => {
+    if (!severally) { answers.set(node, k); return }
+    answers.set(node, answered.get(node) === numRound ? join(canon(answers.get(node)), canon(k)) : k)
+    answered.set(node, numRound)
+  }
   // The element reads whose index the walk found inside the receiver's fixed
   // length (a counter's span), by node: the query has no loop in view and
   // reads them present through this set.
-  const presentReads = new Set()
+  const presentReads = new Set(), readsRefused = new Map()
+  const presentRead = (n, holds) => keepProof(presentReads, readsRefused, n, holds)
   // The element reads of an array the reading call built and has not handed
   // out (`buildingRead`), by node: they read the cell's own elements (`ownElems`).
-  const builtReads = new Set()
+  const builtReads = new Set(), builtRefused = new Map()
   // The length an array has once it is built, for the readers that meet it built: a function's
   // `const x = []` grown by counted pushes alone (`builds`) for every reader but its builder, a
   // module's (`grown`) for every function, where none runs ahead of the last push (`short`). A
@@ -897,9 +922,14 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   const wanted = new Set()       // cell roots an index of nonnegative integers met with the count open
   // (an element read this round's walk holds present, where its array's numbers are integers of one hull: its span)
   const readSpans = new Map()
+  // (what each read of a `length` is of, where the read stands: a test ahead of it may hold the name to an array that its
+  // binding's own kind does not tell, `if (Array.isArray(node)) for (let i = 0; i < node.length; i++)`. A join over every walk
+  // of the read, and never taken back: a kind only rises from round to round)
+  const lengthsRead = new Map()   // `['.', x, 'length']` → the kind of x there
+  const noteLength = (n, recv) => { const had = lengthsRead.get(n); if (had !== recv) lengthsRead.set(n, had === undefined ? recv : join(had, recv)) }
   // and the element stores whose index it found a span of integers (a counter's, a parameter's whose every
   // argument is one): where the array's length is fixed, which holds the span, the cell's own store
-  const presentStores = new Set()
+  const presentStores = new Set(), storesRefused = new Map()
   // (and those below the length their array was built to, for the code that meets it built: `steady`, storeAt's `inside`.
   // An array in the table when the solve ends had no store at or past that length, so a verdict once given stands.)
   const steadyStores = new Set()
@@ -938,7 +968,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     spreadSources.set(p, merge(spreadSources.get(p) ?? K.NONE, k))
     return k
   }
-  const lenCell = (arr) => tagOf(core(arr)) === K.ARRAY && paramOf(arr) !== UNKNOWN ? cell(paramOf(arr)) : -1
+  const lenCell = (arr) => { const c = arrayCell(arr); return c === UNKNOWN ? -1 : c }
   // A change of either fact asks for another round: a read kinded under a
   // count that a later statement of the round opens is kinded again. The
   // first cause a counted cell opens by is the advisory's (`onOpen`).
@@ -955,6 +985,10 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   }
   /** The array's length may change: by a counted init push (`counted`) or in a way no count follows. */
   const openLen = (arr, why, counted = false, built = false) => { const c = lenCell(arr); if (c >= 0) { setLen(c, LEN_OPEN, why); if (!counted) unknown.add(c); if (!counted && !built) resizedElsewhere.add(c) } }
+  /** Elements may leave the array `arr` holds: a `pop`, a `shift`, a `splice`, a store to its length or under a name the summary does not know, code it does not see. */
+  const shorten = (arr, why) => { const c = lenCell(arr); if (c >= 0 && !shortened.has(c)) { shortened.add(c); changed = true } openLen(arr, why) }
+  /** Whether what a value of kind `k` holds never has fewer elements than it had: an array nothing takes elements from, a string, a typed array where the program makes no resizable buffer. */
+  const keepsLength = (k) => { const c = lenCell(k), t = tagOf(k); return c >= 0 ? !shortened.has(c) : t === K.NONE || t === K.STRING || t === K.TYPED && !resizable }
   /** The fixed length of the array `arr` holds, -1 where it may change or differ. */
   const fixedLen = (arr) => { const c = lenCell(arr), n = c < 0 ? -1 : lens[c]; return n >= 0 && !(stores.get(c) >= n) ? n : -1 }
   /** The length the array of cell `c` has for the code being walked, where the solve was given one (`steady`); -1 otherwise. */
@@ -1017,7 +1051,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       if (len !== null) return pointRange(len)
       // so is an array's never resized, of a binding never reassigned
       const key = scope === current ? keyOf(e[1]) : null, k = key === null ? null : readKey(key)
-      const n = k != null && tagOf(k) === K.ARRAY && !hasTag(k, K.NULLISH) && !hasTag(k, K.ABSENT) && stable(e[1], scope ?? MODULE) ? fixedLen(k) : -1
+      const n = k != null && tagOf(k) === K.ARRAY && !hasTag(k, K.NULLISH) && !hasTag(k, K.ABSENT) && settled(key) ? fixedLen(k) : -1
       return n >= 0 ? pointRange(n) : null
     }
     if (!SPAN_BINARY.has(op)) return null
@@ -1472,10 +1506,6 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     if (!to || c.from[0] !== c.from[1] || to[0] !== to[1] || by[0] !== by[1] || cutsPass(n[4], false)) return -1
     return Math.max(0, Math.ceil(((c.test[0] === '<' ? to[0] : to[0] + 1) - c.from[0]) / by[0]))
   }
-  /** A loop `for (let i = a; i < x.length; i += c)`, `a` at least 0, whose body leaves
-   *  `i` and `x` alone: the counter and the array whose count bounds it. */
-  // A bound that is a name declared as an array's length and never reassigned
-  // (`const n = coefs.length` then `j < n`) bounds the loop by that array.
   // A declaration the plan versions under a guard (prepare/split-bindings.js
   // versionRest) notes the lower bound the guard proves (`decl.lo`): the
   // binding's hull is that bound to the int32 top, kept while every later
@@ -1510,7 +1540,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   const keepHull = (name, op, value) => {
     const bound = indexBounds.get(name)
     if (bound !== undefined) {
-      const below = op === '=' && Array.isArray(value) && value[0] === '%' && value.length === 3 && typeof value[2] === 'string' && lengthAliasOf(value[2]) === bound && (rangeOf(value[1])?.[0] ?? -1) >= 0
+      const below = op === '=' && Array.isArray(value) && value[0] === '%' && value.length === 3 && lengthOf(value[2], bound) && (rangeOf(value[1])?.[0] ?? -1) >= 0
       if (!below) { boundLost.add(name); indexBounds.delete(name); changed = true }
     }
     const hull = hulls.get(name)
@@ -1537,90 +1567,110 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     loseHull(name)
   }
   const hullWidened = new Set()   // the names an assignment widened the hull of
-  const lengthAliases = new Map()   // binding id → the array binding whose length it holds
-  const lengthAliasOf = (name) => { const key = keyOf(name); return key === null ? null : lengthAliases.get(key) ?? null }
-  const noteLengthAlias = (name, value) => {
-    const key = keyOf(name)
-    if (key === null) return
-    const v = wordOf(value), least = leastLengths(value)
-    if (Array.isArray(v) && v[0] === '.' && v[2] === 'length' && typeof v[1] === 'string') lengthAliases.set(key, v[1]); else lengthAliases.delete(key)
-    if (least) leastAliases.set(key, least); else leastAliases.delete(key)
-  }
-  // (prepare's `x | 0` of a length, or of the least of several)
+  // (prepare's `x | 0` of a length, or of the least of several: at most x where it is above zero)
   const wordOf = (v) => Array.isArray(v) && v[0] === '|' && Array.isArray(v[2]) && v[2][0] == null && v[2][1] === 0 ? v[1] : v
-  // A binding that holds the least of several counts, the bound of a split
-  // loop's main steps (plan/loops.js: `min(B, a.length, n) | 0`, n an array's
-  // length, under `max(…, 0)` where B may be below zero, the term of an array
-  // that may be missing `a != null ? a.length : 0`): a counter from zero or
-  // above below it is below each of those arrays' lengths (where a term is
-  // zero no such counter is).
-  const leastAliases = new Map()   // binding id → the array bindings whose lengths a counter below it is below
   const atMostZero = (e) => Array.isArray(e) && e[0] == null && typeof e[1] === 'number' && e[1] <= 0
-  const leastLengths = (value) => {
-    let v = wordOf(value)
-    if (Array.isArray(v) && v[0] === '()' && v[1] === 'math.max') { const a = argList(v[2]); if (a.length !== 2 || !atMostZero(a[1])) return null; v = a[0] }
-    if (!Array.isArray(v) || v[0] !== '()' || v[1] !== 'math.min') return null
-    const out = []
-    for (const t of argList(v[2])) {
-      let u = wordOf(t)
-      if (Array.isArray(u) && u[0] === '?:' && u.length === 4) u = atMostZero(u[3]) ? wordOf(u[2]) : atMostZero(u[2]) ? wordOf(u[3]) : null
-      if (Array.isArray(u) && u[0] === '.' && u[2] === 'length' && typeof u[1] === 'string') out.push(u[1])
-      else if (typeof u === 'string' && lengthAliasOf(u) !== null) out.push(lengthAliasOf(u))
-    }
-    return out.length ? out : null
+  // The one value a name was given, with the scope it was given in: undefined for a parameter, null for a name given another.
+  const givenOnce = (key) => key === null ? null : definitions[key]
+  /** Whether a name holds one value for its life: a parameter, or a declaration never assigned again. */
+  const settled = (key) => givenOnce(key) !== null
+  const NAME_DEPTH = 8   // (names that name each other end there)
+  const armArrays = new Set()   // the names a guard's arm holds its arrays by (prepare/split-bindings.js: the arm leaves the ones it bounds an index by their lengths)
+  /** Whether `e` is the length of the array the name `arr` holds: `arr.length`, or a name given that once, nothing having taken elements from the array since. */
+  const lengthOf = (e, arr, scope = current ?? MODULE, depth = 0) => {
+    const v = wordOf(e)
+    if (typeof v !== 'string') return Array.isArray(v) && v[0] === '.' && v[2] === 'length' && v[1] === arr
+    const def = depth < NAME_DEPTH ? givenOnce(keyOf(v, scope)) : null
+    if (!def || !lengthOf(def[1], arr, def[0], depth + 1)) return false
+    const key = keyOf(arr)
+    return armArrays.has(arr) || settled(key) && keepsLength(kinds[key] ?? K.NONE)
   }
-  const leastAliasesOf = (name) => { const key = keyOf(name); return key === null ? null : leastAliases.get(key) ?? null }
-  // A length a binding took stands for its array's while nothing after shrinks
-  // or rebinds the array: a statement that may (a call that may run the
-  // program's code or a shrinking method, a store to a length, a delete, an
-  // assignment of the array's name) ends every alias of an array whose length
-  // may change; a fixed one's holds (`const n = a.length; a.pop(); for (i < n)`).
-  const shrinksArrays = (n) => {
-    let may = false
-    const walk = (m) => {
-      if (may || !Array.isArray(m)) return
-      const op = m[0]
-      if (op === '=>') return
-      if ((op === '()' || op === 'new') && !mathCall(m) && !builtinCall(m) && !freshStorage(m)) { may = true; return }
-      if (op === 'delete') { may = true; return }
-      if (MUTATE_OPS.has(op)) {
-        const t = m[1]
-        if (typeof t === 'string' && ([...lengthAliases.values()].includes(t) || [...leastAliases.values()].some(l => l.includes(t)))) { may = true; return }
-        if (Array.isArray(t) && t[0] === '.' && t[2] === 'length') { may = true; return }
-        if (Array.isArray(t) && t[0] === '[]' && literalKeyOf(t[2]) === null && !numberKey(t[2]) && !(Array.isArray(t[2]) && t[2][0] == null && typeof t[2][1] === 'number')) { may = true; return }
-      }
-      for (let i = 1; i < m.length; i++) walk(m[i])
-    }
-    walk(n)
-    return may
-  }
-  // a built-in construction (`new Array(n)`, a typed array of a count) makes storage and runs nothing
-  const FRESH = /^(new\.)?(Array|(Int|Uint|Float|BigInt|BigUint)(8|16|32|64)(Clamped)?Array|ArrayBuffer)$/
-  const freshStorage = (m) => m[0] === '()' && typeof m[1] === 'string' && FRESH.test(m[1]) && argList(m[2]).every(pureOperand)
-  const ownParts = (n) => n[0] === 'for' ? [n[1], n[2], n[3]] : n[0] === 'if' || n[0] === 'while' ? [n[1]]
-    : n[0] === ';' || n[0] === '{}' || n[0] === 'catch' || n[0] === 'finally' || n[0] === 'label' || n[0] === 'export' ? [] : [n]
-  const resizable = (arr) => { const k = nameKind(arr); return k === null || fixedLen(k) < 0 }
-  const endAliases = () => {
-    for (const [key, arr] of lengthAliases) if (resizable(arr)) lengthAliases.delete(key)
-    for (const [key, arrs] of leastAliases) if (arrs.some(resizable)) leastAliases.delete(key)
-  }
-  const lengthBoundedLoop = (n) => {
-    // a test of several pure terms bounds the body by each of them
-    const terms = conjuncts(n[2])
-    if (terms.length > 1 && terms.some(t => writesIn(t) || bodyRunsCode(t))) return null
-    for (const t of terms) { const by = boundedBy(n, t); if (by) return by }
-    return null
-  }
+  // What a loop keeps its counter below. `for (let i = a; i < B; i += c)` from zero or above, whose body and test
+  // leave `i` alone, holds it below each value B is the least of: a name, a length, a `Math.min` of several (the bound
+  // of a split loop's main steps, plan/loops.js: under `max(…, 0)` where it may be below zero, the term of an array
+  // that may be missing `a != null ? a.length : 0`, for where a term is zero no such counter is), and what a name
+  // given once was given, seen through the names. Of those, by binding:
+  // - `lengths`: the arrays whose length it is, which at each read in the body they still have. A name given once holds
+  //   one array, and a length taken of it at any time stays within it where nothing takes elements from an array of
+  //   its cell (`keepsLength`). A length the test itself reads needs that for a round alone (`staysPut`).
+  // - `counts`: the names given once whose value it is, which an array may have been made with (`countOf`).
+  // `index`: one is the length of a sequence, whatever became of it since: the counter is an index.
+  // Facts of the names' definitions, not of the statement the walk stands at: no order of the program's statements,
+  // no call and no closure between a length and its loop has a say. One record a loop (a visit must not allocate).
+  const loopBounds = new Map()   // loop → { name, from, index, lengths, counts }
+  const below = new Map()        // counter → its loop's record, while the body is walked
   const conjuncts = (t) => Array.isArray(t) && (t[0] === '&&' || t[0] === '__eager&&') ? [...conjuncts(t[1]), ...conjuncts(t[2])] : [t]
-  // (the counter, the arrays whose lengths bound it, its start)
-  const boundedBy = (n, test) => {
-    const c = loopCounter(n, test)
-    if (!c || c.from[0] < 0 || c.test[0] !== '<') return null
-    const b = wordOf(c.test[2]), body = assignedIn(n[4])
-    // (an array the body rebinds is another array at the next read: its length bounds no index into that one)
-    const arrs = (Array.isArray(b) && b[0] === '.' && b[2] === 'length' && typeof b[1] === 'string' ? [b[1]]
-      : typeof b === 'string' && !body.includes(b) ? (lengthAliasOf(b) !== null ? [lengthAliasOf(b)] : leastAliasesOf(b) ?? []) : []).filter(a => !body.includes(a))
-    return arrs.length ? [c.name, arrs, c.from[0]] : null
+  const measurable = (k) => { const t = tagOf(k); return t === K.NONE || t === K.NULLISH || t === K.ABSENT || sequenceTag(t) || primArray(k) }
+  // whether the array `name` holds where the loop's test reads its length is the one the body reads, as long as it was
+  const staysPut = (loop, name, key, counter) => {
+    const kept = settled(key)
+    if (!kept && assignedIn(loop[4]).includes(name)) return false
+    if ((kept || !callAssigned(key)) && keepsLength(kinds[key] ?? K.NONE)) return true
+    return !bodyRunsCode(loop[2]) && !bodyRunsCode(loop[4]) && !storesLength(loop[4], name, counter)
+  }
+  // (`loop`: the loop whose test reads `e` each round; null for a value a name was given)
+  const boundBy = (by, e, scope, loop, depth) => {
+    const v = wordOf(e)
+    if (typeof v === 'string') {
+      const key = keyOf(v, scope), def = givenOnce(key)
+      if (def === null) return
+      if (!by.counts.includes(key)) by.counts.push(key)
+      if (def !== undefined && depth < NAME_DEPTH) boundBy(by, def[1], def[0], null, depth + 1)
+      return
+    }
+    if (!Array.isArray(v)) return
+    if (v[0] === '.' && v[2] === 'length' && typeof v[1] === 'string') {
+      const key = keyOf(v[1], scope), k = key === null ? ANY : kinds[key] ?? K.NONE
+      if (!measurable(k)) return
+      by.index = true
+      if ((loop === null ? settled(key) && keepsLength(k) : staysPut(loop, v[1], key, by.name)) && !by.lengths.includes(key)) by.lengths.push(key)
+      return
+    }
+    if (v[0] === '?:' && v.length === 4) {
+      if (atMostZero(v[3])) boundBy(by, v[2], scope, loop, depth); else if (atMostZero(v[2])) boundBy(by, v[3], scope, loop, depth)
+      return
+    }
+    if (v[0] !== '()' || v[1] !== 'math.min' && v[1] !== 'math.max') return
+    const a = argList(v[2])
+    if (v[1] === 'math.min') for (const t of a) boundBy(by, t, scope, loop, depth)
+    else if (a.length === 2 && atMostZero(a[1])) boundBy(by, a[0], scope, loop, depth)
+  }
+  const boundedLoop = (n) => {
+    // (a test that writes may move the counter, or an array's length, past what a term of it read)
+    if (writesIn(n[2])) return null
+    let by = null
+    for (const t of conjuncts(n[2])) {   // the body is bounded by each term
+      const c = loopCounter(n, t)
+      if (!c || c.from[0] < 0 || c.test[0] !== '<') continue
+      if (by === null) {
+        by = loopBounds.get(n)
+        if (!by) loopBounds.set(n, by = { name: c.name, from: 0, index: false, lengths: [], counts: [] })
+        by.from = c.from[0]; by.index = false; by.lengths.length = by.counts.length = 0
+      }
+      boundBy(by, c.test[2], current ?? MODULE, n, 0)
+    }
+    return by
+  }
+  // The name whose value is the count the array of a binding was made with: `new Array(n)`, filled or not, by names given
+  // once. A count is a Number (a string or a BigInt is the one element of its array), and an integer, or the
+  // construction throws. A fact of the binding's own array: its cell joins those other counts made.
+  const countOf = (e, scope, depth = 0) => {
+    if (typeof e === 'string') { const def = depth < NAME_DEPTH ? givenOnce(keyOf(e, scope)) : null; return def ? countOf(def[1], def[0], depth + 1) : null }
+    if (Array.isArray(e) && e[0] === '()' && Array.isArray(e[1]) && e[1][0] === '.' && e[1][2] === 'fill') return countOf(e[1][1], scope, depth)
+    if (!countCtor(e) || typeof e[2] !== 'string') return null
+    const key = keyOf(e[2], scope)
+    return settled(key) && ((kinds[key] ?? K.NONE) & TAGS & ~NULL_BITS & ~bitOf(K.NUMBER)) === 0 ? key : null
+  }
+  /** Whether the counter `idx` of a loop being walked stays inside the array the name `arr` holds. */
+  const staysInside = (idx, arr, scope = current ?? MODULE) => {
+    const by = below.get(idx)
+    if (by === undefined) return false
+    const key = keyOf(arr, scope)
+    if (key === null) return false
+    if (by.lengths.includes(key)) return true
+    if (!by.counts.length || !keepsLength(kinds[key] ?? K.NONE)) return false
+    const count = countOf(arr, scope)
+    return count !== null && by.counts.includes(count)
   }
   // An array holds fewer than 2^32 elements: a counter its length bounds is an index.
   const LENGTH_BOUND = 0xfffffffe
@@ -1635,13 +1685,13 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   const storeAt = (arr, idx, recvName = null, node = null) => {
     const c = lenCell(arr)
     if (c < 0) return
-    if (node !== null) { if (spanOf(idx, current, true)) presentStores.add(node); else presentStores.delete(node) }
+    if (node !== null) keepProof(presentStores, storesRefused, node, spanOf(idx, current, true) !== null)
     // (an index the guard keeps below this array's length, index.js keepHull: inside the count, no hole, no growth)
     if (recvName !== null && typeof idx === 'string' && indexBounds.get(idx) === recvName) return
-    // (a counter the loop bounds by the length the cell's count aliases: `new Array(n)` under `i < n`, `n = coefs.length`)
-    if (typeof idx === 'string' && countBounds(c, idx)) return
-    // (a counter the loop bounds by this array's own length, which it leaves alone: a cell the array has, as a read there is present)
-    if (recvName !== null && typeof idx === 'string' && lenStable.get(idx)?.has(keyOf(recvName))) return
+    // (a counter the loop keeps below this array's length, or the count it was made with: a cell the array has, as a read there is present)
+    if (recvName !== null && typeof idx === 'string' && staysInside(idx, recvName)) return
+    // (the store of a loop that fills the array just made: a cell the construction made)
+    if (node !== null && fillStores.has(node)) return
     const span = typeof idx === 'string' && isArrayIndexKey(idx) ? [+idx, +idx] : spanOf(idx)
     // (in a function no call has bound yet the store has not run: the round that binds it decides)
     if ((!span || span[0] < 0) && !runs(current)) return
@@ -1753,17 +1803,12 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   const typedPropsCellOf = (k) => typedAuxOf(k) === UNKNOWN ? typedProps : typedPropsCell(typedAuxOf(k))
   const typedPropsOf = (k) => {
     let out = elems[typedProps]
-    if (typedAuxOf(k) === UNKNOWN) { for (const c of typedPropsByAux.values()) out = join(out, elems[c]) }
-    else { const c = typedPropsByAux.get(typedAuxOf(k)); if (c !== undefined) out = join(out, elems[c]) }
+    if (typedAuxOf(k) === UNKNOWN) { for (const c of typedPropsByAux.values()) out = merge(out, elems[c]) }
+    else { const c = typedPropsByAux.get(typedAuxOf(k)); if (c !== undefined) out = merge(out, elems[c]) }
     return out
   }
   const cells = new Map()        // construction node (an array literal, a `new Map`) → cell id
-  // A cell constructed with a count a name holds (`new Array(n)`, arrayCtor): a
-  // counter under `i < n` stays inside it. The count of a joined cell is the one
-  // every construction in it takes, or none (unify folds it, as every fact that
-  // takes a possibility away must be): the construction's own is `ownCount`.
-  const ownCount = new Map()       // a construction's own cell id → the name of its count
-  const cellLenAlias = new Map()   // cell root → the name of the count of every array in it
+  let cellTags = 0               // the tags of what the constructions make
   const cell = (id) => { while (cellUp[id] !== id) id = cellUp[id] = cellUp[cellUp[id]]; return id }
   const canon = (k) => celled(k) ? (k & ~UNKNOWN) | cell(paramOf(k)) : k
   // A string literal key (`o['k']`, or a folded `o[KEY]`) names a slot.
@@ -1789,8 +1834,9 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   }
   // A cell, closure or schema past the parameter's range is one the kind cannot name: it escapes.
   const cellOf = (node, tag, elem, nums = null) => {
+    cellTags |= bitOf(tag)
     let id = cells.get(node)
-    if (id === undefined) { id = elems.length; elems.push(elem); ownElems.push(K.NONE); cellUp.push(id); cells.set(node, id) }
+    if (id === undefined) { id = elems.length; elems.push(elem); ownElems.push(K.NONE); cellUp.push(id); cells.set(node, id); changed = true }
     if (id >= UNKNOWN) { escape(elem); return kind(tag) }
     const k = kind(tag, id)
     // Cell identities survive numeric reseeding; constructor facts must be
@@ -1800,17 +1846,17 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   }
   // `count`: how many elements the construction makes, LEN_OPEN where it is not one count
   const arrayOf = (node, elem, nums = null, count = literalCount(node)) => { const arr = cellOf(node, K.ARRAY, elem, nums); if (paramOf(arr) !== UNKNOWN) fixLen(cell(paramOf(arr)), count); return arr }
-  /** The elements `flat` copies from elements of kind `e`: an array among them gives
-   *  its own, one level down per unit of `depth` (null for a depth no literal names:
-   *  any level's, arrays included); a value of several kinds an array among them,
-   *  or an array of no cell, elements of any kind. */
+  /** The elements `flat` copies from elements of kind `e`, `flatMap` from results, `concat` from
+   *  arguments: an array among them gives its own, one level down per unit of `depth` (null for a
+   *  depth no literal names: any level's, arrays included), a primitive beside it is itself; an
+   *  array of no cell gives elements of any kind. */
   const flatElems = (e, depth) => {
     let out = K.NONE
     const seen = new Set()
     for (let d = depth; ; d = d == null ? null : d - 1) {
-      if (d === 0 || !hasTag(e, K.ARRAY)) return join(out, e)
-      if (tagOf(e) !== K.ARRAY || paramOf(e) === UNKNOWN) return ANY
-      out = join(out, d == null ? e : e & NULL_BITS)
+      if (d === 0 || !hasTag(e, K.ARRAY)) return merge(out, e)
+      if (!celled(e)) return orAny(out)
+      out = merge(out, d == null ? e : e & TAGS & ~bitOf(K.ARRAY) ? e & TAGS & ~bitOf(K.ARRAY) | UNKNOWN : K.NONE)
       const c = cell(paramOf(e))
       if (seen.has(c)) return out
       seen.add(c)
@@ -1819,47 +1865,41 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   }
   /** `new Set(iterable)`: a cell holding the iterable's members. */
   const setOf = (node, base, count) => {
-    let value = K.NONE
-    if (count) {
-      const source = ks[base], t = tagOf(source)
-      if (t === K.ARRAY || t === K.SET) value = elemOf(source)
-      else if (t === K.MAP) { const pair = tuplePair(node, keysOf(source), elemOf(source)); value = pair }
-      else if (t === K.STRING) value = STRING
-      else if (t !== K.NONE && t !== K.NULLISH && t !== K.ABSENT) value = ANY
-    }
-    const set = cellOf(node, K.SET, value)
+    const set = cellOf(node, K.SET, count ? iterated(node, ks[base]) : K.NONE)
     if (paramOf(set) !== UNKNOWN) setCells.add(cell(paramOf(set)))
     return set
   }
   // A Set's members are handed out only by enumeration, like a map's keys: a
   // member whose identity the join drops is held until the set enumerates.
   const setCells = new Set()   // cell roots of Sets
+  // The key (`i` 0) or the value (1) an entry of kind `e` gives a map: an array's, or what an object holds under the name.
+  // A missing or null entry cannot complete the construction. In early solver rounds an unvisited callback can
+  // contribute absence alone: retain bottom until its actual entry shape arrives.
+  const entryPart = (e, i) => {
+    const entry = core(e), row = rowOf(entry)
+    return tagOf(entry) === K.NONE ? K.NONE : row ? row[i] ?? NULLISH : member(entry, String(i))
+  }
   const mapOf = (node, base, count) => {
-    let value = K.NONE
-    if (count) {
-      const source = ks[base], t = tagOf(source)
-      if (t === K.MAP) value = elemOf(source)
-      else if (t === K.ARRAY) {
-        // A missing/null entry cannot complete Map construction. In early
-        // solver rounds an unvisited callback can contribute absence alone;
-        // retain bottom until its actual entry shape arrives.
-        const entry = core(elemOf(source))
-        const row = tagOf(entry) === K.ARRAY && paramOf(entry) !== UNKNOWN ? tuples.get(cell(paramOf(entry))) : null
-        value = row ? row[1] ?? NULLISH : tagOf(entry) === K.NONE ? K.NONE : tagOf(entry) === K.ARRAY ? elemOf(entry) : ANY
-      } else if (t !== K.NONE && t !== K.NULLISH && t !== K.ABSENT) value = ANY
-    }
-    const map = cellOf(node, K.MAP, value)
-    // The copied keys: a map's own, a pair array's first entries, else unknown.
-    if (count) {
-      const source = ks[base], t = tagOf(source)
-      if (t === K.MAP) raiseKey(map, keysOf(source))
-      else if (t === K.ARRAY) {
-        const entry = core(elemOf(source))
-        const row = tagOf(entry) === K.ARRAY && paramOf(entry) !== UNKNOWN ? tuples.get(cell(paramOf(entry))) : null
-        raiseKey(map, row ? row[0] ?? NULLISH : tagOf(entry) === K.NONE ? K.NONE : tagOf(entry) === K.ARRAY ? elemOf(entry) : ANY)
-      } else if (t !== K.NONE && t !== K.NULLISH && t !== K.ABSENT) raiseKey(map, ANY)
-    }
+    const source = count ? ks[base] : K.NONE, copies = tagOf(source) === K.MAP, entry = copies ? K.NONE : iterated(node, source)
+    const map = cellOf(node, K.MAP, copies ? elemOf(source) : entryPart(entry, 1))
+    if (count) raiseKey(map, copies ? keysOf(source) : entryPart(entry, 0))
     return map
+  }
+  // `Object.fromEntries(entries)`: a dictionary of the entries' values.
+  const dictOf = (node, base, count) => {
+    const value = count ? entryPart(iterated(node, ks[base]), 1) : K.NONE, dict = cellOf(node, K.HASH, value)
+    markWild(dict, value)
+    return dict
+  }
+  // `Object.groupBy(xs, f)`, `Map.groupBy(xs, f)`: under what f answers of an element and its index, an array of the elements so answered.
+  const groupsOf = (node, base, count, tag) => {
+    if (count !== 2 || spreadAt(base, count) < count) { escapeArgs(base, count); return kind(tag) }
+    const elem = iterated(node, ks[base]), b = sp
+    pushK(elem); pushK(NUMBER)
+    const key = runCallback(ks[base + 1], b)
+    const rows = arrayOf(pairNodeOf(node[2]), elem, null, LEN_OPEN), groups = cellOf(node, tag, rows)
+    if (tag === K.MAP) raiseKey(groups, key)
+    return groups
   }
   const invalidateTuple = arr => {
     if (!celled(arr)) return
@@ -1929,8 +1969,9 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     built[a] = ba === bb ? ba : LEN_OPEN
     if (unknown.has(b)) unknown.add(a)
     if (resizedElsewhere.has(b)) resizedElsewhere.add(a)
-    // (a count the arrays of both take, or none)
-    if (cellLenAlias.has(a) && cellLenAlias.get(a) !== cellLenAlias.get(b)) cellLenAlias.delete(a)
+    if (shortened.has(b)) shortened.add(a)
+    if (wildCells.has(b)) wildCells.add(a)
+    if (lostCells[b] === true) lostCells[a] = true
     const ga = grown.get(a), gb = grown.get(b)
     if (gb) { if (!ga) grown.set(a, gb); else if (ga.name === gb.name) { ga.n += gb.n; for (const s of gb.sites) ga.sites.push(s) } else { unknown.add(a); resizedElsewhere.add(a) } }
     multiSite.add(a)
@@ -1979,6 +2020,8 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // property's absence): every name of it may read it.
   const closureWild = new Map()    // closure id → kind
   const closureOwn = (recv) => tagOf(recv) === K.CLOSURE && paramOf(recv) !== UNKNOWN && !membersOf(paramOf(recv)).some(id => escaped.has(id))
+  /** Whether `k` is a function that holds no property: a copy of it (`Object.assign(o, f)`) copies nothing. */
+  const bareFunction = (k) => closureOwn(k) && membersOf(paramOf(k)).every(id => !closureProps.get(id)?.size && !closureWild.has(id))
   const raiseClosureProp = (id, prop, k) => {
     if (escaped.has(id)) escape(k)
     let m = closureProps.get(id); if (!m) closureProps.set(id, m = new Map())
@@ -2030,7 +2073,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // so a read by a literal name is that name's entries alone.
   const keyedCells = new Set()
   const raiseWildCell = (c, k) => { const old = cellWild.get(c) ?? K.NONE, nk = merge(old, k); if (nk !== old) { cellWild.set(c, nk); changed = true } }
-  const hashPropOf = (h, prop) => { const c = cell(paramOf(h)); if (!keyedCells.has(c)) return elemOf(h); return join(cellProps.get(c)?.get(prop) ?? K.NONE, cellWild.get(c) ?? K.NONE) }
+  const hashPropOf = (h, prop) => { const c = cell(paramOf(h)); if (!keyedCells.has(c)) return elemOf(h); return merge(cellProps.get(c)?.get(prop) ?? K.NONE, cellWild.get(c) ?? K.NONE) }
   const propOf = (arr, prop) => { const c = cell(paramOf(arr)); return merge(merge(isArrayIndexKey(prop) ? elemOf(arr) : cellProps.get(c)?.get(prop) ?? K.NONE, canonicalNumeric(prop) ? cellNumeric.get(c) ?? K.NONE : K.NONE), cellWild.get(c) ?? K.NONE) }
   const numericPropsOf = (arr, own = false) => { const c = cell(paramOf(arr)); if (!own && hostArrays.has(c) && retainedArrays.has(c)) return ANY; let k = merge(cellNumeric.get(c) ?? K.NONE, cellWild.get(c) ?? K.NONE); for (const [name, pk] of cellProps.get(c) ?? []) if (canonicalNumeric(name)) k = merge(k, pk); return k }
   const anyPropOf = (arr) => { const c = cell(paramOf(arr)); let k = merge(merge(elemOf(arr), cellNumeric.get(c) ?? K.NONE), cellWild.get(c) ?? K.NONE); for (const pk of cellProps.get(c)?.values() ?? []) k = merge(k, pk); return k }
@@ -2038,7 +2081,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     const t = tagOf(arr)
     if (!(t === K.ARRAY || isDict(arr)) || paramOf(arr) === UNKNOWN) return
     if (t === K.ARRAY && isArrayIndexKey(prop)) { storeAt(arr, prop); raiseElem(arr, k); return }
-    if (t === K.ARRAY && prop === 'length') { openLen(arr, 'length written as a property'); raiseHole(arr) }
+    if (t === K.ARRAY && prop === 'length') { shorten(arr, 'length written as a property'); raiseHole(arr) }
     if (t !== K.ARRAY) raiseElem(arr, k, false, true)
     const c = cell(paramOf(arr)); let m = cellProps.get(c)
     if (t === K.ARRAY) propArrays.add(c)
@@ -2047,7 +2090,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     const old = m.get(prop) ?? K.NONE, nk = merge(old, k)
     if (nk !== old) { m.set(prop, nk); changed = true }
   }
-  const raiseWild = (arr, k) => { const t = tagOf(arr); if (!(t === K.ARRAY || isDict(arr)) || paramOf(arr) === UNKNOWN) return; if (t === K.ARRAY) { openLen(arr, 'stored under an unknown property'); raiseHole(arr) } raiseElem(arr, k, false, true); const c = cell(paramOf(arr)); const old = cellWild.get(c) ?? K.NONE, nk = merge(old, k); if (nk !== old) { cellWild.set(c, nk); changed = true } }
+  const raiseWild = (arr, k) => { const t = tagOf(arr); if (!(t === K.ARRAY || isDict(arr)) || paramOf(arr) === UNKNOWN) return; if (t === K.ARRAY) { shorten(arr, 'stored under an unknown property'); raiseHole(arr) } raiseElem(arr, k, false, true); const c = cell(paramOf(arr)); const old = cellWild.get(c) ?? K.NONE, nk = merge(old, k); if (nk !== old) { cellWild.set(c, nk); changed = true } }
   // A map's keys: stored by `set`, handed out only by enumeration (keys(),
   // entries(), forEach, iteration, a copy). A key kept in a map is lost when
   // the map enumerates or is itself lost, not when it is stored.
@@ -2140,7 +2183,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     schemas[sid].forEach((p, i) => { if (!lostReadPrecise(p)) escape(slots(sid)[i]) })
     for (const [p, k] of sideProps.get(sid) ?? []) if (!lostReadPrecise(p)) escape(k)
     escape(sideWild.get(sid) ?? K.NONE)
-    if (iterFacts(sid)) escape(iterElem(sid))
+    if (iterFacts(sid)) loseIter(sid)
     if (promiseSites.has(sid)) escape(promiseSites.get(sid))
     forFolded(sid, loseShape)
   }
@@ -2159,8 +2202,9 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     if (tagOf(k) === K.CLOSURE && paramOf(k) !== UNKNOWN) for (const id of membersOf(paramOf(k))) escapeId(id)
     // The cell goes to ANY before its elements escape: an array of itself ends there.
     if (celled(k)) {
-      openLen(k, losing ?? 'held where the summary cannot see')
-      invalidateTuple(k); const id = cell(paramOf(k)), e = elems[id], oe = ownElems[id] ?? K.NONE; if (setCells.has(id)) enumerateKeys(id); if (e !== ANY) { elems[id] = ANY; raiseNums(id, null); elemShapes[id] = OPEN_SHAPE; changed = true; escape(e) }
+      shorten(k, losing ?? 'held where the summary cannot see')
+      invalidateTuple(k); const id = cell(paramOf(k)); if (lostCells[id] !== true) { lostCells[id] = true; changed = true }
+      const e = elems[id], oe = ownElems[id] ?? K.NONE; if (setCells.has(id)) enumerateKeys(id); if (e !== ANY) { elems[id] = ANY; raiseNums(id, null); elemShapes[id] = OPEN_SHAPE; changed = true; escape(e) }
       if (oe !== ANY) { ownElems[id] = ANY; changed = true; escape(oe) }
       if (tagOf(k) === K.ARRAY || primArray(k) || hasTag(k, K.HASH)) {
         const w = cellWild.get(id) ?? K.NONE
@@ -2182,19 +2226,33 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // through a receiver of unknown shape. The name must be literal: a
   // computed-key store, or a store by code the summary cannot see, does not
   // reach a class member (the class contract, jzify/classes.js).
-  const dynamicProps = new Set()
+  // The table keeps, by name, the kinds of the values a store gives it, so that `{ push: fn }` costs no array its `push`;
+  // under ANY_NAME, those a function is stored on by a key only the run knows, but for a store through a receiver of
+  // unknown kind (`x[k] = f`), which reaches no builtin's method either.
+  const ownNames = new Map()
+  const markOwn = (recv, name) => {
+    const had = ownNames.get(name) ?? 0, now = had | recv & OWNERS
+    if (now !== had) { ownNames.set(name, now); changed = true }
+  }
+  const wildCells = new Set(), lostCells = []
+  const mayBeFunction = (v) => hasTag(v, K.CLOSURE) && (tagOf(v) === K.CLOSURE || loose)
+  const markWild = (recv, v) => {
+    if (!mayBeFunction(v) || unknownKind(recv)) return
+    markOwn(recv, ANY_NAME)
+    if ((recv & CELL_TAGS) === 0) return
+    if (!celled(recv)) markOwn(recv & CELL_TAGS, LOST_NAME)
+    else { const c = cell(paramOf(recv)); if (!wildCells.has(c)) { wildCells.add(c); changed = true } }
+  }
+  const mayOwnMember = (k, name) => mayOwnHere(ownNames, wildCells, lostCells, cell, name, k)
   // An accessor a derived class installs on its base's instance is stored under its half's slot
   // (`self.x__get = …`, jzify/classes.js recordAccessor): an own property `x` all the same.
-  const ownStored = (prop) => { dynamicProps.add(prop); if (accessorName(prop)) dynamicProps.add(prop.slice(0, -ACCESSOR_GET.length)) }
+  const ownStored = (prop) => { markOwn(kind(K.OBJECT), prop); if (accessorName(prop)) markOwn(kind(K.OBJECT), prop.slice(0, -ACCESSOR_GET.length)) }
   // Names stored by a literal key on an array whose cell the summary does not
   // follow (a receiver of several kinds narrowed by a test, `Array.isArray(n)
   // && (n.loc = at)`): such arrays share one record layout of those names
   // (compile/array-records.js).
   const strayProps = new Set()
   const strayArray = (recv) => hasTag(recv, K.ARRAY) && (tagOf(recv) !== K.ARRAY || paramOf(recv) === UNKNOWN)
-  // Own properties on builtin receiver families are tracked by family, not as
-  // one global name set: `{push: fn}` must not pessimize every real Array#push.
-  const builtinOwnProps = new Map()
   // the Error classes a call of the program may make with a cause
   const causedErrors = new Set()
   // A call the summary cannot see through may store anything into the object, under
@@ -2231,7 +2289,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
         escapeToHost(cellNumeric.get(c) ?? K.NONE, seen)
         escapeToHost(cellWild.get(c) ?? K.NONE, seen)
         hostArrays.add(c)
-        setLen(c, LEN_OPEN, 'handed to the host'); unknown.add(c); resizedElsewhere.add(c)
+        shorten(k, 'handed to the host')
         if (retainedArrays.has(c)) raiseElem(k, ANY, false, false, false, null, null, K.NONE)
       }
     }
@@ -2425,7 +2483,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     if (isUndefinedLiteral(a)) return true
     if (typeof a !== 'string') return false
     const key = keyOf(a)
-    return key !== null && paramKeys.has(ctxBase[key] ?? key) && !argBound.has(key) && tagOf(kinds[key] ?? K.NONE) === K.NULLISH
+    return key !== null && paramKeys.has(key) && !argBound.has(key) && tagOf(kinds[key] ?? K.NONE) === K.NULLISH
   }
   let sp = 0
   const pushK = (k, spread = false) => { ks[sp] = k; kspread[sp] = spread; kundef[sp] = false; knums[sp] = undefined; sp++ }
@@ -2450,6 +2508,45 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   }
   /** Whether `split` over `sep`, of kind `k`, may put undefined among its strings: a group of the pattern that took no part. */
   const splitsAtGroups = (sep, k) => Array.isArray(sep) && sep[0] === '//' ? regexGroups(sep[1]) > 0 : patternGroups && hasTag(k, K.REGEX)
+  // A value the walk answers as anything may be one it follows: that one leaves its sight there, or a later store
+  // through the answer would reach what the walk still takes for untouched.
+  /** `k`, or a value the walk does not name. */
+  const orAny = (k) => merge(k, ANY)
+  const takeShape = (sid) => {
+    schemas[sid].forEach((p, i) => { if (!isPrivate(p)) escape(keyRead(sid, i)) })
+    escape(anySideOf(sid))
+    if (iterFacts(sid)) escape(iterElem(sid))
+  }
+  const takeHeld = (k) => {
+    if (celled(k)) {
+      const c = cell(paramOf(k))
+      escape(anyPropOf(k))
+      if (tagOf(k) === K.MAP) escape(keysOf(k))
+      for (const sid of shapesInCell(c)) takeShape(sid)
+      if (cellLostObject.has(c)) escapeLostFields()
+    } else if (tagOf(k) === K.OBJECT && paramOf(k) !== UNKNOWN) for (const sid of shapesOf(paramOf(k))) takeShape(sid)
+    else if (hasTag(k, K.OBJECT)) escapeLostFields()
+    if (hasTag(k, K.TYPED)) escape(typedPropsOf(k))
+    if (tagOf(k) === K.CLOSURE && paramOf(k) !== UNKNOWN) for (const id of membersOf(paramOf(k))) {
+      for (const held of closureProps.get(id)?.values() ?? []) escape(held)
+      escape(closureWild.get(id) ?? K.NONE)
+    }
+  }
+  /** Any value `k` holds, taken out by a way the walk does not follow: an element, an entry or its key, a field of any
+   *  name. `k` itself keeps its identity. */
+  const takenFrom = (k) => { losingAs('read by a way the summary does not follow', takeHeld, k); return ANY }
+  /** What iterating a value of kind `src` gives, one element at a time (`node`: the expression that iterates; a Map's entries are pairs of its own). */
+  const iterated = (node, src) => {
+    const t = tagOf(src)
+    if (t === K.NONE || !iterable(src)) return K.NONE
+    if (t === K.ARRAY || t === K.SET) return elemOf(src)
+    if (t === K.TYPED) return typedElemKind(src)
+    if (t === K.STRING) return STRING
+    if (t === K.MAP) return tuplePair(node, keysOf(src), elemOf(src))
+    if (primArray(src)) return hasTag(src, K.STRING) ? merge(elemOf(src), STRING) : elemOf(src)
+    // an iterator of the object's own, or whatever a value of several kinds holds
+    return merge(takenFrom(src), member(method(method(src, '@@iterator', sp, 0, null), 'next', sp, 0, null), 'value'))
+  }
   const escapeArgValues = (base, n) => { for (let i = 0; i < n; i++) escape(ks[base + i]) }
   const escapeArgs = (base, n) => losingAs('passed to a call the summary cannot see through', escapeArgValues, base, n)
   // A typed-guard clone (narrow/specialize.js) runs where a call's guarded
@@ -2642,42 +2739,46 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     if (!f) { iterSites.set(canonSid(sid), f = { src: K.NONE, elem: K.NONE, next: K.NONE, ret: K.NONE, thr: K.NONE }); changed = true }
     const ns = merge(f.src, src), ne = merge(f.elem, elem), nn = merge(f.next, next), nr = merge(f.ret, ret), nt = merge(f.thr, thr)
     if (ns !== f.src || ne !== f.elem || nn !== f.next || nr !== f.ret || nt !== f.thr) { f.src = ns; f.elem = ne; f.next = nn; f.ret = nr; f.thr = nt; changed = true }
+    if (opaqueSchemas.has(sid)) loseIter(sid)
     return kind(K.OBJECT, sid)
   }
+  /** What an iterator the summary no longer follows gives whoever holds it: its elements and its machine's closures (asked
+   *  at every walk of its mint: a machine's elements come rounds after it). */
+  const loseIter = (sid) => { const f = iterFacts(sid); escape(iterElem(sid)); escape(f.next); escape(f.ret); escape(f.thr) }
   const knownClosure = (k) => tagOf(k) === K.CLOSURE && paramOf(k) !== UNKNOWN
   const iterElem = (sid) => {
     const f = iterFacts(sid)
     if (f === undefined) return ANY
     let e = merge(f.elem, tagOf(f.src) === K.NONE ? K.NONE : iterElemOf(f.src))
-    if (knownClosure(f.next)) e = merge(e, core(member(closureResult(paramOf(f.next)), 'value')))
-    else if (tagOf(f.next) !== K.NONE) e = ANY
+    // (the runtime takes them: it runs the machine's `next`, and its `return` where it stops short)
+    if (knownClosure(f.next)) e = merge(e, core(member(callClosure(paramOf(f.next), sp, 0), 'value')))
+    else if (tagOf(f.next) !== K.NONE) e = orAny(e)
+    if (knownClosure(f.ret)) callClosure(paramOf(f.ret), sp, 0)
     return e
   }
   /** `it.next()`: the `{ value, done }` record of the call node, its value the element or undefined. */
   const iterResult = (node, sid) => {
     const t = RESULT_LAYOUT === undefined || node === null ? -1 : objectSite(node, RESULT_LAYOUT)
-    if (t < 0) return ANY
+    if (t < 0) return orAny(iterElem(sid))
     raiseSlot(t, schemas[t].indexOf('value'), merge(iterElem(sid), NULLISH))
     raiseSlot(t, schemas[t].indexOf('done'), BOOL)
     return kind(K.OBJECT, t)
   }
   const iterMethod = (node, sid, name, base, n) => {
-    const cb = n ? ks[base] : K.NONE, known = tagOf(cb) === K.CLOSURE && paramOf(cb) !== UNKNOWN
     const f = iterFacts(sid), own = name === 'next' ? f.next : name === 'return' ? f.ret : name === 'throw' ? f.thr : K.NONE
+    // what the callback answers of an element and its place
+    const called = () => { const b = sp; pushK(iterElem(sid)); pushK(NUMBER); return runCallback(n ? ks[base] : K.NONE, b) }
     let r
     if (name === 'next' || name === 'return' || name === 'throw') r = knownClosure(own) ? callClosure(paramOf(own), base, n, node, kind(K.OBJECT, sid)) : tagOf(own) === K.NONE ? iterResult(node, sid) : (escapeArgs(base, n), ANY)
     else if (name === '@@iterator') r = kind(K.OBJECT, sid)
-    else if (name === 'map') { const elem = iterElem(sid); r = iterSite(node, K.NONE, known ? call2(paramOf(cb), elem, NUMBER) : (escapeArgs(base, n), ANY)) }
-    else if (name === 'filter' || name === 'take' || name === 'drop') { const elem = iterElem(sid); if (name === 'filter') { if (known) call2(paramOf(cb), elem, NUMBER); else escapeArgs(base, n) } r = iterSite(node, K.NONE, elem) }
-    else if (name === 'toArray') { r = node ? arrayOf(node, K.NONE) : kind(K.ARRAY); raiseElem(r, iterElem(sid)) }
-    else if (name === 'forEach' || name === 'some' || name === 'every' || name === 'find') {
-      const elem = iterElem(sid)
-      if (known) call2(paramOf(cb), elem, NUMBER); else escapeArgs(base, n)
-      r = name === 'forEach' ? NULLISH : name === 'find' ? merge(elem, NULLISH) : BOOL
-    }
-    else { escapeArgs(base, n); r = ANY }   // reduce, flatMap
-    if (node) siteResults.set(node, r)
-    return r
+    else if (name === 'map') r = iterSite(node, K.NONE, called())
+    else if (name === 'filter' || name === 'take' || name === 'drop') { if (name === 'filter') called(); r = iterSite(node, K.NONE, iterElem(sid)) }
+    else if (name === 'toArray') { r = node ? arrayOf(node, K.NONE) : kind(K.ARRAY); if (node) raiseElem(r, iterElem(sid)); else escape(iterElem(sid)) }
+    else if (name === 'forEach' || name === 'some' || name === 'every' || name === 'find') { called(); r = name === 'forEach' ? NULLISH : name === 'find' ? merge(iterElem(sid), NULLISH) : BOOL }
+    else if (name === 'reduce') r = reduceOver(iterElem(sid), null, base, n)
+    else if (name === 'flatMap') r = iterSite(node, K.NONE, iterated(n && Array.isArray(node) ? node[2] : null, called()))
+    else { escapeArgs(base, n); r = orAny(iterElem(sid)) }
+    return node ? siteResult(node, r) : r
   }
   /** An object's iterator: its `@@iterator` member's result where the member is present, itself where absent. */
   const unwrapped = (one, base) => {
@@ -2691,8 +2792,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   const nextOf = (w) => tagOf(w) === K.NONE ? K.NONE : member(w, 'next')
   const iterMk = (node, base, n) => {
     const r = iterSite(node, K.NONE, K.NONE, n > 0 ? ks[base] : K.NONE, n > 1 ? ks[base + 1] : K.NONE, n > 2 ? ks[base + 2] : K.NONE)
-    if (node) siteResults.set(node, r)
-    return r
+    return node ? siteResult(node, r) : r
   }
   const iterFrom = (node, base, n) => {
     const src = n ? ks[base] : K.NONE, t = tagOf(src)
@@ -2701,9 +2801,8 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     else if (t === K.ARRAY || t === K.TYPED || t === K.STRING) r = iterSite(node, src)
     else if (t === K.SET || t === K.MAP) r = iterSite(node, node ? iterArray(node, src) : kind(K.ARRAY))
     else if (t === K.OBJECT) { const w = unwrapped(src, base); r = tagOf(core(nextOf(w))) === K.NONE ? K.NONE : w }
-    else if (t === K.ANY) { method(src, '@@iterator', base, 0, null); r = ANY }
-    if (node) siteResults.set(node, r)
-    return r
+    else if (t === K.ANY) r = merge(takenFrom(src), method(src, '@@iterator', base, 0, null))
+    return node ? siteResult(node, r) : r
   }
   // `[...E]` (`__it_drain`) and `Array.from(E)` (`__it_arr`) in a program that
   // mints iterators: a provider's iterator, or a machine, drains into a fresh
@@ -2718,19 +2817,18 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   const iterDrain = (node, base, n, copy) => {
     const src = n ? ks[base] : K.NONE, t = tagOf(src)
     let r = K.NONE
-    if (t === K.NONE || node === null) r = t === K.NONE ? K.NONE : ANY
+    if (t === K.NONE || node === null) r = t === K.NONE ? K.NONE : takenFrom(src)
     else if (t === K.OBJECT && paramOf(src) !== UNKNOWN) {
       for (const sid of shapesOf(paramOf(src))) {
         const w = unwrapped(kind(K.OBJECT, sid), base), nx = nextOf(w)
         if (w === K.NONE || nx === K.NONE) continue   // nothing yet
-        const through = copy ? arrayOf(node, ANY) : w   // no iterator: an array-like's copy, or the value itself
+        const through = copy ? arrayOf(node, indexedOf(kind(K.OBJECT, sid))) : w   // no iterator: an array-like's copy, or the value itself
         r = merge(r, tagOf(core(nx)) === K.NONE ? through : isNullable(nx) ? merge(drainedOf(node, w, base), through) : drainedOf(node, w, base))
       }
     }
-    else if (t === K.OBJECT || t === K.ANY || t === K.HASH) { method(src, '@@iterator', base, 0, null); method(src, 'next', base, 0, null); r = ANY }
+    else if (t === K.OBJECT || t === K.ANY || t === K.HASH) r = merge(iterated(node, src), member(method(src, 'next', base, 0, null), 'value'))
     else r = copy ? arrayFrom(node, base, 1) : src
-    siteResults.set(node, r)
-    return r
+    return siteResult(node, r)
   }
   // Runtime protocol bodies need the receiver layouts to resolve their own
   // method calls. Erasing the layout also admitted unrelated cursor records
@@ -2827,19 +2925,13 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   const call = (callee, base, n, node = null) => {
     if (typeof callee === 'string') {
       if (callee.startsWith('new.')) {
-        const m = TYPED_CTOR.exec(callee)
-        if (m) {
-          // The three-argument constructor stores a descriptor, not element
-          // bytes. Preserve that representation through calls and closures.
-          // Two arguments view a buffer and copy anything else: either form.
-          const aux = encodeTypedElemAux(m[1], !!m[2] || n >= 3)
-          // (the class the view is of: the fourth, a class's constructor's own; none yet, no view yet)
-          if (n > 3 && aux != null) {
-            const id = numRangeOf(argAt(node?.[2], 3))
-            return id === NR_NONE ? K.NONE : kind(K.TYPED, ofClass(aux, id && id.lo === id.hi ? id.lo : null))
-          }
-          return kind(K.TYPED, aux == null ? UNKNOWN : !m[2] && n === 2 ? aux | TYPED_ELEM_VIEW_FLAG | TYPED_ELEM_ANY_VIEW_FLAG : aux)
+        const made = typedMade(callee, n)
+        // (the class the view is of: the fourth argument, a class's constructor's own; none yet, no view yet)
+        if (made !== null && n > 3 && typedAux(made) !== UNKNOWN) {
+          const id = numRangeOf(argAt(node?.[2], 3))
+          return id === NR_NONE ? K.NONE : kind(K.TYPED, ofClass(typedAux(made), id && id.lo === id.hi ? id.lo : null))
         }
+        if (made !== null) return made
         if (callee === 'new.RegExp') return kind(K.REGEX)
         if (callee === 'new.ArrayBuffer' || callee === 'new.SharedArrayBuffer') return kind(K.BUFFER)
       }
@@ -2852,8 +2944,9 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
         return kind(K.TYPED, aux == null ? UNKNOWN : aux)
       }
       // The builtin's trait first (kind-traits.js: `Number.isNaN` is a boolean), then the family.
+      // (an answer that holds something may hold what the builtin was handed: those are told by name, `expr`, or below)
       const traitVal = builtinCalleeVal(callee)
-      if (traitVal != null && traitVal !== VAL.TYPED) return kindOfValue(traitVal)
+      if (traitVal === VAL.NUMBER || traitVal === VAL.STRING || traitVal === VAL.BOOL || traitVal === VAL.BIGINT || traitVal === VAL.DATE || traitVal === VAL.BUFFER) return kindOfValue(traitVal)
       if (callee === 'String' || callee.startsWith('String.')) return STRING
       if (callee === 'Number' || callee.startsWith('Math.') || callee.startsWith('Number.')) return NUMBER
       // jzify's `for…of` lowering iterates `__iter_arr(v)` by index (module/collection.js):
@@ -2867,10 +2960,10 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
         // kinds are monotone, so answering ANY here would stand forever.
         if (t === K.NONE || !iterable(src) || t === K.OBJECT) return K.NONE
         // The iteration throws on a missing source, so what it iterates is present.
-        const arr = node ? iterArray(node, src) : null
+        const arr = primArray(src) && !hasTag(src, K.STRING) ? arrayPart(src) : node ? iterArray(node, src) : null
         if (arr !== null) return core(arr)
-        if (t === K.MAP) { escape(keysOf(src)); escape(elemOf(src)) }
-        return t === K.MAP || t === K.SET || t === K.STRING ? kind(K.ARRAY) : ANY
+        const held = takenFrom(src)
+        return t === K.MAP || t === K.SET || t === K.STRING ? kind(K.ARRAY) : held
       }
       // A for…of over a Set or a Map walks its table (compile/plan/index-array-patterns.js
       // cursorLoop, module/collection.js): the opening yields the collection, a step
@@ -2906,7 +2999,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
         } else if (COMBINATORS.has(callee)) {
           // Promise.all fulfills with an array of its inputs' settled values, race and any with one of them
           bind(callee, paramNamesOf(f), base, n, f.defaults)
-          const own = resultAt(callee, base, n, node), settled = awaited(n ? elemOf(ks[base]) : K.NONE)
+          const own = resultAt(callee, base, n, node), settled = awaited(n ? iterated(node, ks[base]) : K.NONE)
           let v = settled
           if (callee === P_ALL) { v = arrayOf(node, K.NONE); raiseElem(v, settled) }
           r = escaped.has(callee) ? own : promiseAt(node, v, own)
@@ -2935,8 +3028,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
           const v = callee === P_DONE ? awaited(n ? ks[base] : NULLISH) : K.NONE
           r = escaped.has(callee) ? own : promiseAt(node, v, own)
         }
-        siteResults.set(node, r)
-        return r
+        return siteResult(node, r)
       }
       // for…in's key list: property keys, strings, in an array of the call's own
       if (callee === '__keys_ro' || callee === '__keys_dyn') { if (!node) return kind(K.ARRAY); const out = arrayOf(node, K.NONE); raiseElem(out, STRING); return out }
@@ -2994,14 +3086,16 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
         const target = ks[base]
         for (let i = 1; i < n; i++) {
           const s = ks[base + i]
+          if (bareFunction(s)) continue
           if (knownShapes(s) && !kspread[base + i]) for (const sid of shapesOf(paramOf(s))) {
             const entries = ownEntries(sid)
-            for (let j = 0; j < entries.length; j += 2) { if (tagOf(target) === K.HASH) raiseElem(target, entries[j + 1]); else raiseProp(target, entries[j], entries[j + 1]) }
-            for (const [p, k] of sideProps.get(sid) ?? []) { if (tagOf(target) === K.HASH) raiseElem(target, k); else raiseProp(target, p, k) }
-            const w = sideWild.get(sid) ?? K.NONE; if (w !== K.NONE) { if (tagOf(target) === K.HASH) raiseElem(target, w); else raiseWild(target, w) }
+            const put = (name, v) => { markOwn(target, name); raiseProp(target, name, v) }
+            for (let j = 0; j < entries.length; j += 2) put(entries[j], entries[j + 1])
+            for (const [p, k] of sideProps.get(sid) ?? []) put(p, k)
+            const w = sideWild.get(sid) ?? K.NONE; if (w !== K.NONE) { markWild(target, w); raiseWild(target, w) }
           }
-          else if (tagOf(target) === K.HASH && tagOf(s) === K.HASH && !kspread[base + i]) raiseElem(target, elemOf(s))
-          else if (tagOf(s) !== K.NONE && tagOf(s) !== K.NULLISH) { escape(target); escape(s) }
+          else if (tagOf(target) === K.HASH && tagOf(s) === K.HASH && !kspread[base + i]) { markWild(target, elemOf(s)); raiseWild(target, elemOf(s)) }
+          else if (tagOf(s) !== K.NONE && tagOf(s) !== K.NULLISH) { markWild(target, takenFrom(s)); escape(target); escape(s) }
         }
         return target
       }
@@ -3011,15 +3105,16 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
         const target = ks[base]
         for (let i = 1; i < n; i++) {
           const s = ks[base + i]
+          if (bareFunction(s)) continue
           if (knownShapes(s) && !kspread[base + i]) for (const sid of shapesOf(paramOf(s))) {
             const entries = ownEntries(sid)
             for (const tsid of shapesOf(paramOf(target))) {
               for (let j = 0; j < entries.length; j += 2) { assignedProps.add(entries[j]); storeMember(tsid, entries[j], entries[j + 1]) }
               for (const [p, k] of sideProps.get(sid) ?? []) { assignedProps.add(p); storeMember(tsid, p, k) }
-              const w = sideWild.get(sid) ?? K.NONE; if (w !== K.NONE) { openSchema(tsid); raiseAllSlots(tsid, w); raiseSideWild(tsid, w) }
+              const w = sideWild.get(sid) ?? K.NONE; if (w !== K.NONE) { markWild(target, w); openSchema(tsid); raiseAllSlots(tsid, w); raiseSideWild(tsid, w) }
             }
           }
-          else if (tagOf(s) !== K.NONE && tagOf(s) !== K.NULLISH) { escapeObject(target); escape(s) }
+          else if (tagOf(s) !== K.NONE && tagOf(s) !== K.NULLISH) { markWild(target, takenFrom(s)); escapeObject(target); escape(s) }
         }
         return target
       }
@@ -3031,13 +3126,14 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
         const target = ks[base]
         for (let i = 1; i < n; i++) {
           const s = ks[base + i]
+          if (bareFunction(s)) continue
           if (knownShapes(s) && !kspread[base + i]) for (const sid of shapesOf(paramOf(s))) {
             const entries = ownEntries(sid)
             for (let j = 0; j < entries.length; j += 2) { assignedProps.add(entries[j]); storeThrough(target, entries[j], entries[j + 1]) }
             for (const [p, k] of sideProps.get(sid) ?? []) { assignedProps.add(p); storeThrough(target, p, k) }
-            const w = sideWild.get(sid) ?? K.NONE; if (w !== K.NONE) poisonAll(target, ANY, w)
+            const w = sideWild.get(sid) ?? K.NONE; if (w !== K.NONE) { markWild(target, w); poisonAll(target, ANY, w) }
           }
-          else if (tagOf(s) !== K.NONE && tagOf(s) !== K.NULLISH) { poisonAll(target); escapeObject(target); escape(s) }
+          else if (tagOf(s) !== K.NONE && tagOf(s) !== K.NULLISH) { markWild(target, takenFrom(s)); poisonAll(target); escapeObject(target); escape(s) }
         }
         return target
       }
@@ -3049,10 +3145,11 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
         const target = ks[base], key = ks[base + 1], d = ks[base + 2]
         if (tagOf(d) === K.NONE) return target
         // (what the descriptor holds under `value`, a null or an undefined among it: the store puts it there)
-        const v = tagOf(d) === K.OBJECT && paramOf(d) !== UNKNOWN ? member(d, 'value') : ANY
+        const v = member(d, 'value')
         const kn = args(node[2])[1], k = Array.isArray(kn) && (kn[0] === 'str' || kn[0] == null) && typeof kn[1] === 'string' ? kn[1] : null
         // (a literal key: a store under its name through the target, as `target.k = v` is; any
         // other key: a store under it, as `target[key] = v` is)
+        if (k == null && mayName(key)) markWild(target, v)
         if (k != null) { assignedProps.add(k); storeThrough(target, k, v) }
         else if (dictOrObject(target)) storeWildThrough(target, key, v)
         else { poisonAll(target, key, v); escape(v); if (tagOf(target) !== K.OBJECT) escapeObject(target) }
@@ -3064,10 +3161,12 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
         for (let i = 1; i < n; i++) escape(ks[base + i])
         return n > 0 ? ks[base] : ANY
       }
-      // A builtin: the kind its trait names (kind-traits.js). A `new.X` past
-      // the typed constructors above is a DataView (a typed view) or unknown.
+      if (callee === 'new.DataView') { escapeArgs(base, n); return DATA_VIEW }
+      // a property's value, in an object of no literal's
+      if (callee === 'Object.getOwnPropertyDescriptor') { escapeArgs(base, n); return n ? takenFrom(ks[base]) : ANY }
+      // A builtin: the kind its trait names (kind-traits.js); a typed array's constructor of a form not told above is unknown.
       let builtin = builtinCalleeVal(callee)
-      if (builtin === VAL.TYPED && callee !== 'new.DataView') builtin = null
+      if (builtin === VAL.TYPED) builtin = null
       // the cause of an Error's options is the error's own property (module/core/error-object.js withCause)
       if (n > 1 && ERR_CLASS_NAMES.includes(callee) && (ks[base + 1] & TAGS & ~NO_OPTIONS) !== 0) {
         if (!causedErrors.has(callee)) { causedErrors.add(callee); changed = true }
@@ -3075,7 +3174,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       }
       if (callee === 'Object.freeze' && n === 1) return ks[base]
       if (KEEPING_BUILTINS.test(callee)) return kindOfValue(builtin)
-      if (builtin != null || PURE_BUILTINS.test(callee)) { escapeArgs(base, n); return kindOfValue(builtin) }
+      if (builtin != null || PURE_BUILTINS.test(callee)) { escapeArgs(base, n); if (builtin !== null) for (let i = 0; i < n; i++) takenFrom(ks[base + i]); return kindOfValue(builtin) }
     }
     escapeArgs(base, n)
     return ANY
@@ -3091,8 +3190,9 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   /** A store of `v` under the name `prop` through a receiver of kind `recv`: `recv.prop = v`, and each
    *  slot a builtin copies into a target (`Object.assign`). `lit`: the literal key a stored string is. */
   const storeThrough = (recv, prop, v, lit) => {
+    recv = storedInto(recv)
     const t = tagOf(recv)
-    markBuiltinOwn(recv, prop, v)
+    markOwn(recv & ~bitOf(K.OBJECT), prop)   // (an object's own beside its layout: storeMember, or `ownStored` below)
     if (hasTag(recv, K.TYPED)) raise(elems, typedPropsCellOf(recv), v)
     if (t === K.OBJECT && paramOf(recv) !== UNKNOWN) for (const sid of shapesOf(paramOf(recv))) storeMember(sid, prop, v, lit)
     else if (dictOrObject(recv)) {
@@ -3103,7 +3203,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       ownStored(prop)
     }
     // A length store extends an array with holes (`a.length = n`: the new slots read undefined).
-    else if (t === K.ARRAY) { if (prop === 'length') { openLen(recv, 'its length is stored to'); raiseHole(recv) } else if (paramOf(recv) !== UNKNOWN) { if (isArrayIndexKey(prop)) storeAt(recv, prop); raiseProp(recv, prop, v) } else escape(v) }
+    else if (t === K.ARRAY) { if (prop === 'length') { shorten(recv, 'its length is stored to'); raiseHole(recv) } else if (paramOf(recv) !== UNKNOWN) { if (isArrayIndexKey(prop)) storeAt(recv, prop); raiseProp(recv, prop, v) } else escape(v) }
     else if (t === K.HASH) { if (paramOf(recv) !== UNKNOWN) raiseProp(recv, prop, v); else escape(v) }
     else if (t === K.CLOSURE && closureOwn(recv) && !FUNCTION_MEMBERS.has(prop)) closureStore(recv, prop, v)
     else if (builtinReceiverTag(t)) escape(v)
@@ -3120,11 +3220,15 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // body never reassigns forwards, and only a local returned untouched.
   const forwards = new Map()      // callable id → Set of forwarded parameter indices
   const fwdSites = new Map()      // a returned call node → { fn, calleeParam, argParams: Map(position → parameter index) }
-  const siteResults = new Map()   // a call of a forwarding callable → its result there, for the read layer
-  // A member call on a receiver of several kinds → its result. A cell one
-  // kind's method built at the node (an array's `slice`, a string's `split`)
-  // is not the call's value, which the read layer takes from here.
-  const joinedCalls = new Map()
+  const siteResults = new Map(), sitesAnswered = new Map()   // a call of a forwarding callable → its result there, for the read layer
+  const siteResult = (node, r) => { keepAnswer(siteResults, sitesAnswered, node, r); return r }
+  // What the walk found a node to make, for the read layer: a call whose node holds the cell of an array, a Map or a Set
+  // made there, an object literal with a spread or a computed key. A call answers mostly that construction
+  // (`xs.slice(1)`); not where one kind of a receiver of several made it (an array's `slice` beside a string's), where an
+  // own member may answer in the builtin's place, nor where the call only took the array along (an iterator over a
+  // snapshot of its source). `{ ...x }` is of a layout of x's, or a dictionary.
+  const madeAt = new Map(), madeAnswered = new Map()
+  const noteMade = (n, k) => { keepAnswer(madeAt, madeAnswered, n, k); return k }
   const fwdScanned = new Set()
   const addForward = (id, i) => { let l = forwards.get(id); if (!l) forwards.set(id, l = new Set()); if (!l.has(i)) { l.add(i); changed = true } }
   const argList = (a) => a == null ? [] : Array.isArray(a) && a[0] === ',' ? a.slice(1) : [a]
@@ -3190,7 +3294,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       if (p === undefined) { const y = forwardedOf(arg, false); r = merge(r, y); full = join(full, y) }
       else { addForward(site.fn, p); full = join(full, forwardedOf(arg, true)) }
     }
-    if (node) siteResults.set(node, full)
+    if (node) siteResult(node, full)
     return r
   }
   // A call through a value binds the callee's own keys. A class's factory or initializer the
@@ -3247,7 +3351,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   const getterNames = new Map(), setterNames = new Map(), binderNames = new Map()
   const named = (m, name, suffix) => { let s = m.get(name); if (s === undefined) m.set(name, s = name + suffix); return s }
   const getterOf = (prop) => named(getterNames, prop, ACCESSOR_GET), setterOf = (prop) => named(setterNames, prop, ACCESSOR_SET), binderOf = (fn) => named(binderNames, fn, BIND)
-  const memberMayBeOwn = (prop) => dynamicProps.has(prop)
+  const memberMayBeOwn = (prop) => ((ownNames.get(prop) ?? 0) & bitOf(K.OBJECT)) !== 0
   // A condition the kinds decide: a binding tested against a nullish literal
   // that can never be nullish, or (loosely) only nullish. The arm the decision
   // excludes is not walked; a later round that widens the binding walks it.
@@ -3289,7 +3393,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     if (typeof k !== 'number') return k
     const recv = core(k)
     // (a builtin's method every kind the receiver may be has, under no own property of the name: a function)
-    if (hasMethod(recv, n[2]) && ((builtinOwnProps.get(n[2]) ?? 0) & recv & TAGS) === 0) return bitOf(K.CLOSURE)
+    if (hasMethod(recv, n[2]) && !mayOwnMember(recv, n[2])) return bitOf(K.CLOSURE)
     // (a function's own property: what the stores into it left, undefined under a name none reaches)
     if (tagOf(recv) === K.CLOSURE && closureOwn(recv) && !FUNCTION_MEMBERS.has(n[2]) && membersOf(paramOf(recv)).every(id => closureAccessor(id, getterOf(n[2])) === K.NONE))
       return orAbsent(closurePropOf(recv, n[2])) & TAGS
@@ -3398,7 +3502,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     // equal to undefined, unequal to null (`if (n11 !== undefined) this.set(n11, …)`
     // in Matrix4's constructor forwards nothing when every `new Matrix4()` gives none);
     // a position of packed arguments has its row above, `null` there as it is
-    else if ((t === K.NULLISH || t === K.ABSENT) && at < 0 && paramKeys.has(ctxBase[key] ?? key) && !argBound.has(key)) eq = isUndefinedLiteral(isNullishLiteral(c[2]) ? c[2] : c[1])
+    else if ((t === K.NULLISH || t === K.ABSENT) && at < 0 && paramKeys.has(key) && !argBound.has(key)) eq = isUndefinedLiteral(isNullishLiteral(c[2]) ? c[2] : c[1])
     else return undefined
     return op === '===' || op === '==' ? eq : !eq
   }
@@ -3473,35 +3577,23 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   }
   // The tests of `Object.prototype`: a truth value whatever the receiver's kind.
   const OBJECT_PROTO_TESTS = new Set(['hasOwnProperty', 'propertyIsEnumerable', 'isPrototypeOf'])
-  const builtinReceiverTag = t => t === K.ARRAY || t === K.TYPED ||
-    t === K.MAP || t === K.SET || t === K.REGEX || t === K.CLOSURE
-  // A receiver of several kinds, or of none known, may be each of them it names; it is asked of a
-  // function alone: what is no function takes no call (`node.at = 3` on any node of a tree would
-  // have every `xs.at(i)` of the program look for a member).
-  const BUILTIN_TAGS = bitOf(K.ARRAY) | bitOf(K.TYPED) | bitOf(K.MAP) | bitOf(K.SET) | bitOf(K.REGEX) | bitOf(K.CLOSURE)
-  const markBuiltinOwn = (recv, prop, v) => {
-    const t = tagOf(recv), old = builtinOwnProps.get(prop) ?? 0
-    const now = old | (builtinReceiverTag(t) ? bitOf(t) : hasTag(v, K.CLOSURE) ? recv & BUILTIN_TAGS : 0)
-    if (now !== old) { builtinOwnProps.set(prop, now); changed = true }
-  }
-  const builtinReceiverMayHaveOwn = (t, prop) =>
-    builtinReceiverTag(t) && ((builtinOwnProps.get(prop) ?? 0) & bitOf(t)) !== 0
-  // A value read where another the summary holds no kind of may stand in its place: of any kind, and what it names is
-  // out of sight from there on (`merge` loses it: a store through it reaches its object, `const f = xs.at(-1); f[1] = m`).
-  const besideUnseen = (k) => merge(k, ANY)
+  const builtinReceiverTag = t => (bitOf(t) & BUILTIN_OWNERS) !== 0
+  const builtinReceiverMayHaveOwn = (t, prop) => builtinReceiverTag(t) && mayOwn(ownNames, prop, bitOf(t))
   /** The class member's result, or ANY when an own property may shadow it. */
-  const memberResult = (recv, name, r) => memberMayBeOwn(name) ? besideUnseen(r) : r
+  const memberResult = (recv, name, r) => memberMayBeOwn(name) ? orAny(r) : r
   // A member read through a shape with a slot of its name: the slot's value
   // where one was stored (a closure of its own), the bound member where none.
-  const shadowedBy = (own, bound) => tagOf(core(own)) === K.NONE ? bound : knownClosure(core(own)) ? merge(own, bound) : besideUnseen(merge(own, bound))
+  const shadowedBy = (own, bound) => tagOf(core(own)) === K.NONE ? bound : knownClosure(core(own)) ? merge(own, bound) : orAny(merge(own, bound))
   const unknownReceiver = (recv) => { const t = tagOf(recv); return t === K.ANY || (t === K.OBJECT && paramOf(recv) === UNKNOWN) }
   // The class members by name (a receiver the summary cannot name calls each class's).
   const membersByName = new Map()   // member name → the class functions bearing it
   if (classes) for (const e of classes.values()) for (const [name, fn] of e.methods) { let l = membersByName.get(name); if (!l) membersByName.set(name, l = []); l.push(fn) }
   // A field under a member's name (`this.m = f` in a class with a method `m`)
   // holds the own property that shadows the member.
-  if (classes) for (const e of classes.values()) for (const f of e.fields ?? []) if (e.methods.has(f)) dynamicProps.add(f)
+  if (classes) for (const e of classes.values()) for (const f of e.fields ?? []) if (e.methods.has(f)) ownStored(f)
   const dataProperty = prop => typeof prop === 'string' && !byProp.has(getterOf(prop)) && !membersByName.has(getterOf(prop))
+  // whether some object holds a member of the name itself: a field, a class's method or a getter
+  const objectHolds = prop => byProp.has(prop) || membersByName.has(prop) || !dataProperty(prop)
   // an object of the site answers the name by a getter, its literal's own or its class's
   const runsGetter = (site, prop) => schemas[site].includes(getterOf(prop)) || classOfSid(site)?.methods.has(getterOf(prop)) === true
   const NO_MEMBERS = []
@@ -3546,31 +3638,36 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     return v == null || v === VAL.OBJECT || v === VAL.HASH || v === VAL.CLOSURE
       ? ANY : kindOfValue(methodValType(name, null, v, null))
   }
-  /** `callee(k0, k1, k2, k3)` in a frame of its own. */
-  const call4 = (param, k0, k1, k2, k3) => {
-    const b = sp
-    pushK(k0); pushK(k1); pushK(k2); pushK(k3)
-    const r = callClosure(param, b, 4)
+  /** What a builtin's callback of kind `cb` answers, called with the kinds pushed from `b` on (the frame ends
+   *  here) and `self` as its `this`: code the walk cannot name is handed them, and one of no kind yet, or a
+   *  missing one, is not called. */
+  const runCallback = (cb, b, self = NULLISH) => {
+    let r = K.NONE
+    if (knownClosure(cb)) r = callClosure(paramOf(cb), b, sp - b, null, self)
+    else if (tagOf(core(cb)) !== K.NONE) { escapeArgs(b, sp - b); escape(self); r = ANY }
     sp = b
     return r
   }
   // A reduce accumulator starts with the explicit initial value, or an
   // element. Later iterations feed the callback's own result back into its
   // first parameter; joining the prior-round result makes that recurrence a
-  // monotone part of the surrounding summary fixpoint.
-  const reduceResult = (recv, base, n) => {
-    const elem = tagOf(recv) === K.TYPED ? typedElemKind(recv) : elemOf(recv)
+  // monotone part of the surrounding summary fixpoint. (`recv`: the array the
+  // callback is handed last, null where it is handed none, an iterator's.)
+  const reduceOver = (elem, recv, base, n) => {
     const initial = spreadAt(base, n) < n ? merge(elem, argumentAt(base, n, 1)) : n > 1 ? ks[base + 1] : elem
-    const cb = argumentAt(base, n, 0)
-    if (tagOf(cb) !== K.CLOSURE || paramOf(cb) === UNKNOWN) {
-      escapeArgs(base, n)
-      return ANY
-    }
-    const prior = closureResult(paramOf(cb))
-    const out = call4(paramOf(cb), merge(initial, prior), elem, NUMBER, recv)
+    const cb = argumentAt(base, n, 0), b = sp
+    pushK(knownClosure(cb) ? merge(initial, closureResult(paramOf(cb))) : initial); pushK(elem); pushK(NUMBER); if (recv !== null) pushK(recv)
     // The input is observable for a zero/one-element array; the callback
     // result for every iteration that actually invokes it.
-    return merge(initial, out)
+    return merge(initial, runCallback(cb, b))
+  }
+  const reduceResult = (recv, base, n) => reduceOver(tagOf(recv) === K.TYPED ? typedElemKind(recv) : elemOf(recv), recv, base, n)
+  // The comparator `sort` and `toSorted` call with two elements of the receiver.
+  const runComparator = (recv, base, n) => {
+    const elem = tagOf(recv) === K.TYPED ? typedElemKind(recv) : elemOf(recv), nums = cellNums(recv), b = sp
+    pushK(elem); pushK(elem)
+    if (tagOf(recv) !== K.TYPED) knums[b] = knums[b + 1] = nums
+    runCallback(argumentAt(base, n, 0), b)
   }
   // An array's or a typed array's callback method binds the callback to
   // (element, index, array): `map` collects the callback's results in the
@@ -3579,8 +3676,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // typed array has no hole: a search visits only its elements.
   const ARRAY_CALLBACKS = new Set(['map', 'filter', 'forEach', 'find', 'findLast', 'findIndex', 'findLastIndex', 'some', 'every', 'flatMap'])
   const arrayCallback = (node, recv, name, base, n) => {
-    const cb = argumentAt(base, n, 0)
-    if (tagOf(cb) !== K.CLOSURE || paramOf(cb) === UNKNOWN) { escapeArgs(base, n); return ANY }
+    const cb = argumentAt(base, n, 0), known = knownClosure(cb)
     for (let i = 2; i < n; i++) escape(ks[base + i])
     const typedRecv = tagOf(recv) === K.TYPED
     // (the receiver's count where the call meets it: fixed, or built and left alone since, `lengthHere`)
@@ -3591,15 +3687,14 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     const b = sp
     pushK(elem); pushK(NUMBER); pushK(recv)
     knums[b] = cellNums(recv); knums[b + 1] = indexNums(recv)
-    const r = callClosure(paramOf(cb), b, 3, null, n > 1 ? ks[base + 1] : NULLISH)
-    sp = b
+    const r = runCallback(cb, b, n > 1 ? ks[base + 1] : NULLISH)
     if (typedRecv && (name === 'map' || name === 'filter')) return typedMethodKind(name, recv)
     // `map` makes as many elements as the receiver has, its callback's results
     if (name === 'map') {
-      const item = mayMiss ? orAbsent(r) : r, nums = hasTag(item, K.NUMBER) ? callbackNums(paramOf(cb)) : NR_NONE
-      const out = arrayOf(node, item, nums, count); raiseElem(out, item, false, false, false, nums); return out
+      const item = mayMiss ? orAbsent(r) : r, nums = !hasTag(item, K.NUMBER) ? NR_NONE : known ? callbackNums(paramOf(cb)) : null
+      const out = arrayOf(node, item, nums, known ? count : LEN_OPEN); raiseElem(out, item, false, false, false, nums); return out
     }
-    if (name === 'flatMap') { const out = arrayOf(node, K.NONE); raiseElem(out, tagOf(r) === K.ARRAY ? elemOf(r) : r); return out }
+    if (name === 'flatMap') { const out = arrayOf(node, K.NONE); raiseElem(out, flatElems(r, 1)); return out }
     // `filter` keeps some of the receiver's elements in an array of its own, of
     // no known count: the receiver's length says nothing of an index into it
     if (name === 'filter') {
@@ -3610,14 +3705,6 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     if (name === 'findIndex' || name === 'findLastIndex') return NUMBER
     if (name === 'forEach') return NULLISH
     return BOOL
-  }
-  /** `callee(k0, k1)` in a frame of its own. */
-  const call2 = (param, k0, k1, recv = NULLISH) => {
-    const b = sp
-    pushK(k0); pushK(k1)
-    const r = callClosure(param, b, 2, null, recv)
-    sp = b
-    return r
   }
   // The array constructors own a cell each, like a literal: `Array(n)` is n
   // holes (its elements absent until stored), `Array()` empty, `Array(x)` of
@@ -3635,8 +3722,16 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // reader); a filled mark on the cell, or a hole bit cleared from it, would
   // take the other's holes away. Marked before the construction is walked
   // (filling, the statement list's look at the statement after), so the round
-  // that first walks it raises nothing to take back.
-  const filledSites = new Set()   // construction node
+  // that first walks it raises nothing to take back. The loop's stores land on
+  // the cells the construction made (`fillStores`): they raise no hole either,
+  // and lengthen nothing. Whether nobody meets the array part filled is for the
+  // settled kinds to say: what a stored value runs may read it, or throw, and
+  // then a handler, or the host's next call, finds what was stored till then
+  // (`fillMet`). A construction so met is one of holes again (`metFills`), and
+  // the kinds settle anew.
+  const filledSites = new Map()   // construction node → the loop that fills it (markFilled); null for a `fill`, which nothing runs in
+  const fillStores = new Set()    // the targets (`x[i]`) of those loops' stores
+  const metFills = new Set()      // construction nodes
   const countCtor = (e) => Array.isArray(e) && e.length === 3 && (e[0] === 'new' && e[1] === 'Array' || e[0] === '()' && (e[1] === 'new.Array' || e[1] === 'Array'))
   // (`r.fill()` or `r.fill(v)`: every element; a start or an end leaves the rest)
   const fillsAll = (n, r) => Array.isArray(n) && n[0] === '()' && Array.isArray(n[1]) && n[1][0] === '.' && n[1][2] === 'fill' && n[1][1] === r && argList(n[2]).length <= 1 && !(Array.isArray(n[2]) && n[2][0] === '...')
@@ -3655,10 +3750,11 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // statements of the list, or a list of three where the split left one).
   // The count is the loop's bound as its own name, as the same integer (a
   // literal, or a name that holds one for good), or as the array's own length
-  // (`x.length`, `x.length | 0` as the plan narrows it): the loop stores below
+  // (`x.length`, or the word of it): the loop stores below
   // the length it tests, which so stays the count. And the value may read a
   // count nothing writes again (`(i * 37 + 11) % n`): a literal, such a name, a
-  // parameter or a declaration assigned once (`stable`).
+  // parameter or a declaration assigned once (`settled`). It takes no step of
+  // the loop's counter (`x[i] = i++` stores at every other index).
   const countBound = (bound, count, target) => {
     if (typeof count === 'string' && bound === count) return true
     const len = Array.isArray(bound) && bound[0] === '|' && Array.isArray(bound[2]) && bound[2][0] == null && bound[2][1] === 0 ? bound[1] : bound
@@ -3666,67 +3762,108 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     const n = integerOf(count)
     return n !== undefined && integerOf(bound) === n
   }
+  // → the loop's store, or null
   const stepsStoring = (loop, target, bound, count, fromZero) => {
-    if (!Array.isArray(loop) || loop[0] !== 'for' || loop.length !== 5) return false
+    if (!Array.isArray(loop) || loop[0] !== 'for' || loop.length !== 5) return null
     const [, init, test, step, body] = loop
-    if (!Array.isArray(init) || init[0] !== 'let' || init.length !== 2 || !Array.isArray(init[1]) || init[1][0] !== '=' || typeof init[1][1] !== 'string') return false
+    if (!Array.isArray(init) || init[0] !== 'let' || init.length !== 2 || !Array.isArray(init[1]) || init[1][0] !== '=' || typeof init[1][1] !== 'string') return null
     const i = init[1][1], from = init[1][2]
-    if (fromZero && !(Array.isArray(from) && from[0] == null && from[1] === 0) || !Array.isArray(test) || test[0] !== '<' || test[1] !== i) return false
-    if (!(bound === null ? countBound(test[2], count, target) : test[2] === bound)) return false
-    if (!Array.isArray(step) || step[0] !== '++' || step[1] !== i) return false
+    if (fromZero && !(Array.isArray(from) && from[0] == null && from[1] === 0) || !Array.isArray(test) || test[0] !== '<' || test[1] !== i) return null
+    if (!(bound === null ? countBound(test[2], count, target) : test[2] === bound)) return null
+    if (!Array.isArray(step) || step[0] !== '++' || step[1] !== i) return null
     const only = Array.isArray(body) && body[0] === '{}' ? (Array.isArray(body[1]) && body[1][0] === ';' && body[1].length === 2 ? body[1][1] : body[1]) : body
-    if (!Array.isArray(only) || only[0] !== '=' || !Array.isArray(only[1]) || only[1][0] !== '[]' || only[1][2] !== i || !nodeEqual(only[1][1], target)) return false
-    const v = only[2], moving = typeof count === 'string' && !ints.has(count) && !stable(count, current ?? MODULE)
-    return !some(v, m => (typeof target === 'string' ? m.includes(target) : nodeEqual(m, target)) || moving && m.includes(count), REFS_THROUGH_ARROWS)
+    if (!Array.isArray(only) || only[0] !== '=' || !Array.isArray(only[1]) || only[1][0] !== '[]' || only[1][2] !== i || !nodeEqual(only[1][1], target)) return null
+    const v = only[2], moving = typeof count === 'string' && !ints.has(count) && !settled(keyOf(count))
+    // (a holder that is no name is read anew each round: the value writes nothing it is reached by)
+    if (typeof target !== 'string' && writesIn(v)) return null
+    return some(v, m => (typeof target === 'string' ? m.includes(target) : nodeEqual(m, target)) || moving && m.includes(count) || MUTATE_OPS.has(m[0]) && m[1] === i, REFS_THROUGH_ARROWS) ? null : only
   }
   // (`bound` null: the loop's own bound is the count's, countBound; a loop of the module's own is its function's first statement)
+  // → the stores of the loop, or of the two a split left, that fill the construction `d` of the statement `list[i]`; or null
   const covers = (d, list, i) => {
     const target = d[1], count = d[2][2], loop = startLoop(list[i + 1]), next = loop !== null ? loop.body[1] : list[i + 1]
-    if (!Array.isArray(next)) return false
+    if (!Array.isArray(next) || !onePlace(target)) return null
     const first = next[0] === ';' ? next[1] : next
-    if (Array.isArray(first) && first[0] === 'for') return stepsStoring(first, target, null, count, true)
+    if (Array.isArray(first) && first[0] === 'for') { const s = stepsStoring(first, target, null, count, true); return s && [s] }
     const at = next[0] === ';' ? 1 : i + 1, seq = next[0] === ';' ? next : list
-    const decl = seq[at], main = seq[at + 1], tail = seq[at + 2]
+    const decl = seq[at], tail = seq[at + 2]
     const bound = Array.isArray(tail) && tail.splitFrom === 0 && Array.isArray(decl) && decl[0] === 'const' && decl.length === 2 ? decl[1] : null
-    return Array.isArray(bound) && bound[0] === '=' && typeof bound[1] === 'string' &&
-      stepsStoring(main, target, bound[1], count, true) && stepsStoring(tail, target, null, count, false)
+    if (!Array.isArray(bound) || bound[0] !== '=' || typeof bound[1] !== 'string') return null
+    const s = stepsStoring(seq[at + 1], target, bound[1], count, true), rest = s && stepsStoring(tail, target, null, count, false)
+    return rest && [s, rest]
   }
+  // A holder that names one place each time it is read: a name, a member of one under a name no accessor
+  // has, or an element of one at a literal index or a name's.
+  const onePlace = (e) => typeof e === 'string' || Array.isArray(e) && e.length === 3 && onePlace(e[1]) &&
+    (e[0] === '.' ? typeof e[2] === 'string' && !hasGetter(e[2]) && !hasSetter(e[2])
+      : e[0] === '[]' && (typeof e[2] === 'string' || Array.isArray(e[2]) && e[2][0] == null && typeof e[2][1] === 'number') && !getterAnywhere() && !setterAnywhere())
   const fillsIn = (n, r) => some(n, m => fillsAll(m, r))
   // a list's statement before it is walked: a construction it fills, or what follows does
   const markFilled = (list, i) => {
     const d = countDecl(list[i])
-    if (!d) return
-    const next = list[i + 1]
-    if (covers(d, list, i) || typeof d[1] === 'string' && d[1].startsWith(SEP + 'site') && Array.isArray(next) && fillsIn(next, d[1])) filledSites.add(d[2])
+    if (!d || filledSites.has(d[2]) || metFills.has(d[2])) return
+    const target = d[1], next = list[i + 1], stores = covers(d, list, i)
+    if (stores === null) {
+      if (typeof target === 'string' && target.startsWith(SEP + 'site') && Array.isArray(next) && fillsIn(next, target)) filledSites.set(d[2], null)
+      return
+    }
+    // a name this very statement declares, in a function, that no closure made ahead of it reads: its scope alone sees the array
+    const own = d !== list[i] && !atStart() && !list.slice(1, i).some(s => some(s, m => m[0] === '=>' && some(m, q => q.includes(target), REFS_THROUGH_ARROWS)))
+    filledSites.set(d[2], { scope: startLoop(next)?.name ?? current ?? MODULE, target, count: d[2][2], stores, own, start: atStart(), guarded: tries > 0 })
+    for (const s of stores) fillStores.add(s[1])
+  }
+  /** Whether somebody may meet the array of such a construction before its loop has filled it, by the settled kinds;
+   *  null where that is for the order of the start's statements to say (initOrderOf). */
+  const fillMet = ({ scope, target, count, stores, own, start, guarded }) => {
+    const was = current
+    current = scope === MODULE ? null : scope
+    const n = typeof count === 'string' ? keyOf(count) : null
+    // (a count is a Number: a string or a BigInt is the one element of an array the loop makes longer)
+    const counts = typeof count !== 'string' || ints.has(count) || n !== null && ((kinds[n] ?? K.NONE) & TAGS & ~NULL_BITS & ~bitOf(K.NUMBER)) === 0
+    const quiet = counts && stores.every(s => staysIn(s[2], null))
+    current = was
+    if (quiet || !counts) return !counts
+    // (what the value runs may give the count's name another value)
+    if (n !== null && !ints.has(count) && !settled(n) && (fnAssigned.has(n) || outerAssigned.has(n))) return true
+    if (own) return false
+    const key = typeof target === 'string' && !start ? keyOf(target, scope) : null
+    if (key !== null && bindingScope[key] === scope && !guarded && !captured.has(key) && !outerAssigned.has(key)) return false
+    return start && !guarded ? null : true
   }
   const arrayCtor = (node, base, n) => {
-    const fresh = !cells.has(node)
     const arr = arrayOf(node, K.NONE)
     if (n === 1) {
       const k = ks[base]
-      if (fresh && typeof node?.[2] === 'string' && celled(arr)) { ownCount.set(paramOf(arr), node[2]); cellLenAlias.set(paramOf(arr), node[2]) }
       if (hasTag(k, K.NUMBER) && !filledSites.has(node)) raiseHole(arr)
       if ((k & TAGS & ~bitOf(K.NUMBER)) !== 0 || kspread[base]) raiseElem(arr, kspread[base] ? k : k & ~bitOf(K.NUMBER))
     } else for (let i = 0; i < n; i++) raiseElem(arr, ks[base + i])
     return arr
   }
   const arrayOfArgs = (node, base, n) => { const arr = arrayOf(node, K.NONE); for (let i = 0; i < n; i++) raiseElem(arr, ks[base + i]); return arr }
+  /** What an array-like of kind `src` answers under an index: an object's fields the indices name, its getters among them, or nothing. */
+  const indexedOf = (src) => {
+    if (tagOf(src) !== K.OBJECT || paramOf(src) === UNKNOWN) return takenFrom(src)
+    let k = ABSENT
+    for (const sid of shapesOf(paramOf(src))) {
+      schemas[sid].forEach((p, i) => { if (typeof p === 'string' && canonicalNumeric(p.endsWith(ACCESSOR_GET) ? p.slice(0, -ACCESSOR_GET.length) : p)) k = merge(k, keyRead(sid, i)) })
+      k = merge(k, anySideOf(sid))
+    }
+    return k
+  }
   const arrayFrom = (node, base, n) => {
     const arr = arrayOf(node, K.NONE)
-    const src = n > 0 ? ks[base] : K.NONE, t = tagOf(src)
-    const elem = t === K.NONE || !iterable(src) ? K.NONE : t === K.ARRAY ? elemOf(src) : t === K.TYPED ? typedElemKind(src) : t === K.STRING ? STRING : ANY
-    if (n < 2) { raiseElem(arr, elem); return arr }
-    const cb = ks[base + 1]
+    const src = n > 0 ? ks[base] : K.NONE, cb = n > 1 ? ks[base + 1] : NULLISH
+    // (an iterable of the program's own is drained by the runtime, iterDrain: an object here is an array-like)
+    const elem = tagOf(src) === K.OBJECT || tagOf(src) === K.HASH ? indexedOf(src) : iterated(node, src)
     if (tagOf(cb) === K.NONE) return arr
-    if (tagOf(cb) !== K.CLOSURE || paramOf(cb) === UNKNOWN) { escapeArgs(base, n); raiseElem(arr, ANY); return arr }
+    if (tagOf(core(cb)) === K.NONE) { raiseElem(arr, elem); return arr }
     for (let i = 3; i < n; i++) escape(ks[base + i])
     // (the callback's index is below the count, and the numbers it returns are the elements', as `map`'s)
-    const b = sp
+    const b = sp, known = knownClosure(cb)
     pushK(elem); pushK(NUMBER)
     knums[b + 1] = indexNums(arr)
-    const r = callClosure(paramOf(cb), b, 2, null, n > 2 ? ks[base + 2] : NULLISH)
-    sp = b
-    raiseElem(arr, r, false, false, false, hasTag(r, K.NUMBER) ? callbackNums(paramOf(cb)) : NR_NONE, hasTag(r, K.TYPED) ? callbackShape(paramOf(cb)) : null)
+    const r = runCallback(cb, b, n > 2 ? ks[base + 2] : NULLISH)
+    raiseElem(arr, r, false, false, false, !hasTag(r, K.NUMBER) ? NR_NONE : known ? callbackNums(paramOf(cb)) : null, known && hasTag(r, K.TYPED) ? callbackShape(paramOf(cb)) : null)
     return arr
   }
   // `JSON.parse` of a string the program holds (a literal, a module const):
@@ -3791,7 +3928,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     if (hasTag(recv, K.TYPED) && tagOf(core(typedMember(name))) !== K.NONE) r = merge(r, method(kind(K.TYPED), name, base, n, node))
     return r
   }
-  const method = (recv, name, base, n, node = null, builtin = false) => {
+  const method = (recv, name, base, n, node = null) => {
     const t = tagOf(recv)
     if (name === 'hasOwnProperty' || name === 'propertyIsEnumerable') seeKeys(recv)
     // `f.m(…)` on a function `f` whose property `m` prepare lifted to the
@@ -3808,12 +3945,14 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     // arguments reach no code.
     if (t === K.NULLISH || t === K.ABSENT) return K.NONE
     // An Object.prototype method on a dictionary, a mixed value or an object
-    // of unknown shape sees its arguments and retains nothing.
-    if ((t === K.HASH || dictOrObject(recv) || (t === K.OBJECT && paramOf(recv) === UNKNOWN)) && OBJECT_PROTO_METHODS.has(name) && !memberMayBeOwn(name))
+    // of unknown shape sees its arguments and retains nothing, where no such
+    // object holds a member of the name (`toString` of a class): that one runs too.
+    const ofObject = OBJECT_PROTO_METHODS.has(name), held = hasTag(recv, K.OBJECT) && objectHolds(name)
+    if ((t === K.HASH || dictOrObject(recv) || (t === K.OBJECT && paramOf(recv) === UNKNOWN)) && ofObject && !held && !memberMayBeOwn(name) && !mayOwnMember(recv, name))
       return objectProtoResult(recv, name)
     // One of its tests on a value of several kinds answers a truth value whatever the kind
     // (`own( o, k )` called with an object, an array and a string), as the emitter types it.
-    if (t === K.ANY && OBJECT_PROTO_TESTS.has(name) && !memberMayBeOwn(name)) return BOOL
+    if (t === K.ANY && OBJECT_PROTO_TESTS.has(name) && !held && !mayOwnMember(recv, name)) return BOOL
     // A shape set: each member shape's method, joined. The callee is read through the set as a
     // member read reads it: the closures the shapes hold under the name join into one set, the
     // family a query names the call by (query.js calleeOf joins the pairs the solve joined).
@@ -3829,23 +3968,6 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
         r = merge(r, method(one, name, base, n, node))
       }
       return r
-    }
-    // Explicit receivers reach method closures; lexical arrows ignore them.
-    if (t === K.CLOSURE && paramOf(recv) !== UNKNOWN && (name === 'call' || name === 'apply')) {
-      if (name === 'call') return callClosure(paramOf(recv), n ? base + 1 : base, n ? n - 1 : 0, node, n ? ks[base] : NULLISH, null)
-      const b = sp
-      if (n >= 2) { const a = ks[base + 1]; pushK(tagOf(a) === K.ARRAY ? elemOf(a) : tagOf(a) === K.NULLISH ? K.NONE : ANY, true) }
-      const r = callClosure(paramOf(recv), b, sp - b, node, n ? ks[base] : NULLISH, null)
-      sp = b
-      return r
-    }
-    // `f.bind(t, …)` makes a function calling f with t and these arguments
-    // ahead of its own (module/function.js `__bound`): where it goes and who
-    // calls it the summary does not follow, so f's callers are unknown.
-    if (t === K.CLOSURE && name === 'bind') {
-      if (paramOf(recv) !== UNKNOWN) for (const id of membersOf(paramOf(recv))) escapeId(id)
-      escapeArgs(base, n)
-      return kind(K.CLOSURE)
     }
     // `f.m(…)` on a function's own property (a class's statics, a parser's
     // table: closureProps): the closure it holds is called; a property of
@@ -3869,13 +3991,15 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       if (tagOf(core(own)) === K.NONE) return r
       if (knownClosure(core(own))) return merge(r, callClosure(paramOf(own), base, n, node, recv))
       escapeArgs(base, n)
-      return besideUnseen(r)
+      return orAny(r)
     }
-    const candidates = callCandidates(recv, name, base, n)
+    let candidates = merge(ofObject && hasTag(recv, K.OBJECT) ? objectProtoResult(recv, name) : K.NONE, callCandidates(recv, name, base, n))
     // A shape beside primitives (`merge`'s mixed cell: a factory's object in a
     // promise's value beside the numbers other promises settle with) calls the
     // closure its shapes hold under the name, as a read of it answers (`member`).
     if (dictOrObject(recv)) {
+      // (an iterator among them runs its own method: no slot holds that, and the answer is no node's own)
+      for (const sid of shapesInCell(cell(paramOf(recv)))) if (iterFacts(sid)) candidates = merge(candidates, iterMethod(null, sid, name, base, n))
       const fk = member(recv, name)
       if (tagOf(fk) === K.CLOSURE && paramOf(fk) !== UNKNOWN) return methodBeside(merge(candidates, callClosure(paramOf(fk), base, n, node, recv)), recv, name, base, n, node)
       // A typed array's member (`fill`, `subarray`) beside shapes that hold none
@@ -3884,15 +4008,17 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     }
     // A proven builtin receiver still permits an own data property to shadow
     // its prototype method. The packed summary does not retain per-instance
-    // sidecar values, so decline to ANY rather than assert the builtin result;
-    // the receivers without one take what the builtin does (`xs.push(v)`, `m.set(k, v)`).
-    if (!builtin && builtinReceiverMayHaveOwn(t, name)) {
+    // sidecar values, so decline to ANY rather than assert the builtin result.
+    if (builtinReceiverTag(t) && mayOwnMember(recv, name)) {
       // The own closure the summary holds runs (its body is reached, its
-      // parameters bound); the result stays unknown.
+      // parameters bound), or the builtin does, on every receiver of the kind
+      // that holds none of the name; the result stays unknown, so what the
+      // builtin answers (`reverse` its receiver) leaves the summary's sight.
       const own = t === K.ARRAY && paramOf(recv) !== UNKNOWN ? propOf(recv, name) : t === K.CLOSURE && closureOwn(recv) ? core(closureRead(recv, name)) : K.NONE
-      const r = knownClosure(own) ? callClosure(paramOf(own), base, n, node, recv) : K.NONE
+      if (knownClosure(own)) escape(callClosure(paramOf(own), base, n, node, recv))
+      escape(builtinMethod(recv, t, name, base, n, node))
       escapeArgs(base, n)
-      return besideUnseen(merge(r, method(recv, name, base, n, node, true)))
+      return ANY
     }
     // A builtin carries no `@@iterator` or `next` member: `E[Symbol.iterator]()`
     // is `__it_from(E)` (jzify), and a call of the absent member throws (the
@@ -3908,7 +4034,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
         // a slot holding nothing yet, or only nullish, is a call that throws
         if (tagOf(core(fk)) === K.NONE) return inherited
         escapeArgs(base, n)
-        return ANY
+        return orAny(inherited)
       }
       // No slot holds the name. A closure stored beside the fields or behind
       // an accessor sees the arguments; an Object.prototype method sees them
@@ -3916,10 +4042,11 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       // The closure the summary holds beside the fields runs (its body is
       // reached, its parameters bound): `ns.inner.parse = f` on a literal
       // that declared no `parse`, then `ns.inner.parse(v)`.
-      if (memberMayBeOwn(name)) {
-        const own = core(sideOf(sid, name)), r = knownClosure(own) ? callClosure(paramOf(own), base, n, node, recv) : K.NONE
+      if (memberMayBeOwn(name) || mayOwnMember(recv, name) && tagOf(core(sideOf(sid, name))) !== K.NONE) {
+        const own = core(sideOf(sid, name))
+        if (knownClosure(own)) escape(callClosure(paramOf(own), base, n, node, recv))
         escapeArgs(base, n)
-        return besideUnseen(r)
+        return ANY
       }
       return OBJECT_PROTO_METHODS.has(name) ? objectProtoResult(recv, name) : K.NONE
     }
@@ -3938,11 +4065,36 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     // awaited value: every promise's value slot holds what the host settles):
     // the closure a shape holds under the name runs, and the arguments still
     // reach whatever else the value may be (below).
-    if (t === K.ANY && hasTag(recv, K.OBJECT)) { const fk = lostObjectRead(name, false); if (tagOf(fk) === K.CLOSURE && paramOf(fk) !== UNKNOWN) besideUnseen(callClosure(paramOf(fk), base, n, node, recv)) }
+    if (hasTag(recv, K.OBJECT)) {
+      const fk = t === K.ANY ? lostObjectRead(name, false) : K.NONE
+      escape(knownClosure(fk) ? merge(candidates, callClosure(paramOf(fk), base, n, node, recv)) : candidates)
+    }
+    return builtinMethod(recv, t, name, base, n, node)
+  }
+  /** A call of the builtin `name` of a receiver of kind `held`, tag `t`, present where the method runs: its effects on the receiver and the arguments, and its result. */
+  const builtinMethod = (held, t, name, base, n, node) => {
+    const recv = core(held)
+    // Explicit receivers reach method closures; lexical arrows ignore them.
+    if (t === K.CLOSURE && paramOf(recv) !== UNKNOWN && (name === 'call' || name === 'apply')) {
+      if (name === 'call') return callClosure(paramOf(recv), n ? base + 1 : base, n ? n - 1 : 0, node, n ? ks[base] : NULLISH, null)
+      const b = sp
+      if (n >= 2) { const a = ks[base + 1]; pushK(tagOf(core(a)) === K.NONE ? K.NONE : tagOf(a) === K.OBJECT ? indexedOf(a) : iterated(null, a), true) }
+      const r = callClosure(paramOf(recv), b, sp - b, node, n ? ks[base] : NULLISH, null)
+      sp = b
+      return r
+    }
+    // `f.bind(t, …)` makes a function calling f with t and these arguments
+    // ahead of its own (module/function.js `__bound`): where it goes and who
+    // calls it the summary does not follow, so f's callers are unknown.
+    if (t === K.CLOSURE && name === 'bind') {
+      if (paramOf(recv) !== UNKNOWN) for (const id of membersOf(paramOf(recv))) escapeId(id)
+      escapeArgs(base, n)
+      return looseFunction()
+    }
     if (t === K.TYPED) {
       if (node && name !== 'flatMap' && ARRAY_CALLBACKS.has(name)) return arrayCallback(node, recv, name, base, n)
       const same = typedMethodKind(name, recv)
-      if (same !== null) { if (name === 'map' || name === 'filter' || name === 'sort' || name === 'toSorted') escapeArgs(base, n); return same }
+      if (same !== null) { if (name === 'sort' || name === 'toSorted') runComparator(recv, base, n); else if (name === 'map' || name === 'filter') escapeArgs(base, n); return same }
       if (name === 'at') return orAbsent(typedElemKind(recv))
       if (name === 'indexOf' || name === 'lastIndexOf') return NUMBER
       if (name === 'includes') return BOOL
@@ -3983,15 +4135,16 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
           }
         }
         if (c >= 0 && via !== null) growAtStart(c, counted, via, node)
-      } else if (name === 'unshift' || name === 'pop' || name === 'shift' || name === 'splice') openLen(recv, onOpen ? `resized by ${name}` : null)
+      } else if (name === 'unshift') openLen(recv, 'resized by unshift')
+      else if (name === 'pop' || name === 'shift' || name === 'splice') shorten(recv, onOpen ? `resized by ${name}` : null)
       if (node && ARRAY_CALLBACKS.has(name)) return arrayCallback(node, recv, name, base, n)
       if (name === 'push' || name === 'unshift') { for (let i = 0; i < n; i++) raiseElem(recv, ks[base + i], false, false, false, kspread[base + i] || !node ? null : storedNums(argAt(node[2], i)), kspread[base + i] || !node || !hasTag(ks[base + i], K.TYPED) ? null : typedShapeOf(current ?? MODULE, argAt(node[2], i))); return NUMBER }
       // The searches compare by strict equality or SameValueZero and keep nothing of their argument.
       if (name === 'indexOf' || name === 'lastIndexOf') return NUMBER
       if (name === 'includes') return BOOL
-      if (name === 'findIndex') { escapeArgs(base, n); return NUMBER }
-      if (name === 'pop' || name === 'shift' || name === 'at' || name === 'find') { escapeArgs(base, n); return orAbsent(elemOf(recv)) }
-      if (name === 'reverse' || name === 'sort') { escapeArgs(base, n); return recv }
+      if (ARRAY_CALLBACKS.has(name)) { escapeArgs(base, n); escape(recv); return name === 'findIndex' || name === 'findLastIndex' ? NUMBER : name === 'some' || name === 'every' ? BOOL : name === 'forEach' ? NULLISH : ANY }
+      if (name === 'pop' || name === 'shift' || name === 'at') { escapeArgs(base, n); return orAbsent(elemOf(recv)) }
+      if (name === 'reverse' || name === 'sort') { if (name === 'sort') runComparator(recv, base, n); return recv }
       if (name === 'slice') {
         // A fresh copy of the elements from the start: its own cell, whose
         // elements are the row's positions from a literal start (the receiver's
@@ -4016,7 +4169,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       if (name === 'concat' && node) {
         const out = arrayOf(node, K.NONE)
         raiseElem(out, elemOf(recv))
-        for (let i = 0; i < n; i++) { const a = ks[base + i]; raiseElem(out, tagOf(a) === K.ARRAY ? elemOf(a) : a) }
+        for (let i = 0; i < n; i++) raiseElem(out, flatElems(ks[base + i], 1))
         return out
       }
       // `splice(start, count, ...items)` stores the items (any argument from a
@@ -4032,14 +4185,13 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       }
       if (name === 'with' && node) { const out = arrayOf(node, K.NONE); raiseElem(out, elemOf(recv)); raiseElem(out, argumentAt(base, n, 1)); return out }
       if ((name === 'toSorted' || name === 'toReversed' || name === 'toSpliced' || name === 'flat') && node) {
-        escapeArgs(base, n)
+        if (name === 'toSorted') runComparator(recv, base, n)
         const out = arrayOf(node, K.NONE), e = elemOf(recv)
         raiseElem(out, name === 'flat' ? flatElems(e, flatDepth(args(node[2])[0])) : e)
         return out
       }
       if (name === 'copyWithin') return recv
       if (name === 'join') return STRING
-      if (name === 'some' || name === 'every') { escapeArgs(base, n); return BOOL }
       // Any other name is a property beside the elements (a closure stored
       // there is called), an Object.prototype method, or undefined, whose
       // call throws: none reaches the elements.
@@ -4066,13 +4218,10 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
         return out
       }
       if (name === 'forEach') {
-        const cb = argumentAt(base, n, 0)
-        if (tagOf(cb) === K.CLOSURE && paramOf(cb) !== UNKNOWN) {
-          for (let i = 1; i < n; i++) escape(ks[base + i])
-          const b = sp; pushK(elemOf(recv)); pushK(keysOf(recv)); pushK(recv); callClosure(paramOf(cb), b, 3, null, n > 1 ? ks[base + 1] : NULLISH); sp = b
-          return NULLISH
-        }
-        escapeArgs(base, n); escape(keysOf(recv)); escape(elemOf(recv)); return NULLISH
+        const b = sp
+        pushK(elemOf(recv)); pushK(keysOf(recv)); pushK(recv)
+        runCallback(argumentAt(base, n, 0), b, n > 1 ? ks[base + 1] : NULLISH)
+        return NULLISH
       }
     }
     if (t === K.SET) {
@@ -4088,13 +4237,10 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
         return out
       }
       if (name === 'forEach') {
-        const cb = argumentAt(base, n, 0)
-        if (tagOf(cb) === K.CLOSURE && paramOf(cb) !== UNKNOWN) {
-          for (let i = 1; i < n; i++) escape(ks[base + i])
-          const b = sp; pushK(elemOf(recv)); pushK(elemOf(recv)); pushK(recv); callClosure(paramOf(cb), b, 3, null, n > 1 ? ks[base + 1] : NULLISH); sp = b
-          return NULLISH
-        }
-        escapeArgs(base, n); escape(elemOf(recv)); return NULLISH
+        const b = sp
+        pushK(elemOf(recv)); pushK(elemOf(recv)); pushK(recv)
+        runCallback(argumentAt(base, n, 0), b, n > 1 ? ks[base + 1] : NULLISH)
+        return NULLISH
       }
     }
     // a name no prototype of a typed array answers, and no store has put on one: a call of undefined, which throws
@@ -4104,27 +4250,20 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     // prototypes lack is, where an array or a typed array answers it, a call
     // of undefined there (it throws and adds nothing); an array or a typed
     // array may own any name, as its own case decides.
-    if (t === K.ANY && (recv & TAGS & ~BUILTIN_UNION) === 0) {
-      let r = K.NONE
-      for (const tag of PRIMITIVE_TAGS) {
-        if (!hasTag(recv, tag)) continue
-        if (PROTO_NAMES[tag].has(name)) r = merge(r, method(kind(tag), name, base, n, node))
-        else if (!ARRAY_METHODS.has(name) && !TYPED_MEMBERS.has(name)) { r = ANY; break }
+    if (builtinUnion(recv)) {
+      let r = K.NONE, open = false
+      for (const tag of UNION_TAGS) {
+        const part = unionPart(recv, tag, name)
+        if (part === ANY) { open = true; break }
+        if (part !== K.NONE) r = merge(r, method(part, name, base, n, node))
       }
-      if (r !== ANY) {
-        if (hasTag(recv, K.ARRAY)) r = merge(r, method(primArray(recv) ? arrayPart(recv) : kind(K.ARRAY), name, base, n, node))
-        if (hasTag(recv, K.TYPED)) r = merge(r, method(kind(K.TYPED), name, base, n, node))
-        if (node) joinedCalls.set(node, r)
-        return r
-      }
+      if (!open) return r
     }
     // An argument the summary hands to code it cannot see loses its schema
     // (`escape`); a store through that code reaches it as a lost schema.
     escapeArgs(base, n)
     if (t === K.OBJECT || t === K.HASH || t === K.ANY || t === K.ARRAY) escapeReceiver(recv)
-    const r = builtinMethodResult(recv, name)
-    if (node && t === K.ANY) joinedCalls.set(node, r)
-    return r
+    return builtinMethodResult(recv, name)
   }
   const literalKind = (v) => v == null ? NULLISH : typeof v === 'number' ? NUMBER : typeof v === 'string' ? STRING : typeof v === 'boolean' ? BOOL : typeof v === 'bigint' ? BIGINT : ANY
   // The receiver of a member access: a function's property (`parse.enter`, a
@@ -4236,7 +4375,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       const source = spreadSource(n[1]), t = tagOf(source)
       copyFields(source)
       if (t === K.NONE) return K.NONE
-      if (!emptySpreadKind(source) && !recasts(source)) return !isNullable(source) && (t === K.OBJECT || t === K.HASH) ? source : cellOf(n, K.HASH, ANY)
+      if (!emptySpreadKind(source) && !recasts(source)) return !isNullable(source) && (t === K.OBJECT || t === K.HASH) ? source : cellOf(n, K.HASH, takenFrom(source))
     }
     const writes = [], names = [], init = definite.get(n)
     let brand = null, dynamic = false, pending = false, wildKind = K.NONE
@@ -4272,7 +4411,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
           else wildKind = merge(wildKind, elemOf(source))
           // a typed array beside them spreads its elements and its own properties
           if (hasTag(source, K.TYPED)) wildKind = merge(wildKind, merge(typedElemKind(kind(K.TYPED)), typedPropsOf(kind(K.TYPED))))
-          for (const sid of shapesInCell(c)) { if (openSchemas.has(sid) || lostSchema(sid)) { wildKind = ANY; continue } const entries = ownEntries(sid); for (let j = 0; j < entries.length; j += 2) put(entries[j], entries[j + 1]) }
+          for (const sid of shapesInCell(c)) { if (openSchemas.has(sid) || lostSchema(sid)) { wildKind = merge(wildKind, takenFrom(kind(K.OBJECT, sid))); continue } const entries = ownEntries(sid); for (let j = 0; j < entries.length; j += 2) put(entries[j], entries[j + 1]) }
           continue
         }
         // Conditional insertion uses a dictionary even when every present
@@ -4281,7 +4420,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
         // entries are known by name. A nullish source spreads nothing.
         if (p[1]?.[0] === '&&' || !ids.length || ids.some(sid => lostSchema(sid) || !schemas[sid])) {
           escape(source)
-          dynamic = true; wildKind = ANY
+          dynamic = true; wildKind = merge(wildKind, takenFrom(source))
           continue
         }
         if (isNullable(source) || ids.some(sid => openSchemas.has(sid) || deletable.has(sid) || deleteReach.unknown && lostSchema(sid))) {
@@ -4306,7 +4445,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
         for (let j = 0; j < own[0].length; j += 2) { let value = K.NONE; for (const entries of own) value = merge(value, entries[j + 1]); put(own[0][j], value) }
       } else {
         if (Array.isArray(p)) for (let j = 1; j < p.length; j++) escape(expr(p[j]))
-        dynamic = true; wildKind = ANY
+        dynamic = true; wildKind = orAny(wildKind)
       }
     }
     // An unresolved key/spread changes storage, not evaluation: later
@@ -4319,7 +4458,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       if (paramOf(k) === UNKNOWN) { for (let i = 1; i < writes.length; i += 2) escape(writes[i]); return k }
       keyedCells.add(cell(paramOf(k)))
       for (let i = 0; i < writes.length; i += 2) raiseProp(k, writes[i], writes[i + 1])
-      if (wildKind !== K.NONE) raiseWild(k, wildKind)
+      if (wildKind !== K.NONE) { markWild(k, wildKind); raiseWild(k, wildKind) }
       return k
     }
     const key = schemaKey(names, brand)
@@ -4382,7 +4521,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // under the name. A class member or accessor of the name, or a shape the
   // registry never named, keeps the read unknown.
   const lostObjectRead = (prop, members = true) => {
-    if (!isPrivate(prop) && (foreignObjects || foreignProps.has(prop) || memberMayBeOwn(prop)) || (members && (membersByName.has(prop) || membersByName.has(getterOf(prop))))) return ANY
+    if (!isPrivate(prop) && (foreignObjects || foreignProps.has(prop) || memberMayBeOwn(prop)) || (members && (membersByName.has(prop) || membersByName.has(getterOf(prop))))) { escapeLostReads(prop); return ANY }
     let k = merge(ABSENT, merge(wildProps.get(prop) ?? K.NONE, sideByProp.get(prop) ?? K.NONE))
     k = merge(k, merge(wildStore.beside, canonicalNumeric(prop) ? wildStore.indexed : wildStore.values))
     for (const [sid, i] of byProp.get(prop) ?? NO_SLOTS) { k = merge(k, slots(sid)[i]); for (const a of (mixedSlots.get(sid) ?? NO_MIX).get(i) ?? NO_ARRAYS) escape(a) }
@@ -4420,6 +4559,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   const typedMember = (prop) => TYPED_MEMBERS.has(prop) || isArrayIndexKey(prop) || canonicalNumeric(prop)
     ? member(kind(K.TYPED), prop) : orAbsent(typedPropsOf(kind(K.TYPED)))
   const member = (recv, prop) => {
+    if (hasTag(recv, K.MAP) && MAP_METHODS.has(prop) || hasTag(recv, K.SET) && SET_METHODS.has(prop)) loosen()
     const t = tagOf(recv)
     // A read through a nullish receiver throws.
     if (t === K.NONE || t === K.NULLISH || t === K.ABSENT) return K.NONE
@@ -4429,7 +4569,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       return r
     }
     if (t === K.OBJECT && paramOf(recv) !== UNKNOWN) {
-      if (iterFacts(paramOf(recv))) return ITER_RECORD_KEYS.includes(prop) ? kind(K.CLOSURE) : NULLISH
+      if (iterFacts(paramOf(recv))) return ITER_RECORD_KEYS.includes(prop) ? looseFunction() : NULLISH
       const i = schemas[paramOf(recv)].indexOf(prop)
       // a slot under a member's name reads as its value, or as the member bound where it holds none
       const shadowed = i >= 0 ? classMember(recv, prop) : null
@@ -4462,7 +4602,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       // `Object.assign` from a host value: `sideWild`, escapeObject).
       const side = merge(NULLISH, mixedReadIn(mixedSides.get(paramOf(recv)) ?? NO_MIX, prop, sideOf(paramOf(recv), prop)))
       if (!lostSchema(paramOf(recv))) return side
-      return memberMayBeOwn(prop) ? ANY : merge(side, canonicalNumeric(prop) ? wildStore.indexed : wildStore.values)
+      return memberMayBeOwn(prop) ? orAny(side) : merge(side, canonicalNumeric(prop) ? wildStore.indexed : wildStore.values)
     }
     if (unknownReceiver(recv)) {
       callCandidates(recv, getterOf(prop), 0, 0)
@@ -4488,15 +4628,15 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     if (isCount(prop, recv)) return NUMBER
     if (prop === 'buffer' && t === K.TYPED) return kind(K.BUFFER)
     if (t === K.ARRAY && paramOf(recv) !== UNKNOWN && !ARRAY_METHODS.has(prop)) return orAbsent(propOf(recv, prop))
-    // A primitive holds no own property: a name outside its prototype reads undefined.
-    if ((t === K.STRING || t === K.NUMBER || t === K.BOOL || t === K.BIGINT) && !PRIMITIVE_METHODS.has(prop)) return NULLISH
+    // A primitive holds no own property: a name outside its prototypes reads undefined.
+    if (primitiveLacks(t, prop)) return ABSENT
     if (t === K.CLOSURE && closureOwn(recv) && !FUNCTION_MEMBERS.has(prop)) return closureRead(recv, prop)
     // A function's `call`, `apply` and `bind` are Function.prototype's
     // (module/function.js protoMember): functions, a call of which with this
     // function as its receiver calls it with arguments the summary does not follow.
     if (t === K.CLOSURE && (prop === 'call' || prop === 'apply' || prop === 'bind') && !memberMayBeOwn(prop)) {
       if (paramOf(recv) !== UNKNOWN) for (const id of membersOf(paramOf(recv))) escapeId(id)
-      return kind(K.CLOSURE)
+      return looseFunction()
     }
     return ANY
   }
@@ -4545,64 +4685,60 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     if (t === K.OBJECT && numberName(idx) !== null) return member(recv, numberName(idx))
     const ik = expr(idx)
     if (t === K.NONE || t === K.NULLISH || t === K.ABSENT) return K.NONE
+    if ((hasTag(recv, K.MAP) || hasTag(recv, K.SET)) && mayName(ik)) loosen()
     if (primArray(recv)) {
       let k = orAbsent(entryOf(arrayPart(recv), ik))
       if (hasTag(recv, K.STRING)) k = merge(k, orAbsent(STRING))
       if (recv & PRIM_BITS & ~bitOf(K.STRING)) k = merge(k, core(ik) === NUMBER ? ABSENT : ANY)
       return k
     }
-    if (t === K.TYPED) return ik === K.NONE ? K.NONE : !typedElementKey(idx, ik === NUMBER) ? core(ik) === NUMBER ? orAbsent(merge(typedElemKind(recv), typedPropsOf(recv))) : ANY
+    if (t === K.TYPED) return ik === K.NONE ? K.NONE : !typedElementKey(idx, ik === NUMBER) ? core(ik) === NUMBER ? orAbsent(merge(typedElemKind(recv), typedPropsOf(recv))) : orAny(typedPropsOf(recv))
       : typedPresentAt(n) || !runs(current) ? typedElemKind(recv) : orAbsent(typedElemKind(recv))
     if (t === K.HASH) return orAbsent(elemOf(recv))
     if (t === K.ARRAY) {
       // (an array its call is still building reads what the program stored: buildingRead)
       const own = paramOf(recv) !== UNKNOWN && buildingRead(n[1])
-      if (own) builtReads.add(n); else builtReads.delete(n)
+      keepProof(builtReads, builtRefused, n, own)
       const row = paramOf(recv) === UNKNOWN ? null : tuples.get(cell(paramOf(recv)))
       const i = typeof idx === 'number' ? idx : Array.isArray(idx) && idx[0] == null ? idx[1] : null
       if (row && Number.isInteger(i) && i >= 0) return row[i] ?? ABSENT
       // An index the fixed length holds reads an element, never past the end.
       const span = spanOf(idx, current, true)
-      if (span && span[0] >= 0 && span[1] < fixedLen(recv)) { presentReads.add(n); noteSpan(n, recv); return elemRead(recv, own) }
+      if (span && span[0] >= 0 && span[1] < fixedLen(recv)) { presentRead(n, true); noteSpan(n, recv); return elemRead(recv, own) }
       // (or the length the array was built to, for a reader that meets it built)
       if (span && span[0] >= 0) {
         const c = lenCell(recv)
-        if (span[1] < steadyAt(c)) { presentReads.add(n); noteSpan(n, recv); return elemRead(recv, own) }
+        if (span[1] < steadyAt(c)) { presentRead(n, true); noteSpan(n, recv); return elemRead(recv, own) }
         if (c >= 0) wanted.add(c)
       }
-      // So does a counter the loop bounds by the array's own length (`c < inp.length`),
-      // the length fixed or left alone by the loop (lenStable: no call reaches the array, no store to its length).
-      // (a binding reassigned elsewhere still bounds the loop that reads it: the alias of its length survived every assignment before the loop)
-      if (typeof idx === 'string' && typeof n[1] === 'string' && lenBounds.get(idx)?.has(keyOf(n[1])) && (fixedLen(recv) >= 0 && stable(n[1], current ?? MODULE) || lenStable.get(idx)?.has(keyOf(n[1])))) { presentReads.add(n); return elemRead(recv, own) }
-      // (a cell constructed with the count the loop's bound aliases, `state = new Array(n)` read under `i < n`: inside it, where the loop leaves its length alone;
-      // a receiver of no cell has no count: `cell` of an unknown parameter would write past the table)
-      if (typeof idx === 'string' && typeof n[1] === 'string' && loopBodies.has(idx) && celled(recv) && countBounds(cell(paramOf(recv)), idx) && !lengthMayChange(idx, loopBodies.get(idx), n[1])) { presentReads.add(n); return elemRead(recv, own) }
-      presentReads.delete(n); readSpans.delete(n)
+      // So does a counter its loop keeps below the array's own length, or the count the array was made with.
+      if (typeof idx === 'string' && typeof n[1] === 'string' && staysInside(idx, n[1])) { presentRead(n, true); return elemRead(recv, own) }
+      presentRead(n, false); readSpans.delete(n)
       // (in a function no call has bound yet the read has not run, as its stores have not: a parameter's hull
       // comes a round after its kind, and "absent" joined before it is for good)
       return runs(current) ? orAbsent(entryRead(recv, ik, own)) : entryRead(recv, ik, own)
     }
-    // A string's character, or nothing past its end.
-    if (t === K.STRING) return orAbsent(STRING)
+    // A string's character, or nothing past its end; its length under a key that may be a name.
+    if (t === K.STRING) return orAbsent(mayName(ik) ? join(STRING, NUMBER) : STRING)
     // A computed key on a known shape reads one of its slots (a dispatch table's member), or misses.
     if (t === K.OBJECT && paramOf(recv) !== UNKNOWN) { let k = K.NONE; for (const sid of shapesOf(paramOf(recv))) k = merge(k, merge(keyedSlots(sid), anySideOf(sid))); return orAbsent(k) }
     if (dictOrObject(recv)) {
       const c = cell(paramOf(recv))
-      if (cellLostObject.has(c)) { escapeLostFields(ik === NUMBER); return ANY }
       let k = elemOf(recv)
+      if (cellLostObject.has(c)) { escapeLostFields(ik === NUMBER); k = orAny(k) }
       for (const sid of shapesInCell(c)) k = merge(k, merge(keyedSlots(sid), anySideOf(sid)))
       // a typed array beside them: an element or an own property by a Number key, any member by another
       if (hasTag(recv, K.TYPED) && ik !== K.NONE) k = merge(k, core(ik) === NUMBER ? merge(typedElemKind(kind(K.TYPED)), typedPropsOf(kind(K.TYPED))) : ANY)
       // a string beside them: a character by a Number key; by another, a primitive's own prototype may answer
       if (hasTag(recv, K.STRING)) k = merge(k, STRING)
-      if (recv & PRIM_BITS && ik !== K.NONE && core(ik) !== NUMBER) k = ANY
+      if (recv & PRIM_BITS && ik !== K.NONE && core(ik) !== NUMBER) k = orAny(k)
       return orAbsent(k)
     }
     if (hasTag(recv, K.OBJECT)) escapeLostFields(ik === NUMBER)
-    return ANY
+    return t === K.CLOSURE ? takenFrom(recv) : ANY
   }
   /** The kind of an expression, with its effects: calls bind parameters, stores raise slots. */
-  const expr = n => selectedExpr(n, 7)
+  const expr = n => { const k = selectedExpr(n, 7); if (DBG_INVARIANTS) noteKind(n, current ?? MODULE, k); return k }
   // Mask zero visits effects without retaining the value. Conditions and
   // discarded expressions cannot create an unknown holder at a value join.
   const selectedExpr = (n, mask) => {
@@ -4621,11 +4757,16 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     if (typeof n === 'number') return NUMBER
     if (typeof n === 'string') {
       const key = keyOf(n)
-      if (key === null) return funcByName.has(n) ? kind(K.CLOSURE, namedClosure(n)) : outsideKind(n)  // a name from outside the program
+      if (key === null) {
+        if (funcByName.has(n)) return kind(K.CLOSURE, namedClosure(n))
+        const k = outsideKind(n)  // a name from outside the program
+        if (k === ANY) loosen()
+        return k
+      }
       if (bindingScope[key] !== (current ?? MODULE)) {
         let keys = captures.get(current)
         if (!keys) captures.set(current, keys = new Set())
-        if (!keys.has(key)) { keys.add(key); changed = true }
+        if (!keys.has(key)) { keys.add(key); if (!starting) captured.add(key); changed = true }
         // A closure reads an initializer's binding through the base key, whose
         // quiet join names no lost shape: that initializer runs under the join.
         if (isInit(bindingScope[key])) joinContexts(bindingScope[key])
@@ -4653,8 +4794,8 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     if (op === '//') return kind(K.REGEX)
     if (op === '`' || op === 'strcat') { for (let i = 1; i < n.length; i++) expr(n[i]); return STRING }
     if (op === '__key') { const k = expr(n[1]); expr(n[2]); return keyKind(k) }   // a key converted once (prepare/conditionals.js)
-    if (op === '=>') { loopAssigns(n); for (const name of assignedIn(n)) { const key = keyOf(name); if (key !== null) closureAssigned.add(key) } const id = closureId(n); if (id >= UNKNOWN) { escapeId(id); return kind(K.CLOSURE) } return kind(K.CLOSURE, id) }  // a closure assigning a parameter may run any time after this
-    if (op === '{}') { const sid = literalSid(n); return sid === DYNAMIC_LITERAL ? dynamicLiteral(n) : staticLiteral(n, sid) }
+    if (op === '=>') { loopAssigns(n); const id = closureId(n); if (id >= UNKNOWN) { escapeId(id); return kind(K.CLOSURE) } return kind(K.CLOSURE, id) }  // a closure assigning a parameter may run any time after this
+    if (op === '{}') { const sid = literalSid(n); return sid === DYNAMIC_LITERAL ? noteMade(n, dynamicLiteral(n)) : staticLiteral(n, sid) }
     if (op === '[') {
       const arr = arrayOf(n, K.NONE, null, copyCount(n)), id = paramOf(arr)
       if (id !== UNKNOWN && !tuples.has(cell(id))) tuples.set(cell(id), [])
@@ -4675,6 +4816,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       const mixedArrays = typeof n[1] === 'string' && mixed.size && typeof prop === 'string' ? mixed.get(keyOf(n[1])) : undefined
       if (mixedArrays) {
         testing++; const r = receiver(n[1]); testing--
+        if (prop === 'length') noteLength(n, r | bitOf(K.ARRAY) | UNKNOWN)
         let k = member(refine(r, PRIMITIVE_BITS | UNKNOWN), prop)
         for (const a of mixedArrays) k = merge(k, member(a, prop))
         return k
@@ -4682,6 +4824,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       const recv = receiver(n[1])
       if (typeof prop !== 'string') { expr(prop); return tagOf(recv) === K.NONE ? K.NONE : ANY }
       noteMissing(n, recv)
+      if (prop === 'length') noteLength(n, recv)
       const outerMember = memberNode; memberNode = n
       const k = member(recv, prop), pk = pathDepth ? pathKey(n) : null, pmask = pk === null ? undefined : refined.get(pk)
       memberNode = outerMember
@@ -4710,7 +4853,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       // The receiver is evaluated before arguments can reassign its binding.
       const memberCall = Array.isArray(callee) && callee[0] === '.' && typeof callee[2] === 'string'
       // (`new Array(n).fill(v)`: the construction fills before it is walked, filledSites)
-      if (memberCall && countCtor(callee[1]) && fillsAll(n, callee[1])) filledSites.add(callee[1])
+      if (memberCall && countCtor(callee[1]) && fillsAll(n, callee[1])) filledSites.set(callee[1], null)
       const recv = memberCall ? receiver(callee[1]) : null
       // a keeping builtin (`Array.isArray(x)`) retains nothing of its arguments: a mixed binding's join stays unread
       const keeping = typeof callee === 'string' && KEEPING_BUILTINS.test(callee)
@@ -4752,18 +4895,19 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
             if (open) { value = ANY; escapeLostFields() }
           } else if (t === K.HASH) value = elemOf(source)
           else if (t === K.ARRAY) value = merge(elemOf(source), anyPropOf(source))
-          else if (hasTag(source, K.OBJECT)) {
-            // A receiver of lost shape can expose every field, not just one
-            // named property. Lose those fields' identities as a generic
-            // member read does, including nested objects handed to callbacks.
-            escapeLostFields()
-          }
+          // A receiver of lost shape can expose every field, not just one
+          // named property. Lose those fields' identities as a generic
+          // member read does, including nested objects handed to callbacks.
+          else value = takenFrom(source)
         }
         r = arrayOf(n, callee === 'Object.entries' ? tuplePair(n, STRING, value) : value)
       }
       else if (callee === 'new.Array' || callee === 'Array') r = arrayCtor(n, base, count)
       else if (callee === 'Array.of') r = arrayOfArgs(n, base, count)
       else if (callee === 'Array.from') r = arrayFrom(n, base, count)
+      else if (callee === 'Object.fromEntries') r = dictOf(n, base, count)
+      else if (callee === 'Object.groupBy') r = groupsOf(n, base, count, K.HASH)
+      else if (callee === 'Map.groupBy') r = groupsOf(n, base, count, K.MAP)
       else if (callee === 'JSON.parse') r = jsonParse(n, base, count)
       else if (typeof callee === 'string') r = call(callee, base, count, n)
       else {
@@ -4773,7 +4917,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
         else { escapeArgs(base, count); r = ANY }
       }
       sp = base
-      return r
+      return cells.has(n) ? noteMade(n, r) : r
     }
     if (MUTATE_OPS.has(op)) return assign(op, n[1], n[2], n)
     if (op === 'postfix') return expr(n[1])
@@ -4789,7 +4933,9 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       return BOOL
     }
     if (logical) {
-      const a = selectedExpr(n[1], mask & logical)
+      // (its left alone is the value where nothing it may be lets the right run: an object before `||`)
+      const part = mask & logical, whole = part !== 0 && !(Array.isArray(n[1]) && ONE_OF.has(n[1][0])), left = whole ? expr(n[1]) : K.NONE
+      const a = whole ? selectKind(left, part) : selectedExpr(n[1], part)
       // (a test waiting on an unbound parameter walks both: leaving the right
       // unwalked a round changes the order the joins meet in, and the shapes
       // they keep, as threecull's Matrix3 receiver lost its one class)
@@ -4803,7 +4949,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       const b = selectedExpr(n[2], given === null ? mask : 7)
       rejoin(mark)
       if (given !== null && followed(given)) post.set(given, merge(held, b))
-      return merge(a, given === null ? b : selectKind(b, mask))
+      return left !== K.NONE && selectKind(left, 7 ^ logical) === K.NONE ? a : merge(a, given === null ? b : selectKind(b, mask))
     }
     if (op === '?' || op === '?:') {
       selectedExpr(n[1], 0)
@@ -4826,7 +4972,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     // A spread reads its source's elements (an array's, a typed array's, a
     // string's characters); a source of another kind is iterated by code the summary does not model.
     // A spread of nothing, or of a nullish value (a TypeError), contributes no element.
-    if (op === '...') { const k = expr(n[1]), t = tagOf(k); if ((t === K.ARRAY || t === K.SET) && celled(k)) return elemOf(k); if (primArray(k)) return hasTag(k, K.STRING) ? merge(elemOf(k), STRING) : elemOf(k); if (t === K.MAP && celled(k)) { const pair = tuplePair(n, keysOf(k), elemOf(k)); return pair } if (t === K.TYPED) return typedElemKind(k); if (t === K.STRING) return STRING; if (t === K.NONE || t === K.NULLISH || t === K.ABSENT) return K.NONE; escape(k); return ANY }
+    if (op === '...') return iterated(n, expr(n[1]))
     for (let i = 1; i < n.length; i++) stmt(n[i])
     return ANY
   }
@@ -4856,7 +5002,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   const assignName = (name, v) => {
     const key = keyOf(name)
     if (key !== null) {
-      pre.delete(key); endProofs(key); lengthAliases.delete(key); leastAliases.delete(key)
+      pre.delete(key); endProofs(key)
       // A straight-line assignment is the value the reads after it see; one on a path is not.
       if (followed(key)) post.set(key, v); else { post.delete(key); loopNote(key, v) }
       raise(kinds, key, v)
@@ -4905,15 +5051,17 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       if (mixedArrays) {
         testing++; receiver(target[1]); testing--
         const ik = expr(target[2]), n = nums()
+        if (mayName(ik)) markWild(kind(K.ARRAY), v)
         for (const a of mixedArrays) { storeAt(a, target[2]); raiseEntry(a, ik, v, target[2], n) }
         return v
       }
-      const recv = receiver(target[1]), idx = target[2], t = tagOf(recv)
+      const recv = storedInto(receiver(target[1])), idx = target[2], t = tagOf(recv)
       if (literalKeyOf(idx) !== null) return assign(op, ['.', target[1], literalKeyOf(idx)], value)
       // `o[1] = v` on an object stores the property "1", as `o[1]` reads it
       const name = t === K.OBJECT && paramOf(recv) !== UNKNOWN ? numberName(idx) : null
       if (name !== null) { for (const sid of shapesOf(paramOf(recv))) indexSchema(sid); storeThrough(recv, name, v, op === '=' ? storedLiteral(value) : null); return v }
       const ik = expr(idx)
+      if (mayName(ik)) markWild(recv, v)
       if (ik !== K.NONE && hasTag(recv, K.TYPED) && !typedElementKey(idx, ik === NUMBER)) raise(elems, typedPropsCellOf(recv), v)
       if (t === K.ARRAY) { if (paramOf(recv) !== UNKNOWN) { storeAt(recv, idx, typeof target[1] === 'string' ? target[1] : null, target); raiseEntry(recv, ik, v, idx, hasTag(v, K.NUMBER) ? nums() : NR_NONE, op === '=' && hasTag(v, K.TYPED) ? typedShapeOf(current ?? MODULE, value) : null) } else escape(v) }
       else if (t === K.HASH) { if (paramOf(recv) !== UNKNOWN) raiseWild(recv, v); else escape(v) }
@@ -5237,9 +5385,10 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
           if (sp) constSpans.set(key, sp)
           else if (key !== null) constSpans.delete(key)
         }
+        if (d.guarded) armArrays.add(d[1])
         if (d.lo != null) noteHull(d)
         else if (n[0] === 'let' && !hullLost.has(d[1])) { const r = wholeValued(d[2]) ? rangeOf(d[2]) : null; if (r) widenHull(d[1], r[0], r[1]); else if (hulls.has(d[1])) loseHull(d[1]) }
-        declare(d[1], dk); bindMixed(d[1], dk); noteLengthAlias(d[1], d[2])
+        declare(d[1], dk); bindMixed(d[1], dk)
       }
     }
   }
@@ -5277,8 +5426,8 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   /** Whether iterating a value of this kind can yield anything: arrays, typed arrays, strings,
    *  maps, sets, objects (an iterator of their own) and unknown values; nullish and the other primitives throw. */
   const iterable = (k) => { const t = tagOf(k); return t === K.ANY || t === K.ARRAY || t === K.TYPED && (typedAux(k) === UNKNOWN || !(typedAux(k) & DATA_VIEW_FLAG)) || t === K.STRING || t === K.MAP || t === K.SET || t === K.OBJECT }
-  const iterElemOf = (it) => !iterable(it) ? K.NONE : tagOf(it) === K.ARRAY ? elemOf(it) : tagOf(it) === K.TYPED ? typedElemKind(it) : tagOf(it) === K.STRING ? STRING
-    : primArray(it) ? (hasTag(it, K.STRING) ? merge(elemOf(it), STRING) : elemOf(it)) : ANY
+  // (what is read by index is no Map: its pairs were laid out in an array, iterArray)
+  const iterElemOf = (it) => iterated(null, it)
   const rowOf = (src) => tagOf(src) === K.ARRAY && paramOf(src) !== UNKNOWN ? tuples.get(cell(paramOf(src))) : null
   const elemAt = (src, i) => { const row = rowOf(src); return row ? row[i] ?? ABSENT : orAbsent(iterElemOf(src)) }
 
@@ -5291,6 +5440,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   const declared = new Map()         // scope → Map(name → binding id)
   let nextBinding = 0
   const bindingScope = [], captures = new Map()
+  const captured = new Set()         // the bindings a function or a closure reads beyond its own (what a loop of the start's reads is the module's)
   const parent = new Map()           // closure id → scope
   const scopeOfSig = new Map(funcs.map(f => [f.sig, f.name]))   // a function's signature record → its scope, for readers
   const scopeOfBody = new Map(funcs.filter(f => f.body !== null && typeof f.body === 'object').map(f => [f.body, f.name]))   // a function's block body → its scope; a closure's is in closuresByBody
@@ -5330,7 +5480,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // Module bindings a top-level statement assigns unconditionally (`straight`:
   // the statement position of a top, not under a branch, loop or closure).
   // Such a binding is initialized like a declared one where no read runs before
-  // that statement (`settleInitOrder`, over the settled kinds).
+  // that statement (`settleAssumed`, over the settled kinds).
   const initWrites = new Set()
   const collect = (n, scope, straight = false) => {
     if (!Array.isArray(n)) return
@@ -5391,7 +5541,13 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   }
   const ctxKey = (ctx, key) => {
     let k = ctx.keys.get(key)
-    if (k === undefined) { k = nextBinding++; ctxBase[k] = key; bindingScope[k] = bindingScope[key]; ctx.keys.set(key, k) }
+    if (k === undefined) {
+      k = nextBinding++; ctxBase[k] = key; bindingScope[k] = bindingScope[key]; ctx.keys.set(key, k)
+      // (what the text says of the name holds in every construction: its one definition, that it is a parameter, that a closure assigns it)
+      definitions[k] = definitions[key]
+      if (paramKeys.has(key)) paramKeys.add(k)
+      if (outerAssigned.has(key)) outerAssigned.add(k)
+    }
     return k
   }
   const paramKey = (scope, name) => { const key = keyIn(scope, name); return activeCtx !== null && scope === activeCtx.fn ? ctxKey(activeCtx, key) : key }
@@ -5432,6 +5588,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // function's names.
   const startLoop = (n) => { const f = Array.isArray(n) && n[0] === '()' && typeof n[1] === 'string' ? funcByName.get(n[1]) : undefined; return f !== undefined && f.start ? f : null }
   let starting = false
+  let tries = 0       // the `try` bodies around the statement being walked
   const atStart = () => current === null || starting
   // A global the plan declared without a declaration statement (a function
   // property flattened to a module global, plan/scope.js flattenFuncNamespaces)
@@ -5604,7 +5761,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     // of every one (`map`) in a buffer of its own
     if (Array.isArray(e) && e[0] === '()' && Array.isArray(e[1]) && e[1][0] === '.' && typeof e[1][2] === 'string') {
       const method = e[1][2], cut = method === 'subarray' || method === 'slice'
-      const under = cut || keepsTypedLength(method) ? typedShapeOf(scope, e[1][1], seen) : null
+      const under = (cut || keepsTypedLength(method)) && !builtinReceiverMayHaveOwn(K.TYPED, method) ? typedShapeOf(scope, e[1][1], seen) : null
       if (!under || RECEIVER_TYPED_RESULT_METHODS.has(method)) return under
       const args = argList(e[2]), n = under.len
       const end = (a, dflt) => a === undefined ? dflt : Array.isArray(a) && a[0] == null && Number.isInteger(a[1]) ? (a[1] < 0 ? Math.max(n + a[1], 0) : Math.min(a[1], n)) : null
@@ -5668,15 +5825,6 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     }
     return shape
   }
-  // A binding that holds one value for its life: a parameter or a declaration
-  // never assigned again (`definitions`: one write with a value, or none).
-  const stable = (name, scope) => {
-    for (let s = scope; ; s = parent.get(s) ?? MODULE) {   // the binding's own key (`definitions` is keyed without an init context)
-      const key = keyIn(s, name)
-      if (key !== undefined) { const def = definitions[key]; return def === undefined || def !== null }
-      if (s === MODULE) return false
-    }
-  }
   // A read of an array the call reading it is still building: what the host
   // stores into an array it holds between calls (the opening `ownElems` leaves
   // out) cannot be in it. The receiver is a binding of the function walked,
@@ -5723,19 +5871,6 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     walk(body, null, false, false)
     return ok
   }
-  // The counters of the loops being walked that their array's own length bounds (`i < x.length`) → the array's key.
-  const lenBounds = new Map()   // counter → the keys of the arrays whose lengths bound it
-  const loopBodies = new Map()      // counter → the body of the loop it counts
-  // whether the counter `idx` (bounded by an array's length, lenBounds) stays inside cell `c`'s count
-  const countBounds = (c, idx) => {
-    const count = cellLenAlias.get(c)
-    if (count === undefined || unknown.has(c) || !lenBounds.has(idx)) return false
-    const by = lengthAliasOf(count)
-    return by !== null && lenBounds.get(idx).has(keyOf(by))
-  }
-  // the counters whose loop leaves the bounding array's length alone: no code
-  // of the program's runs in its body, and no statement stores to the length
-  const lenStable = new Map()   // counter → the keys of the arrays it is bounded by whose lengths its loop leaves alone
   // A loop body that runs no code of the program's but its own statements: no
   // call or construction (a closure may rebind what it captured, a method may
   // shrink its receiver; `Math.*` of pure operands runs none), no read of a
@@ -5781,7 +5916,6 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     if (CONVERTING_RESULTS.has(e[0]) || e[0] === '?:' || e[0] === '&&' || e[0] === '||' || e[0] === '??' || e[0] === ',') { for (let i = 1; i < e.length; i++) if (!pureOperand(e[i])) return false; return true }
     return mathCall(e)
   }
-  const loopPure = new Map()   // counter → whether its loop's body runs no code of the program's, this round
   // A method of a Set's or a Map's table, or an array's push, called on a name
   // of that kind: it runs none of the program's code and shrinks no array.
   const TABLE_METHODS = { [K.MAP]: new Set(['get', 'has', 'set', 'delete']), [K.SET]: new Set(['has', 'add', 'delete']), [K.ARRAY]: new Set(['push']) }
@@ -5802,8 +5936,8 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     // `Object.assign` among objects, where the program defines no accessor: it stores slots.
     if (f === 'Object.assign') return !getterAnywhere() && !setterAnywhere() && args.length > 0 && args.every(a => Array.isArray(a) ? a[0] === '{}' : walksBuiltin(a, PLAIN_OBJECTS))
     if (!Array.isArray(f) || f[0] !== '.' || typeof f[1] !== 'string' || typeof f[2] !== 'string' || memberMayBeOwn(f[2])) return false
-    const k = nameKind(f[1])
-    return k !== null && (k === K.NONE || TABLE_METHODS[tagOf(core(k))]?.has(f[2]) === true)
+    const k = nameKind(f[1]), t = k === null ? K.NONE : tagOf(core(k))
+    return k !== null && (k === K.NONE || TABLE_METHODS[t]?.has(f[2]) === true && !builtinReceiverMayHaveOwn(t, f[2]))
   }
   const bodyRunsCode = (body) => {
     let runs = false
@@ -5871,6 +6005,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       : Array.isArray(m[1]) && m[1][0] === '[]' && m[1].length === 3 && m[1][1] === name && plainOperand(m[1][2]) && rest(2)
     if (MUTATE_OPS.has(op)) return typeof m[1] === 'string' && m[1] !== name && plainOperand(m[1]) && (m.length < 3 || plainOperand(m[2]))
     if (op === '[') return rest(1)
+    if (op === '=>') return true   // (made, not run)
     // an object literal of plain names (a block holds statements)
     if (op === '{}') { const ps = propsOf(m); return ps.length > 0 && ps.every(q => Array.isArray(q) && q[0] === ':') ? ps.every(q => typeof q[1] === 'string' && staysIn(q[2], name)) : rest(1) }
     if (op === '[]') return m.length === 3 && sequenceTag(thereKind(m[1])) && plainOperand(m[2])
@@ -5909,7 +6044,6 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // (a store keyed by the loop's own counter, a Number its length bounds, extends none)
   const storesLength = (body, arr, counter) => lengthStoresOf(body).some(([recv, key]) =>
     key !== null && key === counter ? false : recv === arr || (!numberKey(key) && mayHold(recv, arr)))
-  const lengthMayChange = (counter, body, arr) => !Array.isArray(body) || loopPure.get(counter) !== true || storesLength(body, arr, counter)
   // A counter from 0 that its loop takes up by one, each round of which stores
   // into an array at it before any statement may take the round to its step
   // (`out[k] = v` in a copy): a store lands at an index the stores before it
@@ -5939,28 +6073,23 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // the walk knows, or a counter the loop bounds by that array's length.
   // The walk's verdict for a read is kept by node (`presentReads`): a counter's
   // span and a length-bounded loop hold only while their loop is walked.
-  const typedPresentAt = (node) => { const present = typedReadPresent(current ?? MODULE, node); if (present) presentReads.add(node); else presentReads.delete(node); return present }
+  const typedPresentAt = (node) => { const present = typedReadPresent(current ?? MODULE, node); presentRead(node, present); return present }
   const typedReadPresent = (scope, node) => {
     if (typeof node[1] !== 'string') return false
     const idx = node[2]
-    if (typeof idx === 'string' && lenBounds.get(idx)?.has(keyOf(node[1], scope)) && stable(node[1], scope)) return true
+    if (typeof idx === 'string' && staysInside(idx, node[1], scope)) return true
     const len = typedLenOf(scope, node[1])
     if (len === null) return false
     const i = staticValue(scope, idx)
     const span = spanOf(idx) ?? (Number.isInteger(i) ? pointRange(i) : null)
     return span !== null && span[0] >= 0 && span[1] < len
   }
-  const keySet = (names) => { const keys = new Set(); for (const name of names) { const key = keyOf(name); if (key !== null) keys.add(key) } return keys }
-  const lengthsKept = (counter, body, arrs) => arrs.filter(a => !lengthMayChange(counter, body, a))
   const stmt = (n) => {
     site = n
     if (n == null) return
     if (typeof n === 'string') { expr(n); return }
     if (!Array.isArray(n)) return
     const op = n[0]
-    // (a compound statement's own expressions: its statements are walked here in turn,
-    // and a loop's body is the loop's own question, lengthMayChange)
-    if ((lengthAliases.size || leastAliases.size) && ownParts(n).some(shrinksArrays)) endAliases()
     if (op === 'let' || op === 'const') return decl(n)
     if (op === 'return') { if (current != null) raiseResult(current, n.length > 1 ? expr(n[1]) : NULLISH); return }
     if (op === ';' || op === '{}') {
@@ -5987,24 +6116,20 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     // A loop's test guards its body the way an `if` guards its branch.
     if (op === 'for') {
       stmt(n[1]); const loop = loopEnter(n); loopAssigns(n); branch++; flowPath++; selectedExpr(n[2], 0)
-      // (a split loop's main steps are counted by its bound's hull and bounded by each length it is the least of, leastAliases)
-      const mark = rtop, counted = countedLoop(n), bounded = !counted || typeof wordOf(n[2]?.[2]) === 'string' && leastAliasesOf(wordOf(n[2][2])) ? lengthBoundedLoop(n) : null
-      const ranged = counted || bounded ? null : boundedCounter(n) ?? descendingCounter(n), appending = appendReceivers(n), counter = appending && loopCounter(n).name
+      const mark = rtop, counted = countedLoop(n), bounded = boundedLoop(n), index = !counted && bounded !== null && bounded.index
+      const ranged = counted || index ? null : boundedCounter(n) ?? descendingCounter(n), appending = appendReceivers(n), counter = appending && loopCounter(n).name
       if (n[2] != null) proves(n[2], true)
       if (counted) { spans.set(counted[0], [counted[1], counted[2]]); exactTrips.push(exactTrip(n)); countedDepth++ }
       if (ranged) spans.set(ranged[0], [ranged[1], ranged[2]])
       if (appending) appendCounters.set(counter, appending)
-      if (bounded) {
-        const [name, arrs, from] = bounded
-        lenBounds.set(name, keySet(arrs)); if (!counted) spans.set(name, [from, LENGTH_BOUND]); loopBodies.set(name, n[4]); loopPure.set(name, !bodyRunsCode(n[4]))
-        const kept = keySet(lengthsKept(name, n[4], arrs))
-        if (kept.size) lenStable.set(name, kept)
-      }
+      if (index) spans.set(bounded.name, [bounded.from, LENGTH_BOUND])
+      if (bounded) below.set(bounded.name, bounded)
       stmt(n[4])
       if (counted) { spans.delete(counted[0]); exactTrips.pop(); countedDepth-- }
       if (ranged) spans.delete(ranged[0])
       if (appending) appendCounters.delete(counter)
-      if (bounded) { lenBounds.delete(bounded[0]); if (!counted) spans.delete(bounded[0]); loopBodies.delete(bounded[0]); loopPure.delete(bounded[0]); lenStable.delete(bounded[0]) }
+      if (index) spans.delete(bounded.name)
+      if (bounded) below.delete(bounded.name)
       // (the update runs after a body that ran: what it proves holds on no path past the loop)
       unwind(mark); selectedExpr(n[3], 0); unwind(mark); branch--; flowPath--
       loopExit(loop)
@@ -6038,13 +6163,13 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     // What the block proves holds neither in the handler (it runs where the block
     // threw, past what it proved or before) nor past the statement, which the
     // handler may complete; nor does what the handler proves.
-    if (op === 'catch') { const mark = apart('try'); stmt(n[1]); unwind(mark); if (typeof n[2] === 'string') declare(n[2], ANY); stmt(n[3]); rejoin(mark); return }
-    if (op === 'finally') { const mark = apart('try'); stmt(n[1]); unwind(mark); stmt(n[2]); rejoin(mark); return }
+    if (op === 'catch') { const mark = apart('try'); tries++; stmt(n[1]); tries--; unwind(mark); if (typeof n[2] === 'string') declare(n[2], ANY); stmt(n[3]); rejoin(mark); return }
+    if (op === 'finally') { const mark = apart('try'); tries++; stmt(n[1]); tries--; unwind(mark); stmt(n[2]); rejoin(mark); return }
     if (op === 'throw') { escape(expr(n[1])); return }
     if (op === 'delete') {
       // Prepared as `['delete', receiver, key]`. A static key on a fixed shape
       // is rejected downstream; a computed key may remove any slot.
-      const r = expr(n[1]), k = expr(n[2])
+      const r = storedInto(expr(n[1])), k = expr(n[2])
       if (tagOf(r) === K.ARRAY) { invalidateTuple(r); openLen(r, 'an element is deleted'); raiseHole(r) }
       if (tagOf(r) === K.OBJECT && paramOf(r) !== UNKNOWN) for (const sid of shapesOf(paramOf(r))) deletable.add(sid)
       else if (dictOrObject(r)) { for (const sid of shapesInCell(cell(paramOf(r)))) deletable.add(sid); if (cellLostObject.has(cell(paramOf(r)))) deleteReach.unknown = true }
@@ -6094,10 +6219,12 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // call from then on, so no straight-line fact, parameter region or proof holds
   // for them: a hoisted function declaration is made at the body's head, ahead of
   // the declarations of the names it assigns (`let called; function foo() {
-  // called = true } foo()` reads `called` as the join, not as absent).
+  // called = true } foo()` reads `called` as the join, not as absent). One a loop
+  // makes runs in the next round ahead of where the walk meets it, so from the
+  // loop's head (`if (a != null) { if (h) h(); … } h = () => { a = null }`).
   const closureAssigned = new Set()
   // Whether a call here may assign the binding: no fact of it holds past one.
-  const callAssigned = (key) => closureAssigned.has(key) || fnAssigned.has(key) || outerAssigned.has(ctxBase[key] ?? key) && bindingScope[key] !== current
+  const callAssigned = (key) => closureAssigned.has(key) || fnAssigned.has(key) || outerAssigned.has(key) && bindingScope[key] !== current
   // Whether the straight-line state follows a binding here.
   const followed = (key) => flowPath === 0 && current !== null && !callAssigned(key)
   let branch = 0            // the depth of paths (branches, loop bodies, arms) the walk is in
@@ -6114,11 +6241,29 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   }
   const assigned = new Map(), NO_ASSIGNED = []   // loop, closure, guarded arm or a condition's later operand → the names it assigns
   const assignedIn = (n) => { let l = assigned.get(n); if (!l) { const out = new Set(); assignsIn(n, out); assigned.set(n, l = out.size ? [...out] : NO_ASSIGNED) } return l }
+  // The names the closures made in `n` assign, but those a round declares anew.
+  const madeAssigns = new Map()
+  const closuresAssign = (n) => {
+    let l = madeAssigns.get(n)
+    if (l) return l
+    const out = new Set(), own = new Set()
+    const walk = (m) => {
+      if (!Array.isArray(m)) return
+      if (m[0] === '=>') { assignsIn(m, out); return }
+      if (m[0] === 'let' || m[0] === 'const') for (let i = 1; i < m.length; i++) own.add(Array.isArray(m[i]) ? m[i][1] : m[i])
+      for (let i = 1; i < m.length; i++) walk(m[i])
+    }
+    walk(n)
+    for (const name of own) out.delete(name)
+    madeAssigns.set(n, l = out.size ? [...out] : NO_ASSIGNED)
+    return l
+  }
   const loopAssigns = (n) => {
     for (const name of assignedIn(n)) {
       const key = keyOf(name)
       if (key !== null) { pre.delete(key); endProofs(key); post.delete(key) }
     }
+    for (const name of closuresAssign(n)) { const key = keyOf(name); if (key !== null) closureAssigned.add(key) }
   }
   // Refinement: the tags a path proves a name's kind within. A condition proves
   // them when true (`x`, `x != null` and `x !== undefined`: no nullish tag;
@@ -6165,10 +6310,9 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // them, whether every test is strict. The tag may be held by a binding nothing assigns again (`const t = x.p`, a
   // switch's discriminant), while `x` too is assigned no more. One record per node (a visit must not allocate).
   const tagTests = new Map()
-  const settled = (key) => key !== null && definitions[ctxBase[key] ?? key] !== null
   const tagReadOf = (e) => {
     if (typeof e === 'string') {
-      const key = keyOf(e), def = key === null ? null : definitions[ctxBase[key] ?? key]
+      const def = givenOnce(keyOf(e))
       e = def ? def[1] : null
       if (!Array.isArray(e) || e[0] !== '.' || typeof e[1] !== 'string') return null
       const held = keyOf(e[1], def[0])
@@ -6670,8 +6814,6 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     if (closureAssigned.size) closureAssigned.clear()
     if (constRanges.size) constRanges.clear()
     if (constSpans.size) constSpans.clear()
-    if (lengthAliases.size) lengthAliases.clear()
-    if (leastAliases.size) leastAliases.clear()
     branch = flowPath = rtop = pathDepth = 0
     loopNotes.length = loopBases.length = flowStack.length = exitStack.length = 0
   }
@@ -6758,15 +6900,17 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     if (cls) methods.set(sid, new Map(cls.methods))
   }
   const queryFacts = {
-    kinds, incoming, internalIncoming, fields, slotLits, results, closures, declared, parent, nameKeys, forwards, siteResults, joinedCalls, receivers,
-    scopeOfSig, scopeOfBody, scopeOfParams, cellUp, elems, ownElems, elemNums, elemShapes, tuples, lens, stores, built, grown, short, unknown, presentReads, builtReads, presentStores, steadyStores, spreadSources, paramRanges: argRanges, cellProps, cellWild, cellNumeric, hostArrays, retainedArrays, closureSets, closureSetIds, cells, jsonKinds, closuresByBody, unions, shapeUnions,
+    byProp, membersByName,
+    kinds, incoming, internalIncoming, fields, slotLits, results, closures, declared, parent, nameKeys, forwards, siteResults, madeAt, receivers,
+    scopeOfSig, scopeOfBody, scopeOfParams, cellUp, elems, ownElems, elemNums, elemShapes, tuples, lens, stores, built, grown, short, unknown, lengthsRead, presentReads, builtReads, presentStores, steadyStores, spreadSources, paramRanges: argRanges, cellProps, cellWild, cellNumeric, hostArrays, retainedArrays, closureSets, closureSetIds, cells, jsonKinds, closuresByBody, unions, shapeUnions,
     schemas, layouts, layoutCount, sitesByLayout, untracked, foldedLayouts, objectKinds, methods, sidByKey,
     funcNames: new Set(funcByName.keys()), imports: new Map(imports), mixed, exitJoins, hulls, indexBounds,
-    numeric, strung, computed, asked, elemsOf, dynamicProps, strayProps, propArrays, builtinOwnProps, causedErrors, escaped, typedReadPresent, typedProps, typedPropsByAux, openSchemas, indexedSchemas, hostSchemas, opaqueSchemas, copiedSchemas, deletable, deleteReach, assignedProps, keysSeen, deepRead,
+    numeric, strung, computed, asked, elemsOf, ownNames, wildCells, lostCells, causedErrors, strayProps, propArrays, escaped, typedReadPresent, typedProps, typedPropsByAux, openSchemas, indexedSchemas, hostSchemas, opaqueSchemas, copiedSchemas, deletable, deleteReach, assignedProps, keysSeen, deepRead,
     sideProps, sideWild, wildStore, keyedCells, cellShapes, cellLostObject, shapeCells, closureProps, closureWild, iterSites, reached, defaultRuns, decisions,
     mapKeys, heldKeys, absentStored,
     held, recast,
     boolKeys, storeBits, paramKeys, fnAssigned,
+    cellTags: 0,       // the tags of the containers the program makes, at the freeze below
     contracts: null,   // the result contracts, built at the freeze below
     throws: null,      // the statements every walk of the last round found throwing (missingReads), at the freeze below
   }
@@ -7228,9 +7372,11 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       if (f.rest) { if (openCaller(f.name, f)) restUnknown(f.name, f.rest); else raise(kinds, keyIn(f.name, f.rest), restArrayOf(f.name)) }
       if (escaped.has(f.name)) for (const p of f.sig.params) if (!p.rest) bindParam(keyIn(f.name, p.name), ANY)
       if (exportedNames.has(f.name) || hostClosures.has(f.name) || escaped.has(f.name)) runDefaults(f.name, f.defaults)
-      const contexts = initContexts.get(f.name)
-      if (contexts === undefined || plainInits.has(f.name) || escaped.has(f.name)) walkFunction(f.name, f.body, paramNamesOf(f), f.defaults)
+      const contexts = initContexts.get(f.name), plain = contexts === undefined || plainInits.has(f.name) || escaped.has(f.name)
+      severally = contexts !== undefined && contexts.size > (plain ? 0 : 1)
+      if (plain) walkFunction(f.name, f.body, paramNamesOf(f), f.defaults)
       if (contexts !== undefined) for (const c of contexts.values()) { activeCtx = c; walkFunction(f.name, f.body, paramNamesOf(f), f.defaults); activeCtx = null }
+      severally = false
       if (exportedNames.has(f.name) || hostClosures.has(f.name)) escapeToHost(results.get(f.name) ?? K.NONE)
     }
     for (let id = 0; id < closureBodies.length; id++) {
@@ -7284,16 +7430,21 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // A read is any mention but the target of `=` or of `??=`, which tests the bits
   // it finds whatever its kind says.
   // The same order decides the arrays the init pushes freeze (`grown`): one a
-  // function holds under any name, run by a statement up to the one with the last
+  // function reaches, by a name or by any read that answers it (a field's, a Map's),
+  // run by a statement up to the one with the last
   // of its pushes, is read short of its count there (`short`). The statements'
   // own mentions are the module's, which reads an array by what it holds then.
+  // And so it decides whether a function meets an array a loop of the start fills before the loop has
+  // (`fillMet`): one it holds, run up to that loop's statement.
   let initOrder = null
-  const settleInitOrder = () => {
-    while (assumedInit.size || grown.size) {
-      initOrder ??= initOrderOf()
-      const early = initOrder()
-      if (!early.length) return
+  const settleAssumed = () => {
+    for (;;) {
+      const met = [], asked = []     // constructions (filledSites)
+      for (const [node, f] of filledSites) if (f !== null) { const m = fillMet(f); if (m === null) asked.push(node); else if (m) met.push(node) }
+      const early = assumedInit.size || grown.size || asked.length ? (initOrder ??= initOrderOf())(asked, met) : []
+      if (!early.length && !met.length) return
       for (const name of early) { const key = assumedInit.get(name); assumedInit.delete(name); undeclaredGlobals.push(key); raise(kinds, key, NULLISH) }
+      for (const node of met) { for (const s of filledSites.get(node).stores) fillStores.delete(s[1]); filledSites.delete(node); metFills.add(node) }
       fixpoint()
     }
   }
@@ -7332,18 +7483,22 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     for (const top of tops) iterKey(top)
     for (const f of funcs) { iterKey(f.body); if (f.defaults) for (const k in f.defaults) iterKey(f.defaults[k]) }
     const hooks = conversions || accessors?.size > 0 || funcs.some(f => f.name.endsWith(ACCESSOR_GET) || f.name.endsWith(ACCESSOR_SET))
-    return () => {
+    return (asked, met) => {
       // The arrays the init pushes freeze, each with the statement holding the
       // last of its pushes: -1 for a push no statement holds, which no count follows.
       const growing = new Map(), pushed = new Map()
       for (const [c, g] of grown) { growing.set(cell(c), -1); for (const s of g.sites) pushed.set(s, cell(c)) }
+      // The arrays asked of, by the stores that fill them: the cell of each, and the statement holding its loop.
+      const filling = new Map(), tracked = new Set(growing.keys())
+      for (const node of asked) if (cells.has(node)) { const c = cell(cells.get(node)); filling.set(filledSites.get(node).stores[0], { node, c, at: -1 }); tracked.add(c) }
       const place = (n, at) => {
         if (!Array.isArray(n) || n[0] === '=>') return
-        const c = pushed.get(n)
+        const c = pushed.get(n), f = filling.get(n)
         if (c !== undefined) growing.set(c, at)
+        if (f !== undefined) f.at = at
         for (let i = 1; i < n.length; i++) place(n[i], at)
       }
-      if (pushed.size) for (let at = 0; at < stmts.length; at++) place(stmts[at], at)
+      if (pushed.size || filling.size) for (let at = 0; at < stmts.length; at++) place(stmts[at], at)
       short.clear()
       for (const [c, last] of growing) if (last < 0) short.add(c)
       const bindingKind = (name, scope) => { const key = keyOf(name, scope); return key === null ? null : kinds[key] ?? K.NONE }
@@ -7527,13 +7682,13 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
           if (m === null && hasTag(k, K.CLOSURE)) u.wild = true
         }
       }
+      const hold = (k, u) => { const c = lenCell(k); if (c >= 0 && tracked.has(c)) u.held.add(c) }
       const scan = (n, u, scope) => {
         if (typeof n === 'string') {
           const key = keyOf(n, scope)
           if (key !== null) {
             if (assumedInit.get(n) === key) u.reads.add(n)
-            const c = growing.size ? lenCell(kinds[key] ?? K.NONE) : -1
-            if (c >= 0 && growing.has(c)) u.held.add(c)
+            if (tracked.size) hold(kinds[key] ?? K.NONE, u)
           }
           else if (funcByName.has(n)) u.makes.add(n)
           return
@@ -7541,6 +7696,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
         if (!Array.isArray(n) || n[0] === 'str') return
         const op = n[0]
         if (op === '=>') { u.makes.add(closureId(n)); return }
+        if (tracked.size && (op === '.' || op === '[]' || op === '()')) hold(queries.at(scope).kindOfExpr(n), u)
         if (op === '.') { scan(n[1], u, scope); return }
         if (op === ':') { scan(n[2], u, scope); return }
         const given = givesName(n)
@@ -7620,7 +7776,9 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
         }
         for (const [g, first] of firstStore) if (first === at && reads.has(g) && assumedInit.has(g)) early.push(g)
         for (const [c, last] of growing) if (last === at && held.has(c)) short.add(c)
+        for (const f of filling.values()) if (f.at === at && held.has(f.c)) met.push(f.node)
       }
+      for (const f of filling.values()) if (f.at < 0) met.push(f.node)
       return early
     }
   }
@@ -7628,8 +7786,8 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   const resetSolve = () => {
   if (losses) losses.length = 0
   if (opens) opens.length = 0
-  kinds.length = 0; incoming.length = 0; internalIncoming.length = 0; fields.length = 0; slotLits.length = 0; objectKinds.clear(); decisions.clear(); opaqueSchemas.clear(); hostSchemas.clear(); retainedSchemas.clear(); hostArrays.clear(); absentStored.clear(); retainedArrays.clear(); hostClosures.clear(); results.clear(); escaped.clear(); certainKeys.clear(); boolKeys.clear(); for (let i = 0; i < elems.length; i++) { elems[i] = K.NONE; ownElems[i] = K.NONE; cellUp[i] = i }
-  tuples.clear(); lens.length = 0; stores.clear(); elemNums.length = 0; elemShapes.length = 0; elemNumRaises.clear(); paramNums.clear(); paramNumRaises.clear(); built.length = 0; grown.clear(); unknown.clear(); resizedElsewhere.clear(); initStored.clear(); multiSite.clear(); presentReads.clear(); builtReads.clear(); presentStores.clear(); steadyStores.clear(); missingReads.clear(); throwing.clear(); cellLenAlias.clear(); for (const [id, count] of ownCount) cellLenAlias.set(id, count); spreadSources.clear(); argRanges.clear(); roundArgs.clear(); argumentEntries.length = 0; moved.clear(); jumped.clear(); shapeMoves.clear(); moduleConstRanges.clear(); numsStrict = false
+  kinds.length = 0; incoming.length = 0; internalIncoming.length = 0; fields.length = 0; slotLits.length = 0; objectKinds.clear(); decisions.clear(); opaqueSchemas.clear(); hostSchemas.clear(); retainedSchemas.clear(); hostArrays.clear(); absentStored.clear(); retainedArrays.clear(); hostClosures.clear(); results.clear(); escaped.clear(); loose = false; certainKeys.clear(); boolKeys.clear(); for (let i = 0; i < elems.length; i++) { elems[i] = K.NONE; ownElems[i] = K.NONE; cellUp[i] = i }
+  tuples.clear(); lens.length = 0; stores.clear(); elemNums.length = 0; elemShapes.length = 0; elemNumRaises.clear(); paramNums.clear(); paramNumRaises.clear(); built.length = 0; grown.clear(); unknown.clear(); resizedElsewhere.clear(); shortened.clear(); wildCells.clear(); lostCells.length = 0; initStored.clear(); multiSite.clear(); lengthsRead.clear(); presentReads.clear(); builtReads.clear(); presentStores.clear(); readsRefused.clear(); builtRefused.clear(); storesRefused.clear(); siteResults.clear(); sitesAnswered.clear(); madeAt.clear(); madeAnswered.clear(); steadyStores.clear(); missingReads.clear(); throwing.clear(); spreadSources.clear(); argRanges.clear(); roundArgs.clear(); argumentEntries.length = 0; moved.clear(); jumped.clear(); shapeMoves.clear(); moduleConstRanges.clear(); numsStrict = false
   wildStore.all = false; pendingIndexed = false; wildStore.values = wildStore.indexed = wildStore.any = wildStore.beside = K.NONE; wildProps.clear(); sideProps.clear(); sideWild.clear(); closureProps.clear(); closureWild.clear(); sideByProp.clear();
   // (what a cell holds beside its elements, under a Number that may name none, a name, a key of no known
   // kind, and a Map's keys: joins of this solve's kinds, as the elements above are. Kept, what was stored
@@ -7637,6 +7795,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // bound answered anything, and a store of one back made the elements so; `a.tag = n * n` read a BigInt too.)
   cellNumeric.clear(); cellWild.clear(); cellProps.clear(); mapKeys.clear(); heldKeys.clear(); foreignObjects = false; foreignProps.clear(); lostFieldsRead = 0; deletable.clear(); deleteReach.unknown = false; keysSeen.clear(); deepRead.clear(); copiedSchemas.clear()
     readSpans.clear(); wanted.clear()
+    metFills.clear()   // (who meets an array part filled is told by this solve's kinds: a count not yet seeded a Number may be no count)
   }
   // The lengths this solve found its arrays built to: a function's build, and the module's for
   // its functions (`steady`, above). By the cell of the one construction each is: a cell that
@@ -7667,7 +7826,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     for (;;) {
       seed(numeric)
       fixpoint()
-      settleInitOrder()
+      settleAssumed()
       if (unnamed.size && discover) return false
       const found = steadyOf()
       let next = null
@@ -7741,6 +7900,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // paths or borrow the solver's mutable current scope.
   for (let id = 0; id < cellUp.length; id++) cellUp[id] = cell(id)
   queryFacts.builtLens = builtLens
+  queryFacts.cellTags = cellTags
   // (the stores that fill an array a function builds, by their target: the plan leaves their loop whole, plan/loops.js)
   queryFacts.fillStores = new Set()
   // (and the room each such build's binding takes at its literal, by the binding: reps.js builderCapacity)

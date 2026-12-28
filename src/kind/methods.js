@@ -6,9 +6,8 @@
  *
  * @module kind/methods
  */
-import { DATA_VIEW_AUX } from '../../layout.js'
 import { ctx } from '../ctx.js'
-import { ARRAY_METHODS, DATA_VIEW_METHODS, K, MAP_METHODS, NULL_BITS, OBJECT_PROTO_METHODS, PROTO_NAMES, SET_METHODS, TYPED_MEMBERS, hasTag, isTypedArray, kind, tagsOf, typedAux, valOf } from '../summary/kind.js'
+import { ARRAY_METHODS, DATA_VIEW_METHODS, K, MAP_METHODS, NULL_BITS, OBJECT_PROTO_METHODS, PROTO_NAMES, SET_METHODS, TYPED_MEMBERS, hasTag, isDataView, isTypedArray, kind, tagsOf, valOf } from '../summary/kind.js'
 
 const emitted = (key) => ctx.core.emit[key] !== undefined && !ctx.core.getters.has(key)
 // The names registered for any receiver (`.trim`, `.push`) that one kind's prototype holds.
@@ -35,6 +34,6 @@ export const anyMethod = (name) => {
 export const alwaysHasMethod = (k, name) => {
   if (tagsOf(k) === 0 || (k & NULL_BITS) !== 0) return false
   for (let t = K.NUMBER; t < K.ANY; t++)
-    if (hasTag(k, t) && !(t !== K.TYPED ? builtinMethod(t, name) : typedAux(k) === DATA_VIEW_AUX ? viewMethod(name) : isTypedArray(k) && builtinMethod(t, name))) return false
+    if (hasTag(k, t) && !(t !== K.TYPED ? builtinMethod(t, name) : isDataView(k) ? viewMethod(name) : isTypedArray(k) && builtinMethod(t, name))) return false
   return true
 }

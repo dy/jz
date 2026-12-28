@@ -18,9 +18,9 @@ import { STR_HCACHE_BIT, HEAP, ARRAY_RAW } from '../../../layout.js'
 import { ASSIGN_OPS, COMPOUND_OPS, MUTATE_OPS, REFS_THROUGH_ARROWS, T, collectAssignedNames, commaList, firstRefKind, isBlockBody, isNullishLit, isReassigned, lazyWrite, onEveryPath, projectedElementInit, refsName, some, walkAst } from '../../ast.js'
 import { PTR, ctx, err, inc, emitArity, setLinkDemand, here } from '../../ctx.js'
 import {
-  keyIndex, callWithArgs, bindingCarrierIR, FALSE_NAN, MAX_CLOSURE_ARITY, TRUE_NAN, WASM_OPS, applyBigintRepresentationAction, applyBindingWriteAction, asF64, asI32, asI64, asParamType, asPtrOffset, block64, boolBoxIR, boxBigInt, carrierF64, numberCarrierIR, emitNum, extractF64Bits, flat, fromI64, isBoundName, isGlobal, boxedAddr, boxedPtrTypeEq, isLit, isNullish, isPresentBigint, litVal, deferBigintBox, materializeDeferredBigint, mayYieldUndefOf, maybeUnboxBigInt, mkPtrIR, nullExpr, nullableBoolBoxIR, ptrOffsetIR, readI64, readVar, resolveValType, temp, tempI32, tempI64, toI32, toNumF64, toStrI64, truthyIR, typed, unboxBoolIR, undefExpr, valKindToPtr,
+  keyIndex, callWithArgs, bindingCarrierIR, FALSE_NAN, MAX_CLOSURE_ARITY, NULL_NAN, TRUE_NAN, UNDEF_NAN, WASM_OPS, applyBigintRepresentationAction, applyBindingWriteAction, taggedBigint, asF64, asI32, asI64, asParamType, asPtrOffset, behind, block64, boolBoxIR, carrierF64, numberCarrierIR, emitNum, extractF64Bits, flat, fromI64, isBoundName, isGlobal, boxedAddr, boxedPtrTypeEq, isLit, isNullish, isPlanRawBigint, isPresentBigint, litVal, factsOf, materializeDeferredBigint, ownBigintBox, passedOn, sameFacts, mayYieldUndefOf, maybeUnboxBigInt, mkPtrIR, nullExpr, nullableBoolBoxIR, ptrOffsetIR, readI64, readVar, resolveValType, temp, tempI32, tempI64, toI32, toNumF64, toStrI64, truthyIR, typed, unboxBoolIR, undefExpr, valKindToPtr,
 } from '../../ir.js'
-import { BIGINT_JOINT_BINARY_OPS, isPresentNumber, isPresentString, hasAmbiguousBoolMerge, nullishArm, valTypeOf, boolTagged, takesRawBool, mixedBoolKind } from '../../kind.js'
+import { BIGINT_JOINT_BINARY_OPS, isPresentNumber, isPresentString, hasAmbiguousBoolMerge, valTypeOf, boolTagged, takesRawBool, mixedBoolKind } from '../../kind.js'
 import { VAL, lookupValType, repOf, repOfGlobal, numericStorage, mayBeUndefined, builderCapacity } from '../../reps.js'
 import { constIntExpr, staticArrayElems, staticObjectProps, intExprRange } from '../../static.js'
 import { functionLength, isHostField } from '../../function.js'
@@ -32,18 +32,18 @@ import { arrayView, emitArrayViewDef, materializeArrayView } from '../array-view
 import { packRest } from '../rest-view.js'
 import { bothFacts, extractRefinements, withRefinements, heldOver } from '../flow-types.js'
 import {
-  JOIN_OPS, REP_EDGE_BOX, REP_EDGE_REJECT, REP_EDGE_UNBOX, representationBindingWriteAction, representationCallArgAction,
+  JOIN_OPS, REP_EDGE_BOX, REP_EDGE_REJECT, REP_EDGE_UNBOX, representationCallArgAction, representationProgramHasBigint,
 } from '../representation-plan.js'
 import { CARRIER } from '../../summary/contract.js'
 import { SITE, allocatesNothing } from '../analyze/frame-effects.js'
 import { TO_PRIMITIVE, primitiveKind, runsNothing } from '../../evaluation-effects.js'
 import { reachOn } from '../../../module/core/reach.js'
 import { builtinGlobalOf, builtinValueMessage } from '../../prepare/state.js'
-import { CMP_SET, belowDivisorRem, boolEagerBody, eagerSelectOK, isCanonicalBoolExpr, isCmp, selectOK, sumOfNames, wrapsOf } from './shared.js'
+import { CMP_SET, belowDivisorRem, boolEagerBody, eagerSelectOK, isCanonicalBoolExpr, isCmp, nullableOperand, selectOK, sumOfNames, wrapsOf } from './shared.js'
 import { withInitializerScope } from '../flow-state.js'
 import { K, NUMBER, hasTag, isNullable, orAbsent, core as summaryCore, tagOf as summaryTagOf, tagsOf as summaryTagsOf, bitOf as summaryBitOf, NULL_BITS as SUMMARY_NULL_BITS } from '../../summary/kind.js'
 import { durableArrSnapNode, hasDurableReset, madeByCall } from '../../../module/collection/durable.js'
-import { flatStoredValue } from '../../bridge.js'
+import { flatStoredValue, storedValue } from '../../bridge.js'
 import { noteFieldCacheGuard } from './field-caches.js'
 import { methodRead, passesMethod } from './method-presence.js'
 
@@ -408,12 +408,6 @@ export function toBool(node) {
  *  `f() > 0 && 1`). Callers pass this instead of a bare `emit(a)`. */
 export const argIR = (node) => hasAmbiguousBoolMerge(node) ? emitIdentitySafe(node) : emit(node)
 
-// A plan BOX/UNBOX must preserve the nullish member of a genuine
-// BigInt/nullish ternary. Use AST provenance, never a runtime bit-pattern
-// guess: a pure raw BigInt can legitimately equal a reserved atom's bits.
-const nodeIsNullishBigintMerge = (node) => Array.isArray(node) && node[0] === '?:' &&
-  ((valTypeOf(node[2]) === VAL.BIGINT && nullishArm(node[3])) || (valTypeOf(node[3]) === VAL.BIGINT && nullishArm(node[2])))
-
 /** Coerce an emitted arg IR to match a callee param. Param may carry ptrKind (pointer-ABI
  *  i32 offset), else falls back to numeric WASM type coercion.
  *  `node` (the arg's AST, when the caller has it): a Boolean argument crosses
@@ -434,49 +428,17 @@ export function coerceArg(ir, param, node, repAction = REP_EDGE_REJECT, func = n
     if (param.ptrKind === VAL.OBJECT) return asPtrOffset(ir, param.ptrKind)
     return ptrOffsetIR(ir, param.ptrKind)
   }
-  // ProgramIndex boundary facts plus the active RepresentationPlan body action
-  // are the sole call-edge carrier authority. A nullable
-  // BigInt merge can still carry its nullish sentinel, so normalization must
-  // preserve that member instead of treating it as a box or raw i64 payload.
-  // Carrier facts describe the BigInt member, not the whole value. A raw
-  // schema slot can also contain a Number: BOX needs the shared semantic
-  // proof before reinterpreting that Number's bits as a BigInt payload.
-  if (node !== undefined && (valTypeOf(node) === VAL.BIGINT || repAction === REP_EDGE_UNBOX || repAction === REP_EDGE_BOX)) {
-    if (repAction === REP_EDGE_UNBOX) {
-      // maybeUnboxBigInt, not unboxBigInt (range-boundary BOX/UNBOX OOB fix,
-      // 2026-08 — see applyBigintRepresentationAction's identical fix, ir.js,
-      // for the full mechanism): repAction here is the SAME materializedNames/
-      // hostBoxParams fixpoint verdict edgeMaterializable produces, subject
-      // to the identical order-sensitivity — a mis-proven raw arg's own low
-      // 32 bits (0xFFFFFFFF for the 0x7fffffffffffffffn / 2^64-1-wrapped
-      // family) make unboxBigInt's unconditional $__ptr_offset deref trap.
-      const t = temp('argbx')
-      const tGet = typed(['local.get', `$${t}`], 'f64')
-      return typed(['block', ['result', 'f64'],
-        ['local.set', `$${t}`, ir],
-        ['if', ['result', 'f64'], isNullish(tGet),
-          ['then', tGet],
-          ['else', fromI64(maybeUnboxBigInt(tGet))]]], 'f64')
-    }
-    if (repAction === REP_EDGE_BOX) {
-      if (!nodeIsNullishBigintMerge(node)) return applyBigintRepresentationAction(ir, node, repAction)
-      const t = temp('argbx')
-      const tGet = typed(['local.get', `$${t}`], 'f64')
-      return typed(['block', ['result', 'f64'],
-        ['local.set', `$${t}`, ir],
-        ['if', ['result', 'f64'], isNullish(tGet),
-          ['then', tGet],
-          ['else', boxBigInt(asI64(tGet))]]], 'f64')
-    }
-  }
+  // Where the plan converts the edge, by it: an argument it has in a box and the parameter in bits is read out of the box,
+  // a missing one passing as it is.
+  if (node !== undefined && repAction === REP_EDGE_UNBOX) return fromI64(maybeUnboxBigInt(asF64(ir)))
+  if (node !== undefined && repAction === REP_EDGE_BOX) return applyBigintRepresentationAction(ir, node, repAction)
   // An edge the plan leaves as it is (a parameter its body writes, where it
   // cannot follow every write) into a parameter the callee does not hold to a
   // BigInt: the callee's readers take a value of any kind, a BigInt a box, as
   // every generic slot holds one. Its raw word would read as the Number it
   // spells (`g(900n)`, `g` stepping a parameter a Number reaches too).
-  if (node !== undefined && func && param != null && param.val !== VAL.BIGINT && repAction === REP_EDGE_REJECT &&
-      valTypeOf(node) === VAL.BIGINT && !nodeIsNullishBigintMerge(node))
-    return asParamType(boxBigInt(readI64(node, ir)), param.type)
+  if (node !== undefined && func && param != null && param.val !== VAL.BIGINT && repAction === REP_EDGE_REJECT && valTypeOf(node) === VAL.BIGINT)
+    return asParamType(taggedBigint(ir, node), param.type)
   const view = func && ctx.summary?.at(func.sig)
   const generic = view && ir.type !== 'i32' && (view.kindOfExpr(param?.name) !== NUMBER ||
     func.defaults && Object.hasOwn(func.defaults, param?.name) && view.defaultMayRun(param.name))
@@ -484,6 +446,8 @@ export function coerceArg(ir, param, node, repAction = REP_EDGE_REJECT, func = n
   // v128 parameters are numeric positions and keep their representation.
   const carrier = param == null || param.type == null || param.type === 'f64' || param.type === 'i64'
   if (node !== undefined && carrier) {
+    if (repAction !== REP_EDGE_REJECT) ir = applyBigintRepresentationAction(ir, node, repAction)
+    else if (param?.val !== VAL.BIGINT) ir = taggedBigint(ir, node)
     if (param == null || (param.val == null || param.val === VAL.BOOL) && !takesRawBool(param, view))
       return asParamType(carrierF64(node, ir), param?.type)
     if (generic) return asParamType(numberCarrierIR(node, ir), param.type)
@@ -769,15 +733,17 @@ export function boolCarrier(name, node, ir) {
 /** `node` emitted as the value a store into the binding `name` lands: in the
  *  binding's BigInt carrier (the plan's write edge) and its Boolean one (boolCarrier). */
 export const bindingStore = (name, node) => boolCarrier(name, node, applyBindingWriteAction(
-  boolTagged(name) && hasAmbiguousBoolMerge(node) ? emitIdentitySafe(node) : emit(node), node, name, representationBindingWriteAction(ctx, name, node)))
+  boolTagged(name) && hasAmbiguousBoolMerge(node) ? emitIdentitySafe(node) : emit(node), node, name))
 
-/** Emit let/const initializations as typed local.set instructions. */
-// A typed element the emitter loaded bare (its index proven inside the array),
-// widened to f64 where the element is narrower. A checked read carries its own tag.
-const presentElement = v => Array.isArray(v) && !v.checkedNumRead && (
+// An element read `node` the emitter loaded bare as `v` (its index proven inside the array), widened to f64 where
+// the element is narrower: present where the array holds no missing value, as a typed array never does. A checked
+// read carries its own tag; a slot's load or a cell's is what was stored there, missing or not.
+const presentElement = (node, v) => Array.isArray(node) && node[0] === '[]' && node.length === 3 &&
+  Array.isArray(v) && !v.checkedNumRead && (
   v[0] === 'f64.load' ||
   ((v[0] === 'f64.promote_f32' || v[0] === 'f64.convert_i32_s' || v[0] === 'f64.convert_i32_u') &&
-    Array.isArray(v[1]) && typeof v[1][0] === 'string' && /^(?:f32|i32)\.load/.test(v[1][0])))
+    Array.isArray(v[1]) && typeof v[1][0] === 'string' && /^(?:f32|i32)\.load/.test(v[1][0]))) &&
+  (valTypeOf(node[1]) === VAL.TYPED || ctx.summary?.at(ctx.func.current)?.arrayDenseOfExpr(node[1]) === true)
 
 /**
  * A pattern's temp bound to a multi-value call and read by position
@@ -1035,34 +1001,6 @@ export function emitDecl(...inits) {
     // storage below. A generic argument carrier would box booleans before
     // numeric storage and change the ABI of captured values. Pointer metadata
     // describes the IR node's own storage; a boxed f64 is never an i32 offset.
-    // isTaggedLocal (ir.js): a decl initialized directly from a
-    // ternary-nullish BIGINT merge (`let r = cond ? BigInt(x) : null`).
-    // MUST replicate the '?:' handler's own (narrower) box condition below
-    // in this file — bigintArm != null, i.e. exactly ONE arm BIGINT and the
-    // OTHER a nullish literal — not the broader `valTypeOf(init) ===
-    // VAL.BIGINT` kind.js VT['?:'] carries for ANY two-same-kind arms
-    // (VT['?:'] line "if (ta && ta === tb) return ta" — BOTH arms BIGINT,
-    // NEITHER nullish, e.g. `neg ? -BigInt(mag) : BigInt(mag)`, ALSO types
-    // BIGINT there, but the '?:' handler leaves that shape raw, no box).
-    // Using the broad test here previously registered the decl'd name as
-    // ternary-boxed even when nothing was ever boxed — readI64 (ir.js) then
-    // unboxed a genuinely-raw asF64-merged value as if it were a real
-    // PTR.BIGINT pointer, `i64.load`-ing garbage at a bit-derived offset.
-    // Found live: jz compiling watr/src/optimize.js's own `_i64Canon`
-    // (`neg ? -BigInt(mag) : BigInt(mag)` inlined as `_i64Hex16`'s argument)
-    // under JZ_CARRIER_BOX=1 at O3 — `fold()` returned 5.826595490514274e+252
-    // instead of 2.000000000000001 (.work/archive/carrier-representation-design.md
-    // §13/§14). See isTaggedLocal's own doc comment (ir.js) for the
-    // full "why the local's own storage isn't raw here" reasoning and the
-    // earlier live incident (`.bigint:toString` on a genuinely ternary-boxed
-    // local misread the pointer's bits raw). ctx.func.taggedLocals
-    // (compile/index.js enterFunc), NOT updateRep — this is the emission
-    // tier, which passes.js's own exit grep asserts never writes durable
-    // analysis state; a per-function transient Set is the established
-    // pattern here (maybeNullish/closureAux, same file, same shape).
-    if (!viewInit && typeof name === 'string' && Array.isArray(init) && init[0] === '?:' &&
-        ((valTypeOf(init[2]) === VAL.BIGINT && nullishArm(init[3])) || (valTypeOf(init[3]) === VAL.BIGINT && nullishArm(init[2]))))
-      (ctx.func.taggedLocals ??= new Set()).add(name)
     // A tagged Boolean binding (boolTagged): a merge keeps its Boolean arm
     // boxed (emitIdentitySafe), a Boolean initializer boxes below. A closure
     // capturing it copies the atom; an untagged one every read of which
@@ -1082,7 +1020,7 @@ export function emitDecl(...inits) {
         ctx.func.declInit = null
       }
     }
-    val = applyBindingWriteAction(val, init, name, representationBindingWriteAction(ctx, name, init))
+    val = applyBindingWriteAction(val, init, name)
     if (!viewInit) val = boolCarrier(name, init, val)
     val = bindingCarrierIR(name, val, init)
     if (isObjLit) ctx.schema.targetStack.pop()
@@ -1190,7 +1128,7 @@ export function emitDecl(...inits) {
     // elements may be null or undefined themselves (`[undefined]` beside
     // `[{ b0 }]`) holds whatever the element holds.
     if (localType === 'f64' && !ctx.func.boxed?.has(name) &&
-        (presentElement(val) || val.numberCanonical === true || val.presentRead === true || val.ptrKind != null || val.srcPtrKind != null)) {
+        (presentElement(init, val) || val.numberCanonical === true || val.presentRead === true || val.ptrKind != null || val.srcPtrKind != null)) {
       // (a name of a callback run in place has no rep of its own: the summary alone tells its absence)
       const k = ctx.summary?.at(ctx.func.current)?.kindOfExpr(name) ?? 0
       if ((mayBeUndefined(name) || repOf(name) == null && hasTag(k, K.ABSENT)) && !hasTag(k, K.NULLISH)) (ctx.func.presentInits ??= []).push(name)
@@ -1686,49 +1624,9 @@ export function emitBlockBody(node, value, sink) {
   return out
 }
 
-// .work/archive/todo.md §deletion-sweep — identity-safe re-emission of an
-// ambiguous BOOL-merge node (hasAmbiguousBoolMerge, src/kind.js). Generalizes
-// the '?:'/'&&'/'||'/'??' handlers' own per-arm box-then-select shape below
-// (the "materialize it per-arm here, BEFORE the raw-bit collapses below erase
-// it" comment on '?:') with their NUMBER exclusion LIFTED: those handlers
-// deliberately keep a BOOL∪NUMBER arm pair RAW (the benign arithmetic-context
-// coercion this whole design works around), so a BOOL arm's atom identity is
-// lost the moment `emit(node)` runs. This function is the escape hatch, used
-// ONLY at identity-observing consumer sites (guarded by hasAmbiguousBoolMerge)
-// — everywhere else keeps calling plain `emit(node)`, so non-ambiguous nodes
-// (the overwhelming majority — kernel-parity's byte-identity gate depends on
-// it) never pay for this at all.
-//
-// Recurses into arm positions via emitIdentitySafe (not emit): a nested
-// ambiguous merge inside an arm that itself resolves via the ordinary
-// same-kind branch (hasAmbiguousBoolMerge's own "recursive through nested
-// merges" case) gets its OWN box decision applied at its own level, exactly
-// mirroring how the predicate itself recurses. Any node that isn't itself an
-// ambiguous merge — including every non-merge leaf recursion bottoms out on —
-// degrades to plain `emit(node)`, byte-identical to the general path.
-//
-// NO unboxing anywhere: nothing at the guarded consumer sites currently
-// expects a raw atom, only a correctly-identity-carrying f64 value.
-//
-// Gate split from body (emitIdentitySafeArms): hasAmbiguousBoolMerge only
-// recognizes a join whose OTHER arm resolved to NUMBER (the specific benign-
-// coercion collapse its own doc describes) — it says nothing about a join
-// whose other arm's kind never resolved AT ALL (`true || undeclaredIdent`:
-// the RHS's valType is null, not NUMBER, so the merge reads as "not
-// ambiguous" even though the taken BOOL arm still needs its atom). Audit-#12
-// BOOL_CARRIER family, logical-or/-and short-circuit-vs-strict-eq shape
-// (S11.11.1_A2.1_T4/S11.11.2_A2.1_T4/A4_T4): `(true || x) === true` compiled
-// `(true||x)` through the plain asF64(emit()) fallback (strictA unresolved,
-// not proven BOOL) while `true` on the other side boxed to its atom via
-// carrierF64 — mismatched carriers, bit-compare false. emitStrictEq calls
-// emitIdentitySafeArms directly (bypassing this gate) exactly there, once its
-// OWN structural check (mayCarryRawBool) proves a BOOL arm is structurally
-// reachable — every other caller keeps going through the gated wrapper below,
-// unchanged.
-export function emitIdentitySafe(node) {
-  if (!Array.isArray(node) || !hasAmbiguousBoolMerge(node)) return emit(node)
-  return emitIdentitySafeArms(node)
-}
+/** `node` as a reader that tells a Boolean from a Number takes it (a slot, `===`, `typeof`): a choice of one beside the
+ *  other is typed a Number (kind.js hasAmbiguousBoolMerge), its Boolean the raw 0 or 1 that arithmetic asks for. */
+export const emitIdentitySafe = (node) => hasAmbiguousBoolMerge(node) ? emitIdentitySafeArms(node) : emit(node)
 /** An arm's value by `emitter`, under what the guard ahead of it proves (`refs`). A Boolean that
  *  alone types (`isArray(x) && x.includes(y)` where an object of the program holds an `includes` of
  *  its own) is its atom: the join and its reader type the arm without the guard, a value of any kind. */
@@ -1737,79 +1635,42 @@ export function armUnder(refs, arm, emitter = emit) {
   const ir = withRefinements(refs, arm, () => { const v = emitter(arm); bool = refs?.size > 0 && valTypeOf(arm) === VAL.BOOL; return v })
   return bool && valTypeOf(arm) !== VAL.BOOL ? boolBoxIR(ir) : ir
 }
-// An arm of an identity-safe join as the join carries it: a Boolean as its atom
-// box, any other value as its f64.
-const joinArm = (arm, v) => resolveValType(arm, valTypeOf, lookupValType) === VAL.BOOL ? boolBoxIR(v) : asF64(numberCarrierIR(arm, v))
-export function emitIdentitySafeArms(node) {
-  const [op] = node
-  if (op === '(') return emitIdentitySafe(node[1])
-  if (op === ',') return block64(...node.slice(1, -1).flatMap(emitVoid),
-    asF64(emitIdentitySafe(node[node.length - 1])))
+// A literal `undefined` or `null`, as emitted: never the value of `||` or `??`, whose right side is then the value
+// (`opts.tolerance || EPS` over a literal that declares no tolerance, its read `undefined` once it is scalarized).
+export const nullishConst = (v) => Array.isArray(v) && v[0] === 'f64.const' && (v[1] === `nan:${UNDEF_NAN}` || v[1] === `nan:${NULL_NAN}`)
+/** The choice `node` (or a group or a sequence that ends in one) as a slot of any kind holds a value: each side in that
+ *  form, by `side`, a Boolean its atom and a BigInt in a box, and so whichever side it is. */
+export function emitIdentitySafeArms(node, side = storedValue) {
+  const [op, a, b, c] = node
+  if (op === '(') return side(a)
+  if (op === ',') return block64(...node.slice(1, -1).flatMap(emitVoid), side(node[node.length - 1]))
+  if (!JOIN_OPS.has(op)) return emit(node)
+  const when = (sense) => extractRefinements(a, new Map(), sense), under = (refs, e) => withRefinements(refs, e, () => side(e))
+  const held = (ir) => representationProgramHasBigint(ctx) ? ownBigintBox(ir) : ir
   if (op === '?:') {
-    const [, a, b, c] = node
-    const ca = toBool(a)
-    // (a constant condition: the arm taken, carried as the join carries either arm)
-    if (isLit(ca)) { const v = litVal(ca), truthy = v !== 0 && v === v, arm = truthy ? b : c; markDropped(truthy ? c : b); return joinArm(arm, emitIdentitySafe(arm)) }
-    const cond = ca
-    const thenRefs = extractRefinements(a, new Map(), true)
-    const elseRefs = extractRefinements(a, new Map(), false)
-    const fb = joinArm(b, armUnder(thenRefs, b, emitIdentitySafe))
-    const fc = joinArm(c, armUnder(elseRefs, c, emitIdentitySafe))
-    const ib = ['i64.reinterpret_f64', fb], ic = ['i64.reinterpret_f64', fc]
-    const bits = selectOK(cond, fb, fc)
-      ? ['select', ib, ic, cond]
-      : ['if', ['result', 'i64'], cond, ['then', ib], ['else', ic]]
-    return typed(['f64.reinterpret_i64', bits], 'f64')
+    const test = toBool(a)
+    if (isLit(test)) { const taken = litVal(test) !== 0; markDropped(taken ? c : b); return held(side(taken ? b : c)) }
+    const then = when(true), other = when(false), vb = under(then, b), vc = under(other, c)
+    const ib = ['i64.reinterpret_f64', vb], ic = ['i64.reinterpret_f64', vc]
+    return held(typed(['f64.reinterpret_i64', selectOK(test, vb, vc) ? ['select', ib, ic, test] : ['if', ['result', 'i64'], test, ['then', ib], ['else', ic]]], 'f64'))
   }
-  if (op === '&&' || op === '||') {
-    const [, a, b] = node
-    const va = emitIdentitySafe(a)
-    const refs = extractRefinements(a, new Map(), op === '&&')
-    const vtA = resolveValType(a, valTypeOf, lookupValType)
-    const vtB = resolveValType(b, valTypeOf, lookupValType)
-    const fb0 = armUnder(refs, b, emitIdentitySafe)
-    const fb = vtB === VAL.BOOL ? boolBoxIR(fb0) : asF64(numberCarrierIR(b, fb0))
-    if (vtA === VAL.BOOL) {
-      // A Boolean left operand is its own condition: one raw i32 test, the
-      // atom materialized only for the arm that yields the operand itself
-      // (the tee of its box read back through the generic truthiness paid a
-      // helper call per `isArray(x) && …`).
-      const c = tempI32('lb')
-      const raw = truthyIR(va)
-      let cond
-      if (Array.isArray(raw) && raw[0] === 'call' && raw[1] === '$__is_truthy') {
-        // An f64 Boolean carrier of either form: the raw 0/1 (a number by
-        // value) or the atom box; evaluated once.
-        const t = temp('lbv'), get = () => typed(['local.get', `$${t}`], 'f64')
-        cond = typed(['block', ['result', 'i32'], ['local.set', `$${t}`, asF64(va)],
-          ['local.tee', `$${c}`, ['i32.or', ['i32.and', ['f64.eq', get(), get()], ['f64.ne', get(), ['f64.const', 0]]], ['i64.eq', ['i64.reinterpret_f64', get()], ['i64.const', TRUE_NAN]]]]], 'i32')
-      } else cond = typed(['local.tee', `$${c}`, raw], 'i32')
-      const own = boolBoxIR(typed(['local.get', `$${c}`], 'i32'))
-      return op === '&&'
-        ? typed(['if', ['result', 'f64'], cond, ['then', fb], ['else', own]], 'f64')
-        : typed(['if', ['result', 'f64'], cond, ['then', own], ['else', fb]], 'f64')
-    }
-    const t = temp()
-    const teedCond = truthOf(a, typed(['local.tee', `$${t}`, asF64(numberCarrierIR(a, va))], 'f64'))
-    return op === '&&'
-      ? typed(['if', ['result', 'f64'], teedCond, ['then', fb], ['else', ['local.get', `$${t}`]]], 'f64')
-      : typed(['if', ['result', 'f64'], teedCond, ['then', ['local.get', `$${t}`]], ['else', fb]], 'f64')
-  }
-  if (op === '??') {
-    const [, a, b] = node
-    const va = emitIdentitySafe(a)
-    const vtA = resolveValType(a, valTypeOf, lookupValType)
-    const vtB = resolveValType(b, valTypeOf, lookupValType)
-    const t = temp()
-    const fa = vtA === VAL.BOOL ? boolBoxIR(va) : asF64(numberCarrierIR(a, va))
-    const fb0 = emitIdentitySafe(b)
-    const fb = vtB === VAL.BOOL ? boolBoxIR(fb0) : asF64(numberCarrierIR(b, fb0))
-    return typed(['if', ['result', 'f64'],
-      ['i32.eqz', isNullish(['local.tee', `$${t}`, fa])],
-      ['then', ['local.get', `$${t}`]],
-      ['else', fb]], 'f64')
-  }
-  return emit(node)
+  const and = op === '&&', t = temp(), left = typed(['local.get', `$${t}`], 'f64'), tee = (v) => typed(['local.tee', `$${t}`, v], 'f64')
+  const choose = (test, then, other) => held(typed(['if', ['result', 'f64'], test, ['then', then], ['else', other]], 'f64'))
+  // (a builtin's method, where the receiver has it, is there and never the value: `x.slice && x.slice(1)`)
+  const there = and ? methodRead(a, () => ['i32.const', 1], (v) => truthOf(a, tee(v))) : null
+  if (there) return choose(there, under(when(true), b), left)
+  // A Boolean on the left of `&&` or `||` is its own test: where it is the answer, it is the truth value that ends there.
+  const bool = op !== '??' && resolveValType(a, valTypeOf, lookupValType) === VAL.BOOL && !nullableOperand(a)
+  const va = bool ? toBool(a) : side(a), own = bool ? boolBoxIR(typed(['i32.const', and ? 0 : 1], 'i32')) : left
+  // Whether the right side runs, where a constant on the left says so.
+  const falsy = isLit(va) ? litVal(va) === 0 || litVal(va) !== litVal(va) : nullishConst(va) ? true : null
+  const runs = falsy === null ? null : op === '??' ? !isLit(va) : falsy !== and
+  if (runs === false) { markDropped(b); return bool ? own : held(va) }
+  const right = under(when(and), b)
+  if (runs) return held(right)
+  const test = bool ? va : op === '??' ? typed(['i32.eqz', isNullish(tee(va))], 'i32')
+    : valTypeOf(a) === VAL.BIGINT || isPlanRawBigint(a) ? truthyIR(tee(va)) : truthOf(a, tee(va))
+  return and ? choose(test, right, own) : choose(test, own, right)
 }
 
 /** Closure-TABLE call-site PARAM lattice — resolution side. Called once, when
@@ -1979,9 +1840,8 @@ export function whereNew(ir, flag, pre = [], mark = null, keyed = false) {
     const ask = [moved, number ? null : ['call', '$__esc_new', val()], keyed ? keyNoted() : null].filter(c => c !== null).reduce((a, c) => ['i32.or', a, c])
     lower = [['if', ask, ['then', flag]]]
   }
-  const out = typed(['block', ['result', 'f64'], ...pre, ...(kept === null ? [] : [['local.set', kept, asF64(ir)]]), ...lower, ...(keyed ? [clearNote()] : []), val()], 'f64')
-  if (ir.type === 'f64') for (const k of REP_FACTS) if (ir[k] !== undefined) out[k] = ir[k]
-  return out
+  const wrap = (v) => typed(['block', ['result', 'f64'], ...pre, ...(kept === null ? [] : [['local.set', kept, v]]), ...lower, ...(keyed ? [clearNote()] : []), val()], 'f64')
+  return ir.type === 'f64' ? passedOn(ir, wrap) : wrap(asF64(ir))
 }
 // JZ_DEBUG_ESC=1: every site that lowers the flag tells the host which one it
 // was, the flag before it and what the site itself lowered it to
@@ -2051,22 +1911,9 @@ const buildAppend = (node) => typeof node[1] === 'string' && isGlobal(node[1]) &
  *  computes yields what it stored, a postfix step what stood before). */
 function rooted(ir, name = null, node = null) {
   inc('__esc_root')
-  if (name === null) {
-    if (ir.valKind === VAL.NUMBER || (ir.type === 'i32' && ir.ptrKind == null)) return ir
-    const kept = escLocal('f64', ESC_VALUE)
-    const out = typed(['block', ['result', 'f64'], ['local.set', kept, asF64(ir)], ['call', '$__esc_root', ['local.get', kept]], ['local.get', kept]], 'f64')
-    if (ir.type === 'f64') for (const k of REP_FACTS) if (ir[k] !== undefined) out[k] = ir[k]
-    return out
-  }
-  const lower = noted(['call', '$__esc_root', asF64(emit(name))], node)
-  if (ir == null) return typed(lower, 'void')
-  const t = Array.isArray(ir) ? ir.type : undefined
-  if (!t || t === 'void') return typed(['block', ...flat(ir), lower], 'void')
-  const value = t === 'i32' ? asF64(ir) : ir, vt = t === 'i32' ? 'f64' : t
-  const kept = escLocal(vt, ESC_VALUE)
-  const out = typed(['block', ['result', vt], ['local.set', kept, value], lower, ['local.get', kept]], vt)
-  if (t !== 'i32') for (const k of REP_FACTS) if (ir[k] !== undefined) out[k] = ir[k]
-  return out
+  if (name !== null) return around(ir, [], [noted(['call', '$__esc_root', asF64(emit(name))], node)])
+  if (ir.valKind === VAL.NUMBER || (ir.type === 'i32' && ir.ptrKind == null)) return ir
+  return around(ir, [], (kept) => [['call', '$__esc_root', ['local.get', kept]]])
 }
 // The tag of the locals a growth site keeps in: link drops their writes with
 // the check no frame reads (optimize/arena-rewind.js, same tag). Numbered
@@ -2181,8 +2028,7 @@ function keep(node, recv, run) {
   if (cell.local === null || cell.bad) return { ir, flag: noted(flagToZero(), node) }
   const fn = kind === SITE.ELEM ? '__esc_elem' : '__esc_val'
   inc(fn)
-  const value = typed(['local.get', cell.local], cell.type)
-  for (const k of REP_FACTS) if (cell.facts[k] !== undefined) value[k] = cell.facts[k]
+  const value = factsOf(cell.facts, typed(['local.get', cell.local], cell.type))
   return { ir, flag: noted(['call', '$' + fn, asF64(value)], node) }
 }
 /** `spelled` evaluates to what the kept receiver `node` does (a staged reference
@@ -2202,21 +2048,18 @@ function keptReceiver(node, expect, cell) {
   // an offset is a pointer only by its facts
   if (t !== 'f64' && (t !== 'i32' || ir.ptrKind == null)) { cell.bad = true; return ir }
   if (cell.local === null) { cell.local = escLocal(t, ESC_KEPT); cell.type = t; cell.facts = ir }
-  else if (cell.type !== t || REP_FACTS.some(k => cell.facts[k] !== ir[k])) { cell.bad = true; return ir }
-  const out = typed(['local.tee', cell.local, ir], t)
-  for (const k of REP_FACTS) if (ir[k] !== undefined) out[k] = ir[k]
-  return out
+  else if (cell.type !== t || !sameFacts(cell.facts, ir)) { cell.bad = true; return ir }
+  return passedOn(ir, (v) => typed(['local.tee', cell.local, v], t))
 }
-/** `ir` with the statements `before` run ahead of it and `after` behind it, its value and the facts of its bits kept. */
+/** `ir` with the statements `before` run ahead of it and `after` behind it (of the local its value is kept in, where
+ *  they ask it), its value kept: a word becomes the f64 it stands for. */
 function around(ir, before, after) {
   if (ir == null) return typed(['block', ...before, ...after], 'void')
   const t = Array.isArray(ir) ? ir.type : undefined
   if (!t || t === 'void') return typed(['block', ...before, ...flat(ir), ...after], 'void')
-  const value = t === 'i32' ? asF64(ir) : ir, vt = t === 'i32' ? 'f64' : t
-  const kept = escLocal(vt, ESC_VALUE)
-  const out = typed(['block', ['result', vt], ...before, ['local.set', kept, value], ...after, ['local.get', kept]], vt)
-  if (t !== 'i32') for (const k of REP_FACTS) if (ir[k] !== undefined) out[k] = ir[k]
-  return out
+  const vt = t === 'i32' ? 'f64' : t, kept = escLocal(vt, ESC_VALUE), behindIt = typeof after === 'function' ? after(kept) : after
+  const wrap = (v) => typed(['block', ['result', vt], ...before, ['local.set', kept, v], ...behindIt, ['local.get', kept]], vt)
+  return t === 'i32' ? wrap(asF64(ir)) : passedOn(ir, wrap)
 }
 const heapTop = () => typed(ctx.memory.shared ? ['i32.load', ['i32.const', HEAP.PTR_ADDR]] : ['global.get', '$__heap'], 'i32')
 /** The node of a site that escapes only where it allocates, with the flag
@@ -2268,22 +2111,12 @@ function remarked(node, expect, mark) {
   try { ir = emit(node, expect) } finally { REMARKS.set(node, mark) }
   const began = ['if', ['i32.ne', heapTop(), ['local.get', mark]], ['then', ['local.set', mark, NO_MARK]]]
   const ended = ['if', ['i32.ne', ['local.get', mark], NO_MARK], ['then', ['local.set', mark, heapTop()]]]
-  if (ir == null) return typed(['block', began, ended], 'void')
-  const t = Array.isArray(ir) ? ir.type : undefined
-  if (!t || t === 'void') return typed(['block', began, ...flat(ir), ended], 'void')
-  const value = t === 'i32' ? asF64(ir) : ir, vt = t === 'i32' ? 'f64' : t
-  const kept = escLocal(vt, ESC_VALUE)
-  const out = typed(['block', ['result', vt], began, ['local.set', kept, value], ended, ['local.get', kept]], vt)
-  if (t !== 'i32') for (const k of REP_FACTS) if (ir[k] !== undefined) out[k] = ir[k]
-  return out
+  return around(ir, [began], [ended])
 }
 /** `ir` with the escape flag lowered before it by `flag` (siteFlag; to zero
  *  when none is given), `ir` alone where there is nothing to lower. A value
  *  keeps its value: an i32 is boxed first by its own facts (a pointer's
- *  offset, an unsigned word); an f64 or i64 keeps the facts that say what its
- *  bits are (REP_FACTS). Named, not enumerated: the self-hosted compiler
- *  lists no named property of an array. */
-const REP_FACTS = ['ptrKind', 'ptrAux', 'srcPtrKind', 'schemaSid', 'valKind', 'bigintRaw', 'bigintBox']
+ *  offset, an unsigned word). */
 const withEscapeFlag = (ir, flag = flagToZero()) => {
   if (flag === null) return ir
   if (flag === ROOT) return rooted(ir)
@@ -2291,9 +2124,7 @@ const withEscapeFlag = (ir, flag = flagToZero()) => {
   const t = Array.isArray(ir) ? ir.type : undefined
   if (!t || t === 'void') return typed(['block', flag, ...flat(ir)], 'void')
   if (t === 'i32') return typed(['block', ['result', 'f64'], flag, asF64(ir)], 'f64')
-  const out = typed(['block', ['result', t], flag, ir], t)
-  for (const k of REP_FACTS) if (ir[k] !== undefined) out[k] = ir[k]
-  return out
+  return behind([flag], ir)
 }
 
 // A numeric binary operator evaluates both operands and then converts the left and the right, in
@@ -2309,7 +2140,6 @@ const withEscapeFlag = (ir, flag = flagToZero()) => {
 // (emit/assignment.js compoundAssign) takes the binary form where this holds.
 const CONVERTED_PAIR = new Set(['-', '*', '/', '%', '**', '&', '|', '^', '<<', '>>', '>>>'])
 const STAGED = new WeakMap(), STAGED_NAMES = new Map(), STAGE_TAG = 'stg'
-const STAGED_FACTS = ['ptrKind', 'ptrAux', 'srcPtrKind', 'schemaSid', 'valKind', 'bigintRaw', 'unsigned']
 let staging = 0
 const writes = (n) => some(n, m => MUTATE_OPS.has(m[0]) || m[0] === 'delete')
 /** Whether `[op, left, right]` must evaluate both operands before it converts either: the program
@@ -2319,7 +2149,6 @@ function evaluatedFirst(node) {
   const view = ctx.summary?.at(ctx.func.current)
   return !primitiveKind(view, node[1]) && (!runsNothing(view, node[2]) || writes(node[2]))
 }
-const factsOf = (from, to) => { for (const k of STAGED_FACTS) if (from[k] !== undefined) to[k] = from[k]; return to }
 /** The read of an operand evaluated ahead of its operator, while the operator emits. */
 function stagedRead(node) {
   const cell = typeof node === 'string' ? STAGED_NAMES.get(node) : Array.isArray(node) ? STAGED.get(node) : undefined
@@ -2333,14 +2162,16 @@ function stagedOperands(node, run) {
   const view = ctx.summary?.at(ctx.func.current), sets = [], cells = []
   for (const [n, convert] of [[node[1], false], [node[2], primitiveKind(view, node[2]) && !mayBeBigint(view, node[2])]]) {
     // (a checked BigInt read boxes by a recipe of its own, ir/bigint.js deferBigintBox: it is resolved
-    // before the value goes into a local, whose read carries no recipe)
-    let ir = materializeDeferredBigint(emit(n))
+    // before the value goes into a local, whose read is the box)
+    const given = emit(n)
+    let ir = materializeDeferredBigint(given)
     if (!Array.isArray(ir) || (ir.type !== 'f64' && ir.type !== 'i32' && ir.type !== 'i64')) return null
     if (convert) ir = toNumF64(n, ir)
     const local = escLocal(ir.type, STAGE_TAG)
     sets.push(['local.set', local, ir])
     const read = factsOf(ir, typed(['local.get', local], ir.type))
     if (convert) read.valKind = VAL.NUMBER
+    else if (given.bigintBox) ownBigintBox(read)
     cells.push({ node: n, read, used: false })
   }
   for (const c of cells) (typeof c.node === 'string' ? STAGED_NAMES : STAGED).set(c.node, c)
@@ -2348,16 +2179,7 @@ function stagedOperands(node, run) {
   let ir
   try { ir = run() } finally { staging--; for (const c of cells) (typeof c.node === 'string' ? STAGED_NAMES : STAGED).delete(c.node) }
   if (!cells.every(c => c.used) || !Array.isArray(ir) || !ir.type || ir.type === 'void') return null
-  return afterOperands(sets, ir)
-}
-/** The operator's IR behind the evaluation of its operands, its facts kept. A BigInt result's box
- *  recipe (ir/bigint.js deferBigintBox) is the operator's alone: a consumer that boxed by it read the
- *  operands' locals with nothing written into them, so the recipe's box comes behind the same
- *  evaluation (as call-args.js `prefixed`). */
-function afterOperands(sets, ir) {
-  const out = factsOf(ir, typed(['block', ['result', ir.type], ...sets, ir], ir.type))
-  if (ir.bigintBox) deferBigintBox(out, () => afterOperands(sets, materializeDeferredBigint(ir)))
-  return out
+  return behind(sets, ir)
 }
 const mayBeBigint = (view, n) => { try { const k = view?.kindOfExpr(n); return k == null || hasTag(k, K.BIGINT) } catch { return true } }
 

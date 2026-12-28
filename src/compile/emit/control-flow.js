@@ -258,6 +258,14 @@ function undecidedConjuncts(conjs, stmts) {
   return conjs.filter(c => !decided(c))
 }
 
+/** A loop's body copied out for one value of its counter or key, with the facts its source has, node for node. */
+const copyBody = (body, name, value) => {
+  const copy = cloneWithSubst(body, new Map([[name, value]]))
+  representationCarryCopy(ctx, body, copy)
+  ctx.summary?.copied(body, copy)
+  return copy
+}
+
 function unrollSmallConstFor(init, cond, step, body) {
   // Keep the overwhelmingly-common `for(i=0;i<N;i++)` path allocation-free;
   // only strided/nonzero-start control loops pay for an explicit value list.
@@ -317,8 +325,7 @@ function unrollSmallConstFor(init, cond, step, body) {
 
   const out = []
   const emitCopy = value => {
-    const copy = cloneWithSubst(body, new Map([[name, [null, value]]]))
-    representationCarryCopy(ctx, body, copy)
+    const copy = copyBody(body, name, [null, value])
     out.push(...freshenUnrolledScalarBindings(copy, emitVoid(copy)))
   }
   if (values) for (const value of values) emitCopy(value)
@@ -486,8 +493,7 @@ function unrollForIn(init, cond, step, body) {
     // `continue` leaves this copy for the next; `break` leaves them all.
     frame.loop = `$fiuc${id}_${i}`
     const copy = outerTarget ? emitVoid(['=', target, ['str', key]]) : []
-    const keyed = cloneWithSubst(realBody, new Map([[target, ['str', key]]]))
-    representationCarryCopy(ctx, realBody, keyed)
+    const keyed = copyBody(realBody, target, ['str', key])
     copy.push(...withRefinements(refs, realBody, () => emitVoid(keyed)))
     return ['block', frame.loop, ...copy]
   }))
@@ -505,13 +511,13 @@ function unrollForIn(init, cond, step, body) {
 // Mutable array lengths belong to the IR optimizer's memory-effect proof:
 // a source scan of one receiver misses mutations through aliases and calls.
 const immutableLenBound = (node, body, step) => {
-  // Unwrap the `| 0` i32 coercion jz wraps a loop bound in (`i < arr.length`
-  // emits `i < (arr.length | 0)`).
+  // (the word a `for…of` reads a length as)
   if (Array.isArray(node) && node[0] === '|' && Array.isArray(node[2]) && node[2][0] == null && node[2][1] === 0)
     node = node[1]
   if (!(Array.isArray(node) && node[0] === '.' && node[2] === 'length' && typeof node[1] === 'string')) return false
   const vt = lookupValType(node[1])
-  return (vt === VAL.TYPED || vt === VAL.STRING) && isBoundName(node[1]) && !ctx.func.boxed?.has(node[1]) &&
+  // (a buffer the program resizes bounds its views)
+  return (vt === VAL.TYPED && !ctx.features.resizable || vt === VAL.STRING) && isBoundName(node[1]) && !ctx.func.boxed?.has(node[1]) &&
     !isReassigned(body, node[1]) && !isReassigned(step, node[1])
 }
 

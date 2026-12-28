@@ -86,6 +86,8 @@ export const TYPED_SOURCE_NAME = 0
 export const TYPED_SOURCE_CALL = 1
 export const TYPED_SOURCE_FIELD = 2
 export const TYPED_SOURCE_INDEX = 3
+/** Whether a typed array of the program's may hold a member of its own under the method's name `a`: the name, or null. */
+export const TYPED_SOURCE_OWN = 4
 
 /**
  * Detailed typed-storage result of `expr`: canonical ctor string, null (open),
@@ -127,6 +129,8 @@ export function typedStorageFact(expr, resolve, state) {
   const method = callee[2]
   if (method !== 'subarray' && !FRESH_TYPED_RESULT_METHODS.has(method) && !RECEIVER_TYPED_RESULT_METHODS.has(method))
     return resolve?.(TYPED_SOURCE_CALL, callee, null, expr, state) ?? null
+  // (such a member answers what it likes, wherever the builtin would answer an array)
+  if (resolve?.(TYPED_SOURCE_OWN, method, null, expr, state) != null) return null
   const source = typedStorageFact(callee[1], resolve, state)
   if (source === TYPED_CTOR_CONFLICT) return source
   if (!isTypedArrayCtor(source)) return null

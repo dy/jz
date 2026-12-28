@@ -4,7 +4,7 @@
  * @module compile/emit/call-args
  */
 
-import { callWithArgs } from '../../ir.js'
+import { callWithArgs, mintsBigint } from '../../ir.js'
 import { T, commaList, callNode } from '../../ast.js'
 import { includeForArrayAccess, includeForArrayLiteral, includeForCallableValue, includeForStringOnly } from '../../autoload.js'
 import { PTR, ctx, emitArity, inc, setLinkDemand } from '../../ctx.js'
@@ -13,7 +13,7 @@ import { demandHostReceiver } from '../func-exports.js'
 import { INTRINSIC_ARITY, INTRINSIC_VARIADIC } from '../../builtin-signatures.js'
 import { storedValue } from '../../bridge.js'
 import {
-  TOMB_NAN, throwTypeErrorIR, allocPtr, asF64, block64, deferBigintBox, dispatchByPtrType, flat, freshId, isNumericIR, isPureIR, materializeDeferredBigint, multiCount, ptrTypeEq, reconstructArgsWithSpreads, temp, tempI32, typed, undefExpr, walk, lenWord,
+  TOMB_NAN, throwTypeErrorIR, allocPtr, asF64, behind, block64, deferBigintBox, dispatchByPtrType, flat, freshId, isNumericIR, isPureIR, materializeDeferredBigint, multiCount, ptrTypeEq, reconstructArgsWithSpreads, temp, tempI32, typed, undefExpr, walk, lenWord,
 } from '../../ir.js'
 import { valTypeOf } from '../../kind.js'
 import { VAL } from '../../reps.js'
@@ -28,14 +28,14 @@ import { ARRAY_RAW } from '../../../layout.js'
 import { emit, emitCallArgs, emitVoid } from './dispatch.js'
 
 
-/** A proven non-callable value still evaluates its arguments before TypeError.
+/** A proven non-callable value still evaluates its arguments before TypeError (a function made for one is seen by nothing).
  *  `recvIR` supplies a receiver a caller's nullish guard already evaluated, so
  *  the arguments stay on the arm where the property read actually succeeds. */
 export function emitNonCallable(callee, parsed, recvIR = null) {
   const receiver = recvIR ?? asF64(emit(callee))
   const args = parsed.hasSpread
     ? [buildArrayWithSpreads(reconstructArgsWithSpreads(parsed.normal, parsed.spreads))]
-    : parsed.normal.map(a => emit(a))
+    : parsed.normal.filter(a => !Array.isArray(a) || a[0] !== '=>').map(a => emit(a))
   return block64(['drop', receiver], ...args.map(a => ['drop', asF64(a)]), throwTypeErrorIR('call'))
 }
 
@@ -518,7 +518,7 @@ function emitFixedSpreadMethodCall(objArg, methodEmitter, parsed, method) {
   const setup = [['local.set', `$${recv}`, storedValue(objArg)]]
   if (dynamic) setup.push(['local.set', `$${count}`, ['i32.const', 0]])
   copyReceiverFacts(objArg, recv)
-  for (const slot of slots) ctx.func.taggedLocals.add(slot)
+  for (const slot of slots) mintsBigint(slot, true)
   let position = 0
   const capture = node => {
     if (!arity || !dynamic && position >= arity) return [['drop', asF64(emit(node))]]
@@ -564,16 +564,8 @@ const passive = n => !Array.isArray(n) || n[0] == null || n[0] === 'str' || n[0]
 // An operand that reads the same after a later argument's effects: a literal
 // or a function expression (a name could be written by one).
 const inert = n => Array.isArray(n) ? n[0] == null || n[0] === 'str' || n[0] === '=>' : typeof n !== 'string'
-// The facts that say what a value's bits are, kept on the block that prefixes it.
-const VALUE_FACTS = ['ptrKind', 'ptrAux', 'srcPtrKind', 'schemaSid', 'valKind', 'bigintRaw']
-function prefixed(setup, ir) {
-  if (!setup.length) return ir
-  if (!ir?.type || ir.type === 'void') return typed(['block', ...setup, ...flat(ir)], 'void')
-  const out = typed(['block', ['result', ir.type], ...setup, ir], ir.type)
-  for (const key of VALUE_FACTS) if (ir[key] !== undefined) out[key] = ir[key]
-  if (ir.bigintBox) deferBigintBox(out, () => prefixed(setup, materializeDeferredBigint(ir)))
-  return out
-}
+const prefixed = (setup, ir) => !setup.length ? ir
+  : !ir?.type || ir.type === 'void' ? typed(['block', ...setup, ...flat(ir)], 'void') : behind(setup, ir)
 
 /** JS evaluates every argument, left to right, even one its callee ignores.
  *  A builtin emitter lowers only the first `max` operands (a method's receiver

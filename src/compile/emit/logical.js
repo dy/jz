@@ -6,19 +6,19 @@
 
 import { OPTF, ctx } from '../../ctx.js'
 import {
-  applyBigintRepresentationAction, numberCarrierIR, isNumericIR, asF64, bigintEraseErr, bigintStrict, block64, boolBoxIR, flat, isLit, isNullish, litVal, resolveValType, temp, tempI32, truthyIR, typed, undefExpr,
-  NULL_NAN, UNDEF_NAN,
+  numberCarrierIR, isNumericIR, asF64, bigintEraseErr, bigintStrict, block64, boolBoxIR, flat, fromI64, isLit, isNullish, isPlanRawBigint, isPlanTaggedBigint, isPresentBigint, litVal, materializeDeferredBigint, maybeUnboxBigInt, rawBigInt, readI64, resolveValType, temp, tempI32, truthyIR, typed, undefExpr,
 } from '../../ir.js'
 import { valTypeOf } from '../../kind.js'
 import { VAL, lookupValType } from '../../reps.js'
-import { NUMBER } from '../../summary/kind.js'
+import { K, NUMBER, hasTag } from '../../summary/kind.js'
 import { intLiteralValue } from '../../static.js'
-import { extractRefinements } from '../flow-types.js'
-import { REP_EDGE_BOX, REP_EDGE_REJECT, representationJoinArmAction } from '../representation-plan.js'
+import { extractRefinements, withRefinements } from '../flow-types.js'
+import { representationProgramHasBigint } from '../representation-plan.js'
+import { storedValue } from '../../bridge.js'
 import { tagFnArrayDispatch } from './call.js'
-import { armUnder, emit, foldsDrop, markDropped, toBool, truthOf } from './dispatch.js'
+import { armUnder, emit, emitIdentitySafeArms, foldsDrop, markDropped, nullishConst, toBool, truthOf } from './dispatch.js'
 import { emitTagSet } from './comparisons.js'
-import { methodRead } from './method-presence.js'
+import { kindOf, methodRead } from './method-presence.js'
 import { REF_EQ_KINDS, boolEagerBody, eagerSelectOK, i32JoinRep, isCanonicalBoolExpr, isCmp, isNumArm, selectOK } from './shared.js'
 
 
@@ -29,10 +29,6 @@ const canonArm = (node, value, other, otherValue) =>
   isNumericIR(otherValue) || otherValue.presentNumRead || ctx.summary?.at(ctx.func.current).kindOfExpr(other) === NUMBER
     ? value : numberCarrierIR(node, value)
 
-// A literal `undefined` or `null`, as emitted: never the value of `||` or `??`, whose right
-// side is then the value (`opts.tolerance || EPS` over a literal that declares no tolerance,
-// its read `undefined` once the literal is scalarized).
-const nullishConst = (v) => Array.isArray(v) && v[0] === 'f64.const' && (v[1] === `nan:${UNDEF_NAN}` || v[1] === `nan:${NULL_NAN}`)
 // The one side a settled choice leaves, as the whole carries it: a truth value is
 // its atom where the whole is of no one kind, and its ToNumber where it is a Number.
 const settled = (self, side, ir) => {
@@ -43,12 +39,37 @@ const settled = (self, side, ir) => {
 // the right side of a settled left one, under what the left proves
 const rightOf = (self, a, b, sense) => settled(self, b, armUnder(extractRefinements(a, new Map(), sense), b))
 
-// One arm of a plan-materialized join, a tagged carrier: the plan's action
-// normalized its BigInt member; a boolean arm still carries its atom, the
-// identity a raw 0/1 beside a box would erase (`c ? 1n : true`), as the
-// unmaterialized BOOL∪other merges below already box theirs.
-const taggedArm = (arm, ir) =>
-  resolveValType(arm, valTypeOf, lookupValType) === VAL.BOOL ? boolBoxIR(ir) : asF64(numberCarrierIR(arm, ir))
+/** A choice (`?:`, `&&`, `||`, `??`) that may be a BigInt, null for any other. Where every value of it is one, by the plan
+ *  or by its type, it is their bits; where a value of another kind may stand in its place, a BigInt is in a box, as a slot
+ *  of any kind holds one (dispatch.js emitIdentitySafeArms, each side by `side`). */
+function bigintChoice(self, side) {
+  if (!representationProgramHasBigint(ctx)) return null
+  const vt = valTypeOf(self), boxed = isPlanTaggedBigint(self)
+  if (isPlanRawBigint(self) || vt === VAL.BIGINT && !boxed) return bigintBits(self)
+  if (!boxed && (vt != null || !hasTag(kindOf(self), K.BIGINT))) return null
+  if (self[0] === '?:' && bigintStrict() && (valTypeOf(self[2]) === VAL.BIGINT || valTypeOf(self[3]) === VAL.BIGINT))
+    bigintEraseErr('ternary-nullish', 'this ternary\'s BigInt arm')
+  return emitIdentitySafeArms(self, side)
+}
+// Each side's bits, read under what the test says of it (a missing side's are its atom's: `c ? 5n : null` is typed a BigInt).
+function bigintBits(self) {
+  const [op, a, b, c] = self
+  const bits = (e, refs = null) => withRefinements(refs, e, () => readI64(e, emit(e))), when = (sense) => extractRefinements(a, new Map(), sense)
+  const whole = (i64) => { const ir = fromI64(i64); return isPresentBigint(self) ? rawBigInt(ir) : ir }
+  const choose = (test, then, other) => whole(typed(['if', ['result', 'i64'], test, ['then', then], ['else', other]], 'i64'))
+  if (op === '?:') {
+    const test = toBool(a)
+    if (isLit(test)) { const taken = litVal(test) !== 0; markDropped(taken ? c : b); return whole(bits(taken ? b : c)) }
+    const then = when(true), other = when(false)
+    return choose(test, bits(b, then), bits(c, other))
+  }
+  if (op === '??' && isPresentBigint(a)) { markDropped(b); return whole(bits(a)) }
+  const t = temp(), get = typed(['local.get', `$${t}`], 'f64'), given = emit(a), box = typeof given.bigintBox === 'function'
+  const teed = typed(['local.tee', `$${t}`, asF64(materializeDeferredBigint(given))], 'f64')
+  const test = op === '??' ? isNullish(teed) : box ? truthyIR(teed) : truthOf(a, teed)
+  const left = box ? maybeUnboxBigInt(get) : readI64(a, get), right = bits(b, when(op === '&&'))
+  return op === '||' ? choose(test, left, right) : choose(test, right, left)
+}
 
 // A BOOL arm beside a NUMBER arm carries its ToNumber image (VT's BOOL∪NUMBER
 // rule): a raw i32 0/1, or its conversion, already is that image. A boxed atom
@@ -203,16 +224,15 @@ export const logicalOps = {
   '!': a => typed(['i32.eqz', toBool(a)], 'i32'),
 
   '?:': (a, b, c, self) => {
-    // Constant condition → emit only the live branch, but preserve the
-    // materialized join's selected edge normalization. A logical or negated
+    const big = bigintChoice(self, storedValue)
+    if (big) return big
+    // Constant condition → emit only the live branch. A logical or negated
     // condition is a boolean question: toBool tests its operands in place.
     const ca = toBool(a)
     if (isLit(ca)) {
       const v = litVal(ca), truthy = v !== 0 && v === v, arm = truthy ? b : c
       markDropped(truthy ? c : b)
-      const action = representationJoinArmAction(ctx, self, arm)
-      if (action === REP_EDGE_REJECT) return settled(self, arm, emit(arm))
-      return taggedArm(arm, applyBigintRepresentationAction(emit(arm), arm, action))
+      return settled(self, arm, emit(arm))
     }
     const cond = ca
     // Flow-sensitive refinement: each arm sees narrowing consistent with `a` being truthy / falsy.
@@ -220,18 +240,6 @@ export const logicalOps = {
     const elseRefs = extractRefinements(a, new Map(), false)
     const vb = armUnder(thenRefs, b)
     const vc = armUnder(elseRefs, c)
-    const repB = representationJoinArmAction(ctx, self, b)
-    const repC = representationJoinArmAction(ctx, self, c)
-    if (repB !== REP_EDGE_REJECT && repC !== REP_EDGE_REJECT) {
-      if (bigintStrict() && (repB === REP_EDGE_BOX || repC === REP_EDGE_BOX))
-        bigintEraseErr('ternary-nullish', 'this ternary\'s BigInt arm')
-      const fb = taggedArm(b, applyBigintRepresentationAction(vb, b, repB))
-      const fc = taggedArm(c, applyBigintRepresentationAction(vc, c, repC))
-      return typed(['f64.reinterpret_i64',
-        ['if', ['result', 'i64'], cond,
-          ['then', ['i64.reinterpret_f64', fb]],
-          ['else', ['i64.reinterpret_f64', fc]]]], 'f64')
-    }
     // A BOOL arm beside a non-BOOL, non-NUMBER arm: the merge kills the static
     // type, so the boolean's identity is observable only through its atom box —
     // materialize it per-arm here, BEFORE the raw-bit collapses below erase it
@@ -351,30 +359,21 @@ export const logicalOps = {
   },
 
   '&&': (a, b, self) => {
-    // Plan-materialized BigInt∪other join (C5b, mirrors '?:'s materialized
-    // fast path above): both arms proven box-or-keep-able into this join's
-    // BOXED_BIGINT target. `a` is BOTH the condition and (when falsy) a
-    // surfacing arm, so it's tee'd: truthiness is tested on its RAW value
-    // (boxing first would corrupt a falsy BigInt 0n's own truthiness), and
-    // only the arm that actually surfaces gets its representation action
-    // applied. When the join isn't materialized both actions are
-    // REP_EDGE_REJECT (a cheap WeakSet miss) and every branch below runs
-    // exactly as before — this check never changes non-bigint codegen.
-    const repA0 = representationJoinArmAction(ctx, self, a)
-    const repB0 = representationJoinArmAction(ctx, self, b)
-    if (repA0 !== REP_EDGE_REJECT && repB0 !== REP_EDGE_REJECT) {
-      const va0 = emit(a)
-      const t0 = temp()
-      const teed0 = typed(['local.tee', `$${t0}`, asF64(va0)], 'f64')
-      const rightRefs0 = extractRefinements(a, new Map(), true)
-      const vb0 = armUnder(rightRefs0, b)
-      const faBoxed = taggedArm(a, applyBigintRepresentationAction(typed(['local.get', `$${t0}`], 'f64'), a, repA0))
-      const fb0 = taggedArm(b, applyBigintRepresentationAction(vb0, b, repB0))
-      return typed(['f64.reinterpret_i64',
-        ['if', ['result', 'i64'], truthOf(a, teed0),
-          ['then', ['i64.reinterpret_f64', fb0]],
-          ['else', ['i64.reinterpret_f64', faBoxed]]]], 'f64')
-    }
+    // Guarded indexed-closure dispatch: `(name = V[idx]) && name(args)` —
+    // subscript's parse.step idiom for "look up a handler, call it if present."
+    // `a`'s assignment sets `name` from `V[idx]`; `b`'s callee, though
+    // syntactically a bare identifier, is PROVABLY that same read — tag the
+    // resulting call_indirect the same way a direct `V[idx](args)` gets tagged
+    // (emitGenericClosureCall below), so devirtConstFnArrayCalls can rewrite it
+    // once dyn-closure-tables.js proves V monomorphic. An unresolved/untagged V
+    // just leaves the tag inert.
+    const dvArrName = (ctx.transform.optFlags & OPTF.devirtClosureTables) && Array.isArray(a) && a[0] === '=' &&
+      typeof a[1] === 'string' && Array.isArray(a[2]) && a[2][0] === '[]' &&
+      typeof a[2][1] === 'string' && ctx.scope.dynFnTableCandidates?.has(a[2][1]) &&
+      Array.isArray(b) && b[0] === '()' && b[1] === a[1] ? a[2][1] : null
+    const devirt = (e, ir) => dvArrName && e === b ? tagFnArrayDispatch(ir, dvArrName) : ir
+    const big = bigintChoice(self, (e) => devirt(e, storedValue(e)))
+    if (big) return big
     // Range-check fusion: `x >= LO && x <= HI` (x a pure i32 local, LO ≤ HI compile-time
     // constants) collapses to one unsigned compare `(x - LO) <=u (HI - LO)` — a subtract
     // plus a branch instead of two compares, an AND, and a short-circuit branch. This is
@@ -389,7 +388,7 @@ export const logicalOps = {
     // `x.slice && x.slice(1)`: a builtin's method, where the receiver has it, is there and never the value; else what the member holds is both.
     const held = temp(), there = methodRead(a, () => ['i32.const', 1], v => truthOf(a, typed(['local.tee', `$${held}`, v], 'f64')))
     if (there) return typed(['if', ['result', 'f64'], there,
-      ['then', taggedArm(b, armUnder(extractRefinements(a, new Map(), true), b))], ['else', ['local.get', `$${held}`]]], 'f64')
+      ['then', withRefinements(extractRefinements(a, new Map(), true), b, () => storedValue(b))], ['else', ['local.get', `$${held}`]]], 'f64')
     const va = emit(a)
     // Constant-folded literal: b runs only when a was truthy.
     if (isLit(va)) {
@@ -401,22 +400,7 @@ export const logicalOps = {
     // a is truthy in the right-arm — narrow b accordingly. Matches `?:`'s then-arm threading
     // (`Array.isArray(x) && x[0]` → x[0] sees x as ARRAY, eliding union-rep fallbacks).
     const rightRefs = extractRefinements(a, new Map(), true)
-    // Guarded indexed-closure dispatch: `(name = V[idx]) && name(args)` —
-    // subscript's parse.step idiom for "look up a handler, call it if present."
-    // `a`'s assignment (emitted normally, above) already set `name` from
-    // `V[idx]`; `b`'s callee, though syntactically a bare identifier, is
-    // PROVABLY that same read — tag the resulting call_indirect the same way
-    // a direct `V[idx](args)` gets tagged (emitGenericClosureCall below), so
-    // devirtConstFnArrayCalls can rewrite it once dyn-closure-tables.js proves
-    // V monomorphic. An unresolved/untagged V just leaves the tag inert.
-    const dvArrName = (ctx.transform.optFlags & OPTF.devirtClosureTables) && Array.isArray(a) && a[0] === '=' &&
-      typeof a[1] === 'string' && Array.isArray(a[2]) && a[2][0] === '[]' &&
-      typeof a[2][1] === 'string' && ctx.scope.dynFnTableCandidates?.has(a[2][1]) &&
-      Array.isArray(b) && b[0] === '()' && b[1] === a[1] ? a[2][1] : null
-    const emitRight = () => {
-      const vr = armUnder(rightRefs, b)
-      return dvArrName ? tagFnArrayDispatch(vr, dvArrName) : vr
-    }
+    const emitRight = () => devirt(b, armUnder(rightRefs, b))
     // Mixed BOOL/non-NUMBER sides: the merge kills the static type (VT['&&']
     // returns null), so a surfacing bool must carry its atom box — same rule as
     // the `?:` arm materialization above. Both-BOOL and BOOL∪NUMBER stay raw.
@@ -490,26 +474,8 @@ export const logicalOps = {
   },
 
   '||': (a, b, self) => {
-    // Plan-materialized BigInt∪other join (C5b) — mirror of '&&' above with
-    // the then/else arms swapped: `a` surfaces (tee'd, RAW truthiness test)
-    // when truthy, `b` only when `a` was falsy. See '&&'s comment for why
-    // truthiness is tested before any boxing and why a REJECTed action
-    // (the common case) leaves every branch below byte-for-byte unchanged.
-    const repA0 = representationJoinArmAction(ctx, self, a)
-    const repB0 = representationJoinArmAction(ctx, self, b)
-    if (repA0 !== REP_EDGE_REJECT && repB0 !== REP_EDGE_REJECT) {
-      const va0 = emit(a)
-      const t0 = temp()
-      const teed0 = typed(['local.tee', `$${t0}`, asF64(va0)], 'f64')
-      const rightRefs0 = extractRefinements(a, new Map(), false)
-      const vb0 = armUnder(rightRefs0, b)
-      const faBoxed = taggedArm(a, applyBigintRepresentationAction(typed(['local.get', `$${t0}`], 'f64'), a, repA0))
-      const fb0 = taggedArm(b, applyBigintRepresentationAction(vb0, b, repB0))
-      return typed(['f64.reinterpret_i64',
-        ['if', ['result', 'i64'], truthOf(a, teed0),
-          ['then', ['i64.reinterpret_f64', faBoxed]],
-          ['else', ['i64.reinterpret_f64', fb0]]]], 'f64')
-    }
+    const big = bigintChoice(self, storedValue)
+    if (big) return big
     // Outside-range fusion (the complement of `&&`): `x < LO || x > HI` → one unsigned
     // compare `(x - LO) >u (HI - LO)`. Common in validation (`if (c < 'a' || c > 'z') …`).
     const fusedOr = fuseRangeCheckOr(a, b)
@@ -602,23 +568,8 @@ export const logicalOps = {
   // a ?? b: returns b only if a is nullish
   '??': (a, b, self) => {
     if (ctx.summary?.at(ctx.func.current).kindOfExpr(a) === NUMBER) { markDropped(b); return emit(a) }
-    // Plan-materialized BigInt∪other join (C5b) — see '&&'s comment. `??`'s
-    // condition is nullishness, not truthiness, but the same tee-before-box
-    // discipline applies: test on `a`'s raw value, box only the arm that
-    // actually surfaces.
-    const repA0 = representationJoinArmAction(ctx, self, a)
-    const repB0 = representationJoinArmAction(ctx, self, b)
-    if (repA0 !== REP_EDGE_REJECT && repB0 !== REP_EDGE_REJECT) {
-      const va0 = emit(a), vb0 = emit(b)
-      const t0 = temp()
-      const teed0 = typed(['local.tee', `$${t0}`, asF64(va0)], 'f64')
-      const faBoxed = taggedArm(a, applyBigintRepresentationAction(typed(['local.get', `$${t0}`], 'f64'), a, repA0))
-      const fb0 = taggedArm(b, applyBigintRepresentationAction(vb0, b, repB0))
-      return typed(['f64.reinterpret_i64',
-        ['if', ['result', 'i64'], ['i32.eqz', isNullish(teed0)],
-          ['then', ['i64.reinterpret_f64', faBoxed]],
-          ['else', ['i64.reinterpret_f64', fb0]]]], 'f64')
-    }
+    const big = bigintChoice(self, storedValue)
+    if (big) return big
     let va = emit(a)
     if (nullishConst(va)) return rightOf(self, a, b, false)
     let vb = emit(b)

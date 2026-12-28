@@ -5,7 +5,9 @@
 // the branchless form. Where the tail may write a branch in a select's place
 // (not the size tier) it takes that `if` back: the write moves to the arms'
 // first read of the local, which runs ahead of the test
-// (optimize/wrap-branches.js selectOf).
+// (optimize/wrap-branches.js selectOf). A truth added to a value is such a select
+// at the speed tier (optimize/peephole.js boolConvertToSelect): `(x++ < 5) + x`
+// reads x past the step.
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
 import { levels } from './_matrix.js'
@@ -26,12 +28,17 @@ export let ring = (v) => { let D = 4, val = new Float64Array(D), size = 2, h = 0
 let g = 0
 let bump = (x) => { g = x; return x }
 export let moduleWrite = (x) => { let r = (g = x * 2) > 3 ? g : -g; return r * 100 + g }
-export let callWrite = (x) => (bump(x) > 3 ? g : -g) * 100 + g`
+export let callWrite = (x) => (bump(x) > 3 ? g : -g) * 100 + g
+export let truth = (x) => { let s = 0; for (let i = 0; i < 6; i++) s += (x++ < 5) + x; return s }
+export let truthOf = (x) => { let t = 100; return ((t = x * 2) < 5) + t }
+export let truthCall = (x) => { let s = 0; for (let i = 0; i < 4; i++) s += (bump(x + i) > 3) + g; return s }
+export let truthLast = (x) => { let s = 0; for (let i = 0; i < 6; i++) s += x + (x++ < 5); return s }`
 const calls = [['plain', [0, 2, 4]], ['plain', [3, 2, 4]], ['added', [0, 2, 4]], ['added', [3, 2, 4]], ['index', [0, 2, 4]], ['index', [3, 2, 4]],
   ['loop', [0, 2, 4, 61]], ['loop', [0, 2, 4, 30]], ['both', [3, 4]], ['both', [1, 4]], ['andThen', [2, 3]], ['andThen', [0, 3]], ['andThen', [2, 0]],
-  ['ring', [61]], ['ring', [30]], ['moduleWrite', [5]], ['moduleWrite', [1]], ['callWrite', [5]], ['callWrite', [1]]]
+  ['ring', [61]], ['ring', [30]], ['moduleWrite', [5]], ['moduleWrite', [1]], ['callWrite', [5]], ['callWrite', [1]],
+  ['truth', [2.5]], ['truthOf', [2]], ['truthOf', [4]], ['truthCall', [1]], ['truthLast', [2.5]]]
 
-for (const optimize of levels(0, 2, 3, 'size'))
+for (const optimize of levels(0, 2, true, 3, 'size'))
   test(`select order: a test that assigns what the arms read at ${optimize}`, () => {
     const srcBuilt = jzWat(src, { optimize })
     for (const [name, args] of calls) agree(srcBuilt, name, args, undefined, `${name}(${args}) at ${optimize}`)

@@ -72,6 +72,11 @@ export function writesLocal(n, name) {
   return false
 }
 
+/** Whether evaluating `n` can change what the leaf `x` reads: a local it assigns, a global it or a call may set. */
+export const changesLeaf = (n, x) => x[0] === 'local.get' ? writesLocal(n, x[1]) : x[0] === 'global.get' && setsGlobal(n, x[1])
+const setsGlobal = (n, name) => Array.isArray(n) &&
+  (n[0] === 'call' || n[0] === 'call_indirect' || n[0] === 'call_ref' || n[0] === 'global.set' && n[1] === name || n.some(c => setsGlobal(c, name)))
+
 // Ops PURE_OPS admits into `select` (no trap, no effect) but whose LATENCY is high
 // enough that eagerly computing an arm that would otherwise be skipped can lose to a
 // well-predicted branch: f64.div and f64.sqrt are non-pipelined/10-40+ cycles on most

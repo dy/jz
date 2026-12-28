@@ -5,7 +5,7 @@
  */
 
 import { ctx, inc, LAYOUT } from '../../ctx.js'
-import { asF64, asI32, block64, coerceAtomsToNum, coerceNullishToNum, deferBigintBox, emitNum, f64rem, isGlobal, isLit, isPureIR, litVal, missToNaN, numberCarrierIR, readI64, storedElement, temp, tempI32, tempI64, toNumF64, toStrI64, typed, withTemp } from '../../ir.js'
+import { asF64, asI32, block64, coerceAtomsToNum, coerceNullishToNum, ownBigintBox, emitNum, f64rem, isGlobal, isLit, isPureIR, litVal, missToNaN, numberCarrierIR, readI64, storedElement, temp, tempI32, tempI64, toNumF64, toStrI64, typed, withTemp } from '../../ir.js'
 import { MUTATE_OPS, some, isReassigned, walkAst, literalNumber, ACCESSOR_GET } from '../../ast.js'
 import { censusMaybeUndefinedKind, isPresentNumber, isPresentString, numericDenied, valTypeOf, stringMayMiss } from '../../kind.js'
 import { VAL, mayBeUndefined, repOf } from '../../reps.js'
@@ -163,7 +163,7 @@ const counterRanges = (body) => {
 }
 import { storedValue } from '../../bridge.js'
 import {
-  bigIntDivIR, bigIntDomainsCanMix, bigIntJointDispatch, bigIntOperand, bigIntUnary, bigintMixReject, bigintResult, computedBoxOf, hasBigintDomain,
+  bigIntDivIR, bigIntDomainsCanMix, bigIntJointDispatch, bigIntOperand, bigIntUnary, bigintMixReject, bigintResult, computedBoxOf, hasBigintDomain, joinsBigint,
 } from './bigint.js'
 import { emit, emitBoolStr, tryConcatChain } from './dispatch.js'
 import {
@@ -427,7 +427,7 @@ const genericAdd = (a, b, slowOnly = false) => {
   inc('__add_slow')
   const va = storedValue(a), vb = storedValue(b)
   const slow = (x, y) => ['call', '$__add_slow', ['i64.reinterpret_f64', x], ['i64.reinterpret_f64', y]]
-  const boxed = (sum) => representationProgramHasBigint(ctx) ? deferBigintBox(sum, () => sum) : sum
+  const boxed = (sum) => representationProgramHasBigint(ctx) ? ownBigintBox(sum) : sum
   if (slowOnly) return boxed(typed(slow(va, vb), 'f64'))
   const x = temp('add'), y = temp('add')
   const readX = () => ['local.get', `$${x}`], readY = () => ['local.get', `$${y}`]
@@ -559,6 +559,7 @@ export const arithmeticOps = {
     }
     if (hasBigintDomain(a) || hasBigintDomain(b)) {
       bigintMixReject('+', a, b)
+      if (joinsBigint(a, valTypeOf(a)) || joinsBigint(b, valTypeOf(b))) return genericAdd(a, b, true)
       return bigintResult(['i64.add', bigIntOperand(a), bigIntOperand(b)], self)
     }
     // A side the summary holds to a number or a missing value is no string and

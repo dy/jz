@@ -11,7 +11,7 @@ import { TYPED_ELEM_CODE } from '../layout.js'
 import { typedCtorName } from './typed-provenance.js'
 import { summaryTypedCtor, typedStorageCtorFromContext } from './typed-context.js'
 import { contractVal } from './summary/contract.js'
-import { valOf } from './summary/kind.js'
+import { K, hasTag, kind, kindBeside, valOf } from './summary/kind.js'
 import { mayHoldHostValue } from './compile/func-exports.js'
 export { CMP_OPS, BOOL_OPS } from './summary/kind.js'
 
@@ -52,7 +52,6 @@ const BOOL_METHODS = new Set([
 ])
 
 const CALLEE_VAL = {
-  '__object_rest': VAL.HASH,
   'new.Set': VAL.SET,
   'new.Map': VAL.MAP,
   'new.Date': VAL.DATE,
@@ -224,29 +223,20 @@ export function methodValType(method, obj, objType, ctx) {
 }
 
 function builtinMethodValType(method, obj, objType, ctx) {
-  // A builtin-looking name is not a result-kind proof when this receiver
-  // family can carry an own method with that name. Passing a null `obj` asks
-  // specifically for the prototype builtin's contract (used by a fallback
-  // arm after an explicit sidecar probe). Each family is asked what the emission
-  // asks of it (compile/emit/method-dispatch.js tryGenericEmitter): one that ran the
-  // builtin beside a kind that says unknown left its Boolean a raw 0 or 1.
-  const ownSlot = obj != null && ctx?.summary?.at(ctx.func.current).shapesOfExpr(obj)?.some(sid =>
-    ctx.schema.list[sid]?.some(p => p === method || p === method + ACCESSOR_GET))
-  if (obj != null && (ownSlot || (objType === VAL.OBJECT || objType === VAL.HASH ? ctx?.summary?.memberMayBeOwn(method) : ctx?.summary?.memberMayBeOwnOn(method, objType))) &&
-      (objType === VAL.ARRAY || objType === VAL.TYPED || objType === VAL.MAP ||
-       objType === VAL.SET || objType === VAL.REGEX || objType === VAL.CLOSURE ||
-       objType === VAL.OBJECT || objType === VAL.HASH)) return null
-  // A receiver of no known kind may be an object of the program that owns the member.
-  if (obj != null && objType == null && ctx?.summary && (ctx.summary.memberMayBeOwn(method) ||
-      ctx.schema.list.some(s => s?.includes(method) || s?.includes(method + ACCESSOR_GET)))) return null
-  // Element-returning typed methods inherit the receiver's storage domain.
-  // In particular BigInt64Array#at yields raw i64 BigInt bits; classifying it
-  // as unknown/Number sends Number(at(...)) through the NaN-box decoder and
-  // turns 7n into the denormal 3.5e-323. Use the same constructor provenance
-  // analysis and emission consume, including direct/chained expressions.
+  // The name of a builtin's method says what the call answers only where the receiver owns no member of the name: one of
+  // the program's stores gives a value of its kind one, or a slot of a layout it may have. Passing a null `obj` asks
+  // for the builtin's own answer (an arm past a probe of the receiver's members).
+  if (obj != null && ctx?.summary) {
+    const view = ctx.summary.at(ctx.func.current), k = kindBeside(view.kindOfExpr(obj), objType)
+    const holds = sid => ctx.schema.list[sid]?.some(p => p === method || p === method + ACCESSOR_GET)
+    if (ctx.summary.mayOwn(method, k) || view.shapesOfExpr(obj)?.some(holds) ||
+        objType == null && hasTag(k, K.OBJECT) && ctx.schema.list.some((_, sid) => holds(sid))) return null
+  }
+  // A typed array's `at` answers a Number, or a BigInt that travels in raw bits: a type only where none can be
+  // missing, which past the array's end it is (its reader takes the emission's own box, ir/bigint.js deferBigintBox).
   if (method === 'at' && objType === VAL.TYPED) {
-    const ctor = typedStorageCtorFromContext(ctx, obj) ?? summaryTypedCtor(ctx, obj)
-    return typedCtorElemValType(ctor)
+    const elem = typedCtorElemValType(typedStorageCtorFromContext(ctx, obj) ?? summaryTypedCtor(ctx, obj))
+    return elem === VAL.BIGINT ? null : elem
   }
   if (method === 'map' || method === 'filter') {
     if (objType === VAL.TYPED) return VAL.TYPED
@@ -256,8 +246,9 @@ function builtinMethodValType(method, obj, objType, ctx) {
   // push answers the array's new length
   if (method === 'push') return objType === VAL.ARRAY ? VAL.NUMBER : null
   if ((method === 'shift' || method === 'pop') && typeof obj === 'string') {
+    // (undefined for an empty array: a BigInt's reader asks which)
     const elemVt = ctx.func.localReps?.get(obj)?.arrayElemValType
-    if (elemVt) return elemVt
+    if (elemVt && elemVt !== VAL.BIGINT) return elemVt
   }
   // `.add`/`.set` return their receiver (Set/Map, chainable) — but only when the
   // receiver is *proven* that collection. An unknown receiver is NOT assumed
@@ -292,7 +283,8 @@ function builtinMethodValType(method, obj, objType, ctx) {
   if ((method === 'has' || method === 'delete') && (objType === VAL.MAP || objType === VAL.SET)) return VAL.BOOL
   if (STRING_METHODS.has(method)) return VAL.STRING
   if (NUMBER_METHODS.has(method)) return VAL.NUMBER
-  if (BIGINT_METHODS.has(method)) return VAL.BIGINT
+  // Such an answer travels in raw bits: only where the summary gives the call no other.
+  if (BIGINT_METHODS.has(method)) return obj == null || !ctx?.summary || ctx.summary.at(ctx.func.current).kindOfExpr(['()', ['.', obj, method], null]) === kind(K.BIGINT) ? VAL.BIGINT : null
   if (method === 'split') return VAL.ARRAY
   if (method === 'slice' && objType === VAL.BUFFER) return VAL.BUFFER
   if (method === 'slice' || method === 'concat') {

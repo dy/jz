@@ -38,6 +38,8 @@ export function schemaValueIR(obj, slot, value, sid = -1) {
   if (sid >= 0 && typeof slot === 'number')
     return ctx.summary?.fieldKind(sid, ctx.schema.list[sid]?.[slot]) === NUMBER
       ? canonicalNumberIR(typed(value, 'f64')) : value
+  // (its module: a program that reads no key by its text has not asked for it)
+  ctx.module.include('collection')
   inc('__schema_value')
   return ['f64.reinterpret_i64', ['call', '$__schema_value', asI64(typed(obj, 'f64')),
     typeof slot === 'number' ? ['i32.const', slot] : slot, ['i64.reinterpret_f64', value]]]

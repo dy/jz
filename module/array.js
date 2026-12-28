@@ -18,7 +18,7 @@
  * @module array
  */
 
-import { throwCodeIR, numberCarrierIR, canonicalNumberIR, isNumberIR, typed, asF64, asI64, asI32, keyIndex, exactWord, UNDEF_NAN, TOMB_NAN, temp, tempI32, tempI64, allocPtr, staticArrayPtr, walk, arrayLoop, arrayValue, deferBigintBox, elemStore, throwTypeErrorIR, truthyIR, extractF64Bits, slotAddr, isLiteralStr, resolveValType, isGlobal, undefExpr, ptrTypeEq, boxedPtrTypeEq, isPureIR, freshId, isNullish, isUndef, toStrI64, fwdOffsetIR, ptrOffsetIR, cloneIR, lenWord, capWord, storeLen } from '../src/ir.js'
+import { throwCodeIR, numberCarrierIR, canonicalNumberIR, isNumberIR, typed, asF64, asI64, asI32, keyIndex, exactWord, UNDEF_NAN, TOMB_NAN, temp, tempI32, tempI64, allocPtr, staticArrayPtr, walk, arrayLoop, arrayValue, behind, elemStore, throwTypeErrorIR, truthyIR, extractF64Bits, slotAddr, isLiteralStr, resolveValType, isGlobal, undefExpr, ptrTypeEq, boxedPtrTypeEq, isPureIR, freshId, isNullish, isUndef, toStrI64, fwdOffsetIR, ptrOffsetIR, cloneIR, lenWord, capWord, storeLen } from '../src/ir.js'
 import { inBoundsArrIdx, typedIdxProven, wholeKey, idxKey } from '../src/type.js'
 import { emit, spread, deps, idx as emitIndex, storedValue, storedValuePlanned, storedValueNarrow, positionArgs } from '../src/bridge.js'
 import { numericArrayExpr, numericArraysOn, builtCount } from '../src/compile/numeric-arrays.js'
@@ -1096,14 +1096,12 @@ export default (ctx) => {
       } finally { if (!direct) scope?.unalias(h) }
       // (a word the read through the name answers stays one: an element of a dense array of words)
       const word = directArray && result?.type === 'i32'
-      const wrapped = word ? typed(['block', ['result', 'i32'], ...setup, result], 'i32') : typed(['block', ['result', 'f64'], ...setup, asF64(result)], 'f64')
+      const wrapped = behind(setup, word ? result : asF64(result))
       if (result?.checkedNumRead) wrapped.checkedNumRead = true
       if (result?.presentNumRead) wrapped.presentNumRead = true
       if (result?.presentRead) wrapped.presentRead = true
       if (result?.cellI32) { wrapped.cellI32 = true; wrapped.unionKey = result.unionKey }
       if (result?.indexValid) wrapped.indexValid = result.indexValid
-      if (result && typeof result.bigintBox === 'function')
-        deferBigintBox(wrapped, () => typed(['block', ['result', 'f64'], ...setup, asF64(result.bigintBox())], 'f64'))
       return wrapped
     }
     const keyType = typeof idx === 'string' ? lookupValType(idx) : valTypeOf(idx)

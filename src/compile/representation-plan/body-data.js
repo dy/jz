@@ -329,7 +329,7 @@ function buildBodyData(ctx, identity, sig, body, localReps, boundary, options) {
     if (named != null) return named
     if (!canBeBigint(semanticOf(node))) return null
     const cm = callMember(node)
-    return cm && typedReceiver(cm[1]) ? RAW_BIGINT : BOXED_BIGINT
+    return cm && typedReceiver(cm[1]) && summaryTagOf(summaryCore(summary.kindOfExpr(node))) === SUMMARY_KIND.BIGINT ? RAW_BIGINT : BOXED_BIGINT
   }
 
   // The carrier a written place takes: a name's own; a member's is its slot's or its accessor's, told by the
@@ -343,7 +343,7 @@ function buildBodyData(ctx, identity, sig, body, localReps, boundary, options) {
     const cached = nodeCurrent.get(node)
     if (cached != null) return cached
     let out
-    if (isBigintOrigin(node)) out = RAW_BIGINT
+    if (isBigintOrigin(node, summary)) out = RAW_BIGINT
     else if (node[0] === '()' && calleeNameOf(node) && directCallBoundary(ctx, calleeNameOf(node)))
       out = directCallRep(calleeNameOf(node))
     else if (valueSource(node) !== node) out = placeRep(valueSource(node), currentOf)
@@ -696,7 +696,7 @@ function buildBodyData(ctx, identity, sig, body, localReps, boundary, options) {
     if (!Array.isArray(node) || !NUMERIC_VALUE_OPS.has(node[0]) || !definiteBigint(semanticOf(node))) return false
     for (let i = 1; i < node.length; i++) {
       const operand = node[i]
-      if (operand == null || isBigintOrigin(operand)) continue
+      if (operand == null || isBigintOrigin(operand, summary)) continue
       if (typeof operand === 'string') { if (operand === name || names.has(operand)) continue; return false }
       if (!Array.isArray(operand)) continue
       if ((emittedCandidate(operand) & PRODUCER_READY) || freshBigintProducer(operand, name, names)) continue
@@ -845,7 +845,8 @@ function buildBodyData(ctx, identity, sig, body, localReps, boundary, options) {
   // A join written to a binding that did not materialize (a parameter
   // outside the boundary's admission, a def the fixpoint could not ready)
   // takes that binding's raw carrier: its boxed arm unboxes, its raw arm
-  // stays; when an arm cannot, the join stays unmaterialized. Boxing it
+  // stays; when an arm cannot, or another kind or nothing at all may stand in
+  // the BigInt's place and only a tag tells them apart, the join stays unmaterialized. Boxing it
   // would hand the binding's raw reads a pointer. Decided once the fixpoint
   // has settled, since the binding's own readiness followed the join's.
   for (const [name, list] of bindings) {
@@ -853,7 +854,7 @@ function buildBodyData(ctx, identity, sig, body, localReps, boundary, options) {
     for (const def of list) {
       const join = def[DEF_RHS]
       if (def[DEF_OWNER]?.[0] !== '=' || !Array.isArray(join) || !JOIN_OPS.has(join[0]) || nodeTarget.get(join) !== BOXED_BIGINT) continue
-      if (joinArmsMaterializable(join, RAW_BIGINT)) { nodeTarget.set(join, RAW_BIGINT); materializedJoins.add(join) }
+      if (definiteBigint(semanticOf(join)) && joinArmsMaterializable(join, RAW_BIGINT)) { nodeTarget.set(join, RAW_BIGINT); materializedJoins.add(join) }
       else materializedJoins.delete(join)
     }
   }

@@ -9,7 +9,7 @@ import { errorCodeLiteral, ERR } from '../../../err-codes.js'
 import { isReassigned } from '../../ast.js'
 import { ctx, err, inc } from '../../ctx.js'
 import {
-  asF64, asI64, boxBigInt, coerceNullishToNum, deferBigintBox, fromI64, rawBigInt, isBigIntBox, isPlanTaggedBigint, isSchemaSlotBigintPossible, isTaggedElemRead, isNullish, isUndef, materializeDeferredBigint, maybeUnboxBigInt, objectToPrimitive, readI64, isTaggedRead, temp, tempI32, tempI64, throwCodeIR, toNumF64, typed,
+  asF64, asI64, boxBigInt, coerceNullishToNum, ownBigintBox, fromI64, rawBigInt, isBigIntBox, isPlanTaggedBigint, isSchemaSlotBigintPossible, isTaggedElemRead, isNullish, isUndef, materializeDeferredBigint, maybeUnboxBigInt, objectToPrimitive, readI64, isTaggedRead, temp, tempI32, tempI64, throwCodeIR, toNumF64, typed,
 } from '../../ir.js'
 import { censusMaybeUndefined, censusMaybeUndefinedKind, givenNull, valTypeOf } from '../../kind.js'
 import { VAL } from '../../reps.js'
@@ -198,13 +198,12 @@ const BY_RUN_OPS = new Set(['-', 'u-', '*', '/', '%', '&', '|', '^', '<<', '>>',
 
 /** Whether a sum of a BigInt and `open`, a side of no type (`vt`, null), is the
  *  generic one's: a side that may be a string joins a BigInt as text (`v + 1n`
- *  is 's1'), and the `+` emitter sends such a side with a run-time flag, or any
- *  side where an object's conversion may run, through its generic sum
- *  (compile/emit/arithmetic.js). The sum is then a value of any kind and has no
- *  type (ctx.bridge.joinsBigint, kind/val-type-of.js). A side without a flag
- *  is added as a BigInt, as before. */
-export const joinsBigint = (open, vt) => vt == null && mayConcatenate(open, vt) &&
-  (ctx.funcs.runtimeRoots.has('__jz_tp_num') || isFlagged(bigIntDomain(open, vt)))
+ *  is 's1'). A name, a slot or a call of no type holds a BigInt in a box, so the
+ *  run tells the two apart (compile/emit/arithmetic.js genericAdd); the sum is
+ *  then a value of any kind and has no type (ctx.bridge.joinsBigint,
+ *  kind/val-type-of.js). A side that is a number, a BigInt, a boolean or
+ *  missing is added as a BigInt, or throws. */
+export const joinsBigint = (open, vt) => vt == null && mayConcatenate(open, vt)
 
 /** True when the operand has a statically classifiable BigInt runtime arm. */
 export const hasBigintDomain = node => {
@@ -416,7 +415,7 @@ export function bigIntJointDispatch(a, b, i64Compute, numCompute, box, generic) 
     ...(ftb ? [['local.set', `$${ftb}`, flagIR(domB, getB)]] : []),
     partnerA || partnerB ? bothBranch
       : typed(['if', ['result', 'f64'], ['i32.eq', flagA, flagB], ['then', bothBranch], ['else', throwIR]], 'f64')], 'f64')
-  return byRun ? deferBigintBox(out, () => out) : out
+  return byRun ? ownBigintBox(out) : out
 }
 
 // The runtime twin of bigintMixReject's compile-time literal proof.
@@ -452,19 +451,21 @@ export function bigIntJointDispatch(a, b, i64Compute, numCompute, box, generic) 
 // member-op path at all (falls to the generic `n + 1`/`n - 1` spelled-out form,
 // already sound); for a dynamic-key member (`d[k]++`) — verified live, not
 // assumed — the same is true, confirmed byte-for-byte against the JS oracle.
-export function bigIntOperand(node) {
-  const emitted = emit(node)
-  const deferred = emitted && typeof emitted.bigintBox === 'function'
-  const v = materializeDeferredBigint(emitted)
-  // censusMaybeUndefinedKind, not valTypeOf(node) === VAL.BIGINT: for a bracket
-  // read with a non-canonical-numeric string-literal key (`d['missing']`),
-  // VT['[]'] itself resolves to `null` (its own array-vs-property disambiguation,
-  // kind.js ~443-448) before ever reaching the dict-value census fallback — so
-  // valTypeOf(node) is NOT a reliable "is this dict/Map read's census kind
-  // bigint" proxy the way it is for a plain local. censusMaybeUndefinedKind
-  // queries the census directly (see its own doc comment in kind.js).
-  if (!deferred && censusMaybeUndefinedKind(node) !== VAL.BIGINT &&
-      ctx.summary?.at(ctx.func.current)?.mayBeNullishExpr(node) !== true) return readI64(node, v)
+export const bigIntOperand = node => bigIntPayload(node, emit(node))
+// Whether `node`, emitted as `ir`, may be missing where a BigInt is expected.
+// censusMaybeUndefinedKind, not valTypeOf(node) === VAL.BIGINT: for a bracket
+// read with a non-canonical-numeric string-literal key (`d['missing']`),
+// VT['[]'] itself resolves to `null` (its own array-vs-property disambiguation,
+// kind.js ~443-448) before ever reaching the dict-value census fallback — so
+// valTypeOf(node) is NOT a reliable "is this dict/Map read's census kind
+// bigint" proxy the way it is for a plain local. censusMaybeUndefinedKind
+// queries the census directly (see its own doc comment in kind.js).
+const mayMiss = (node, ir) => typeof ir?.bigintBox === 'function' || censusMaybeUndefinedKind(node) === VAL.BIGINT ||
+  ctx.summary?.at(ctx.func.current)?.mayBeNullishExpr(node) === true
+// The bits of `node`, emitted as `ir`: a missing one throws.
+function bigIntPayload(node, ir) {
+  if (!mayMiss(node, ir)) return readI64(node, ir)
+  const v = materializeDeferredBigint(ir)
   ctx.runtime.throws = true
   const t = temp('bigU')
   // Past the throw check, `$t` is provably PRESENT (the UNDEF_NAN branch
@@ -492,22 +493,19 @@ export function bigIntOperand(node) {
  *  BigInt for certain takes `mkI64` alone. One of no type is a Number or a BigInt by the run, and so is the
  *  result (numericByRun): a value of any kind, its BigInt a box, and marked so, an edge of the plan that
  *  boxes taking it as it is (ir/bigint.js applyBigintRepresentationAction). One typed a BigInt gives a
- *  BigInt, raw, but where the plan has the result boxed (`box`). */
+ *  BigInt, raw, but where the plan has the result boxed (`box`): raw bits hold no NaN, so a missing one,
+ *  an element past a typed array's end, throws there as its sum with a BigInt would. */
 export function bigIntUnary(node, mkI64, mkNumber, box) {
-  const tagged = bigIntDomain(node) === 'tagged', emitted = emit(node)
-  if (!tagged && typeof emitted?.bigintBox !== 'function' && censusMaybeUndefinedKind(node) !== VAL.BIGINT &&
-    ctx.summary?.at(ctx.func.current)?.mayBeNullishExpr(node) !== true) return rawBigInt(fromI64(mkI64(readI64(node, emitted))))
-  const t = temp('unaryBig'), get = typed(['local.get', `$${t}`], 'f64'), byRun = numericByRun(node, null, valTypeOf(node))
-  const held = ['local.set', `$${t}`, asF64(materializeDeferredBigint(emitted))], bits = mkI64(maybeUnboxBigInt(get))
-  // (typed a BigInt and missing all the same, an element past a typed array's end: no arm to run apart)
-  if (!tagged && !byRun && !box)
-    return typed(['block', ['result', 'f64'], held, ['select', mkNumber(typed(['f64.const', 'nan'], 'f64')), ['f64.reinterpret_i64', bits], isUndef(get)]], 'f64')
+  const tagged = bigIntDomain(node) === 'tagged', ir = emit(node), byRun = numericByRun(node, null, valTypeOf(node))
+  if (!byRun && !box || !tagged && !mayMiss(node, ir)) return rawBigInt(fromI64(mkI64(bigIntPayload(node, ir))))
+  const t = temp('unaryBig'), get = typed(['local.get', `$${t}`], 'f64')
+  const held = ['local.set', `$${t}`, asF64(materializeDeferredBigint(ir))], bits = mkI64(maybeUnboxBigInt(get))
   const out = typed(['block', ['result', 'f64'], held,
     ['if', ['result', 'f64'], tagged ? isBigIntBox(get, t) : ['i32.eqz', isNullish(get)],
       ['then', box || byRun ? boxBigInt(bits) : rawBigInt(fromI64(bits))],
       // (no BigInt here: the operand's kind must not make its Number a conversion error)
       ['else', mkNumber(toNumF64(null, coerceNullishToNum(get)))]]], 'f64')
-  return byRun ? deferBigintBox(out, () => out) : out
+  return byRun ? ownBigintBox(out) : out
 }
 
 // JS division/remainder by zero throw a catchable RangeError, not a wasm trap
@@ -574,5 +572,5 @@ export function numericStep(node, fn, old) {
     ['if', ['result', 'f64'], isBigIntBox(value),
       ['then', ...(old ? [['local.set', `$${old}`, value]] : []), boxBigInt([`i64.${fn}`, maybeUnboxBigInt(value), ['i64.const', 1]])],
       ['else', [`f64.${fn}`, old ? ['local.tee', `$${old}`, number] : number, ['f64.const', 1]]]]], 'f64')
-  return deferBigintBox(result, () => result)
+  return ownBigintBox(result)
 }

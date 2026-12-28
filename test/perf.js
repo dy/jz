@@ -2132,6 +2132,9 @@ test('closure-heavy parser: behavior behind the size pin', () => {
 // the copy arm is the cost of not aliasing the source storage.
 // 1581→1725: the element heads (layout.js numTypedWat) open `__typed_idx`, `__len` and
 // the element stores beside their whole bodies, now tails (the size tier keeps one body).
+// 1719→1898: what the host hands over is a count, a list or a typed array, or the constructor
+// throws; an element of a list is a number, a boolean, null or undefined, or it throws (text
+// and objects gave NaN).
 golden('typed-array loop', `export let f = (arr) => {
   let buf = new Float64Array(arr)
   let s = 0

@@ -12,11 +12,12 @@
 import { DATA_VIEW_FLAG, LAYOUT } from '../../../layout.js'
 import { emit, emitIdentitySafe, emitVoid, storedValue, toBool } from '../../bridge.js'
 import { PTR, ctx, inc } from '../../ctx.js'
-import { asF64, asI64, boxedPtrTypeEq, cloneIR, isNullish, isNumberIR, isUndef, materializeDeferredBigint, mkPtrIR, temp, throwTypeErrorIR, truthyIR, typed, undefExpr } from '../../ir.js'
-import { hasAmbiguousBoolMerge } from '../../kind.js'
-import { alwaysHasMethod, builtinGetter, builtinMethod, objectMethod, viewMethod } from '../../kind/methods.js'
+import { asF64, asI64, boxedPtrTypeEq, cloneIR, isNullish, isNumberIR, isUndef, mkPtrIR, nullableBoolBoxIR, resolveValType, taggedBigint, temp, throwTypeErrorIR, truthyIR, typed, undefExpr } from '../../ir.js'
+import { hasAmbiguousBoolMerge, valTypeOf } from '../../kind.js'
+import { VAL, lookupValType } from '../../reps.js'
+import { alwaysHasMethod, anyMethod, builtinGetter, builtinMethod, objectMethod, viewMethod } from '../../kind/methods.js'
 import { staticPropertyKey } from '../../static.js'
-import { K, NULL_BITS, bitOf, hasTag, kind, tagsOf, valOf } from '../../summary/kind.js'
+import { ANY, K, NULL_BITS, bitOf, core, hasTag, isDataView, isTypedArray, tagsOf } from '../../summary/kind.js'
 import { isOneLayout, methodHolders } from './class-dispatch.js'
 import { copyReceiverFacts } from './shared.js'
 
@@ -32,8 +33,17 @@ const OTHERS = [
 // The kinds `in` refuses: a primitive has no keys to ask for.
 const PRIMITIVE = bitOf(K.STRING) | bitOf(K.BIGINT) | bitOf(K.NUMBER) | bitOf(K.BOOL)
 
-export const kindOf = (e) => ctx.summary?.at(ctx.func.current).kindOfExpr(e) ?? 0
-const mayBe = (k, tag) => tagsOf(k) === 0 || hasTag(k, tag)
+// (code no call reaches has no kinds: its receivers may be anything)
+export const kindOf = (e) => ctx.summary?.at(ctx.func.current).kindOfExpr(e) || ANY
+// Which kinds of `k` have the method `name`. A typed array and a DataView share a tag: a kind that says which it is
+// has the one's methods alone.
+const holdersOf = (k, name) => ({
+  tagged: TAGGED.filter(([tag]) => hasTag(k, tag) && builtinMethod(tag, name)),
+  others: OTHERS.filter(([tag, has]) => hasTag(k, tag) && has(tag, name) &&
+    !(tag === K.TYPED && (has === builtinMethod ? isDataView(k) : isTypedArray(k)))),
+})
+// (their tags, as one kind)
+const tagsHeld = (holders) => holders.reduce((k, [tag]) => k | bitOf(tag), 0)
 const either = (tests) => tests.length ? tests.reduce((a, b) => ['i32.or', a, b]) : null
 
 // The test that `x()` is of one of these kinds, or null where there are none.
@@ -54,7 +64,7 @@ const methodAsked = (node) => {
   const name = node[0] === '.' ? node[2] : staticPropertyKey(node[2])
   if (typeof name !== 'string') return null
   const k = kindOf(node[1]), inherited = objectMethod(name), byClass = methodHolders(node[1], name)
-  const tagged = TAGGED.filter(([tag]) => mayBe(k, tag) && builtinMethod(tag, name)), others = OTHERS.filter(([tag, has]) => mayBe(k, tag) && has(tag, name))
+  const { tagged, others } = holdersOf(k, name)
   return !tagged.length && !others.length && !inherited && byClass === null ? null : { name, k, inherited, byClass, tagged, others }
 }
 
@@ -83,7 +93,7 @@ export function methodRead(node, there, read, type = 'i32') {
   const asked = methodAsked(node)
   if (asked === null) return null
   const { name, k, inherited, byClass, tagged, others } = asked
-  const own = [...tagged, ...others].some(([tag]) => !ctx.summary || ctx.summary.memberMayBeOwnOn(name, valOf(kind(tag))))
+  const own = ctx.summary?.mayOwn(name, tagsHeld([...tagged, ...others])) !== false
   const value = asF64(storedValue(node[1])), leaf = value[0] === 'local.get' || value[0] === 'global.get'
   const recv = leaf ? null : temp('method'), x = () => typed(leaf ? cloneIR(value) : ['local.get', `$${recv}`], 'f64')
   const from = (body) => typed(leaf ? body : ['block', ['result', type], ['local.set', `$${recv}`, value], body], type)
@@ -107,6 +117,15 @@ export function methodRead(node, there, read, type = 'i32') {
   return from(has === null ? rest : ['if', ['result', type], has, ['then', there()], ['else', rest]])
 }
 
+/** The values of kind `k`, none missing, a builtin's method `name` runs on. `every`: all of them, one of a name no
+ *  kind's prototype alone holds among them. `kind`: the kinds that do, none where no value has it. `test(x)`: that the
+ *  value `x()` reads is of one of them. */
+export function methodReceivers(k, name) {
+  if (!anyMethod(name) || objectMethod(name) || alwaysHasMethod(core(k), name)) return { every: true, kind: k }
+  const { tagged, others } = holdersOf(k, name)
+  return { every: false, kind: tagsHeld([...tagged, ...others]), test: (x) => isOneOf(tagged, others, x) }
+}
+
 /** Whether every value of kind `k` is an object whose prototype gives it a method `name`. */
 export const alwaysInherits = (k, name) => tagsOf(k) !== 0 && (k & (NULL_BITS | PRIMITIVE)) === 0 && (objectMethod(name) || alwaysHasMethod(k, name))
 
@@ -114,14 +133,14 @@ export const alwaysInherits = (k, name) => tagsOf(k) !== 0 && (k & (NULL_BITS | 
  *  or a computed property; null where no builtin's does. */
 export function inherits(recv, name) {
   if (objectMethod(name)) return typed(['i32.const', 1], 'i32')
-  const k = kindOf(recv), may = (tag) => (bitOf(tag) & PRIMITIVE) === 0 && mayBe(k, tag)
+  const k = kindOf(recv), may = (tag) => (bitOf(tag) & PRIMITIVE) === 0 && hasTag(k, tag)
   const tagged = TAGGED.filter(([tag]) => may(tag) && (builtinMethod(tag, name) || builtinGetter(tag, name)))
   const others = OTHERS.filter(([tag, has]) => may(tag) && (has(tag, name) || has === builtinMethod && builtinGetter(tag, name)))
   const test = isOneOf(tagged, others, () => typed(asF64(emit(recv)), 'f64'))
   return test && typed(test, 'i32')
 }
 
-/** The operand of `typeof` in a carrier that says its kind: a Boolean beside a Number keeps its atom, a checked
- *  read of a BigInt its box, and a method reads as a function's box, tested and never called. */
+/** The operand of `typeof` in a carrier that says its kind: a Boolean is its atom, beside a Number or a missing value
+ *  too, a BigInt its box, and a method reads as a function's box, tested and never called. */
 export const typeofOperand = (e) => methodTest(e, () => mkPtrIR(PTR.CLOSURE, 0, 0), (v) => v, 'f64') ??
-  (hasAmbiguousBoolMerge(e) ? emitIdentitySafe(e) : materializeDeferredBigint(emit(e)))
+  (hasAmbiguousBoolMerge(e) ? emitIdentitySafe(e) : resolveValType(e, valTypeOf, lookupValType) === VAL.BOOL ? nullableBoolBoxIR(emit(e)) : taggedBigint(emit(e), e))

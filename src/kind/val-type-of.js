@@ -26,7 +26,7 @@ import { literalTruthiness, nullishArm } from './lattice.js'
 import { censusMaybeUndefinedKind, censusMaybeUndefined } from './dict-census.js'
 import { valOf as summaryVal, contractVal } from '../summary/index.js'
 import { typedIndexKnown, kindInBounds } from '../type/canonical-bounds.js'
-import { K, NUMBER, TAGS, NULL_BITS, UNKNOWN, bitOf, hasTag, tagOf, tagsOf, paramOf, core, onlyMissing } from '../summary/kind.js'
+import { K, NUMBER, TAGS, NULL_BITS, UNKNOWN, bitOf, hasTag, tagOf, tagsOf, paramOf, core, onlyMissing, mayName } from '../summary/kind.js'
 import { jsonConstString, spreadMergeResolves } from './shape.js'
 import { COMPOUND_OPS, spreadExclusions } from '../ast.js'
 import { flatSlotRaw } from '../compile/flat-slots.js'
@@ -138,22 +138,6 @@ VT['?:'] = (args) => {
   // carry is what types `cond && typedArr` guarded-use idioms.)
   if (ta === VAL.BOOL && tb && tb !== VAL.BOOL) return tb === VAL.NUMBER ? VAL.NUMBER : null
   if (tb === VAL.BOOL && ta && ta !== VAL.BOOL) return ta === VAL.NUMBER ? VAL.NUMBER : null
-  // BIGINT arm + nullish-LITERAL arm carries BIGINT. BIGINT is the one kind
-  // with NO runtime tag — raw i64 bits ride the f64 slot, indistinguishable
-  // from a number — so a dispatcher that loses the static kind has no runtime
-  // fork to fall back on: tryRuntimeStringFork's non-NaN arm claimed
-  // `(c ? BigInt(x) : null).toString(16)` as NUMBER and formatted the bits as
-  // a denormal ("0.000…"), watr's `cb ? BigInt(cb.value) : null` folder shape.
-  // Sound where the bool-arm carry above is not: a nullish receiver is
-  // TypeError-class in JS (no method table to mis-pick), the nullish arm
-  // materializes as its ATOM whose bits the sentinel compare still matches at
-  // runtime, and the decl-site mayBeNullish flag (analyze.js) plus
-  // nullableOperand (emit.js) keep `x == null` folds honest — narrow.js
-  // re-derives that nullability across call boundaries for BIGINT params.
-  // Tagged kinds stay null here on purpose: their runtime fork handles the
-  // mix soundly and their eq-folds stay maximally live.
-  if (ta === VAL.BIGINT && nullishArm(args[2])) return VAL.BIGINT
-  if (tb === VAL.BIGINT && nullishArm(args[1])) return VAL.BIGINT
   return null
 }
 
@@ -166,7 +150,8 @@ VT['?:'] = (args) => {
 // through the bit-comparing __is_truthy, which mis-reads a non-canonical NaN.
 // An unknown side: the summary's kind of the whole, which drops what the test
 // discards (`m.get(k) || 0` is a Number where the read is a Number or missing).
-// Only a Number: its one carrier is the f64 either operand yields as it is.
+// Only a Number, whose one carrier is the f64 either operand yields as it is, and
+// a BigInt, whose bits the emitter takes of each (emit/logical.js bigintBits).
 // A fused read's value is a temp the summary never saw (compile/slot-update.js).
 const slotRead = (n) => ctx.func.slotReads?.get(n) ?? n
 // A left operand the summary holds to one answer leaves the right unread.
@@ -176,8 +161,10 @@ const logicalVT = op => (args, node) => {
   const tb = valTypeOf(args[1])
   if (ta && ta === tb) return ta
   if (ta === VAL.BOOL && tb === VAL.NUMBER || tb === VAL.BOOL && ta === VAL.NUMBER) return VAL.NUMBER
-  if (ctx.summary && (ta == null || tb == null) && ta !== VAL.BOOL && tb !== VAL.BOOL &&
-      ctx.summary.at(ctx.func.current).valOfExpr([op, slotRead(args[0]), slotRead(args[1])]) === VAL.NUMBER) return VAL.NUMBER
+  if (ctx.summary && (ta == null || tb == null) && ta !== VAL.BOOL && tb !== VAL.BOOL) {
+    const whole = ctx.summary.at(ctx.func.current).valOfExpr([op, slotRead(args[0]), slotRead(args[1])])
+    if (whole === VAL.NUMBER || whole === VAL.BIGINT) return whole
+  }
   return null
 }
 VT['&&'] = logicalVT('&&')
@@ -326,8 +313,8 @@ VT['[]'] = (args, read) => {
     // use the tagged runtime reader.
     return ctor ? elem : (!ctx.features.bigint ? VAL.NUMBER : null)
   }
-  // Indexed read on a STRING returns a 1-char string (SSO at runtime).
-  if (recvVt === VAL.STRING) return VAL.STRING
+  // Indexed read on a STRING returns a 1-char string (SSO at runtime), or its length under a key that may be a name.
+  if (recvVt === VAL.STRING) return view && mayName(view.kindOfExpr(args[1]) ?? 0) ? null : VAL.STRING
   // Element facts describe numeric indices, not arbitrary property keys:
   // an array's string key can read its length, a method, or an own property.
   if (recvVt === VAL.ARRAY && (!typedElementKey(args[1], isPresentNumber(ctx, args[1])) ||

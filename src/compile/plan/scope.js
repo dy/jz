@@ -1384,11 +1384,11 @@ export const resolveClosureWidth = (programFacts) => {
     if (func?.rest) rest = true
   }
   // A builtin hands a callback every argument it has (`ctx.closure.hand`): a
-  // rest parameter counts them, so they take slots, and past the slots the
-  // list a spread call hands on.
-  const handed = rest ? programFacts.maxHanded : 0
+  // rest parameter counts them, so they take slots. Past the slots a call's
+  // arguments go in the list a spread call hands on (`ctx.closure.call`).
+  const handed = Math.max(maxCall, rest ? programFacts.maxHanded : 0)
   const hasSpread = programFacts.hasSpread || handed > MAX_CLOSURE_ARITY
-  const need = Math.max(maxCall, handed, maxDef + (hasRest ? 1 : 0), maxValueArity, floor)
+  const need = Math.max(handed, maxDef + (hasRest ? 1 : 0), maxValueArity, floor)
   // A closure, or a function held as a value, with more slots to fill than
   // MAX_CLOSURE_ARITY widens the one closure signature to what the program
   // needs, its widest call with it, so no call has an argument past it. A

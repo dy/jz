@@ -441,12 +441,24 @@ test('summary: a construction filled whole has no hole, a store the guard bounds
   const stateReads = []
   const findState = (n) => { if (!Array.isArray(n)) return; if (n[0] === '[]' && typeof n[1] === 'string' && n[1].startsWith('state' + MARK) && typeof n[2] === 'string' && n[2].startsWith('j' + MARK)) stateReads.push(n); n.forEach(findState) }
   findState(ctx.funcs.list.find(f => f.name === 'stage').body)
-  ok(stateReads.length > 0 && stateReads.every(n => !hasTag(stage.kindOfExpr(n), K.ABSENT)), 'a state pair read inside the count is present')
+  // (the array is an earlier call's, its count that call's `n`: they are known equal once both calls stand in line)
+  if (!belowOpt(2)) ok(stateReads.length > 0 && stateReads.every(n => !hasTag(stage.kindOfExpr(n), K.ABSENT)), 'a state pair read inside the count is present')
   is(jz(covered).exports.go(), (() => {
     const stage = (data, params) => { const coefs = params.coefs, n = coefs.length; if (!params.state) { params.state = new Array(n); for (let i = 0; i < n; i++) params.state[i] = [0, 0] }; const state = params.state; let acc = 0; for (let i = 0; i < data.length; i++) for (let j = 0; j < n; j++) { const s = state[j]; s[0] = s[0] + coefs[j].b0 * data[i]; acc += s[0] }; return acc }
     const design = (k) => { const sos = []; for (let i = 0; i < k; i++) sos.push({ b0: 1 + i }); return sos }
     const d = new Float64Array([1, 2, 3]), p = { coefs: design(2) }; stage(d, p); return stage(d, p)
   })(), 'computes as JS does')
+  // a later call's `n` past the count the state was made with reads no state there
+  const longer = covered.replace('const s = state[j]; ', 'const s = state[j]; if (s === undefined) { acc += 1000; continue } ').replace(/export const go = [^]*$/, `
+    const run = (change) => { const d = new Float64Array([1, 2, 3]), p = { coefs: design(2) }; stage(d, p); change(p); return stage(d, p) }
+    export const wider = () => run((p) => { p.coefs = design(3) })
+    export const pushed = () => run((p) => { p.coefs.push({ b0: 9 }) })`)
+  const host = oracle(longer)
+  for (const optimize of levels(0, 2, true, 3, 'size')) {
+    const e = jz(longer, { optimize }).exports
+    is(e.wider(), host.wider(), `a wider list of coefficients at ${optimize}`)
+    is(e.pushed(), host.pushed(), `a coefficient pushed at ${optimize}`)
+  }
 })
 
 // A split loop's main steps run under the least of its bound and the lengths
@@ -606,7 +618,7 @@ test('summary: array demand preserves identity, escapes, defaults and assignment
   }
 })
 
-test('summary: a stable-length loop reads present where its body runs no code of the program\'s', () => {
+test('summary: a stable-length loop reads present where nothing its body runs may shorten the array', () => {
   const elementReads = (fn, arr, idx) => {
     const reads = [], find = (n) => { if (!Array.isArray(n)) return; if (n[0] === '[]' && typeof n[1] === 'string' && n[1].startsWith(arr + MARK) && typeof n[2] === 'string' && n[2].startsWith(idx + MARK)) reads.push(n); n.forEach(find) }
     find(ctx.funcs.list.find(f => f.name === fn).body)
@@ -623,8 +635,16 @@ test('summary: a stable-length loop reads present where its body runs no code of
     export const go = (k) => { const pts = []; for (let i = 0; i < 3; i++) pts.push({ tag: i % 2 ? new V(i) : i }); return sum(pts) + String(new V(k)) }`
   summarize(converting)
   reads = elementReads('sum', 'pts', 'i')
-  ok(reads.length > 0 && reads.every(n => hasTag(ctx.summary.at('sum').kindOfExpr(n), K.ABSENT)), 'an operator converting a possible object, where the program defines a toString, keeps the read checked')
+  ok(reads.length > 0 && reads.every(n => !hasTag(ctx.summary.at('sum').kindOfExpr(n), K.ABSENT)), 'a conversion the program defines, where the program shortens no array, leaves the read present')
   is(jz(converting).exports.go(7), '1v113v7')
+  const shortening = `let held = null, n = 0
+    class V { constructor(x) { this.x = x } toString() { if (++n === 3) held.length = 2; return 'v' + this.x } }
+    const sum = (pts) => { let s = ''; for (let i = 0; i < pts.length; i++) { s += pts[0].tag + 1; const p = pts[i]; s += p === undefined ? 'none' : typeof p.tag } return s }
+    export const go = (k) => { const pts = []; for (let i = 0; i < 3; i++) pts.push({ tag: i % 2 ? i : new V(i) }); held = pts; return sum(pts) + String(new V(k)) }`
+  summarize(shortening)
+  reads = elementReads('sum', 'pts', 'i')
+  ok(reads.length > 0 && reads.every(n => hasTag(ctx.summary.at('sum').kindOfExpr(n), K.ABSENT)), 'one that shortens it between the test and the read keeps the read checked')
+  is(jz(shortening).exports.go(7), 'v01objectv01numberv01nonev7')
 })
 
 test('summary: result kinds keep payload, presence, typed elements, and resolved method producers separate', () => {

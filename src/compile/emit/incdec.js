@@ -6,12 +6,12 @@
 
 import { ctx, err } from '../../ctx.js'
 import {
-  asF64, asI32, asI64, boxBigInt, deferBigintBox, fromI64, rawBigInt, isConst, isTaggedLocal, maybeUnboxBigInt, readI64, readVar, temp, tempI32, toNumF64, typed, writeVar,
+  asF64, asI32, asI64, boxBigInt, ownBigintBox, fromI64, rawBigInt, isConst, holdsBits, readI64, readVar, temp, tempI32, toNumF64, typed, writeVar,
 } from '../../ir.js'
 import { valTypeOf } from '../../kind.js'
 import { VAL } from '../../reps.js'
 import { typedIdxProven } from '../../type.js'
-import { REP_EDGE_BOX, REP_EDGE_REJECT, representationProgramHasBigint, representationUnaryUpdateAction } from '../representation-plan.js'
+import { REP_EDGE_REJECT, representationProgramHasBigint, representationUnaryUpdateAction } from '../representation-plan.js'
 import { plannedTypedStorageInfo } from '../typed-storage-plan.js'
 import { emit, markInstrumented, siteFlag, whereNew } from './dispatch.js'
 import { numericStep, hasBigintDomain, bigintResult } from './bigint.js'
@@ -85,7 +85,7 @@ export const incdecOps = {
     const stored = flag ? whereNew(asF64(next), flag) : next
     const result = typed(['block', ['result', 'f64'], ['drop', asF64(stored)], ['local.get', `$${old}`]], 'f64')
     if (valTypeOf(update) === VAL.BIGINT) return bigintResult(asI64(result), self)
-    return representationProgramHasBigint(ctx) ? deferBigintBox(result, () => result) : result
+    return representationProgramHasBigint(ctx) ? ownBigintBox(result) : result
   },
   // === Increment/Decrement ===
   // The optional old-value local belongs to the postfix wrapper above.
@@ -107,19 +107,15 @@ export const incdecOps = {
     // non-REJECT action puts ++/-- on the same i64 path as +=/>>= instead of
     // silently f64-adding the box pointer bits.
     const repAction = representationUnaryUpdateAction(ctx, name)
-    // (a binding that took a box where it was written holds boxes, whatever the flow calls it:
-    // ir/bigint.js applyBindingWriteAction. Its step is the generic one below, which reads the box.)
-    const tagged = repAction === REP_EDGE_REJECT && isTaggedLocal(name)
-    if (!tagged && (valTypeOf(name) === VAL.BIGINT || repAction !== REP_EDGE_REJECT)) {
-      const current = repAction !== REP_EDGE_REJECT ? maybeUnboxBigInt(asF64(v)) : readI64(name, v)
-      const rawBits = [`i64.${fn}`, saveBigint(current, old), ['i64.const', 1]]
-      return writeVar(name, repAction === REP_EDGE_BOX ? boxBigInt(rawBits) : fromI64(rawBits), void_)
+    if (valTypeOf(name) === VAL.BIGINT || repAction !== REP_EDGE_REJECT) {
+      const stepped = [`i64.${fn}`, saveBigint(readI64(name, v), old), ['i64.const', 1]]
+      return writeVar(name, holdsBits(name) ? fromI64(stepped) : boxBigInt(stepped), void_)
     }
     const k = ctx.summary?.at(ctx.func.current).kindOfExpr(name)
     if (hasBigintDomain(name) || k != null && hasTag(k, K.BIGINT) && !unbounded(k)) {
       // (the step's value is the stored one: a box where it is a BigInt, as the step itself says)
       const stepped = writeVar(name, numericStep(name, fn, old), void_)
-      return void_ ? stepped : deferBigintBox(stepped, () => stepped)
+      return void_ ? stepped : ownBigintBox(stepped)
     }
     // The step takes the binding's number: one that may hold a missing value
     // steps from NaN, not from the payload of its undefined.

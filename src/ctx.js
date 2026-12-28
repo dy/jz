@@ -979,7 +979,7 @@ export function reset(proto, globals, bridge) {
     representationData: new WeakMap(), // handle → body facts; every boundary lives in ProgramIndex
     typedStorage: new WeakMap(), // function/start/closure identity → opaque TypedStoragePlan handle
     typedStorageData: new WeakMap(), // handle → frozen typed receiver/result facts (typed-storage-plan.js only)
-    typedStorageProgram: { initialized: false, calls: new Map(), info: new Map(), hasTypedFields: false },
+    typedStorageProgram: { initialized: false, calls: new Map(), info: new Map(), summary: null, hasTypedFields: false },
     start: null,                  // synthetic __start identity, planned before body emission
     loweringLinks: new WeakMap(), // src/ir/control.js, keyed on the WAT loop-block node: { plan, lowering }
     compoundOf: new WeakMap(),    // an emitter-rebuilt node → the slot it lands in: a binding name, a member reference, or true for a tagged slot (emit/assignment.js, module/array/callback.js)
@@ -1059,7 +1059,7 @@ const variantOf = (fn) => !!ctx.funcs.map?.get(advised(fn))?.boundaryOrigin
 /** The function an advisory's name is of. */
 const advised = (fn) => {
   const name = fn[0] === '$' ? fn.slice(1) : fn, hash = name.lastIndexOf('#')
-  return hash > 0 && hash < name.length - 1 && [...name.slice(hash + 1)].every(c => c >= '0' && c <= '9') ? name.slice(0, hash) : name
+  return hash > 0 && /^[0-9]+$/.test(name.slice(hash + 1)) ? name.slice(0, hash) : name
 }
 
 /** Record one advisory; `loc` is a source byte offset used only to derive
@@ -1231,17 +1231,20 @@ export const userText = (msg, depth = 0) => {
   return out
 }
 
-// A typed clone's (narrow/specialize.js `f$spec`) or an export entry's (`f$exp`) origin
-const origin = (fn) => fn.endsWith('$spec') || fn.endsWith('$exp') ? fn.slice(0, fn.lastIndexOf('$')) : fn
+// The function another is made of: a typed clone's (narrow/specialize.js `f$spec`), an export
+// entry's (`f$exp`), a part's the tail moved out of one (optimize/split-funcs.js `f$s1`, `f$s0$s2`)
+const origin = (fn) => {
+  const i = fn.lastIndexOf('$'), tail = fn.slice(i + 1)
+  if (i <= 0) return fn
+  if (tail === 'spec' || tail === 'exp') return fn.slice(0, i)
+  return /^s[0-9]+$/.test(tail) && !ctx.funcs.map?.has(fn) ? origin(fn.slice(0, i)) : fn
+}
 
 /** A function's name as the program spells it (`P.get`, a module's `h`, a class's
  *  static `C.m`, `f` of `$f`, of a loop's `f#2` or of a clone's `f$spec`); null for
  *  a function the compiler wrote. */
 export const userName = (fn) => {
-  let n = fn[0] === '$' ? fn.slice(1) : fn
-  const hash = n.lastIndexOf('#')
-  if (hash > 0 && /^[0-9]+$/.test(n.slice(hash + 1))) n = n.slice(0, hash)
-  n = origin(n)
+  let n = origin(advised(fn))
   // a property lifted to a function of its own (`f.prop = …`, a class's static method): `f.prop`
   for (let k = n.indexOf('$'); k > 0; k = n.indexOf('$', k + 1))
     if (ctx.funcs.names?.has(n.slice(0, k)) && !ctx.module.prefixes?.has(n.slice(0, k))) { n = n.slice(0, k) + '.' + n.slice(k + 1); break }

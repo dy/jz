@@ -1,8 +1,8 @@
 import { valTypeOf } from '../../kind.js'
 import { VAL } from '../../reps.js'
 import {
-  BIGINT_REP_BOXED, BOXED_BIGINT, JOIN_OPS, NO_BIGINT, RAW_BIGINT, REP_EDGE_BOX, REP_EDGE_KEEP, REP_EDGE_REJECT, REP_EDGE_TAG_BOX,
-  REP_EDGE_UNBOX, bigintRepBits, bigintRepIsClosed, callContractOf, canBeBigint, contractRep,
+  BOXED_BIGINT, JOIN_OPS, NO_BIGINT, RAW_BIGINT, REP_EDGE_BOX, REP_EDGE_KEEP, REP_EDGE_REJECT, REP_EDGE_TAG_BOX,
+  REP_EDGE_UNBOX, callContractOf, canBeBigint, contractRep,
   definiteBigint, edgeAction, isBigintOrigin, programPlanRecord, representationGlobalCarrier, returnEdgeAction, valueSource,
 } from './common.js'
 import { memberStorageRep } from './body-data.js'
@@ -181,13 +181,6 @@ export function representationHostBoxesParam(ctx, identity, index) {
   return record?.body?.hostBoxParams?.has(index) === true
 }
 
-/** Frozen action for one materialized ternary arm. */
-export function representationJoinArmAction(ctx, join, arm) {
-  const body = activeBody(ctx, 'representationJoinArmAction')
-  if (!body?.materializedJoins?.has(join)) return REP_EDGE_REJECT
-  return edgeAction(activeEmittedRep(ctx, arm), activeRep(ctx, join, true))
-}
-
 /** Frozen action for one materialized census-shaped unary '-'/'~' or
  *  joint-binary result node. Unlike a JOIN_OPS node, there is no separate
  *  "arm" to ask about: the node's own single
@@ -235,27 +228,11 @@ export function representationReturnAction(ctx, source) {
   return returnEdgeAction(current, target)
 }
 
-/** Whether a module binding may hold a BigInt box. No body materializes one:
- *  it holds what each write stored, which provenance's globalReps joins. */
-export function representationGlobalMayBox(ctx, name) {
-  const rep = programPlanRecord(ctx)?.provenance?.globalReps.get(name)
-  return rep != null && (!bigintRepIsClosed(rep) || (bigintRepBits(rep) & BIGINT_REP_BOXED) !== 0)
-}
-
 // A write of a module binding converts to its carrier. KEEP is no action
 // there: on a deferred producer it would materialize the boxed alternate.
 const globalWriteAction = (sourceRep, carrier) => {
   const action = edgeAction(sourceRep, carrier)
   return action === REP_EDGE_BOX || action === REP_EDGE_UNBOX || (action === REP_EDGE_KEEP && carrier === BOXED_BIGINT) ? action : REP_EDGE_REJECT
-}
-
-/** Frozen action for one plain declaration/assignment write. */
-export function representationBindingWriteAction(ctx, name, source) {
-  const body = activeBody(ctx, 'representationBindingWriteAction')
-  const carrier = representationGlobalCarrier(ctx, name)
-  if (carrier !== NO_BIGINT) return globalWriteAction(activeEmittedRep(ctx, source), carrier)
-  if (!body?.materializedNames?.has(name)) return REP_EDGE_REJECT
-  return edgeAction(activeEmittedRep(ctx, source), activeRep(ctx, name, true))
 }
 
 /** Frozen action for one materialized arithmetic compound write (`n += v`,
@@ -325,7 +302,7 @@ export const activeStorageSourceRep = (ctx, node) => {
   // A mixed node its producer boxes (bigintResult, bigIntJointDispatch: the plan's
   // computed action) arrives boxed; taken for a raw origin, the edge boxed the box.
   if (Array.isArray(node) && ctx.plans.representations?.get(ctx.func?.current) && representationComputedExprAction(ctx, node) === REP_EDGE_BOX) return BOXED_BIGINT
-  if (isBigintOrigin(node)) return RAW_BIGINT
+  if (isBigintOrigin(node, ctx.summary?.at(ctx.func.current))) return RAW_BIGINT
   // An emitter-rebuilt node has no retained facts (ctx.plans.compoundOf): a
   // definite BigInt result of one is the raw i64 the arithmetic emitters
   // compute; a mixed one normalized itself (representationComputedExprAction).

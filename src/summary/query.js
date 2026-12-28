@@ -4,7 +4,7 @@
  * call.
  */
 import { ACCESSOR_GET, ACCESSOR_SET, COMPOUND_OPS, EXACT_MATH, CLASS_T, STATIC_BASE, isBrand, schemaKey, isArrayIndexKey, spreadExclusions } from '../ast.js'
-import { encodeTypedElemAux, ctorFromElemAux, intElemSpan, TYPED_ELEM_VIEW_FLAG, TYPED_ELEM_ANY_VIEW_FLAG } from '../../layout.js'
+import { ctorFromElemAux, intElemSpan, TYPED_ELEM_VIEW_FLAG, TYPED_ELEM_ANY_VIEW_FLAG } from '../../layout.js'
 import { ATOMICS_VALUE_OPS, builtinCalleeVal, methodValType } from '../kind-traits.js'
 import { VAL } from '../reps.js'
 import { isStartLoop } from '../function.js'
@@ -16,8 +16,8 @@ import { ITER_RECORD_KEYS } from '../std/iter-helpers.js'
 
 import {
   K, kind, tagOf, paramOf, isNullable, hasTag, join, valOf, valBesidePresence, kindOfVal, core, UNKNOWN,
-  ANY, NUMBER, STRING, BOOL, BIGINT, NULLISH, orAbsent, plus, arith, typedStore, typedAux, typedCtorsOf, typedElemKind, typedMethodKind, logicalMask, selectKind,
-  TYPED_CTOR, isCount, ARRAY_METHODS, FUNCTION_MEMBERS, OBJECT_PROTO_METHODS, objectProtoResult, NUMBER_OPS, BOOL_OPS, bitOf, TAGS, NULL_BITS, outsideKind, emptySpreadKind, primArray, primitiveLacks, ABSENT, canonicalNumeric, keyKind } from './kind.js'
+  ANY, NUMBER, STRING, BOOL, BIGINT, NULLISH, orAbsent, plus, arith, typedStore, typedAux, typedCtorsOf, typedElemKind, typedMethodKind, logicalMask, selectKind, lengthTop,
+  typedMade, DATA_VIEW, isCount, ARRAY_METHODS, FUNCTION_MEMBERS, OBJECT_PROTO_METHODS, objectProtoResult, NUMBER_OPS, BOOL_OPS, bitOf, TAGS, NULL_BITS, outsideKind, emptySpreadKind, primArray, UNION_TAGS, builtinUnion, unionPart, primitiveLacks, ABSENT, canonicalNumeric, keyKind, BUILTIN_OWNERS, mayOwn, mayOwnHere, mayName, unknownKind } from './kind.js'
 const NO_LITERALS = new Set()
 // Names every object has from its prototype: a read of one is never undefined.
 const INHERITED = new Set(['constructor', 'hasOwnProperty', 'isPrototypeOf', 'propertyIsEnumerable', 'toString', 'toLocaleString', 'valueOf',
@@ -36,9 +36,9 @@ export const viewThrough = (view, orig, number = null) => ({
 })
 
 export function summaryQueries(facts, internal = false) {
-  const { kinds, incoming, internalIncoming, fields, slotLits, results, receivers, closures, closuresByBody, declared, parent, nameKeys, forwards, siteResults, joinedCalls,
-    scopeOfSig, scopeOfBody, scopeOfParams, cellUp, elems, ownElems, elemNums, elemShapes, tuples, lens, stores, built, grown, short, unknown, builtLens, presentReads, builtReads, presentStores, steadyStores, spreadSources, paramRanges, cellProps, cellWild, cellNumeric, hostArrays, retainedArrays, closureSets, closureSetIds, cells, jsonKinds, unions, shapeUnions,
-    schemas, layouts, sitesByLayout, foldedLayouts, objectKinds, methods, sidByKey, funcNames, imports, numeric, strung, computed, asked, elemsOf, dynamicProps, builtinOwnProps, causedErrors, typedReadPresent: solverTypedReadPresent, typedLengths, scalarValues, scalarFields, typedProps, typedPropsByAux, openSchemas, indexedSchemas,
+  const { byProp, membersByName, kinds, incoming, internalIncoming, fields, slotLits, results, receivers, closures, closuresByBody, declared, parent, nameKeys, forwards, siteResults, madeAt,
+    scopeOfSig, scopeOfBody, scopeOfParams, cellUp, elems, ownElems, elemNums, elemShapes, tuples, lens, stores, built, grown, short, unknown, builtLens, lengthsRead, presentReads, builtReads, presentStores, steadyStores, spreadSources, paramRanges, cellProps, cellWild, cellNumeric, hostArrays, retainedArrays, closureSets, closureSetIds, cells, jsonKinds, unions, shapeUnions,
+    schemas, layouts, sitesByLayout, foldedLayouts, objectKinds, methods, sidByKey, funcNames, imports, numeric, strung, computed, asked, elemsOf, ownNames, wildCells, lostCells, causedErrors, typedReadPresent: solverTypedReadPresent, typedLengths, scalarValues, scalarFields, typedProps, typedPropsByAux, openSchemas, indexedSchemas,
     sideProps, sideWild, wildStore, keyedCells, cellShapes, cellLostObject, shapeCells, closureProps, closureWild, escaped, iterSites, reached, defaultRuns, boolKeys, storeBits, paramKeys, fnAssigned, mixed, exitJoins, hulls, indexBounds, strayProps, propArrays, mapKeys, heldKeys, absentStored, recast } = facts
   // The solver owns union-find compression; querying a root never writes it.
   const cell = id => { while (cellUp[id] !== id) id = cellUp[id]; return id }
@@ -230,12 +230,14 @@ export function summaryQueries(facts, internal = false) {
   const getterNames = new Map(), binderNames = new Map()
   const named = (m, name, suffix) => { let s = m.get(name); if (s === undefined) m.set(name, s = name + suffix); return s }
   const getterOf = prop => named(getterNames, prop, ACCESSOR_GET), binderOf = fn => named(binderNames, fn, CLASS_T + 'bind')
-  const memberMayBeOwn = prop => dynamicProps.has(prop)
+  const memberMayBeOwn = prop => ((ownNames.get(prop) ?? 0) & bitOf(K.OBJECT)) !== 0
+  const holds = prop => byProp.has(prop) || membersByName.has(prop), objectHolds = prop => holds(prop) || holds(getterOf(prop))
   const lostSchema = sid => facts.opaqueSchemas.has(sid) || facts.hostSchemas.has(sid)
   // Names stored beside a shape's slots: the solver's sideOf/anySideOf.
   const sideOf = (sid, prop) => merge(sideProps.get(sid)?.get(prop) ?? K.NONE, sideWild.get(sid) ?? K.NONE)
   const anySideOf = sid => { let k = lostSchema(sid) ? merge(wildStore.any, sideWild.get(sid) ?? K.NONE) : sideWild.get(sid) ?? K.NONE; for (const pk of sideProps.get(sid)?.values() ?? []) k = merge(k, pk); return k }
-  const builtinReceiverMayHaveOwn = (t, prop) => (t === K.ARRAY || t === K.TYPED || t === K.MAP || t === K.SET || t === K.REGEX || t === K.CLOSURE) && ((builtinOwnProps.get(prop) ?? 0) & (kind(t) & ~UNKNOWN)) !== 0
+  const mayOwnMember = (k, prop) => mayOwnHere(ownNames, wildCells, lostCells, cell, prop, k)
+  const builtinMayOwn = (k, prop) => (bitOf(tagOf(k)) & BUILTIN_OWNERS) !== 0 && mayOwnMember(k, prop)
   // The named properties a typed receiver may carry: its element type's cell
   // and the cell of receivers of unknown type; an unknown type joins every cell.
   const typedPropsOf = recv => {
@@ -257,25 +259,29 @@ export function summaryQueries(facts, internal = false) {
   ])
   const literalKind = v => v == null ? NULLISH : typeof v === 'number' ? NUMBER : typeof v === 'string' ? STRING : typeof v === 'boolean' ? BOOL : typeof v === 'bigint' ? BIGINT : ANY
   const args = a => a == null ? [] : Array.isArray(a) && a[0] === ',' ? a.slice(1) : [a]
-  const builtinResult = name => {
+  const builtinResult = (name, count) => {
     if (name.startsWith('new.')) {
-      const m = TYPED_CTOR.exec(name)
-      if (m) { const aux = encodeTypedElemAux(m[1], !!m[2]); return kind(K.TYPED, aux == null ? UNKNOWN : aux) }
+      const made = typedMade(name, count)
+      if (made !== null) return made
       if (name === 'new.RegExp') return kind(K.REGEX)
       if (name === 'new.ArrayBuffer' || name === 'new.SharedArrayBuffer') return kind(K.BUFFER)
+      if (name === 'new.DataView') return DATA_VIEW
     }
     if (name === 'Array' || name === '__keys_ro' || name === '__keys_dyn') return kind(K.ARRAY)
     if (name === '__iter_arr') return K.NONE
     const v = builtinCalleeVal(name)
-    if (v != null && (v !== VAL.TYPED || name === 'new.DataView')) return kindOfVal(v)
+    if (v != null && v !== VAL.TYPED) return kindOfVal(v)
     if (name === 'String' || name.startsWith('String.')) return STRING
     if (name === 'Number' || name.startsWith('Math.') || name.startsWith('Number.')) return NUMBER
     return ANY
   }
-  // The union of every named kind: the unknown kind names nothing.
+  // The union of the kinds the program names or makes: its bindings', its calls', the containers it builds (one handed straight
+  // to a parameter of open kind stands in no binding of its own kind). The unknown kind names nothing.
   const ALL_TAGS = TAGS & ~NULL_BITS
-  let kindUnion = 0
-  for (const k of kinds) if (k != null && (k & ALL_TAGS) !== ALL_TAGS) kindUnion |= k
+  let kindUnion = facts.cellTags
+  const names = k => { if (k != null && (k & ALL_TAGS) !== ALL_TAGS) kindUnion |= k }
+  for (const k of kinds) names(k)
+  for (const k of siteResults.values()) names(k)
   // Memoized literal hulls belong to this reader, not the solver's traversal.
   let points = null
   const point = value => {
@@ -441,17 +447,16 @@ export function summaryQueries(facts, internal = false) {
       if (op === 'nan') return NUMBER   // the solver's rule (summary/index.js): NaN's own literal
       if (op === 'bigint') return BIGINT
       if (op === '//') return kind(K.REGEX)
+      // What the walk found the node to make (index.js `madeAt`): a call's array, Map or Set (`xs.slice(1)`, `new Map`,
+      // `Object.keys(o)`), the object of a literal with a spread. An array literal's construction owns its cell
+      // (the solver's cellOf).
+      if ((op === '()' || op === '{}') && madeAt.has(n)) return canon(madeAt.get(n))
+      if (op === '[') { const c = cells.get(n); return c === undefined || c >= UNKNOWN ? kind(K.ARRAY) : canon(kind(K.ARRAY, c)) }
       if (op === '{}' && n.length === 2 && n[1]?.[0] === '...' && !spreadExclusions(n[1])) {
         const source = spreadSourceKind(n[1][1], n[1]), t = tagOf(source)
         if (t === K.NONE) return K.NONE
         if (clones(source)) return source
       }
-      // A construction site owns its cell (the solver's cellOf): an array literal, a `new Map`, an
-      // array constructor, `JSON.parse`, and the array methods that build a fresh array.
-      // A method call on a receiver of several kinds (index.js `joinedCalls`):
-      // a cell at the node is one kind's construction, the value the solver's join.
-      if (op === '()' && cells.has(n) && joinedCalls.has(n)) return canon(joinedCalls.get(n))
-      if (op === '[' || (op === '()' || op === '{}') && cells.has(n)) { const c = cells.get(n), t = op === '{}' ? K.HASH : n[1] === 'new.Map' ? K.MAP : n[1] === 'new.Set' ? K.SET : K.ARRAY; return c === undefined || c >= UNKNOWN ? kind(t) : canon(kind(t, c)) }
       if (op === '{}' && objectKinds.has(n)) return objectKinds.get(n)
       if (op === '()' && n[1] === 'JSON.parse' && jsonKinds.has(n)) return canon(jsonKinds.get(n))
       if (op === '=>') { const id = closures.get(n) ?? closuresByBody.get(n[2]); return id === undefined || id >= UNKNOWN ? kind(K.CLOSURE) : kind(K.CLOSURE, id) }
@@ -482,10 +487,11 @@ export function summaryQueries(facts, internal = false) {
         if (t === K.OBJECT && paramOf(r) !== UNKNOWN) { let k = K.NONE; for (const sid of shapesOf(paramOf(r))) { for (const s of slots(sid)) k = merge(k, s); k = merge(k, anySideOf(sid)) } return orAbsent(k) }
         if (t === K.TYPED) return !typedElementKey(n[2], kindOfExpr(n[2]) === NUMBER) ? core(kindOfExpr(n[2])) === NUMBER ? orAbsent(merge(typedElemKind(r), typedPropsOf(r))) : ANY
           : typedReadPresent(scope, n, keyOf) || presentReads.has(n) ? typedElemKind(r) : orAbsent(typedElemKind(r))
-        return t === K.HASH ? orAbsent(elemOf(r)) : t === K.ARRAY ? orAbsent(entryOf(r, kindOfExpr(n[2]))) : t === K.STRING ? orAbsent(STRING) : ANY
+        return t === K.HASH ? orAbsent(elemOf(r)) : t === K.ARRAY ? orAbsent(entryOf(r, kindOfExpr(n[2]))) : t === K.STRING ? orAbsent(mayName(kindOfExpr(n[2])) ? join(STRING, NUMBER) : STRING) : ANY
       }
       if (op === '()' && typeof n[1] === 'string') {
-        if (n[1].startsWith('new.') && TYPED_CTOR.test(n[1])) return builtinResult(n[1])
+        const made = n[1].startsWith('new.') ? typedMade(n[1], args(n[2]).length) : null
+        if (made !== null) return made
         const key = keyOf(n[1])
         if (key === null && funcNames.has(n[1])) return siteResults.get(n) ?? (results.has(n[1]) ? resultOfId(n[1]) : ANY)
         const k = key === null ? undefined : kinds[key]
@@ -509,7 +515,7 @@ export function summaryQueries(facts, internal = false) {
           const src = kindOfExpr(args(n[2])[0]), t = tagOf(src)
           return t === K.MAP ? n[1] === '__coll_key' ? keysOf(src) : elemOf(src) : t === K.SET ? elemOf(src) : t === K.NONE ? K.NONE : ANY
         }
-        return imports.has(n[1]) ? kindOfVal(imports.get(n[1])) : builtinResult(n[1])
+        return imports.has(n[1]) ? kindOfVal(imports.get(n[1])) : builtinResult(n[1], args(n[2]).length)
       }
       if (op === '()' && Array.isArray(n[1]) && n[1][0] === '.' && typeof n[1][2] === 'string') {
         const r = kindOfExpr(n[1][1])
@@ -606,7 +612,7 @@ export function summaryQueries(facts, internal = false) {
     const methodResult = (r, name, n) => {
       const t = tagOf(r)
       if (t === K.NONE) return K.NONE
-      if ((t === K.HASH || dictOrObject(r) || (t === K.OBJECT && paramOf(r) === UNKNOWN)) && OBJECT_PROTO_METHODS.has(name) && !memberMayBeOwn(name))
+      if ((t === K.HASH || dictOrObject(r) || (t === K.OBJECT && paramOf(r) === UNKNOWN)) && OBJECT_PROTO_METHODS.has(name) && !(hasTag(r, K.OBJECT) && objectHolds(name)) && !memberMayBeOwn(name) && !mayOwnMember(r, name))
         return objectProtoResult(r, name)
       if (t === K.OBJECT && paramOf(r) !== UNKNOWN && paramOf(r) >= SET_BASE) { let k = K.NONE; for (const sid of shapesOf(paramOf(r))) k = merge(k, methodResult(kind(K.OBJECT, sid), name, n)); return k }
       if (t === K.OBJECT && paramOf(r) !== UNKNOWN && iterRecord(paramOf(r))) return siteResults.get(n) ?? ANY
@@ -614,18 +620,19 @@ export function summaryQueries(facts, internal = false) {
       let result
       {
         if (fn) result = !memberMayBeOwn(name) ? results.has(fn) ? resultOfId(fn) : ANY : ANY
-        else if (builtinReceiverMayHaveOwn(t, name)) result = ANY
+        else if (builtinMayOwn(r, name)) result = ANY
         else if (t === K.OBJECT && paramOf(r) !== UNKNOWN) {
           const i = schemas[paramOf(r)].indexOf(name), getter = schemas[paramOf(r)].includes(getterOf(name))
           const fk = i >= 0 ? slotKind(paramOf(r), i) : getter ? memberOf(r, name) : K.NONE
-          result = i < 0 && !getter && !memberMayBeOwn(name) && OBJECT_PROTO_METHODS.has(name)
+          const beside = i < 0 && !getter && (memberMayBeOwn(name) || mayOwnMember(r, name) && tagOf(core(sideOf(paramOf(r), name))) !== K.NONE)
+          result = beside ? ANY : i < 0 && !getter && OBJECT_PROTO_METHODS.has(name)
             ? objectProtoResult(r, name)
             : tagOf(fk) === K.CLOSURE && paramOf(fk) !== UNKNOWN ? closureResult(paramOf(fk)) : tagOf(fk) === K.NONE ? K.NONE : ANY
           if (facts.deletable?.has(paramOf(r)) && OBJECT_PROTO_METHODS.has(name)) result = merge(result, objectProtoResult(r, name))
         }
         else if (t === K.MAP && name === 'get') result = orAbsent(elemOf(r))
         else if (t === K.TYPED && typedMethodKind(name, r) !== null) result = typedMethodKind(name, r)
-        else if (t === K.TYPED && name === 'at') result = orAbsent(typedElemKind(r))
+        else if (t === K.TYPED && (name === 'at' || name === 'find' || name === 'findLast')) result = orAbsent(typedElemKind(r))
         else if ((t === K.TYPED || t === K.ARRAY) && (name === 'reduce' || name === 'reduceRight')) {
           // The fixpoint has already solved callback recurrence. A query may
           // combine results, but must not bind even a hypothetical argument.
@@ -640,6 +647,14 @@ export function summaryQueries(facts, internal = false) {
         else if (t === K.ARRAY && (name === 'pop' || name === 'shift' || name === 'at')) result = orAbsent(elemOf(r))
         else if (t === K.STRING && name === 'at') result = orAbsent(STRING)
         else if (t === K.STRING && name === 'codePointAt') result = orAbsent(NUMBER)
+        else if (builtinUnion(core(r))) {
+          result = K.NONE
+          for (const tag of UNION_TAGS) {
+            const part = unionPart(core(r), tag, name)
+            if (part === ANY) { result = ANY; break }
+            if (part !== K.NONE) result = merge(result, methodResult(part, name, n))
+          }
+        }
         else result = builtinMethodResult(r, name)
       }
       return result
@@ -658,7 +673,7 @@ export function summaryQueries(facts, internal = false) {
       } else if (Array.isArray(callee) && callee[0] === '.' && typeof callee[2] === 'string') {
         const r = kindOfExpr(callee[1]), name = callee[2], fn = classMember(r, name)
         if (fn) return memberMayBeOwn(name) ? null : fn
-        if (builtinReceiverMayHaveOwn(tagOf(r), name) || tagOf(r) !== K.OBJECT || paramOf(r) === UNKNOWN) return null
+        if (builtinMayOwn(r, name) || tagOf(r) !== K.OBJECT || paramOf(r) === UNKNOWN) return null
         ck = K.NONE
         for (const sid of shapesOf(paramOf(r))) { const i = schemas[sid].indexOf(name); ck = merge(ck, i < 0 ? K.NONE : slotKind(sid, i)) }
       } else ck = kindOfExpr(callee)
@@ -886,6 +901,9 @@ export function summaryQueries(facts, internal = false) {
       // The same with the module's arrays, for the code of this scope: the module's functions meet one
       // built, where none runs ahead of its last push (index.js steadyAt); its own statements meet it as it grows.
       steadyLenOf: e => { const st = builtOf(kindOfExpr(e)); return st === undefined || st.init && starting ? null : st.len },
+      // The same for a store at the target `node`: an array a loop fills is as long as that once the loop has run, so a store
+      // in it is inside the length where the walk found this very one there (`steadyStores`), never one the walk did not meet.
+      storeLenOf: (e, node) => { const st = builtOf(kindOfExpr(e)); return st === undefined || st.init && starting || st.fills && !steadyStores.has(node) ? null : st.len },
       // The finite interval each parameter of a function receives over every
       // call the walk binds (index.js `argRanges`), null per position a call
       // leaves unbounded; null for a function the host or a dispatcher may call.
@@ -914,6 +932,17 @@ export function summaryQueries(facts, internal = false) {
       buildCapOf: name => { const key = keyOfAnywhere(name); return typeof key === 'number' ? facts.buildCaps?.get(key) ?? null : null },
       // The element cell's own kind: presence included, no absent member for a read past the end.
       elemKindOf: name => { const k = readKind(name); return celled(k) ? pub(elemOf(k)) : null },
+      // What a builtin that lists a value's elements finds there: an array's or a Set's by its cell, text's units, anything in a
+      // Map or an object. Null where nothing is known of them: an array the host hands over, one the program lost sight of.
+      listElemOf: node => {
+        const k = kindOfExpr(node), has = tag => hasTag(k, tag)
+        if (unknownKind(k)) return null
+        if (has(K.MAP) || has(K.OBJECT) || has(K.HASH)) return ANY
+        const own = (tagOf(k) === K.ARRAY || tagOf(k) === K.SET) && paramOf(k) !== UNKNOWN || primArray(k)
+        if (!own && (has(K.ARRAY) || has(K.SET))) return null
+        const of = own ? elems[cell(paramOf(k))] : K.NONE
+        return pub(has(K.STRING) ? join(of, STRING) : of)
+      },
       arrayDenseOfExpr: node => {
         const k = kindOfExpr(node), e = elemOf(k)
         return tagOf(k) === K.ARRAY && e !== K.NONE && !hasTag(e, K.ABSENT)
@@ -1033,8 +1062,18 @@ export function summaryQueries(facts, internal = false) {
       },
       // valOf deliberately declines nullable kinds; payload queries do not.
       valOfExpr: e => valOf(kindOfExpr(e)),
+      // Whether the function `e` names may hold a property of its own: one stored on it, or, where any code may have
+      // reached it, a program that stores one on some function.
+      functionHolds: e => {
+        const k = kindOfExpr(e), ids = tagOf(k) === K.CLOSURE && paramOf(k) !== UNKNOWN ? membersOf(paramOf(k)) : null
+        if (ids?.some(id => closureProps.get(id)?.size > 0 || closureWild.has(id))) return true
+        return (!ids || ids.some(id => escaped.has(id))) && [...ownNames.values()].some(tags => (tags & bitOf(K.CLOSURE)) !== 0)
+      },
       arrayNumericPropertiesAbsent: e => { const k = core(kindOfExpr(e)); return tagOf(k) === K.ARRAY && paramOf(k) !== UNKNOWN && numericPropsOf(k) === K.NONE },
       mayBeNullishExpr: e => { const k = kindOfExpr(e); return hasTag(k, K.NULLISH) || hasTag(k, K.ABSENT) },
+      // The most `n`, a read `x.length`, answers where it stands (kind.js lengthTop), or null: by what x holds, or held at
+      // that read (index.js lengthsRead).
+      lengthTop: n => lengthTop(kindOfExpr(n[1])) ?? (lengthsRead.has(n) ? lengthTop(lengthsRead.get(n)) : null),
       // Whether the slot `obj.prop` reads may hold a nullish a store put there, in a shape of
       // the receiver that holds the field (a shape without it is not read through the slot);
       // null where the receiver names no shape holding it.
@@ -1111,6 +1150,23 @@ export function summaryQueries(facts, internal = false) {
     // identity is its name (`v => …`): the closure's scope, not a function's.
     at: x => view(scopeOfParams.has(x) ? scopeOfParams.get(x) : typeof x === 'string' || typeof x === 'number' ? x
       : scopeOfSig.get(x) ?? scopeOfBody.get(x) ?? closuresByBody.get(x) ?? (x?.scope != null ? scopeOfParams.get(x.scope) : undefined) ?? ''),
+    // Code `to` copied from `from` node for node, run where `from` stood, each name it replaced a value the name takes there (a
+    // loop's body the emitter copies out, its counter a literal): what the walk found at a node holds at its copy.
+    copied: (from, to) => {
+      const walk = (a, b) => {
+        if (a === b || !Array.isArray(a) || !Array.isArray(b)) return
+        if (siteResults.has(a)) siteResults.set(b, siteResults.get(a))
+        if (madeAt.has(a)) madeAt.set(b, madeAt.get(a))
+        if (cells.has(a)) cells.set(b, cells.get(a))
+        if (objectKinds.has(a)) objectKinds.set(b, objectKinds.get(a))
+        if (jsonKinds.has(a)) jsonKinds.set(b, jsonKinds.get(a))
+        if (facts.decisions?.has(a)) facts.decisions.set(b, facts.decisions.get(a))
+        if (lengthsRead.has(a)) lengthsRead.set(b, lengthsRead.get(a))
+        if (a[0] === '[]') for (const found of [presentReads, builtReads, presentStores, steadyStores, facts.fillStores]) if (found.has(a)) found.add(b)
+        for (let i = 1; i < a.length; i++) walk(a[i], b[i])
+      }
+      walk(from, to)
+    },
     resultContract,
     valOfKind: valOf,
     valBesidePresence,
@@ -1118,8 +1174,8 @@ export function summaryQueries(facts, internal = false) {
     coreValOfKind: k => valOf(core(k)),
     fieldKind,
     hostSchema: sid => hostLayouts.has(sid),
-    // Whether any binding of the program holds a value of this tag: a
-    // runtime arm for a kind no binding can hold is dead weight.
+    // Whether the program makes or names a value of this tag: a runtime arm for
+    // a kind it never holds is dead weight.
     holdsKind: tag => hasTag(kindUnion, tag),
     // The names that hold one number for good: name → the number.
     held: facts.held,
@@ -1188,8 +1244,12 @@ export function summaryQueries(facts, internal = false) {
     closureIdOfBody: body => closuresByBody.get(body),
     closureArrow: id => (arrowOfClosure ??= arrowsById())[id] ?? null,
     memberMayBeOwn,
-    memberMayBeOwnOn: (prop, valueKind) => builtinReceiverMayHaveOwn(tagOf(kindOfVal(valueKind)), prop),
-    builtinMemberMayBeOwn: prop => builtinOwnProps.has(prop),
+    // Whether some value of the kind `val` may own the member `prop` by one of the program's stores; `mayOwn`: whether one
+    // an expression of kind `k` holds may, beside the slots its layout names.
+    memberMayBeOwnOn: (prop, val) => mayOwn(ownNames, prop, kindOfVal(val) & BUILTIN_OWNERS),
+    mayOwn: (prop, k) => mayOwnMember(k, prop),
+    // Whether some object of the program holds a member of the name itself: a field, a getter, a class's method.
+    objectHolds,
     causedErrors,
     typedPropertiesAbsent: () => elems[typedProps] === K.NONE && [...typedPropsByAux.values()].every(c => elems[c] === K.NONE),
     hasTypedFields: fields.some(a => a?.some(k => tagOf(k) === K.TYPED && typedAux(k) !== UNKNOWN && !isNullable(k))),

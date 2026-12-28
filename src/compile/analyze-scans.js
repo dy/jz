@@ -8,10 +8,10 @@ import { ctx, getFactStore } from '../ctx.js'
 import {
   staticObjectProps, staticArrayElems, staticIndexKey, staticValue, intExprRange, NO_VALUE,
   constIntExpr, counterInit, guardCounterName, elementCounter, forCounterBounds, typedCtorRawOf,
-  unitStep, unitIncVar, counterMove, storeCounterTop, arrayKindOf, ARRAY_LENGTH_TOP,
+  unitStep, unitIncVar, counterMove, storeCounterTop, arrayKindOf,
 } from '../static.js'
 import { exprType } from '../type.js'
-import { K, NUMBER, tagOf, hasTag, typedElemKind } from '../summary/kind.js'
+import { K, NUMBER, tagOf, hasTag, typedElemKind, ARRAY_LENGTH_TOP } from '../summary/kind.js'
 import { collectStepRange } from '../type/interval-proof.js'
 import { repOf, updateRep } from '../reps.js'
 import { typedElemAux } from '../../layout.js'
@@ -114,6 +114,11 @@ const assignedNames = (node) => {
 
 const NO_NAMES = []
 
+/** The local that holds the address of a variable's cell (ir/vars.js boxedAddr), in the frame that makes the cell and
+ *  in each closure that takes it. The variable's own name keeps its value's type in the frame's `locals`, whose
+ *  readers ask what the value is, and is no local of the function (func-entry.js declareLocals). */
+export const cellName = (name) => `${T}cell_${name}`
+
 /**
  * Pre-scan function body for captured variables that are mutated.
  * Marks mutably-captured vars in ctx.func.boxed for cell-based capture.
@@ -153,7 +158,7 @@ export function boxedCaptures(body, params = NO_NAMES, captures = NO_NAMES) {
     findMutations(body, captureSet, boxed)
     for (const v of captures) if (!seen.has(v) && !(own && v === assignTarget)) boxed.add(v)
     if (assignTarget && !own && captureSet.has(assignTarget)) boxed.add(assignTarget)
-    for (const v of boxed) if (!ctx.func.boxed.has(v)) ctx.func.boxed.set(v, `${T}cell_${v}`)
+    for (const v of boxed) if (!ctx.func.boxed.has(v)) ctx.func.boxed.set(v, cellName(v))
   }
 
   // `seen` starts at what is in hand at entry (passed in: an IIFE's default

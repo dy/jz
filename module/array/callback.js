@@ -16,7 +16,7 @@
  * @module array/callback
  */
 import { DBG_INVARIANTS } from '../../src/debug.js'
-import { arrayLoop, fwdOffsetIR, lenWord, typed, asF64, asI32, toNumF64, coerceAtomsToNum, UNDEF_NAN, temp, tempI32, throwTypeErrorIR, ptrTypeEq, undefExpr } from '../../src/ir.js'
+import { arrayLoop, fwdOffsetIR, lenWord, typed, asF64, mintsBigint, asI32, toNumF64, coerceAtomsToNum, UNDEF_NAN, temp, tempI32, throwTypeErrorIR, ptrTypeEq, undefExpr } from '../../src/ir.js'
 import { emit, emitVoid, storedValue } from '../../src/bridge.js'
 import { bodyParts, declaredNames, runsInPlace } from '../../src/compile/in-place.js'
 import { withControlFrame } from '../../src/compile/flow-state.js'
@@ -261,7 +261,7 @@ export function makeCallback(fn, argReps, elem = null, thisArg, index = elem ? e
               if (DBG_INVARIANTS && Object.keys(argReps[i]).some(k => k !== 'val' && k !== 'tagged'))
                 throw new Error(`inline argReps hint carries non-val fields: ${Object.keys(argReps[i])}`)
               if (argReps[i].val) ctx.func.localValTypesOverlay.set(fresh, argReps[i].val)
-              if (argReps[i].tagged) (ctx.func.taggedLocals ??= new Set()).add(fresh)
+              if (argReps[i].tagged || argReps[i].val === VAL.BIGINT) mintsBigint(fresh, argReps[i].tagged === true)
             }
           }
           if (view) for (let i = 0; i < raw.length; i++) {

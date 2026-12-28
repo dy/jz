@@ -5,18 +5,18 @@
  */
 
 import { positionArgs, storedValue } from '../../bridge.js'
-import { i64Hex, oobNanIR, OBJECT_SCHEMA_HI_MASK, objectSchemaGuardHex } from '../../../layout.js'
+import { DATA_VIEW_FLAG, i64Hex, oobNanIR, OBJECT_SCHEMA_HI_MASK, objectSchemaGuardHex } from '../../../layout.js'
 import { K, tagOf, tagsOf, paramOf, isNullable, hasTag, UNKNOWN } from '../../summary/index.js'
-import { bitOf, core } from '../../summary/kind.js'
-import { bodyOnlyCharCodeAtCalls } from '../../abi/string.js'
+import { bitOf, isDataView, isTypedArray, kindBeside, oneKind } from '../../summary/kind.js'
 import { T, ACCESSOR_GET, isLeaf, isReassigned, callNode } from '../../ast.js'
 import { RESOLVED_PROP_MODULES, includeForRuntimeKeyIteration, includeModule } from '../../autoload.js'
-import { LAYOUT, PTR, ctx, emitArity, err, strictCode, inc, setLinkDemand, warnDeopt, holds, exprText } from '../../ctx.js'
+import { LAYOUT, PTR, ctx, err, strictCode, inc, setLinkDemand, warnDeopt, holds, exprText } from '../../ctx.js'
 import {
-  BOXED_MUTATORS, TRUE_NAN, UNDEF_NAN, allocPtr, asF64, asI32, asI64, block64, boolBoxIR, cloneIR, deferBigintBox, dispatchByPtrType, freshId, isBoolAtom, isGlobal, isNullish, isNumberIR, materializeDeferredBigint, ptrOffsetIR, ptrTypeEq, reconstructArgsWithSpreads, temp, tempI32, throwTypeErrorIR, typed, undefExpr, usesDynProps, lenWord, storeLen,
+  BOXED_MUTATORS, TRUE_NAN, UNDEF_NAN, allocPtr, asF64, asI32, asI64, block64, boolBoxIR, behind, boxedPtrTypeEq, cloneIR, dispatchByPtrType, freshId, isBoolAtom, isNullish, isNumberIR, mintsBigint, ptrOffsetIR, ptrTypeEq, reconstructArgsWithSpreads, taggedBigint, temp, tempI32, throwTypeErrorIR, typed, undefExpr, usesDynProps, lenWord, storeLen,
 } from '../../ir.js'
 import { censusMaybeUndefined, valTypeOf } from '../../kind.js'
 import { hostResultAs, methodValType } from '../../kind-traits.js'
+import { anyMethod, builtinMethod as kindHas, objectMethod as objectHas } from '../../kind/methods.js'
 import { VAL, lookupValType, repOf, builderCapacity } from '../../reps.js'
 import { withRefinements } from '../flow-types.js'
 import { inBoundsCharCodeAt } from '../../type.js'
@@ -26,7 +26,8 @@ import { buildArrayWithSpreads, callMaybeHost, emitMethodCallSpread, emitNonCall
 import { emit } from './dispatch.js'
 import { classMethodCall } from './class-dispatch.js'
 import { copyReceiverFacts, isPresentArrayElement, stringOps } from './shared.js'
-import { sidecarOverride } from './own-method.js'
+import { mayOwnMethod, sidecarOverride } from './own-method.js'
+import { kindOf, methodReceivers } from './method-presence.js'
 import { liftedPropOf } from '../analyze/func-namespaces.js'
 
 
@@ -39,19 +40,7 @@ const builtinMethod = (method, kind = null) => {
   return ctx.core.getters.has(key) ? null : ctx.core.emit[key]
 }
 
-// A builtin's answer as a value among the answers other receivers give.
-const builtinResult = (method, kind, value) => {
-  value = materializeDeferredBigint(value)
-  return methodValType(method, null, kind, ctx) === VAL.BOOL ? boolBoxIR(value) : asF64(value)
-}
-// The same of a call that runs the builtin alone, a raw Boolean where its kind says Boolean.
-const builtinAlone = ({ obj, method, vt }, value) => methodValType(method, obj, vt, ctx) == null && methodValType(method, null, vt, ctx) === VAL.BOOL ? boolBoxIR(value) : value
-
-// Map/Set methods whose generic (`.${method}`) emitter assumes a collection
-// receiver and dereferences a key/value argument. Every one needs ≥1 argument
-// (`.get(k)` / `.has(v)` / `.add(v)` / `.delete(v)` / `.set(k[,v])`), so a
-// zero-arg call on a not-proven-collection receiver cannot be the collection
-// op — it is a user/closure method and must not reach the collection emitter.
+// A Map's and a Set's methods that take a key.
 const COLLECTION_METHODS = new Set(['get', 'set', 'has', 'add', 'delete'])
 
 // String char-index methods bound generically (no `.string:` qualifier — no array
@@ -72,10 +61,6 @@ const includeHostInvoke = as => inc(as ? '__ext_invoke_as' : '__ext_invoke')
 const hostInvoke = (fn, recv, args, as) => ['f64.reinterpret_i64', as
   ? ['call', '$__ext_invoke_as', fn, recv, args, ['i32.const', as]]
   : ['call', '$__ext_invoke', fn, recv, args]]
-// Whether some object of the program may own a member of the name: a store
-// the summary saw, a builtin's own property, a layout's field.
-const ownMemberPossible = method => ctx.summary?.memberMayBeOwn(method) ||
-  ctx.summary?.builtinMemberMayBeOwn(method) || ctx.schema.list.some(schema => schema.includes(method))
 // Whether the summary lets `obj` hold a value of `tag` (unknown: it may).
 const mayBeKind = (obj, tag) => { const k = ctx.summary?.at(ctx.func.current)?.kindOfExpr(obj); return k == null || hasTag(k, tag) }
 
@@ -339,56 +324,6 @@ function dateAuxFallback(recv, method, callMethod, fallback, ptrTypeLocal) {
     ['else', fallback]], 'f64')
 }
 
-// Runtime discriminator for an unresolved/non-Date receiver of a Date-only
-// flat emitter. Receiver and arguments evaluate once, in JS order. Argument
-// temps let the Date emitter retain omitted-vs-explicit-undefined semantics;
-// a host external receives the same values as an args array; other values
-// throw after argument evaluation. Dynamic spreads are rejected because their
-// runtime arity cannot preserve Date setters' optional-argument defaults.
-function unresolvedDateMethod(obj, method, parsed) {
-  const dateEmitter = builtinMethod(method, 'date')
-  if (!dateEmitter || method === 'valueOf') return null
-  const noArgs = emitArity(dateEmitter) <= 1
-  if (parsed.hasSpread && !noArgs)
-    err(`Spread arguments on Date method .${method}() with a non-Date or unresolved receiver are unsupported — spread's runtime-determined argument count can't preserve .${method}()'s optional-argument defaults; call with explicit positional arguments, or narrow the receiver to a provably-Date value first`)
-  const recv = temp('dateRecv'), argv = temp('dateArgs'), pt = tempI32('datePt')
-  const hostMethod = ctx.transform.targetProfile.envImports ? temp('dateMethod') : null
-  const argTemps = parsed.hasSpread ? [] : parsed.normal.map(() => temp('dateArg'))
-  inc('__ptr_type')
-  let nonDate = throwTypeErrorIR('call')
-  if (ctx.transform.targetProfile.envImports) {
-    includeForRuntimeKeyIteration()
-    const as = hostResultAs(methodValType(method, obj, null, ctx))
-    inc('__ext_method'); includeHostInvoke(as)
-    setLinkDemand('external')
-    nonDate = typed(['if', ['result', 'f64'],
-      ['i32.eq', ['local.get', `$${pt}`], ['i32.const', PTR.EXTERNAL]],
-      ['then', hostInvoke(
-        ['i64.reinterpret_f64', ['local.get', `$${hostMethod}`]],
-        ['i64.reinterpret_f64', ['local.get', `$${recv}`]],
-        ['i64.reinterpret_f64', ['local.get', `$${argv}`]], as)],
-      ['else', nonDate]], 'f64')
-  }
-  const argNames = argTemps.map(name => name)
-  const arrayArgs = parsed.hasSpread
-    ? reconstructArgsWithSpreads(parsed.normal, parsed.spreads)
-    : argNames
-  const dispatch = block64(
-    ['local.set', `$${pt}`, ['call', '$__ptr_type', ['i64.reinterpret_f64', ['local.get', `$${recv}`]]]],
-    ...(hostMethod ? [['if', ['i32.eq', ['local.get', `$${pt}`], ['i32.const', PTR.EXTERNAL]],
-      ['then', ['local.set', `$${hostMethod}`, ['f64.reinterpret_i64', ['call', '$__ext_method',
-        ['i64.reinterpret_f64', ['local.get', `$${recv}`]], asI64(emit(['str', method]))]]]]]] : []),
-    ...argTemps.map((name, i) => ['local.set', `$${name}`, asF64(storedValue(parsed.normal[i]))]),
-    ['local.set', `$${argv}`, asF64(buildArrayWithSpreads(arrayArgs))],
-    dateAuxFallback(recv, method,
-      (r, emitter) => emitArity(emitter) <= 1 ? emitter(r) : emitter(r, ...argNames), nonDate, pt))
-  return block64(
-    ['local.set', `$${recv}`, asF64(emit(obj))],
-    ['if', ['result', 'f64'], isNullish(['local.get', `$${recv}`]),
-      ['then', throwTypeErrorIR()],
-      ['else', dispatch]])
-}
-
 // 6. valueOf/toString are ToPrimitive hooks (ES2024 7.1.1) that an own data
 // property shadows. An assigned `obj.valueOf`/`obj.toString` must win over
 // the builtin emitter for any receiver that can carry a dynamic-prop
@@ -422,21 +357,30 @@ function trySidecarToPrimitive(c) {
   }
 }
 
-// 7. Known type → static dispatch. Sidecar-bearing builtins can still have an
-// own callable property with the same name; when the summary observed such a
-// write, probe it before falling back to the prototype emitter.
-function tryStaticDispatch(c) {
-  const { obj, method, parsed, vt, callMethod } = c
+// 7. Known type → static dispatch, after the value's own member of the name where a store the summary saw may
+// have given one (a DataView shares its kind with the typed arrays and has none of their methods).
+function tryStaticDispatch({ obj, method, parsed, vt, k, callMethod, typedArrays = false }) {
   const emitter = vt && builtinMethod(method, vt)
-  if (!emitter) return
-  const mayShadow = vt !== VAL.STRING && usesDynProps(vt) &&
-    ctx.summary?.memberMayBeOwnOn(method, vt) && ctx.closure.call && ctx.core.emit.str
-  if (!mayShadow) return builtinAlone(c, callMethod(obj, emitter))
-
-  includeModule('collection')
+  if (!emitter || vt === VAL.TYPED && isDataView(k)) return
+  if (vt === VAL.TYPED && !typedArrays && !isTypedArray(k)) return onceHeld(obj, recv => behind([['if',
+    boxedPtrTypeEq(asF64(emit(recv)), PTR.TYPED, DATA_VIEW_FLAG, DATA_VIEW_FLAG), ['then', ['drop', emitNonCallable(undefExpr(), parsed)]]]],
+    tryStaticDispatch({ obj: recv, method, parsed, vt, k, callMethod, typedArrays: true })))
+  if (!mayOwnMethod(method, k)) return builtinAlone(obj, method, vt, callMethod(obj, emitter))
   const callOverride = (prop, receiver) => ownMethodCall(typed(['local.get', `$${prop}`], 'f64'),
     parsed, false, typed(['local.get', `$${receiver}`], 'f64'))
   return sidecarOverride(emit(obj), method, callOverride, receiver => builtinResult(method, vt, callMethod(receiver, emitter)), vt)
+}
+// A builtin's answer beside another value's: boxed, a Boolean as its atom.
+const builtinResult = (method, vt, value) => {
+  value = taggedBigint(value)
+  return methodValType(method, null, vt, ctx) === VAL.BOOL ? boolBoxIR(value) : asF64(value)
+}
+// The same of a call that runs the builtin alone: a BigInt comes in raw bits off a receiver of one kind, where the
+// call's own kind (kind-traits.js) says so, and a Boolean as 0 or 1 where it says that.
+const builtinAlone = (obj, method, vt, value) => {
+  const told = methodValType(method, obj, vt, ctx) != null, one = oneKind(kindOf(obj))
+  const boxed = value?.bigintRaw && !(told && one) || value?.bigintBox && !one || !told && methodValType(method, null, vt, ctx) === VAL.BOOL
+  return boxed ? builtinResult(method, vt, value) : value
 }
 
 // Block-bodied callbacks require closures in every arm of a fork. Lower each
@@ -456,21 +400,6 @@ function onceCallbacks(c) {
     return [',', ['=', name, value], name]
   }) }
   return { ...c, parsed: once, callMethod: (recv, emitter) => emitMethodCallSpread(recv, emitter, once, method) }
-}
-
-// 7b. A RegExp's `test` and `exec` over a receiver of no static type: an instance is
-// an OBJECT of its literal's layout, which the run asks (module/regex.js
-// `__is_regexp`); any other value takes the chain below.
-const REGEX_METHODS = new Set(['test', 'exec'])
-function tryRegexFork(c) {
-  if (c.vt || c.regexTested || !REGEX_METHODS.has(c.method) || !ctx.module.demanded.has('regex')) return
-  const { method, obj } = c, emitter = builtinMethod(method, VAL.REGEX), k = ctx.summary?.at(ctx.func.current)?.kindOfExpr(obj)
-  if (!emitter || k != null && !hasTag(k, K.REGEX)) return
-  if (k != null && tagOf(core(k)) === K.REGEX) return c.callMethod(obj, emitter)
-  const t = temp('regexRecv'), value = storedValue(obj), once = onceCallbacks({ ...c, obj: t, regexTested: true })
-  inc('__is_regexp')
-  return block64(['local.set', `$${t}`, value], ['if', ['result', 'f64'], ['call', '$__is_regexp', ['i64.reinterpret_f64', ['local.get', `$${t}`]]],
-    ['then', builtinResult(method, VAL.REGEX, once.callMethod(t, emitter))], ['else', asF64(runTyped(once))]])
 }
 
 // 8. Unknown receiver with registered family emitters → runtime
@@ -493,7 +422,7 @@ function tryRegexFork(c) {
 // slice) resolving through one ordered decision, STRING still checked first — a
 // separate fork would have to re-decide that priority itself and could invert it
 // for some method, silently misrouting a real string through the typed/generic arm.
-function tryRuntimePtrTypeFork({ obj, method, parsed, vt, callMethod }) {
+function tryRuntimePtrTypeFork({ obj, method, parsed, vt, k, callMethod }) {
   // VAL.ARRAY is structurally incompatible with PTR.STRING — no fork needed.
   // Only fork when vt is truly unknown (!vt), not for proven types.
   // A charAt/charCodeAt given more than its index, on a receiver that may be
@@ -519,14 +448,6 @@ function tryRuntimePtrTypeFork({ obj, method, parsed, vt, callMethod }) {
     const mayBeUndef = view?.mayBeNullishExpr(obj) !== false
     // A runtime tag must select the builtin's receiver family. Other objects
     // use a property call; primitive payloads must never reach an array helper.
-    const materializeBuiltinResult = (kind, value) => builtinResult(method, kind, value)
-    // A spread call probes too (ownMethodCall): an unknown `out.push(...bytes)`
-    // with an own `push` ran the array builtin over the object's memory otherwise.
-    const canShadowProbe = genEmitter && ctx.closure.call && ctx.core.emit.str
-    // The core stub can only miss. When this program actually defines such an
-    // own method, load the real schema/sidecar lookup before stdlib linking.
-    const ownMethodPossible = ownMemberPossible(method)
-    if (canShadowProbe && ownMethodPossible) includeModule('collection')
     const missing = emitNonCallable(undefExpr(), parsed)
     // Object-prototype emitters accept every non-null receiver, including
     // primitives. Reuse their registration instead of treating them as arrays.
@@ -534,31 +455,22 @@ function tryRuntimePtrTypeFork({ obj, method, parsed, vt, callMethod }) {
       || method === 'toString' || method === 'valueOf')
     let generic
     if (genEmitter) {
-      const families = COLLECTION_METHODS.has(method) ? [[PTR.MAP, K.MAP, VAL.MAP], [PTR.SET, K.SET, VAL.SET]]
-        : ['forEach', 'keys', 'values', 'entries'].includes(method) ? [[PTR.ARRAY, K.ARRAY, VAL.ARRAY], [PTR.MAP, K.MAP, VAL.MAP], [PTR.SET, K.SET, VAL.SET]] : [[PTR.ARRAY, K.ARRAY, VAL.ARRAY]]
       const tags = [], specific = []
-      for (const [tag, kind, val] of families) {
-        if (!mayBe(kind)) continue
+      for (const [tag, kind, val] of [[PTR.ARRAY, K.ARRAY, VAL.ARRAY], [PTR.MAP, K.MAP, VAL.MAP], [PTR.SET, K.SET, VAL.SET]]) {
+        if (!mayBe(kind) || !kindHas(kind, method)) continue
         const emitter = builtinMethod(method, val) ?? genEmitter
         if (emitter === genEmitter) tags.push(tag)
-        else specific.push([tag, materializeBuiltinResult(val, callMethod(t, emitter))])
+        else specific.push([tag, builtinResult(method, val, callMethod(t, emitter))])
       }
       let inherited = missing
       if (objectMethod || tags.length) {
-        const builtin = materializeBuiltinResult(VAL.ARRAY, callMethod(t, genEmitter))
+        const builtin = builtinResult(method, VAL.ARRAY, callMethod(t, genEmitter))
         const accepts = tags.map(tag => ['i32.eq', ['local.get', `$${tt}`], ['i32.const', tag]])
           .reduce((a, b) => ['i32.or', a, b], ['i32.const', 0])
         inherited = objectMethod ? builtin
           : typed(['if', ['result', 'f64'], accepts, ['then', builtin], ['else', missing]], 'f64')
       }
-      inherited = dispatchByPtrType(tt, specific, inherited)
-      // One override probe serves both builtin and plain-object receivers.
-      // No probe is needed when the summary proves this name is never stored.
-      generic = canShadowProbe && ownMethodPossible
-        ? sidecarOverride(typed(['local.get', `$${t}`], 'f64'), method,
-            (p, o) => ownMethodCall(typed(['local.get', `$${p}`], 'f64'), parsed, false, typed(['local.get', `$${o}`], 'f64')),
-            () => inherited)
-        : inherited
+      generic = dispatchByPtrType(tt, specific, inherited)
     } else generic = tryDynamicPropCall({ obj: t, method, parsed, vt: null })
     // A host object owns its methods, a string's or an array's name among them:
     // the host answers for a receiver the summary cannot bound, where the
@@ -568,16 +480,21 @@ function tryRuntimePtrTypeFork({ obj, method, parsed, vt, callMethod }) {
     if (hostLeg) generic = typed(['if', ['result', 'f64'], ['i32.eq', ['local.get', `$${tt}`], ['i32.const', PTR.EXTERNAL]],
       ['then', asF64(externalMethodFallback({ obj: t, method, parsed, leg: true }))], ['else', generic]], 'f64')
     const cases = []
-    if (strEmitter && mayBe(K.STRING)) cases.push([PTR.STRING, materializeBuiltinResult(VAL.STRING, callMethod(t, strEmitter))])
-    if (typedEmitter && mayBe(K.TYPED)) cases.push([PTR.TYPED, materializeBuiltinResult(VAL.TYPED, callMethod(t, typedEmitter))])
-    if (bufferEmitter && mayBe(K.BUFFER)) cases.push([PTR.BUFFER, materializeBuiltinResult(VAL.BUFFER, callMethod(t, bufferEmitter))])
+    if (strEmitter && mayBe(K.STRING)) cases.push([PTR.STRING, builtinResult(method, VAL.STRING, callMethod(t, strEmitter))])
+    if (typedEmitter && mayBe(K.TYPED)) {
+      // (a DataView shares the typed arrays' tag and has none of their methods)
+      const answer = builtinResult(method, VAL.TYPED, callMethod(t, typedEmitter))
+      cases.push([PTR.TYPED, receiverKind && isTypedArray(receiverKind) ? answer : typed(['if', ['result', 'f64'],
+        boxedPtrTypeEq(['local.get', `$${t}`], PTR.TYPED, DATA_VIEW_FLAG, DATA_VIEW_FLAG), ['then', missing], ['else', answer]], 'f64')])
+    }
+    if (bufferEmitter && mayBe(K.BUFFER)) cases.push([PTR.BUFFER, builtinResult(method, VAL.BUFFER, callMethod(t, bufferEmitter))])
     // A boxed BigInt receiver (`x.toString(16)` on a carrier the program
     // could not kind) takes the `.bigint:` emitter; `t` holds the box, so the
-    // emitter's readI64 unboxes it (ir/bigint.js isTaggedLocal).
+    // emitter's readI64 unboxes it (ir/bigint.js holdsBits).
     const bigintEmitter = mayBe(K.BIGINT) && representationProgramHasBigint(ctx) && builtinMethod(method, 'bigint')
     if (bigintEmitter) {
-      (ctx.func.taggedLocals ??= new Set()).add(t)
-      cases.push([PTR.BIGINT, materializeBuiltinResult(VAL.BIGINT, callMethod(t, bigintEmitter))])
+      mintsBigint(t, true)
+      cases.push([PTR.BIGINT, builtinResult(method, VAL.BIGINT, callMethod(t, bigintEmitter))])
     }
     // Date carve-out — see dateAuxFallback's doc for the discrimination
     // rationale (.work/archive/printer-trio.md residual). `tt` is already computed
@@ -604,6 +521,11 @@ function tryRuntimePtrTypeFork({ obj, method, parsed, vt, callMethod }) {
     if (mayBe(K.NUMBER) || mayBe(K.BOOL) || mayBeUndef) cases.push([PTR.ATOM, atom])
     if (!bigintEmitter && mayBe(K.BIGINT)) cases.push([PTR.BIGINT, objectMethod ? generic : missing])
     let boxed = dispatchByPtrType(tt, cases, fallback)
+    // (one probe for every kind of receiver, where one may own a member of the name)
+    if (mayOwnMethod(method, k)) {
+      const builtins = boxed
+      boxed = sidecarOverride(own(), method, (p, o) => ownMethodCall(typed(['local.get', `$${p}`], 'f64'), parsed, false, typed(['local.get', `$${o}`], 'f64')), () => builtins)
+    }
     if (mayBeUndef) boxed = typed(['if', ['result', 'f64'],
       isNullish(typed(['local.get', `$${t}`], 'f64')),
       ['then', throwTypeErrorIR('read')], ['else', boxed]], 'f64')
@@ -619,48 +541,18 @@ function tryRuntimePtrTypeFork({ obj, method, parsed, vt, callMethod }) {
   }
 }
 
-// 8b. Number-only method (toFixed/toPrecision/toExponential/toString-with-radix
-// when no string fork applies) on an untyped receiver: a runtime number check
-// (the number NaN with it: `x.toFixed(2)` of NaN is "NaN", 21.1.3.3 step 4)
-// routes to the `.number:` emitter; a NaN-boxed receiver probes the dynamic-prop
-// sidecar (a user's own `.toFixed` closure must win — ES own-property shadowing)
-// and otherwise yields `undefined`, the same result the dynamic path produced.
+// 8b. A Number's method (toFixed, toPrecision, toExponential) on a receiver of no known kind: a Number's, the number
+// NaN's with it (`x.toFixed(2)` of NaN is "NaN", 21.1.3.3 step 4).
 function tryRuntimeNumberMethod(c) {
   const { obj, method, parsed, vt, callMethod } = c
   const numEmitter = builtinMethod(method, 'number')
   if (vt || !numEmitter || parsed.hasSpread) return
-  const t = `${T}rn${freshId(ctx)}`
-  ctx.func.locals.set(t, 'f64')
-  // With no closure in the program no own method can shadow the builtin: a
-  // Number takes it, any other value the dispatch an unknown receiver takes.
-  if (!ctx.closure.call) return block64(
-    ['local.set', `$${t}`, asF64(emit(obj))],
-    ['if', ['result', 'f64'],
-      isNumberIR(['local.get', `$${t}`]),
-      ['then', asF64(callMethod(t, numEmitter))],
-      ['else', asF64(externalMethodFallback({ obj: t, method, parsed }))]])
-  // Only a genuinely mayBeUndefined receiver pays for the nullish
-  // guard — same `censusMaybeUndefined` predicate as every other check in
-  // this design (see tryRuntimePtrTypeFork's comment for the measured SIZE
-  // cost of gating on "vt unknown" alone instead).
-  const mayBeUndef = censusMaybeUndefined(obj)
+  const t = temp('rn')
   return block64(
     ['local.set', `$${t}`, asF64(emit(obj))],
-    ['if', ['result', 'f64'],
-      isNumberIR(['local.get', `$${t}`]),
+    ['if', ['result', 'f64'], isNumberIR(['local.get', `$${t}`]),
       ['then', asF64(callMethod(t, numEmitter))],
-      // A genuinely nullish receiver here (e.g. `m.get('missing').toFixed(2)`,
-      // a NUMBER-census absent read — no proven vt, so this fork engaged at all) has no
-      // sidecar override to find; real JS throws TypeError on the PROPERTY READ itself
-      // (`x.toFixed` on null/undefined), before any call happens. A real (non-nullish)
-      // pointer without an override still reads `undefined` (own-property-not-found is
-      // out of this fix's scope — the pre-existing, unchanged behavior).
-      ['else', sidecarOverride(typed(['local.get', `$${t}`], 'f64'), method,
-        (p, o) => ctx.closure.call(typed(['local.get', `$${p}`], 'f64'), parsed.normal, false, false, typed(['local.get', `$${o}`], 'f64')),
-        (o) => orHosts(c, o, mayBeUndef ? typed(['if', ['result', 'f64'],
-          isNullish(typed(['local.get', `$${o}`], 'f64')),
-          ['then', throwTypeErrorIR()],
-          ['else', undefExpr()]], 'f64') : undefExpr()))]])
+      ['else', otherCall({ ...c, obj: t })]])
 }
 
 // A known own slot or getter precedes builtin methods. Read the property through
@@ -697,153 +589,72 @@ function trySchemaClosureCall(c) {
       }
       const fallback = runTyped({ ...c, obj: recv, skipOwn: true })
       call = typed(['if', ['result', 'f64'], guard, ['then', call],
-        ['else', methodValType(method, null, c.vt, ctx) === VAL.BOOL ? boolBoxIR(fallback) : asF64(fallback)]], 'f64')
+        ['else', builtinResult(method, c.vt, fallback)]], 'f64')
     }
     return block64(['local.set', `$${recv}`, value], call)
   } finally { view.unalias(recv) }
 }
 
-// 10. Generic only — but a collection emitter (`.get`/`.set`/`.has`/`.add`/
-// `.delete`) assumes a Map/Set receiver: a proven collection already
-// dispatched via `.${vt}:${method}` above, so reaching here means the
-// receiver is not a proven collection. A zero-arg call then cannot be the
-// collection op (each needs ≥1 key/value arg) — it is a user/closure
-// method (e.g. `new C().get()`). Skip the collection emitter so it falls
-// through to closure/dynamic dispatch instead of crashing on `emit(key)`.
 // Whether a receiver of no known kind may be an object the host handed the module, whose own method of the name the
 // host then calls.
-const mayBeHosts = ({ obj, vt, hostTested }) => vt == null && !hostTested && !strictCode() && mayHoldHostValue(ctx.summary?.at(ctx.func.current)?.kindOfExpr(obj))
+const mayBeHosts = ({ obj, vt }) => vt == null && !strictCode() && mayHoldHostValue(ctx.summary?.at(ctx.func.current)?.kindOfExpr(obj))
 // `rest`, but for a host object in the local `o` the host's method.
 const orHosts = (c, o, rest) => !mayBeHosts(c) ? rest : typed(['if', ['result', 'f64'], ptrTypeEq(['local.get', `$${o}`], PTR.EXTERNAL),
   ['then', asF64(externalMethodFallback({ obj: o, method: c.method, parsed: c.parsed, leg: true }))], ['else', asF64(rest)]], 'f64')
-// The receiver evaluated once: a host object takes the host's method call
-// (externalMethodFallback), any other value `rest(receiver)`. A name is read
-// again in each arm (a read is pure), so a global string keeps its own shape.
-function hostReceiverFork({ obj, method, parsed }, rest) {
-  if (typeof obj === 'string') return typed(['if', ['result', 'f64'], ptrTypeEq(asF64(emit(obj)), PTR.EXTERNAL),
-    ['then', asF64(externalMethodFallback({ obj, method, parsed, leg: true }))], ['else', asF64(rest(obj))]], 'f64')
-  const t = temp('hostRecv'), view = ctx.summary.at(ctx.func.current), value = asF64(emit(obj))
-  copyReceiverFacts(obj, t)
-  view.alias(t, obj, false)
-  try {
-    return block64(['local.set', `$${t}`, value], ['if', ['result', 'f64'], ptrTypeEq(['local.get', `$${t}`], PTR.EXTERNAL),
-      ['then', asF64(externalMethodFallback({ obj: t, method, parsed, leg: true }))], ['else', asF64(rest(t))]])
-  } finally { view.unalias(t) }
-}
+// The call beside a builtin's, of a value in the name `c.obj` whose kind has no method of the name: the value's own
+// member, the host's method, or a TypeError after the arguments (ECMA-262 13.3.6.2 step 4).
+const otherCall = (c) => asF64((mayOwnMethod(c.method, c.k) ? tryDynamicPropCall({ ...c, vt: null, leg: true }) : undefined) ??
+  orHosts(c, c.obj, emitNonCallable(undefExpr(), c.parsed)))
 
+// 10. A method whose emitter takes any receiver: one kind's prototype has it (an array's `push`, a string's `trim`, a
+// Date's `getTime`) and its code reads the value as that kind's. It runs on a value of a kind that has it
+// (method-presence.js), after the value's own member of the name where it may hold one; any other value takes
+// `otherCall`. A receiver of one known kind is tested by neither.
 function tryGenericEmitter(c) {
-  const { obj, method, parsed, vt, callMethod } = c
-  const collectionMisfit = COLLECTION_METHODS.has(method) &&
-    !parsed.hasSpread && parsed.normal.length === 0
-  // (a proven string's surplus arguments are just evaluated; a receiver that
-  // may be one forks at run time, tryRuntimePtrTypeFork)
-  const strIndexMisfit = vt !== VAL.STRING && strIndexSurplus(method, parsed)
-  // A proven plain-object/dict receiver never inherits the Array/collection
-  // builtins these generic emitters serve — an own property of the same name
-  // shadows them (ES prototype semantics). Skip the builtin so the dynamic
-  // property-call dispatch below reads the actual slot/sidecar closure. This
-  // is the type-based generalization of the collection/strIndex arity guards
-  // above: it is what lets self-compile user methods whose names collide with
-  // builtins — `ctx.schema.slotOf(o,p)`, `node.map(...)`, `s.get(k)` — dispatch
-  // correctly instead of being hijacked by `Array.prototype.{find,map,…}`.
-  const objectShadow = vt === VAL.OBJECT || vt === VAL.HASH
-  if (builtinMethod(method) && !collectionMisfit && !strIndexMisfit && !objectShadow) {
-    // A receiver of no known kind the host may have handed the module is a host
-    // object where its tag says so, whose own method of the name the host calls;
-    // any other value takes the builtin below.
-    if (mayBeHosts(c))
-      return hostReceiverFork(c, recv => builtinResult(method, vt, tryGenericEmitter({ ...c, obj: recv, hostTested: true })))
-    // Only an actual Date-only alias needs a brand guard. Shared names such
-    // as toString/valueOf retain their generic inherited implementation.
-    const generic = builtinMethod(method)
-    const callFlat = receiver => generic === builtinMethod(method, 'date')
-      ? unresolvedDateMethod(receiver, method, parsed)
-      : trySpliceInsert(null, receiver, method, parsed) ?? callMethod(receiver, generic)
-    // Statically-UNKNOWN receiver: an OWN property named like the builtin shadows it
-    // (ES prototype semantics) — the runtime analogue of `objectShadow` above. Without
-    // this fork, subscript's `d.map(a)` descriptor mapper (or any user method colliding
-    // with Array.prototype names) is hijacked by the builtin and reads array layout off
-    // an object. Probe the dyn-prop sidecar: own closure wins, else the builtin runs —
-    // emitted ONCE (the builtin bodies are large inline emitters; a dual-arm emission
-    // doubled closure-heavy golden sizes). __dyn_get_expr guards real-number receivers
-    // itself, so no f===f pre-fork is needed. Gated on ctx.module.demanded (NOT
-    // ctx.core.emit.str/.closure.call truthiness — those only prove the STRING/
-    // FN modules are LOADED, which the region-arena/opts._eagerStdlib eager
-    // preload makes true for every compile regardless of source content; a
-    // string-and-closure-less program genuinely has no user string-keyed
-    // closure props to shadow, and demanded is the one signal that still says
-    // so under eager preload — see src/ctx.js's ctx.module.demanded doc):
-    // a program that never demanded 'string' has no string literal to probe
-    // with, and one that never demanded 'fn' has no closure value that could
-    // ever occupy the shadowing property.
-    //
-    // Was additionally widened here (fix/param-mutation-propagation) to also
-    // fire for `vt === VAL.ARRAY && ARRAY_INDUCERS.has(method)` on a bare
-    // parameter — defense-in-depth against infer.js's methodEvidence source,
-    // which back then still guessed VAL.ARRAY from `<param>.push(...)` usage
-    // alone. fix/string-method-guess retired methodEvidence's positive
-    // induce entirely (both the ARRAY half and the STRING half — see that
-    // module's header): a parameter's `vt` can no longer reach a pointer
-    // kind from body-usage syntax, only from real proof (paramReps' sound
-    // cross-function call-site census, or a genuine local-construction
-    // proof). With the guess itself gone, `vt == null` is once again the
-    // COMPLETE unproven-receiver test — the widening had no other purpose
-    // and cost a real, measured size/speed regression on proven-array
-    // parameters reached only through a recursive or forwarding call chain
-    // (every such site now re-triggered the probe on a receiver that was
-    // actually soundly ARRAY). Removed; confirmed the makeByteBuf-idiom
-    // repro (test/data.js) still passes on `vt == null` alone, same as the
-    // STRING twin — nothing downstream can hand this branch a wrongly-proven
-    // ARRAY/STRING `vt` anymore.
-    const knownOwnShadow = vt != null && vt !== VAL.STRING && usesDynProps(vt) &&
-      ctx.summary?.memberMayBeOwnOn(method, vt)
-    const unknownOwnShadow = vt == null && ctx.module.demanded.has('string') &&
-      ctx.module.demanded.has('fn')
-    if ((knownOwnShadow || unknownOwnShadow) && ctx.closure.call && ctx.core.emit.str) {
-      // A known builtin receiver normally takes this generic emitter directly,
-      // but an observed own-property write requires the same sidecar lookup as
-      // an unknown receiver. Ensure the real lookup replaces the core miss stub.
-      // The core stub can only miss: where some object may own the member (a
-      // layout's field as well), the real lookup answers the probe.
-      if (knownOwnShadow || ownMemberPossible(method)) includeModule('collection')
-      // HOISTED override probe: for a stable module-global receiver (the same
-      // proof as charCodeAt shape-1b — never assigned in this function, and the
-      // body's only calls are .charCodeAt, so nothing that runs here can change
-      // the receiver or its props), the probe's answer is loop-invariant.
-      // Register a per-(receiver, method) entry-prologue probe (drained by
-      // collectParamInits) and reduce the per-site cost to one predictable
-      // branch on the cached i32 + the lean builtin arm. jessie's space paid
-      // the full 3-frame probe per CHARACTER without this.
-      if (typeof obj === 'string' && ctx.func.charDecompGlobals && isGlobal(obj)
-          && ctx.func.body && !isReassigned(ctx.func.body, obj) && bodyOnlyCharCodeAtCalls(ctx.func.body)) {
-        const key = `${obj}#${method}`
-        let ph = (ctx.func.probeHoist ??= new Map()).get(key)
-        if (!ph) {
-          const ovr = `${obj}$ovr$${method}`, is = `${obj}$ovrIs$${method}`
-          ctx.func.locals.set(ovr, 'f64')
-          ctx.func.locals.set(is, 'i32')
-          inc('__dyn_get_expr', '__ptr_type')
-          ph = { ovr, is, recvIR: () => asF64(emit(obj)), keyIR: () => asI64(emit(['str', method])) }
-          ctx.func.probeHoist.set(key, ph)
-        }
-        return typed(['if', ['result', 'f64'], ['local.get', `$${ph.is}`],
-          ['then', ownMethodCall(typed(['local.get', `$${ph.ovr}`], 'f64'), parsed, false, asF64(emit(obj)))],
-          ['else', asF64(callFlat(obj))]], 'f64')
-      }
-      // Fallback arm: a bare-name receiver re-references the ORIGINAL binding
-      // (variable reads are pure) instead of the probe's spilled temp — so a
-      // module-global string receiver reaches the ABI op as `global.get` and
-      // the charCodeAt shape-1b entry decomposition can fire (the layered-
-      // parser `cur.charCodeAt(idx)` hot shape; a local temp would hide it).
-      return sidecarOverride(emit(obj), method,
-        (p, o) => ownMethodCall(typed(['local.get', `$${p}`], 'f64'), parsed, false, typed(['local.get', `$${o}`], 'f64')),
-        (o) => {
-          const value = materializeDeferredBigint(callFlat(typeof obj === 'string' ? obj : o))
-          return methodValType(method, null, vt, ctx) === VAL.BOOL ? boolBoxIR(value) : asF64(value)
-        })
-    }
-    return builtinAlone(c, callFlat(obj))
-  }
+  const { obj, method, parsed, vt, k, callMethod } = c
+  // (a RegExp's `test` and `exec` have the form of its kind alone)
+  const ofRegex = !vt && !builtinMethod(method) && hasTag(k, K.REGEX) && ctx.module.demanded.has('regex')
+  const kind = ofRegex ? VAL.REGEX : vt, generic = builtinMethod(method, ofRegex ? VAL.REGEX : null)
+  // (an object or a dictionary is given Object.prototype's alone; a char read of two arguments is a value's own member
+  // where the receiver is no string, tryRuntimePtrTypeFork)
+  if (!generic || (vt === VAL.OBJECT || vt === VAL.HASH) && !objectHas(method) || vt !== VAL.STRING && strIndexSurplus(method, parsed)) return
+  const receivers = methodReceivers(k, method), hosts = mayBeHosts(c)
+  // none of the kinds the receiver may be has the method: an own member's call, the host's, or a TypeError
+  if (receivers.kind === 0) return hosts || mayOwnMethod(method, k) ? undefined : emitNonCallable(obj, parsed)
+  const own = mayOwnMethod(method, receivers.every ? k : k & receivers.kind | paramOf(k))
+  // (`expects`: a dropped call keeps the statement's expectation, so a builtin skips the result it would compute, `.push`'s
+  // length; one beside another arm gives its value)
+  const expect = ctx.func._expect
+  // (a collection's key left out is undefined)
+  const emitter = COLLECTION_METHODS.has(method) && !parsed.hasSpread && !parsed.normal.length ? recv => generic(recv, [, undefined]) : generic
+  const run = (recv, expects) => { ctx.func._expect = expects; return trySpliceInsert(null, recv, method, parsed) ?? callMethod(recv, emitter) }
+  const builtin = (recv, expects) => !own ? builtinAlone(obj, method, kind, run(recv, expects)) : sidecarOverride(emit(recv), method,
+    (p, o) => ownMethodCall(typed(['local.get', `$${p}`], 'f64'), parsed, false, typed(['local.get', `$${o}`], 'f64')),
+    // (a name is read again as it is: a module's string reaches the char reads as the global it is)
+    (o) => builtinResult(method, kind, run(typeof recv === 'string' ? recv : o, null)), vt)
+  if (receivers.every && !hosts) return builtin(obj, expect)
+  return onceHeld(obj, recv => {
+    const x = () => asF64(emit(recv))
+    if (receivers.every) return typed(['if', ['result', 'f64'], ptrTypeEq(x(), PTR.EXTERNAL),
+      ['then', asF64(externalMethodFallback({ obj: recv, method, parsed, leg: true }))],
+      ['else', builtinResult(method, kind, builtin(recv, null))]], 'f64')
+    const has = receivers.test(x)
+    return hosts || mayOwnMethod(method, k)
+      ? typed(['if', ['result', 'f64'], has, ['then', builtinResult(method, kind, builtin(recv, null))], ['else', otherCall({ ...c, obj: recv, vt: null })]], 'f64')
+      : behind([['if', ['i32.eqz', has], ['then', ['drop', emitNonCallable(undefExpr(), parsed)]]]], builtin(recv, expect))
+  })
+}
+// `use` of the receiver's name, read again as often as its code asks: any other expression is evaluated once, into a
+// local that keeps what is known of it.
+function onceHeld(obj, use) {
+  if (typeof obj === 'string') return use(obj)
+  const recv = temp('recv'), view = ctx.summary.at(ctx.func.current), expect = ctx.func._expect, value = asF64(storedValue(obj))
+  copyReceiverFacts(obj, recv)
+  view.alias(recv, obj, false)
+  try {
+    ctx.func._expect = expect
+    return behind([['local.set', `$${recv}`, value]], use(recv))
+  } finally { view.unalias(recv) }
 }
 
 // 11. Dynamic property function call on non-external values. Two emission shapes:
@@ -861,23 +672,24 @@ function tryGenericEmitter(c) {
 // ctx.module.demanded doc). `ctx.closure.call` itself stays the join's second
 // half: eager preload means it's callable even when demanded is empty, so the
 // IR-building code below is unaffected once this gate lets a real case through.
-function tryDynamicPropCall({ obj, method, parsed, vt, callMethod }) {
+// `leg`: beside a builtin's call, of a value the name `obj` holds, none missing: no deopt.
+function tryDynamicPropCall({ obj, method, parsed, vt, k, callMethod, leg = false }) {
   if (ctx.closure.call && ctx.module.demanded.has('fn')) {
     // A proven closure's unshadowed call is an invocation, not a property
     // dispatch. This includes protocol methods narrowed by typeof guards.
-    if (vt === VAL.CLOSURE && method === 'call' && !parsed.hasSpread &&
-        !ctx.summary.memberMayBeOwnOn('call', VAL.CLOSURE)) {
+    const own = ctx.summary.mayOwn(method, k)
+    if (vt === VAL.CLOSURE && method === 'call' && !parsed.hasSpread && !own) {
       const invoke = (fn, receiver, ...args) => ctx.closure.call(
         asF64(emit(fn)), args, false, false, receiver == null ? null : asF64(storedValue(receiver)))
       invoke.argc = Infinity   // the closure takes every argument
       return callMethod(obj, invoke)
     }
     // Its `bind` is Function.prototype.bind's: the bound function (module/function.js).
-    if (vt === VAL.CLOSURE && method === 'bind' && !ctx.summary.memberMayBeOwnOn('bind', VAL.CLOSURE))
+    if (vt === VAL.CLOSURE && method === 'bind' && !own)
       return ctx.closure.bound(emit(obj), parsed.hasSpread
         ? [buildArrayWithSpreads(reconstructArgsWithSpreads(parsed.normal, parsed.spreads))] : parsed.normal, parsed.hasSpread)
     includeForRuntimeKeyIteration()
-    if (strictCode())
+    if (strictCode() && !leg)
       err(`strict mode: method call \`${typeof obj === 'string' ? obj : '<expr>'}.${method}(...)\` on a value of unknown type pulls dynamic dispatch stdlib. Annotate the receiver type or pass { strict: false }.`)
     const objTmp = temp('mobj')
     holds(objTmp, obj)
@@ -917,7 +729,7 @@ function tryDynamicPropCall({ obj, method, parsed, vt, callMethod }) {
     }
     // The receiver may be a host object, whose method the host reads; the
     // method, what a slot or a property holds, may be a host function.
-    const hostRecv = slot < 0 && !usesDynProps(vt) && ctx.transform.targetProfile.envImports
+    const hostRecv = slot < 0 && (leg ? mayBeHosts({ obj, vt }) : !usesDynProps(vt) && ctx.transform.targetProfile.envImports)
     const hostFn = mayBeHostFn(ctx.summary.at(ctx.func.current).kindOfExpr(['.', obj, method]))
     const closureOnly = !hostRecv && !hostFn
     if (slot >= 0) inc('__ptr_type'); else inc('__dyn_get_expr', '__ptr_type')
@@ -965,6 +777,12 @@ function tryDynamicPropCall({ obj, method, parsed, vt, callMethod }) {
     let dispatch = ['if', ['result', 'f64'], ptrTypeEq(['local.get', `$${propTmp}`], PTR.CLOSURE),
       ['then', ctx.closure.call(typed(['local.get', `$${propTmp}`], 'f64'), closureArgs, parsed.hasSpread, false, typed(['local.get', `$${objTmp}`], 'f64'))],
       ['else', fallback]]
+    // Function.prototype's `call`, `apply` and `bind`, where the function holds no own one under the name.
+    const inherited = (value) => {
+      const fn = ptrTypeEq(['local.get', `$${objTmp}`], PTR.CLOSURE)
+      return ['if', ['result', 'f64'], own ? ['i32.and', fn, ['i32.eqz', ptrTypeEq(['local.get', `$${propTmp}`], PTR.CLOSURE)]] : fn,
+        ['then', value], ['else', dispatch]]
+    }
     // Method closures observe the explicit receiver; lexical arrows ignore it. A spread call's
     // arguments are one array: the receiver is its first, and the arguments the rest of it for
     // `call`, the list its second for `apply`.
@@ -972,23 +790,14 @@ function tryDynamicPropCall({ obj, method, parsed, vt, callMethod }) {
       const at = (i) => { inc('__arr_idx'); return typed(['call', '$__arr_idx', asI64(closureArgs[0]), ['i32.const', i]], 'f64') }
       const list = !parsed.hasSpread ? method === 'apply' && closureArgs.length === 2 ? closureArgs[1] : null
         : method === 'apply' ? at(1) : ctx.core.emit['.slice'](arrTmp, [, 1])
-      const own = ctx.closure.call(typed(['local.get', `$${objTmp}`], 'f64'),
-        list ? [list] : closureArgs.slice(1), !!list, false, parsed.hasSpread ? at(0) : closureArgs[0])
-      dispatch = ['if', ['result', 'f64'], ptrTypeEq(['local.get', `$${objTmp}`], PTR.CLOSURE),
-        ['then', own],
-        ['else', dispatch]]
+      dispatch = inherited(ctx.closure.call(typed(['local.get', `$${objTmp}`], 'f64'),
+        list ? [list] : closureArgs.slice(1), !!list, false, parsed.hasSpread ? at(0) : closureArgs[0]))
     }
-    // A closure's `bind`, where it has no own one, makes the bound function (module/function.js).
-    if (method === 'bind') {
-      const fn = ptrTypeEq(['local.get', `$${objTmp}`], PTR.CLOSURE)
-      dispatch = ['if', ['result', 'f64'], ctx.summary.memberMayBeOwnOn('bind', VAL.CLOSURE)
-        ? ['i32.and', fn, ['i32.eqz', ptrTypeEq(['local.get', `$${propTmp}`], PTR.CLOSURE)]] : fn,
-        ['then', ctx.closure.bound(typed(['local.get', `$${objTmp}`], 'f64'), closureArgs, parsed.hasSpread)],
-        ['else', dispatch]]
-    }
+    // `bind` makes the bound function (module/function.js).
+    if (method === 'bind') dispatch = inherited(ctx.closure.bound(typed(['local.get', `$${objTmp}`], 'f64'), closureArgs, parsed.hasSpread))
     return block64(
       ['local.set', `$${objTmp}`, asF64(emit(obj))],
-      ...(slot < 0 && (vt == null || censusMaybeUndefined(obj))
+      ...(slot < 0 && !leg && (vt == null || censusMaybeUndefined(obj))
         ? [['if', isNullish(typed(['local.get', `$${objTmp}`], 'f64')), ['then', ['drop', throwTypeErrorIR()]]]]
         : []),
       ['local.set', `$${propTmp}`, propRead],
@@ -999,9 +808,10 @@ function tryDynamicPropCall({ obj, method, parsed, vt, callMethod }) {
 // 12. Unknown callee — assume external method. Total: always returns.
 // `leg`: the host's arm beside a builtin's, which a host object alone takes: no deopt.
 function externalMethodFallback({ obj, method, parsed, leg = false }) {
-  // Missing builtins remain unsupported; missing own record methods throw.
-  // Unknown receivers may still be host objects, dispatched below.
+  // A method no builtin has here is unsupported; one of another kind's, or an own
+  // record's that is missing, throws. Unknown receivers may still be host objects, dispatched below.
   const vt = typeof obj === 'string' ? (lookupValType(obj) ?? valTypeOf(obj)) : valTypeOf(obj)
+  if (vt != null && vt !== VAL.OBJECT && vt !== VAL.HASH && anyMethod(method)) return emitNonCallable(obj, parsed)
   if (vt != null && vt !== VAL.OBJECT && vt !== VAL.HASH)
     err(`\`${typeof obj === 'string' ? obj : '<expr>'}.${method}(...)\` — '${method}' is not implemented for a ${vt} receiver, and jz-native values have no host fallthrough (the call could only yield undefined). Check the method name; if it's a real JS API, it's a missing jz builtin.`)
   if (vt === VAL.OBJECT || vt === VAL.HASH) {
@@ -1093,27 +903,14 @@ function externalMethodFallback({ obj, method, parsed, leg = false }) {
 }
 
 const TYPED_STRATEGIES = [
-  tryBoxedDelegate, trySchemaClosureCall, trySidecarToPrimitive, tryStaticDispatch, tryRegexFork, tryRuntimePtrTypeFork,
+  tryBoxedDelegate, trySchemaClosureCall, trySidecarToPrimitive, tryStaticDispatch, tryRuntimePtrTypeFork,
   tryRuntimeNumberMethod, tryGenericEmitter, tryDynamicPropCall,
   externalMethodFallback,
 ]
 const runTyped = (c) => { for (const strategy of TYPED_STRATEGIES) { const r = strategy(c); if (r !== undefined) return r } }
 
-// The guard returns the method's value unchanged, including the representation
-// facts that distinguish an i32 pointer from a number and a raw bigint from f64.
-function guardMethodReceiver(recv, value, result) {
-  const wrap = ir => {
-    const out = typed(['block', ...(ir.type === 'void' ? [] : [['result', ir.type]]),
-      ['local.set', `$${recv}`, value],
-      ['if', isNullish(typed(['local.get', `$${recv}`], 'f64')), ['then', ['drop', throwTypeErrorIR('read')]]], ir], ir.type)
-    for (const key of ['ptrKind', 'ptrAux', 'srcPtrKind', 'schemaSid', 'valKind', 'bigintRaw'])
-      if (ir[key] !== undefined) out[key] = ir[key]
-    return out
-  }
-  const guarded = wrap(result)
-  if (result.bigintBox) deferBigintBox(guarded, () => wrap(materializeDeferredBigint(result)))
-  return guarded
-}
+const guardMethodReceiver = (recv, value, result) => behind([['local.set', `$${recv}`, value],
+  ['if', isNullish(typed(['local.get', `$${recv}`], 'f64')), ['then', ['drop', throwTypeErrorIR('read')]]]], result)
 
 // 0. A class method (jzify/classes.js): a direct call of the class's function
 // with the receiver when the summary names the receiver's class; a schema-id
@@ -1198,8 +995,9 @@ export function emitMethodCall(callee, parsed, callArgs) {
 
   // Method-emitter shim — threads parsed/method through the shared dispatcher so
   // strategies keep the simple `callMethod(receiver, emitter)` shape.
+  // (`k`: what the summary says the receiver holds, or the emitter knows beside it)
   const c = {
-    obj, method, parsed, vt,
+    obj, method, parsed, vt, k: kindBeside(kindOf(obj), vt),
     callMethod: (objArg, methodEmitter) => {
       // A known kind does not prove presence. GetV rejects a missing receiver
       // before argument evaluation, for qualified and generic builtin handlers.

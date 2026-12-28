@@ -27,7 +27,7 @@ import { typedElemAux, intElemSpan } from '../../layout.js'
 import { nrBinary, nrUnary, nrMath, nrInts, nrPoint, nrValue, nrJoin, nrEqual, nrSpan, nrWord, NR_WHOLE } from '../summary/num-range.js'
 import { exprType } from './expr-type.js'
 import { idxKey, collectRedeclared, collectDecls, maxAdvanceBudget, mostRounds, stepsWord, scanBoundedLoops } from './canonical-bounds.js'
-import { K, NUMBER, bitOf, TAGS, NULL_BITS, core } from '../summary/kind.js'
+import { K, NUMBER, core } from '../summary/kind.js'
 import { VAL, lookupValType, repOfGlobal } from '../reps.js'
 import { propValType } from '../kind-traits.js'
 import { runsImplicitly, ranImplicitly, runsCode, holdsImplicitCode } from '../evaluation-effects.js'
@@ -108,19 +108,6 @@ const inWord = (h) => h != null && h[0] >= I32_MIN && h[1] <= I32_MAX
 const NEGATED = { '<': '>=', '<=': '>', '>': '<=', '>=': '<', '===': '!==', '!==': '===' }
 // (a comparison read with its sides changed over)
 const FLIPPED = { '<': '>', '<=': '>=', '>': '<', '>=': '<=', '===': '===', '!==': '!==' }
-// The most a `length` counts where the summary holds the name to only arrays,
-// typed arrays and strings: a count below 2^32, an array's below 2^29 (its
-// 8-byte cells in a 32-bit memory) and a typed array's what that memory holds of
-// its width (static.js typedLengthCap), as static.js intExprRange reads them; null
-// for any other name.
-const MAX_COUNT = 2 ** 32 - 1, ARRAY_COUNT = 2 ** 29 - 1
-const COUNTED = bitOf(K.ARRAY) | bitOf(K.TYPED) | bitOf(K.STRING)
-const countOf = (x) => {
-  const k = ctx.summary?.at(ctx.func.current)?.kindOfExpr(x)
-  const t = k == null ? 0 : k & TAGS & ~NULL_BITS
-  return t === 0 || (t & ~COUNTED) !== 0 ? null : t === bitOf(K.ARRAY) ? ARRAY_COUNT
-    : t === bitOf(K.TYPED) ? typedLengthCap(x, typedCtorRawOf(x) ?? ctx.summary.at(ctx.func.current).typedCtorOf?.(x)) ?? MAX_COUNT : MAX_COUNT
-}
 // Initializer roots whose true result can carry range facts through a named const.
 const RANGE_GUARD_OPS = new Set(['&&', '<', '<=', '>', '>=', '===', '!=='])
 
@@ -293,6 +280,12 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
   const collectNames = (n, set) => someDeep(n, x => { if (typeof x === 'string') set.add(x); return false })
   collectClosureWrites(body, false)
   for (const name of ctx.func?.writtenElsewhere ?? []) closureWrites.add(name)
+  // A name other code writes while this body runs, whatever a call, an accessor or a conversion reaches: a binding of
+  // the module's, and in a closure's body one it shares with the functions round it, whose cell any of their closures
+  // may write. The frame under emission names those (`boxed`); a closure walked alone (`own`) takes every name it does
+  // not bind itself for one.
+  const elsewhere = (name) => !!ctx.scope?.globalTypes?.has?.(name) || !owned.has(name) &&
+    (own ? !ctx.scope?.globals?.has?.(name) : !!ctx.func?.boxed?.has?.(name))
   // Whether a loop writes a name it does not declare itself.
   const outerWrites = new Map()
   const writesOuter = (loop) => {
@@ -359,8 +352,8 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
       return n[2] !== 'length' || typeof n[1] !== 'string' || !ctx.func.typedElem?.has(n[1])
     return false
   }, REFS_THROUGH_ARROWS)
-  // A name other code of the program may write: the module's (a cell's, a closure's write, holds no interval at all).
-  const shared = (name) => !closureWrites.has(name) && !!(ctx.scope?.globalTypes?.has?.(name) || ctx.func?.typedElem?.has?.(name))
+  // (one a closure of this body writes holds no interval at all)
+  const shared = (name) => !closureWrites.has(name) && (elsewhere(name) || !!ctx.func?.typedElem?.has?.(name))
   const setEnv = (name, v) => {
     invalidateBool(name)
     const f = activeFacts.get(name)
@@ -448,8 +441,8 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
       if (L != null) return nrPoint(L)
       // Any other array's, typed array's or string's length is a count of
       // its elements (a nullish receiver throws before it reads).
-      const n = op === '.' ? countOf(x) : null
-      if (n != null) return nrInts(0, n)
+      const top = view?.lengthTop(e) ?? typedLengthCap(x)
+      if (top != null) return nrInts(0, top)
     }
     // `Math`'s functions are pure: the table's rule over the arguments' numbers.
     if (op === '()' && e.length === 3 && typeof x === 'string' && x.startsWith('math.')) return nrMath(x.slice(5), callArgs(e).map(a => ev(a)))
@@ -785,10 +778,10 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
       }
     }
   } })
-  // What code the walk does not see may write, a callee's or a handler's way in: the module's variables.
+  // What code the walk does not see may write, a callee's or a handler's way in.
   const killShared = () => {
     for (const [name, bd] of boolDefs) {
-      for (const free of bd.free) if (ctx.scope?.globalTypes?.has?.(free)) { boolDefs.delete(name); break }
+      for (const free of bd.free) if (elsewhere(free)) { boolDefs.delete(name); break }
     }
     for (const [k2] of env) if (shared(k2)) { invalidateBool(k2); env.delete(k2) }
   }
@@ -797,13 +790,13 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
   // admits iv past the entry bound — the seed then "proved" raw OOB reads
   // (dist-reproduced on every canonical loop form). Every name the bound reads
   // must be unwritten AND undeclared in the body.
-  // A callee, getter or coercion can write a module binding without a write
+  // A callee, getter or coercion can write a shared binding without a write
   // node in this body. Loop theorems require an uncaptured local lifetime.
-  const loopMutable = name => closureWrites.has(name) || ctx.scope?.globalTypes?.has(name)
+  const loopMutable = name => closureWrites.has(name) || elsewhere(name)
   const boundInvariant = (bexpr, body) => {
     if (bexpr == null) return false
     const s = new Set(); collectNames(bexpr, s)
-    for (const bn of s) if (closureWrites.has(bn) || ctx.scope?.globalTypes?.has(bn) && !ctx.scope?.consts?.has(bn) ||
+    for (const bn of s) if (closureWrites.has(bn) || elsewhere(bn) && !ctx.scope?.consts?.has(bn) ||
         isReassigned(body, bn) || redeclares(body, bn)) return false
     return true
   }
@@ -1260,7 +1253,8 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
   /** The counter a loop's test holds to an end: `name + bias < B`, or above one where `down`; `strict`, short of it.
    *  `move`: the constant one statement of the round steps it by, the loop's step or one of the body's own list, that
    *  every completed round runs; null where its writes are others. `word`: a write of it is the word of its sum, which
-   *  steps it no further where the sum leaves the word. Null where the test holds no name to an end the round leaves alone. */
+   *  steps it no further where the sum leaves the word. Null where the test holds no name to an end the round leaves
+   *  alone, or writes a name itself (`i < m++`): a round is its body and its step. */
   let counters = null
   const counterOf = (loop, test, step, body) => {
     let c = counters?.get(loop)
@@ -1274,7 +1268,7 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
         if (typeof name[1] === 'string' && r != null) { bias = name[0] === '+' ? r : -r; name = name[1] }
         else if (name[0] === '+' && typeof name[2] === 'string' && l != null) { bias = l; name = name[2] }
       }
-      if (typeof name === 'string' && test[2] != null && !loopMutable(name) && !redeclares(body, name) &&
+      if (typeof name === 'string' && test[2] != null && !loopMutable(name) && !redeclares(body, name) && !some(test, m => MUTATE_OPS.has(m[0])) &&
           boundInvariant(test[2], body) && (step == null || boundInvariant(test[2], step))) {
         c = { name, bias, down, strict: test[0].length === 1, move: soleMove(name, body, step), word: stepsWord(body, step, name, constInt) }
       }
@@ -1310,11 +1304,22 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
       { constInt, evRange: evWord, closureWrites, roundTest: test, down })
     return trips == null ? null : { trips, range: null, head: null }
   }
-  /** What the rounds bound of the cursors a loop steps, `trips` rounds at most. `coupled`: a name one statement of the
-   *  body's own list steps up is bounded ahead of that step by the rounds before; a lexical window, so `out[op + k]`
-   *  ahead of it is proven and a read past it stays checked. `budgeted`: one that feeds an index and only rises, by the
-   *  most a way through the round moves it. `capped`: one that falls too, from above alone. */
-  const cursorBudgets = (body, trips, counter) => {
+  /** The statements a round of a loop runs, its body's own and then its step's, as one list kept by the loop. */
+  let roundLists = null
+  const roundOf = (loop) => {
+    if (loop[0] === 'while') return loop[2]
+    const step = loop[3], body = loop[4]
+    if (step == null) return body
+    let round = (roundLists ??= new Map()).get(loop)
+    if (!round) roundLists.set(loop, round = [';', ...stmtList(body), ...(step[0] === ',' ? step.slice(1) : [step])])
+    return round
+  }
+  /** What the rounds bound of the cursors a loop steps, `trips` rounds of `round` at most. `coupled`: a name one
+   *  statement of the round's own list steps up, and no other write moves, is bounded ahead of that step by the rounds
+   *  before; a lexical window, so `out[op + k]` ahead of it is proven and a read past it stays checked. `budgeted`: one
+   *  that feeds an index and only rises, by the most a way through the round moves it. `capped`: one that falls too,
+   *  from above alone. */
+  const cursorBudgets = (round, trips, counter) => {
     const coupled = [], budgeted = [], capped = []
     const writesTo = (root, name) => {
       let count = 0
@@ -1329,15 +1334,15 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
       } })
       return count
     }
-    for (const s of stmtList(body)) {
+    for (const s of stmtList(round)) {
       const name = Array.isArray(s) && typeof s[1] === 'string' && MUTATE_OPS.has(s[0]) ? s[1] : null
-      if (!name || name === counter || loopMutable(name) || redeclares(body, name)) continue
+      if (!name || name === counter || loopMutable(name) || redeclares(round, name)) continue
       const delta = stepDelta(s, name), entry = nrSpan(env.get(name))
       const h = entry && delta > 0 ? [entry[0], entry[1] + (trips - 1) * delta] : null
-      if (inWord(h) && writesTo(body, name) === 1) coupled.push([name, nrInts(h[0], h[1]), s])
+      if (inWord(h) && writesTo(round, name) === 1) coupled.push([name, nrInts(h[0], h[1]), s])
     }
     const changed = new Set()
-    walkAst(body, { enter: x => {
+    walkAst(round, { enter: x => {
       if (x[0] === '=>') return false
       if (MUTATE_OPS.has(x[0]) && typeof x[1] === 'string') changed.add(x[1])
     } })
@@ -1346,7 +1351,7 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     // driven: running it for every pair of mutated scalar locals made the
     // compiler itself pay O(locals²) on unrelated arithmetic loops.
     const indexCaps = new Map()
-    walkAst(body, { enter: x => {
+    walkAst(round, { enter: x => {
       if (x[0] === '=>') return false
       if (x[0] === '[]' && typeof x[1] === 'string') {
         const L = lens(x[1])
@@ -1360,23 +1365,23 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
       }
     } })
     for (const [name, caps] of indexCaps) {
-      if (name === counter || loopMutable(name) || redeclares(body, name)) continue
-      const entry = nrSpan(env.get(name)), most = advanceBudget(body, name)
+      if (name === counter || loopMutable(name) || redeclares(round, name)) continue
+      const entry = nrSpan(env.get(name)), most = advanceBudget(round, name)
       let h = entry && entry[0] >= 0 && most > 0 ? [entry[0], entry[1] + trips * most] : null
       // Try every non-negative changed counter as an amortization credit;
       // keep only a strictly tighter, fully verified potential budget.
       if (h && caps.some(L => h[1] >= L)) for (const credit of changed) {
-        if (credit === name || credit === counter || loopMutable(credit) || redeclares(body, credit)) continue
+        if (credit === name || credit === counter || loopMutable(credit) || redeclares(round, credit)) continue
         const ce = nrSpan(env.get(credit))
         if (!ce || ce[0] < 0) continue
-        const K = potentialAdvance(body, name, credit)
+        const K = potentialAdvance(round, name, credit)
         const ph = K != null && K >= 0 ? [entry[0], entry[1] + ce[1] + trips * K] : null
         if (inWord(ph) && ph[1] < h[1]) h = ph
       }
       if (inWord(h)) budgeted.push([name, nrInts(h[0], h[1])])
       else if (entry) {
         // No decrement raises the cursor, so its rise stays budgeted when it also falls.
-        const up = advanceBudget(body, name, true)
+        const up = advanceBudget(round, name, true)
         const cap = up != null ? entry[1] + trips * up : null
         if (cap != null && cap <= I32_MAX) capped.push([name, capOnly(cap)])
       }
@@ -1414,8 +1419,8 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     // initializer: `let i = 0, c = (i = -1)` starts at -1, and `let i = k--`
     // ran its decrement once, in the head walk above
     const c = counterOf(n, test, step, body), rounds = c && roundsOf(c, test, step, body, env.get(c.name), ev(test[2]))
-    const trips = rounds?.trips ?? 0, name = c?.name
-    const { coupled, budgeted, capped } = trips > 0 ? cursorBudgets(body, trips, name) : { coupled: [], budgeted: [], capped: [] }
+    const trips = rounds?.trips ?? 0, name = c?.name, round = roundOf(n)
+    const { coupled, budgeted, capped } = trips > 0 ? cursorBudgets(round, trips, name) : { coupled: [], budgeted: [], capped: [] }
     const theorems = [...budgeted, ...capped]
     // ACCUMULATORS: over a body that runs at most `trips` times, a name every
     // write of which steps it (`acc += a[i]`, `p = p + dx`) stays within its
@@ -1424,7 +1429,6 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     // are those of the walk from the head invariant, in flow (a read the walk
     // holds in bounds there is its element's); the bound meets the invariant
     // before the final pass, and caps that pass's writes too.
-    const round = step == null ? body : [';', body, step]
     const priorFacts = new Map(theorems.map(([x]) => [x, activeFacts.get(x)]))
     for (const [x, h] of theorems) activeFacts.set(x, h)
     const sums = trips > 0 ? accumulatorsOf(round, test, name) : null, bounded = new Map()

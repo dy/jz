@@ -195,8 +195,14 @@ test('Date object: unresolved host Date falls through to external method dispatc
 })
 
 test('Date object: unresolved argument-taking Date methods preserve args and discriminate', () => {
-  throws(() => compile('export let f = (x, args) => x.setTime(...args)'),
-    /Spread arguments on Date method \.setTime/, 'dynamic setter spread rejects instead of guessing optional-argument arity')
+  // A spread hands each place its own argument, the date's own method or one an object holds.
+  const spread = `const set = (x, args) => x.setUTCHours(...args) + '|' + x.getTime()
+    export let f = (n) => set(n > 5 ? { setUTCHours: (h, m) => h + ':' + m, getTime: () => 1 } : new Date(0), n % 2 ? [n] : [n, 30])`
+  const spreads = oracle(spread).f
+  for (const optimize of levels(false, 2, 3)) {
+    const { f } = jz(spread, { optimize }).exports
+    for (const n of [1, 2, 7, 8]) is(f(n), spreads(n), `O${optimize || 0}: a spread of ${n % 2 ? 1 : 2} into a setter of ${n > 5 ? 'an object' : 'a date'}`)
+  }
   const src = `export let f = (which, n) => {
     let items = [new Date(0), [111]]
     let x = items[which]

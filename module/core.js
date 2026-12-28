@@ -2794,6 +2794,10 @@ export default (ctx) => {
   // this program (features.* + hash-stdlib presence). ARRAY is always live; STRING and
   // number are always dispatched. The __len disjunction collapses to whichever of
   // ARRAY/TYPED/HASH/SET/MAP are reachable. STRING covers both heap and SSO via __str_len.
+  // Can an object of the program hold a `length` of its own? One of a layout that names it, a dictionary, a value a key or a name
+  // is stored beside, a host's object. Asked at pull time, when schemas and includes are final.
+  ctx.core.objectsHoldLength = () => ctx.linkDemand.external || ctx.schema.list.some(names => names.includes('length') || names.includes('length__get')) ||
+    ['__hash_new', '__hash_set', '__dyn_set', '__dyn_set_own'].some(name => ctx.core.includes.has(name))
   // Can `.length` on an unproven receiver resolve to an ORDINARY own property?
   // Only when the program can hold one: a registered object schema or the
   // dyn-prop/hash machinery. Otherwise __length pulls no dyn dispatcher. The

@@ -83,7 +83,8 @@ export const keyIndex = (key) => {
 }
 
 
-// An exact integer carrier and the signedness of its numeric interpretation.
+// An exact integer carrier and the signedness of its numeric interpretation; one that ends a block of steps (a length
+// read past the test that its receiver is there) is the block's.
 const compareWord = n => {
   if (!Array.isArray(n) || n.ptrKind != null) return null
   if (n[0] === 'f64.convert_i32_s' || n[0] === 'f64.convert_i32_u')
@@ -91,6 +92,10 @@ const compareWord = n => {
   if (n.type === 'i32') return { src: n, unsigned: !!n.unsigned }
   if (n[0] === 'f64.const' && Number.isInteger(n[1]) && n[1] >= I32_MIN && n[1] <= 4294967295)
     return { src: ['i32.const', n[1] | 0], unsigned: n[1] > I32_MAX }
+  if (n[0] === 'block' && Array.isArray(n[1]) && n[1][0] === 'result' && n[1][1] === 'f64') {
+    const word = compareWord(n[n.length - 1])
+    return word && { src: ['block', ['result', 'i32'], ...n.slice(2, -1), word.src], unsigned: word.unsigned }
+  }
   return null
 }
 const topBitClear = n => {

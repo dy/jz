@@ -14,7 +14,7 @@
 
 import print from 'watr/print'
 import { ERROR_CODE_HI, ERR_INFO, errorClass } from '../../err-codes.js'
-import { ctx, inc, PTR, LAYOUT } from '../ctx.js'
+import { ctx, err, inc, PTR, LAYOUT } from '../ctx.js'
 import { VAL, lookupValType } from '../reps.js'
 import { valTypeOf, payloadFree as sourcePayloadFree } from '../kind.js'
 import { NUMBER } from '../summary/kind.js'
@@ -23,7 +23,6 @@ import { typed } from './tag.js'
 import { isNumericIR } from './classify.js'
 import { temp, tempI64 } from './locals.js'
 import { asF64, asI64 } from './numeric.js'
-import { bigintStrict, bigintEraseErr } from './bigint.js'
 
 /** Reserved atoms (PTR.ATOM tag, offset=0).
  *    aux=1 → null      (NULL_NAN)
@@ -221,6 +220,14 @@ export function nullableBoolBoxIR(e) {
     ['local.set', `$${t}`, asF64(e)],
     ['if', ['result', 'f64'], ['i32.or', isNullish(get()), isBoolAtom(get())],
       ['then', get()], ['else', boolBoxIR(get())]]], 'f64')
+}
+
+/** `JZ_BIGINT_STRICT=1` refuses a program where a BigInt would travel in a box (ir/bigint.js): read as a compile runs,
+ *  for a session that looks for the places left to prove. */
+export const bigintStrict = () => typeof process !== 'undefined' && process.env?.JZ_BIGINT_STRICT === '1'
+/** Its refusal: `kind` names the edge and `who` its binding or expression. */
+export function bigintEraseErr(kind, who) {
+  err(`BigInt value at this ${kind} can't be proven a single, uniform kind (${who}) — give it one statically-provable BigInt path for its whole lifetime (arithmetic/comparison between two BigInt operands, a BigInt64Array/BigUint64Array element, or BigInt()/Number() conversion of a provably-typed source) instead of letting it cross through a dynamically-kinded slot.`)
 }
 
 /** Value-preserving f64 carrier for a value entering an untyped slot — container

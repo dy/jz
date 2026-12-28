@@ -449,15 +449,10 @@ export default (ctx) => {
     const members = ctx.summary?.closureMembers?.(paramOf(k))
     return members?.length && members.every(m => typeof m === 'number') ? members : null
   }
-  /** A call by a builtin, which hands on every argument it has, `args` in their slot form: past the slots a list
-   *  carries them, for a callee that counts them (a rest parameter, `arguments`). */
-  ctx.closure.hand = (closureExpr, args) => {
-    const W = ctx.closure.width ?? MAX_CLOSURE_ARITY
-    if (args.length <= W || !ctx.closure.rest) return ctx.closure.call(closureExpr, args.slice(0, W))
-    const list = allocPtr({ type: PTR.ARRAY, len: args.length, tag: 'hand' })
-    return ctx.closure.call(closureExpr, [typed(['block', ['result', 'f64'], list.init,
-      ...args.map((a, i) => ['f64.store', ['i32.add', ['local.get', `$${list.local}`], ['i32.const', i * 8]], a]), list.ptr], 'f64')], true)
-  }
+  /** A call by a builtin, which hands on every argument it has, `args` in their slot form: those past the slots are made
+   *  only where a callee may count them (a rest parameter, `arguments`). */
+  ctx.closure.hand = (closureExpr, args) =>
+    ctx.closure.call(closureExpr, ctx.closure.rest ? args : args.slice(0, ctx.closure.width ?? MAX_CLOSURE_ARITY))
   ctx.closure.call = (closureExpr, args, prebuiltArray, check = false, thisArg = null, targets = null) => {
     const t = temp('clos'), recv = typed(['local.get', `$${t}`], 'f64')
     // Every caller captures the callee before evaluating inline or spread args.
@@ -467,24 +462,33 @@ export default (ctx) => {
     const W = ctx.closure.width ?? MAX_CLOSURE_ARITY
     const slots = []
     let argc
-    if (prebuiltArray) {
-      // Publish the full argument array for rest parameters beyond inline width W.
+    if (prebuiltArray || args.length > W) {
+      // Publish the list of all the arguments, for what counts them past the
+      // slots (a rest parameter, a stub of Function.prototype's): the one a
+      // spread call was given, or one made here.
       declGlobal('__closure_spill', 'i32')
-      const arrT = tempI32('sa'), lenL = tempI32('sl'), arrPtrF64 = temp('sp')
-      setup.push(['local.set', `$${arrPtrF64}`, asF64(args[0])])
-      setup.push(['local.set', `$${arrT}`, ['call', '$__ptr_offset', ['i64.reinterpret_f64', ['local.get', `$${arrPtrF64}`]]]])
-      setup.push(['local.set', `$${lenL}`, ['call', '$__len', ['i64.reinterpret_f64', ['local.get', `$${arrPtrF64}`]]]])
-      setup.push(['global.set', '$__closure_spill', ['local.get', `$${arrT}`]])
-      argc = ['local.get', `$${lenL}`]
-      for (let i = 0; i < W; i++) slots.push(['if', ['result', 'f64'],
+      let base
+      const at = i => ['i32.add', ['local.get', `$${base}`], ['i32.const', i * 8]]
+      if (prebuiltArray) {
+        const list = temp('sp'), len = tempI32('sl')
+        base = tempI32('sa')
+        setup.push(['local.set', `$${list}`, asF64(args[0])],
+          ['local.set', `$${base}`, ['call', '$__ptr_offset', ['i64.reinterpret_f64', ['local.get', `$${list}`]]]],
+          ['local.set', `$${len}`, ['call', '$__len', ['i64.reinterpret_f64', ['local.get', `$${list}`]]]])
+        argc = ['local.get', `$${len}`]
+      } else {
+        const list = allocPtr({ type: PTR.ARRAY, len: args.length, tag: 'hand' })
+        base = list.local
+        setup.push(list.init, ...args.map((a, i) => ['f64.store', at(i), ctx.closure.argIR(a)]))
+        argc = ['i32.const', args.length]
+      }
+      setup.push(['global.set', '$__closure_spill', ['local.get', `$${base}`]])
+      for (let i = 0; i < W; i++) slots.push(!prebuiltArray ? ['f64.load', at(i)] : ['if', ['result', 'f64'],
         ['i32.gt_s', argc, ['i32.const', i]],
-        ['then', ['f64.load', ['i32.add', ['local.get', `$${arrT}`], ['i32.const', i * 8]]]],
+        ['then', ['f64.load', at(i)]],
         ['else', UNDEF_LIT()]])
     } else {
-      if (args.length > Math.max(W, MAX_CLOSURE_ARITY)) err(`Closure call with ${args.length} args exceeds MAX_CLOSURE_ARITY=${MAX_CLOSURE_ARITY}`)
-      // The uniform type carries W slots, and W covers every declared parameter
-      // list, so an argument past it is one no callee could name.
-      const n = Math.min(args.length, W)
+      const n = args.length
       argc = ['i32.const', n]
       for (let i = 0; i < n; i++) {
         const arg = ctx.closure.argIR(args[i])

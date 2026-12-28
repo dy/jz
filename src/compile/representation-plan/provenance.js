@@ -331,7 +331,7 @@ export function solveBigintProvenance(ctx, programFacts, ast) {
 
   const exprRep = (node, func, localNames) => {
     if (!exprMay(node, func, localNames)) return NO_BIGINT
-    if (isBigintOrigin(node)) return RAW_BIGINT
+    if (isBigintOrigin(node, ctx.summary?.at(func?.sig ?? ''))) return RAW_BIGINT
     if (typeof node === 'string') return globalReps.get(node) ?? ANY_BIGINT
     if (!Array.isArray(node)) return ANY_BIGINT
     if ((node[0] === ',' || node[0] === '(')) return exprRep(node[node.length - 1], func, localNames)
@@ -353,8 +353,7 @@ export function solveBigintProvenance(ctx, programFacts, ast) {
         const contract = ctx.summary?.at(func?.sig ?? '').calleeContract(node)
         return contract ? contractRep(contract) ?? ANY_BIGINT : RAW_BIGINT
       }
-      if (Array.isArray(node[1]) && BIGINT_READ_METHODS.has(node[1][2])) return RAW_BIGINT
-      if (Array.isArray(node[1]) && STORAGE_READ_METHODS.has(node[1][2])) return BOXED_BIGINT
+      if (Array.isArray(node[1]) && (BIGINT_READ_METHODS.has(node[1][2]) || STORAGE_READ_METHODS.has(node[1][2]))) return BOXED_BIGINT
       // Shape #8: mirrors exprMay's own resolution above — exprRep is only
       // ever asked once exprMay has already proven `true`, so a resolved
       // member-call callee reads the same contract a bare-name call to it would.
@@ -396,7 +395,7 @@ export function solveBigintProvenance(ctx, programFacts, ast) {
             exprMay(decl[2], func, localNames)) {
           if (mark(localNames, decl[1])) changed = true
           if (!func) {
-            const rep = isBigintOrigin(decl[2]) ? RAW_BIGINT : ANY_BIGINT
+            const rep = isBigintOrigin(decl[2], ctx.summary?.at('')) ? RAW_BIGINT : ANY_BIGINT
             const prev = globalReps.get(decl[1])
             const next = prev == null ? rep : joinRep(prev, rep)
             if (prev !== next) { globalReps.set(decl[1], next); changed = true }
@@ -487,7 +486,7 @@ export function solveBigintProvenance(ctx, programFacts, ast) {
       // A module binding's carrier joins each write of it, a function's too:
       // no body materializes the binding, so it holds what the write emitted.
       if (!func || ctx.scope.globals.has(node[1])) {
-        const rep = func ? exprRep(node[2], func, localNames) : isBigintOrigin(node[2]) ? RAW_BIGINT : ANY_BIGINT
+        const rep = func ? exprRep(node[2], func, localNames) : isBigintOrigin(node[2], ctx.summary?.at('')) ? RAW_BIGINT : ANY_BIGINT
         const prev = globalReps.get(node[1])
         const next = prev == null ? rep : joinRep(prev, rep)
         if (prev !== next) { globalReps.set(node[1], next); changed = true }

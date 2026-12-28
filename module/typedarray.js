@@ -17,14 +17,14 @@ import print from 'watr/print'
  * @module typed
  */
 
-import { typed, asF64, asI32, asI32Sat, asI64, toInt32, i32Narrowed, i32Word, f64Range, toNumF64, coerceNullishToNum, coerceAtomsToNum, numberNanIR, canonicalNumberIR, numberOfCanonIR, uncanonIR, NULL_NAN, UNDEF_NAN, TRUE_NAN, FALSE_NAN, allocPtr, walk, boxBigInt, rawBigInt, deferBigintBox, isBigIntBox, mkPtrIR, ptrOffsetIR, ptrTypeEq, boxedPtrTypeEq, temp, tempI32, tempI64, undefExpr, throwTypeErrorIR, throwCodeIR as throwCodeCall, truthyIR, isLit, isConst, isPureIR, litVal, freshId, readI64, unboxBigInt, maybeUnboxBigInt, fromI64, isNullish, isUndef, lenWord, storeLen } from '../src/ir.js'
+import { typed, asF64, asI32, asI32Sat, asI64, toInt32, i32Narrowed, i32Word, f64Range, toNumF64, coerceNullishToNum, coerceAtomsToNum, numberNanIR, canonicalNumberIR, numberOfCanonIR, uncanonIR, NULL_NAN, UNDEF_NAN, TOMB_NAN, TRUE_NAN, FALSE_NAN, allocPtr, walk, boxBigInt, rawBigInt, deferBigintBox, ownBigintBox, behind, isBigIntBox, mkPtrIR, ptrOffsetIR, ptrTypeEq, boxedPtrTypeEq, temp, tempI32, tempI64, undefExpr, throwTypeErrorIR, throwCodeIR as throwCodeCall, truthyIR, isLit, isConst, isPureIR, litVal, freshId, readI64, unboxBigInt, maybeUnboxBigInt, fromI64, isNullish, isUndef, lenWord, storeLen } from '../src/ir.js'
 import { isReassigned, T, ASSIGN_OPS, walkAst, some, every, REFS_THROUGH_ARROWS, nodeKey, callNode } from '../src/ast.js'
 import { emit, storedValue, idx, deps, call, positionArgs } from '../src/bridge.js'
 import { markTyped, markHeader } from '../src/ir/mem-alias.js'
 import { strHashLiteral, durableLenLogIR } from './collection.js'
 import { hasDurableReset } from './collection/durable.js'
 import { valTypeOf } from '../src/kind.js'
-import { K, TAGS, NULL_BITS, NUMBER, STRING, BIGINT, hasTag, tagOf, tagsOf, bitOf, typedElemKind } from '../src/summary/kind.js'
+import { K, NUMBER, STRING, BIGINT, NULLISH, ANY, hasTag, tagOf, tagsOf, bitOf, typedElemKind, unknownKind } from '../src/summary/kind.js'
 import { typedIdxProven, typedIdxWhole, heldElemLen, idxKey, exprType } from '../src/type.js'
 import { constIntExpr, intExprRange } from '../src/static.js'
 import { VAL, lookupValType, repOf, intCertainOf } from '../src/reps.js'
@@ -60,8 +60,9 @@ const indexInRange = (wide, index, len) => wide
 const missingElementRead = (bigint, receiver, index) => {
   const rd = typed(['block', ['result', 'f64'], ['drop', receiver], ['drop', index], undefExpr()], 'f64')
   rd.indexValid = ['i32.const', 0]
-  // (no Number arm: nothing to normalize)
+  // (no Number arm: nothing to normalize; no BigInt either, so undefined is what a slot of any kind takes)
   if (!bigint) rd.checkedNumRead = rd.numberArmsCanonical = true
+  else ownBigintBox(rd)
   return rd
 }
 
@@ -141,11 +142,17 @@ const VIEW_ERRORS = {
   notResizable: ERR.BUFFER_NOT_RESIZABLE,
   viewOut: ERR.VIEW_OUT_OF_BOUNDS,
   arrayOut: ERR.TYPED_OUT_OF_BOUNDS,
+  setOffset: ERR.TYPED_SET_OFFSET,
+  notNumbers: ERR.LIST_NOT_NUMBERS,
+  mixed: ERR.BIGINT_UNDEF_MIX,
 }
 
 export default (ctx) => {
   const thrower = (key) => throwCodeName(ctx, VIEW_ERRORS[key])
   const throwWat = (key) => `(call $${thrower(key)}) (unreachable)`
+  // Whether an element of the kind may be a box that converts by more than an atom's value: text, an object, or nothing known (null).
+  const ATOMS = bitOf(K.NUMBER) | bitOf(K.ABSENT) | bitOf(K.NULLISH) | bitOf(K.BOOL) | bitOf(K.ANY)
+  const mayBox = (el) => el === null || (tagsOf(el) & ~ATOMS) !== 0
   // The program makes a resizable buffer (prepare's `new ArrayBuffer(n, options)`):
   // views bound themselves by their buffer (`$__view_bytes`); a program that
   // makes none compiles as if resizing did not exist.
@@ -156,6 +163,28 @@ export default (ctx) => {
   // The tracking bit of that word (an expression in text, a node in IR), told from the class where a program has both.
   const tracksWat = (word) => ctx.features.viewClass ? `(i32.and ${word} (i32.const ${VIEW_TRACKS}))` : word
   const tracksIR = (word) => ctx.features.viewClass ? ['i32.and', word, ['i32.const', VIEW_TRACKS]] : word
+  // Whether the program itself may have made what converts to a number by more than an atom's value: some binding holds text,
+  // JSON is parsed, an object names its conversion. Where nothing does, such a value is the host's.
+  const makesBoxes = () => ctx.summary.holdsKind(K.STRING) || ctx.module.demanded.has('json') || ctx.funcs.runtimeRoots.has(TO_PRIMITIVE.number)
+  // The function that makes a number of the box an element of kind `el` is (null: nothing is known of it): by the full
+  // conversion, or, where only the host can have put text or an object there, one that throws at it and links no parser.
+  const elemToNum = (el) => {
+    ctx.module.include('number')
+    if (el !== null || makesBoxes()) inc('__to_num')
+    else ctx.runtime.throws = true
+    inc('__list_num')
+    return '$__list_num'
+  }
+  // what `__list_of` may meet: text, and an object that holds a `length`
+  const listsText = () => ctx.core.includes.has('__to_num')
+  const listsObjects = () => ctx.core.stdlib['__dyn_get_any_t'] != null && ctx.core.objectsHoldLength()
+  // The array of what a value of kind `k` lists (`__list_of`), where it may be an object the program made with a length.
+  const listOf = (k, bits) => {
+    if (ctx.summary.objectHolds('length') && (unknownKind(k) || hasTag(k, K.OBJECT)) || hasTag(k, K.HASH) && (!unknownKind(k) || ctx.summary.holdsKind(K.HASH) || ctx.module.demanded.has('json')))
+      ctx.module.include('collection')
+    inc('__list_of')
+    return ['call', '$__list_of', bits, ['call', '$__ptr_type', bits]]
+  }
   // the tagged store's whole body (its tail, or the helper itself at the size tier)
   const TYPED_SET_TAGGED_DEPS = ['__typed_set_idx', '__is_nullish', '__ptr_aux', '__len', '__to_num', '__to_bigint_strict']
   deps({
@@ -176,7 +205,11 @@ export default (ctx) => {
     __typed_fill: ['__len', '__typed_set_idx', '__clamp_idx', '__typed_shift', '__typed_data', '__ptr_aux'],
     __typed_reverse: ['__len', '__typed_get_idx', '__typed_set_idx'],
     __typed_copyWithin: ['__len', '__clamp_idx', '__ptr_aux', '__typed_shift', '__typed_data'],
-    __typed_set_rt: ['__len', '__ptr_type', '__ptr_aux', '__typed_same_bytes', '__typed_shift', '__typed_data', '__typed_idx', '__typed_set_idx'],
+    __typed_set_rt: () => ['__len', '__ptr_type', '__ptr_aux', '__is_nullish', '__throw_property_nullish', thrower('setOffset'), '__list_of',
+      '__typed_same_bytes', '__typed_shift', '__typed_data', '__typed_set_idx', ...(representationProgramHasBigint(ctx) ? ['__typed_idx_tagged', '__typed_value', thrower('mixed')] : ['__typed_idx', '__list_num'])],
+    __list_num: () => [ctx.core.includes.has('__to_num') ? '__to_num' : thrower('notNumbers')],
+    __list_of: () => [...(listsText() ? ['__str_len', '__str_idx'] : [thrower('notNumbers')]), ...(listsObjects() ? ['__length.value', '__to_num', '__dyn_get_any_t'] : []),
+      ...(listsText() || listsObjects() ? ['__dense_check', '__alloc_hdr', '__mkptr'] : [])],
     __typed_sort: ['__len', '__typed_isort', '__typed_rsort', '__ptr_aux', '__typed_data'],
     __typed_rsort: ['__typed_sort_digit', '__typed_shift', '__alloc'],
     __typed_isort: ['__len', '__typed_get_idx', '__typed_set_idx'],
@@ -598,6 +631,9 @@ export default (ctx) => {
         const copy = (srcData) => ['memory.copy', ['local.get', `$${out.local}`], srcData, ['i32.shl', ['local.get', `$${cl}`], ['i32.const', k]]]
         const loop = (srcElem) => walk(ci, ['local.get', `$${cl}`], [elemStoreIR(elem, at(out.local, k), srcElem)])
         let body
+        // (Numbers and BigInts do not mix, 23.2.5.1.2: a source of the other content throws)
+        const mixed = throwCodeIR(ERR.BIGINT_UNDEF_MIX)
+        if (s && s.isBigInt !== elem.isBigInt) { ctx.runtime.throws = true; return ['block', ['result', 'f64'], ...mixed] }
         if (s && sameBytes(elem, s)) body = [copy(typedDataAddr(srcIR, s.isView))]
         else if (s) {
           const sp = tempI32('tcp')
@@ -615,7 +651,11 @@ export default (ctx) => {
               ['else', ...convert]]]
           }
         }
+        const mixes = !s && representationProgramHasBigint(ctx)
+        if (mixes) { ctx.runtime.throws = true; inc('__ptr_aux') }
         return ['block', ['result', 'f64'],
+          ...(mixes ? [['if', ['i32.ne', ['i32.and', ['call', '$__ptr_aux', srcPtr], ['i32.const', TYPED_ELEM_BIGINT_FLAG]], ['i32.const', elem.isBigInt ? TYPED_ELEM_BIGINT_FLAG : 0]],
+            ['then', ...mixed]]] : []),
           ['local.set', `$${cl}`, ['call', '$__len', srcPtr]],
           out.init,
           ...body,
@@ -645,7 +685,15 @@ export default (ctx) => {
         // regardless of which runtime branch fires), so hoisting them earlier
         // changes nothing about which compile-time calls happen — only their
         // order relative to emit(lenExpr).
-        const fromArrIR = fromArrayOf.get(name)(src)
+        const view = ctx.summary.at(ctx.func.current), argKind = view.kindOfExpr(lenExpr), open = unknownKind(argKind), names = (tag) => !open && hasTag(argKind, tag)
+        // What is no array and no primitive lands in a fresh array first, and the array copy takes it from there: a Set or a Map
+        // by the collection module's normalizer, where the argument's own kind names one or some binding of the program holds
+        // one, which pays that module already (a host object arrives as an external value, never as one of these); anything
+        // else by what it lists.
+        const collections = ctx.core.emit['__iter_arr'] && (names(K.SET) || names(K.MAP) || open && (ctx.summary.holdsKind(K.SET) || ctx.summary.holdsKind(K.MAP)))
+        const objects = open || (tagsOf(argKind) & ~(ATOMS | bitOf(K.STRING) | bitOf(K.BIGINT) | bitOf(K.ARRAY) | bitOf(K.TYPED) | bitOf(K.BUFFER))) !== 0
+        const elem = open && ctx.summary.holdsKind(K.MAP) ? ANY : view.listElemOf(lenExpr)
+        const fromArrIR = fromArrayOf.get(name)(src, elem)
         const copyTypedIR = copyFromTyped(src, null, false)
         // The argument's kind decides (23.2.5.1): a number, or any primitive
         // (a string, a boolean, a nullish atom) sizes a fresh array through
@@ -654,63 +702,38 @@ export default (ctx) => {
         // a Map iterates; any other object is an array-like (Array.from).
         const isKind = (k) => ptrTypeEq(['local.get', `$${src}`], k)
         const srcBits = ['i64.reinterpret_f64', ['local.get', `$${src}`]]
-        // The primitive's ToNumber. The full conversion (a string parses, a
-        // Symbol throws) links the string formatting chain through its
-        // object arm, so it serves only a program that links it already;
-        // any other converts in place: the saturating truncation reads
-        // every NaN box (false, nullish, a string) as 0 already, `true`
-        // adds its 1, and a BigInt throws where the program holds one. A
-        // numeric kernel links nothing for its size.
-        const bigintCheck = representationProgramHasBigint(ctx) && !ctx.core.includes.has('__to_num')
-          ? [['if', isBigIntBox(['local.get', `$${src}`]), ['then', ['drop', throwTypeErrorIR('bigint')]]]] : []
-        const lenOf = ctx.core.includes.has('__to_num')
+        // The primitive's ToNumber: the saturating truncation reads undefined, null and false as 0 already, and `true` adds its
+        // 1. Text and a BigInt go through the conversion an element takes.
+        const boxedSize = open || names(K.STRING) || names(K.BIGINT)
+        const lenOf = boxedSize
           ? ['i32.trunc_sat_f64_s', ['if', ['result', 'f64'],
               ['f64.eq', ['local.get', `$${src}`], ['local.get', `$${src}`]],
               ['then', ['local.get', `$${src}`]],
-              ['else', ['call', '$__to_num', srcBits]]]]
+              ['else', ['call', elemToNum(open ? null : STRING), srcBits]]]]
           : ['i32.add', ['i32.trunc_sat_f64_s', ['local.get', `$${src}`]], ['i64.eq', srcBits, ['i64.const', TRUE_NAN]]]
         const sizeIR = ['block', ['result', 'f64'],
-          ...bigintCheck,
           ['local.set', `$${len}`, lenOf],
           typedLenGuard(len, shift),
           numAlloc.init,
           numAlloc.ptr]
         const viewIR = viewArm ? viewArm(src) : mkPtrIR(PTR.TYPED, aux, onGrid(shift ? (1 << shift) - 1 : 0, ['call', '$__ptr_offset', srcBits]))
-        // A Set or a Map lands in a fresh array first (the collection
-        // module's normalizer), and the array copy takes it from there: the
-        // arm exists where the argument's own kind names one or some binding
-        // of the program holds one, which pays that module already (a host
-        // object arrives as an external value, never as one of these). An array-like object of a kind the summary cannot
-        // name is not copied here: its arm would link the dynamic property
-        // reads (11 KB into a numeric kernel); the static-kind path above
-        // takes a known object through `Array.from`. Built before
-        // emit(lenExpr), like fromArrIR and copyTypedIR (the closure-capture
-        // hazard above).
-        const argKind = ctx.summary?.at(ctx.func.current).kindOfExpr(lenExpr) ?? 0
-        const mayIterate = ctx.summary?.holdsKind && (ctx.summary.holdsKind(K.SET) || ctx.summary.holdsKind(K.MAP) ||
-          ((argKind & TAGS & ~NULL_BITS) !== (TAGS & ~NULL_BITS) && (hasTag(argKind, K.SET) || hasTag(argKind, K.MAP))))
-        const iteratedIR = mayIterate && ctx.core.emit['__iter_arr'] ? ['block', ['result', 'f64'],
-          ['local.set', `$${src}`, asF64(emit(['()', '__iter_arr', ['__raw_local', src]]))], fromArrIR] : null
-        const arrayLikeIR = null
-        const objectKinds = ['i32.or', isKind(PTR.OBJECT), isKind(PTR.HASH)]
-        const iterableKinds = ['i32.or', isKind(PTR.SET), isKind(PTR.MAP)]
-        let objectArm = null
-        if (iteratedIR && arrayLikeIR) objectArm = ['if', ['result', 'f64'], iterableKinds, ['then', iteratedIR], ['else', arrayLikeIR]]
-        else objectArm = iteratedIR ?? arrayLikeIR
-        const objectTest = iteratedIR && arrayLikeIR ? ['i32.or', objectKinds, iterableKinds] : iteratedIR ? iterableKinds : arrayLikeIR ? objectKinds : null
+        // Built before emit(lenExpr), like fromArrIR and copyTypedIR (the closure-capture hazard above).
+        const lists = [], becomes = (test, value) => lists.push(['if', test, ['then', ['local.set', `$${src}`, value]]])
+        if (collections) becomes(['i32.or', isKind(PTR.SET), isKind(PTR.MAP)], asF64(emit(['()', '__iter_arr', ['__raw_local', src]])))
+        if (objects) becomes(['i32.eqz', ['i32.and', ['i32.shl', ['i32.const', 1], ['call', '$__ptr_type', srcBits]],
+          ['i32.const', 1 << PTR.ATOM | 1 << PTR.STRING | 1 << PTR.BIGINT | 1 << PTR.ARRAY | 1 << PTR.TYPED | 1 << PTR.BUFFER]]], ['f64.reinterpret_i64', listOf(argKind, srcBits)])
+        const listed = lists.length ? [['if', ['f64.ne', ['local.get', `$${src}`], ['local.get', `$${src}`]], ['then', ...lists]]] : []
         const copied = ['i32.or', isKind(PTR.ARRAY), ['i32.or', isKind(PTR.TYPED), isKind(PTR.BUFFER)]]
         return typed(['block', ['result', 'f64'],
           ['local.set', `$${src}`, asF64(emit(lenExpr))],
           ...pre,
+          ...listed,
           ['if', ['result', 'f64'],
-            ['i32.or', ['f64.eq', ['local.get', `$${src}`], ['local.get', `$${src}`]],
-              ['i32.eqz', objectTest ? ['i32.or', copied, objectTest] : copied]],
+            ['i32.or', ['f64.eq', ['local.get', `$${src}`], ['local.get', `$${src}`]], ['i32.eqz', copied]],
             ['then', sizeIR],
             ['else', ['if', ['result', 'f64'], isKind(PTR.ARRAY),
               ['then', fromArrIR],
-              ['else', ['if', ['result', 'f64'], isKind(PTR.TYPED),
-                ['then', copyTypedIR],
-                ['else', objectArm ? ['if', ['result', 'f64'], isKind(PTR.BUFFER), ['then', viewIR], ['else', objectArm]] : viewIR]]]]]]], 'f64')
+              ['else', ['if', ['result', 'f64'], isKind(PTR.TYPED), ['then', copyTypedIR], ['else', viewIR]]]]]]], 'f64')
       }
       // (source, byteOffset[, length]): a buffer is viewed from that offset, to its end
       // or for that many elements (InitializeTypedArrayFromArrayBuffer, `__ta_view`);
@@ -770,9 +793,11 @@ export default (ctx) => {
       // A Set or a Map iterates, any other object is an array-like (23.2.5.1
       // steps 6-8); both land in a fresh array the copy takes from there.
       if ((srcType === VAL.SET || srcType === VAL.MAP) && fromArrayOf.has(name))
-        return fromArrayOf.get(name)(callNode('__iter_arr', lenExpr))
+        return fromArrayOf.get(name)(callNode('__iter_arr', lenExpr), ctx.summary.at(ctx.func.current).listElemOf(lenExpr))
       if ((srcType === VAL.OBJECT || srcType === VAL.HASH) && fromArrayOf.has(name))
-        return fromArrayOf.get(name)(callNode('Array.from', lenExpr))
+        return fromArrayOf.get(name)(callNode('Array.from', lenExpr), ANY)
+      // (a Date and a regular expression have no length)
+      if (srcType === VAL.DATE || srcType === VAL.REGEX) return ctx.core.emit[`new.${name}`]([',', lenExpr, [null, 0]])
       if (srcType == null && fromArrayOf.has(name)) return runtimeSource(lenExpr)
       // Normal: allocate fresh typed array (lenExpr is numeric size). Header stores byteLen.
       // The size is ToIndex: NaN is 0, a fraction truncates, and a negative or a
@@ -1472,8 +1497,11 @@ export default (ctx) => {
       // Resolve the receiver's descriptor once; the load reads dataOff/byteLen from it.
       const desc = tempI32('dvD'), receiver = dvDescriptor(dv)
       const offset = dvArgument(off), endian = dvArgument(leNode), extras = ignoredArguments(ignored)
-      const fin = (body) => typed(['block', ['result', 'f64'],
-        ['local.set', `$${desc}`, receiver], offset.setup, endian.setup, ...extras, asF64(body)], 'f64')
+      const fin = (body) => {
+        const out = typed(['block', ['result', 'f64'],
+          ['local.set', `$${desc}`, receiver], offset.setup, endian.setup, ...extras, asF64(body)], 'f64')
+        return rt === 'i64' ? rawBigInt(out) : out
+      }
       const addr = ['i32.add', dvDataOff(desc), dvIndexChecked(offset.node, sz, dvViewSize(desc), offset.value)]
 
       // Convert a wasm-typed raw value back into the f64 ABI return. Float reads
@@ -1709,7 +1737,7 @@ export default (ctx) => {
       }
       return copyArray(src, fl, elemHint)
     }
-    fromArrayOf.set(name, (src) => fromArray(src, { et: elemType, isF16: name === 'Float16Array', isClamped: name === 'Uint8ClampedArray' }))
+    fromArrayOf.set(name, (src, elemHint) => fromArray(src, { et: elemType, isF16: name === 'Float16Array', isClamped: name === 'Uint8ClampedArray' }, elemHint))
     ctx.core.emit[`${name}.from`] = (src, mapFn, thisArg) => {
       setLinkDemand('typedarray')
       if (name === 'Float16Array') setLinkDemand('f16')
@@ -1733,7 +1761,7 @@ export default (ctx) => {
       if (tagOf(kind) === K.TYPED && !isNullable(kind) && typedElemKind(kind) === (bigint ? BIGINT : NUMBER)) return ctx.core.emit[`new.${name}`](src)
       ctx.module.include('array')
       const t = tagOf(kind)
-      return fromArray(callNode('Array.from', src), fl, t === K.STRING ? STRING : t === K.TYPED ? view.elemOfKind(kind) : null)
+      return fromArray(callNode('Array.from', src), fl, t === K.TYPED ? view.elemOfKind(kind) : view.listElemOf(src))
     }
   }
 
@@ -1821,15 +1849,26 @@ export default (ctx) => {
   // source of another kind or a plain array converts element by element.
   // A negative offset or a source past the receiver's end throws the
   // RangeError of 23.2.3.26.
-  ctx.core.stdlib['__typed_set_rt'] = `(func $__typed_set_rt (param $dst i64) (param $src i64) (param $off i32)
-    (local $n i32) (local $i i32) (local $k i32)
-    (local.set $n (call $__len (local.get $src)))
-    (if (i32.or (i32.lt_s (local.get $off) (i32.const 0))
-          (i32.gt_u (i32.add (local.get $off) (local.get $n)) (call $__len (local.get $dst))))
+  ctx.core.stdlib['__typed_set_rt'] = () => {
+    const bigint = representationProgramHasBigint(ctx), slot = `(call $${bigint ? '__typed_idx_tagged' : '__typed_idx'} (local.get $src) (local.get $i))`
+    const bits = `(i64.reinterpret_f64 ${slot})`
+    return `(func $__typed_set_rt (param $dst i64) (param $src i64) (param $off i32)
+    (local $n i32) (local $i i32) (local $k i32) (local $t i32)
+    (if (i32.lt_s (local.get $off) (i32.const 0)) (then ${throwWat('setOffset')}))
+    ;; (a Number is no pointer)
+    (local.set $t (select (i32.const -1) (call $__ptr_type (local.get $src))
+      (f64.eq (f64.reinterpret_i64 (local.get $src)) (f64.reinterpret_i64 (local.get $src)))))
+    (if (i32.eqz (i32.or (i32.eq (local.get $t) (i32.const ${PTR.ARRAY})) (i32.eq (local.get $t) (i32.const ${PTR.TYPED}))))
       (then
-        (global.set $__jz_last_err_bits (i64.reinterpret_f64 (f64.const ${errorCodeLiteral(ERR.TYPED_SET_OFFSET)})))
-        (throw $__jz_err (f64.const ${errorCodeLiteral(ERR.TYPED_SET_OFFSET)}))))
-    (if (i32.and (i32.eq (call $__ptr_type (local.get $src)) (i32.const ${PTR.TYPED}))
+        (if (call $__is_nullish (local.get $src)) (then (call $__throw_property_nullish) (unreachable)))
+        (local.set $src (call $__list_of (local.get $src) (local.get $t)))
+        (local.set $t (i32.const ${PTR.ARRAY}))))
+    ${bigint ? `;; Numbers and BigInts do not mix (23.2.3.26.1)
+    (if (i32.eq (local.get $t) (i32.const ${PTR.TYPED})) (then (if (i32.and (i32.xor (call $__ptr_aux (local.get $dst)) (call $__ptr_aux (local.get $src))) (i32.const ${TYPED_ELEM_BIGINT_FLAG}))
+      (then ${throwWat('mixed')}))))` : ''}
+    (local.set $n (call $__len (local.get $src)))
+    (if (i32.gt_u (i32.add (local.get $off) (local.get $n)) (call $__len (local.get $dst))) (then ${throwWat('setOffset')}))
+    (if (i32.and (i32.eq (local.get $t) (i32.const ${PTR.TYPED}))
           (call $__typed_same_bytes (call $__ptr_aux (local.get $dst)) (call $__ptr_aux (local.get $src))))
       (then
         (local.set $k (call $__typed_shift (i32.and (call $__ptr_aux (local.get $dst)) (i32.const 7))))
@@ -1839,9 +1878,51 @@ export default (ctx) => {
     (block $done (loop $more
       (br_if $done (i32.ge_u (local.get $i) (local.get $n)))
       (drop (call $__typed_set_idx (local.get $dst) (i32.add (local.get $off) (local.get $i))
-        (call $__typed_idx (local.get $src) (local.get $i))))
+        ${bigint ? `(call $__typed_value (local.get $dst) ${bits})` : `(call $__list_num ${bits})`}))
       (local.set $i (i32.add (local.get $i) (i32.const 1)))
       (br $more))))`
+  }
+
+  // ToNumber of an element as its list stores it: a hole is undefined. Where the program links no conversion of text and
+  // objects, an atom converts, and text or an object the host put there throws rather than read as NaN.
+  ctx.core.stdlib['__list_num'] = () => {
+    const get = '(f64.reinterpret_i64 (local.get $v))', is = (atom) => `(i64.eq (local.get $v) (i64.const ${atom}))`
+    return `(func $__list_num (param $v i64) (result f64)
+    ${ctx.core.includes.has('__to_num') ? `(if (result f64) ${is(TOMB_NAN)} (then (f64.const nan)) (else (call $__to_num (local.get $v))))` : `(if (f64.eq ${get} ${get}) (then (return ${get})))
+    (if ${is(TRUE_NAN)} (then (return (f64.const 1))))
+    (if (i32.or ${is(FALSE_NAN)} ${is(NULL_NAN)}) (then (return (f64.const 0))))
+    (if (i32.eqz (i32.or (i32.or ${is(UNDEF_NAN)} ${is(TOMB_NAN)}) ${print(numberNanIR(['f64.reinterpret_i64', ['local.get', '$v']]))})) (then ${throwWat('notNumbers')}))
+    (f64.const nan)`})`
+  }
+
+  // The array of what a value that is no array and no typed array lists by a length and whole-number keys (ECMA-262 7.3.18):
+  // text's units, an object's elements. A value of any other kind (`$t`: its pointer's kind) lists nothing: 0, in which no
+  // reader of an array finds an element.
+  ctx.core.stdlib['__list_of'] = () => {
+    const text = listsText(), objects = listsObjects()
+    const is = (kinds) => kinds.map(k => `(i32.eq (local.get $t) (i32.const ${k}))`).reduce((a, b) => `(i32.or ${a} ${b})`)
+    const strange = text ? '' : `(if ${is([PTR.STRING])} (then ${throwWat('notNumbers')}))`
+    if (!text && !objects) return `(func $__list_of (param $v i64) (param $t i32) (result i64) ${strange} (i64.const 0))`
+    const listed = [...(text ? [PTR.STRING] : []), ...(objects ? [PTR.OBJECT, PTR.HASH] : []), ...(objects && ctx.linkDemand.external ? [PTR.EXTERNAL] : [])]
+    const either = (type, ofText, ofObject) => !objects ? ofText : !text ? ofObject : `(if (result ${type}) ${is([PTR.STRING])} (then ${ofText}) (else ${ofObject}))`
+    return `(func $__list_of (param $v i64) (param $t i32) (result i64)
+    (local $n i32) (local $i i32) (local $out i32)${objects ? ' (local $len f64)' : ''}
+    ${strange}
+    (if (i32.eqz ${is(listed)}) (then (return (i64.const 0))))
+    (local.set $n ${either('i32', '(call $__str_len (local.get $v))', `(block (result i32)
+      (local.set $len (call $__to_num (i64.reinterpret_f64 (call $__length.value (local.get $v)))))
+      (select (i32.trunc_sat_f64_s (local.get $len)) (i32.const 0) (f64.gt (local.get $len) (f64.const 0))))`)})
+    (call $__dense_check (local.get $n))
+    (local.set $out (call $__alloc_hdr (local.get $n) (local.get $n)))
+    (block $done (loop $more
+      (br_if $done (i32.ge_s (local.get $i) (local.get $n)))
+      (f64.store (i32.add (local.get $out) (i32.shl (local.get $i) (i32.const 3)))
+        ${either('f64', '(call $__str_idx (local.get $v) (local.get $i))',
+          '(f64.reinterpret_i64 (call $__dyn_get_any_t (local.get $v) (i64.reinterpret_f64 (f64.convert_i32_s (local.get $i))) (local.get $t)))')})
+      (local.set $i (i32.add (local.get $i) (i32.const 1)))
+      (br $more)))
+    (i64.reinterpret_f64 (call $__mkptr (i32.const ${PTR.ARRAY}) (i32.const 0) (local.get $out))))`
+  }
 
   /** Emit the real data byte-address for a typed array IR node.
    *  Owned: low 32 bits of the NaN-box (or the unboxed local directly).
@@ -3179,23 +3260,14 @@ export default (ctx) => {
       : ['block', ['result', 'f64'], ...pre, ...take, guard(elem(STORE[et], off, i32val)), ['local.get', `$${vt}`]], void_ ? 'void' : 'f64')
   }
 
-  // An Array's slot as the Number ToNumber makes of it, by what the summary
-  // knows of the array's elements: a Number as it is, a nullish or boolean atom
-  // converted in place, a string or an object by the full conversion. A slot of
-  // unknown kind (a host array) takes the full conversion where the program
-  // links it already, else in place, every other box NaN.
-  const arraySlotNumber = (src, slot, elemHint = null) => {
-    const view = ctx.summary.at(ctx.func.current), k = view.kindOfExpr(src)
-    const el = elemHint ?? (tagOf(k) === K.ARRAY ? view.elemOfKind(k) : null)
+  // An Array's slot as the Number ToNumber makes of it, by the kind of the array's elements (`listElemOf`): a Number as it is, a
+  // nullish or boolean atom converted in place, anything else by the conversion of a box.
+  const arraySlotNumber = (src, slot, el = ctx.summary.at(ctx.func.current).listElemOf(src)) => {
     if (el === NUMBER) return slot
-    const tags = el == null ? 0 : tagsOf(el)
-    const atoms = bitOf(K.NUMBER) | bitOf(K.ABSENT) | bitOf(K.NULLISH) | bitOf(K.BOOL) | bitOf(K.ANY)
-    const full = (tags & ~atoms) !== 0 || ctx.core.includes.has('__to_num')
     const v = temp('tfv')
-    if (full) { ctx.module.include('number'); inc('__to_num') }
-    return full ? ['if', ['result', 'f64'], ['f64.eq', ['local.tee', `$${v}`, slot], ['local.get', `$${v}`]],
-        ['then', ['local.get', `$${v}`]], ['else', ['call', '$__to_num', ['i64.reinterpret_f64', ['local.get', `$${v}`]]]]]
-      : ['block', ['result', 'f64'], ['local.set', `$${v}`, slot], coerceAtomsToNum(typed(['local.get', `$${v}`], 'f64'))]
+    if (!mayBox(el) && !ctx.core.includes.has('__to_num')) return ['block', ['result', 'f64'], ['local.set', `$${v}`, slot], coerceAtomsToNum(typed(['local.get', `$${v}`], 'f64'))]
+    return ['if', ['result', 'f64'], ['f64.eq', ['local.tee', `$${v}`, slot], ['local.get', `$${v}`]],
+      ['then', ['local.get', `$${v}`]], ['else', ['call', elemToNum(el), ['i64.reinterpret_f64', ['local.get', `$${v}`]]]]]
   }
 
   // TypedArray.prototype.set(source, offset = 0). A typed source of the same byte
@@ -3205,13 +3277,16 @@ export default (ctx) => {
   // source reads through __typed_idx. When the receiver's or the source's kind
   // is not static (a channel array's element; sibling-scope decls poisoning the
   // typedElem, as v128const's hoisted `num===16 ? Uint8Array : Uint32Array`
-  // beside a plain `new Uint8Array(16)`), the aux bytes decide at runtime in
-  // __typed_set_rt. Every path throws the RangeError of a negative offset or a
+  // beside a plain `new Uint8Array(16)`), or the source is no array (`__list_of`),
+  // or one of them holds BigInts and the other's elements convert, the aux bytes
+  // decide at runtime in __typed_set_rt. Every path throws the TypeError of a
+  // source that is null or undefined and the RangeError of a negative offset or a
   // source past the receiver's end (23.2.3.26).
   ctx.core.emit['.typed:set'] = (arr, src, offset, ...ignored) => {
     ctx.runtime.throws = true
     const r = resolveElem(arr), s = src === undefined ? null : resolveElem(src)
     const srcKind = src === undefined ? null : typeof src === 'string' ? lookupValType(src) : valTypeOf(src)
+    const view = ctx.summary.at(ctx.func.current)
     const arrT = temp('tsa'), srcT = temp('tss'), off = tempI32('tso')
     const arrIR = typed(['local.get', `$${arrT}`], 'f64'), srcIR = typed(['local.get', `$${srcT}`], 'f64')
     const arrPtr = ['i64.reinterpret_f64', arrIR], srcPtr = ['i64.reinterpret_f64', srcIR]
@@ -3223,7 +3298,10 @@ export default (ctx) => {
       ...positions.setup, ...effects,
       // ToIntegerOrInfinity offset follows evaluation of both arguments.
       ['local.set', `$${off}`, positions.index(0)]]
-    if (!r || (!s && srcKind !== VAL.ARRAY)) {
+    if (!r || (!s && srcKind !== VAL.ARRAY) || (r.isBigInt || s?.isBigInt) && !(s && sameBytes(r, s))) {
+      const el = src === undefined ? NUMBER : view.listElemOf(src)
+      if (mayBox(el)) elemToNum(el)
+      listOf(src === undefined ? NULLISH : view.kindOfExpr(src), srcPtr)
       inc('__typed_set_rt')
       return typed(['block', ['result', 'f64'], ...setup,
         ['call', '$__typed_set_rt', arrPtr, srcPtr, ['local.get', `$${off}`]],
@@ -3233,6 +3311,8 @@ export default (ctx) => {
     const n = tempI32('tsn'), dst = tempI32('tsd'), i = tempI32('tsi')
     const shift = SHIFT[r.et]
     const guard = [
+      // (a negative offset throws ahead of it)
+      ...(view.mayBeNullishExpr(src) ? [['if', ['i32.and', isNullish(srcIR), ['i32.ge_s', ['local.get', `$${off}`], ['i32.const', 0]]], ['then', ['drop', throwTypeErrorIR()]]]] : []),
       ['local.set', `$${n}`, ['call', '$__len', srcPtr]],
       ['if', ['i32.or', ['i32.lt_s', ['local.get', `$${off}`], ['i32.const', 0]],
           ['i32.gt_u', ['i32.add', ['local.get', `$${off}`], ['local.get', `$${n}`]], ['call', '$__len', arrPtr]]],
@@ -4114,10 +4194,7 @@ export default (ctx) => {
       ctx.runtime.throws = true
       inc('__ta_valid')
       const check = ['call', '$__ta_valid', ['i64.reinterpret_f64', recv === arr ? asF64(emit(recv)) : ['local.get', `$${recv}`]]]
-      const type = ir.type && ir.type !== 'void' ? ir.type : null
-      const out = typed(['block', ...(type ? [['result', type]] : []), ...held, check, ir], ir.type)
-      // (a result a tagged consumer takes boxed keeps that recipe, ir/bigint.js deferBigintBox)
-      return ir.bigintBox ? deferBigintBox(out, () => typed(['block', ...(type ? [['result', type]] : []), ...held, check, ir.bigintBox()], ir.type)) : out
+      return behind([...held, check], ir)
     }
     validated.argc = method.argc ?? method.length   // the arguments the dispatch hands it (ctx.js emitArity)
     ctx.core.emit[name] = validated

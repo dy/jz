@@ -37,7 +37,7 @@ import { collectBindings } from './common.js'
 import { invalidateRewrittenBody, invalidateLocalsCache } from '../analyze/body-facts.js'
 import { freshId } from '../../ir.js'
 import { TYPED_ELEM_NAMES } from '../../../layout.js'
-import { K, tagOf, typedAux, UNKNOWN } from '../../summary/kind.js'
+import { K, isTypedArray, tagOf, typedAux, UNKNOWN } from '../../summary/kind.js'
 
 const isArr = Array.isArray
 const VIEW_PROPS = new Set(['length', 'buffer', 'byteOffset', 'byteLength', 'BYTES_PER_ELEMENT'])
@@ -86,7 +86,7 @@ const declared = (params, body) => { const out = collectParamNames(params); coll
 const knownTyped = (view, name) => {
   let k
   try { k = view.kindOfExpr(name) } catch { return false }
-  return k != null && tagOf(k) === K.TYPED && typedAux(k) !== UNKNOWN
+  return k != null && typedAux(k) !== UNKNOWN && isTypedArray(k)
 }
 
 /** Bind the views the guard at `list[at]` proves; the number bound. */

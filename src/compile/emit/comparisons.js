@@ -19,7 +19,7 @@ import { foldIntCompare } from '../../ir/numeric.js'
 import { nonNegIntLiteral, intExprRange } from '../../static.js'
 import { exprType } from '../../type.js'
 import { numLiteralNode } from './bigint.js'
-import { emit, emitIdentitySafe, emitIdentitySafeArms } from './dispatch.js'
+import { emit, emitIdentitySafeArms } from './dispatch.js'
 import { numberOrMissing } from './arithmetic.js'
 import { emitInstanceof } from './instanceof.js'
 import { methodTest, typeofOperand } from './method-presence.js'
@@ -363,6 +363,12 @@ const STRICT_PRIM = new Set([VAL.NUMBER, VAL.BOOL, VAL.STRING, VAL.BIGINT])
 // Its carrier (the atom or the sentinel) keeps the identity for `===`; loose
 // `==` converts the present boolean and rejects the nullish (looseNumberEq).
 const boolOrNullish = (n) => resolveValType(n, valTypeOf, lookupValType) === VAL.BOOL && nullableOperand(n)
+// The kind equality may hold `n` to: strictly, none where it is a choice of a Boolean beside a Number, typed the
+// Number its Boolean converts to, which `===` does not.
+const equalityKind = (n, strict) => boolOrNullish(n) || strict && hasAmbiguousBoolMerge(n) ? null : resolveValType(n, valTypeOf, lookupValType)
+// `n` as strict equality reads it, a Boolean apart from the Number 0 or 1 of its raw bits: in a choice that holds one, or
+// beside a missing value, it is its atom.
+const identityOf = (n) => mayCarryRawBool(n) ? emitIdentitySafeArms(n) : boolOrNullish(n) ? nullableBoolBoxIR(emit(n)) : emit(n)
 
 // A BigInt carrier: its kind, or the plan's closed raw carrier of a binding
 // the body cannot kind; readI64 reads either (a box, a raw i64) as its payload.
@@ -546,20 +552,11 @@ function emitLooseEq(a, b, negate, strict) {
   if (isNullishLit(b)) return nullishOf(a)
   // typeof x == 'string' → compile-time type check (prepare rewrites string to type code)
   const tc = emitTypeofCmp(a, b, eqOp); if (tc) return tc
-  // Strict equality observes identity: a join whose boolean arm would collapse
-  // to a raw 0/1 (mayCarryRawBool) is emitted with that arm boxed to its atom,
-  // so `(c ? true : n) === 1` and the dynamic `__eq_strict` both see a boolean;
-  // a boolean that may be nullish (its raw 0/1 beside a sentinel) enters the
-  // dynamic compare as its atom too (nullableBoolBoxIR), as it would enter any
-  // untyped carrier: `la.has(a) !== lb.has(b)` with one receiver unkinded
-  // compared a raw 1 with the TRUE atom.
-  const identity = (n) => !strict ? emit(n) : mayCarryRawBool(n) ? emitIdentitySafeArms(n) : boolOrNullish(n) ? nullableBoolBoxIR(emit(n)) : emit(n)
-  const va = identity(a), vb = identity(b)
+  const va = strict ? identityOf(a) : emit(a), vb = strict ? identityOf(b) : emit(b)
   const intCmp = foldIntCompare(eqOp, va, vb)
   if (intCmp) return intCmp
   // Keep semantic kinds separate from numeric Boolean coercion.
-  const rawA = boolOrNullish(a) ? null : resolveValType(a, valTypeOf, lookupValType)
-  const rawB = boolOrNullish(b) ? null : resolveValType(b, valTypeOf, lookupValType)
+  const rawA = equalityKind(a, strict), rawB = equalityKind(b, strict)
   const vta = numericVal(rawA)
   const vtb = numericVal(rawB)
   const numA = () => rawA === VAL.BOOL ? toNumF64(a, va) : asF64(va)
@@ -768,15 +765,8 @@ function emitLooseEq(a, b, negate, strict) {
   return negate ? typed(['i32.eqz', eq], 'i32') : eq
 }
 
-// True when `node` is a `?:`/`&&`/`||`/`??` join with a structurally-reachable
-// BOOL arm — even one whose OVERALL static kind never resolved (VT['||'] etc.
-// return null, not NUMBER, when the OTHER arm's kind is itself unprovable,
-// e.g. a dead short-circuit branch referencing an unresolved name). Narrower
-// than hasAmbiguousBoolMerge's own definition would need to become to catch
-// this (that predicate specifically requires the OTHER arm to resolve
-// NUMBER — see emitIdentitySafe's doc comment above) — kept as its own
-// local, single-purpose check rather than widening the shared kind.js
-// predicate every other emission site also gates on.
+// Whether `node` is a choice one side of which is a Boolean, whatever the others are (`true || x` of a name nothing kinds):
+// emitted plainly, that side may be a raw 0 or 1.
 function mayCarryRawBool(node) {
   if (!Array.isArray(node)) return false
   const op = node[0]
@@ -812,29 +802,9 @@ function emitStrictEq(a, b, negate) {
   const sa = sentinelOf(a), sb = sentinelOf(b)
   if (sb) return strictSentinel(a, sb === 'undef')
   if (sa) return strictSentinel(b, sa === 'undef')
-  // Ambiguous BOOL-merge operand(s) (.work/archive/todo.md §deletion-sweep):
-  // kind.js's collapsed static kind for a `?:`/`&&`/`||`/`??` merge with one
-  // BOOL arm and one NUMBER arm is NUMBER (the deliberate benign arithmetic-
-  // context coercion) — trusting it here, either for the differing-class fold
-  // below (`x===false` folding to compile-time FALSE) or the BOOL-vs-unknown
-  // box decision, is exactly the live miscompile this predicate guards: the
-  // collapsed kind can't tell a genuine 0/1 from a coerced false/true. Route
-  // through emitIdentitySafe (which re-emits the merge with its OWN BOOL arm
-  // boxed to its atom, before the raw-bit collapse erases it) and bit-compare
-  // directly — sound for EVERY other-side shape (a proven differing STRING/
-  // OBJECT/etc. other side can still never equal either of the merge's two
-  // possible runtime kinds, so this never loses a real fold, only skips one
-  // that was unsound to take).
-  if (hasAmbiguousBoolMerge(a) || hasAmbiguousBoolMerge(b)) {
-    const va = hasAmbiguousBoolMerge(a) ? emitIdentitySafe(a) : carrierF64(a, emit(a))
-    const vb = hasAmbiguousBoolMerge(b) ? emitIdentitySafe(b) : carrierF64(b, emit(b))
-    const cmp = typed(['i64.eq', ['i64.reinterpret_f64', va], ['i64.reinterpret_f64', vb]], 'i32')
-    return negate ? typed(['i32.eqz', cmp], 'i32') : cmp
-  }
   // Known, differing primitive classes can never be strictly equal — but the
   // operands still evaluate, in order (effectFoldSeq).
-  const strictA = boolOrNullish(a) ? null : resolveValType(a, valTypeOf, lookupValType)
-  const strictB = boolOrNullish(b) ? null : resolveValType(b, valTypeOf, lookupValType)
+  const strictA = equalityKind(a, true), strictB = equalityKind(b, true)
   if (strictA && strictB && strictA !== strictB && (STRICT_PRIM.has(strictA) || STRICT_PRIM.has(strictB)))
     return effectFoldSeq([a, b], emitNum(negate ? 1 : 0))
   // Both sides statically BOOL: compare TRUTH VALUES, not raw bits — a boolean's
@@ -850,16 +820,8 @@ function emitStrictEq(a, b, negate) {
   // even though the loose lowering's ToNumber would equate them. Compare bits:
   // the BOOL side boxes to its atom, the unknown side is compared verbatim.
   if ((strictA === VAL.BOOL) !== (strictB === VAL.BOOL) && (strictA == null || strictB == null)) {
-    // An "unknown" (null) side isn't always genuinely opaque: `true || x`
-    // with `x` unresolved (e.g. dead short-circuit branch on an undeclared
-    // name) resolves neither BOOL nor NUMBER, but the arm actually reached at
-    // runtime (`true`) is still a raw BOOL that needs its atom — see
-    // mayCarryRawBool's own doc comment (audit-#12 BOOL_CARRIER family); a
-    // boolean that may be nullish carries its raw 0/1 beside a sentinel and
-    // needs its atom the same way (nullableBoolBoxIR).
-    const identityOf = (n, vt) => vt === VAL.BOOL ? carrierF64(n, emit(n))
-      : mayCarryRawBool(n) ? emitIdentitySafeArms(n) : boolOrNullish(n) ? nullableBoolBoxIR(emit(n)) : asF64(emit(n))
-    const va = identityOf(a, strictA), vb = identityOf(b, strictB)
+    const bitsOf = (n, vt) => vt === VAL.BOOL ? carrierF64(n, emit(n)) : asF64(identityOf(n))
+    const va = bitsOf(a, strictA), vb = bitsOf(b, strictB)
     const cmp = typed(['i64.eq', ['i64.reinterpret_f64', va], ['i64.reinterpret_f64', vb]], 'i32')
     return negate ? typed(['i32.eqz', cmp], 'i32') : cmp
   }
@@ -965,6 +927,11 @@ const cmpOp = (i32op, f64op, fn) => (a, b) => {
   }
   const boxBeside = numA !== numB && (numA ? bigintMayReach(b, vtb) : bigintMayReach(a, vta))
   if (numA !== numB && !boxBeside) {
+    // Both sides are evaluated before either is converted (ES2024 13.10.1, 7.2.13):
+    // beside a Number on its left, or a literal on its right, a side converts where it
+    // stands, by the reads its own node offers (ir/coerce.js toNumF64).
+    if (numA) return typed([`f64.${f64op}`, asF64(va), toNumF64(b, vb)], 'i32')
+    if (isLit(vb)) return typed([`f64.${f64op}`, toNumF64(a, va), asF64(vb)], 'i32')
     const ta = temp('cmp'), tb = temp('cmp')
     return typed(['block', ['result', 'i32'],
       ['local.set', `$${ta}`, asF64(va)], ['local.set', `$${tb}`, asF64(vb)],

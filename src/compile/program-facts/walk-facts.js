@@ -212,6 +212,10 @@ export function observeNodeFacts(node, f) {
       if (typeof root === 'string') f.dynWriteVars?.add(root)
     }
   }
+  // `f.apply(t, xs)` hands its list on as a spread does, and a bound function what it was bound to beside a call's own
+  // arguments: a rest parameter may read past the slots.
+  const member = op === '.' ? args[1] : op === '[]' && isLiteralStr(args[1]) ? args[1][1] : null
+  if (member === 'apply' || member === 'bind') f.hasSpread = true
   if (op === '[]') {
     const [obj, idx] = args
     if (!isLiteralStr(idx)) { f.anyDyn = true; if (typeof obj === 'string') f.dynVars.add(obj) }
@@ -231,8 +235,7 @@ export function observeNodeFacts(node, f) {
     if (rest && fixedN + 1 > f.maxRestSlots) f.maxRestSlots = fixedN + 1
   } else if (op === '()') {
     const cargs = commaList(args[1])
-    // (`f.apply(null, xs)` of a value hands its list on as a spread does)
-    if (cargs.some(x => Array.isArray(x) && x[0] === '...') || Array.isArray(args[0]) && args[0][0] === '.' && args[0][2] === 'apply') f.hasSpread = true
+    if (cargs.some(x => Array.isArray(x) && x[0] === '...')) f.hasSpread = true
     if (cargs.length > f.maxCall) f.maxCall = cargs.length
     // `replace` hands its function the match, the groups of its pattern, the offset and the string
     if (cargs.length > 1 && Array.isArray(args[0]) && args[0][0] === '.' && (args[0][2] === 'replace' || args[0][2] === 'replaceAll') && !isLiteralStr(cargs[1]))

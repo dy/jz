@@ -818,15 +818,18 @@ test('union inline ownership: every consumer of a returned union reads as JS', (
 // Records in function-local arrays: a class instance or a literal pushed, an
 // element reached through a method's receiver or argument, a binding, or a
 // conditional with a heap instance. Each kernel is carried inline (its
-// element's address is base + i * stride, no element pointer loaded in a loop)
-// and agrees with Node at every level.
+// element's address is base + i * stride, computed each round or stepped beside
+// the counter, no element pointer loaded in a loop) and agrees with Node at every
+// level.
 const recordsCarried = (src) => { compileInProcess(src, { optimize: 'speed' }); return [...ctx.schema.inlineArray].map(sid => ctx.schema.list[sid].join()).join(';') }
+const strides = (loop, n) => new RegExp(`\\(i32\\.mul \\(local\\.get \\$\\S+\\) \\(i32\\.const ${n}\\)\\)|` +
+  `\\(local\\.set (\\$\\S+) \\(i32\\.add \\(local\\.get \\1\\) \\(i32\\.const ${n}\\)\\)\\)`).test(loop)
 const loopShape = (src, fn, stride) => {
   const flat = l => l.replace(/\s+/g, ' ').replace(/ \)/g, ')')
   for (const optimize of [2, 3, 'speed']) {
     const loops = innerLoops(funcWat(compile(src, { wat: true, optimize }), fn)).map(flat)
     ok(!loops.some(l => /\.load (offset=\d+ )?\(i32\.add \(local\.get \$\S+\) \(i32\.shl \(local\.get \$\S+\) \(i32\.const 3\)\)\)/.test(l)), `no element pointer loaded in a loop (optimize:${optimize})`)
-    ok(loops.some(l => new RegExp(`\\(i32\\.mul \\(local\\.get \\$\\S+\\) \\(i32\\.const ${stride}\\)\\)`).test(l)), `an element addressed as base + i * ${stride} (optimize:${optimize})`)
+    ok(loops.some(l => strides(l, stride)), `an element addressed as base + i * ${stride} (optimize:${optimize})`)
   }
 }
 const PARTICLE = `class P {

@@ -13,6 +13,7 @@ import { LAYOUT, PTR, FORWARDING_MASK, atomNanHex, encodePtrHi, STR_INTERN_BIT }
 import { nanboxF64 } from '../abi/index.js'
 import { findBodyStart, isPureIR, hasExpensiveOp, f64Range, cloneIR, valueTruthyIR, numberNanIR, capWord } from '../ir.js'
 import { foldIntCompare, narrowI32, int32Operand, guardedInt32Operand } from '../ir/numeric.js'
+import { changesLeaf } from '../ir/classify.js'
 import { isLeaf, walkAst, nodeEqual } from '../ast.js'
 import { clearFlowRanges, tagFlowRanges } from './int-range.js'
 import { rewriteBy, immediate, WALK, HELPERS, LOADS } from './rules.js'
@@ -41,7 +42,8 @@ const UNDEF_BITS = atomNanHex(2)
  * so the add form keeps the add on its arm of no step. Neither leaves the f64
  * domain. `select` evaluates BOTH arms, so X must be a
  * side-effect-free duplicable leaf (a `local.get`/const); B is the i32 condition,
- * evaluated once (exactly as the convert did). A pure win on latency-bound recurrences;
+ * evaluated once (exactly as the convert did), and after the arms: where it stood ahead of
+ * X (`(x++ < 5) + x`) it must leave X as it is. A pure win on latency-bound recurrences;
  * speed-gated (it adds a const + an arithmetic op — a size↔speed trade) — off at 'size'.
  */
 export function boolConvertToSelect(fn) {
@@ -78,7 +80,7 @@ export function boolConvertToSelect(fn) {
       // `X - bool`, `X + bool`, or (add is commutative) `bool + X`.
       let X = null, B = null
       if (conv(n[2]) && isLeaf(n[1])) { X = n[1]; B = n[2][1] }
-      else if (n[0] === 'f64.add' && conv(n[1]) && isLeaf(n[2])) { X = n[2]; B = n[1][1] }
+      else if (n[0] === 'f64.add' && conv(n[1]) && isLeaf(n[2]) && !changesLeaf(n[1][1], n[2])) { X = n[2]; B = n[1][1] }
       if (X) return ['select', [n[0], cloneIR(X), ['f64.const', 1]], n[0] === 'f64.add' ? ['f64.add', cloneIR(X), ['f64.const', 0]] : cloneIR(X), B]
     }
     return n

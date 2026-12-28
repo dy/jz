@@ -864,7 +864,7 @@ export function paramArrayLike(body, name, _seen = new Set(), params = null, sco
     if (recv === undefined) return at
     return paramArrayLike(body, recv, _seen, params, scope, true)?.grows === false ? ~at : null
   }
-  // (`x.length`, or `x.length | 0` as the plan narrows it: the receiver)
+  // (`x.length`, or the word of it: the receiver)
   const lengthRecv = (b) => {
     if (Array.isArray(b) && b[0] === '|' && Array.isArray(b[2]) && b[2][0] == null && b[2][1] === 0) b = b[1]
     return Array.isArray(b) && b[0] === '.' && b[2] === 'length' && typeof b[1] === 'string' ? b[1] : undefined

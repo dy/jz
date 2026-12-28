@@ -83,6 +83,7 @@ export const ERR = {
   INSTANCEOF_PROTOTYPE: 140,   // `x instanceof f`: f's prototype is not an object
   CLONE_NO_VALUE: 141,         // structuredClone() with no argument
   SYMBOL_TO_STRING: 142,       // ToString(Symbol)
+  LIST_NOT_NUMBERS: 143,       // a typed array made from, or given, a host's list that holds text or an object, in a program that holds no text
 
   // ── 2xx RangeError-class ─────────────────────────────────────────────────
   ARRAY_WITH_INDEX: 200,       // Array.prototype.with — index out of range
@@ -212,6 +213,7 @@ export const ERR_INFO = {
   [ERR.INSTANCEOF_PROTOTYPE]: { name: 'TypeError', message: "Function has non-object prototype 'undefined' in instanceof check" },
   [ERR.CLONE_NO_VALUE]: { name: 'TypeError', message: 'structuredClone requires a value' },
   [ERR.SYMBOL_TO_STRING]: { name: 'TypeError', message: 'Cannot convert a Symbol value to a string' },
+  [ERR.LIST_NOT_NUMBERS]: { name: 'TypeError', message: 'This module converts numbers, booleans and null alone into a typed array: the list holds text or an object' },
   [ERR.BIGINT_DIVIDE_ZERO]: { name: 'RangeError', message: 'Division by zero' },
   [ERR.TO_FIXED_DIGITS]: { name: 'RangeError', message: 'toFixed() digits argument must be between 0 and 100' },
   [ERR.TO_EXPONENTIAL_DIGITS]: { name: 'RangeError', message: 'toExponential() argument must be between 0 and 100' },

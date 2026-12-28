@@ -2170,7 +2170,8 @@ test('Map: has() on a receiver laundered across the export boundary itself', () 
   // has() result, hit or miss, decodes as a genuine boolean rather than a bare 0/1
   // number — is asserted unconditionally; the real hit/miss VALUE is only asserted
   // once `size()` proves the separate bug isn't the reason (`size` reading back
-  // `undefined` is that bug's own signature).
+  // `undefined` is that bug's own signature). Under WASI a Map has nothing to cross
+  // back by and arrives as undefined, which has no method.
   const src = `
     export let mk = () => { let m = new Map(); m.set(7, 1); return m }
     export let sizeOf = (c) => c.size
@@ -2180,6 +2181,7 @@ test('Map: has() on a receiver laundered across the export boundary itself', () 
     const o = `O${optimize || 0}`
     const { exports } = jz(src, { optimize })
     const m = exports.mk()
+    if (onWasi()) { throws(() => exports.probe(m, 7), TypeError, `${o}: no Map arrives`); continue }
     const r = exports.probe(m, 7)
     is(typeof r, 'boolean', `${o}: boundary-round-tripped receiver still decodes has() as a real boolean`)
     if (exports.sizeOf(m) === undefined) continue  // known separate bug (banked) — not this fix's scope
@@ -4561,13 +4563,15 @@ test('object read via a parameter: .length read elsewhere in the same function s
   }
 })
 
-test('object read via a parameter: the STRING-guess WAT-dispatch shape — unproven param gets a probe, call-site-proven param does not', () => {
+test('object read via a parameter: a method call asks for an own member where the program may have given the receiver one', () => {
   // WAT-shape controls (mirror the ARRAY fix's own negative control): whether
   // the compiler inserts an own-property shadow probe (__dyn_get_expr) around
-  // a `.charCodeAt` call is driven by call-site PROOF, not by usage syntax.
-  // Both programs below have a closure elsewhere (`useCallback`) so the probe
-  // machinery (ctx.closure.call) is actually available in both — isolating
-  // the one variable under test: is `s` proven STRING at the call site or not.
+  // a `.charCodeAt` call is driven by what the calls hand over and what the
+  // program stores under the name, not by usage syntax. Each program below has
+  // a closure elsewhere (`useCallback`), so the probe machinery
+  // (ctx.closure.call) is available in all: `s` is a string by its call site,
+  // a value of any kind nothing holds the name of, or one an array with a
+  // `charCodeAt` of its own may be.
   const provenSrc = `
     function firstCode(s) { return s.charCodeAt(0) }
     function useCallback(f) { return f(1) }
@@ -4582,12 +4586,26 @@ test('object read via a parameter: the STRING-guess WAT-dispatch shape — unpro
       return useCallback((y) => y + 1) + firstCode(x)
     }
   `
+  const ownSrc = `
+    function firstCode(s) { return s.charCodeAt(0) }
+    function useCallback(f) { return f(1) }
+    const own = [7]
+    own.charCodeAt = (i) => own[i] + 1
+    export function main(x) {
+      return useCallback((y) => y + 1) + firstCode(x || own)
+    }
+  `
   const extractBody = (wat) => funcWat(wat, 'firstCode')
   const provenBody = extractBody(String(compile(provenSrc, { optimize: false, wat: true })))
   const unprovenBody = extractBody(String(compile(unprovenSrc, { optimize: false, wat: true })))
   ok(!/__dyn_get_(?:expr|any)/.test(provenBody), 'O0: a call-site-proven (paramReps) string param keeps direct STRING dispatch — no shadow probe inserted')
   ok(/ccbase/.test(provenBody), 'O0: the proven param still reaches the SSO/heap charCodeAt fast decoder')
-  ok(/__dyn_get_(?:expr|any)/.test(unprovenBody), 'O0: an unproven param (no call-site proof, methodEvidence retired) DOES get the own-property shadow probe — confirms the fix changes real codegen, not vacuously')
+  ok(!/__dyn_get_(?:expr|any)/.test(unprovenBody) && /__throw_not_callable/.test(unprovenBody), 'O0: a param of any kind asks whether it is a string, and for no own member: the program gives none that name')
+  ok(/__dyn_get_(?:expr|any)/.test(extractBody(String(compile(ownSrc, { optimize: false, wat: true })))), 'O0: a param an array with its own `charCodeAt` reaches gets the own-property shadow probe')
+  for (const optimize of levels(false, 2, 3)) {
+    const { main } = jz(ownSrc, { optimize }).exports
+    is([main('ab'), main('')], [99, 10], `O${optimize || 0}: the string's own code, the array's own member`)
+  }
 })
 
 test('closed computed-dispatch table: a member forwarded into a named function gets its param proven from the table\'s own callers (positive) vs stays runtime-dispatched once the table escapes (negative control)', () => {
@@ -4631,8 +4649,8 @@ test('closed computed-dispatch table: a member forwarded into a named function g
   `
   const closedWat = String(compile(closedSrc, { optimize: false, wat: true }))
   const escapedWat = String(compile(escapedSrc, { optimize: false, wat: true }))
-  ok(!/__dyn_get_(?:expr|any)/.test(funcWat(closedWat, 'push2')), "O0: push2's buf param, forwarded through a closed HANDLER table member reached only by computed dispatch, keeps direct array codegen — no shadow probe")
-  ok(/__dyn_get_(?:expr|any)/.test(funcWat(escapedWat, 'push2')), 'O0: identical shape, but HANDLER also reaches the host — push2 stays runtime-dispatched, confirms the fix never guesses through an unsafe receiver')
+  ok(!/__dyn_get_(?:expr|any)|__throw_not_callable/.test(funcWat(closedWat, 'push2')), "O0: push2's buf param, forwarded through a closed HANDLER table member reached only by computed dispatch, keeps direct array codegen — no shadow probe, no test of its kind")
+  ok(/__throw_not_callable/.test(funcWat(escapedWat, 'push2')), 'O0: identical shape, but HANDLER also reaches the host — push2 asks at run time whether its buf is an array, confirms the fix never guesses through an unsafe receiver')
   for (const optimize of levels(false, 2, 3)) {
     is(jz(closedSrc, { optimize }).exports.main(), 2, `O${optimize || 0}: closed-table computed dispatch still computes the correct value (push2 pushes 5 then 6)`)
   }

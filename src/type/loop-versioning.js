@@ -17,7 +17,7 @@ import { isReassigned, ASSIGN_OPS as WRITE_OPS, walkAst, someDeep, nodeKey, node
 import { ctx, getFactStore } from '../ctx.js'
 import { isNullable } from '../summary/kind.js'
 import { repOf, keptLen, intCertainOf } from '../reps.js'
-import { typedStorageNameCtor } from '../typed-context.js'
+import { typedStorageNameCtor, ownTypedMember } from '../typed-context.js'
 import { typedElemCtor, keepsTypedLength } from '../typed-provenance.js'
 import { intLiteralValue, intExprRange, constIntExpr, counterInit } from '../static.js'
 import {
@@ -65,7 +65,7 @@ export function stableLoopNames(body, cond, step) {
  *  ctor — the tracker applies the same multi-def invalidation to both. */
 export function typedStaticLen(rhs) {
   if (Array.isArray(rhs) && rhs[0] === '()' && Array.isArray(rhs[1]) && rhs[1][0] === '.' &&
-      keepsTypedLength(rhs[1][2])) return typedStaticLen(rhs[1][1])
+      keepsTypedLength(rhs[1][2])) return ownTypedMember(ctx.summary, rhs[1][2]) === null ? typedStaticLen(rhs[1][1]) : null
   const ctor = typedElemCtor(rhs)
   if (!ctor || !ctor.endsWith('Array')) return null
   const args = rhs[2]

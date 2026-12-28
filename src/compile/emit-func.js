@@ -1,12 +1,12 @@
 import { DBG_INVARIANTS, assertCtxInvariants } from '../debug.js'
 import { plannedTypedStorageInfo } from './typed-storage-plan.js'
 import parseWat from 'watr/parse'
-import { ctx, PTR, LAYOUT } from '../ctx.js'
+import { ctx } from '../ctx.js'
 import { VAL } from '../reps.js'
-import { i64Hex, typedElemAux, TYPED_ELEM_VIEW_FLAG } from '../../layout.js'
+import { typedElemAux, TYPED_ELEM_VIEW_FLAG } from '../../layout.js'
 import { STRIDE } from '../../module/typedarray/elem-tables.js'
 import {
-  typed, asF64, asI32, ptrTypeEq, undefExpr,
+  typed, asF64, asI32, undefExpr,
   isUndef, isGlobal, boxedAddr, dollar, tcoTailRewrite, writeVar,
 } from '../ir.js'
 import { core, isNullable, K, tagOf } from '../summary/kind.js'
@@ -18,7 +18,7 @@ import { emitResult } from './emit/statements.js'
 import { dropUnreadFieldCaches } from './emit/field-caches.js'
 import { emitCharDecompPrologue, fillStringDecls } from '../abi/string.js'
 import { recordParamClosureDefault, recordDirectReturnClosure } from './dyn-closure-tables.js'
-import { enterFunc, emitPreboxedLocalInits, placePreboxedLocalInits } from './func-entry.js'
+import { enterFunc, declareLocals, emitPreboxedLocalInits, placePreboxedLocalInits } from './func-entry.js'
 import { isBoundaryWrapped } from './boundary-wrap.js'
 import { hoistUnionCursorUnbox } from './coercion-hoist.js'
 import { isExported } from './func-exports.js'
@@ -247,23 +247,6 @@ export function emitFunc(func, functionPlan, programFacts, arrayGlobals) {
     // populated. Globals are readable at entry, so nothing precedes them.
     if (ctx.func.charDecomp) for (const dec of ctx.func.charDecomp.values())
       if (dec.global) inits.push(...emitCharDecompPrologue(dec))
-    // Hoisted method-override probes (emit.js tryGenericEmitter): the probe's
-    // answer is loop-invariant for a stable-global receiver — resolve it once.
-    // Mirrors sidecarOverride's arm: primitives (real numbers, strings) can
-    // never carry an own override, so only NaN-boxed non-STRING receivers probe.
-    if (ctx.func.probeHoist) for (const ph of ctx.func.probeHoist.values()) {
-      const g = () => ['i64.reinterpret_f64', ph.recvIR()]
-      inits.push(
-        ['local.set', `$${ph.ovr}`, ['if', ['result', 'f64'],
-          ['i32.and',
-            ['f64.ne', ph.recvIR(), ph.recvIR()],
-            ['i64.ne',
-              ['i64.and', g(), ['i64.const', i64Hex(BigInt(LAYOUT.TAG_MASK) << BigInt(LAYOUT.TAG_SHIFT))]],
-              ['i64.const', i64Hex(BigInt(PTR.STRING) << BigInt(LAYOUT.TAG_SHIFT))]]],
-          ['then', ['f64.reinterpret_i64', ['call', '$__dyn_get_expr', g(), ph.keyIR()]]],
-          ['else', undefExpr()]]],
-        ['local.set', `$${ph.is}`, ptrTypeEq(['local.get', `$${ph.ovr}`], PTR.CLOSURE)])
-    }
     // A parameter every call passes one placed array (compile/fixed-memory.js
     // planStaticLocals) takes its static address at entry: the engine reads
     // the constant, the passes that reason about parameters the parameter.
@@ -288,7 +271,7 @@ export function emitFunc(func, functionPlan, programFacts, arrayGlobals) {
     dropUnreadFieldCaches(stmts)
     const cursorUnboxInits = hoistUnionCursorUnbox(stmts, func)
     const paramInits = collectParamInits()
-    for (const [l, t] of ctx.func.locals) fn.push(['local', dollar(l), t])
+    declareLocals(fn)
     // I: Skip trailing fallback when last statement is return (unreachable code)
     const lastStmt = stmts.at(-1)
     const endsWithReturn = lastStmt && (lastStmt[0] === 'return' || lastStmt[0] === 'return_call')
@@ -303,7 +286,7 @@ export function emitFunc(func, functionPlan, programFacts, arrayGlobals) {
   } else if (multi) {
     const values = emitVoid(['return', body])
     const paramInits = collectParamInits()
-    for (const [l, t] of ctx.func.locals) fn.push(['local', dollar(l), t])
+    declareLocals(fn)
     fn.push(...boxedParamInits, ...paramInits, ...preboxedLocalInits, ...values, ['unreachable'])
   } else {
     const ir = emitResult(body)
@@ -312,7 +295,7 @@ export function emitFunc(func, functionPlan, programFacts, arrayGlobals) {
     // a direct-return closure factory, no defaulted-param indirection needed.
     recordDirectReturnClosure(name, ir)
     const paramInits = collectParamInits()
-    for (const [l, t] of ctx.func.locals) fn.push(['local', dollar(l), t])
+    declareLocals(fn)
     fn.push(...boxedParamInits, ...paramInits, ...preboxedLocalInits, tcoTailRewrite(ir, sig.results[0]))
   }
 

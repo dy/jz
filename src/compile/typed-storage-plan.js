@@ -1,8 +1,8 @@
 import { ctorFromElemAux, typedElemAux, TYPED_ELEM_VIEW_FLAG, TYPED_ELEM_ANY_VIEW_FLAG } from '../../layout.js'
 import { VAL } from '../reps.js'
-import { summaryTypedCtor } from '../typed-context.js'
+import { summaryTypedCtor, ownTypedMember } from '../typed-context.js'
 import {
-  TYPED_SOURCE_NAME, TYPED_SOURCE_CALL, TYPED_SOURCE_FIELD, TYPED_SOURCE_INDEX,
+  TYPED_SOURCE_NAME, TYPED_SOURCE_CALL, TYPED_SOURCE_FIELD, TYPED_SOURCE_INDEX, TYPED_SOURCE_OWN,
   typedCtorName, typedCtorBase, typedCtorView, typedStorageCtor,
 } from '../typed-provenance.js'
 
@@ -42,6 +42,7 @@ const resolvePlanSource = (kind, a, b, _node, data) => {
   if (kind === TYPED_SOURCE_FIELD) return typeof a === 'string' && typeof b === 'string'
     ? data.fieldKeys.get(a + '\0' + b) ?? null : null
   if (kind === TYPED_SOURCE_INDEX) return typeof a === 'string' ? arrayElemCtor(data, a) : null
+  if (kind === TYPED_SOURCE_OWN) return ownTypedMember(data.program.summary, a)
   return null
 }
 
@@ -88,6 +89,7 @@ const programFacts = ctx => {
       if (func.sig && func.sig.ptrKind === VAL.TYPED && func.sig.ptrAux != null)
         program.calls.set(func.name, ctorFromElemAux(func.sig.ptrAux))
     }
+    program.summary = ctx.summary
     program.hasTypedFields = ctx.summary?.hasTypedFields === true
     program.initialized = true
   }

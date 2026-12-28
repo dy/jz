@@ -1,7 +1,7 @@
 import { ctorFromElemAux } from '../layout.js'
 import { VAL } from './reps.js'
 import {
-  TYPED_SOURCE_NAME, TYPED_SOURCE_CALL, TYPED_SOURCE_FIELD, TYPED_SOURCE_INDEX,
+  TYPED_SOURCE_NAME, TYPED_SOURCE_CALL, TYPED_SOURCE_FIELD, TYPED_SOURCE_INDEX, TYPED_SOURCE_OWN,
   typedStorageCtor, typedStorageFact,
 } from './typed-provenance.js'
 
@@ -23,6 +23,9 @@ const EMPTY_MAPS = []
  *  lowering that must agree with it both end here. */
 export const summaryTypedCtor = (ctx, expr) => ctx.summary?.at(ctx.func.current).typedCtorOfExpr(expr) ?? null
 
+/** The name `method` where some typed array may hold a member of its own under it, else null. */
+export const ownTypedMember = (summary, method) => summary?.memberMayBeOwnOn(method, VAL.TYPED) === true ? method : null
+
 /** A name's typed constructor from the ambient fact channels, in priority order:
  *  the transient overlay (unless `overlay` is false), the function's typed-element
  *  map, its local rep, then — for a name of the module — the module global's, which
@@ -40,6 +43,7 @@ export function typedStorageNameCtor(ctx, name, localNames, overlay = true) {
 export function typedStorageFactFromName(ctx, expr, resolveName) {
   const resolve = (kind, a, b) => {
     if (kind === TYPED_SOURCE_NAME) return resolveName(a) ?? null
+    if (kind === TYPED_SOURCE_OWN) return ownTypedMember(ctx.summary, a)
     if (kind === TYPED_SOURCE_CALL) {
       const f = typeof a === 'string' ? ctx.funcs?.map?.get?.(a) : null
       return f?.sig?.ptrKind === VAL.TYPED && f.sig.ptrAux != null
@@ -73,6 +77,7 @@ export function typedStorageCtorFromContext(ctx, expr, options) {
       if (!ambientNames) return null
       return typedStorageNameCtor(ctx, a, options.localNames, options.transientNames !== false)
     }
+    if (kind === TYPED_SOURCE_OWN) return ownTypedMember(ctx.summary, a)
     if (kind === TYPED_SOURCE_CALL) {
       if (options.calls === false || typeof a !== 'string') return null
       const f = ctx.funcs?.map?.get?.(a)

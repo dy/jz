@@ -81,7 +81,6 @@ const objectToStringTagForVal = (obj) => {
 const heapResetIR = () => ctx.scope.globals.has('__heap_reset') ? ['global.get', '$__heap_reset'] : ['i32.const', 0]
 
 export default (ctx) => {
-  ctx.core.emit.__object_rest = (source, ...excluded) => emitDynamicSpread([['...', source]], excluded)
   inc('__mkptr', '__alloc', '__alloc_hdr', '__ptr_offset', '__len', '__ptr_type')
 
   // Object literal: {x: 1, y: 2} → allocate, fill, return pointer with schemaId.
@@ -399,15 +398,7 @@ export default (ctx) => {
     if (ctx.memory.shared) ro = false
     const nullish = requireCoercible(obj)
     if (nullish) return nullish
-    // A function value can carry its own dynamically-added properties in real
-    // JS (`f.x = 1; Object.keys(f)` → ['x']) — jz compiles closures/named
-    // functions straight to WASM funcs with no property bag behind them at
-    // all, so there is nothing to enumerate. Confirmed live as a silent
-    // wrong value (`[]`, not the real own-key list), not a reject — same
-    // function-object-reflection gap, same remedy, as the `.length`/`.name`
-    // reject in prepare/index.js's `.` handler.
-    if ((typeof obj === 'string' ? lookupValType(obj) : valTypeOf(obj)) === VAL.CLOSURE || ctx.summary?.at(ctx.func.current).valOfExpr(obj) === VAL.CLOSURE)
-      err('Object.keys/getOwnPropertyNames on a function value is not supported — jz compiles closures/named functions straight to WASM funcs with no reflectable property bag; jz has no general function-object reflection')
+    refuseFunction(obj, 'Object.keys/getOwnPropertyNames')
     if (isHashTyped(obj)) return ro ? emitHashKeysRO(obj) : emitHashKeys(obj)
     if (arrayValType(obj)) return emitIndexed(obj, 0)
     if (stringValType(obj)) return idxKeys(obj, '__str_len')
@@ -651,6 +642,7 @@ export default (ctx) => {
   ctx.core.emit['Object.values'] = (obj) => {
     const nullish = requireCoercible(obj)
     if (nullish) return nullish
+    refuseFunction(obj, 'Object.values')
     if (stringValType(obj)) {
       inc('__str_idx', '__str_len', '__dense_check')
       const s = temp('osv'), i = tempI32('osvi'), len = tempI32('osvl')
@@ -683,6 +675,7 @@ export default (ctx) => {
   ctx.core.emit['Object.entries'] = (obj) => {
     const nullish = requireCoercible(obj)
     if (nullish) return nullish
+    refuseFunction(obj, 'Object.entries')
     if (stringValType(obj)) {
       inc('__str_idx', '__str_len', '__to_str', '__dense_check')
       const s = temp('oes'), i = tempI32('oesi'), len = tempI32('oesl'), pair = tempI32('oep')
@@ -724,6 +717,7 @@ export default (ctx) => {
     // RequireObjectCoercible(target) — null/undefined is a TypeError.
     const nullish = requireCoercible(target)
     if (nullish) return nullish
+    for (const source of sources) refuseFunction(source, 'Object.assign')
     const targetType = valTypeOf(target)
     if (targetType === VAL.STRING || targetType === VAL.NUMBER || targetType === VAL.BOOL || targetType === VAL.BIGINT)
       err('Object.assign primitive targets require ToObject boxing, which is not supported; pass an object target')
@@ -1015,6 +1009,14 @@ function emitObjectAssignDynamic(target, sources) {
   return typed(['block', ['result', 'f64'], ...body], 'f64')
 }
 
+// A function's own properties are variables of the module, or entries of a table beside it: nothing lists them. What
+// would list them is refused where the function may hold one, as a list without it would be a wrong answer.
+const refuseFunction = (obj, what) => {
+  const view = ctx.summary?.at(ctx.func.current)
+  if (((typeof obj === 'string' ? lookupValType(obj) : valTypeOf(obj)) === VAL.CLOSURE || view?.valOfExpr(obj) === VAL.CLOSURE) && (!view || view.functionHolds(obj)))
+    err(`${what} on a function value is not supported: a function's own properties are not listed`)
+}
+
 // The layout a copy reads a source by, or null where the source may hold a
 // property outside it (an added key the sidecar holds), which the copy reads
 // by its runtime keys.
@@ -1182,6 +1184,7 @@ function mergeSpreadNames(props, sources = spreadSourceSchemas(props)) {
 // emitter; the default takes it here so a nested literal in a source does not
 // bind to the target's name.
 function emitObjectSpread(props, _target = takeLiteralTarget()) {
+  for (const p of props) if (Array.isArray(p) && p[0] === '...') refuseFunction(p[1], 'An object spread')
   // Resolve every spread source's schema. A source with no static schema means
   // its full key set is unknown at compile time, so the merge result must be a
   // HASH (dynamic dict) — a fixed schema would silently drop the source's keys

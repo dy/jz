@@ -19,7 +19,7 @@ import { TYPED_CTORS } from '../../std/typed.js'
 import { createFunction, keyName } from '../../function.js'
 import { argCount, memberUses } from '../../member-uses.js'
 import { CLASS_T, ACCESSOR_GET, ACCESSOR_SET, T, isAccessorSlot, callNode } from '../../ast.js'
-import { asF64, asI64, fromI64, boolBoxIR, boxedPtrTypeEq, isNullish, isUndef, ptrOffsetIR, rawBigInt, unboxBigInt, temp, tempI32, throwCodeIR, throwTypeErrorIR, typed, MAX_CLOSURE_ARITY } from '../../ir.js'
+import { asF64, asI64, fromI64, boolBoxIR, boxedPtrTypeEq, isNullish, isUndef, ptrOffsetIR, rawBigInt, unboxBigInt, temp, tempI32, throwCodeIR, throwTypeErrorIR, typed } from '../../ir.js'
 import { hasDurableReset } from '../../../module/collection/durable.js'
 import { valTypeOf } from '../../kind.js'
 import { VAL } from '../../reps.js'
@@ -253,7 +253,9 @@ const viaDispatcher = (node, call) => {
 
 /** `obj.method(args)` through the class's function; `rest(recv)` dispatches any other receiver. */
 export function classMethodCall(obj, method, args, rest) {
-  if (!classes()) return undefined
+  // (an accessor's slot no call of the program names is called by the emitter's own probe, the classes asked before it:
+  // the function an object's layout holds there, module/core.js slotAccessorRead, emit-assign.js accessorStore)
+  if (!classes() || isAccessorSlot(method) && !memberUses().called.has(method)) return undefined
   const node = callNode(['.', obj, method], ...args), count = argCount(args)
   // an own property is called as the closure it holds, a spread through the ordinary path
   const own = ctx.closure.call && count >= 0
@@ -568,9 +570,7 @@ export function synthesizeClassDispatchers() {
       const args = count < 0 ? [['...', A(0)]] : params(count)
       define(callDispatcher(key, count), Math.abs(count), (e) => e.methods.has(key) ? callNode(e.methods.get(key), R, ...args)
         : e.methods.has(key + ACCESSOR_GET) ? callNode(['.', callNode(e.methods.get(key + ACCESSOR_GET), R), 'call'], R, ...args) : null,
-        // (a receiver of no class calls what it holds through the closure ABI: more arguments than it carries inline
-        // go as the array a spread builds)
-        callNode(['.', R, key], ...(count > MAX_CLOSURE_ARITY ? [['...', ['[', ...args]]] : args)), key)
+        callNode(['.', R, key], ...args), key)
     }
   }
   for (const key of keys) {

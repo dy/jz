@@ -49,6 +49,42 @@ test('alias locals: a copy, and the value again, in one run of statements', () =
   is(teed.left, ['$a', '$k'], 'the read of a local the value went through')
 })
 
+test('alias locals: two rounds of the same steps in one run of statements', () => {
+  // (a loop of two rounds copied out: a write that ends one writing of both begins no other)
+  const step = (...names) => names.map(v => `(local.set $${v} (f64.add (local.get $${v}) (local.get $x)))`).join('\n    ')
+  const twice = merged(AB, rounds(step('a', 'b', 'a', 'b')) + SUM)
+  is(twice.left, ['$a', '$k'], 'the two merge')
+  is((twice.text.match(/"local\.set","\$a"/g) || []).length, 2, 'both steps stay')
+  is(merged(AB, rounds(step('a', 'b', 'b', 'a', 'a', 'b')) + SUM).left, ['$a', '$k'], 'in any order')
+  const three = '(local $a f64) (local $b f64) (local $c f64) (local $k i32)'
+  is(merged(three, rounds(step('a', 'b', 'c', 'a', 'b', 'c')) + `(f64.add ${SUM} (local.get $c))`).left, ['$a', '$k'], 'three of them')
+  is(merged(AB, rounds(step('a', 'b', 'a')) + SUM).left.length, 3, 'a step of one alone keeps them apart')
+})
+
+// Random runs of writes, in a loop and under a test, each function before the merge and after it.
+test('alias locals: random runs of writes', () => {
+  let seed = 7
+  const pick = (n) => (seed = (seed * 48271) % 2147483647) % n
+  const names = ['a', 'b', 'c'], get = (v) => `(local.get $${v})`
+  const values = [() => get(names[pick(3)]), () => get('x'), () => '(f64.const 2)', () => `(f64.add ${get(names[pick(3)])} ${get('x')})`,
+    () => `(f64.add ${get(names[pick(3)])} (f64.const 1))`, () => `(local.tee $${names[pick(3)]} (f64.add ${get(names[pick(3)])} (f64.const 1)))`]
+  // (steps that come in rounds, one name after another, or any writes at all)
+  const inRounds = () => {
+    const step = pick(2) ? '(f64.const 1)' : get('x'), used = names.slice(0, 2 + pick(2)), out = []
+    for (let i = 0, n = used.length * (1 + pick(3)) + (pick(3) ? 0 : 1); i < n; i++) out.push(`(local.set $${used[i % used.length]} (f64.add ${get(used[i % used.length])} ${step}))`)
+    return out
+  }
+  const anyWrites = () => { const out = []; for (let i = pick(6); i >= 0; i--) out.push(`(local.set $${names[pick(3)]} ${values[pick(6)]()})`); return out }
+  const list = () => (pick(4) ? inRounds() : anyWrites()).join(' ')
+  let changed = 0
+  for (let k = 0; k < 400; k++) {
+    const arms = pick(3) ? '' : `(if (i32.and (local.get $k) (i32.const 1)) (then ${list()}) (else ${list()}))`
+    const all = '(f64.add (f64.mul (local.get $a) (f64.const 7)) (f64.add (f64.mul (local.get $b) (f64.const 3)) (local.get $c)))'
+    if (merged('(local $a f64) (local $b f64) (local $c f64) (local $k i32)', rounds(list() + arms) + all).changed) changed++
+  }
+  ok(changed > 100, `${changed} of 400 merged`)
+})
+
 test('alias locals: pairs that hold by other pairs, and fall with them', () => {
   // (the copies a loop's copy takes where it starts and hands back where it ends)
   const round = `(local.set $a2 (local.get $a)) (local.set $b2 (local.get $b))

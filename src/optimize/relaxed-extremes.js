@@ -157,11 +157,11 @@ const boundsOf = (loop, names) => {
   const still = (c) => isArr(c) && c[0] === 'local.get' && typeof c[1] === 'string' && !written.has(c[1]) && !names.made.has(c[1])
   const mend = (op, name) => {
     if (mends.has(op + name)) return mends.get(op + name)
-    const b = ['local.get', name], nan = ['f64x2.ne', b, b], m = { or: names.v128(), clear: null }
-    if (op === 'f64x2.min') pre.push(['local.set', m.or, ['v128.or', ['v128.and', b, ['i64x2.eq', b, SIGN]], nan]])
+    const b = () => ['local.get', name], nan = ['f64x2.ne', b(), b()], m = { or: names.v128(), clear: null }
+    if (op === 'f64x2.min') pre.push(['local.set', m.or, ['v128.or', ['v128.and', b(), ['i64x2.eq', b(), SIGN]], nan]])
     else {
       m.clear = names.v128()
-      pre.push(['local.set', m.clear, ['v128.and', ['i64x2.eq', b, ['v128.const', 'i64x2', '0', '0']], SIGN]], ['local.set', m.or, nan])
+      pre.push(['local.set', m.clear, ['v128.and', ['i64x2.eq', b(), ['v128.const', 'i64x2', '0', '0']], SIGN]], ['local.set', m.or, nan])
     }
     mends.set(op + name, m)
     return m

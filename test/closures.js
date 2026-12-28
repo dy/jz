@@ -586,7 +586,7 @@ test('method: dispatch under host:wasi', () => {
   is(ex.calc(), 23)
 })
 
-// Closure ABI: MAX_CLOSURE_ARITY boundary, static arity errors, argc-aware rest
+// Closure ABI: the MAX_CLOSURE_ARITY boundary, calls past it, argc-aware rest
 
 test('RepresentationPlan: generic closure slots carry Number, Bool, and boxed BigInt distinctly', () => {
   const src = `
@@ -667,15 +667,30 @@ test('arity: a closure past the inline slots widens the closure signature', () =
     }`, { optimize: { sourceInline: false } }).f(), 10, 'nested closure with 9 fixed params')
 })
 
-test('arity err: closure call with 9 args', () => {
-  throws(
-    `export let f = () => {
-      let g = (...r) => r.length, held = g
-      return held(1,2,3,4,5,6,7,8,9)
-    }`,
-    'MAX_CLOSURE_ARITY',
-    'closure call with 9 args should error'
-  )
+// A call may hand over more values than a closure's signature has slots: a rest parameter, `arguments`
+// and a bound function's target count them all, one of fixed parameters drops them past their effects.
+test('arity: a closure is called with any number of arguments', () => {
+  const ten = '1, 2, 3, 4, 5, 6, 7, 8, 9, 10', told = ten.split(', ').map(v => `at(${v})`).join(', ')
+  const src = `let log = ''
+    const at = (v) => { log += v; return v }
+    const rest = (...r) => r.length + ':' + r.join(), few = (a, b) => a + b + ''
+    const all = function () { return arguments.length + ':' + arguments[9] }
+    const bound = rest.bind(null, 100, 200)
+    const tail = (a, b, c, ...r) => a + '|' + c + '|' + r.length + '|' + r[6]
+    const table = [rest, few, all, bound, tail]
+    class A { constructor(n) { this.n = n } sum(...r) { let s = this.n; for (const v of r) s += v; return s + '' } }
+    class B extends A { sum(a, b, c, d, e, f, g, h, i, j) { return 'b' + (a + j + this.n) } }
+    export let call = (k) => { log = ''; const g = table[k]; return g(${told}) + '/' + log }
+    export let spread = (k) => { const g = table[k], xs = [${ten}]; return g(...xs, 11, ...xs) }
+    export let method = (k) => { const o = k ? new A(1) : new B(2); return o.sum(${ten}) }
+    export let own = (k) => { const xs = [0]; if (k) xs.push = (...r) => -r.length; const n = xs.push(${ten}); return n + '/' + xs.join() }
+    export let made = (k) => { const g = (...r) => r.length + k + r[8]; const hold = [g, few]; return hold[k & 1](${ten}) + '' }`
+  const want = oracle(src)
+  for (const optimize of levels(0, 2, true, 3, 'size')) {
+    const e = runHost(src, { optimize })
+    for (let k = 0; k < 5; k++) for (const f of ['call', 'spread']) is(e[f](k), want[f](k), `O${optimize}: ${f}(${k})`)
+    for (let k = 0; k < 2; k++) for (const f of ['method', 'own', 'made']) is(e[f](k), want[f](k), `O${optimize}: ${f}(${k})`)
+  }
 })
 
 test('arity: a top-level function of 9 params used as a value', () => {

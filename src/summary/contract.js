@@ -84,8 +84,9 @@ export function buildResultContracts({ resultOf, funcs, closureCount, closureSet
  *  non-nullish tag, or NUMBER for a result the range channel narrowed to i32
  *  (narrow/results.js commits i32 only for tails it proved numeric; a Boolean
  *  member beside a Number crosses that i32 as 0/1, the range half's own choice).
- *  A Boolean that may be null or undefined names none: its carrier holds the
- *  atoms and the nullish sentinels (the callee boxes each return so), and a
- *  caller reading it as a Boolean boxes by truth, a null as false. */
-export const contractVal = c => tagOf(core(c.kind)) === K.BOOL && (c.kind & NULL_BITS) !== 0 ? null
+ *  A Boolean or a BigInt that may be null or undefined names none: its carrier
+ *  holds the atoms or the boxes and the nullish sentinels (the callee tags each
+ *  return so), and a caller reading it as a Boolean boxes by truth, a null as
+ *  false; one reading it as a BigInt takes the null's bits for one. */
+export const contractVal = c => (c.kind & NULL_BITS) !== 0 && (tagOf(core(c.kind)) === K.BOOL || tagOf(core(c.kind)) === K.BIGINT) ? null
   : valOf(core(c.kind)) ?? (c.carrier === CARRIER.I32 ? VAL.NUMBER : null)

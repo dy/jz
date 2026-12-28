@@ -18,7 +18,6 @@ import { intExprRange } from '../../static.js'
 import { wholeKey, typedIdxProven } from '../../type.js'
 import { emitElementAssign, emitPropertyAssign } from '../emit-assign.js'
 import { withInitializerScope } from '../flow-state.js'
-import { representationBindingWriteAction } from '../representation-plan.js'
 import { plannedTypedStorageCtor } from '../typed-storage-plan.js'
 import { emit, emitIdentitySafe, boolCarrier, toBool, keptAs, buildPlace } from './dispatch.js'
 import { emitArrayViewDef } from '../array-view.js'
@@ -235,8 +234,7 @@ export const assignmentOps = {
     const reserved = Array.isArray(val) && val[0] === '[' && builderCapacity(name) != null
     try { ev = reserved ? numericConstruction(val, ctx.core.emit['[capacity'](name, val.slice(1), val)) : withInitializerScope(selfAccum ? name : null, wrapsOf(name, val), () => tagged && hasAmbiguousBoolMerge(val) ? emitIdentitySafe(val) : emit(val)) }
     finally { if (objectLiteral) ctx.schema.targetStack.pop() }
-    const repAction = representationBindingWriteAction(ctx, name, val)
-    ev = applyBindingWriteAction(ev, val, name, repAction)
+    ev = applyBindingWriteAction(ev, val, name)
     ev = boolCarrier(name, val, ev)
     return writeVar(name, ev, void_, val)
   },

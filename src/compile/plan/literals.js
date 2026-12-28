@@ -1326,7 +1326,6 @@ export const scalarizeFunctionArrayLiterals = () => {
 // .toString, .copyWithin, …) lack a typed emitter — disqualify the candidate.
 
 const _TYPED_SAFE_METHODS = new Set([
-  'set',
   'map', 'filter', 'slice',
   'forEach', 'reduce',
   'indexOf', 'includes', 'find', 'findIndex', 'some', 'every',

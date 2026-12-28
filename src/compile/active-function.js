@@ -89,7 +89,7 @@ export function createActiveFunction({
     zeroInitSeen: null,
     maybeNullish: null,
     numShadow: null,
-    taggedLocals: null,
+    bigintLocals: null,
     boxedResult: false,
     valResult: null,
     valResultMayBeUndefined: false,
@@ -99,7 +99,6 @@ export function createActiveFunction({
     stringDecls: null,   // a string local never written again → the places its declarations left for its decomposition (emit/dispatch.js emitDecl)
     charDecompGlobals: false,
     concatBufs: null,
-    probeHoist: null,
     lenHoist: null,
     collCursors: null,   // a Set's or a Map's for…of cursors by id → their locals (module/collection.js `__coll_next`)
     collSlots: null,     // a statement's Set or Map slot by id → its locals (module/collection.js `__slot_open`)
@@ -180,10 +179,10 @@ export function isInactiveFunction(ctx) {
     frame.flowValBlocked === null && frame.repsFrozen === false && unallocated(frame.p1Predicted) &&
     emptyMap(frame.localValTypesOverlay) && frame.localTypedElemsOverlay === null && frame.externalFieldRefs === null && frame.stagedBindings === null &&
     unallocated(frame.closureAux) && frame.directClosures === null && unallocated(frame.zeroInitSeen) &&
-    unallocated(frame.maybeNullish) && unallocated(frame.numShadow) && unallocated(frame.taggedLocals) &&
+    unallocated(frame.maybeNullish) && unallocated(frame.numShadow) && unallocated(frame.bigintLocals) &&
     frame.boxedResult === false && frame.valResult === null &&
     frame.charDecomp === null && frame.unitNames === null && frame.stringDecls === null && frame.charDecompGlobals === false && frame.concatBufs === null &&
-    frame.probeHoist === null && frame.lenHoist === null && frame.hoistTempDefs === null &&
+    frame.lenHoist === null && frame.hoistTempDefs === null &&
     frame._expect === null &&
     frame._schemaSpecSlow === false && frame._selfAccumConcat === null && frame._wrap === null
 }

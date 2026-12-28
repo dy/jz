@@ -1,7 +1,7 @@
 import { ASSIGN_OPS, MUTATE_OPS, commaList, walkAst } from '../../ast.js'
 import { KIND_UNIVERSE, VAL } from '../../reps.js'
 import { CARRIER } from '../../summary/contract.js'
-import { K as SUMMARY_K, core as summaryCore, hasTag as summaryHasTag, isNullable as summaryNullable, kind as summaryKind, tagOf as summaryTagOf, valOf as summaryVal } from '../../summary/kind.js'
+import { K as SUMMARY_K, core as summaryCore, hasTag as summaryHasTag, isNullable as summaryNullable, kind as summaryKind, oneKind, tagOf as summaryTagOf, valOf as summaryVal } from '../../summary/kind.js'
 import { isExportedIn } from '../func-exports.js'
 
 // RepresentationPlan v2 uses compact scalar facts. The low two bits describe
@@ -180,11 +180,16 @@ export const VALUE_COERCERS = new Set(['Number', 'String', 'Boolean', 'parseInt'
 export const STORAGE_READ_METHODS = new Set(['get', 'pop', 'shift', 'at'])
 export const STORAGE_WRITE_METHODS = new Set(['set', 'add', 'push', 'unshift'])
 
-export const isBigintOrigin = node => Array.isArray(node) && (
+const EXACT_BIGINT = summaryKind(SUMMARY_K.BIGINT)
+/** Whether `node` is a BigInt its own operation makes, in raw bits: a literal, `BigInt(…)`, and the read of what the
+ *  summary (`view`, of the node's scope) knows for a DataView and gives no other answer. A read that may run another
+ *  function of the name, or whose receiver is of several kinds, comes in a box as any call's answer does. */
+export const isBigintOrigin = (node, view) => Array.isArray(node) && (
   node[0] === 'bigint' ||
   (node[0] === '()' && typeof node[1] === 'string' &&
     (node[1] === 'BigInt' || node[1].startsWith('BigInt.'))) ||
-  (node[0] === '()' && Array.isArray(node[1]) && BIGINT_READ_METHODS.has(node[1][2]))
+  (node[0] === '()' && Array.isArray(node[1]) && BIGINT_READ_METHODS.has(node[1][2]) &&
+    view != null && oneKind(view.kindOfExpr(node[1][1])) && view.kindOfExpr(node) === EXACT_BIGINT)
 )
 
 /** name → { params: [string], body } for every `let/const NAME = (…) => BODY`

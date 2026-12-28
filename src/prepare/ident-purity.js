@@ -24,6 +24,7 @@ const addWriteTargets = (n, out, bound) => {
   let t = n[1]
   while (Array.isArray(t) && t[0] === '()' && t.length === 2) t = t[1]
   if (typeof t === 'string' || isPattern(t)) addPatternNames(t, out, bound)
+  else if (Array.isArray(t) && t[0] === '.' && (t[2] === 'call' || t[2] === 'apply')) out.add('.' + t[2])
 }
 // `['[]', items]` is a pattern; `['[]', obj, index]` is an element, which
 // names no binding.
@@ -41,7 +42,8 @@ const addPatternNames = (p, out, bound) => {
 
 const DECLS = new Set(['let', 'const', 'var']), SCOPES = new Set([';', '{}', 'for', 'for await', 'catch'])
 
-/** The names a module or a function writes, itself or in its inner functions.
+/** The names a module or a function writes, itself or in its inner functions; `.call` and `.apply`
+ *  where it stores a member of the name (a function's own one: prepare/handlers.js foldFnCallApply).
  *  An inner function can have its own variable with the same name, and writing to that one doesn't count. */
 export const reassignedNames = (root) => {
   const out = new Set()

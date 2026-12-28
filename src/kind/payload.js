@@ -17,7 +17,7 @@
 import { ctx } from '../ctx.js'
 import { MUTATE_OPS } from '../ast.js'
 import { VAL } from '../reps.js'
-import { K, UNKNOWN, core, paramOf, tagOf } from '../summary/kind.js'
+import { K, core, isTypedArray, paramOf, tagOf } from '../summary/kind.js'
 import { TYPED_ELEM_CODE, TYPED_ELEM_BIGINT_FLAG, TYPED_ELEM_F16_FLAG } from '../../layout.js'
 import { valTypeOf } from './val-type-of.js'
 import { numericArrayExpr } from '../compile/numeric-arrays.js'
@@ -44,7 +44,7 @@ const free = (n, names) => {
     if (n.length !== 3) return false
     const k = core(ctx.summary?.at(ctx.func.current).kindOfExpr(n[1]) ?? K.NONE), aux = paramOf(k)
     // an integer typed array's element is an integer
-    if (tagOf(k) === K.TYPED) return aux !== UNKNOWN && (aux & 7) <= TYPED_ELEM_CODE.Uint32Array && !(aux & (TYPED_ELEM_BIGINT_FLAG | TYPED_ELEM_F16_FLAG))
+    if (tagOf(k) === K.TYPED) return isTypedArray(k) && (aux & 7) <= TYPED_ELEM_CODE.Uint32Array && !(aux & (TYPED_ELEM_BIGINT_FLAG | TYPED_ELEM_F16_FLAG))
     // a plain array to the summary and to the emitter: storage promoted to typed keeps raw bits,
     // and so does an array whose elements are raw Numbers (compile/numeric-arrays.js); an
     // element of an array that may hold a hole is read as stored where a number is wanted (ir/coerce.js toNumF64)

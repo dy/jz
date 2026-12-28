@@ -53,7 +53,7 @@ test('captured counters: a scanner position its closures advance under a length 
 test('captured counters: the position cell keeps its word in the scanner', () => {
   const wat = compile(SCAN, { optimize: 3, wat: true }).replace(/\ue000/g, '')
   const scanner = wat.split(/\n(?=  \(func )/).find(p => /\(func \$closure\d+\b/.test(p) && /i32\.load16_u/.test(p)) ?? ''
-  ok(/i32\.store\s*\(local\.get \$i\)/.test(scanner) && !/f64\.store\s*\(local\.get \$i\)/.test(scanner), 'the scanning closure stores the position as a word')
+  ok(/i32\.store\s*\(local\.get \$cell_i\)/.test(scanner) && !/f64\.store\s*\(local\.get \$cell_i\)/.test(scanner), 'the scanning closure stores the position as a word')
 })
 
 // Scanners shaped like the one above, small: each step of `i` runs under a test

@@ -24,7 +24,10 @@
 // congruent values are found: Alpern, Wegman and Zadeck, "Detecting equality
 // of variables in programs", POPL 1988). Both start at zero, so the two are
 // equal wherever either is read: outside such a run, and in X, which reads
-// them before it writes. The second write of each run goes with its local.
+// them before it writes. A write stands in one run of a pair alone, so the one
+// that ends a run starts no other: over `a + 1, b + 1, a + 1, b + 1` the third
+// is no second writing of the second. The second write of each run goes with
+// its local.
 //
 // @module optimize/alias-locals
 
@@ -56,17 +59,17 @@ export function mergeAliases(fn, assume = null) {
   for (let i = bodyStart; i < fn.length; i++) if (!named(fn[i])) return false
 
   // Each local's writes, and the pairs written together: 'a b' (in the order
-  // declared) → { a, b, joint }, `joint` the ways two of their writes may be a
-  // write of both: { first, second, x, y, stmt }, the values to read as one
+  // declared) → { a, b, joint, ends }, `joint` the ways two of their writes may be
+  // a write of both: { first, second, x, y, stmt }, the values to read as one
   // another's where the second is the first's again, and whether the second
-  // is a statement of a run.
+  // is a statement of a run; `ends`, those second statements.
   const writes = new Map(), pairs = new Map()
   const order = new Map([...types.keys()].map((name, k) => [name, k]))
   const keyOf = (a, b) => order.get(a) < order.get(b) ? a + ' ' + b : b + ' ' + a
   const pairOf = (a, b) => {
     if (a === b || !types.has(a) || !types.has(b) || types.get(a) !== types.get(b)) return null
     const key = keyOf(a, b)
-    return pairs.get(key) ?? pairs.set(key, { a, b, joint: [] }).get(key)
+    return pairs.get(key) ?? pairs.set(key, { a, b, joint: [], ends: new Set() }).get(key)
   }
   const run = (list, from) => {
     for (let p = from; p < list.length; p++) {
@@ -83,7 +86,7 @@ export function mergeAliases(fn, assume = null) {
         const same = y[0] === 'local.get' && (y[1] === a || teed.has(y[1])) && !written.has(y[1])
         const again = !same && plain(x) && !ys.has(a) && ![...ys].some(c => written.has(c))
         const pair = (same || again) && !written.has(b) && !read.has(b) && !teed.has(b) ? pairOf(a, b) : null
-        if (pair) pair.joint.push({ first: s, second: t, x: same ? null : x, y: same ? null : y, stmt: true })
+        if (pair && !pair.ends.has(s)) { pair.joint.push({ first: s, second: t, x: same ? null : x, y: same ? null : y, stmt: true }); pair.ends.add(t) }
         written.add(b)
         for (const c of ys) read.add(c)
       }

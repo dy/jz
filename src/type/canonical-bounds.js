@@ -416,10 +416,13 @@ export function scanBoundedArrIdx(node, set, litSet, nodes, view = ctx.summary?.
     for (let k = 1; k < node.length; k++) {
       const s = node[k]
       scanBoundedArrIdx(s, set, litSet, nodes, view, at)
-      if (at.size && !preservesLoopBounds(s, view, knownNames(at))) at = NO_KNOWN
-      if (Array.isArray(s) && s[0] === 'const') for (let j = 1; j < s.length; j++) {
-        const d = s[j], forms = Array.isArray(d) && d[0] === '=' && typeof d[1] === 'string' ? lengthForms(d[2]) : []
-        if (forms.length) { if (at === known || at === NO_KNOWN) at = new Map(at); at.set(d[1], forms) }
+      const decls = Array.isArray(s) && s[0] === 'const' ? s.slice(1) : null
+      // (a const's declarators run in turn, `const e = xs.length, v = xs.pop()` holds e to no length; nor does a value
+      // that takes elements itself, `const e = Math.min(xs.length, xs.pop())`)
+      for (const d of decls ?? [s]) {
+        if (at.size && !preservesLoopBounds(decls && Array.isArray(d) ? d[2] : d, view, knownNames(at))) at = NO_KNOWN
+        const forms = decls && Array.isArray(d) && d[0] === '=' && typeof d[1] === 'string' ? lengthForms(d[2]) : []
+        if (forms.length && preservesLoopBounds(d[2], view, forms.map(f => f.recv))) { if (at === known || at === NO_KNOWN) at = new Map(at); at.set(d[1], forms) }
       }
     }
     return

@@ -746,12 +746,12 @@ function mover(fn, { armMin, names, made, shared, tags }) {
     if (crossing) res.push('i32', ...payload)
     if (res.length) piece.push(['result', ...res])
     for (const l of own) piece.push(['local', l, types.get(l)])
-    const gets = outs.map(l => ['local.get', l])
+    const gets = () => outs.map(l => ['local.get', l])
     const call = ['call', name]
     for (const l of ins) call.push(['local.get', l])
     const tail = [call]
     if (!crossing) {
-      piece.push(...run, ...gets)
+      piece.push(...run, ...gets())
       for (let i = outs.length - 1; i >= 0; i--) tail.push(['local.set', outs[i]])
       if (exit) tail.push(exit[0] === 'br' ? ['br', exit[1]] : ['return'])
     } else {
@@ -762,9 +762,9 @@ function mover(fn, { armMin, names, made, shared, tags }) {
       for (let i = 0; i < payload.length; i++) piece.push(['local', cs[i], payload[i]])
       piece.push(['block', caught, ['result', ...payload],
         ['try_table', ['catch', at.h.tag, caught], ...run],
-        ['return', ...gets, ['i32.const', '0'], ...payload.map(t => [`${t}.const`, '0'])]])
+        ['return', ...gets(), ['i32.const', '0'], ...payload.map(t => [`${t}.const`, '0'])]])
       for (let i = payload.length - 1; i >= 0; i--) piece.push(['local.set', cs[i]])
-      piece.push(...gets, ['i32.const', '1'], ...cs.map(c => ['local.get', c]))
+      piece.push(...gets(), ['i32.const', '1'], ...cs.map(c => ['local.get', c]))
       for (let i = payload.length - 1; i >= 0; i--) tail.push(['local.set', ps[i]])
       tail.push(['local.set', flag])
       for (let i = outs.length - 1; i >= 0; i--) tail.push(['local.set', outs[i]])

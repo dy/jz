@@ -8,13 +8,13 @@ import { MUTATE_OPS, REFS_THROUGH_ARROWS, some, walkAst } from '../../ast.js'
 import { jsstring } from '../../abi/string.js'
 import { ctx, getFactStore, holds } from '../../ctx.js'
 import { pureMath } from '../../evaluation-effects.js'
-import { dataDependentFlag, hasExpensiveOp, isPlanTaggedBigint, isPureIR, resolveValType, tempI32, tempI64, typed } from '../../ir.js'
+import { dataDependentFlag, hasExpensiveOp, isPlanTaggedBigint, isPureIR, mintsBigint, resolveValType, tempI32, tempI64, typed } from '../../ir.js'
 import { censusMaybeUndefined, hasAmbiguousBoolMerge, valTypeOf } from '../../kind.js'
 import { VAL, lookupValType, repOf, repOfGlobal } from '../../reps.js'
 import { representationProvesBigint } from '../representation-plan.js'
 import { plannedTypedStorageCtor } from '../typed-storage-plan.js'
 import { typedIdxProven } from '../../type.js'
-import { isNullable } from '../../summary/index.js'
+import { K, hasTag, isNullable } from '../../summary/kind.js'
 import { inBoundsElemKind } from '../../type/canonical-bounds.js'
 
 /** An in-bounds read is present only if the array's elements are too. */
@@ -28,8 +28,7 @@ export function copyReceiverFacts(source, target) {
   holds(target, source)
   const kind = valTypeOf(source), ctor = plannedTypedStorageCtor(ctx, source)
   if (kind) ctx.func.localValTypesOverlay.set(target, kind)
-  ctx.func.taggedLocals ??= new Set()
-  ctx.func.taggedLocals.add(target)
+  mintsBigint(target, true)
   if (ctor) (ctx.func.localTypedElemsOverlay ||= new Map()).set(target, ctor)
   const regex = typeof source === 'string' ? ctx.runtime.regex?.vars.get(source)
     : Array.isArray(source) && source[0] === '//' ? source : null
@@ -73,7 +72,9 @@ export const typeofKind = (e) => {
   if (representationProvesBigint(ctx, e)) return VAL.BIGINT
   if (isPlanTaggedBigint(e) || hasAmbiguousBoolMerge(e)) return null
   const vt = resolveValType(e, valTypeOf, lookupValType)
-  return (vt === VAL.BIGINT || vt === VAL.BOOL) && nullableSide(e) ? null : vt
+  if (vt !== VAL.BIGINT && vt !== VAL.BOOL) return vt
+  // (`-x` is typed the BigInt x is, and is a Number where x is missing)
+  return nullableSide(e) || vt === VAL.BIGINT && Array.isArray(e) && hasTag(ctx.summary?.at(ctx.func.current)?.kindOfExpr(e) ?? K.NONE, K.NUMBER) ? null : vt
 }
 
 export const stringOps = (node) => {

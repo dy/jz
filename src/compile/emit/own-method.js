@@ -13,9 +13,21 @@ import { emit } from '../../bridge.js'
 import { strHashLiteral } from '../../../module/collection.js'
 import { i64Hex } from '../../../layout.js'
 import { VAL } from '../../reps.js'
+import { K, hasTag } from '../../summary/kind.js'
+import { ACCESSOR_GET } from '../../ast.js'
 
 const TAG_MASK_HEX = i64Hex(BigInt(LAYOUT.TAG_MASK) << BigInt(LAYOUT.TAG_SHIFT))
 const STRING_TAG_HEX = i64Hex(BigInt(PTR.STRING) << BigInt(LAYOUT.TAG_SHIFT))
+
+/** Whether an expression's value, of kind `k` (summary/kind.js), may own a function under the name of a builtin's method: one of the
+ *  program's stores gives such a value, or a slot of some object's layout. The modules its lookup reads come with the
+ *  answer: a program that holds no text has not asked for them, and their stubs find nothing. */
+export function mayOwnMethod(name, k) {
+  const may = ctx.module.demanded.has('fn') && (ctx.summary.mayOwn(name, k) ||
+    hasTag(k, K.OBJECT) && ctx.schema.list.some(props => props.includes(name) || props.includes(name + ACCESSOR_GET)))
+  if (may) for (const module of ['core', 'string', 'collection']) ctx.module.include(module)
+  return may
+}
 
 /** An own property named like a builtin shadows it (ES2024 10.1.8.1): the
  *  receiver `objIR`'s own `name` where it holds a closure yields
