@@ -849,6 +849,7 @@ const sealBuiltins = (ast) => {
       for (let i = 1; i < n.length; i++) { const c = walk(n[i], n[0] === ';' || n[0] === '{}' || n[0] === 'if' && i > 1); if (c !== n[i]) { if (out === n) out = withLoc(n.slice(), n); out[i] = c } }
       const name = stored(out)
       if (name === null || scopeHasBuiltin(activeBuiltinScope, name.slice(0, name.indexOf('.')))) return out
+      if (name.startsWith('Symbol.') && symbolProp(['.', 'Symbol', name.slice(7)])) return out   // (a polyfill's: dropped below)
       const value = ungroup(out[2]), kept = statement ? [null, undefined] : out[1]
       if (out[0] === '||=' || out[0] === '??=' || out[0] === '=' && Array.isArray(value) && (value[0] === '||' || value[0] === '??') && member(value[1]) === name) return kept
       const refuse = ['()', ['=>', ['()', null], ['{}', ['throw', ['new', ['()', 'TypeError', [null, `a store over \`${name}\` is not supported: jz calls its own where a builtin's member is named`]]]]]], null]

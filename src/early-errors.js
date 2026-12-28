@@ -1695,6 +1695,11 @@ export function validateEarlyErrors(ast, source, sourceType = 'jz', sourceBase =
         fail('optional chain cannot be used as a tagged template')
     }
 
+    // (13.13: `??` takes no `||` or `&&` beside it, nor they it; one in parentheses is a node of its own, `['()', …]`)
+    const mixed = op === '??' ? c => c[0] === '||' || c[0] === '&&' : op === '||' || op === '&&' ? c => c[0] === '??' : null
+    if (mixed) for (let i = 1; i < node.length; i++) if (isNode(node[i]) && mixed(node[i]))
+      fail(`'${op}' cannot be mixed with '${node[i][0]}' without parentheses: put one of the two in them`)
+
     // Parentheses contain an Expression, never a statement list. Jessie uses
     // the same `';'` node for both and otherwise accepts `(a; b)`/`({};)`.
     if (op === '()' && node.length === 2 && isSeq(node[1]))
@@ -2107,7 +2112,7 @@ export function validateEarlyErrors(ast, source, sourceType = 'jz', sourceBase =
 
     if (op === 'for' || op === 'for await') {
       // (14.7.5: it walks an `of` alone; one after an initializer parses as an operator)
-      if (op === 'for await' && !(isNode(node[1]) && node[1][0] === 'of')) fail('`for await` takes `of`')
+      if (op === 'for await' && !(isNode(node[1]) && node[1][0] === 'of')) fail('`for await` takes a target or one uninitialized binding, then `of`')
       const head = node[1]
       if (head == null || isNode(head) && head[0] === ';' && head.length !== 4) needsLexical = true
       // NOTE: a head shape/length check was attempted here (reject anything

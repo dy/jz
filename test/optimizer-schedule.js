@@ -5,7 +5,7 @@
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
 import { onKernel, ownedLevels } from './_matrix.js'
-import { T } from '../src/ast.js'
+import { T, walkAst } from '../src/ast.js'
 import parseWat from 'watr/parse'
 import encodeWat from 'watr/compile'
 import { selectArms } from '../src/optimize/select-arms.js'
@@ -1355,5 +1355,9 @@ test('orderGlobals: past 128 globals the most used stand first, each behind what
   if (onKernel()) return
   const wat = parseWat(compile(src, { wat: true, optimize: 2 }))
   const defined = wat.filter(n => Array.isArray(n) && n[0] === 'global').map(n => n[1])
-  ok(defined.length > 128 && defined.indexOf('$' + vars[N - 1]) < 8, `the variable read most is among the first of ${defined.length} (at ${defined.indexOf('$' + vars[N - 1])})`)
+  // (counted in the code as it stands: a loop may keep one it reads in a local)
+  const uses = new Map(defined.map(name => [name, 0]))
+  walkAst(wat, { enter: (n) => { if ((n[0] === 'global.get' || n[0] === 'global.set') && uses.has(n[1])) uses.set(n[1], uses.get(n[1]) + 1) } })
+  const top = Math.max(...uses.values()), at = defined.findIndex(name => uses.get(name) === top)
+  ok(defined.length > 128 && at < 8, `the variable used most, ${top} times, is among the first of ${defined.length} (at ${at})`)
 })

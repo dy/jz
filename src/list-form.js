@@ -56,6 +56,8 @@ const at = (node, from) => { if (isArr(from) && typeof from.loc === 'number') no
 // (fresh names; a compile restarts them, src/parse.js)
 let names = 0
 const fresh = (stem) => `${T}lf${stem}${names++}`
+/** Whether `name` is one of them: what a cut chain adds up in, its flag, its value. */
+export const isAccumulator = (name) => name.startsWith(`${T}lf`)
 export const restartNames = () => { names = 0 }
 
 /** The statements of an arm or a body: a list's items, or the one statement. */

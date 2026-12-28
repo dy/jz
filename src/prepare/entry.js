@@ -41,7 +41,6 @@ import { blockDeclNames } from './scope.js'
 import { defineValueExports, definer, prep, prepStatement } from './handlers.js'
 import { moduleFunctions, reassignedNames } from './ident-purity.js'
 import { hoistIndexedConstLiterals, seedStaticGlobalAssignments } from './literals.js'
-import { validateCoalesceMixing } from './module-resolve.js'
 import { fuseSparseMapReads } from './sparse-map.js'
 import { prepState, resetPrepState } from './state.js'
 import { splitReassigned } from './split-bindings.js'
@@ -222,7 +221,6 @@ export default function prepare(node) {
   // bare identifier like `foo` parses to `'foo'` and stays a real reference.)
   if (node === '') node = [';']
   ctx.module.ast = node
-  validateCoalesceMixing(node)  // ES2020: reject unparenthesized `??` mixed with `||`/`&&`
   fuseSparseMapReads(node)  // AST-level fusion; needs pre-resolution shape — defined at end of file
   seedStaticGlobalAssignments(node)
   node = hoistIndexedConstLiterals(node)

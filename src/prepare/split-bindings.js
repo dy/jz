@@ -27,6 +27,7 @@
  */
 import { T, COMPOUND_OPS, noted, copyNode, isBlockBody } from '../ast.js'
 import { ctx } from '../ctx.js'
+import { isAccumulator } from '../list-form.js'
 import { tagsOf, paramOf, UNKNOWN, NUMBER as NUMBER_KIND, K, kind as kindOfTag, isNullable as isNullableKind, core as presentKind } from '../summary/kind.js'
 import { nodeSize } from '../compile/plan/common.js'
 import { preservesLoopBounds } from '../type/canonical-bounds.js'
@@ -120,6 +121,8 @@ export function splitReassigned(fn, nested = false) {
   const own = new Set(), captured = new Set(), params = new Set()
   for (const p of fn.sig.params) if (p.name !== fn.rest) { own.add(p.name); params.add(p.name) }
   census(body, own, captured, false)
+  // A long chain's accumulator (src/list-form.js) is one binding too: a name a cut would be a chain of names as long as the chain was.
+  for (const name of own) if (isAccumulator(name)) captured.add(name)
   if (fn.defaults) for (const d of Object.values(fn.defaults)) census(d, new Set(), captured, false)
   // the names an earlier pass over this body made keep theirs
   let serial = 0

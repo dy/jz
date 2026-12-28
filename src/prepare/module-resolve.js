@@ -88,30 +88,6 @@ export function recordModuleInitFacts(root) {
  * @typedef {null|number|string|ASTNode[]} ASTNode
  */
 
-/**
- * Prepare AST node for compilation.
- * @param {ASTNode} node - Raw AST from parser
- * @returns {ASTNode} Normalized AST
- */
-// ES2020 §13.13: the nullish-coalescing `??` cannot be combined with `||` or `&&`
-// without parentheses — V8 raises a SyntaxError. subscript/jessie doesn't enforce
-// it, so jz would otherwise silently accept (and pick its own parse for) the mix.
-// Run on the RAW input AST: a parenthesized operand parses as `['()', …]`, so a
-// bare `??`/`||`/`&&` child is exactly the illegal unparenthesized form — and at
-// this stage no compiler-synthesized `??` (e.g. destructuring defaults) exists yet,
-// so `let [a = b || c] = arr` can't false-positive.
-export function validateCoalesceMixing(n) {
-  if (!Array.isArray(n)) return
-  const op = n[0]
-  if (op === '||' || op === '&&') {
-    for (let i = 1; i < n.length; i++) if (Array.isArray(n[i]) && n[i][0] === '??')
-      err(`'??' cannot be mixed with '${op}' without parentheses (ES2020) — wrap one side, e.g. (a ?? b) ${op} c`)
-  } else if (op === '??') {
-    for (let i = 1; i < n.length; i++) if (Array.isArray(n[i]) && (n[i][0] === '||' || n[i][0] === '&&'))
-      err(`'??' cannot be mixed with '||' / '&&' without parentheses (ES2020) — wrap one side, e.g. a ?? (b || c)`)
-  }
-  for (let i = 1; i < n.length; i++) validateCoalesceMixing(n[i])
-}
 // `NS.hasOwnProperty("member")` is a compile-time question: jz models a
 // builtin namespace as a set of emit keys, so a member is owned iff jz emits
 // it — plus the universal constructor trio for constructor namespaces.
