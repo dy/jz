@@ -34,6 +34,9 @@ export function copyReceiverFacts(source, target) {
   if (kind) ctx.func.localValTypesOverlay.set(target, kind)
   mintsBigint(target, true)
   if (ctor) (ctx.func.localTypedElemsOverlay ||= new Map()).set(target, ctor)
+  // what a guard proved of the name holds of its value (`n instanceof N && n.make(h())`: a call of N's `make`)
+  const proven = typeof source === 'string' ? ctx.func.refinements?.get(source) : null
+  if (proven) ctx.func.refinements.set(target, proven)
   const regex = typeof source === 'string' ? ctx.runtime.regex?.vars.get(source)
     : Array.isArray(source) && source[0] === '//' ? source : null
   if (regex) ctx.runtime.regex.hold(target, regex)

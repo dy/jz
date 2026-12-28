@@ -7,7 +7,7 @@
  */
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
-import { agree, funcWat, jz, compile } from './util.js'
+import { agree, funcWat, jz, compile, oracle } from './util.js'
 import { belowOpt, levels } from './_matrix.js'
 
 // Each row is [label, program]; the program's export `f` takes no argument.
@@ -803,4 +803,26 @@ test('classes: a prototype asked for a member it would be said not to have is re
   rejects('class E extends Error { m() {} } export let f = () => E.prototype.m', none, 'a class of closures')
   rejects(`${A}export let f = () => { A.prototype = {} }`, /a store to a class's prototype/, 'replaced')
   rejects(`${A}export let f = (o) => o.m === A.prototype.m`, /tells nothing of an override/, 'compared with an instance\'s')
+})
+
+// Arguments that compute stand once, ahead of the arms of a call whose method an instance may hold its own of: the
+// receiver is held in a temporary meanwhile, which knows the class a guard proved of the name.
+test('class members: a guarded receiver keeps its class where the arguments are held ahead of the call', () => {
+  const src = `class M { constructor() { this.w = 4 } make(a, b) { return this.w + a + (b ?? 0) } }
+const own = (n) => { n.make = (a) => 60 + a; return n }
+let c = 0
+const h = (k) => { c += k; return c }, hs = (k) => { c += k; return k > 1 ? [c, k] : [c] }
+const held = []
+export let put = (x) => held.push(x)
+const two = (n) => { if (n instanceof M) return n.make(h(1), h(2)); return 7 }
+const spread = (n) => { if (n instanceof M) return n.make(...hs(2)); return 7 }
+export let run = () => { held.push(new M(), own(new M()), 5, 'text of many'); let s = 0; for (const x of held) s = s * 3 + two(x) + spread(x); return s }`
+  const text = String(compile(src, { wat: true, optimize: 0 })).replace(/[\ue000-\ue0ff]/g, '.')
+  ok(!/call \$.dispatch.make/.test(text), 'the held receiver is asked for no other class')
+  for (const optimize of levels(0, 1, 2, 3, 'speed', 'size')) {
+    const got = jz(src, { optimize }).exports, want = oracle(src)
+    for (const x of [5, 'text of many', null]) is(got.put(x), want.put(x), `${optimize}: put(${x})`)
+    is(got.run(), want.run(), `${optimize}: run()`)
+    is(got.run(), want.run(), `${optimize}: run() again`)
+  }
 })
