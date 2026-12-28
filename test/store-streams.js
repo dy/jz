@@ -74,7 +74,8 @@ export let run = (n) => { const a = new Float64Array(64), b = new Float64Array(6
   }
   // (what a strip leaves is no loop to write in rounds: the scalar round is the loop's without lanes)
   for (const [op, optimize] of [['v128.store', 'speed'], ['f64.store', { level: 'speed', noSimd: true }]]) {
-    const [, ptrs] = rounds(optimize).find(r => r[0] === op) || []
+    // (the last such round is the map's: the fill of `a` and `b` stands before it, its words made doubles four at a time)
+    const [, ptrs] = rounds(optimize).filter(r => r[0] === op).at(-1) || []
     ok(ptrs, `a round of ${op}`)
     if (ptrs) is(ptrs.map(p => p === ptrs[0] ? 'p' : 'q').join(''), 'ppppqqqq', `${op}: four to one array, then four to the other`)
   }
