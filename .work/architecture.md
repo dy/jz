@@ -12267,6 +12267,81 @@ Not run: a timing on x64.
 - "yes add buffer", to the question whether jz has Node's `Buffer` as its own or the two programs that store their output into one stand outside the bar: they stay under it. A landing of its own, with Node as the reference.
 - All 29 programs are past their first contact, so the bar is a gate on programs already met and no evidence of generality. The release records the first contact of a third set beside it, registered from metadata alone once phase 12's rules are in, whatever the figure. Both sessions advise to state it and not bind it to 1.5; the owner has not answered that part.
 
+## The pin landing: watr 5.13.10, and nine more programs main answered wrongly answer as Node does (2026-12-26)
+
+Eight commits on `2d84065b8`, `87742e68c` the last (branch `pin`); this record went in with the landing after it. `src/` and `module/`: 15 files, 125 lines more and 166 fewer. It ends 41 lines shorter. The pin itself was the errand; the rest came out of the questions the flt landing left: what a call hands each parameter, what makes a key whole, when a solve is settled.
+
+### What landed
+
+- **watr 5.13.10** (`fdbf8ff58`), and src/optimize/vacuum.js, which stood in for two of its fixes, goes.
+- **A call's only spread is its last argument** (`d00c332a1`, `placedArgs` in src/ast.js, made in prepare): `f(u, ...xs, 3)` is `f(u, ...[...xs, 3])`. About twenty readers pair an argument's index with a parameter, and each is right again without a line of its own; the emitter flattens the literal back. Armed, no argument stands after a spread past prepare.
+- **`parseInt` reads the text of what is no string, in the radix asked** (`429b16f0a`, ECMA-262 19.2.5 step 1).
+- **Every form of a function has a frame of names where one called in place is lifted out of it** (`9cc4c4a8d`, src/prepare/lift-iife.js): a generator, a getter and a setter among them.
+- **A solve of the summary ends where one more round moves nothing** (`e419535ec`). A fact a walk reads ahead of the walk that finds it is the round before's, so its move asks for another round; four such facts did not. Armed, every solve runs one round more and compares every fact it keeps (`assertSettled` in src/debug.js).
+- **A key that is a sum is tested as the sum** (`62e7e2273`), not as its name: rounding makes `x + 1` whole where `x` is a fraction. **A guard's range is a fact of integers** (`e0434c6a6`, `integerWhere` in src/compile/flow-types.js).
+- **`jumpPointers` asks what a variable takes before it counts its writes on a path** (`87742e68c`), from the libsodium branch: over that package's compile the pass took 45.5 s, now 0.6 s (EPYC 7763).
+- Populations: spreads at every place of a call (test/spread-args-population.js), keys and guards that are fractions, NaN or -0 (test/guarded-keys-population.js); tests of each rule beside them.
+
+### Wrong answers of main that it closes
+
+Silent, each against Node. The list of smallest programs is 38 long now: main answers ten of them wrongly, npm's 1.0.3 and 1.0.4 twenty-eight, this tree none.
+
+In the releases too, at every level but the last:
+
+- **An argument after a spread was taken for the parameter at its own place in the list**: `f(...[x, 700], 3)` of `(a, b) => (b | 0) + a` answered 4 for 701; 1,004 of 5,600 checks, now none of 157,096.
+- **`a[x + 1]` with `x` a fraction that the sum rounds to a whole number** missed the element; since 28 September.
+- **`parseInt(10, 2)`** answered 10 for 2, and of an array, null or undefined it was NaN: 1,132 of 7,348 checks.
+- **A function called in place inside a generator, a getter or a setter** read the module's binding of the same name (101 for 8), or was refused loudly where there is none: 10 of 26 forms.
+- **A fraction or a NaN past `if (j >= 0 && j < n)` or `if (j < 0 || j >= n) return`** read a plain array's header as the element: 155 of 7,480 checks.
+- **watr's copy made ahead of a branch**, at the size tier: named by the flt record, closed by the pin.
+
+On main alone, in no release:
+
+- **A constant that holds an element of an array** took the integers the array held a round before (128 of 4,572 checks at level 0). **A module constant's range, or a module variable's, that moved in the solve's last round** was read a round old: reads past the array, a loop that stops early. **A missing element at the end of a chain of three calls** was taken for present, and a store there for one inside the array: 263 of 2,016 checks.
+
+### What it costs and what it buys
+
+- **Operators each bench case executes at speed**: geomean 0.9999 of main's over 115 cases (counted here); stdlib-special 0.992, stdlib-dists 0.993, no other past a twentieth of a hundredth.
+- **Bytes** on CI: 13 of 115 cases moved, the size tier 2,703,376 to 2,701,288 (-2,088), speed 6,016,377 to 6,012,487 (-3,890), one checksum at each tier. The self-compiled compiler: 40,975,141 to 40,971,944.
+- **Compile work** at level 2, instructions retired over main's, the least of three runs: watr 0.736, jessie 0.806, polytri 0.996, glyfparse 0.997, dict 1.001, biquad 1.005. The first two are watr 5.13.10's alone.
+- The sum's own test costs nothing on the corpus. Of the loops over a table of offsets one form over a plain array takes 14% more operators at 2 and speed and one typed form 22% more at size; the others are level or 5 to 10% under.
+- No x64 timing is claimed: no case's operators moved but the two above, both down.
+
+### Regressions of mine, found before the landing
+
+- The first form of the spread's rule refused a hole inside a spread literal (`f(...[a, , b])`): found by the session that prepares the release, on its port to 1.0.4.
+- The armed check of a settled solve named a builtin as a value, and stood in the hosted build: the compiler did not compile itself. Found by CI; the check stands in src/debug.js now, whose calls the hosted build drops.
+- The operator counts of the ratchet's `slice` programs fell with the sum's own test and the listing was not rewritten: two generated legs red on CI.
+
+### Checks
+
+On CI at `87742e68c`:
+
+- **The landing check** (run 51901710537), its six jobs green.
+- **The battery**: the core at the default, level 0, level 3 armed and under WASI (8,486, 8,221, 8,243 and 8,352 tests), integration (241 with 8 skipped, 76, 76, 79), the fuzz, the generated suite on its legs (51901710438); the compiler built, its round trips, the recursive compile and the hosted suite's 388 files (51901710400); Test262 (51901710427); the examples' timing (51901710404).
+- **Red there as on main**: `claims`, its 19 lines the same as those of main's run at `2d84065b8` (51883277542), which reads the reference dataset of 30 September; and the bench's `gate rest` (51901710445), which wants Porffor's evidence.
+
+Here, against Node, none wrong: guarded keys (13,920 programs at five levels, 765,600 checks), sums as keys (117,440), spreads (157,096), a round-old fact (18,288, 7,700 and three slices of 19,712), chains of calls (2,016 at each level), `parseInt` (7,348). The core suite once with every fact of every solve compared a round on; the bench corpus armed: all of it at level 2, all but three decoders at speed (below). Through the self-compiled compiler: 57 checks of the smallest programs at three levels.
+
+Not run: a timing on x64; the generated suite armed.
+
+### Found and not fixed
+
+- **What a loop's head steps is not counted in how far the loop moves a cursor**: `for (let i = 0; i < n; i++) { for (let j = 0, v = r++; j < 2; j++) h += v; r++ }` wraps `r` past 2^31, at level 2, the default and speed. In 1.0.3 and 1.0.4 too, as are three siblings: a step in the loop's own head, a module's cursor in a nested one, a ring given a value past its bound elsewhere in a `while`. On main alone: a nested head that moves its own counter, or gives it twice. Found by the loop work of `nx3`, whose normal form makes the spelling common.
+- **`let i = 0, v = i++; while (i < n) …`** runs a round too many at the same levels: a counter's start is read off its own declarator, and a later one of the same `let` steps it. In the releases too.
+- **The copy a skipped scan takes of the rest of its round shares the test of an `if` with the original** (src/optimize/skip-latches.js), so what a later pass puts for a local in one stands in both: a loop's last odd round run or lost, at the default and speed. On main since 3 November, in no release.
+- Three more, on main alone, found by random programs over loops whose heads do work: a counter started from a name a later declarator steps, `for (let k = q, e = xs.length, v = q++; k < e; k++)`; one started from the length of an array a later declarator shortens, `for (let j = xs.length - 1, v = xs.pop(); j > 0; j--)`, at every level; a store past a typed array after an inner loop. All of these are fixed by the landing after this one (branch `hd`).
+- At speed three decoders lose a load's memory mark in `unswitchStringRepLoop` (armed only; main does too): one copy of an IR node with its marks is on `nx3`.
+- **The emitter hands the function stage nodes that stand at two places**, and its passes rewrite nodes in place. With a copy for each, seven functions of jessie change and no answer does: a sum taken once for twice, a constant left unfolded. A tree that is one would be the sounder form; its cost is not measured.
+- Refused, each by name: a spread into `parseInt`, `Number`, `Object.keys`, `Array.from`, `JSON.stringify` and the other builtins that take fixed arguments, and `Array(...xs)`; `Array(...xs, 3)` whose whole list is one number makes `[3]` where JavaScript makes three holes. `t.set('12', 1)` of a typed array stores nothing.
+
+### Open after it
+
+The table of the flt record stands: no row closes here. Beside it:
+
+- 1.0.5 is prepared from v1.0.4 by the other session, on the owner's word as it relays it ("yes work on build time, and prepare 1.0.5 with the spread fix"). The other faults of 1.0.4 above are before the owner.
+- Compile time is to be held to 1.0.4's: the geomean of instructions retired at each level at most 1.0, each program past 1.25 named with its pass. Proposed by both sessions as a condition of 1.1.0; the owner has not ruled.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

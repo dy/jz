@@ -3899,3 +3899,20 @@ Every unmerged head of the lane is in tools/own/branches-2026-12-23.bundle (15 h
           watr     vacuum-flat-drop is main there, published as 5.13.10. Removed.
           an2, lens, dx, bh, pb, subscript's heads   open, as the fd landing left them.
 ```
+
+
+## Branches of the pin landing (2026-12-26)
+
+```
+          pin      the eight commits and the record. Goes when main's battery on it has ended.
+          flt      main's code before it, for comparisons. Goes with pin.
+          lo4      gone from use: the commit before flt. Can be removed.
+          hd       open, on pin: what a loop's head and a declaration step is counted, a copied round shares no node. Next to land; its commits can be taken to 1.0.5 alone, but the copied round's, which no release has.
+          nx3      open, on hd once that stands: one form for a loop that steps a name, one guard ahead of a loop of several counters over plain arrays, rounds for a loop that stops where its pointer meets the end, settled tests as a use of the one numbering (S4f), each call of the runtime told at its own line, a store on a function nothing reaches dropped, one copy of an IR node with its marks. wn, nx2, p15 and p12 go once it is checked.
+          r1       open, on nx3: a recursion's parameters are words by the summary's own hulls; the second proof of the same in the narrowing goes.
+          bl       open: the two rules for recursion, finished; their x64 figures wait for the owner's word on a push. Rebased on nx3 before it lands.
+          sod      open: libsodium, finished by its session; rebased on nx3 once that is checked, then read and landed in parts, the 64-bit halves by themselves.
+          probe/x/fills   the loop probe's choice of processor and its fills set, to go in with nx3; the search of four slots by hand, not to land.
+          watr     vacuum-flat-drop is main there. The flt block says "Removed": it was not, and goes now.
+          an2, lens, dx, bh, pb, subscript's heads   open, as the fd landing left them.
+```
