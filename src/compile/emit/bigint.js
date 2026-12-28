@@ -103,10 +103,10 @@ const joinsText = (node, side, vt = valTypeOf(node)) => {
 /** A BigInt an operator computed, `raw` its i64 IR: its bits, marked as such (ir/bigint.js rawBigInt). */
 export const bigintResult = (raw) => rawBigInt(fromI64(raw))
 
-// A BigInt beside a Number's literal is refused as the program is compiled.
-function refuseMix(op, a, b) {
-  const big = valTypeOf(a) === VAL.BIGINT
-  if (big !== (valTypeOf(b) === VAL.BIGINT) && numLiteralNode(big ? b : a))
+// A BigInt beside a Number's literal is refused as the program is compiled; one that may be missing is a Number then.
+function refuseMix(op, a, b, sa, sb) {
+  const big = sa === 'bigint'
+  if (big !== (sb === 'bigint') && numLiteralNode(big ? b : a))
     err(`Cannot mix BigInt and other types in \`${op}\` (TypeError in JS) — convert explicitly with BigInt() or Number()`)
 }
 const mixed = (type) => throwCodeIR(ERR.BIGINT_UNDEF_MIX, type)
@@ -147,7 +147,7 @@ const eitherResult = (told) => toldBigint(told(boxBigInt, asIs, 'f64'), told)
 export function bigIntBinary(op, a, b, big, num, join) {
   const sa = sideOf(a), sb = sideOf(b)
   if (!lists(sa) && !lists(sb)) return null
-  refuseMix(op, a, b)
+  refuseMix(op, a, b, sa, sb)
   if (join && (joinsText(a, sa) || joinsText(b, sb))) return join(a, b, sa === 'bigint' || sb === 'bigint')
   const x = beside(sa, sb), y = beside(sb, sa), certain = x === 'bigint' || y === 'bigint'
   const ia = emit(a), ib = emit(b), late = x === 'bigint' && sa === 'absent' && hasEffect(b)
@@ -183,7 +183,7 @@ export function bigIntUnary(node, big, num) {
 export function bigIntNumericOperand(node, code, what) {
   const side = sideOf(node)
   if (!lists(side)) return null
-  if (valTypeOf(node) === VAL.BIGINT || side === 'bigint') return err(what)
+  if (side === 'bigint') return err(what)
   return forkBigint(emit(node), () => throwCodeIR(code), (v) => numberOf(node, v), 'f64')
 }
 

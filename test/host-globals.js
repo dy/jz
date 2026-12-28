@@ -156,6 +156,7 @@ test('instanceof a constructor a binding holds asks its value: the host for the 
 
 // What a module may be handed is asked while the program is planned: a name of the host's it reads counts from there on.
 test('a host\'s function read into a local, or asked where it stands, is a function', async () => {
+  if (onWasi()) return   // (a standalone module imports no host's names)
   await agree(`export const local = () => { const g = WebAssembly.instantiate; return typeof g === 'function' ? 1 : 0 }
     export const here = () => typeof WebAssembly.instantiate
     export const inner = () => { const g = globalThis; return typeof g.parseInt === 'function' ? 1 : 0 }`, [['local'], ['here'], ['inner']])

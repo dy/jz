@@ -50,10 +50,12 @@ test(sampled('bigint places: a value that may be missing'), () => {
     'in an array': (r) => `return show([${r}, 1][0])`, 'in an object': (r) => `const q = { a: ${r}, b: 1 }; return show(q.a)`, '<<': (r) => `return show(${r} << 2n)`, '8n /': (r) => `return show(8n / ${r})`,
     switched: (r) => `switch (${r}) { case 5n: return "five"; case undefined: return "none"; default: return "other" }`, 'x++': (r) => `let v = ${r}; const w = v++; return show(v) + show(w)`, '+=': (r) => `let v = 4n; v += ${r}; return show(v)`,
     'a DataView\'s': (r) => `const d = new DataView(new ArrayBuffer(8)); d.setBigInt64(0, ${r}); return show(d.getBigInt64(0))`, 'searched for': (r) => `return show([5n, undefined, 0n].includes(${r}))`, 'a key': (r) => `return show(new Map([[5n, "five"], [undefined, "none"]]).get(${r}))`,
-    '* 2': (r) => `return show(${r} * 2)`, '2.5 -': (r) => `return show(2.5 - ${r})`,
+    '* 2': (r) => `return show(${r} * 2)`, '>>> 1': (r) => `return show(${r} >>> 1)`, '2.5 -': (r) => `return show(2.5 - ${r})`,
   }
-  const all = cross(read, use).map((sides) => ({ name: sides.join(', '), sides, args: [[9], [1], [0], [2]], src: `${head}\nexport let f = (n) => { log = ""; o.fill(0n); u[0] = 7n; ${use[sides[1]](read[sides[0]])} }` }))
-  population('missing', all, { configs: ['size', 'speed'], own: ['show', 'b', 'o', 'u', 'log', 'keep'], chunk: 6 })
+  // (a BigInt for certain beside a Number's literal, or shifted by `>>>`, is refused as the program is compiled)
+  const refused = ([r, u]) => (r === '||' || r === '??') && ['* 2', '2.5 -', '>>> 1'].includes(u)
+  const all = cross(read, use).filter((sides) => !refused(sides)).map((sides) => ({ name: sides.join(', '), sides, args: [[9], [1], [0], [2]], src: `${head}\nexport let f = (n) => { log = ""; o.fill(0n); u[0] = 7n; ${use[sides[1]](read[sides[0]])} }` }))
+  population('missing', all, { configs: [0, 'size', 'speed'], own: ['show', 'b', 'o', 'u', 'log', 'keep'], chunk: 6 })
 })
 
 test(sampled('bigint places: a callback\'s parameters, locals and answer'), () => {
