@@ -628,6 +628,10 @@ export function narrowInts(fn, assume = null, expand = true, words = 'wide', kno
       return truncated(F(e), w, e)
     }
     const s = (op === 'if' || op === 'block') && shape(e)
+    if (s && op === 'if' && e[s.resultAt][1] === 'f64') {
+      const arm = armOf(e), v = arm && arm[arm.length - 1]
+      if (v && (whole(v) || zero && (nanConst(v) || integral(v)))) { const out = taken(e, arm, x => I(x, w, zero)); out[s.resultAt] = ['result', w]; return out }
+    }
     if (s && e[s.resultAt][1] === 'f64' && s.arms.every(([c, k]) => whole(c[k]) || (zero && (nanConst(c[k]) || integral(c[k]))))) return retype(e, s, w, zero)
     const q = quotientOf(e)
     if (q && whole(q.x)) { const x = divisor(q.x, q.k); return as([x + '.div_s', I(q.x, x), konst(q.k, x)], x, w) }
@@ -655,6 +659,21 @@ export function narrowInts(fn, assume = null, expand = true, words = 'wide', kno
         [x + (op === 'f64.min' ? '.lt_s' : '.gt_s'), ['local.get', a], ['local.get', b]]], x, w)
     }
     return truncated(F(e), w, e)
+  }
+  // The arm a conditional takes where the intervals decide its test (null: it has none there), undefined where
+  // they do not.
+  const armOf = n => {
+    const { test, then, otherwise } = conditional(n), v = test && at(test)
+    return v && v.lo === v.hi && !v.of && (!then || then[0] === 'then') && (!otherwise || otherwise[0] === 'else') ? v.lo ? then : otherwise : undefined
+  }
+  // Such a conditional is that arm, after what the test does on its way (a local it sets), its value by `value`.
+  const taken = (n, arm, value) => {
+    const { test } = conditional(n), out = ['block']
+    for (let i = 1; n[i] !== test; i++) out.push(n[i])   // its label, its result
+    if (!pure(test)) out.push(['drop', F(test)])
+    if (arm) for (let i = 1; i < arm.length; i++) out.push((i === arm.length - 1 ? value : F)(arm[i]))
+    did = true
+    return out
   }
   // `(x = x + k) - k` over a narrowed local, k a constant: { name, by }.
   const stepped = e => {
@@ -793,18 +812,9 @@ export function narrowInts(fn, assume = null, expand = true, words = 'wide', kno
         return value
       }
     }
-    // A conditional whose test they decide is the arm it takes, after what
-    // the test does on its way (a local it sets).
     if (op === 'if') {
-      const { test, then, otherwise } = conditional(n), v = test && at(test)
-      if (v && v.lo === v.hi && !v.of && (!then || then[0] === 'then') && (!otherwise || otherwise[0] === 'else')) {
-        const arm = v.lo ? then : otherwise, out = ['block']
-        for (let i = 1; n[i] !== test; i++) out.push(n[i])   // its label, its result
-        if (!pure(test)) out.push(['drop', F(test)])
-        if (arm) for (let i = 1; i < arm.length; i++) out.push(F(arm[i]))
-        did = true
-        return out
-      }
+      const arm = armOf(n)
+      if (arm !== undefined) return taken(n, arm, F)
     }
     // What the runtime answers about a number: it is no key, no missing value,
     // no object and no memory made, and two numbers are equal as numbers are.

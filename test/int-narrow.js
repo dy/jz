@@ -556,6 +556,29 @@ test('int-narrow: bounded products narrow only when their sum erases zero sign',
   }
 })
 
+// `x == x ? sum : other`, x a number that is never NaN: the sum. Its integer form was refused for the arm
+// never taken, and the sum computed as a float and truncated.
+test('int-narrow: a conditional whose test is decided is its arm, as an integer too', () => {
+  for (const [cmp, first] of [['f64.eq', true], ['f64.ne', false]]) {
+    const sum = '(f64.add (f64.mul (f64.convert_i32_s (local.get $x)) (f64.const 3)) (f64.convert_i32_s (local.get $y)))', other = '(call $other (f64.const 0.5))'
+    const ir = parseWat(`(module (global $events (mut i32) (i32.const 0))
+      (func $tick (param $v i32) (result i32) (global.set $events (i32.add (global.get $events) (i32.const 1))) (local.get $v))
+      (func $other (param $v f64) (result f64) (local.get $v))
+      (func $f (export "f") (param $x i32) (param $y i32) (result i32) (local $n f64) (local $b f64)
+        (local.set $b (if (result f64) (${cmp} (local.tee $n (f64.convert_i32_s (call $tick (local.get $x)))) (local.get $n))
+          (then ${first ? sum : other}) (else ${first ? other : sum})))
+        (i32.wrap_i64 (i64.trunc_sat_f64_s (local.get $b))))
+      (func (export "events") (result i32) (global.get $events)))`)
+    const fn = ir.find(n => n[0] === 'func' && n[1] === '$f')
+    narrowInts(fn)
+    const text = JSON.stringify(fn)
+    ok(!text.includes('trunc_sat') && !text.includes('$other'), `${cmp}: no float is truncated, and the arm never taken is gone`)
+    const { f, events } = new WebAssembly.Instance(new WebAssembly.Module(encodeWat(ir))).exports
+    let k = 0
+    for (const [x, y] of [[0, 0], [5, -7], [-3, 2], [2147483647, 2147483647], [-2147483648, -1]]) is([f(x, y), events()], [Number(BigInt.asIntN(32, BigInt(x) * 3n + BigInt(y))), ++k], `${cmp}: f(${x}, ${y})`)
+  }
+})
+
 test('int-narrow: a narrowed sum evaluates its operands once in order', () => {
   for (const left of [false, true]) {
     const other = '(f64.convert_i32_s (call $tick (i32.const 3)))'
