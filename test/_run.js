@@ -19,7 +19,9 @@ async function registered() {
 // own, collection included. tst runs the tests in the order the files register them, so
 // a test that runs is its file's by its place among those that run; a grep or an only
 // changes which run after the files are counted, and such a run cannot be read that way.
-export async function runFiles(files, { costs = false } = {}) {
+//
+// `timeout`: how long a test that awaits may take, tst's 5 s where it is not given.
+export async function runFiles(files, { costs = false, timeout } = {}) {
   // Loading a slow file must not let tst start with only a partial test list.
   test.manual = true
   const spent = [], counts = [], ends = [], assertions = files.map(() => 0)
@@ -58,7 +60,7 @@ export async function runFiles(files, { costs = false } = {}) {
     return fn.call(this, name, error, ...rest)
   }
   last = cpu()
-  const result = await test.run({ ...costs && { parallel: false }, format: {
+  const result = await test.run({ timeout, ...costs && { parallel: false }, format: {
     ...base,
     testPass: completed(base.testPass),
     testFail: completed(failed(base.testFail)),

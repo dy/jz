@@ -700,7 +700,9 @@ if (onKernelTarget) {
 // The leg's defaults (JZ_TEST_OPTIMIZE, JZ_TEST_HOST, JZ_TEST_STRICT) for every
 // in-process compile, installed before any test file compiles.
 await import('./_env.js')
-const result = await runFiles(selected.map(name => new URL(`./${name}.js`, import.meta.url).href), { costs })
+// (the limit of a test that awaits is there for a promise that never settles, but it counts the compiles ahead of
+// the await too, and a sweep compiles at every level)
+const result = await runFiles(selected.map(name => new URL(`./${name}.js`, import.meta.url).href), { costs, timeout: 60_000 })
 if (costs) {
   const times = Object.fromEntries(selected.map((f, i) => [f, result.costs[i]]))
   if (argFilters.length) console.log(`# costs ${JSON.stringify(times)}`)
