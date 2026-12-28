@@ -51,7 +51,6 @@ import { registerReach, registerIterRelease, reachOn, belowLog, REACH_DEPS } fro
 import { registerCompact, COMPACT_DEPS, compactOn, declarePin } from './core/compact.js'
 import { hasExternalIngress, mayHoldHostValue } from '../src/compile/func-exports.js'
 import { arrayRecordSlot } from '../src/compile/array-records.js'
-import { representationProgramHasBigint } from '../src/compile/representation-plan.js'
 import { errorCodeLiteral, ERR } from '../err-codes.js'
 import { hasTag, isNullable, onlyMissing, K, NUMBER, tagOf as summaryTagOf, core as summaryCore, primitiveLacks } from '../src/summary/kind.js'
 import { unbounded, unboundedPresent } from '../src/summary/contract.js'
@@ -157,18 +156,18 @@ export default (ctx) => {
   const LENGTH_DEPS = ['__str_len', '__len', '__throw_property_nullish', '__length_prop_num']
   deps({
     __same_ref: () => [leanRuntime() ? '__ptr_offset' : '__ptr_offset_fwd'],
-    __eq: () => ['__str_eq', '__ptr_type', '__is_nullish', '__same_ref', ...(representationProgramHasBigint(ctx) ? ['__bigint_eq', '__ptr_offset'] : []),
+    __eq: () => ['__str_eq', '__ptr_type', '__is_nullish', '__same_ref', ...(ctx.plans.bigint ? ['__bigint_eq', '__ptr_offset'] : []),
       ...(ctx.core.stdlib['__to_num'] ? ['__to_num'] : []), ...(ctx.core.stdlib['__to_str'] ? ['__is_object', '__to_prim_dflt'] : [])],
     __to_prim_dflt: ['__ptr_type', '__ptr_aux', '__to_str'],
     __to_prim_num: ['__ptr_type', '__ptr_aux', '__to_str'],
-    __cmp: () => ['__is_object', '__ptr_type', '__ptr_aux', '__to_prim_num', '__is_str_key', '__str_cmp', '__to_num', ...(representationProgramHasBigint(ctx) ? ['__is_bigint_box', '__cmp_i64', '__cmp_bigint_with', '__ptr_offset'] : [])],
+    __cmp: () => ['__is_object', '__ptr_type', '__ptr_aux', '__to_prim_num', '__is_str_key', '__str_cmp', '__to_num', ...(ctx.plans.bigint ? ['__is_bigint_box', '__cmp_i64', '__cmp_bigint_with', '__ptr_offset'] : [])],
     __cmp_bigint_with: ['__to_num', '__is_str_key', '__str_to_bigint', '__cmp_i64', '__cmp_i64_num'],
     __is_bigint_box: ['__ptr_type'],
     __cmp_i64_num: ['__cmp_i64'],
     __add_slow: () => ['__ptr_type', '__is_object', '__to_prim_dflt', '__is_str_key', '__str_concat_fresh',
-      ...(representationProgramHasBigint(ctx) ? ['__box_bigint', '__ptr_offset'] : [])],
+      ...(ctx.plans.bigint ? ['__box_bigint', '__ptr_offset'] : [])],
     __eq_strict: ['__str_eq', '__ptr_type', '__ptr_offset', '__same_ref'],
-    __eq_num: () => ['__ptr_type', ...(representationProgramHasBigint(ctx) ? ['__bigint_eq_num', '__ptr_offset'] : []), ...(ctx.core.stdlib['__to_num'] ? ['__to_num'] : []), ...(ctx.core.stdlib['__to_str'] ? ['__is_object', '__to_prim_dflt'] : [])],
+    __eq_num: () => ['__ptr_type', ...(ctx.plans.bigint ? ['__bigint_eq_num', '__ptr_offset'] : []), ...(ctx.core.stdlib['__to_num'] ? ['__to_num'] : []), ...(ctx.core.stdlib['__to_str'] ? ['__is_object', '__to_prim_dflt'] : [])],
     __typeof: ['__ptr_type', '__is_nullish'],
     __len: () => [...(leanRuntime() ? LEN_DEPS : ['__len_tail', '__ptr_offset_fwd']), ...VIEW_DEPS()],
     __len_tail: () => [...LEN_DEPS, ...VIEW_DEPS()],
@@ -190,7 +189,7 @@ export default (ctx) => {
     ...COMPACT_DEPS,
     __ptr_offset_fwd: [],
     __is_str_key: ['__ptr_type'],
-    __is_truthy: () => representationProgramHasBigint(ctx) ? ['__ptr_type', '__ptr_offset'] : [],
+    __is_truthy: () => ctx.plans.bigint ? ['__ptr_type', '__ptr_offset'] : [],
     __str_len: ['__ptr_type', '__ptr_offset', '__ptr_aux'],
     // '__durable_fwd_log'/'__durable_arr_snap' are explicit edges (mirrors
     // array.js's arrayGrowDeps comment): __set_len's body calls durableLenLogIR
@@ -304,7 +303,7 @@ export default (ctx) => {
   // mathematically, a boolean as 0 or 1, a string through StringToBigInt).
   // The partner's own bits go to __bigint_eq ($a/$b, not the converted
   // $fa/$fb): it reads the boolean atoms itself.
-  const bigintMixedArm = () => representationProgramHasBigint(ctx) ? `
+  const bigintMixedArm = () => ctx.plans.bigint ? `
             (if ${oneBox()}
               (then (return
                 (if (result i32) ${isBox('fa', 'ta')}
@@ -422,7 +421,7 @@ export default (ctx) => {
           (then (f64.eq (local.get $fa) (local.get $fb)))
           (else
             (local.set $ta (i32.wrap_i64 (i64.and (i64.shr_u (local.get $a) (i64.const ${LAYOUT.TAG_SHIFT})) (i64.const ${LAYOUT.TAG_MASK}))))
-            (local.set $tb (i32.wrap_i64 (i64.and (i64.shr_u (local.get $b) (i64.const ${LAYOUT.TAG_SHIFT})) (i64.const ${LAYOUT.TAG_MASK}))))${representationProgramHasBigint(ctx) ? `
+            (local.set $tb (i32.wrap_i64 (i64.and (i64.shr_u (local.get $b) (i64.const ${LAYOUT.TAG_SHIFT})) (i64.const ${LAYOUT.TAG_MASK}))))${ctx.plans.bigint ? `
             (if ${oneBox()} (then (return (i32.const 0))))` : ''}
             ${sameRefArm()}
             ${eqIdentityChain()})))))`
@@ -440,7 +439,7 @@ export default (ctx) => {
     (if ${print(numberNanIR(['local.get', '$f']))} (then (return (i32.const 0))))
     (if (i64.eq (local.get $v) (i64.const ${TRUE_NAN})) (then (return (f64.eq (local.get $n) (f64.const 1)))))
     (if (i64.eq (local.get $v) (i64.const ${FALSE_NAN})) (then (return (f64.eq (local.get $n) (f64.const 0)))))
-    (local.set $t (call $__ptr_type (local.get $v)))${representationProgramHasBigint(ctx) ? `
+    (local.set $t (call $__ptr_type (local.get $v)))${ctx.plans.bigint ? `
     (if (i32.eq (local.get $t) (i32.const ${PTR.BIGINT}))
       (then (return (call $__bigint_eq_num (i64.load (call $__ptr_offset (local.get $v))) (local.get $n)))))` : ''}${ctx.core.stdlib['__to_num'] ? `
     (if (i32.eq (local.get $t) (i32.const ${PTR.STRING}))
@@ -460,7 +459,7 @@ export default (ctx) => {
   ctx.core.stdlib['__is_truthy'] = () => `(func $__is_truthy (param $v i64) (result i32)
     (local $f f64)
     (local.set $f (f64.reinterpret_i64 (local.get $v)))
-    ${print(valueTruthyIR(['local.get', '$f'], representationProgramHasBigint(ctx)))})`
+    ${print(valueTruthyIR(['local.get', '$f'], ctx.plans.bigint))})`
 
   ctx.core.stdlib['__is_str_key'] = `(func $__is_str_key (param $v i64) (result i32)
     (local $f f64)
@@ -879,7 +878,7 @@ export default (ctx) => {
       (then (local.set $${v} (call $__to_prim_num (local.get $${v})))))`).join('')}
     (if (i32.and (call $__is_str_key (local.get $a)) (call $__is_str_key (local.get $b)))
       (then (return (f64.convert_i32_s (call $__str_cmp (local.get $a) (local.get $b))))))
-    ${representationProgramHasBigint(ctx) ? `(if (call $__is_bigint_box (local.get $a))
+    ${ctx.plans.bigint ? `(if (call $__is_bigint_box (local.get $a))
       (then (return (if (result f64) (call $__is_bigint_box (local.get $b))
         (then (call $__cmp_i64 (i64.load (call $__ptr_offset (local.get $a))) (i64.load (call $__ptr_offset (local.get $b)))))
         (else (call $__cmp_bigint_with (i64.load (call $__ptr_offset (local.get $a))) (local.get $b)))))))
@@ -937,14 +936,14 @@ export default (ctx) => {
           (i32.or (i64.eq ${v} (i64.const ${FALSE_NAN})) (i64.eq ${v} (i64.const ${NULL_NAN}))))
         (i64.eq ${v} (i64.const ${TRUE_NAN})))))`
   ctx.core.stdlib['__add_slow'] = () => `(func $__add_slow (param $a i64) (param $b i64) (result f64)
-    ${representationProgramHasBigint(ctx) ? '(local $ab i32) (local $bb i32)' : ''}
+    ${ctx.plans.bigint ? '(local $ab i32) (local $bb i32)' : ''}
     (if (call $__is_object (local.get $a))
       (then (local.set $a (call $__to_prim_dflt (local.get $a)))))
     (if (call $__is_object (local.get $b))
       (then (local.set $b (call $__to_prim_dflt (local.get $b)))))
     (if (i32.or (call $__is_str_key (local.get $a)) (call $__is_str_key (local.get $b)))
       (then (return (call $__str_concat_fresh (local.get $a) (local.get $b)))))
-    ${representationProgramHasBigint(ctx) ? `
+    ${ctx.plans.bigint ? `
     (local.set $ab (i32.and
       (f64.ne (f64.reinterpret_i64 (local.get $a)) (f64.reinterpret_i64 (local.get $a)))
       (i32.eq (call $__ptr_type (local.get $a)) (i32.const ${PTR.BIGINT}))))
@@ -2939,7 +2938,7 @@ export default (ctx) => {
     return layouts.filter(sid => ctx.schema.list[sid]?.includes(getter)
       || (brand => brand != null && classes?.get(brand)?.methods.has(getter))(ctx.schema.brandOf?.(sid))).length
   }
-  // (a member's value, a BigInt tagged as any slot's: representation-plan memberStorageRep)
+  // (a member's value, a BigInt in its box as any slot's: ir/bigint.js isTaggedAccess)
   const getterAnswer = (call) => valTypeOf(call) === VAL.BIGINT ? storedValue(call) : emit(call)
   const slotAccessorRead = (obj, getter, prop) => {
     // a schema carrying the slot resolves statically, a binding whose object

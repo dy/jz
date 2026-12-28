@@ -9,9 +9,8 @@
  */
 
 import { ctx, emitter, registerName } from './ctx.js'
-import { callWithArgs, typed, block64, undefExpr, asF64, asI32, asI32Sat, asI64, applyBigintRepresentationAction, bigintEraseErr, bigintStrict, carrierF64, carrierF64Narrow, numberCarrierIR, taggedBigint, temp, tempI32, toNumF64, isUndef, flatSlotNumber, flatSlotRaw, readI64, fromI64 } from './ir.js'
+import { callWithArgs, typed, block64, undefExpr, asF64, asI32, asI32Sat, asI64, carrierF64, carrierF64Narrow, numberCarrierIR, taggedBigint, temp, tempI32, toNumF64, isUndef, flatSlotNumber, flatSlotRaw, readI64, fromI64 } from './ir.js'
 import { isUndefinedLiteral } from './ast.js'
-import { REP_EDGE_BOX, REP_EDGE_REJECT, representationStorageWriteAction } from './compile/representation-plan.js'
 import { hasAmbiguousBoolMerge, valTypeOf } from './kind.js'
 import { NUMBER } from './summary/kind.js'
 import { VAL } from './reps.js'
@@ -31,38 +30,10 @@ export const emitVoid = (...a) => ctx.bridge.emitVoid(...a)
 // directly — the acyclic bridge indirection) — bound alongside it at reset().
 export const emitIdentitySafe = (...a) => ctx.bridge.emitIdentitySafe(...a)
 
-// THE represented-carrier chokepoint (research.md §Carrier invariant, "Decision:
-// box-at-production via ONE producer chokepoint") — the single sound producer
-// for any BOXED-VALUE storage position (array/object/Map/Set element, closure
-// arg, stdlib 'I' slot): emit ONCE, before branching on hasAmbiguousBoolMerge.
-// A raw `carrierF64(node, emit(node))` is post-hoc powerless for an ambiguous
-// BOOL∪NUMBER merge (`cond && 1`, `cond ? 1 : false`) — the merge's own
-// valTypeOf already collapsed to NUMBER, so carrierF64 never recognizes it as
-// BOOL-carrying; by the time a plain `emit(node)` result exists, the coerced
-// false and a genuine 0 are the same bits. emitIdentitySafe re-emits the
-// merge with its own BOOL arm boxed to its atom BEFORE that collapse.
-// Previously hand-reimplemented (the unsound half only) at 16 raw call sites
-// across module/array.js, module/collection.js, module/object.js (a local,
-// unguarded clone), module/function.js — this promotion is the fix (MECHANISM
-// A). Formerly local to src/compile/emit-assign.js:42 (the same pattern
-// module/*.js already bridges emit/emitIdentitySafe through).
-const storedValueLegacy = node => hasAmbiguousBoolMerge(node) ? emitIdentitySafe(node) : carrierF64(node, taggedBigint(emit(node), node))
-
-/** Plan-driven BigInt twin for tagged ABI slots; BOOL handling stays exactly
- * on storedValue's established path when no BigInt transform is selected. */
-export const storedValuePlanned = (node, action) => {
-  if (bigintStrict() && action === REP_EDGE_BOX)
-    bigintEraseErr('collection', typeof node === 'string' ? node : 'this expression')
-  if (hasAmbiguousBoolMerge(node)) return emitIdentitySafe(node)
-  const emitted = emit(node)
-  if (valTypeOf(node) === VAL.BOOL) return carrierF64(node, emitted)
-  return asF64(numberCarrierIR(node, applyBigintRepresentationAction(emitted, node, action)))
-}
-
-export const storedValue = node => {
-  const action = representationStorageWriteAction(ctx, node)
-  return action === REP_EDGE_REJECT ? storedValueLegacy(node) : storedValuePlanned(node, action)
-}
+/** `node` as a slot of any kind holds it (an element, a field, a key, a closure's argument): a Boolean its atom, a BigInt
+ *  in a box, a Number with its NaN normalized. Emitted once, and a choice of a Boolean beside a Number with each side in
+ *  that form: joined first, its `false` and a 0 are the same bits. */
+export const storedValue = (node) => hasAmbiguousBoolMerge(node) ? emitIdentitySafe(node) : carrierF64(node, taggedBigint(emit(node), node))
 
 // Narrow-admission twin of storedValue — same single-emission/BOOL-identity
 // discipline, but routes the non-ambiguous fallback through carrierF64Narrow

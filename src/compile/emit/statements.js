@@ -6,7 +6,7 @@
 
 import { ctx, err } from '../../ctx.js'
 import {
-  materializeErrorIR, applyBigintRepresentationAction, asParamType, asPtrOffset, behind, block64, carrierF64Narrow, numberCarrierIR, freshId, nullableBoolBoxIR, tcoTailRewrite, temp, tempI32, tempI64, typed, undefExpr,
+  materializeErrorIR, asParamType, bitsOf, taggedBigint, asPtrOffset, behind, block64, carrierF64Narrow, numberCarrierIR, freshId, nullableBoolBoxIR, tcoTailRewrite, temp, tempI32, tempI64, typed, undefExpr,
 } from '../../ir.js'
 import { ASSIGN_OPS, REFS_THROUGH_ARROWS, blockList, refsName } from '../../ast.js'
 import { K, bitOf, tagOf, tagsOf } from '../../summary/kind.js'
@@ -14,7 +14,6 @@ import { hasAmbiguousBoolMerge, isPresentNumber, valTypeOf } from '../../kind.js
 import { VAL } from '../../reps.js'
 import { isTerminator } from '../../type.js'
 import { withFinallyStack, withTryState } from '../flow-state.js'
-import { representationProgramHasBigint, representationReturnAction } from '../representation-plan.js'
 import { bindTuple, emit, emitBlockBody, emitDecl, emitIdentitySafe, emitVoid, toBool } from './dispatch.js'
 import { storedValue, storedValueNarrow } from '../../bridge.js'
 import { numericArrayExpr } from '../numeric-arrays.js'
@@ -42,7 +41,8 @@ export function emitResult(expr) {
   // a Boolean beside a number is boxed where its arm is emitted: joined, it is a number
   const mixed = boxes && hasAmbiguousBoolMerge(expr)
   let ir = mixed ? emitIdentitySafe(expr) : emit(expr)
-  ir = applyBigintRepresentationAction(ir, expr, representationReturnAction(ctx, expr))
+  // (a BigInt in its bits where the function answers nothing else, as its contract tells its callers)
+  ir = ctx.func.bitsResult ? bitsOf(ir, expr) : taggedBigint(ir, expr)
   if (tagged && val === VAL.BOOL && ctx.func.valResultMayBeUndefined) ir = nullableBoolBoxIR(ir)
   if (tagged && (ctx.func.boxedResult || val !== VAL.NUMBER || ctx.func.valResultMayBeUndefined)) ir = numberCarrierIR(expr, ir)
   if (pk != null) return asPtrOffset(ir, pk)
@@ -89,7 +89,7 @@ function canThrow(body, seen = new Set(), view = ctx.summary?.at(ctx.func.curren
   // zero, and a Number beside a BigInt at runtime (the joint dispatch's
   // TypeError) in every arithmetic, bitwise and shift operator and its
   // compound. A program proven to have no BigInts keeps its Number-only fast path.
-  if (BIGINT_THROWING_OPS.has(op) && representationProgramHasBigint(ctx)) {
+  if (BIGINT_THROWING_OPS.has(op) && ctx.plans.bigint) {
     const active = view === ctx.summary?.at(ctx.func.current)
     for (let i = 1; i < body.length; i++)
       if (!(active && isPresentNumber(ctx, body[i])) && tagsOf(view?.kindOfExpr(body[i]) ?? 0) !== bitOf(K.NUMBER)) return true

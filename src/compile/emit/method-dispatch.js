@@ -20,7 +20,6 @@ import { anyMethod, builtinMethod as kindHas, objectMethod as objectHas } from '
 import { VAL, lookupValType, repOf, builderCapacity } from '../../reps.js'
 import { withRefinements } from '../flow-types.js'
 import { inBoundsCharCodeAt } from '../../type.js'
-import { representationProgramHasBigint } from '../representation-plan.js'
 import { mayHoldHostValue } from '../func-exports.js'
 import { buildArrayWithSpreads, callMaybeHost, emitMethodCallSpread, emitNonCallable, mayBeHostFn } from './call-args.js'
 import { emit } from './dispatch.js'
@@ -491,7 +490,7 @@ function tryRuntimePtrTypeFork({ obj, method, parsed, vt, k, callMethod }) {
     // A boxed BigInt receiver (`x.toString(16)` on a carrier the program
     // could not kind) takes the `.bigint:` emitter; `t` holds the box, so the
     // emitter's readI64 unboxes it (ir/bigint.js holdsBits).
-    const bigintEmitter = mayBe(K.BIGINT) && representationProgramHasBigint(ctx) && builtinMethod(method, 'bigint')
+    const bigintEmitter = mayBe(K.BIGINT) && ctx.plans.bigint && builtinMethod(method, 'bigint')
     if (bigintEmitter) {
       mintsBigint(t, true)
       cases.push([PTR.BIGINT, builtinResult(method, VAL.BIGINT, callMethod(t, bigintEmitter))])

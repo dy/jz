@@ -9,12 +9,11 @@ import { errorCodeLiteral, ERR } from '../../../err-codes.js'
 import { isReassigned } from '../../ast.js'
 import { ctx, err, inc } from '../../ctx.js'
 import {
-  asF64, asI64, boxBigInt, coerceNullishToNum, ownBigintBox, fromI64, rawBigInt, isBigIntBox, isPlanTaggedBigint, isSchemaSlotBigintPossible, isTaggedElemRead, isNullish, isUndef, materializeDeferredBigint, maybeUnboxBigInt, objectToPrimitive, readI64, isTaggedRead, temp, tempI32, tempI64, throwCodeIR, toNumF64, typed,
+  asF64, asI64, boxBigInt, coerceNullishToNum, ownBigintBox, fromI64, rawBigInt, isBigIntBox, isSchemaSlotBigintPossible, isTaggedElemRead, isNullish, isUndef, materializeDeferredBigint, maybeUnboxBigInt, objectToPrimitive, readI64, isTaggedRead, temp, tempI32, tempI64, throwCodeIR, toNumF64, typed,
 } from '../../ir.js'
 import { censusMaybeUndefined, censusMaybeUndefinedKind, givenNull, valTypeOf } from '../../kind.js'
 import { VAL } from '../../reps.js'
 import { K, core, hasTag, tagOf, tagsOf, bitOf, NULL_BITS } from '../../summary/kind.js'
-import { representationBodyBuilt, representationProgramHasBigint } from '../representation-plan.js'
 import { unbounded } from '../../summary/contract.js'
 import { emit } from './dispatch.js'
 
@@ -105,7 +104,7 @@ function bigIntDomain(node, own) {
   // The feature proof applies to every domain consumer, including the raw
   // arithmetic fallback. A host-visible schema alone cannot introduce a
   // BigInt path in a program whose representation plan excludes BigInt.
-  if (!representationProgramHasBigint(ctx)) return 'skip'
+  if (!ctx.plans.bigint) return 'skip'
   const view = ctx.summary?.at(ctx.func.current)
   // (`own`: the node's type where the caller has it, the type table's own asking for an operand)
   if (own === undefined) own = valTypeOf(node)
@@ -134,11 +133,8 @@ function bigIntDomain(node, own) {
   // causing arithmetic to reinterpret the box as a Number.
   // Ordinary array slots remain tagged even when an opaque key also names
   // length or a property.
-  // (a value the plan boxes where it is a BigInt: none before the body's plan is built, which
-  // its locals are typed ahead of, and the type table asks here by then)
-  if (summaryTag !== K.NUMBER && (representationBodyBuilt(ctx) && isPlanTaggedBigint(node) ||
-      // (the read's shape first: its receiver's type is a walk down a chain for any other node)
-      isTaggedElemRead(node) && (valTypeOf(node[1]) === VAL.TYPED || valTypeOf(node[1]) === VAL.ARRAY) ||
+  // (the read's shape first: its receiver's type is a walk down a chain for any other node)
+  if (summaryTag !== K.NUMBER && (isTaggedElemRead(node) && (valTypeOf(node[1]) === VAL.TYPED || valTypeOf(node[1]) === VAL.ARRAY) ||
       ((summaryOnlyNumberBigint || hostField) && isSchemaSlotBigintPossible(node)) ||
       // (what a call, an accessor or a slot of several layouts hands over: a BigInt among kinds the summary bounds, in a box)
       summaryBigint && !summaryExactBigint && !unbounded(summaryKind) && isTaggedRead(node))) return 'tagged'

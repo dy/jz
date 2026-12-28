@@ -8,7 +8,7 @@
 import { ctx, err, inc } from '../../ctx.js'
 import { isNullishLit, isReassigned } from '../../ast.js'
 import {
-  applyBindingWriteAction, asF64, asI32, block64, isBoundName, isConst, isLit, isNullish, litVal, temp, throwTypeErrorIR, toStrI64, typed, writeVar,
+  boundValue, asF64, asI32, block64, isBoundName, isConst, isLit, isNullish, litVal, temp, throwTypeErrorIR, toStrI64, typed, writeVar,
 } from '../../ir.js'
 import { storedValue } from '../../bridge.js'
 import { hasAmbiguousBoolMerge, valTypeOf, boolTagged, isPresentNumber } from '../../kind.js'
@@ -223,7 +223,7 @@ export const assignmentOps = {
     const reserved = Array.isArray(val) && val[0] === '[' && builderCapacity(name) != null
     try { ev = reserved ? numericConstruction(val, ctx.core.emit['[capacity'](name, val.slice(1), val)) : withInitializerScope(selfAccum ? name : null, wrapsOf(name, val), () => tagged && hasAmbiguousBoolMerge(val) ? emitIdentitySafe(val) : emit(val)) }
     finally { if (objectLiteral) ctx.schema.targetStack.pop() }
-    ev = applyBindingWriteAction(ev, val, name)
+    ev = boundValue(ev, val, name)
     ev = boolCarrier(name, val, ev)
     return writeVar(name, ev, void_, val)
   },

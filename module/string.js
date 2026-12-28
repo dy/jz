@@ -35,7 +35,6 @@ import { ssoBitI64Hex, sliceBitI64Hex, hcacheBitI64Hex, ptrNanHex, encodePtrHi, 
 import { errorCodeLiteral, ERR } from '../err-codes.js'
 import { throwCodeName } from './core/error-object.js'
 import { stringBytes, stringHash } from '../src/string-data.js'
-import { representationProgramHasBigint } from '../src/compile/representation-plan.js'
 import { registerUri } from './string/uri.js'
 import { symbolFork } from './symbol.js'
 import { convertsWat } from './number.js'
@@ -257,7 +256,7 @@ export default (ctx) => {
     __str_slice_eq: ['__str_length', '__str_range_eq', '__clamp_idx'],  // body-calls __clamp_idx; declare it (self-compile auto-scan unreliable — test/self-compile-includes.js)
     __str_pad: () => ['__str_length', '__str_copy', '__alloc', thrower(ERR.STRING_LENGTH)],
     __str_join: () => ['__to_str', '__str_length', '__str_copy', '__len', '__alloc', '__mkptr', '__sso_norm', '__join_elem',
-      representationProgramHasBigint(ctx) ? '__typed_idx_tagged' : '__typed_idx'],
+      ctx.plans.bigint ? '__typed_idx_tagged' : '__typed_idx'],
     __join_elem: ['__is_nullish'],
     __str_encode: ['__str_length', '__alloc_hdr_n', '__utf8_encode', '__mkptr'],
     __encodeURIComponent: ['__to_str', '__str_length', '__char_at', '__alloc', '__mkptr', '__sso_norm'],
@@ -1220,7 +1219,7 @@ export default (ctx) => {
     (if (i32.eq (local.get $type) (i32.const ${PTR.ARRAY}))
       (then (return (i64.reinterpret_f64 (call $__str_join (local.get $val)
         (i64.reinterpret_f64 (call $__mkptr (i32.const ${PTR.STRING}) (i32.const ${ssoAux(1)}) (i32.const 44))))))))
-    ${representationProgramHasBigint(ctx) && ctx.core.stdlib['__radix_str'] ? `;; A boxed BigInt: its payload in decimal
+    ${ctx.plans.bigint && ctx.core.stdlib['__radix_str'] ? `;; A boxed BigInt: its payload in decimal
     (if (i32.eq (local.get $type) (i32.const ${PTR.BIGINT}))
       (then (return (i64.reinterpret_f64 (call $__radix_str (i64.load (call $__ptr_offset (local.get $val))) (i32.const 10))))))` : ''}
     ${ctx.module.required.has('typedarray') ? `;; A typed array joins like an Array (its @@toStringTag is not consulted by %TypedArray%.prototype.toString)
@@ -1875,7 +1874,7 @@ export default (ctx) => {
   wat('__join_elem', `(func $__join_elem (param $v i64) (result i64)
     (select (i64.const ${ptrNanHex(PTR.STRING, LAYOUT.SSO_BIT)}) (local.get $v) (call $__is_nullish (local.get $v))))`)
   wat('__str_join', () => {
-    const read = representationProgramHasBigint(ctx) ? '__typed_idx_tagged' : '__typed_idx'
+    const read = ctx.plans.bigint ? '__typed_idx_tagged' : '__typed_idx'
     // Built-in conversions only allocate temporaries. A user conversion may
     // publish allocations; shared heaps may have concurrent allocations too.
     const reclaim = !ctx.memory.shared && !ctx.funcs.runtimeRoots.has('__jz_tp_str')

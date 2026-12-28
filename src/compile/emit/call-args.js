@@ -18,7 +18,6 @@ import {
 import { valTypeOf } from '../../kind.js'
 import { VAL } from '../../reps.js'
 import { durableArrSnapNode, hasDurableReset, madeByCall } from '../../../module/collection/durable.js'
-import { representationProgramHasBigint } from '../representation-plan.js'
 import { persistBindingPtr } from '../emit-assign.js'
 import { withExpectedValue } from '../flow-state.js'
 import { copyReceiverFacts } from './shared.js'
@@ -144,7 +143,7 @@ function emitSpreadCopy(dest, posLocal, srcLocal, srcLenLocal, staticVT, arrayBa
     // __typed_idx calls __len which returns 0 for strings, making i>=len always true and
     // storing UNDEF into every element slot. Pull in the string module here so __str_idx
     // is registered before inc() adds it to the dependency set.
-    const read = representationProgramHasBigint(ctx) ? '__typed_idx_tagged' : '__typed_idx'
+    const read = ctx.plans.bigint ? '__typed_idx_tagged' : '__typed_idx'
     const elem = staticVT === VAL.TYPED
       ? (inc(read), ['call', '$' + read, srcI64(), ['local.get', `$${sidx}`]])
       : (includeForStringOnly(),

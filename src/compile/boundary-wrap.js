@@ -1,7 +1,7 @@
 import { ctx, inc } from '../ctx.js'
 import { VAL } from '../reps.js'
 import { typed, mkPtrIR, valKindToPtr, boolBoxIR } from '../ir.js'
-import { representationHostBoxesParam } from './representation-plan.js'
+import { hostBoxesParam } from './bigint-params.js'
 import { CARRIER } from '../summary/contract.js'
 import { valOf } from '../summary/kind.js'
 import { isExported } from './func-exports.js'
@@ -136,10 +136,7 @@ export function synthesizeBoundaryWrappers() {
       if (p.boundaryStrict) (strictSlots ??= []).push(i)
       // (a slot the host may grow a plain array at, with what holds its stores: narrow/param-abi.js `growth`)
       if (p.boundaryGrows && p.boundaryTyped) (grownSlots ??= {})[String(i)] = p.boundaryGrows
-      if (representationHostBoxesParam(ctx, func, i)) {
-        if (!paramIsI64(p)) throw new Error(`RepresentationPlan host-box param lacks i64 boundary: ${name}[${i}]`)
-        bigintBoxParams.push(i)
-      }
+      if (hostBoxesParam(func, i)) bigintBoxParams.push(i)
     })
     if (bigintBoxParams.length) inc('__alloc', '__mkptr')
     // Track externref param positions so interop.js can pass JS values raw (skipping

@@ -9,6 +9,7 @@ import {
   typed, asF64, asI32, undefExpr,
   isUndef, isGlobal, boxedAddr, dollar, tcoTailRewrite, writeVar,
 } from '../ir.js'
+import { CARRIER } from '../summary/contract.js'
 import { core, isNullable, K, tagOf } from '../summary/kind.js'
 import { restoreActiveFunction, publishLoopRewinds } from './active-function.js'
 import { installFunctionPlan } from './function-plan.js'
@@ -62,6 +63,7 @@ export function emitFunc(func, functionPlan, programFacts, arrayGlobals) {
   // type the access: its class arms box a BOOL result as its atom, like the
   // fallback arm's generic call already does.
   if (func.sig.dispatcher) ctx.func.boxedResult = true
+  ctx.func.bitsResult = ctx.plans.bigint && ctx.plans.programIndex.resultContract(func)?.carrier === CARRIER.RAW_I64
   // Only this path drains charDecomp prologues (collectParamInits below) —
   // the shape-1b global-receiver decomposition may mint only here.
   ctx.func.charDecompGlobals = true

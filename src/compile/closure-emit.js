@@ -1,11 +1,10 @@
 import { DBG_INVARIANTS, assertCtxInvariants } from '../debug.js'
 import { ctx, inc, PTR, declGlobal } from '../ctx.js'
 import { T, isBlockBody, isReassigned, withLoc } from '../ast.js'
-import { hasAmbiguousBoolMerge } from '../kind.js'
 import { VAL, updateRep } from '../reps.js'
 import {
-  MAX_CLOSURE_ARITY, asF64, boxedAddr, isUndef, undefExpr, carrierF64,
-  applyBigintRepresentationAction, freshId, mintsBigint,
+  MAX_CLOSURE_ARITY, asF64, boxedAddr, isUndef, undefExpr,
+  freshId, mintsBigint,
 } from '../ir.js'
 import { restoreActiveFunction, publishLoopRewinds } from './active-function.js'
 import { enterPreparedFunction, publishPreparedFunctionPlan } from './function-plan.js'
@@ -14,16 +13,13 @@ import { unboxPointers, inheritPtrAliases, boxedCaptures, reanalyzeBody } from '
 import { cellName, restViewAliases } from './analyze-scans.js'
 import { inferLocals } from './infer.js'
 import { cellNumbers } from './analyze-for-emit.js'
-import {
-  mintRepresentationPlan, representationProgramHasBigint, representationReturnAction,
-} from './representation-plan.js'
 import { mintTypedStoragePlan } from './typed-storage-plan.js'
-import { emit, emitBlockBody, emitIdentitySafe, bindingStore } from './emit.js'
+import { emitBlockBody, bindingStore } from './emit.js'
+import { storedValue } from '../bridge.js'
 import { fillStringDecls } from '../abi/string.js'
 import { dropUnreadFieldCaches } from './emit/field-caches.js'
 import { enterFunc, declareDefaults, declareLocals, emitPreboxedLocalInits, placePreboxedLocalInits, seedSummaryParam, seedSummaryShape, seedSummaryLocals } from './func-entry.js'
 import { paramAllUsesNumeric } from './param-numeric.js'
-import { unbounded } from '../summary/index.js'
 import { arraySliceViews } from './array-view.js'
 import { countRest, packRest } from './rest-view.js'
 import { frameNode } from '../function.js'
@@ -118,13 +114,12 @@ function seedClosureFrame(cb, prevTypedElems) {
     if (!ctx.func.localReps?.get(p)?.val && !cb.defaults?.[p] && (summary?.kindOf(p) ?? 0) === 0 &&
         paramAllUsesNumeric(frameNode(cb), p, new Set(), true, false))
       updateRep(p, { val: VAL.NUMBER })
-  // A parameter the summary cannot bound (an escaped callback's: a typed
-  // array method's, a comparator's) holds whatever its any slot received: a
-  // BigInt in it is a box (the closure-arg edge every caller applies), so a
-  // BigInt read of it tests the tag (ir/bigint.js holdsBits).
-  for (const p of cb.params)
-    if (!ctx.func.localReps?.get(p)?.val && unbounded(summary?.kindOf(p) ?? 0))
-      mintsBigint(p, true)
+  // A parameter holds a BigInt as its caller's slot hands it over, in a box; a captured binding as the frame that made
+  // it does (ir/bigint.js holdsBits).
+  if (ctx.plans.bigint) {
+    for (const p of cb.params) mintsBigint(p, true)
+    for (const name of cb.captures) mintsBigint(name, !cb.bits?.has(name))
+  }
 
   for (const name of cb.captures)
     ctx.func.locals.set(name, cb.cellI32?.has(name) ? 'i32' : 'f64')
@@ -194,12 +189,6 @@ export function analyzeClosureBodyForEmit(cb) {
     }
     seedSummaryLocals(ctx.summary?.at(cb.scope))
     mintTypedStoragePlan(ctx, cb, repSig, cb.body, ctx.func.localReps)
-    // A closure's result crosses its ABI (`$ftN`, an any slot) tagged: its
-    // result contract (summary/contract.js) is the boxed carrier, which its
-    // return edges convert to and every caller reads (body-data.js callRep,
-    // ir/bigint.js isTaggedCallResult).
-    if (representationProgramHasBigint(ctx))
-      mintRepresentationPlan(ctx, cb, repSig, cb.body, ctx.func.localReps, { generic: true, captures: cb.bigintReps })
     return publishPreparedFunctionPlan(ctx, cb, ctx.func)
   } finally {
     ctx.closure.emitting = prevEmitting
@@ -268,12 +257,7 @@ export function emitClosureBody(cb, functionPlan) {
   if (DBG_INVARIANTS) assertCtxInvariants(ctx, 'pre-emit')
   const bodyIR = block
     ? emitBlockBody(cb.body)
-    // The closure ABI result is a boxed-value position; preserve a false atom
-    // in a BOOL∪NUMBER expression body before it collapses to raw 0.
-    : [hasAmbiguousBoolMerge(cb.body)
-      ? emitIdentitySafe(cb.body)
-      : carrierF64(cb.body,
-        applyBigintRepresentationAction(emit(cb.body), cb.body, representationReturnAction(ctx, cb.body)))]
+    : [storedValue(cb.body)]   // (what a closure answers its caller reads out of a slot of any kind)
   if (block) dropUnreadFieldCaches(bodyIR)
   // (a string local's decoding, where the body declares it: abi/string.js)
   fillStringDecls(ctx)
@@ -294,7 +278,6 @@ export function emitClosureBody(cb, functionPlan) {
   if (cb.defaults) {
     for (const [pname, defVal] of Object.entries(cb.defaults)) {
       // A parameter the callers give a number beside a Boolean default takes its atom.
-      // A BigInt default lands in the parameter's planned BigInt carrier.
       const value = asF64(bindingStore(pname, defVal))
       if (boxedParamNames.has(pname)) {
         defaultParamInits.push(['if', isUndef(['f64.load', boxedAddr(pname)]),

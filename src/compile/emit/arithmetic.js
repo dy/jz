@@ -17,7 +17,6 @@ import { ctorFromElemAux } from '../../../layout.js'
 import { exprType, wholeKey } from '../../type.js'
 import { scanBindingUses, BINDING_USE_INIT } from '../analyze-scans.js'
 import { TO_PRIMITIVE_METHODS } from '../../member-uses.js'
-import { representationProgramHasBigint } from '../representation-plan.js'
 // whether an expression is at least one in magnitude: a literal, or a name or expression the range solver holds off (-1, 1)
 const atLeastOne = (e) => {
   if (Array.isArray(e) && e[0] == null) return typeof e[1] === 'number' && Math.abs(e[1]) >= 1
@@ -427,7 +426,7 @@ const genericAdd = (a, b, slowOnly = false) => {
   inc('__add_slow')
   const va = storedValue(a), vb = storedValue(b)
   const slow = (x, y) => ['call', '$__add_slow', ['i64.reinterpret_f64', x], ['i64.reinterpret_f64', y]]
-  const boxed = (sum) => representationProgramHasBigint(ctx) ? ownBigintBox(sum) : sum
+  const boxed = (sum) => ctx.plans.bigint ? ownBigintBox(sum) : sum
   if (slowOnly) return boxed(typed(slow(va, vb), 'f64'))
   const x = temp('add'), y = temp('add')
   const readX = () => ['local.get', `$${x}`], readY = () => ['local.get', `$${y}`]

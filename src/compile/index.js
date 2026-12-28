@@ -49,7 +49,7 @@ import { invalidateBindingUsesCache, resetBindingUsesCache, resetMutationNamesCa
 import { normalizeProgram } from '../normalize.js'
 import { settleTypedClassSites, viewClassRows, writeTypedClassSites } from './typed-classes.js'
 import { VAL } from '../reps.js'
-import { representationHostBoxesParam } from './representation-plan.js'
+import { hostBoxesParam } from './bigint-params.js'
 import { unboxAdmittedCursors } from './analyze/ptr-eligibility.js'
 import { specializeUnionCursorParams } from './narrow.js'
 import {
@@ -888,7 +888,7 @@ export function assemble(ast, profiler) {
       const uses = scanBindingUses([';', frameNode(f)], new Set(f.sig.params.map(p => p.name)))
       for (let i = 0; i < f.sig.params.length; i++) {
         if (!uses.has(f.sig.params[i].name)) skip.push(i)
-        if (!representationHostBoxesParam(ctx, f, i)) continue
+        if (!hostBoxesParam(f, i)) continue
         tag.push(i)
         const p = f.sig.params[i]
         if (!p.rest && paramValueOnly(frameNode(f), p.name)) val.push(i)

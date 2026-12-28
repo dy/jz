@@ -11,7 +11,6 @@ import {
 import { valTypeOf } from '../../kind.js'
 import { VAL } from '../../reps.js'
 import { typedIdxProven } from '../../type.js'
-import { representationProgramHasBigint } from '../representation-plan.js'
 import { plannedTypedStorageInfo } from '../typed-storage-plan.js'
 import { emit, markInstrumented, siteFlag, whereNew } from './dispatch.js'
 import { numericStep, hasBigintDomain, bigintResult } from './bigint.js'
@@ -72,7 +71,7 @@ export const incdecOps = {
     // is flagged where the value does (`whereNew`).
     const site = ctx.plans.escapeFlag && ctx.plans.escapeSites?.has(update) ? update : null
     if (site) markInstrumented(site)
-    const flag = site && representationProgramHasBigint(ctx) ? siteFlag(site) : null
+    const flag = site && ctx.plans.bigint ? siteFlag(site) : null
     const next = update[0] === '='
       ? typeof update[1] === 'string'
         ? emit(['=', update[1], step(update[1])])
@@ -81,7 +80,7 @@ export const incdecOps = {
     const stored = flag ? whereNew(asF64(next), flag) : next
     const result = typed(['block', ['result', 'f64'], ['drop', asF64(stored)], ['local.get', `$${old}`]], 'f64')
     if (valTypeOf(update) === VAL.BIGINT) return bigintResult(asI64(result))
-    return representationProgramHasBigint(ctx) ? ownBigintBox(result) : result
+    return ctx.plans.bigint ? ownBigintBox(result) : result
   },
   // === Increment/Decrement ===
   // The optional old-value local belongs to the postfix wrapper above.
@@ -120,7 +119,7 @@ export const incdecOps = {
   ...Object.fromEntries([['+1', 'add'], ['-1', 'sub']].map(([op, fn]) => [op, (n, old) => {
     if (valTypeOf(n) === VAL.BIGINT)
       return rawBigInt(fromI64([`i64.${fn}`, saveBigint(readI64(n, emit(n)), old), ['i64.const', 1]]))
-    if (representationProgramHasBigint(ctx) && (valTypeOf(n) == null || valTypeOf(n) === VAL.OBJECT) && !noBigintStep(n)) return numericStep(n, fn, old)
+    if (ctx.plans.bigint && (valTypeOf(n) == null || valTypeOf(n) === VAL.OBJECT) && !noBigintStep(n)) return numericStep(n, fn, old)
     // Self-referential typed-int-element increment (`count[d]++` — the
     // histogram/bucket-fill idiom): `n` is ALWAYS the exact same '[]' member
     // node this op's result is written straight back into (prepare's own

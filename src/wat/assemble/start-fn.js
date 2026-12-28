@@ -21,7 +21,6 @@ import { closureAssignedNames } from '../../compile/analyze-scans.js'
 import { enterActiveFunction, restoreActiveFunction } from '../../compile/active-function.js'
 import { declareLocals } from '../../compile/func-entry.js'
 import { enterPreparedFunction, functionPlanOf, publishPreparedFunctionPlan, retireFunctionPlan } from '../../compile/function-plan.js'
-import { mintRepresentationPlan, representationProgramHasBigint } from '../../compile/representation-plan.js'
 import { mintTypedStoragePlan } from '../../compile/typed-storage-plan.js'
 import { emit, emitVoid } from '../../compile/emit.js'
 import { staticArrayPtr, mkPtrIR, findBodyStart, extractF64Bits, asF64 } from '../../ir.js'
@@ -64,8 +63,6 @@ function analyzeStartForEmit(ast) {
     }
     seedStartGeneratedLocals(ast)
     mintTypedStoragePlan(ctx, start, ctx.func.current, body, ctx.func.localReps)
-    if (representationProgramHasBigint(ctx))
-      mintRepresentationPlan(ctx, start, ctx.func.current, body, ctx.func.localReps)
     publishPreparedFunctionPlan(ctx, start, ctx.func)
     ctx.plans.start = start
     return start

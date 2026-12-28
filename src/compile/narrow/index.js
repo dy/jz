@@ -76,15 +76,13 @@ function seedParamKindsOf(paramReps, addressTaken, func) {
     if (r.nullable && !hasTag(kd, K.NULLISH)) r.nullable = false
 
     // A kind some argument makes nullish carries no value fact (the callee's
-    // reads stay dynamic and its nullish tests live), except BIGINT: its i64
-    // bits carry no tag, so the kind holds and the parameter is nullable
-    // beside it. A kind absent on a path the program does not mean to take
-    // (an element past the end, a binding before its assignment) keeps its
-    // facts, and the reads that test for it stay live through presence;
-    // not for BIGINT, whose absent update the representation plan rejects
-    // into f64 arithmetic (ledger-correctness.md 9, open).
-    if (hasTag(kd, K.NULLISH)) { r.nullable = true; if (t === K.BIGINT) r.val = VAL.BIGINT; continue }
-    if (hasTag(kd, K.ABSENT) && t !== K.BIGINT) { r.mayBeUndefined = true; r.presence = 'maybe-undef' }
+    // reads stay dynamic and its nullish tests live). A kind absent on a path
+    // the program does not mean to take (an element past the end, a binding
+    // before its assignment) keeps its facts, and the reads that test for it
+    // stay live through presence; not a BigInt, which may be missing only in
+    // a box, a value of any kind (ir/bigint.js).
+    if (hasTag(kd, K.NULLISH)) { r.nullable = true; continue }
+    if (hasTag(kd, K.ABSENT)) { r.mayBeUndefined = true; r.presence = 'maybe-undef'; if (t === K.BIGINT) continue }
     r.val = valOf(core(kd))
     if (t === K.OBJECT && p !== UNKNOWN) r.schemaId = p
     if (t === K.TYPED) r.typedCtor = p !== UNKNOWN ? ctorFromElemAux(p) : null

@@ -21,7 +21,7 @@ import {
 import { inferLocals } from './infer.js'
 import { uint32Cells } from './analyze-scans.js'
 import { closureMutatedVars } from './loop-model.js'
-import { BIGINT_REP_BOXED, BIGINT_REP_RAW, mintRepresentationPlan, representationParamRep, representationProgramHasBigint } from './representation-plan.js'
+import { settleBigintParams, takesBigint } from './bigint-params.js'
 import { mintTypedStoragePlan } from './typed-storage-plan.js'
 import { narrowBoundedSquare } from './loop-square.js'
 import { unrollScalarChains, selectArmUpdatesIn, carryKeys } from './loop-recurrence.js'
@@ -296,9 +296,8 @@ export function analyzeFuncForEmit(func, programFacts) {
       if (p.type === 'f64' && p.ptrKind == null && !p.jsstring
           && !func.defaults?.[p.name] && !ctx.func.boxed?.has(p.name)
           && !ctx.func.localReps?.get(p.name)?.val
-          // The settled boundary owns BigInt ingress. A body-use numeric
-          // proof cannot replace that tagged lane with the host's ToNumber.
-          && !(representationParamRep(ctx, func, i) & (BIGINT_REP_RAW | BIGINT_REP_BOXED))
+          // One the body uses as it may a BigInt takes what the host hands it, no ToNumber of the host's in between.
+          && !takesBigint(func, p.name)
           // Numeric either by PROOF (ToNumber-forcing uses, in this body or,
           // through the program summary's numeric demand, wherever the value
           // flows: a slot every read of which converts, a callee's parameter),
@@ -572,14 +571,8 @@ export function analyzeFuncForEmit(func, programFacts) {
   // Every typed emitter consumes this frozen plan rather than re-reading the
   // mutable inference maps with its own priority chain.
   mintTypedStoragePlan(ctx, func, sig, body, ctx.func.localReps)
-  // RepresentationPlan v2 Slice 1: freeze semantic kinds, current carriers,
-  // normalized targets, and edge actions after every local fact settles.
-  if (representationProgramHasBigint(ctx))
-    mintRepresentationPlan(ctx, func, sig, body, ctx.func.localReps, {
-      exported: isExported(func),
-      valResult: func.valResult,
-      valResultMayBeUndefined: func.valResultMayBeUndefined,
-    })
+  // (once every local's kind is settled: what the body gives a parameter is read by them)
+  if (ctx.plans.bigint) settleBigintParams(func, _reps)
 
   // Linear ownership transfer: every collection below was created for this
   // function and has no remaining analysis writer. FunctionPlan keeps these

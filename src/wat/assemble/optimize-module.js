@@ -34,7 +34,6 @@ import { stageMemo } from '../../optimize/stage-memo.js'
 import { outlineToInt32 } from '../../optimize/to-int32.js'
 import { hoistForwardHops } from '../../optimize/forward-hops.js'
 import { resetVectorizeState } from '../../optimize/vectorize/lift.js'
-import { representationProgramHasBigint } from '../../compile/representation-plan.js'
 import { adviseSimdLoops } from '../../compile/plan/advise.js'
 import { compactSlack } from '../../../module/core/stub-log.js'
 const COMPACT_KERNELS = ['$__gc_begin', '$__gc_walk', '$__gc_move', '$__gc_thresh']
@@ -51,7 +50,7 @@ registerResetHook(resetVectorizeState)
  */
 export const passFacts = (cfg) => ({
   // the program
-  hasBigint: representationProgramHasBigint(ctx),
+  hasBigint: ctx.plans.bigint,
   funcCount: ctx.funcs.list.length, fewFuncs: ctx.funcs.list.length <= 64,
   exports: ctx.funcs.exports,
   imports: ctx.module.imports, callsNothing: ctx.module.callsNothing,

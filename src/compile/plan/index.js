@@ -44,7 +44,6 @@ import narrowSignatures, {
 import { optimizing } from './common.js'
 import { adviseProgram } from './advise.js'
 import { scanInplaceStores } from '../inplace-store.js'
-import { solveRepresentationBoundaries } from '../representation-plan.js'
 import {
   moduleGlobalKinds, unboxConstTypedGlobals, inferModuleIntGlobals, moduleNumbers, dropUnreadGlobals, dropUnreachedStores,
   flattenFuncNamespaces, devirtGlobalCalls, devirtClassCalls, devirtHeldCalls, settleTestedReceivers, classifyHashDictGlobals,
@@ -448,7 +447,7 @@ export default function plan(ast, profiler, summarize) {
       seedResultKinds()
       strictBoundaryTypeCheck(programFacts)
       adviseProgram(programFacts)
-      solveRepresentationBoundaries(ctx, programFacts, ast)
+      ctx.plans.bigint = programFacts.hasBigint === true
       programFacts.paramReps = programFacts.paramReps.raw
       settled = true
     },
@@ -535,10 +534,7 @@ export default function plan(ast, profiler, summarize) {
       addressTaken: programFacts.programIndex.addressTaken,
     })),
     () => { clearBodyFacts(); strictBoundaryTypeCheck(programFacts); adviseProgram(programFacts) },
-    // RepresentationPlan v2 Slice 1: semantic call/kind facts and every
-    // specialization are settled. Publish boundary targets before any body
-    // FunctionPlan is analyzed or emitted; this slice is observation-only.
-    () => solveRepresentationBoundaries(ctx, programFacts, ast),
+    () => { ctx.plans.bigint = programFacts.hasBigint === true },
     // Restore the real, writable Map before returning (see the freeze-point
     // comment above): compile/index.js's own post-plan() emit phase
     // (specializeUnionCursorParams) mutates programFacts.paramReps directly and

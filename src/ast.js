@@ -336,6 +336,19 @@ export const EXACT_MATH = new Map([['math.floor', Math.floor], ['math.ceil', Mat
 /** Every op that writes its first operand: assignments plus ++/--. */
 export const MUTATE_OPS = new Set([...ASSIGN_OPS, '++', '--'])
 
+/** The operators whose value is one of their sides'. */
+export const JOIN_OPS = new Set(['?:', '&&', '||', '??'])
+
+/** The expression whose value `node` hands on: a group's, a sequence's last, a write's place. */
+export const valueSource = (node) => {
+  while (Array.isArray(node)) {
+    if (node[0] === ',' || node[0] === '(') node = node[node.length - 1]
+    else if (MUTATE_OPS.has(node[0])) node = node[1]
+    else break
+  }
+  return node
+}
+
 /** The value a compound assignment / inc-dec effectively stores — synthesized
  *  so census value-analyses (isIntExpr, kind checks) see the real shape:
  *  `o.n++` → `['+', o.n, 1]` (self-referential, resolved by the censuses' own
@@ -753,6 +766,20 @@ export function extractParams(rawParams) {
   let p = rawParams
   if (Array.isArray(p) && p[0] === '()') p = p[1]
   return p == null ? [] : Array.isArray(p) ? (p[0] === ',' ? p.slice(1) : [p]) : [p]
+}
+
+/** The closures `body` declares by a name of its own, their parameters plain names: name → { params, body }. */
+export function localClosures(body) {
+  const closures = new Map()
+  walkAst(body, { enter: (n) => {
+    if (n[0] === 'let' || n[0] === 'const') for (let i = 1; i < n.length; i++) {
+      const d = n[i], fn = Array.isArray(d) && d[0] === '=' && typeof d[1] === 'string' && Array.isArray(d[2]) && d[2][0] === '=>' ? d[2] : null
+      if (!fn || closures.has(d[1])) continue
+      const params = extractParams(fn[1])
+      if (params.every(p => typeof p === 'string')) closures.set(d[1], { params, body: fn[2] })
+    }
+  } })
+  return closures
 }
 
 // Whether `fn` may read the array argument at `slot`. A literal arrow proves

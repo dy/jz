@@ -31,7 +31,6 @@ import { VAL, lookupValType, repOf, intCertainOf } from '../src/reps.js'
 import { nanPrefixHex, TYPED_ELEM_NAMES, TYPED_ELEM_CODE, TYPED_ELEM_VIEW_FLAG, TYPED_ELEM_BIGINT_FLAG, TYPED_ELEM_F16_FLAG, TYPED_ELEM_CLAMPED_FLAG, DATA_VIEW_AUX, DATA_VIEW_FLAG, encodeTypedElemAux, RESIZABLE_MARK, VIEW_TRACKS, VIEW_CLASS_SHIFT, VIEW_HI_MASK, encodePtrHi } from '../layout.js'
 import { ctx as ctxRef, err, inc, PTR, LAYOUT, HEAP, registerGetter, setLinkDemand, getFactStore } from '../src/ctx.js'
 import { errorCodeLiteral, ERR } from '../err-codes.js'
-import { representationProgramHasBigint } from '../src/compile/representation-plan.js'
 import { runsOnce } from '../src/compile/flow-state.js'
 import { plannedTypedStorageCtor, plannedTypedStorageInfo, plannedTypedPayloadInfo } from '../src/compile/typed-storage-plan.js'
 import { copyReceiverFacts, isSideEffectFree } from '../src/compile/emit/shared.js'
@@ -206,7 +205,7 @@ export default (ctx) => {
     __typed_reverse: ['__len', '__typed_get_idx', '__typed_set_idx'],
     __typed_copyWithin: ['__len', '__clamp_idx', '__ptr_aux', '__typed_shift', '__typed_data'],
     __typed_set_rt: () => ['__len', '__ptr_type', '__ptr_aux', '__is_nullish', '__throw_property_nullish', thrower('setOffset'), '__list_of',
-      '__typed_same_bytes', '__typed_shift', '__typed_data', '__typed_set_idx', ...(representationProgramHasBigint(ctx) ? ['__typed_idx_tagged', '__typed_value', thrower('mixed')] : ['__typed_idx', '__list_num'])],
+      '__typed_same_bytes', '__typed_shift', '__typed_data', '__typed_set_idx', ...(ctx.plans.bigint ? ['__typed_idx_tagged', '__typed_value', thrower('mixed')] : ['__typed_idx', '__list_num'])],
     __list_num: () => [ctx.core.includes.has('__to_num') ? '__to_num' : thrower('notNumbers')],
     __list_of: () => [...(listsText() ? ['__str_len', '__str_idx'] : [thrower('notNumbers')]), ...(listsObjects() ? ['__length.value', '__to_num', '__dyn_get_any_t'] : []),
       ...(listsText() || listsObjects() ? ['__dense_check', '__alloc_hdr', '__mkptr'] : [])],
@@ -651,7 +650,7 @@ export default (ctx) => {
               ['else', ...convert]]]
           }
         }
-        const mixes = !s && representationProgramHasBigint(ctx)
+        const mixes = !s && ctx.plans.bigint
         if (mixes) { ctx.runtime.throws = true; inc('__ptr_aux') }
         return ['block', ['result', 'f64'],
           ...(mixes ? [['if', ['i32.ne', ['i32.and', ['call', '$__ptr_aux', srcPtr], ['i32.const', TYPED_ELEM_BIGINT_FLAG]], ['i32.const', elem.isBigInt ? TYPED_ELEM_BIGINT_FLAG : 0]],
@@ -1701,7 +1700,7 @@ export default (ctx) => {
         // local in turn and converts after the last is evaluated. ToNumber runs code only
         // in a program with a valueOf or toString, and throws on a BigInt; ToBigInt is
         // free only for a BigInt; a constant has no effect.
-        const runsCode = ctx.funcs.runtimeRoots?.has(TO_PRIMITIVE.number), bigints = representationProgramHasBigint(ctx)
+        const runsCode = ctx.funcs.runtimeRoots?.has(TO_PRIMITIVE.number), bigints = ctx.plans.bigint
         const mayBeBig = (e) => { const k = view.kindOfExpr(e) ?? 0; return tagsOf(k) === 0 || hasTag(k, K.BIGINT) }
         const late = bigintS ? (e) => !isBig(e) : (e) => runsCode && !primitiveKind(view, e) || bigints && mayBeBig(e)
         const hold = elems.some((e, k) => k < elems.length - 1 && late(e))
@@ -1850,7 +1849,7 @@ export default (ctx) => {
   // A negative offset or a source past the receiver's end throws the
   // RangeError of 23.2.3.26.
   ctx.core.stdlib['__typed_set_rt'] = () => {
-    const bigint = representationProgramHasBigint(ctx), slot = `(call $${bigint ? '__typed_idx_tagged' : '__typed_idx'} (local.get $src) (local.get $i))`
+    const bigint = ctx.plans.bigint, slot = `(call $${bigint ? '__typed_idx_tagged' : '__typed_idx'} (local.get $src) (local.get $i))`
     const bits = `(i64.reinterpret_f64 ${slot})`
     return `(func $__typed_set_rt (param $dst i64) (param $src i64) (param $off i32)
     (local $n i32) (local $i i32) (local $k i32) (local $t i32)
@@ -2408,7 +2407,7 @@ export default (ctx) => {
   // emissions change flow facts. Unknown families retain the tagged value until
   // the receiver chooses ToNumber or ToBigInt at runtime.
   const typedValue = (r, source, receiver) => {
-    const value = temp('tv'), numeric = r ? !r.isBigInt : !representationProgramHasBigint(ctx)
+    const value = temp('tv'), numeric = r ? !r.isBigInt : !ctx.plans.bigint
     const bigint = r?.isBigInt && tagsOf(ctx.summary?.at(ctx.func.current).kindOfExpr(source) ?? 0) === bitOf(K.BIGINT)
     const input = bigint ? asF64(readI64(source, emit(source))) : asF64(numeric ? emit(source) : storedValue(source))
     const get = typed(['local.get', `$${value}`], 'f64')
@@ -2915,7 +2914,7 @@ export default (ctx) => {
     // receiver), so emission itself must retain the full width/f16 helper.
     setLinkDemand('typedarray')
     setLinkDemand('typedRuntime')
-    const runtimeRead = representationProgramHasBigint(ctx) ? '__typed_idx_tagged' : '__typed_idx'
+    const runtimeRead = ctx.plans.bigint ? '__typed_idx_tagged' : '__typed_idx'
     inc(runtimeRead, '__len')
     const av = temp('taa')
     return typed(['block', ['result', 'f64'],
@@ -3599,7 +3598,7 @@ export default (ctx) => {
     // carrier every reader of a typed method result expects (ir/bigint.js
     // isBoxedStorageMethodRead), every other value passing as itself.
     // (a program with no BigInt has no box to take it out of)
-    const inDomain = value => representationProgramHasBigint(ctx) ? fromI64(maybeUnboxBigInt(value)) : value
+    const inDomain = value => ctx.plans.bigint ? fromI64(maybeUnboxBigInt(value)) : value
     const loop = typedLoop(arr, (load, i, len, _ptr, _exit, receiver, argOf) => {
       const step = ['local.set', `$${acc}`, asF64(callback.stored(
         [typed(['local.get', `$${acc}`], 'f64'), ...itemArgs(callback, argOf(load()), i, receiver, 1)]))]

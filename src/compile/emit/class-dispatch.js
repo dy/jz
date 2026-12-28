@@ -19,11 +19,10 @@ import { TYPED_CTORS } from '../../std/typed.js'
 import { createFunction, keyName } from '../../function.js'
 import { argCount, memberUses } from '../../member-uses.js'
 import { CLASS_T, ACCESSOR_GET, ACCESSOR_SET, T, isAccessorSlot, callNode } from '../../ast.js'
-import { asF64, asI64, fromI64, boolBoxIR, boxedPtrTypeEq, isNullish, isUndef, ptrOffsetIR, rawBigInt, unboxBigInt, temp, tempI32, throwCodeIR, throwTypeErrorIR, typed } from '../../ir.js'
+import { asF64, asI64, callContractOf, fromI64, boolBoxIR, boxedPtrTypeEq, isNullish, isUndef, ptrOffsetIR, rawBigInt, unboxBigInt, temp, tempI32, throwCodeIR, throwTypeErrorIR, typed } from '../../ir.js'
 import { hasDurableReset } from '../../../module/collection/durable.js'
 import { valTypeOf } from '../../kind.js'
 import { VAL } from '../../reps.js'
-import { callContractOf } from '../representation-plan.js'
 import { CARRIER } from '../../summary/contract.js'
 import { K, tagOf, isNullable } from '../../summary/index.js'
 import { instanceIds, typedInstance } from '../../summary/kind.js'
@@ -240,7 +239,7 @@ const carried = (node, call) => {
   if (valTypeOf(call) === VAL.BOOL && valTypeOf(node) !== VAL.BOOL) return boolBoxIR(ir)
   // A raw BigInt result (the class function's contract) is marked for the
   // carrier edges its readers cross (a join with undefined).
-  if (valTypeOf(call) === VAL.BIGINT && callContractOf(ctx, call)?.carrier === CARRIER.RAW_I64) rawBigInt(ir)
+  if (valTypeOf(call) === VAL.BIGINT && callContractOf(call)?.carrier === CARRIER.RAW_I64) rawBigInt(ir)
   return ir
 }
 
@@ -279,7 +278,7 @@ export function classAccessor(obj, slot, args, rest, held) {
   if (!classes() || !classesWith(slot).length) return undefined
   const prop = slot.endsWith(ACCESSOR_GET) ? slot.slice(0, -ACCESSOR_GET.length) : slot.slice(0, -ACCESSOR_SET.length)
   const node = args.length ? ['=', ['.', obj, prop], args[0]] : ['.', obj, prop]
-  // (what an accessor answers is a member's value, a BigInt tagged as any slot's: representation-plan memberStorageRep)
+  // (what an accessor answers is a member's value, a BigInt in its box as any slot's: ir/bigint.js isTaggedAccess)
   const answer = (call) => valTypeOf(call) === VAL.BIGINT ? storedValue(call) : carried(node, call)
   const r = dispatch(obj, prop, e => e.methods.get(slot) ?? null, (fn, recv) => answer(callNode(fn, recv, ...args)), rest, dispatcherName(slot, 'call'), held)
   return typeof r === 'string' ? emit(callNode(r, held ?? obj, ...args)) : r

@@ -83,7 +83,7 @@ import { ordEntriesWat, ordUsedAddrWat, ordStrideWat } from '../collection/order
 import { compactOn, sitesOn, stubEntries, stubLogBytes, declarePin, declareSites, stubLogIR, COST_CAP, compactSlack, PRESSURE_SLACK, MARGIN, DBG_COMPACT } from './stub-log.js'
 export { compactOn, sitesOn, stubEntries, stubLogBytes, declarePin, declareSites, stubLogIR, COST_CAP }
 import { valKindToPtr } from '../../src/ir/pointers.js'
-import { BIGINT_REP_RAW } from '../../src/compile/representation-plan.js'
+import { holdsBits } from '../../src/ir/bigint.js'
 import { recordsOn } from '../../src/compile/array-records.js'
 import { K, bitOf, tagsOf, hasTag, NULL_BITS } from '../../src/summary/kind.js'
 import { ROOT_LOG_BYTES } from './reach.js'
@@ -110,8 +110,9 @@ const CHUNK_SHIFT = 16, CHUNK_BITS = 1024
 /** Kinds beside a pointer's tags in the block list: a captured binding's cell,
  *  a reset-log record, a growth stub below the floor whose forward moves. */
 const KIND_CELL = 32, KIND_REC = 33, KIND_STUB = 34
-/** Environment slot kinds in `__gc_tbl`: a value, a cell of an f64, a cell of an i32, raw bits. */
-const ENV_VALUE = 0, ENV_CELL = 1, ENV_CELL32 = 2, ENV_RAW = 3
+/** Environment slot kinds in `__gc_tbl`: a value, a cell of one, a cell of bits that name no memory (an i32's, a
+ *  BigInt's), such bits. */
+const ENV_VALUE = 0, ENV_CELL = 1, ENV_CELL_RAW = 2, ENV_RAW = 3
 
 /** Tags whose keys a Set or Map hashes by identity (module/collection.js `__map_hash`
  *  mixes the pointer's bits): a moved key must be rehashed. */
@@ -144,7 +145,7 @@ export function gcTableBytes() {
   for (const name of closures) {
     const b = bodies.get(name)
     if (!b) { rows.push([]); continue }
-    rows.push(b.captures.map(c => b.boxed?.has(c) ? (b.cellI32?.has(c) ? ENV_CELL32 : ENV_CELL) : (b.bigintReps?.get(c) & BIGINT_REP_RAW) ? ENV_RAW : ENV_VALUE))
+    rows.push(b.captures.map(c => b.boxed?.has(c) ? b.cellI32?.has(c) || b.bits?.has(c) ? ENV_CELL_RAW : ENV_CELL : b.bits?.has(c) ? ENV_RAW : ENV_VALUE))
   }
   const head = 8 + 4 * rows.length
   let size = head
@@ -1012,7 +1013,7 @@ export const registerCompact = () => {
         // walked, the cache a reset left (`_clear` bumps the epoch, the pointer stays)
         // would name the released round, whatever it holds now.
         if (name === '__dyn_get_cache_props' || name.startsWith('__tof_') || name.startsWith('__hc_') || /^__enumc_arr\d*$/.test(name)) continue
-        if (user.has(name) && holdsNoHeap(ctx.summary?.kindOfExpr(name))) continue
+        if (user.has(name) && holdsNoHeap(ctx.summary?.kindOfExpr(name)) || holdsBits(name)) continue
         boxed(name)
       } else if (g.type === 'i32') {
         const rep = ctx.scope.globalReps?.get(name)

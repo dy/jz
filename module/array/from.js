@@ -18,7 +18,6 @@ import { ctx, inc, err, PTR, setLinkDemand } from '../../src/ctx.js'
 import { errorCodeLiteral, ERR } from '../../err-codes.js'
 import { DENSE_MAX } from '../core.js'
 import { makeCallback, idxArg } from './callback.js'
-import { representationProgramHasBigint } from '../../src/compile/representation-plan.js'
 import { K, hasTag } from '../../src/summary/kind.js'
 import { callNode } from '../../src/ast.js'
 
@@ -127,7 +126,7 @@ const arrayFrom = (src, mapFn, thisArg) => {
   }
 
   const sourceVt = resolveValType(src, valTypeOf, lookupValType)
-  const read = representationProgramHasBigint(ctx) ? '__typed_idx_tagged' : '__typed_idx'
+  const read = ctx.plans.bigint ? '__typed_idx_tagged' : '__typed_idx'
   if (mapFn && !ctx.closure.call) ctx.module.include('fn')
   if (sourceVt === VAL.CLOSURE)
     err('Array.from: a function/generator source is not supported: jz has no iterator-protocol dispatch for a callable')

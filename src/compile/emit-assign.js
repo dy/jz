@@ -32,10 +32,9 @@ import {
   typed, asF64, asI32, asI64, keyIndex, temp, tempI32, tempI64, withTemp, block64,
   ptrOffsetIR, fwdOffsetIR, ptrTypeEq, boxedAddr, writeVar, isGlobal, isBoundName, isLiteralStr,
   usesDynProps, needsDynShadow, mkPtrIR, undefExpr,
-  freshId, boxBigInt, fromI64, unboxBigInt, isNullish, isUndef, throwTypeErrorIR, throwErrorIR, throwCodeIR, capturedCellSave, cellSnap, cloneIR, lenWord, storeLen,
+  freshId, taggedBigint, fromI64, unboxBigInt, isNullish, isUndef, throwTypeErrorIR, throwErrorIR, throwCodeIR, capturedCellSave, cellSnap, cloneIR, lenWord, storeLen,
 } from '../ir.js'
 import { emit, idx as emitIndex, storedValue, storedValueNarrow, storedFieldValue, flatStoredValue } from '../bridge.js'
-import { REP_EDGE_REJECT, representationStorageWriteAction } from './representation-plan.js'
 import { plannedTypedStorageInfo, plannedTypedPayloadInfo } from './typed-storage-plan.js'
 import { typedIdxProven, inBoundsArrIdx, kindInBounds, wholeKey, idxKey } from '../type.js'
 import { trySlotUpdate } from './slot-update.js'
@@ -746,18 +745,11 @@ function emitElementStore(arr, idx, val, node) {
   // only for a bare name independently proven boxed elsewhere.
   const arrProvenTyped = numericKey && valTypeOf(arr) === VAL.TYPED && plannedTypedStorageInfo(ctx, arr) != null
   // An array whose elements are raw Numbers (compile/numeric-arrays.js) takes the value's bits as they are.
-  const valueExpr = arrProvenTyped || numericKey && numericArrayExpr(arr) ? storedValueNarrow(val) : storedValue(val)
-  // A runtime-typed destination needs a self-describing value. A definite
-  // BigInt source the plan does not cover may stay raw, so materialize the
-  // PTR.BIGINT tag specifically for the polymorphic typed writer. A source the
-  // plan covers arrives tagged through storedValue: boxed by its edge (BOX) or
-  // by its producer (KEEP, a mixed sum's runtime BigInt arm), never twice.
+  const narrow = arrProvenTyped || numericKey && numericArrayExpr(arr), valueExpr = narrow ? storedValueNarrow(val) : storedValue(val)
   const valueVT = valTypeOf(val)
   const valueDomain = valueVT === VAL.NUMBER ? 2 : valueVT === VAL.BIGINT ? 1 : valueVT != null ? 0 : -1
-  const taggedValueExpr = () => valueVT === VAL.BIGINT &&
-      representationStorageWriteAction(ctx, val) === REP_EDGE_REJECT
-    ? boxBigInt(asI64(valueExpr)) : valueExpr
-  const runtimeTypedValueExpr = taggedValueExpr
+  // (a destination the run types takes a value that says what it is, a BigInt in its box)
+  const taggedValueExpr = () => narrow ? taggedBigint(valueExpr, val) : valueExpr
   // dyn-closure-tables.js: `arr[idx] = val` into a proven-safe candidate closure
   // table — record this write's provenance (direct closure literal, or a call
   // to a function resolveDynFnTables can later prove is a closure factory) for
@@ -884,7 +876,7 @@ function emitElementStore(arr, idx, val, node) {
     // guessing from raw payload magnitude.
     inc('__typed_set_idx_tagged')
     return typed(['call', '$__typed_set_idx_tagged',
-      asI64(emit(arr)), emitIndex(idx), runtimeTypedValueExpr(), ['i32.const', valueDomain]], 'f64')
+      asI64(emit(arr)), emitIndex(idx), taggedValueExpr(), ['i32.const', valueDomain]], 'f64')
   }
 
   // 6. Boxed schema array — payload pointer is stored at the receiver's payload offset.
@@ -984,7 +976,7 @@ function emitElementStore(arr, idx, val, node) {
   //    shape special-cased out of the ARRAY check again by omission.
   if (useRuntimeKeyDispatch) {
     return dispatchByKeyKind(arr, keyExpr, valueExpr, (keyNode, receiver) =>
-      emitPolymorphicElementStore(receiver, keyIndex(typed(keyNode, 'f64')), runtimeTypedValueExpr(), valueDomain,
+      emitPolymorphicElementStore(receiver, keyIndex(typed(keyNode, 'f64')), taggedValueExpr(), valueDomain,
         typeof arr === 'string' ? ptr => ['if', ['i64.eq', asI64(asF64(emit(arr))), asI64(receiver)],
           ['then', persistBindingPtr(arr, ptr)]] : null, mayBeObject))
   }
@@ -992,9 +984,9 @@ function emitElementStore(arr, idx, val, node) {
   // 9. Opaque receiver (non-string expr) or string-named with unknown VT — pure
   //    __ptr_type dispatch (no key-kind fork: key is provably numeric here).
   if (typeof arr !== 'string')
-    return emitPolymorphicElementStore(emit(arr), emitIndex(idx), runtimeTypedValueExpr(), valueDomain, null, mayBeObject)
+    return emitPolymorphicElementStore(emit(arr), emitIndex(idx), taggedValueExpr(), valueDomain, null, mayBeObject)
   if (knownArrVT == null)
-    return emitPolymorphicElementStore(emit(arr), emitIndex(idx), runtimeTypedValueExpr(), valueDomain, persistBinding(arr), mayBeObject)
+    return emitPolymorphicElementStore(emit(arr), emitIndex(idx), taggedValueExpr(), valueDomain, persistBinding(arr), mayBeObject)
 
   // Default: known-VT receiver that isn't ARRAY/TYPED/OBJECT special — raw f64.store.
   return withTemp(valueExpr, t => [

@@ -15,10 +15,10 @@ import { HOST_GLOBALS } from '../../autoload.js'
 import { DBG_INVARIANTS } from '../../debug.js'
 import print from 'watr/print'
 import { STR_HCACHE_BIT, HEAP, ARRAY_RAW } from '../../../layout.js'
-import { ASSIGN_OPS, COMPOUND_OPS, MUTATE_OPS, REFS_THROUGH_ARROWS, T, collectAssignedNames, commaList, firstRefKind, isBlockBody, isNullishLit, isReassigned, lazyWrite, onEveryPath, projectedElementInit, refsName, some, walkAst } from '../../ast.js'
+import { ASSIGN_OPS, COMPOUND_OPS, JOIN_OPS, MUTATE_OPS, REFS_THROUGH_ARROWS, T, collectAssignedNames, commaList, firstRefKind, isBlockBody, isNullishLit, isReassigned, lazyWrite, onEveryPath, projectedElementInit, refsName, some, walkAst } from '../../ast.js'
 import { PTR, ctx, err, inc, emitArity, setLinkDemand, here } from '../../ctx.js'
 import {
-  keyIndex, callWithArgs, bindingCarrierIR, FALSE_NAN, MAX_CLOSURE_ARITY, NULL_NAN, TRUE_NAN, UNDEF_NAN, WASM_OPS, applyBigintRepresentationAction, applyBindingWriteAction, taggedBigint, asF64, asI32, asI64, asParamType, asPtrOffset, behind, block64, boolBoxIR, carrierF64, numberCarrierIR, emitNum, extractF64Bits, flat, fromI64, isBoundName, isGlobal, boxedAddr, boxedPtrTypeEq, isLit, isNullish, isPlanRawBigint, isPresentBigint, litVal, factsOf, materializeDeferredBigint, ownBigintBox, passedOn, sameFacts, mayYieldUndefOf, maybeUnboxBigInt, mkPtrIR, nullExpr, nullableBoolBoxIR, ptrOffsetIR, readI64, readVar, resolveValType, temp, tempI32, tempI64, toI32, toNumF64, toStrI64, truthyIR, typed, unboxBoolIR, undefExpr, valKindToPtr,
+  keyIndex, callWithArgs, bindingCarrierIR, FALSE_NAN, MAX_CLOSURE_ARITY, NULL_NAN, TRUE_NAN, UNDEF_NAN, WASM_OPS, bitsOf, boundValue, taggedBigint, asF64, asI32, asI64, asParamType, asPtrOffset, behind, block64, boolBoxIR, carrierF64, numberCarrierIR, emitNum, extractF64Bits, flat, isBoundName, isGlobal, boxedAddr, boxedPtrTypeEq, isLit, isNullish, isPresentBigint, litVal, factsOf, materializeDeferredBigint, ownBigintBox, passedOn, sameFacts, mayYieldUndefOf, mkPtrIR, nullExpr, nullableBoolBoxIR, ptrOffsetIR, readI64, readVar, resolveValType, temp, tempI32, tempI64, toI32, toNumF64, toStrI64, truthyIR, typed, unboxBoolIR, undefExpr, valKindToPtr,
 } from '../../ir.js'
 import { isPresentNumber, isPresentString, hasAmbiguousBoolMerge, valTypeOf, boolTagged, takesRawBool, mixedBoolKind } from '../../kind.js'
 import { VAL, lookupValType, repOf, repOfGlobal, numericStorage, mayBeUndefined, builderCapacity } from '../../reps.js'
@@ -31,9 +31,6 @@ import {
 import { arrayView, emitArrayViewDef, materializeArrayView } from '../array-view.js'
 import { packRest } from '../rest-view.js'
 import { bothFacts, extractRefinements, withRefinements, heldOver } from '../flow-types.js'
-import {
-  JOIN_OPS, REP_EDGE_BOX, REP_EDGE_REJECT, REP_EDGE_UNBOX, representationCallArgAction, representationProgramHasBigint,
-} from '../representation-plan.js'
 import { CARRIER } from '../../summary/contract.js'
 import { SITE, allocatesNothing } from '../analyze/frame-effects.js'
 import { TO_PRIMITIVE, primitiveKind, runsNothing } from '../../evaluation-effects.js'
@@ -412,7 +409,7 @@ export const argIR = (node) => hasAmbiguousBoolMerge(node) ? emitIdentitySafe(no
  *  already be argIR(node)'s result (or ptrKind-appropriate) — this function
  *  itself never emits, only coerces, so it cannot re-decide emit vs
  *  emitIdentitySafe after the fact (see argIR's comment). */
-export function coerceArg(ir, param, node, repAction = REP_EDGE_REJECT, func = null) {
+export function coerceArg(ir, param, node, func = null) {
   if (param?.ptrKind != null) {
     // PTR.OBJECT never forwards (FORWARDING_MASK — only ARRAY/HASH/SET/MAP
     // headers relocate on growth), so the offset extracts inline instead of
@@ -421,17 +418,12 @@ export function coerceArg(ir, param, node, repAction = REP_EDGE_REJECT, func = n
     if (param.ptrKind === VAL.OBJECT) return asPtrOffset(ir, param.ptrKind)
     return ptrOffsetIR(ir, param.ptrKind)
   }
-  // Where the plan converts the edge, by it: an argument it has in a box and the parameter in bits is read out of the box,
-  // a missing one passing as it is.
-  if (node !== undefined && repAction === REP_EDGE_UNBOX) return fromI64(maybeUnboxBigInt(asF64(ir)))
-  if (node !== undefined && repAction === REP_EDGE_BOX) return applyBigintRepresentationAction(ir, node, repAction)
-  // An edge the plan leaves as it is (a parameter its body writes, where it
-  // cannot follow every write) into a parameter the callee does not hold to a
-  // BigInt: the callee's readers take a value of any kind, a BigInt a box, as
-  // every generic slot holds one. Its raw word would read as the Number it
-  // spells (`g(900n)`, `g` stepping a parameter a Number reaches too).
-  if (node !== undefined && func && param != null && param.val !== VAL.BIGINT && repAction === REP_EDGE_REJECT && valTypeOf(node) === VAL.BIGINT)
-    return asParamType(taggedBigint(ir, node), param.type)
+  // A parameter that holds a BigInt's bits takes them (compile/bigint-params.js), any other a BigInt in its box.
+  if (param?.bits) return asParamType(bitsOf(ir, node), param.type)
+  if (node !== undefined) {
+    ir = taggedBigint(ir, node)
+    if (valTypeOf(node) === VAL.BIGINT) return asParamType(ir, param?.type)
+  }
   const view = func && ctx.summary?.at(func.sig)
   const generic = view && ir.type !== 'i32' && (view.kindOfExpr(param?.name) !== NUMBER ||
     func.defaults && Object.hasOwn(func.defaults, param?.name) && view.defaultMayRun(param.name))
@@ -439,8 +431,6 @@ export function coerceArg(ir, param, node, repAction = REP_EDGE_REJECT, func = n
   // v128 parameters are numeric positions and keep their representation.
   const carrier = param == null || param.type == null || param.type === 'f64' || param.type === 'i64'
   if (node !== undefined && carrier) {
-    if (repAction !== REP_EDGE_REJECT) ir = applyBigintRepresentationAction(ir, node, repAction)
-    else if (param?.val !== VAL.BIGINT) ir = taggedBigint(ir, node)
     if (param == null || (param.val == null || param.val === VAL.BOOL) && !takesRawBool(param, view))
       return asParamType(carrierF64(node, ir), param?.type)
     if (generic) return asParamType(numberCarrierIR(node, ir), param.type)
@@ -464,8 +454,7 @@ function padArgs(args, params) {
 /** Emit a node list as call arguments for the given param list: per-param
  *  coercion then arity padding. Used at every direct-call site. */
 export function emitCallArgs(argNodes, params, func) {
-  return padArgs(argNodes.map((a, k) =>
-    coerceArg(argIR(a), params[k], a, representationCallArgAction(ctx, a, func, k), func)), params)
+  return padArgs(argNodes.map((a, k) => coerceArg(argIR(a), params[k], a, func)), params)
 }
 
 /** Fuse `a + b` when it tops a string-concat chain of ≥3 leaves: evaluate
@@ -723,9 +712,9 @@ export function boolCarrier(name, node, ir) {
   const k = ctx.summary.at(ctx.func.current).kindOfExpr(node)
   return k & SUMMARY_NULL_BITS ? nullableBoolBoxIR(ir) : boolBoxIR(ir)
 }
-/** `node` emitted as the value a store into the binding `name` lands: in the
- *  binding's BigInt carrier (the plan's write edge) and its Boolean one (boolCarrier). */
-export const bindingStore = (name, node) => boolCarrier(name, node, applyBindingWriteAction(
+/** `node` emitted as the value a store into the binding `name` lands: a BigInt in the form the
+ *  binding holds (ir/bigint.js boundValue), a Boolean in its own (boolCarrier). */
+export const bindingStore = (name, node) => boolCarrier(name, node, boundValue(
   boolTagged(name) && hasAmbiguousBoolMerge(node) ? emitIdentitySafe(node) : emit(node), node, name))
 
 // An element read `node` the emitter loaded bare as `v` (its index proven inside the array), widened to f64 where
@@ -1013,7 +1002,7 @@ export function emitDecl(...inits) {
         ctx.func.declInit = null
       }
     }
-    val = applyBindingWriteAction(val, init, name)
+    val = boundValue(val, init, name)
     if (!viewInit) val = boolCarrier(name, init, val)
     val = bindingCarrierIR(name, val, init)
     if (isObjLit) ctx.schema.targetStack.pop()
@@ -1639,7 +1628,7 @@ export function emitIdentitySafeArms(node, side = storedValue) {
   if (op === ',') return block64(...node.slice(1, -1).flatMap(emitVoid), side(node[node.length - 1]))
   if (!JOIN_OPS.has(op)) return emit(node)
   const when = (sense) => extractRefinements(a, new Map(), sense), under = (refs, e) => withRefinements(refs, e, () => side(e))
-  const held = (ir) => representationProgramHasBigint(ctx) ? ownBigintBox(ir) : ir
+  const held = (ir) => ctx.plans.bigint ? ownBigintBox(ir) : ir
   if (op === '?:') {
     const test = toBool(a)
     if (isLit(test)) { const taken = litVal(test) !== 0; markDropped(taken ? c : b); return held(side(taken ? b : c)) }
@@ -1662,7 +1651,7 @@ export function emitIdentitySafeArms(node, side = storedValue) {
   const right = under(when(and), b)
   if (runs) return held(right)
   const test = bool ? va : op === '??' ? typed(['i32.eqz', isNullish(tee(va))], 'i32')
-    : valTypeOf(a) === VAL.BIGINT || isPlanRawBigint(a) ? truthyIR(tee(va)) : truthOf(a, tee(va))
+    : valTypeOf(a) === VAL.BIGINT ? truthyIR(tee(va)) : truthOf(a, tee(va))
   return and ? choose(test, right, own) : choose(test, own, right)
 }
 

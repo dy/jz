@@ -10,11 +10,10 @@
  * @module fn
  */
 
-import { typed, asF64, asI64, mkPtrIR, allocPtr, temp, tempI32, MAX_CLOSURE_ARITY, UNDEF_NAN, ptrTypeEq, throwTypeErrorIR } from '../src/ir.js'
-import { emit, storedValue, storedValuePlanned, deps } from '../src/bridge.js'
+import { typed, asF64, asI64, mkPtrIR, allocPtr, temp, tempI32, MAX_CLOSURE_ARITY, UNDEF_NAN, holdsBits, ptrTypeEq, throwTypeErrorIR } from '../src/ir.js'
+import { emit, storedValue, deps } from '../src/bridge.js'
 import { constNumExpr } from '../src/static.js'
 import { isReassigned } from '../src/ast.js'
-import { BIGINT_REP_CLOSED, BIGINT_REP_BOXED, BIGINT_REP_RAW, REP_EDGE_REJECT, representationActiveMaterializedRep, representationClosureArgAction } from '../src/compile/representation-plan.js'
 import { T } from '../src/ast.js'
 import { VAL, lookupValType, repOf } from '../src/reps.js'
 import { PTR, LAYOUT, inc, err, declGlobal, setLinkDemand, registerGetter, here } from '../src/ctx.js'
@@ -330,11 +329,13 @@ export default (ctx) => {
     // must keep that fact inside the body, or the body's own write facts
     // would let it evaporate at the capture boundary.
     const captureMayBeUndefineds = new Set()
-    const captureBigintReps = new Map()
+    // the captured bindings that hold a BigInt's bits (ir/bigint.js holdsBits)
+    const captureBits = new Set()
     for (const name of envCaptures) {
-      const carrier = representationActiveMaterializedRep(ctx, name)
-      if (carrier === (BIGINT_REP_RAW | BIGINT_REP_CLOSED) || carrier === (BIGINT_REP_BOXED | BIGINT_REP_CLOSED)) captureBigintReps.set(name, carrier)
-      const vt = lookupValType(name)
+      if (holdsBits(name)) captureBits.add(name)
+      // (a cell's binding is written while the closure lives: what a test or the last write says of its value here is
+      // not its kind there)
+      const vt = ctx.func.boxed?.has(name) ? repOf(name)?.val : lookupValType(name)
       if (vt != null) captureValTypes.set(name, vt)
       const elemType = ctx.func.typedElem?.get(name)
       if (elemType != null) captureTypedElems.set(name, elemType)
@@ -369,7 +370,7 @@ export default (ctx) => {
       intCertain: captureIntCertain.size ? captureIntCertain : null,
       nullables: captureNullables.size ? captureNullables : null,
       mayBeUndefineds: captureMayBeUndefineds.size ? captureMayBeUndefineds : null,
-      bigintReps: captureBigintReps.size ? captureBigintReps : null,
+      bits: captureBits.size ? captureBits : null,
       valTypes: captureValTypes.size ? captureValTypes : null,
       typedElems: captureTypedElems.size ? captureTypedElems : null,
       directClosures: captureDirectClosures.size ? captureDirectClosures : null,
@@ -432,12 +433,8 @@ export default (ctx) => {
    * @param {any[]} args - AST nodes (will be emitted) OR pre-emitted nodes (if .type is set)
    * @param {boolean} prebuiltArray - args[0] is a pre-built args array (spread path)
    */
-  /** One argument in the closure ABI's slot form: an AST node by its representation action, pre-emitted IR (has .type) as is. */
-  ctx.closure.argIR = (a) => {
-    if (a?.type) return asF64(a)
-    const action = representationClosureArgAction(ctx, a)
-    return action === REP_EDGE_REJECT ? storedValue(a) : storedValuePlanned(a, action)
-  }
+  /** One argument in the closure ABI's slot form, a slot's of any kind: an AST node, or its value emitted already (it has a `.type`). */
+  ctx.closure.argIR = (a) => a?.type ? asF64(a) : storedValue(a)
   // The closures a callee of kind `k` can be, by their summary ids: a record's
   // field the summary types as closures (`br.read`, a method a factory
   // returned), a binding holding them. A call of one is a direct call of its

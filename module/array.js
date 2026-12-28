@@ -20,7 +20,7 @@
 
 import { throwCodeIR, numberCarrierIR, canonicalNumberIR, isNumberIR, typed, asF64, asI64, asI32, keyIndex, exactWord, UNDEF_NAN, TOMB_NAN, temp, tempI32, tempI64, allocPtr, staticArrayPtr, walk, arrayLoop, arrayValue, behind, elemStore, throwTypeErrorIR, truthyIR, extractF64Bits, slotAddr, isLiteralStr, resolveValType, isGlobal, undefExpr, ptrTypeEq, boxedPtrTypeEq, isPureIR, freshId, isNullish, isUndef, toStrI64, fwdOffsetIR, ptrOffsetIR, cloneIR, lenWord, capWord, storeLen } from '../src/ir.js'
 import { inBoundsArrIdx, typedIdxProven, wholeKey, idxKey } from '../src/type.js'
-import { emit, spread, deps, idx as emitIndex, storedValue, storedValuePlanned, storedValueNarrow, positionArgs } from '../src/bridge.js'
+import { emit, spread, deps, idx as emitIndex, storedValue, storedValueNarrow, positionArgs } from '../src/bridge.js'
 import { numericArrayExpr, numericArraysOn, builtCount } from '../src/compile/numeric-arrays.js'
 import { arrCellWat, arrCellHelper, HEAP_EXHAUSTED_THROW } from './core.js'
 import { arrayKeysOn, noteProbeKeyOf } from './collection/identity.js'
@@ -44,7 +44,6 @@ const NAN_BITS = nanPrefixHex()
 import { withRefinements } from '../src/compile/flow-types.js'
 import { runsOnce } from '../src/compile/flow-state.js'
 import { rangeHere } from '../src/compile/emit/i32-bounds.js'
-import { REP_EDGE_REJECT, representationProgramHasBigint, representationStorageWriteAction } from '../src/compile/representation-plan.js'
 import { plannedTypedStorageCtor } from '../src/compile/typed-storage-plan.js'
 import { scanBindingUses, USE, BINDING_USE_USES, BINDING_USE_KIND, BINDING_USE_KEY } from '../src/compile/analyze-scans.js'
 import { restViewRead } from '../src/compile/rest-view.js'
@@ -126,7 +125,7 @@ const needsDurableFwdLog = hasDurableReset
 const leanRuntime = () => !!ctx.transform.optimize?.leanRuntime
 // The element stores' whole bodies (their tails, or the helper itself at the size tier).
 const arrTypedSetDeps = () => ['__ptr_type', '__ptr_aux', '__len', '__arr_set_idx_ptr',
-  representationProgramHasBigint(ctx) || ctx.core.includes.has('__typed_set_idx_tagged') ? '__typed_set_idx_tagged' : '__typed_set_idx']
+  ctx.plans.bigint || ctx.core.includes.has('__typed_set_idx_tagged') ? '__typed_set_idx_tagged' : '__typed_set_idx']
 const ARR_TYPED_OBJ_SET_DEPS = ['__is_nullish', '__arr_typed_set_idx', '__ptr_type', '__dyn_set_own', '__i32_to_str']
 // knownArray=true (__arr_grow_known): the raw offset + inline forwarding chase (see
 // arrGrow below) calls $__ptr_offset_fwd directly, not the generic $__ptr_offset.
@@ -260,21 +259,8 @@ const fixedField = (obj, key) => {
 }
 
 export default (ctx) => {
-  // Slice 4c/4e (RepresentationPlan v2): ONE plan-driven representation
-  // decision for every fresh VALUE slot an array producer stores — literals
-  // (4c) and the mutator family push/unshift/fill/Array.from (4e). Checked
-  // per call (not at registration): the representation plan settles after module
-  // registration. REJECT or a bigint-free program falls back to storedValue.
-  // splice is deletion-only in the subset (no insert slots); copyWithin moves
-  // already-stored bits; struct/packed/union pushes store schema-typed i32
-  // fields (bigint-free by the slotI32Certain packing precondition) — exempt.
-  const taggedStoredValue = (node) => {
-    if (!representationProgramHasBigint(ctx)) return storedValue(node)
-    const action = representationStorageWriteAction(ctx, node)
-    return action === REP_EDGE_REJECT ? storedValue(node) : storedValuePlanned(node, action)
-  }
   // A value stored into the array `arr`: as it is where the array keeps raw Numbers (compile/numeric-arrays.js).
-  const elemStoredValue = (arr, node) => numericArrayExpr(arr) ? storedValueNarrow(node) : taggedStoredValue(node)
+  const elemStoredValue = (arr, node) => numericArrayExpr(arr) ? storedValueNarrow(node) : storedValue(node)
 
   deps({
     __arr_idx: () => ['__ptr_offset_fwd', arrCellHelper()],
@@ -511,7 +497,7 @@ export default (ctx) => {
         (block $brk (loop $loop
           (br_if $brk (i32.ge_s (local.get $i) (local.get $len)))
           (f64.store (i32.add (local.get $dst) (i32.shl (local.get $i) (i32.const 3)))
-            (call $${representationProgramHasBigint(ctx) ? '__typed_idx_tagged' : '__typed_idx'} (local.get $src) (local.get $i)))
+            (call $${ctx.plans.bigint ? '__typed_idx_tagged' : '__typed_idx'} (local.get $src) (local.get $i)))
           (local.set $i (i32.add (local.get $i) (i32.const 1)))
           (br $loop)))))
     (call $__mkptr (i32.const ${PTR.ARRAY}) (i32.const 0) (local.get $dst)))`
@@ -728,7 +714,7 @@ export default (ctx) => {
       (call $__arr_typed_set_idx_tail (local.get $ptr) (local.get $i) (local.get $val) (local.get $domain)))`
   ctx.core.stdlib['__arr_typed_set_idx_tail'] = () => arrTypedSetBody('__arr_typed_set_idx_tail')
   const arrTypedSetBody = (name) => {
-    const tagged = representationProgramHasBigint(ctx)
+    const tagged = ctx.plans.bigint
     const store = tagged || ctx.core.includes.has('__typed_set_idx_tagged')
       ? `(drop (call $__typed_set_idx_tagged (local.get $ptr) (local.get $i) (local.get $val) (local.get $domain)))`
       : `(if (i32.or (i32.lt_u (local.get $i) (call $__len (local.get $ptr)))
@@ -903,7 +889,7 @@ export default (ctx) => {
   const arrayLiteral = (elems, capacity = 0, node = null, made = null) => {
     const hasSpread = elems.some(e => Array.isArray(e) && e[0] === '...')
     const raw = node != null && ctx.runtime.numericConstructions?.has(node)
-    const value = e => e == null ? typed(['f64.const', `nan:${TOMB_NAN}`], 'f64') : raw ? storedValueNarrow(e) : taggedStoredValue(e)
+    const value = e => e == null ? typed(['f64.const', `nan:${TOMB_NAN}`], 'f64') : raw ? storedValueNarrow(e) : storedValue(e)
 
     // Synthetic destructuring arrays use the same tagged slots as ordinary
     // literals. Proven scalarization can erase the array before emission.
@@ -1318,7 +1304,7 @@ export default (ctx) => {
     // The WRITE path still routes a numeric `o[i]=v` on an OBJECT to __dyn_set for
     // SAFETY (no schema-slot corruption / OOB), so such a read returns undefined
     // rather than corrupting — matching JS for an out-of-range typed/array index.
-    const runtimeElemRead = (vt == null || vt === VAL.TYPED) && representationProgramHasBigint(ctx)
+    const runtimeElemRead = (vt == null || vt === VAL.TYPED) && ctx.plans.bigint
       ? '__typed_idx_tagged' : '__typed_idx'
     if (vt === VAL.TYPED || vt == null) setLinkDemand('typedRuntime')
     // A receiver a guard alone proves typed (`a instanceof Int32Array`, no
@@ -2040,7 +2026,7 @@ export default (ctx) => {
       const laneB = unionB || inlPacked ? 4 : 8
       const slot = tempI32('ps')
       const isZeroLit = (v) => Array.isArray(v) && v[0] == null && v[1] === 0
-      const lane = vals.map(v => stage(laneB === 4 ? asI32(emit(v)) : taggedStoredValue(v)))
+      const lane = vals.map(v => stage(laneB === 4 ? asI32(emit(v)) : storedValue(v)))
       const body = [['local.set', `$${t}`, va], ...staged]
       for (let e = 0; e < vals.length; e += lanes) {
         // A union member's padding lanes are literal zeros: the helper clears
@@ -2446,13 +2432,13 @@ export default (ctx) => {
     inc('__arr_unshift')
     if (vals.length <= 1) {
       const val = vals[0]
-      return typed(['call', '$__arr_unshift', asI64(emit(arr)), val === undefined ? undefExpr() : taggedStoredValue(val)], 'f64')
+      return typed(['call', '$__arr_unshift', asI64(emit(arr)), val === undefined ? undefExpr() : storedValue(val)], 'f64')
     }
     const recv = temp('usr')
     const temps = vals.map(() => temp('us'))
     const body = [
       ['local.set', `$${recv}`, asF64(emit(arr))],
-      ...vals.map((v, i) => ['local.set', `$${temps[i]}`, taggedStoredValue(v)]),
+      ...vals.map((v, i) => ['local.set', `$${temps[i]}`, storedValue(v)]),
     ]
     for (let i = vals.length - 1; i >= 1; i--)
       body.push(['drop', ['call', '$__arr_unshift', ['i64.reinterpret_f64', ['local.get', `$${recv}`]], ['local.get', `$${temps[i]}`]]])

@@ -25,7 +25,6 @@ import { blockStmts, callArgs, collectAssignedNames, collectParamNames, extractP
 import { TYPED_ELEM_NAMES } from '../../layout.js'
 import { VAL } from '../reps.js'
 import { K, NUMBER, hasTag, typedElemKind } from '../summary/kind.js'
-import { representationProgramHasBigint } from './representation-plan.js'
 
 // (what an arrow's body may not hold to run in place: a receiver of its own, a function no walk calls)
 const OWN = new Set(['function', 'class', 'this', 'yield', 'await'])
@@ -110,5 +109,5 @@ export const runsInPlace = (fn, nested = null) => {
   const stmts = isBlockBody(fn[2]) ? blockStmts(fn[2]) : null
   if (returns > (stmts && stmts[stmts.length - 1]?.[0] === 'return' ? 1 : 0)) return false
   const written = collectAssignedNames(fn[2], new Set())
-  return !params.some(p => written.has(p)) && (!representationProgramHasBigint(ctx) || view != null && readsNoBigint(fn[2], view))
+  return !params.some(p => written.has(p)) && (!ctx.plans.bigint || view != null && readsNoBigint(fn[2], view))
 }

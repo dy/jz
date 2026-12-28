@@ -959,7 +959,7 @@ export function reset(proto, globals, bridge) {
   }
 
   // ctx.plans — session-owned plan store: the pre-emission frozen-fact
-  // WeakMaps (representation-plan.js's normalized carrier facts, and the lowering links
+  // WeakMaps (the functions' plans, their typed storage, and the lowering links
   // that carry each emitted loop's facts, src/ir/control.js)
   // must be rebuilt directly by reset() every session, as ONE ctx subtree —
   // the SAME idiom ctx.features/ctx.linkDemand already use just above (a
@@ -975,8 +975,7 @@ export function reset(proto, globals, bridge) {
     functions: new WeakMap(),     // prepared function record → opaque FunctionPlan handle
     functionData: new WeakMap(),  // handle → linearly-owned ordinary-function facts
     functionWorking: new WeakMap(), // handle → linearly-owned closure/start ActiveFunction frame
-    representations: new WeakMap(), // function/start/closure identity → opaque body handle
-    representationData: new WeakMap(), // handle → body facts; every boundary lives in ProgramIndex
+    bigint: false,                // whether the program may hold a BigInt (program-facts' census), set as the plan ends
     typedStorage: new WeakMap(), // function/start/closure identity → opaque TypedStoragePlan handle
     typedStorageData: new WeakMap(), // handle → frozen typed receiver/result facts (typed-storage-plan.js only)
     typedStorageProgram: { initialized: false, calls: new Map(), info: new Map(), summary: null, hasTypedFields: false },

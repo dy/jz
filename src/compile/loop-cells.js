@@ -73,7 +73,6 @@ import { typedIdxProven } from '../type/loop-versioning.js'
 import { invalidateIntervalProof } from '../type/interval-proof.js'
 import { withBodyTypedFacts } from './flow-state.js'
 import { invalidateRewrittenBody } from './analyze/body-facts.js'
-import { representationProgramHasBigint } from './representation-plan.js'
 import { CONVERT } from './carry-elements.js'
 import { intExprRange, constIntExpr } from '../static.js'
 import { smallConstForTripCount, containsNestedLoop, containsNestedClosure, containsDeclOf } from '../type/loop-unroll.js'
@@ -137,7 +136,7 @@ const pureMath = (n) => typeof n[1] === 'string' && n[1].startsWith('math.') &&
  */
 function quietLoop(L, view) {
   const acc = [], present = new Set()
-  const big = representationProgramHasBigint(ctx)
+  const big = ctx.plans.bigint
   let ok = true
   const kindOf = (e) => { try { return view ? view.kindOfExpr(e) : null } catch { return null } }
   // Whether a value may be a BigInt: by the kind the emitter holds it to, an element by its array's

@@ -19,7 +19,6 @@ import { censusMaybeUndefined, valTypeOf } from '../../kind.js'
 import { VAL } from '../../reps.js'
 import { K, core, tagOf, hasTag, isNullable } from '../../summary/index.js'
 import { findFreeVars } from '../analyze.js'
-import { recordClosureCallRepresentations, representationCallArgAction } from '../representation-plan.js'
 import { plannedTypedStorageCtor } from '../typed-storage-plan.js'
 import { attachSigMeta, buildArrayWithSpreads, builtinArity, callMaybeHost, emitNonCallable, materializeMulti, materializeMultiIR, mayBeHostFn, parseCallArgs, withSurplusArgs } from './call-args.js'
 import { INTRINSIC_VARIADIC } from '../../builtin-signatures.js'
@@ -118,9 +117,7 @@ function emitSpeculativeCall(callee, spec, argNodes, func) {
   const seq = [], slots = []
   for (let k = 0; k < params.length; k++) {
     if (k < argNodes.length) {
-      const ir = coerceArg(argIR(argNodes[k]), params[k], argNodes[k],
-        representationCallArgAction(ctx, argNodes[k], func, k),
-        func)
+      const ir = coerceArg(argIR(argNodes[k]), params[k], argNodes[k], func)
       // Temp width follows the PARAM's ABI (coerceArg's contract), not the IR
       // tag — pointer-ABI coercions (`__ptr_offset`) come back untagged i32.
       const pt = params[k].ptrKind != null || params[k].type === 'i32' ? 'i32' : 'f64'
@@ -358,7 +355,6 @@ function tryDirectClosureCall(callee, parsed) {
   // the body never assumes raw numerics for these slots). Each argument takes the
   // closure ABI's edge as call_indirect's does (ctx.closure.argIR): an ambiguous
   // BOOL merge its identity, a BigInt the body reads tagged its box.
-  recordClosureCallRepresentations(ctx, bodyName, parsed.normal)
   const slots = parsed.normal.map(a => ctx.closure.argIR(a))
   while (slots.length < W) slots.push(undefExpr())
   return typed(['call', `$${bodyName}`,

@@ -22,7 +22,7 @@ import { COMPARE_OPS, literalNumber, callNode } from '../ast.js'
 import { typed } from './tag.js'
 import { temp, tempI64 } from './locals.js'
 import { asF64, asI64 } from './numeric.js'
-import { isPlanTaggedBigint, isPlanRawBigint, materializeDeferredBigint, readI64 } from './bigint.js'
+import { materializeDeferredBigint, readI64 } from './bigint.js'
 import { NULL_NAN, UNDEF_NAN, TRUE_NAN, FALSE_NAN, truthyIR, nullableBoolBoxIR, isNullish, numberCarrierIR, numberOfCanonIR } from './sentinels.js'
 import { PURE_F64_OPS, isLit, isNumericIR } from './classify.js'
 
@@ -351,7 +351,7 @@ export function toNumF64(node, v, word = false) {
     return missToNaN(v)
   }
   const vt = valTypeOf(node)
-  if (vt === VAL.BIGINT || vt == null && isPlanRawBigint(node)) {
+  if (vt === VAL.BIGINT) {
     if (!v.bigintRaw && (censusMaybeUndefined(node) || ctx.summary?.at(ctx.func.current)?.mayBeNullishExpr(node) === true)) {
       ctx.module.include('number')
       inc('__to_num')
@@ -602,11 +602,9 @@ export function toStrI64(node, v) {
     return typed(['i64.reinterpret_f64',
       ['call', '$__radix_str', readI64(node, v), ['i32.const', 10]]], 'i64')
   }
-  // A mixed Number/BigInt value uses RepresentationPlan's tagged carrier:
-  // keep the tag. $__to_str formats a box's payload (its BIGINT arm, module/
-  // string.js) and keeps its normal semantics for every other tag and a raw
-  // Number; a checked read's deferred box materializes here.
-  if (isPlanTaggedBigint(node) || vt === VAL.BIGINT ||
+  // One that may be missing, or beside a value of another kind, is in its box: $__to_str formats what the box holds
+  // (its BIGINT arm, module/string.js); a checked read's is made here.
+  if (vt === VAL.BIGINT ||
       censusMaybeUndefinedKind(node) === VAL.BIGINT || typeof v?.bigintBox === 'function') {
     inc('__to_str')
     return typed(['call', '$__to_str', asI64(materializeDeferredBigint(v))], 'i64')

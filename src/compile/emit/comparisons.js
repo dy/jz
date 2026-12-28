@@ -10,7 +10,7 @@ import { ACCESSOR_GET, T, TYPEOF, isNullishLit } from '../../ast.js'
 import { LAYOUT, PTR, ctx, inc, setLinkDemand, ssoBitI64Hex } from '../../ctx.js'
 import { mayHoldHostValue } from '../func-exports.js'
 import {
-  applyBigintRepresentationAction, asF64, asI32, asI64, carrierF64, cloneIR, emitNum, freshId, isBoolAtom, isLit, isLiteralStr, isNull, isNullish, isPlanRawBigint, isPresentBigint, isUndef, litVal, materializeDeferredBigint, maybeUnboxBigInt, nullableBoolBoxIR, numberNanIR, ptrTypeEq, boxedPtrTypeEq, readI64, resolveValType, temp, tempI32, tempI64, throwTypeErrorIR, toNumF64, truthyIR, typed, unboxBigInt,
+  asF64, asI32, asI64, carrierF64, cloneIR, emitNum, freshId, isBoolAtom, isLit, isLiteralStr, isNull, isNullish, isPresentBigint, isUndef, litVal, materializeDeferredBigint, maybeUnboxBigInt, nullableBoolBoxIR, numberNanIR, ptrTypeEq, boxedPtrTypeEq, readI64, resolveValType, taggedBigint, temp, tempI32, tempI64, throwTypeErrorIR, toNumF64, truthyIR, typed, unboxBigInt,
 } from '../../ir.js'
 import { hasAmbiguousBoolMerge, valTypeOf } from '../../kind.js'
 import { K, NUMBER, core, hasTag, isNullable, tagOf } from '../../summary/kind.js'
@@ -23,7 +23,6 @@ import { emit, emitIdentitySafeArms } from './dispatch.js'
 import { numberOrMissing } from './arithmetic.js'
 import { emitInstanceof } from './instanceof.js'
 import { methodTest, typeofOperand } from './method-presence.js'
-import { representationProgramHasBigint, representationStorageWriteAction } from '../representation-plan.js'
 import { REF_EQ_KINDS, foldOperandPure, nullableOperand, nullableSide, stringOps, typeofKind } from './shared.js'
 import { positionArgs } from '../../bridge.js'
 import { unbounded } from '../../summary/contract.js'
@@ -370,10 +369,6 @@ const equalityKind = (n, strict) => boolOrNullish(n) || strict && hasAmbiguousBo
 // beside a missing value, it is its atom.
 const identityOf = (n) => mayCarryRawBool(n) ? emitIdentitySafeArms(n) : boolOrNullish(n) ? nullableBoolBoxIR(emit(n)) : emit(n)
 
-// A BigInt carrier: its kind, or the plan's closed raw carrier of a binding
-// the body cannot kind; readI64 reads either (a box, a raw i64) as its payload.
-const bigintCarrier = (n, vt) => vt === VAL.BIGINT || isPlanRawBigint(n)
-
 // A Number's payload can spell any tag; require the complete BigInt box prefix.
 const boxTest = (get) => typed(boxedPtrTypeEq(get, PTR.BIGINT), 'i32')
 
@@ -387,7 +382,7 @@ const boxTest = (get) => typed(boxedPtrTypeEq(get, PTR.BIGINT), 'i32')
 // never evidence of a BigInt. Both operands evaluate once, in source order.
 // Null when neither side is a BigInt carrier.
 function emitBigintEq(a, b, va, vb, vta, vtb, negate, strict) {
-  const bigA = bigintCarrier(a, vta), bigB = bigintCarrier(b, vtb)
+  const bigA = vta === VAL.BIGINT, bigB = vtb === VAL.BIGINT
   if (!bigA && !bigB) return null
   const answer = (sets, r) => {
     const v = negate ? ['i32.eqz', r] : r
@@ -871,8 +866,7 @@ const cmpOp = (i32op, f64op, fn) => (a, b) => {
     ctx.module.include('number')
     inc('__cmp')
     return typed([`f64.${f64op}`, ['call', '$__cmp',
-      asI64(applyBigintRepresentationAction(carrierF64(a, va), a, representationStorageWriteAction(ctx, a))),
-      asI64(applyBigintRepresentationAction(carrierF64(b, vb), b, representationStorageWriteAction(ctx, b)))], ['f64.const', 0]], 'i32')
+      asI64(carrierF64(a, taggedBigint(va, a))), asI64(carrierF64(b, taggedBigint(vb, b)))], ['f64.const', 0]], 'i32')
   }
   if (vta === VAL.BIGINT || vtb === VAL.BIGINT) {
     // Literal-mixed compare is MATHEMATICAL per spec (BigInt vs Number) — 5n > 3
@@ -921,7 +915,7 @@ const cmpOp = (i32op, f64op, fn) => (a, b) => {
   // kind converts as before: a `typeof` anywhere makes a program one that may
   // hold BigInts, and every comparison of an untyped value in it would grow.
   const bigintMayReach = (n, vt) => {
-    if (vt != null || !representationProgramHasBigint(ctx)) return false
+    if (vt != null || !ctx.plans.bigint) return false
     const k = ctx.summary?.at(ctx.func.current)?.kindOfExpr(n)
     return k != null && !unbounded(k) && hasTag(k, K.BIGINT)
   }

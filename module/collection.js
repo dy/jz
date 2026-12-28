@@ -19,7 +19,6 @@
  */
 
 import print from 'watr/print'
-import { representationProgramHasBigint } from '../src/compile/representation-plan.js'
 import { ptrOffsetIR, staticArrayPtr, throwCodeIR, throwTypeErrorIR, typed, asF64, asI64, asI32, UNDEF_NAN, TOMB_NAN, temp, tempI32, tempI64, allocPtr, walk, mkPtrIR, ptrTypeEq, boxedPtrTypeEq, elemStore, arrayValue, elemLoad, boolBoxIR, freshId, callWithArgs, numberNanIR, undefExpr, lenWord, capWord } from '../src/ir.js'
 import { emit, deps, call, general, storedValue, withIgnoredArgs } from '../src/bridge.js'
 import { valTypeOf } from '../src/kind.js'
@@ -354,8 +353,8 @@ export default (ctx) => {
     __map_has_h: () => ctx.linkDemand.external ? ['__same_value_zero', '__ptr_offset', '__ptr_offset_fwd', '__ext_has'] : ['__same_value_zero', '__ptr_offset', '__ptr_offset_fwd'],
     __set_has_h: () => ctx.linkDemand.external ? ['__same_value_zero', '__ptr_offset', '__ptr_offset_fwd', '__ext_has'] : ['__same_value_zero', '__ptr_offset', '__ptr_offset_fwd'],
     __map_delete: () => ordDeleteDeps(),
-    __map_from: () => ['__ptr_type', '__ptr_offset', '__ptr_offset_fwd', '__len', representationProgramHasBigint(ctx) ? '__typed_idx_tagged' : '__typed_idx', '__map_set', '__map_add_entry', '__mkptr', '__alloc_hdr_n', '__ord_copy', '__table_check', '__ord_cap'],
-    __map_add_entry: () => ['__ptr_type', '__ptr_aux', '__map_set', '__dyn_get_expr', '__throw_map_entry', representationProgramHasBigint(ctx) ? '__typed_idx_tagged' : '__typed_idx'],
+    __map_from: () => ['__ptr_type', '__ptr_offset', '__ptr_offset_fwd', '__len', ctx.plans.bigint ? '__typed_idx_tagged' : '__typed_idx', '__map_set', '__map_add_entry', '__mkptr', '__alloc_hdr_n', '__ord_copy', '__table_check', '__ord_cap'],
+    __map_add_entry: () => ['__ptr_type', '__ptr_aux', '__map_set', '__dyn_get_expr', '__throw_map_entry', ctx.plans.bigint ? '__typed_idx_tagged' : '__typed_idx'],
     __throw_map_entry: ['__alloc_hdr', '__mkptr'],
     // own edge: __map_new's body calls $__alloc_hdr_n — auto-scan-only
     // reachability vanishes under self-compile (test/self-compile-includes.js)
@@ -400,8 +399,8 @@ export default (ctx) => {
     __ihash_get_local: ['__map_hash'],
     __ihash_set_local: () => ['__map_hash', '__alloc_hdr_n', '__mkptr', '__zomb_scan', '__coll_rehash', ...tblSnapDeps(), ...noteDeps()],
     __dyn_get_t: () => ['__dyn_get_t_h', '__str_hash', '__is_str_key', '__to_key', ...(ctx.core.stdlib['__str_idx'] ? ['__str_idx', '__str_arr_idx', '__str_length'] : [])],
-    __dyn_get_t_h: () => [...(ctx.schema.regexSids.size ? ['__regex_prop'] : []), ...(recordsOn() ? ['__rec_get'] : []), '__arr_value', ...viewDeps('__view_get'), ...builtinPropDeps(), '__is_str_key', '__schema_slot_h', '__schema_value', '__ihash_get_local', '__key_eq', '__is_nullish', '__hash_get_local_h', '__hash_get_local_hm', '__str_arr_idx', '__str_length', '__ptr_aux', ...(ctx.linkDemand.typedProperties ? ['__typed_str_idx', '__typed_prop_get', '__len', representationProgramHasBigint(ctx) ? '__typed_idx_tagged' : '__typed_idx'] : [])],
-    __dyn_get_t_hm: () => [...viewDeps('__view_get'), ...(recordsOn() ? ['__rec_get'] : []), ...builtinPropDeps(), '__is_str_key', '__schema_slot_h', '__schema_value', '__ihash_get_local', '__key_eq', '__is_nullish', '__hash_get_local_hm', '__str_arr_idx', '__str_length', '__ptr_aux', ...(ctx.linkDemand.typedProperties ? ['__typed_str_idx', '__typed_prop_get', '__len', representationProgramHasBigint(ctx) ? '__typed_idx_tagged' : '__typed_idx'] : [])],
+    __dyn_get_t_h: () => [...(ctx.schema.regexSids.size ? ['__regex_prop'] : []), ...(recordsOn() ? ['__rec_get'] : []), '__arr_value', ...viewDeps('__view_get'), ...builtinPropDeps(), '__is_str_key', '__schema_slot_h', '__schema_value', '__ihash_get_local', '__key_eq', '__is_nullish', '__hash_get_local_h', '__hash_get_local_hm', '__str_arr_idx', '__str_length', '__ptr_aux', ...(ctx.linkDemand.typedProperties ? ['__typed_str_idx', '__typed_prop_get', '__len', ctx.plans.bigint ? '__typed_idx_tagged' : '__typed_idx'] : [])],
+    __dyn_get_t_hm: () => [...viewDeps('__view_get'), ...(recordsOn() ? ['__rec_get'] : []), ...builtinPropDeps(), '__is_str_key', '__schema_slot_h', '__schema_value', '__ihash_get_local', '__key_eq', '__is_nullish', '__hash_get_local_hm', '__str_arr_idx', '__str_length', '__ptr_aux', ...(ctx.linkDemand.typedProperties ? ['__typed_str_idx', '__typed_prop_get', '__len', ctx.plans.bigint ? '__typed_idx_tagged' : '__typed_idx'] : [])],
     __dyn_has: ['__dyn_get_t_hm', '__ptr_type', '__str_hash', '__is_str_key', '__to_key'],
     __dyn_has_chain: ['__dyn_has', '__dyn_get_t_h', '__ptr_type'],
     __dyn_get: ['__dyn_get_t', '__ptr_type'],
@@ -727,7 +726,7 @@ export default (ctx) => {
           ['local.get', `$${setL}`]], 'f64')
       } finally { view.unalias(arrL); view.unalias(iL) }
     }
-    const read = representationProgramHasBigint(ctx) ? '__typed_idx_tagged' : '__typed_idx'
+    const read = ctx.plans.bigint ? '__typed_idx_tagged' : '__typed_idx'
     inc('__set_add', '__ptr_type', '__len', read, '__table_check', '__ord_cap')
     return typed(['block', ['result', 'f64'],
       ['local.set', `$${arrL}`, asF64(emit(callNode('__iter_arr_ctor', iterExpr)))],
@@ -1201,7 +1200,7 @@ export default (ctx) => {
   // source normalizes through __iter_arr (Array/String/TypedArray pass through,
   // Set→keys, Map→entries) and reads elements via the polymorphic __typed_idx.
   const emitGroupBy = (isMap) => (items = undefExpr(), fn = undefExpr(), ...ignored) => {
-    const read = representationProgramHasBigint(ctx) ? '__typed_idx_tagged' : '__typed_idx'
+    const read = ctx.plans.bigint ? '__typed_idx_tagged' : '__typed_idx'
     inc('__iter_arr', '__len', read, '__arr_push1')
     inc(...(isMap ? ['__map_set', '__map_get'] : ['__hash_new', '__hash_set', '__hash_get', '__to_key']))
     if (isMap) noteKeys()
@@ -1574,8 +1573,8 @@ export default (ctx) => {
         (i32.and (i32.eq (local.get $t) (i32.const ${PTR.TYPED}))
           (i32.eqz (i32.and (call $__ptr_aux (local.get $entry)) (i32.const ${DATA_VIEW_FLAG})))))
       (then (return (call $__map_set (local.get $map)
-        (i64.reinterpret_f64 (call $${representationProgramHasBigint(ctx) ? '__typed_idx_tagged' : '__typed_idx'} (local.get $entry) (i32.const 0)))
-        (i64.reinterpret_f64 (call $${representationProgramHasBigint(ctx) ? '__typed_idx_tagged' : '__typed_idx'} (local.get $entry) (i32.const 1)))))))
+        (i64.reinterpret_f64 (call $${ctx.plans.bigint ? '__typed_idx_tagged' : '__typed_idx'} (local.get $entry) (i32.const 0)))
+        (i64.reinterpret_f64 (call $${ctx.plans.bigint ? '__typed_idx_tagged' : '__typed_idx'} (local.get $entry) (i32.const 1)))))))
     (call $__map_set (local.get $map)
       (call $__dyn_get_expr (local.get $entry) (i64.reinterpret_f64 (f64.const 0)))
       (call $__dyn_get_expr (local.get $entry) (i64.reinterpret_f64 (f64.const 1)))))`
@@ -1610,7 +1609,7 @@ export default (ctx) => {
       (then
         (block $da (loop $la
           (br_if $da (i32.ge_u (local.get $i) (call $__len (local.get $src))))
-          (local.set $entry (i64.reinterpret_f64 (call $${representationProgramHasBigint(ctx) ? '__typed_idx_tagged' : '__typed_idx'} (local.get $src) (local.get $i))))
+          (local.set $entry (i64.reinterpret_f64 (call $${ctx.plans.bigint ? '__typed_idx_tagged' : '__typed_idx'} (local.get $src) (local.get $i))))
           (local.set $map (call $__map_add_entry (local.get $map) (local.get $entry)))
           (local.set $i (i32.add (local.get $i) (i32.const 1)))
           (br $la)))))
@@ -2325,7 +2324,7 @@ export default (ctx) => {
       (then
         (if (f64.ne (f64.reinterpret_i64 (local.get $key)) (f64.trunc (f64.reinterpret_i64 (local.get $key))))
           (then (return (i64.const ${UNDEF_NAN}))))
-        (return (i64.reinterpret_f64 (call $${representationProgramHasBigint(ctx) ? '__typed_idx_tagged' : '__typed_idx'}
+        (return (i64.reinterpret_f64 (call $${ctx.plans.bigint ? '__typed_idx_tagged' : '__typed_idx'}
           (local.get $obj) (i32.trunc_sat_f64_s (f64.reinterpret_i64 (local.get $key))))))))` : ''}
     (if (i32.eqz (call $__is_str_key (local.get $key)))
       (then (local.set $key (call $__to_key (local.get $key)))))
@@ -2452,7 +2451,7 @@ export default (ctx) => {
         (if (i32.ge_s (local.get $idx) (i32.const 0))
           (then
             ${presence ? `(if (i32.ge_u (local.get $idx) (call $__len (local.get $obj))) (then (return ${miss})))` : ''}
-            (return ${presence ? '(i64.const 0)' : `(i64.reinterpret_f64 (call $${representationProgramHasBigint(ctx) ? '__typed_idx_tagged' : '__typed_idx'} (local.get $obj) (local.get $idx)))`})))))` : ''}
+            (return ${presence ? '(i64.const 0)' : `(i64.reinterpret_f64 (call $${ctx.plans.bigint ? '__typed_idx_tagged' : '__typed_idx'} (local.get $obj) (local.get $idx)))`})))))` : ''}
 
     ;; Nullish atoms have no receiver; reject before header or sidecar reads.
     ${requireReceiverWat('(local.get $obj)')}

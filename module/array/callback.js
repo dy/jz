@@ -23,7 +23,6 @@ import { withControlFrame } from '../../src/compile/flow-state.js'
 import { valTypeOf } from '../../src/kind.js'
 import { typedCtorElemValType } from '../../src/kind-traits.js'
 import { plannedTypedStorageCtor } from '../../src/compile/typed-storage-plan.js'
-import { representationProgramHasBigint } from '../../src/compile/representation-plan.js'
 import { extractParams, isReassigned, isUndefinedLiteral, refsName, REFS_IN_EXPR, T, walkAst } from '../../src/ast.js'
 import { VAL, lookupValType } from '../../src/reps.js'
 import { ctx, PTR } from '../../src/ctx.js'
@@ -195,7 +194,7 @@ export function makeCallback(fn, argReps, elem = null, thisArg, index = elem ? e
     const body = fn[2]
     const nested = [], placed = runsInPlace(fn, nested)
     if (placed) for (const n of nested) ctx.plans.inPlace.add(n)
-    if (placed || raw.every(p => typeof p === 'string') && isPureExpr(body) && !representationProgramHasBigint(ctx)) {
+    if (placed || raw.every(p => typeof p === 'string') && isPureExpr(body) && !ctx.plans.bigint) {
       const usedParams = raw.map(p => exprUses(body, p))
       const { stmts: run, value } = bodyParts(body)
       // (each round declares the body's own bindings anew, in its statements or

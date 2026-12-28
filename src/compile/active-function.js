@@ -91,6 +91,7 @@ export function createActiveFunction({
     numShadow: null,
     bigintLocals: null,
     boxedResult: false,
+    bitsResult: false,   // whether its result is a BigInt's bits (summary/contract.js, ir/bigint.js)
     valResult: null,
     valResultMayBeUndefined: false,
 
@@ -180,7 +181,7 @@ export function isInactiveFunction(ctx) {
     emptyMap(frame.localValTypesOverlay) && frame.localTypedElemsOverlay === null && frame.externalFieldRefs === null && frame.stagedBindings === null &&
     unallocated(frame.closureAux) && frame.directClosures === null && unallocated(frame.zeroInitSeen) &&
     unallocated(frame.maybeNullish) && unallocated(frame.numShadow) && unallocated(frame.bigintLocals) &&
-    frame.boxedResult === false && frame.valResult === null &&
+    frame.boxedResult === false && frame.bitsResult === false && frame.valResult === null &&
     frame.charDecomp === null && frame.unitNames === null && frame.stringDecls === null && frame.charDecompGlobals === false && frame.concatBufs === null &&
     frame.lenHoist === null && frame.hoistTempDefs === null &&
     frame._expect === null &&

@@ -6,14 +6,13 @@
 
 import { OPTF, ctx } from '../../ctx.js'
 import {
-  numberCarrierIR, isNumericIR, asF64, bigintEraseErr, bigintStrict, block64, boolBoxIR, flat, fromI64, isLit, isNullish, isPlanRawBigint, isPlanTaggedBigint, isPresentBigint, litVal, materializeDeferredBigint, maybeUnboxBigInt, rawBigInt, readI64, resolveValType, temp, tempI32, truthyIR, typed, undefExpr,
+  numberCarrierIR, isNumericIR, asF64, bigintEraseErr, bigintStrict, block64, boolBoxIR, flat, fromI64, isLit, isNullish, isPresentBigint, litVal, materializeDeferredBigint, maybeUnboxBigInt, rawBigInt, readI64, resolveValType, temp, tempI32, truthyIR, typed, undefExpr,
 } from '../../ir.js'
 import { valTypeOf } from '../../kind.js'
 import { VAL, lookupValType } from '../../reps.js'
 import { K, NUMBER, hasTag } from '../../summary/kind.js'
 import { intLiteralValue } from '../../static.js'
 import { extractRefinements, withRefinements } from '../flow-types.js'
-import { representationProgramHasBigint } from '../representation-plan.js'
 import { storedValue } from '../../bridge.js'
 import { tagFnArrayDispatch } from './call.js'
 import { armUnder, emit, emitIdentitySafeArms, foldsDrop, markDropped, nullishConst, toBool, truthOf } from './dispatch.js'
@@ -39,14 +38,14 @@ const settled = (self, side, ir) => {
 // the right side of a settled left one, under what the left proves
 const rightOf = (self, a, b, sense) => settled(self, b, armUnder(extractRefinements(a, new Map(), sense), b))
 
-/** A choice (`?:`, `&&`, `||`, `??`) that may be a BigInt, null for any other. Where every value of it is one, by the plan
- *  or by its type, it is their bits; where a value of another kind may stand in its place, a BigInt is in a box, as a slot
- *  of any kind holds one (dispatch.js emitIdentitySafeArms, each side by `side`). */
+/** A choice (`?:`, `&&`, `||`, `??`) that may be a BigInt, null for any other. Where every value of it is one, it is their
+ *  bits; where a value of another kind may stand in its place, a BigInt is in a box, as a slot of any kind holds one
+ *  (dispatch.js emitIdentitySafeArms, each side by `side`). */
 function bigintChoice(self, side) {
-  if (!representationProgramHasBigint(ctx)) return null
-  const vt = valTypeOf(self), boxed = isPlanTaggedBigint(self)
-  if (isPlanRawBigint(self) || vt === VAL.BIGINT && !boxed) return bigintBits(self)
-  if (!boxed && (vt != null || !hasTag(kindOf(self), K.BIGINT))) return null
+  if (!ctx.plans.bigint) return null
+  const vt = valTypeOf(self)
+  if (vt === VAL.BIGINT) return bigintBits(self)
+  if (vt != null || !hasTag(kindOf(self), K.BIGINT)) return null
   if (self[0] === '?:' && bigintStrict() && (valTypeOf(self[2]) === VAL.BIGINT || valTypeOf(self[3]) === VAL.BIGINT))
     bigintEraseErr('ternary-nullish', 'this ternary\'s BigInt arm')
   return emitIdentitySafeArms(self, side)

@@ -13,7 +13,7 @@
  */
 
 import print from 'watr/print'
-import { typed, asF64, asI32, asI64, toI32, toNumF64, toStrI64, TO_PRIMITIVE, NULL_NAN, UNDEF_NAN, FALSE_NAN, TRUE_NAN, temp, tempI32, tempI64, fromI64, rawBigInt, readI64, isPlanRawBigint, isPresentBigint, materializeDeferredBigint, throwCodeIR, isNullish, isUndef, numberNanIR, isNumberIR, mayMissValue } from '../src/ir.js'
+import { typed, asF64, asI32, asI64, toI32, toNumF64, toStrI64, TO_PRIMITIVE, NULL_NAN, UNDEF_NAN, FALSE_NAN, TRUE_NAN, temp, tempI32, tempI64, fromI64, rawBigInt, readI64, isPresentBigint, materializeDeferredBigint, throwCodeIR, isNullish, isUndef, numberNanIR, isNumberIR, mayMissValue } from '../src/ir.js'
 import { ssoBitI64Hex, ptrNanHex, encodePtrHi, ptrIsWat } from '../layout.js'
 import { TO_PRIMITIVE_METHODS, typedClassDefines } from '../src/member-uses.js'
 import { emit, storedValue, toBool, bool, deps, reg } from '../src/bridge.js'
@@ -2440,9 +2440,7 @@ export default (ctx) => {
   ctx.core.emit['Number'] = (x) => {
     if (x === undefined) return typed(['f64.const', 0], 'f64')
     const vt = valTypeOf(x)
-    // A BigInt by its valType, or by the representation plan (a reassigned raw
-    // parameter's valType is unknown to the body; its bits are still an i64).
-    if (vt === VAL.BIGINT || vt == null && isPlanRawBigint(x)) {
+    if (vt === VAL.BIGINT) {
       const v = emit(x)
       if (v.bigintRaw || !censusMaybeUndefined(x) && ctx.summary?.at(ctx.func.current)?.mayBeNullishExpr(x) !== true)
         return typed(['f64.convert_i64_s', readI64(x, v)], 'f64')

@@ -8,10 +8,9 @@ import { MUTATE_OPS, REFS_THROUGH_ARROWS, some, walkAst } from '../../ast.js'
 import { jsstring } from '../../abi/string.js'
 import { ctx, getFactStore, holds } from '../../ctx.js'
 import { pureMath } from '../../evaluation-effects.js'
-import { dataDependentFlag, hasExpensiveOp, isPlanTaggedBigint, isPureIR, mintsBigint, resolveValType, tempI32, tempI64, typed } from '../../ir.js'
+import { dataDependentFlag, hasExpensiveOp, isPureIR, mintsBigint, resolveValType, tempI32, tempI64, typed } from '../../ir.js'
 import { censusMaybeUndefined, hasAmbiguousBoolMerge, valTypeOf } from '../../kind.js'
 import { VAL, lookupValType, repOf, repOfGlobal } from '../../reps.js'
-import { representationProvesBigint } from '../representation-plan.js'
 import { plannedTypedStorageCtor } from '../typed-storage-plan.js'
 import { typedIdxProven } from '../../type.js'
 import { K, hasTag, isNullable } from '../../summary/kind.js'
@@ -67,10 +66,9 @@ export const nullableSide = (n) => {
 }
 
 /** What `typeof e` answers without the run: a BigInt or a Boolean that is there, whose raw carrier spells
- *  any tag, or another kind the operand's type names. Null where the plan tags it, or it may be missing. */
+ *  any tag, or another kind the operand's type names. Null where it may be missing. */
 export const typeofKind = (e) => {
-  if (representationProvesBigint(ctx, e)) return VAL.BIGINT
-  if (isPlanTaggedBigint(e) || hasAmbiguousBoolMerge(e)) return null
+  if (hasAmbiguousBoolMerge(e)) return null
   const vt = resolveValType(e, valTypeOf, lookupValType)
   if (vt !== VAL.BIGINT && vt !== VAL.BOOL) return vt
   // (`-x` is typed the BigInt x is, and is a Number where x is missing)

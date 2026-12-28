@@ -26,7 +26,6 @@ import {
 import { withControlFrame, withFinallyStack, withPendingLabel, withSchemaSpeculation } from '../flow-state.js'
 import { assignedOver, extractRefinements, inferSchemaBranch, mergeRefinement, withRefinements } from '../flow-types.js'
 import { plannedTypedStorageCtor, plannedTypedStorageInfo } from '../typed-storage-plan.js'
-import { representationCarryCopy } from '../representation-plan.js'
 import { emit, emitVoid, markDropped, provedPresent, toBool } from './dispatch.js'
 import { isOneLayout } from './class-dispatch.js'
 import { fuseProbeIf } from './fuse-probes.js'
@@ -261,7 +260,6 @@ function undecidedConjuncts(conjs, stmts) {
 /** A loop's body copied out for one value of its counter or key, with the facts its source has, node for node. */
 const copyBody = (body, name, value) => {
   const copy = cloneWithSubst(body, new Map([[name, value]]))
-  representationCarryCopy(ctx, body, copy)
   ctx.summary?.copied(body, copy)
   return copy
 }
