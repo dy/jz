@@ -8,7 +8,8 @@ import { is, ok } from 'tst/assert.js'
 import { belowOpt, levels } from './_matrix.js'
 import { funcWat, oracle, run, wat } from './util.js'
 
-const fnText = (text, name) => funcWat(text, name + '$exp', name)
+// (the function where it stands: in its export's wrapper, or beside one that calls it)
+const fnText = (text, name) => funcWat(text, name) || funcWat(text, name + '$exp')
 
 const src = `const out = []
   export const fill = (n) => { for (let i = 0; i < n; i++) out[i] = i * 2; return out.length }
