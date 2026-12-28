@@ -31,6 +31,7 @@ import { BIGINT, isNullable } from '../../src/summary/kind.js'
 import { typedStorageNameCtor } from '../../src/typed-context.js'
 import { heldThroughCalls } from '../../src/type/loop-versioning.js'
 import { idxKey, preservesLoopBounds } from '../../src/type/canonical-bounds.js'
+import { carryNode } from '../../src/type/clone.js'
 import { withRefinements } from '../../src/compile/flow-types.js'
 
 // Callback methods retain the initial bound and observe receiver mutations.
@@ -120,22 +121,24 @@ function isPureExpr(node) {
 }
 
 // Substitute variable references: a node no name of `mapping` reaches is kept
-// as it is, with what the plan knows of it. Skips literals, property names on
-// `.` / `?.` and object-literal keys on `:`.
+// as it is, and one rebuilt carries what the plan knows of it: a store that lost
+// its escape site told the log nothing, and a walk of the loop around it freed what
+// it stored. Skips literals, property names on `.` / `?.` and object-literal keys on `:`.
 function substExpr(node, mapping) {
   if (typeof node === 'string') return mapping.has(node) ? mapping.get(node) : node
   if (!Array.isArray(node)) return node
   const op = node[0]
   if (op == null || op === 'str') return node
-  if (op === '.') { const o = substExpr(node[1], mapping); return o === node[1] ? node : [op, o, ...node.slice(2)] }
-  if (op === ':') { const v = substExpr(node[2], mapping); return v === node[2] ? node : [op, node[1], v] }
   let out = null
-  for (let i = 1; i < node.length; i++) {
+  const at = op === '.' || op === '?.' ? 1 : op === ':' ? 2 : 0
+  for (let i = at || 1; i < node.length; i++) {
     const c = substExpr(node[i], mapping)
     if (c !== node[i]) (out ??= node.slice())[i] = c
+    if (at) break
   }
-  if (out && op === '=>' && ctx.plans.inPlace.has(node)) ctx.plans.inPlace.add(out)
-  return out ?? node
+  if (out === null) return node
+  if (op === '=>' && ctx.plans.inPlace.has(node)) ctx.plans.inPlace.add(out)
+  return carryNode(node, out, n => { const to = mapping.get(n); return typeof to === 'string' ? to : n })
 }
 
 function exprUses(node, name) {

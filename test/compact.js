@@ -1245,3 +1245,25 @@ test('compact: a word that spells a block\'s box is no root of a loop\'s compact
     if (level && !onKernel()) ok(/\$__gc_begin/.test(compile(src, { optimize, wat: true })), `O${level}: ${name}: the loop compacts`)
   }
 })
+
+// A store that names a callback's parameter (`x.push([r, 1])`) is emitted from a node rebuilt with the walk's local in the
+// parameter's place: it is the escape site its source is, and the log takes the container it wrote into, which the round
+// then drops from the only place its own locals reach (`T[i] = null`), a caller alone holding it.
+const FILLED = {
+  'an array, pushed': ['[]', 'x.push([r, 1])', 'x[k][0] + x[k][1]', 'x.length'], 'an array, stored': ['[0, 0]', 'x[r % 2] = [r, 1]', 'x[k][0] + x[k][1]', 'x.length'],
+  'a Map': ['new Map()', 'x.set(r, [r, 1])', "x.get([...x.keys()][k])[0]", 'x.size'], 'a Set': ['new Set()', 'x.add([r, 1])', '[...x][k][0]', 'x.size'],
+  'a record': ['{ v: null }', 'x.v = [r, 1]', 'x.v[0] + x.v[1]', '1'], 'a dictionary': ['{}', "x['k' + r] = [r, 1]", 'x[Object.keys(x)[k]][0]', 'Object.keys(x).length'],
+}
+const WALKS = {
+  forEach: (s) => `[i, i + 1].forEach((r) => { ${s} })`, map: (s) => `[i, i + 1].map((r) => { ${s}; return r })`, 'an expression': (s) => `[i, i + 1].forEach((r) => ${s})`,
+  'a walk in a walk': (s) => `[i].forEach((q) => { [q, q + 1].forEach((r) => { ${s} }) })`, reduce: (s) => `[i, i + 1].reduce((a, r) => { ${s}; return a + r }, 0)`, 'a Set\'s': (s) => `new Set([i, i + 1]).forEach((r) => { ${s} })`,
+}
+test('compact: what a callback run in place stores into an older container is logged as its source\'s store', () => {
+  for (const level of levels(2, 3)) for (const [name, [make, store, read, count]] of Object.entries(FILLED)) for (const [walk, on] of Object.entries(WALKS)) {
+    const src = `const run = (T, n, d) => { if (d > 0) return run(T, n, d - 1); let acc = 0, s = ''; for (let i = 0; i < n; i++) { const x = T[i]; if (x) { ${on(store)}; T[i] = null } s = 'y' + i; acc += s.length } return acc }
+      export let f = (n) => { const xs = []; for (let q = 0; q < n; q++) xs.push(${make}); let h = run(xs.slice(), n, 1); for (const x of xs) { for (let k = 0; k < ${count}; k++) h = (h * 7 + ${read}) % 1000003 } return h }`
+    const optimize = { level, compactSlack: 8 }, { f } = jz(src, { optimize }).exports, want = oracle(src).f
+    for (const n of [3, 60, 300]) is(f(n), want(n), `O${level}: ${name}, ${walk}, f(${n})`)
+    if (!onKernel()) ok(/\$__gc_begin/.test(compile(src, { optimize, wat: true })), `O${level}: ${name}, ${walk}: the loop compacts`)
+  }
+})

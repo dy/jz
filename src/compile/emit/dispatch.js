@@ -12,7 +12,7 @@
 import { numericConstruction, numericLanes } from '../numeric-arrays.js'
 import { fuseProbePairs } from './fuse-probes.js'
 import { HOST_GLOBALS } from '../../autoload.js'
-import { DBG_INVARIANTS } from '../../debug.js'
+import { DBG_INVARIANTS, assertNamed, assertTold } from '../../debug.js'
 import print from 'watr/print'
 import { STR_HCACHE_BIT, HEAP, ARRAY_RAW } from '../../../layout.js'
 import { ASSIGN_OPS, COMPOUND_OPS, JOIN_OPS, MUTATE_OPS, REFS_THROUGH_ARROWS, T, collectAssignedNames, commaList, firstRefKind, isBlockBody, isNullishLit, isReassigned, lazyWrite, onEveryPath, projectedElementInit, refsName, some, walkAst } from '../../ast.js'
@@ -1862,6 +1862,16 @@ export const markDropped = (node) => {
   if (sites) walkAst(node, { enter: (n) => { if (sites.has(n)) markInstrumented(n) } })
 }
 const flagToZero = () => ['global.set', '$__esc', ['i32.const', 0]]
+/** The statements that open an iteration of the loop `body` where a site of its body told the flag nothing as it was
+ *  emitted (a node rebuilt without it): the flag at zero, over which no release and no walk frees anything. */
+export const untoldSites = (body) => {
+  const sites = ctx.plans.escapeSites, told = ctx.plans.instrumented, of = ctx.plans.siteOrigin
+  const untold = (n) => sites.has(n) && !told.has(of?.get(n) ?? n)
+  let first = null
+  if (!sites || !some(body, n => untold(n) && (first = n, true), { boundary: n => n[0] === '=>' && !ctx.plans.inPlace.has(n) })) return []
+  if (DBG_INVARIANTS) assertTold(first)
+  return [flagToZero()]
+}
 // A module binding assigned a value: no memory is written, and the value is
 // itself the way into what the call made. Its site runs after the value is
 // made and hands it to the log (`__esc_root`, module/core/reach.js), which
@@ -2281,6 +2291,7 @@ function emitNode(node, expect) {
     // see module/console.js header). asF64() reinterprets to f64 at each read.
     if (HOST_GLOBALS.has(node) && !isBoundName(node) && !isGlobal(node)) {
       if (!ctx.transform.targetProfile.envImports) err(`host:'wasi': reference to host global \`${node}\` requires an env import. Remove the reference or use host:'js'.`)
+      if (DBG_INVARIANTS) assertNamed(node, ctx.module.hostNamed)
       setLinkDemand('external')
       ctx.core.hostGlobals.add(node)
       return typed(['global.get', `$${node}`], 'i64')

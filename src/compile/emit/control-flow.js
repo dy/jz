@@ -26,7 +26,7 @@ import {
 import { withControlFrame, withFinallyStack, withPendingLabel, withSchemaSpeculation } from '../flow-state.js'
 import { assignedOver, extractRefinements, inferSchemaBranch, mergeRefinement, withRefinements } from '../flow-types.js'
 import { plannedTypedStorageCtor, plannedTypedStorageInfo } from '../typed-storage-plan.js'
-import { emit, emitVoid, markDropped, provedPresent, toBool } from './dispatch.js'
+import { emit, emitVoid, markDropped, provedPresent, toBool, untoldSites } from './dispatch.js'
 import { isOneLayout } from './class-dispatch.js'
 import { fuseProbeIf } from './fuse-probes.js'
 import { loopGuardHi } from './i32-bounds.js'
@@ -1525,6 +1525,7 @@ export const controlFlowOps = {
     }
     if (step) loopBody.push(...withRefinements(initRefs, step, () => emitVoid(step)))
     loopBody.push(['br', loop])
+    if (release || scope) loopBody.unshift(...untoldSites(bodyNode0))
     // A binding that carries the last iteration's value out of the loop
     // (frame-effects.js carriedBindings) keeps it: its release follows the
     // test, so the iteration that fails it releases nothing.

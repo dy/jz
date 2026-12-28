@@ -283,6 +283,7 @@ function prepNode(node) {
       if (bound != null && bound !== node) return keyValue(bound, node)
       // A name nothing of the program declares: the host's global of that name
       if (!resolved && hostFree(node)) return hostGlobalNode(node)
+      if (HOST_GLOBALS.has(node) && !moduleDeclares(node)) ctx.module.hostNamed.add(node)
       // a name the module may declare further on, read as a variable here: a declaration
       // that would give it no storage has to know of it (prepDecl's alias)
       ctx.scope.early.add(node)

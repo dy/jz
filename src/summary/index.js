@@ -6687,9 +6687,12 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     for (const k of p) { const r = mask === undefined ? k : refine(k, mask); if (r !== 0) out = out === undefined ? r : merge(out, r, true) }
     return out ?? K.NONE
   }
+  // `k`, a join of values the binding `key` was given, which names no cell or shape: the binding's own kind, which they
+  // raised and which is of the same tags, may still (an object beside a dictionary is kept in the dictionary's cell).
+  const namedBy = (key, k) => { const own = kinds[key] ?? K.NONE; return paramOf(k) === UNKNOWN && paramOf(own) !== UNKNOWN && ((k ^ own) & TAGS & ~NULL_BITS) === 0 ? k & TAGS | paramOf(own) : k }
   const readKey = (key) => {
     const p = post.get(key), mask = refined.get(key), tag = tagged.size ? tagged.get(key) : undefined
-    if (p !== undefined) return ofTag(postRead(p, mask), tag)
+    if (p !== undefined) return ofTag(Array.isArray(p) ? namedBy(key, postRead(p, mask)) : postRead(p, mask), tag)
     const k = (pre.has(key) ? incoming[key] : kinds[key]) ?? K.NONE
     return ofTag(mask === undefined ? k : refine(k, mask), tag)
   }
@@ -6759,7 +6762,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       let k
       for (let j = base; j < loopNotes.length; j += 2) if (loopNotes[j] === key) { k = loopNotes[j + 1]; break }
       if (k === undefined || !followed(key)) post.delete(key)
-      else { post.set(key, merge(flowStack[entry + 2 * i], k, true)); pre.delete(key) }
+      else { post.set(key, namedBy(key, merge(flowStack[entry + 2 * i], k, true))); pre.delete(key) }
     }
     // an enclosing loop sees this one's stores as its own
     const outer = loopBases.length ? loopBases[loopBases.length - 1] : -1
@@ -6784,7 +6787,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   const noteExits = (n, keys) => {
     let rec = exitJoins.get(n)
     if (!rec) exitJoins.set(n, rec = new Array(keys.length * 2).fill(0))
-    for (let i = 0; i < keys.length; i++) { rec[2 * i] = keys[i]; rec[2 * i + 1] = post.has(keys[i]) ? postRead(post.get(keys[i]), undefined) : (kinds[keys[i]] ?? K.NONE) }
+    for (let i = 0; i < keys.length; i++) { rec[2 * i] = keys[i]; rec[2 * i + 1] = post.has(keys[i]) ? namedBy(keys[i], postRead(post.get(keys[i]), undefined)) : (kinds[keys[i]] ?? K.NONE) }
   }
   const joinArms = (keys, a, b) => {
     for (let i = 0; i < keys.length; i++) {
@@ -6798,7 +6801,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       pre.delete(key)
       if (!cands.length || !followed(key)) { post.delete(key); continue }
       if (cands.length === 1) { post.set(key, cands[0]); continue }
-      if (cands.length > POST_CANDIDATES) { let k = cands[0]; for (let j = 1; j < cands.length; j++) k = merge(k, cands[j], true); post.set(key, k); continue }
+      if (cands.length > POST_CANDIDATES) { let k = cands[0]; for (let j = 1; j < cands.length; j++) k = merge(k, cands[j], true); post.set(key, namedBy(key, k)); continue }
       if (!sameCands(post.get(key))) post.set(key, cands.slice())
     }
   }

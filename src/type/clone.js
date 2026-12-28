@@ -26,11 +26,16 @@ export function cloneWithSubst(node, subst, rename = null, closures = false) {
   if (op === '=>' && !closures) return node
   if (op === '.') return carrySite(node, [op, cloneWithSubst(node[1], subst, ren, closures), node[2]])
   if (op === ':') return carrySite(node, [op, node[1], cloneWithSubst(node[2], subst, ren, closures)])
-  const out = node.map((part, i) => i === 0 ? part : cloneWithSubst(part, subst, ren, closures))
+  return carryNode(node, node.map((part, i) => i === 0 ? part : cloneWithSubst(part, subst, ren, closures)), b => ren.get(b) ?? b)
+}
+
+/** `out`, the copy of `node` with other names in it (`renamed`: the copy's name for one), with what the plan and the
+ *  census know of the node. */
+export function carryNode(node, out, renamed) {
   stampClonedIdxProof(node, out)
   // (a peeled interior's theorems about its names hold of the copy's names for them)
-  if (node._rangeFacts) out._rangeFacts = node._rangeFacts.map(([a, b]) => [ren.get(a) ?? a, typeof b === 'string' ? ren.get(b) ?? b : b])
-  carryNotes(node, out, b => ren.get(b) ?? b)
+  if (node._rangeFacts) out._rangeFacts = node._rangeFacts.map(([a, b]) => [renamed(a), typeof b === 'string' ? renamed(b) : b])
+  carryNotes(node, out, renamed)
   return carrySite(node, out)
 }
 // A versioned declaration's notes (prepare/split-bindings.js versionRest): the

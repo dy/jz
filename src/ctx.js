@@ -501,6 +501,7 @@ export function reset(proto, globals, bridge) {
     imports: [],
     modules: {},
     hostFree: new Set(),   // the host's globals the program names undeclared (prepare: hostGlobalNode)
+    hostNamed: new Set(),  // those of them the target imports (`globalThis`, `WebAssembly`), which emission adds to core.hostGlobals
     // Names ever passed to a REAL, AST-content-driven includeModule() call
     // (every includeForXxx site in autoload.js, prepare()'s own unconditional
     // includeModule('core')) — as opposed to `modules`, which also goes true

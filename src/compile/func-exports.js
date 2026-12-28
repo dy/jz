@@ -61,13 +61,16 @@ export const isOpen = (f, taken) => isExported(f) || taken?.has(f.name) === true
  *  promise came to (`__jz_p_finish`), which that import brought in, or a symbol's number. */
 const hostArguments = f => isProgramExport(f) && f.sig?.params?.some(p => p.type === 'f64')
 
+// Whether the program names a global of the host's (prepare's census: emission, which imports them, comes later).
+const namesHost = () => ctx.module.hostNamed.size > 0 || ctx.module.hostFree.size > 0
+
 // Whether the host calls the program with values of its own: an export, or a function it was given.
 const hostCalls = () => ctx.funcs.list.some(hostArguments) || ctx.summary?.hostCalls() === true
 
 /** Query after planning: imports and public parameter carriers are settled.
  *  Helper demand cannot prove ingress; it depends on emission order. */
 export const hasExternalIngress = () => {
-  if (ctx.transform.targetProfile.envImports && (ctx.core.hostGlobals.size || ctx.module.hostFree?.size)) return true
+  if (ctx.transform.targetProfile.envImports && namesHost()) return true
   if (ctx.facts.externalIngress == null) ctx.facts.externalIngress = ctx.transform.targetProfile.envImports && (
     ctx.module.imports.some(i => i[3]?.[0] === 'func') ||
     ctx.funcs.list.some(hostArguments)
@@ -114,15 +117,15 @@ const importIngress = () => {
  *  an import the program only calls. */
 export const hostValueIngress = () => {
   if (!ctx.transform.targetProfile.envImports) return false
-  if (ctx.facts.hostValueIngress == null) ctx.facts.hostValueIngress = ctx.core.hostGlobals.size > 0 || ctx.module.hostFree?.size > 0 ||
-    hostCalls() || importIngress()
+  if (ctx.facts.hostValueIngress == null) ctx.facts.hostValueIngress = namesHost() || hostCalls() || importIngress()
   return ctx.facts.hostValueIngress
 }
 
 /** Whether the host can hand the module a BigInt: as an argument, under any host, or as a value of its own; where the
- *  program reads what it catches (`caught`), also as one a function it gave the program throws. */
+ *  program reads what it catches (`caught`), also as one a function it gave the program throws, under any host (WASI's
+ *  own functions answer a number and throw nothing). */
 export const hostBigintIngress = (caught) => hostCalls() || hostValueIngress() ||
-  caught && ctx.transform.targetProfile.envImports && ctx.module.imports.some(i => i[3]?.[0] === 'func')
+  caught && ctx.module.imports.some(i => i[3]?.[0] === 'func' && i[1] !== '"wasi_snapshot_preview1"')
 
 /** Whether an object of the program can reach the host, whose decoder then needs
  *  its layout: the host hands values in or takes them (hostValueIngress), an

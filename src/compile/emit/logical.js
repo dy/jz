@@ -10,7 +10,7 @@ import {
 } from '../../ir.js'
 import { valTypeOf } from '../../kind.js'
 import { VAL, lookupValType } from '../../reps.js'
-import { K, NUMBER, hasTag } from '../../summary/kind.js'
+import { K, NULL_BITS, NUMBER, bitOf, hasTag, tagsOf } from '../../summary/kind.js'
 import { intLiteralValue } from '../../static.js'
 import { extractRefinements, withRefinements } from '../flow-types.js'
 import { storedValue } from '../../bridge.js'
@@ -64,7 +64,12 @@ function bigintBits(self) {
     if (isLit(test)) { const taken = litVal(test) !== 0; markDropped(taken ? c : b); chosen = side(taken ? b : c) }
     else { const then = when(true), other = when(false); chosen = choose(test, side(b, then), side(c, other)) }
   } else if (op === '??' && isPresentBigint(a)) { markDropped(b); chosen = side(a) }
-  else {
+  else if (op === '&&' && (tagsOf(kindOf(a)) & ~(bitOf(K.BIGINT) | NULL_BITS)) !== 0) {
+    // (a left side that may be of a kind always true, `[1] && 5n`: its own truth decides, and what is false of it is a BigInt or missing)
+    const l = temp('bigL'), left = typed(['local.get', `$${l}`], 'f64')
+    const test = truthOf(a, typed(['local.tee', `$${l}`, asF64(storedValue(a))], 'f64'))
+    chosen = choose(test, side(b, when(true)), misses ? flagBigint(left, flag) : forkBigint(left, asIs, () => ['i64.const', 0], 'i64'))
+  } else {
     const left = emit(a), right = side(b, when(op === '&&')), nonzero = ['i64.ne', asI64(get), ['i64.const', 0]]
     if (op === '??' && !misses) chosen = forkBigint(left, asIs, () => right, 'i64')
     else {

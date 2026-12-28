@@ -31,6 +31,16 @@ export function assertTree(module) {
   for (const n of module) if (Array.isArray(n) && n[0] === 'func') walk(n, n[1])
 }
 
+/** The host's global `name`, which emission imports, is one `named`, prepare's census, holds. */
+export function assertNamed(name, named) {
+  if (!named.has(name)) throw new Error(`[host verify] ${name} is read of the host, and no census of the program names it`)
+}
+
+/** `site`, a store of a loop that frees what its iterations made, was told to the escape flag as it was emitted. */
+export function assertTold(site) {
+  throw new Error(`[escape verify] a store of a released loop told the flag nothing: ${nodeKey(site).slice(0, 200)}`)
+}
+
 /** The emitted value `ir`, which says nothing of a BigInt's bits (ir/bigint.js), hands on none: no value it passes on as
  *  it comes is marked, or a 64-bit operator's word (a box is put together by `i64.or`). */
 export function assertUnmarked(ir) {
