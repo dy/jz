@@ -131,3 +131,17 @@ test('loop step: a strided counter lifts the butterfly guard and agrees with the
   ok(loops.some(l => /v128\.store/.test(l) && (l.match(/\(loop/g) || []).length >= 3 && !/i64\.(lt|le|ge|gt)_s/.test(l)),
     'a strided loop around the vector butterfly with no guard inside')
 })
+
+// The guard of a nest reads a stride once: of one the rounds move, `e` of 3, then 2, then 1, the first
+// value's last place (15 of 17) is short of what the others reach (16).
+test('loop step: a stride the outer loop moves is no stride of the nest\'s guard', () => {
+  for (const [name, head, step] of [['counting down', 'let e = 3; e > 0; e--', 'i += e'], ['counting up', 'let e = 2; e < 6; e++', 'i += e'], ['a product', 'let e = 1; e < 4; e++', 'i += 2 * e'], ['a word', 'let e = 3; e > 0; e--', 'i = (i + e) | 0']])
+    for (const loop of [`for (let i = 0; i < n; ${step}) s += x[i]`, `let i = 0; while (i < n) { s += x[i]; ${step} }`]) {
+      const src = `export let f = (p) => { const n = p[0] | 0, x = new Float64Array(16).fill(1); let s = 0; for (${head}) { ${loop} } return s }`
+      const host = oracle(src).f
+      for (const optimize of levels(0, 2, 3, 'size')) {
+        const f = jz(src, { optimize }).exports.f
+        for (const n of [15, 16, 17, 18, 19]) ok(Object.is(host([n]), f([n])), `${name}, n = ${n} at ${optimize}: ${f([n])} for ${host([n])}`)
+      }
+    }
+})
