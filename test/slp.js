@@ -15,6 +15,8 @@ import { keyOf, linear } from '../src/optimize/address.js'
 const speed = { level: 'speed', moduleScratch: false }
 const speedNoSimd = { level: 'speed', noSimd: true, moduleScratch: false }
 const stores = (text) => (text.match(/v128\.store/g) || []).length
+// The v128 stores the packer adds to a program: the loops that fill and sum its arrays take lanes of their own.
+const packs = (src, optimize = speed) => stores(compile(src, { wat: true, optimize })) - stores(compile(src, { wat: true, optimize: { ...optimize, slp: false } }))
 // The SIMD build: its text, and its module from the same compile.
 const packed = (src) => jzWat(src, { optimize: speed })
 // (a loop's stores the round never reads leave it with sinkStores, and pack past it: the
@@ -71,7 +73,7 @@ test('slp: bails on a subarray view (aliasing)', () => {
       let s = 0.0; for (let i = 0; i < 64; i++) s = s + a[i]; return s
     }`
   const m = packed(src)
-  is(stores(m.wat), 0, 'view present → SLP bails (no v128 store)')
+  is(packs(src), 0, 'view present → SLP bails (no v128 store)')
   bitExact('subarray view', src, m)
 })
 
@@ -86,7 +88,7 @@ test('slp: bails on an INLINE subarray view (no binding)', () => {
       let s = 0.0; for (let i = 0; i < 64; i++) s = s + a[i]; return s
     }`
   const m = packed(src)
-  is(stores(m.wat), 0, 'inline subarray view → SLP bails')
+  is(packs(src), 0, 'inline subarray view → SLP bails')
   bitExact('inline subarray', src, m)
 })
 
@@ -135,8 +137,7 @@ test('slp: bails on a within-iteration read-after-write (forward shift)', () => 
       for (let k = 0; k < 96; k += 3) { o[k+1] = o[k]; o[k+2] = o[k+1] }
       let s = 0.0; for (let i = 0; i < 99; i++) s = s + o[i]; return s
     }`
-  const unforwarded = compile(src, { wat: true, optimize: { ...speed, forwardStores: false } })
-  is(stores(unforwarded), 0, 'forward-shift RAW → SLP bails (no v128 store)')
+  is(packs(src, { ...speed, forwardStores: false }), 0, 'forward-shift RAW → SLP bails (no v128 store)')
   if (onWasi()) return  // the runs compare JS-side `.exports.run()` returns, which the WASI boundary doesn't surface
   const m = packed(src)
   bitExact('forward shift', src, m)

@@ -85,12 +85,14 @@ test('record lanes: what an index local or a value block may not do keeps the lo
     ['a helper writing a global', `const x = noted(t) * pts[(o + i) * 2], y = noted(1 - t) * pts[(o + i) * 2 + 1]
       s0 += x * x; s1 += x * y; s2 += y * y`],
   ]
-  for (const [label, body] of rows) {
-    const src = `const early = (t) => { if (t > 0.5) return 1.0 - t; return t * t }
+  const program = (body) => `const early = (t) => { if (t > 0.5) return 1.0 - t; return t * t }
 let seen = 0
 const noted = (t) => { seen = t; return t * 3.0 }
 ${fit(2, 2, body).replace('let s0 = 0, s1 = 0, s2 = 0', 'let s0 = 0, s1 = 0, s2 = 0, j = o')}`
-    const want = oracle(src).main()
+  // (the lanes of the loops around the kernel, which fill its arrays: a kernel of none leaves those alone)
+  const lanes = (body, optimize) => { const src = program(body); return shuffles(src, optimize) + gathers(src, optimize) }
+  for (const [label, body] of rows) {
+    const src = program(body), want = oracle(src).main()
     // (where a float sum may add in another order, an index of the counter alone is a sum's
     // gathered lanes, reduce.js gatherOf: the loop's answer but for the order)
     for (const optimize of LEVELS) {
@@ -98,7 +100,7 @@ ${fit(2, 2, body).replace('let s0 = 0, s1 = 0, s2 = 0', 'let s0 = 0, s1 = 0, s2 
       if (optimize === 'speed') ok(Math.abs(got - want) <= 1e-12 * Math.abs(want), `${label}, ${name(optimize)}: as Node but for a sum's order`)
       else is(got, want, `${label}, ${name(optimize)}: as Node`)
     }
-    for (const optimize of ownedLevels(true, 'speed')) is(shuffles(src, optimize) + gathers(src, optimize), 0, `${label}, ${name(optimize)}: no record lanes`)
+    for (const optimize of ownedLevels(true, 'speed')) is(lanes(body, optimize), lanes('', optimize), `${label}, ${name(optimize)}: no record lanes`)
   }
 })
 
