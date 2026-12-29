@@ -43,7 +43,8 @@ export function readMarks(self) {
 
 /** The allocation between consecutive completions: each phase's heap minus the mark before it
  *  (the front's mark first). A phase nested in another completes first, so a delta is the
- *  bytes allocated since the previous completion, not a phase's inclusive cost. */
+ *  bytes allocated since the previous completion, not a phase's inclusive cost; below zero
+ *  where the call that ran the phase before gave back more than this one made. */
 export function phaseDeltas(marks) {
   let prev = marks.heapFront
   return marks.phases.map(({ name, heap }) => { const d = heap - prev; prev = heap; return { name, bytes: d } })

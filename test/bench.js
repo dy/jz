@@ -414,7 +414,11 @@ const WASMOPT_SLACK_MIN = 0.90
 // codegen tightens.
 const SIZE_BUDGET = {
   callback: 1850, mat4: 3400, poly: 1750, biquad: 4550, mandelbrot: 1500,
-  bitwise: 1700, tokenizer: 2400, aos: 2500, json: 12500, sort: 2200, crc32: 1750,
+  bitwise: 1700, tokenizer: 2400, aos: 2500, sort: 2200, crc32: 1750,
+  // json 12500 → 13600: a loop over JSON.parse of a text the run makes gives its rounds back (11473 → 13273 B).
+  // The parser files a layout it meets first in memory of the round, so the loop had no release at all and kept every
+  // text it parsed; it compacts now, and carries what that takes. Ratchet down when the restore keeps what was filed.
+  json: 13600,
   // entity 1900 → 2300: fbf2bcec (absent packed elements preserved through a
   // field projection) measured 1754 → 2298 B. `ps[i].x` under a bound the
   // callee's length does not prove tests presence and throws the branded

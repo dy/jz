@@ -648,7 +648,9 @@ test('self-compile: heap marks name their phases, reset per call, and stay reada
   is(names[0], 'summary', 'a phase carries its own name')
   ok(names.includes('plan') && names.includes('emitFuncs') && names.includes('link'), 'the compile phases are named')
   ok(!names.includes('other'), 'every phase is in the table')
-  ok(a.phases.every((p, i) => p.heap >= (i ? a.phases[i - 1].heap : a.heapFront)) && a.phases[a.phases.length - 1].heap <= a.heapEmit, 'a bump arena: a mark never decreases')
+  // (a phase's mark stands in the call that ran it, which gives back its own memory as it returns: the next mark may
+  // stand a few words lower, never below the front's)
+  ok(a.phases.every(p => p.heap >= a.heapFront) && a.phases[a.phases.length - 1].heap <= a.heapEmit, 'every mark above the front, the last below the stage\'s end')
   is(a.phasesDropped, 0)
   ok(a.tapeNodes > 0 && a.tapeCapacity >= a.tapeNodes, 'the tape after link')
   // the same source again: the same phases, counted afresh
@@ -662,7 +664,7 @@ test('self-compile: heap marks name their phases, reset per call, and stay reada
   ok(c.heapFront > 0 && c.heapEmit === 0 && c.heapOptimize === 0 && c.heapCheckpoint === 0, 'the front finished, emit did not')
   ok(c.phasesDone > 0 && c.phasesDone < a.phasesDone, 'the phases before the failure are recorded')
   is(c.phases[c.phases.length - 1].name, names[names.indexOf('emitFuncs') - 1], 'the last recorded phase is the one before the failing emit')
-  ok(phaseDeltas(c).every(d => d.bytes >= 0), 'allocation between completions reads off the marks')
+  ok(phaseDeltas(c).find(d => d.name === 'summary').bytes > 0, 'allocation between completions reads off the marks')
   // and the next call starts from zero again
   s.exports.default(s.memory.String(src), 0, s.memory.String('2'))
   is(readMarks(s).phasesDone, a.phasesDone)

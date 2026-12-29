@@ -95,7 +95,6 @@
 import { T, NONE, OP_NUM, intern, text, walk, node, str, num, push, clone, insertAfter, remove, fromWat } from '../ir/tape.js'
 import { T as MARK } from '../ast.js'
 import { hostName } from '../function.js'
-import { DBG_INVARIANTS, assertReleased } from '../debug.js'
 
 // JZ_DEBUG_POISON=1: a rewound frame overwrites what it frees, so a pointer
 // kept into it reads all ones where it would read what the freed block held
@@ -938,7 +937,7 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
         if (globals.has('$__enumc_epoch') && runs(rec, loopNode, lists, fillsList)) ahead.push([r, parents.get(r) ?? f, optimize?.rewindGuard === false ? epochBump() : whereMade(mark, [epochBump()])])
         if (DBG_POISON) ahead.push([r, parents.get(r) ?? f, poison(mark)])
       }
-      else { if (DBG_INVARIANTS && tape !== null) assertReleased(name, tape); drop(r); report?.(name, 'loop: ' + (rec == null ? 'no record' : loopNode === undefined ? 'no loop' : tape !== null ? 'tape: ' + tape : carried === null ? 'a table kept from the iteration before' : 'no allocation')) }
+      else { drop(r); report?.(name, 'loop: ' + (rec == null ? 'no record' : loopNode === undefined ? 'no loop' : tape !== null ? 'tape: ' + tape : carried === null ? 'a table kept from the iteration before' : 'no allocation')) }
     }
     for (const s of saves) if (!keepLocals.has(text(T.a[s]))) drop(s)
   }

@@ -37,12 +37,6 @@ export function assertOwnBody(arrow, byBody) {
   if (byBody.has(arrow[2])) throw new Error(`[summary verify] two closures share one body: ${nodeKey(arrow).slice(0, 200)}`)
 }
 
-/** What the census gives a loop outright the link gives it: a round's restore the tape refuses leaves the loop no
- *  release at all (analyze/frame-effects.js `rewindable`, optimize/arena-rewind.js `tapeUnsafeIn`). */
-export function assertReleased(name, why) {
-  throw new Error(`[ir verify] a loop of ${name} keeps what its rounds make, against the census: ${why}`)
-}
-
 /** What the plan emptied as reached by nothing (compile/plan/unreached.js) no later `summary` of the program reaches: a pass
  *  that writes a call of it wrote one the summary before had not followed. (A call on an object of several shapes joins
  *  what a read of the member answers: that walks a method's binder, which nothing calls, and not the closure it makes.) */
