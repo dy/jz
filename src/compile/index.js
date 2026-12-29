@@ -1203,12 +1203,16 @@ export function assemble(ast, profiler) {
     else if (frame.flagged) conditional.set(`$${f.name}`, frame.siteWhy ?? 'an escape')
     rewindBy(`$${f.name}`, frame, f.sig.results, f.sig.ptrKind == null, f.valResult === VAL.NUMBER, ctx.summary?.resultOf(f.name), isExported(f))
   }
-  // A closure's frame, by its own facts: every escape of it a site flagged where it runs.
+  // A closure's frame, by its own facts: every escape of it a site flagged where it runs. It takes one where
+  // its result is no storage of its own for certain: the question a function's frame asks of any other result
+  // costs a program of closures more (a parser's 3%) than the garbage its callers' frames and loops would free.
   for (const [name, id] of ctx.closure.summaryId ?? []) {
     const frame = id === undefined ? undefined : ctx.plans.closureFrames?.get(id)
     if (frame === undefined || ctx.memory.atomic || frame.lent || entry.has(`$${name}`) || frame.arenaUnsafe || frame.keeps) continue
+    const result = ctx.summary?.closureResultOf(id)
+    if (!frame.foundResult && !holdsNoHeap(result)) { ctx.transform.whyNotRewind?.(`$${name}`, 'result: may be storage the closure made'); continue }
     if (frame.flagged) conditional.set(`$${name}`, frame.siteWhy ?? 'an escape')
-    rewindBy(`$${name}`, frame, ['f64'], true, false, ctx.summary?.closureResultOf(id), false)
+    rewindBy(`$${name}`, frame, ['f64'], true, false, result, false)
   }
   // An export that keeps memory on every call, read off the rewind's verdict
   // (optimize/arena-rewind.js): it allocates and is not rewound, or the host's
