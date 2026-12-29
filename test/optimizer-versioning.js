@@ -438,18 +438,16 @@ test('versioning: a counter running down past a loose hull is guarded by its ent
   ok(!/i64\.const 4095/.test(compile(src, { optimize: 2, wat: true })), 'no guard tests the loose hull')
 })
 
-// Whether a loop that holds a loop compares no extent: no signed 64-bit or unsigned 32-bit test
+// Whether a loop that holds a loop compares no extent: no signed 64-bit or unsigned 32-bit test, but a
+// countdown's of its start against zero (`k = order - 1`, one below its words: plan/counted-loops.js wordStart)
 const bareRound = fn => {
+  const nodeAt = (at) => { let depth = 0; for (let i = at; i < fn.length; i++) if (fn[i] === '(') depth++; else if (fn[i] === ')' && --depth === 0) return i }
   const loops = []
-  for (let at = fn.indexOf('(loop '); at >= 0; at = fn.indexOf('(loop ', at + 1)) {
-    let depth = 0
-    for (let i = at; i < fn.length; i++) {
-      if (fn[i] === '(') depth++
-      else if (fn[i] === ')' && --depth === 0) { loops.push({ at, end: i, text: fn.slice(at, i) }); break }
-    }
-  }
+  for (let at = fn.indexOf('(loop '); at >= 0; at = fn.indexOf('(loop ', at + 1)) loops.push({ at, end: nodeAt(at) })
+  const tests = [...fn.matchAll(/\((?:i64\.(?:l[te]|g[te])_s|i32\.(?:l[te]|g[te])_u)\b/g)].map(m => m.index)
+    .filter(at => !/\(i64\.const 0\)\s*$/.test(fn.slice(at, nodeAt(at))))
   const rounds = loops.filter(L => loops.some(I => I !== L && I.at > L.at && I.end < L.end))
-  return rounds.some(L => !/i64\.(l[te]|g[te])_s|i32\.(l[te]|g[te])_u/.test(L.text))
+  return rounds.some(L => !tests.some(at => at > L.at && at < L.end))
 }
 
 // A predictor's nest (an LMS filter, ALAC's unpcBlock): each round sets the offset its taps read

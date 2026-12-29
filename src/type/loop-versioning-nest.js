@@ -386,7 +386,7 @@ export function versionableTypedNest(init, cond, step, body, locals, entry = nul
       // whose stride they move, `for (d = 2; …; d++) for (i = 0; i < n; i += d)`: the last of a stride of
       // two may stop short of what a stride of three reaches)
       if (L.start?.terms.some(t => t.e === topIv) && L.stepBy && L.stepBy.lit !== 1) return false
-      if (L.stepBy?.name != null && !stableTop(L.stepBy.name)) return false
+      if (L.stepBy?.name != null && (typeof L.stepBy.name === 'string' ? !stableTop(L.stepBy.name) : someDeep(L.stepBy.name, n => typeof n === 'string' && !stableTop(n)))) return false
       L.cands = L.cands.map(c => substSlots(c, L.vals ?? NO_VALS))
       const n0 = L.cands.length
       // an induction whose ENTRY is a static init literal (`for (let j=0, k=0; …)`)

@@ -184,3 +184,19 @@ test('loop step: a stride the outer loop moves is no stride of the nest\'s guard
       }
     }
 })
+
+// A step by arithmetic the loop holds is a stride as a name is: one guard ahead of the loop.
+test('loop step: a step by a product takes one guard', () => {
+  const src = `const pass = (x, n, d) => { for (let i = 0; i < n; i += 2 * d) { const a = x[i], b = x[i + d]; x[i] = a + b; x[i + d] = a - b } }
+export let f = (n, d) => { const x = new Float64Array(64); for (let i = 0; i < 64; i++) x[i] = i % 7; pass(x, n, d); let h = 0; for (let i = 0; i < 64; i++) h = h * 1.01 + x[i]; return h }`
+  const host = oracle(src).f
+  for (const optimize of levels(0, 2, 3, 'size')) {
+    const f = jz(src, { optimize }).exports.f
+    for (const [n, d] of [[64, 1], [64, 4], [63, 3], [70, 4], [64, 1.5], [10.5, 2], [0, 1], [64, 40]]) ok(Object.is(host(n, d), f(n, d)), `f(${n}, ${d}) at ${optimize}: ${f(n, d)} for ${host(n, d)}`)
+  }
+  if (belowOpt(2)) return
+  // an innermost loop of two loads and two stores that tests its counter alone
+  const text = wat(src, { optimize: 'speed' }), loops = []
+  for (let at = text.indexOf('(loop'); at >= 0; at = text.indexOf('(loop', at + 5)) { let d = 0, i = at; for (; i < text.length; i++) { if (text[i] === '(') d++; else if (text[i] === ')' && --d === 0) break } loops.push(text.slice(at, i + 1)) }
+  ok(loops.some(l => l.lastIndexOf('(loop') === 0 && (l.match(/f64\.store/g) || []).length === 2 && !/_u |trunc|\(if/.test(l)), 'the copy under the guard tests no index')
+})

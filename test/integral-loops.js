@@ -87,8 +87,7 @@ test('integral loops: impossible typed twins disappear without losing SIMD or Nu
     for(const [lo,hi,idx,step,expected] of [
       [-2147483648,2147483647,'i','i++',1], [-2147483648,2,'i','i++',2],
       [0,2147483647,'i','i++',2], [-2147483648,2147483647,'i+off','i++',2],
-      // (a step by a value: the loop is a `while`, whose copy is versionIntegralLoops', off here)
-      [-2147483648,2147483647,'i','i+=stride',1],
+      [-2147483648,2147483647,'i','i+=stride',2],
     ]) {
       const source=`export function f(n,off,stride){const a=new Float64Array(16);
         if(typeof n==='number'&&n>=${lo}&&n<=${hi})return -1;

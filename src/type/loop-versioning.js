@@ -434,7 +434,7 @@ function maxCursorAdvance(n, c, w = null) {
   }
   return { k, m }
 }
-/** The step by a name a `while` of counter `iv` ends its round with, the counter's one write: `while (i < n) { …;
+/** The step by a value a `while` of counter `iv` ends its round with, the counter's one write: `while (i < n) { …;
  *  i += len }`, or the word of that sum (`wraps`), as the head of its `for` holds it. Null for any other body. */
 export const tailStep = (body, iv) => {
   const list = Array.isArray(body) && body[0] === '{}' && Array.isArray(body[1]) && body[1][0] === ';' ? body[1] : body
@@ -443,7 +443,7 @@ export const tailStep = (body, iv) => {
   const wraps = last[0] === '=' && Array.isArray(last[2]) && last[2][0] === '|' && intLiteralValue(last[2][2]) === 0
   const sum = wraps ? last[2][1] : last[2]
   const by = last[0] === '+=' ? sum : !Array.isArray(sum) || sum[0] !== '+' || sum.length !== 3 ? null : sum[1] === iv ? sum[2] : sum[2] === iv ? sum[1] : null
-  return typeof by === 'string' && by !== iv && writesOf(body, iv).length === 1 ? { step: ['+=', iv, by], wraps } : null
+  return by != null && intLiteralValue(by) == null && writesOf(body, iv).length === 1 ? { step: ['+=', iv, by], wraps } : null
 }
 
 /** The one name every stride step of `c` in `body` steps it by, or null: none, or two. */
@@ -545,11 +545,13 @@ export function versionableTypedFor(init, cond, step, body, locals, entryHint = 
   const stableExpr = e => !someDeep(e, n => typeof n === 'string' && !stable(n))
   let bump = 0, counts = true, wraps = false, inds = null, stepBy = null
   const tail = step == null ? tailStep(body, iv) : null
+  // a step by a value the loop holds, a name or arithmetic of names (`i += 2 * d`): the guard reads it once
+  const byValue = (x) => typeof x === 'string' ? x !== iv && stable(x) : invariantIdxExpr(x, iv, body, null) && stableExpr(x)
+  const strideOf = (x) => ({ name: x, kind: exprType(x, locals) === 'i32' ? 'i32' : 'f64' })
   if (tail && !down) {
-    // (the `for`'s step by a name, below, at the round's end: every access of the round reads the counter before it)
-    const [, , by] = tail.step
-    if (!stable(by)) return null
-    stepBy = { name: by, kind: exprType(by, locals) === 'i32' ? 'i32' : 'f64' }
+    // (the `for`'s step, below, at the round's end: every access of the round reads the counter before it)
+    if (!byValue(tail.step[2])) return null
+    stepBy = strideOf(tail.step[2])
     wraps = tail.wraps
   } else if (down) {
     if (!isUnitDecrement(step, iv) || isReassigned(body, iv)) return null
@@ -560,13 +562,13 @@ export function versionableTypedFor(init, cond, step, body, locals, entryHint = 
           && (step[2][1] === iv || step[2][2] === iv)))) {
     // MONOTONE non-unit advance (`i += len` — the fft block stride): extents only
     // need iv ⊆ [start, maxIv], which any positive stride preserves. A literal
-    // stride proves positivity statically; a stable-name stride adds a runtime
+    // stride proves positivity statically; a stable value's adds a runtime
     // `stride ≥ 1` conjunct (zero/negative falls to the checked arm).
     const x = step[0] === '+=' ? step[2] : step[2][1] === iv ? step[2][2] : step[2][1]
     const lit = intLiteralValue(x)
-    if (lit != null ? lit < 1 : !(typeof x === 'string' && x !== iv && stable(x))) return null
+    if (lit != null ? lit < 1 : !byValue(x)) return null
     if (isReassigned(body, iv)) return null
-    stepBy = lit != null ? { lit } : { name: x, kind: exprType(x, locals) === 'i32' ? 'i32' : 'f64' }
+    stepBy = lit != null ? { lit } : strideOf(x)
   } else if (Array.isArray(step) && step[0] === ',') {
     // comma step (`j++, k += step`): exactly one unit-inc of iv; every other part
     // `cursor += slope` (int literal or invariant name, cursor unwritten in body)
