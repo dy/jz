@@ -974,6 +974,8 @@ function census(scopeView, roots, declRoots, params, typedParams = NO_NAMES, con
       if (id !== undefined) out.closures.add(id)
       return
     }
+    // (an element, a call's result, the arms of a choice: the closures the summary names run here)
+    if (node && closureFamily(view?.calleeOf(node), 'computed callee')) return
     return unknownCall('computed callee')
   }
 
@@ -1529,9 +1531,9 @@ export function transitiveFrameEffects(funcs, roots = null, loops = true) {
   // what a closure's sites write into, as a function's: `{ siteKinds, siteGrows, siteGrown, siteAsked, siteKept, siteNames }`
   facts.closureSiteFacts = new Map([...closureOwn].filter(([id]) => !called(id)).map(([id, o]) => [id, o]))
   facts.closureUnsited = new Set([...closureOwn].filter(([id, o]) => o.unsited && !called(id)).map(([id]) => id))
-  const clean = (c) => { const g = facts.get(c); return g != null && !g.arenaUnsafe && !g.keeps && !g.flagged }
+  const clean = (g) => g != null && !g.arenaUnsafe && !g.keeps && !g.flagged
   const allocating = (l) => l.allocates || [...l.callees].some(c => facts.get(c)?.allocates) || [...l.closures].some(id => closureFacts.get(id)?.allocates)
-  const rewindable = (l) => !l.arenaUnsafe && !l.closures?.size && [...l.callees].every(clean)
+  const rewindable = (l) => !l.arenaUnsafe && [...l.callees].every(c => clean(facts.get(c))) && [...l.closures].every(id => clean(closureFacts.get(id)))
   for (const [name, o] of own) {
     const f = facts.get(name)
     for (const { body, own: l, iteration, carried } of o.loops) {
