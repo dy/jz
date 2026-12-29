@@ -129,3 +129,11 @@ const quats = `const out = [0, 0, 0, 1], inv = [0, 0, 0, 1]
 test('store forwarding: an out parameter an if stores reads back through the joined local', () => {
   for (const optimize of levels(0, 2, 3)) for (const n of [0, 1, 2, 5]) agree(quats, 'f', [n], { optimize }, `n = ${n} at ${optimize}`)
 })
+
+// The load goes, and what its address wrote stays: `xs[(k = i)]`, or an address two reads share, kept by the first.
+test('store forwarding: a local the address of a forwarded load writes is written', () => {
+  const bodies = ['xs[i] = c; const y = xs[(k = i)]; return y * 100 + k', 'if (c > 0) xs[i] = c; else xs[i] = 4; const y = xs[(k = i)]; xs[k] += 2; return y * 100 + k + xs[i]',
+    'if (c > 2) xs[i] = c; else xs[i] = xs[i] + 1; const r = [xs[i], xs[i]]; return r.join()', "if (c > 2) xs[i] = c; else xs[i] = xs[i] + 1; return xs[i] + ',' + xs[i]"]
+  const src = `let c = 0\n${bodies.map((b, n) => `export const f${n} = (v) => { c = +v; const xs = new Float64Array([5, 6, 7, 8]), i = c & 3; let k = 0; ${b} }`).join('\n')}`
+  for (const optimize of levels(0, 2, 3, 'size')) for (let n = 0; n < bodies.length; n++) for (const v of [0, 1, 3, 7]) agree(src, 'f' + n, [v], { optimize })
+})

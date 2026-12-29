@@ -562,7 +562,7 @@ const memory = (fn, bodyStart, fx, root, kind, runs) => {
   // a lookup walking at most the depth of the arms; an arm's first write starts a link of its own,
   // so a chain saved before it never changes, and past the join the region writes its own again)
   let known = slots(0), pending = slots(0), defs = { m: new Map(), up: null }, defsOwner = 0
-  const stores = []
+  const stores = [], writing = []   // (the loads that went, their address left for the locals it writes)
   const ownKnown = () => known.owner === region ? known : (known = sCopy(known, region))
   const ownPending = () => pending.owner === region ? pending : (pending = sCopy(pending, region))
   const defIn = (chain, name) => { for (let d = chain; d; d = d.up) { const v = d.m.get(name); if (v !== undefined) return v } }
@@ -755,7 +755,14 @@ const memory = (fn, bodyStart, fx, root, kind, runs) => {
     if (slot) {
       const e = known.m.get(slot)
       if (e && e.join) join(e)
-      if (e && e.value) { parent[idx] = cloneIR(e.value); return }
+      // (a local the address writes is written all the same, where a read of it is left at the end:
+      // `xs[(k = i)]`, an address shared with a later access)
+      if (e && e.value) {
+        const value = cloneIR(e.value)
+        if (!localsWritten(n).size) { parent[idx] = value; return }
+        writing.push([parent, parent[idx] = ['block', ['result', 'f64'], ['drop', memop(n).addr], value]])
+        return
+      }
     }
     if (pending.m.size) for (const e of sForget(ownPending(), acc)) read(e)
     last = n; lastAcc = acc
@@ -921,6 +928,8 @@ const memory = (fn, bodyStart, fx, root, kind, runs) => {
     end: () => {
       readAll()
       let did = added.length > 0
+      const left = writing.length ? localGetCounts(fn) : null
+      for (const [parent, b] of writing) if (deadTees(b[2], left)) { const i = parent.indexOf(b); if (i >= 0) parent[i] = b[3] }
       for (const r of stores) {
         if (!r.over || r.read) continue
         const i = r.parent.indexOf(r.node)
