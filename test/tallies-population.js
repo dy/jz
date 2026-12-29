@@ -10,7 +10,7 @@ import parseWat from 'watr/parse'
 import { everyPair, population, sampled } from './_population.js'
 import { onKernel, onWasi, belowOpt, levels } from './_matrix.js'
 import { compile } from './util.js'
-import { enteredLoopOps } from './_loop-ops.js'
+import { enteredLoopOps, runEntered } from './_loop-ops.js'
 
 const LOOPS = {
   'a for': b => `for (let i = 0; i < n; i++) { ${b} }`, 'a for up to and at': b => `for (let i = 2; i <= n; i++) { ${b} }`, 'a for from below zero': b => `for (let i = -3; i < n; i++) { ${b} }`,
@@ -58,6 +58,11 @@ test('tallies: the loop holds no step of a count nothing reads, and a window is 
     const src = (step) => `export let f = (n) => { const a = new Float64Array(n); let s = 0, k = 0, i = 0; while (i < n) { s += a[i]; ${step} i++ } return s + k }`
     const [counted, plain] = ['k++;', ''].map(step => enteredLoopOps(parseWat(compile(src(step), { optimize, wat: true })), [[64]]))
     is(counted, plain, `the operators of the loops entered at ${optimize}, with the count and without it`)
+    // rounds that only count are none: the nest runs its outer loop alone
+    const nest = 'export let f = (n, m) => { let k = 0; for (let i = 0; i < n; i++) for (let j = 0; j < m; j++) k = (k + 3) | 0; return k }'
+    const { runs: [{ ret, loops }] } = runEntered(parseWat(compile(nest, { optimize, wat: true })), [['f', [5, 1000]]])
+    const rounds = [...loops.values()].reduce((a, k) => a + k, 0)
+    ok(ret === 15000 && rounds <= 5, `a nest that only counts at ${optimize}: ${ret} in ${rounds} rounds of any loop, its outer loop's five at most`)
     const win = (loops) => `export let f = (src, dst, w, h, r) => { for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let s = 0, c = 0; ${loops} dst[y * w + x] = s / c } return dst[0] }
       export let make = (n) => new Float64Array(n)`
     const inFor = win('for (let j = y - r; j <= y + r; j++) for (let i = x - r; i <= x + r; i++) { if (j >= 0 && j < h && i >= 0 && i < w) { s += src[j * w + i]; c++ } }')

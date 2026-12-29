@@ -1044,7 +1044,7 @@ function settleTally(node, parent, idx, counts, numberOf, view) {
   const own = isFor && init != null ? test[1] : steps.find(s => (stepOf(s, s?.[1]) || ((test[0] === '<' || test[0] === '<=') && test[1] === s?.[1] ? wordStep(s, s[1]) : 0)) === 1 && mentions(test, s[1]) && once(s[1]))?.[1]
   if (typeof own !== 'string' || ctx.scope.globals.has(own)) return false
   // the rounds: what the counter of a `while` moved by; a head's, its bound less its start
-  let rounds, before = null
+  let rounds, before = null, ends = false
   if (isFor && init != null) {
     const b = test[2], start = init[0] === 'let' && init.length === 2 && init[1]?.[1] === own ? init[1][2] : null
     // (a value the loop leaves alone; the start an integer: a literal, a name of one, or a word of such)
@@ -1053,6 +1053,7 @@ function settleTally(node, parent, idx, counts, numberOf, view) {
     const whole = isInt(b) || near(b), up = test[0] === '<'
     if (!whole && view?.kindOfExpr(b) !== NUMBER) return false
     if (!whole) includeModule('math')
+    ends = whole
     const last = whole ? b : callNode(up ? 'math.ceil' : 'math.floor', b), past = up ? last : ['+', last, lit(1)]
     rounds = () => ['?:', [test[0], cloneNode(start), cloneNode(b)], isInt(start) && start[1] === 0 ? cloneNode(past) : ['-', cloneNode(past), cloneNode(start)], lit(0)]
   } else {
@@ -1064,7 +1065,8 @@ function settleTally(node, parent, idx, counts, numberOf, view) {
   const tallies = stmts.filter(s => { const name = s?.[1]; return typeof name === 'string' && name !== own && counts.has(name) && step(s, name) && [test, node[isFor ? 3 : 1], ...stmts].every(n => n === s || !mentions(n, name)) })
   if (!tallies.length) return false
   node[isFor ? 4 : 2] = noted(body, [';', ...stmts.filter(s => !tallies.includes(s))])
-  parent.splice(idx, 1, ...before ? [before] : [], node, ...tallies.map(s => { const name = s[1], K = stepOf(s, name); return K ? ['+=', name, scale(K, rounds())] : ['=', name, ['|', ['+', name, scale(wordStep(s, name), rounds())], lit(0)]] }))
+  // (rounds that only counted, to a whole bound by a counter of the head's own: none is left to run)
+  parent.splice(idx, 1, ...before ? [before] : [], ...ends && tallies.length === stmts.length ? [] : [node], ...tallies.map(s => { const name = s[1], K = stepOf(s, name); return K ? ['+=', name, scale(K, rounds())] : ['=', name, ['|', ['+', name, scale(wordStep(s, name), rounds())], lit(0)]] }))
   return true
 }
 /** Plan sweep, after the integral copies, whose counters are words: every tally past its loop (settleTally). */
