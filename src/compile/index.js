@@ -2,7 +2,7 @@
 // realization, before reachability; otherwise the pool's copy length can omit constants that the
 // linked helpers read.
 
-import { DBG_INVARIANTS, assertCtxInvariants, phaseCheckpointEmulation } from '../debug.js'
+import { DBG_INVARIANTS, assertCtxInvariants, assertLayoutIds, phaseCheckpointEmulation } from '../debug.js'
 import { jsonShapeStrings } from '../kind/shape.js'
 import { alwaysHasMethod } from '../kind/methods.js'
 import { warn, OPTF } from '../ctx.js'
@@ -938,6 +938,7 @@ export function assemble(ast, profiler) {
   if (programFacts.hasThrow) ctx.runtime.throws = ctx.runtime.userThrows = true
   ensureThrowRuntime(sec)
   lateFacts.errorSidEntries = [...ctx.schema.errorSidEntries()]
+  if (DBG_INVARIANTS) assertLayoutIds(ctx)
 
   stripStaticDataPrefix(sec)
 

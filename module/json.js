@@ -255,7 +255,8 @@ export default (ctx) => {
     __jp_num_full: ['__dec_to_f64', '__char_at'],
     __jp_obj: () => ['__jp_str', '__jp_schema_get', '__alloc', '__alloc_hdr', '__mkptr', '__str_eq', '__jp_key_idx', ...(lean ? [] : ['__jp_layout_hit']), '__str_length'],
     __jp_layout_hit: ['__str_length'],
-    __jp_schema_get: ['__alloc', '__alloc_hdr', '__mkptr', '__str_eq', '__str_hash', '__jp_schema_limit'],
+    // (a layout met as a text is read is in no table the host has: it asks the module for the names)
+    __jp_schema_get: ['__alloc', '__alloc_hdr', '__mkptr', '__str_eq', '__str_hash', '__jp_schema_limit', '__jp_keys'],
     __jp_schema_limit: ['__alloc_hdr', '__mkptr'],
     __jp_key_idx: ['__str_length', '__char_at'],
   })
@@ -1306,6 +1307,12 @@ export default (ctx) => {
   //
   // kbuf layout: 16 bytes per entry — [key:i64][val:i64]. n entries at $kbuf.
   // Returns sid (i32). Caller materializes OBJECT with given sid + values.
+  // The names of a layout by its id, an array of strings: the host's reader of an object whose layout is none of the
+  // compiled ones (interop.js mem.read). An id this module gave none (another's in the memory) has no names.
+  ctx.core.stdlib['__jp_keys'] = `(func $__jp_keys (export "__jz_parsed_keys") (param $sid i32) (result i64)
+    (if (result i64) (i32.lt_u (local.get $sid) (global.get $__schema_next))
+      (then (i64.load (i32.add (global.get $__schema_tbl) (i32.shl (local.get $sid) (i32.const 3)))))
+      (else (i64.const ${UNDEF_NAN}))))`
   ctx.core.stdlib['__jp_schema_limit'] = () => throwErrorWat(ctx,
     '__jp_schema_limit', 'RangeError', 'JSON object schema limit exceeded')
   ctx.core.stdlib['__jp_schema_get'] = `(func $__jp_schema_get (param $kbuf i32) (param $n i32) (result i32)
@@ -2076,7 +2083,7 @@ ${localDecls}
   // const/shape sources and return `{keys, kinds}` for every object key-set
   // the parser could WRITE into a compile-time schema (const fold or shaped
   // parser). The generic runtime parser needs no entry — it mints sids from
-  // $__schema_next, seeded past the compile-time table (assemble.js), so it
+  // $__schema_next, seeded past every layout the module names (stdlib-pull.js), so it
   // can never alias a censused sid. `kinds` are the SAMPLE's per-slot VAL
   // kinds — trustworthy because both emit paths are shape-guarded: the const
   // fold bakes exactly these values, and the shaped parser falls back to the

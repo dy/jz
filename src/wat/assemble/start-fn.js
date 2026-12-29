@@ -171,7 +171,8 @@ function buildSchemaInit() {
     // static string literal, every keys-array a constant, the table an array of
     // constant boxed pointers. Lay it out in the data segment (staticArrayPtr per
     // schema + one slot run for the table incl. a zeroed runtime reserve) and bake
-    // __schema_tbl/__schema_next as GLOBAL INITS: zero init code, and the reserve
+    // __schema_tbl as a GLOBAL INIT (as __schema_next is, stdlib-pull.js, once
+    // every layout has its id): zero init code, and the reserve
     // (JSON.parse-registered runtime schemas) lives in writable data the globals
     // sweep correctly rewinds at _clear (runtime schemas are round state).
     //
@@ -274,11 +275,6 @@ function buildSchemaInit() {
           } else schemaInit.push(...viewInitIR(views, nSchemas, table))
         }
       }
-      if (runtimeReserve) {
-        if (!ctx.scope.globals.has('__schema_next')) declGlobal('__schema_next', 'i32')
-        const nextG = ctx.scope.globals.get('__schema_next')
-        if (nextG) nextG.init = nSchemas
-      }
     } else {
       const stbl = `${T}stbl`
       const sarr = `${T}sarr`
@@ -288,9 +284,6 @@ function buildSchemaInit() {
       schemaInit.push(
         ['local.set', `$${stbl}`, ['call', '$__alloc', ['i32.const', (nSchemas + runtimeReserve) * 8]]],
         ['global.set', '$__schema_tbl', ['local.get', `$${stbl}`]])
-      if (runtimeReserve) {
-        schemaInit.push(['global.set', '$__schema_next', ['i32.const', nSchemas]])
-      }
       for (let s = 0; s < nSchemas; s++) {
         const keys = ctx.schema.list[s]
         const n = keys.length

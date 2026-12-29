@@ -37,6 +37,12 @@ export function assertOwnBody(arrow, byBody) {
   if (byBody.has(arrow[2])) throw new Error(`[summary verify] two closures share one body: ${nodeKey(arrow).slice(0, 200)}`)
 }
 
+/** The first id JSON.parse gives a layout it meets is past every layout the module names. */
+export function assertLayoutIds(ctx) {
+  const next = ctx.scope.globals.get('__schema_next')
+  if (next && next.init < ctx.schema.list.length) throw new Error(`[layout verify] a parsed layout takes the id of ${ctx.schema.list[next.init]}`)
+}
+
 /** The host's global `name`, which emission imports, is one `named`, prepare's census, holds. */
 export function assertNamed(name, named) {
   if (!named.has(name)) throw new Error(`[host verify] ${name} is read of the host, and no census of the program names it`)

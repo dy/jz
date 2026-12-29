@@ -439,6 +439,7 @@ const codec = (mem, src) => {
     if (wasmExports?.__jz_view_data) known.viewData = wasmExports.__jz_view_data
     if (wasmExports?.__jz_obj_props) known.objProps = wasmExports.__jz_obj_props
     if (wasmExports?.__jz_obj_deleted) known.objDeleted = wasmExports.__jz_obj_deleted
+    if (wasmExports?.__jz_parsed_keys) known.parsed = wasmExports.__jz_parsed_keys
     if (wasmAlloc) known.alloc = pinned(known, wasmAlloc)
     known.clear = clear
     if (extMap) known.extMap = extMap
@@ -459,6 +460,7 @@ const codec = (mem, src) => {
     viewData: wasmExports?.__jz_view_data ?? null,
     objProps: wasmExports?.__jz_obj_props ?? null,
     objDeleted: wasmExports?.__jz_obj_deleted ?? null,
+    parsed: wasmExports?.__jz_parsed_keys ?? null,
     // Bytes the heap holds above the mark `memory.reset()` returns to: what calls
     // allocated and kept, and what the host allocated. A host that sees it climb
     // call after call has a leak to fix; a reset returns it to 0.
@@ -718,7 +720,7 @@ const codec = (mem, src) => {
     }
     return slots.sort((a, b) => a[0] - b[0]).map(([, slot]) => slot)
   }
-  const pairs = (off, t, fnOf) => { const m = dv(); return liveSlots(off, t).map(slot => [S.read(m.getBigInt64(slot + 8, true), fnOf), S.read(m.getBigInt64(slot + 16, true), fnOf)]) }
+  const pairs = (off, t, fnOf) => { const m = dv(); return liveSlots(off, t).map(slot => [read(m.getBigInt64(slot + 8, true), fnOf), read(m.getBigInt64(slot + 16, true), fnOf)]) }
 
   // The heap below the end of what the host was handed by address never moves (`settle`)
   const pinAt = (end) => { S.pinAt = Math.max(S.pinAt, end); S.pinSet?.(S.pinAt) }
@@ -727,7 +729,7 @@ const codec = (mem, src) => {
   // The value an object's slot `i` holds, by its field's compiled contract.
   const slotValue = (sid, off, i, fnOf) => {
     const rule = S.fieldContracts[sid]?.[i], raw = dv().getBigInt64(off + i * 8, true)
-    const value = rule?.[2] === 4 ? S.payload(raw) : S.read(raw, fnOf)
+    const value = rule?.[2] === 4 ? S.payload(raw) : read(raw, fnOf)
     return value != null && rule && (rule[0] & ~FIELD.NULLISH) === FIELD.BOOL ? !!value : value
   }
 
@@ -749,7 +751,7 @@ const codec = (mem, src) => {
     for (let i = 0; i < keys.length; i++) {
       if (typeof keys[i] !== 'string' || keys[i][0] === '#') continue
       Object.defineProperty(fields, keys[i], { enumerable: true, configurable: true,
-        get: () => slotValue(sid, off, i, fnOf),
+        get: () => { names = null; return slotValue(sid, off, i, fnOf) },
         set: (v) => { const b = bits(wrapField(sid, i, v)); dv().setBigInt64(off + i * 8, b, true) } })
     }
     // A module that stores properties outside a layout (its dictionaries,
@@ -803,7 +805,7 @@ const codec = (mem, src) => {
     })
     S.handles.set(obj, p)
     S.instances.set(off, new WeakRef(obj))
-    fnOf?.owners.set(obj, p)
+    fnOf?.owners?.set(obj, p)
     return obj
   }
   // A typed array of such a program that inherits from an object of its own (a `Buffer` a library makes of a
@@ -823,14 +825,14 @@ const codec = (mem, src) => {
         for (const k of Reflect.ownKeys(h)) if (!Object.hasOwn(proto, k) && (k !== 'constructor' || S.handles.has(next))) {
           const name = SPELLED.get(k) ?? k, got = S.asked(9, own, name)
           Object.defineProperty(proto, k, { configurable: true,
-            get() { return S.asked(0, fnOf.owners.get(this) ?? (got ? S.lend(this) : null) ?? own, name) },
+            get() { return S.asked(0, fnOf.owners?.get(this) ?? (got ? S.lend(this) : null) ?? own, name) },
             set(v) { Object.defineProperty(this, k, { value: v, writable: true, enumerable: true, configurable: true }) } })
         }
         h = next
       }
     }
     const view = Object.setPrototypeOf(new Ctor(mem.buffer, at, n), proto)
-    fnOf.owners.set(view, p)
+    fnOf.owners?.set(view, p)
     S.handles.set(view, p)
     S.inherited.set(view, up)
     S.instances.set(offset(p), new WeakRef(view))
@@ -869,11 +871,22 @@ const codec = (mem, src) => {
     return out
   }
 
+  // The names of a layout: the compiled ones the host has, one JSON.parse met as it read a text the module that read it
+  // (`parsed`). Kept for the one value being read: a reset gives their ids to other texts' layouts.
+  let names = null
+  const keysOf = (sid, fnOf) => {
+    const parsed = fnOf?.parsed ?? S.parsed
+    let keys = S.schemas[sid] ?? names?.get(sid)
+    if (!keys && parsed) (names ??= new Map()).set(sid, keys = read(parsed(sid)))
+    return keys
+  }
+
   // A value from its bits. `fnOf` (wrap's, per instance) reads a closure as a
   // function calling it. What the host is handed by address marks the call
   // that returned it as holding its memory (`_held`, above the call's mark).
-  S.read = function(p, fnOf = null) {
-    if (Array.isArray(p)) return p.map(v => S.read(v, fnOf))  // a tuple of results
+  S.read = (p, fnOf = null) => { names = null; return read(p, fnOf) }
+  const read = (p, fnOf) => {
+    if (Array.isArray(p)) return p.map(v => read(v, fnOf))  // a tuple of results
     if (typeof p !== 'bigint') return p   // a number, or already a JS value: a box crosses as its i64 bits
     if (!isBox(p)) return i64ToF64(p)
     const m = dv(), t = type(p), a = aux(p)
@@ -903,7 +916,7 @@ const codec = (mem, src) => {
       if (a & ARRAY_RAW) { for (let i = 0; i < len; i++) out[i] = m.getFloat64(off + i * 8, true); return out }
       for (let i = 0; i < len; i++) {
         const value = m.getBigInt64(off + i * 8, true)
-        if (value !== TOMB_BITS) out[i] = S.read(value, fnOf)
+        if (value !== TOMB_BITS) out[i] = read(value, fnOf)
       }
       return out
     }
@@ -949,7 +962,7 @@ const codec = (mem, src) => {
     }
     if (t === 5) return S.payload(m.getBigInt64(off, true))  // BIGINT
     if (t === 6) {  // OBJECT
-      const keys = S.schemas[a], fns = S.fns
+      const keys = keysOf(a, fnOf), fns = S.fns
       // a promise of the module's runtime: a host Promise of it (wrap's promiseOf)
       if (S.promiseOf && keys && keys.length === PROMISE_KEYS.length && keys.every((k, i) => k === PROMISE_KEYS[i])) return S.promiseOf(p)
       // an instance of a class the module exports: the host's handle on it,
@@ -957,7 +970,7 @@ const codec = (mem, src) => {
       const proto = keys && fnOf?.classes?.get(a)
       if (proto) return S.handle(p, proto, fnOf)
       // an object literal with an accessor reads through it: the module copies its data
-      if (S.viewSchemas?.has(a) && S.viewData && !S.errorSidToClass?.has(a) && !S.regexOfSid?.has(a)) return S.read(S.viewData(p), fnOf)
+      if (S.viewSchemas?.has(a) && S.viewData && !S.errorSidToClass?.has(a) && !S.regexOfSid?.has(a)) return read(S.viewData(p), fnOf)
       if (!keys) { if (off >= S.above) S.held = true; return p }
       if (S.asked && S.objProps && !S.regexOfSid?.has(a) && !S.errorSidToClass?.has(a) &&
         [0, 1].some(which => { const d = S.objProps(p, which); return d && inherits(forward(dv(), offset(d))) })) return linkedHandle(p, fnOf)
@@ -978,17 +991,17 @@ const codec = (mem, src) => {
         if (d) for (const [key, value] of pairs(forward(dv(), offset(d)), 7, fnOf)) obj[key] = value
       }
       if (cls) obj = hostError(cls, obj, keys)
-      fnOf?.owners.set(obj, p)
+      fnOf?.owners?.set(obj, p)
       if (fnOf && S.fns !== fns && off >= S.above) { S.held = true; pinAt(blockEnd(m, off)) }
       return obj
     }
     if (t >= 7 && t <= 9) {  // HASH / SET / MAP share the insertion sequence.
-      if (t === 8) return new Set(liveSlots(off, t).map(slot => S.read(m.getBigInt64(slot + 8, true), fnOf)))
+      if (t === 8) return new Set(liveSlots(off, t).map(slot => read(m.getBigInt64(slot + 8, true), fnOf)))
       if (t === 7 && S.asked && inherits(off)) return linkedHandle(p, fnOf)
       const entries = pairs(off, t, fnOf)
       if (t !== 7) return new Map(entries)
       const out = Object.fromEntries(entries)
-      fnOf?.owners.set(out, p)
+      fnOf?.owners?.set(out, p)
       return out
     }
     // a handle on the module's memory is held as a view is
@@ -1285,7 +1298,7 @@ export const wrap = (src, state) => {
   // module's trampoline as an export call runs; called as a method of an object
   // read from the module it takes that object as `this`. Arguments past the
   // inline lanes spill into an array.
-  const callClosure = mem ? realInst.exports.__jz_call_closure : null
+  const callClosure = mem ? realInst.exports.__jz_call_closure : null, parsed = realInst.exports.__jz_parsed_keys ?? null
   const classes = mem && !mem.scalar ? jsonSection(mod, 'jz:class') : null
   const lanes = callClosure ? callClosure.length - 4 : 0
   const closureArg = (v) => typeof v === 'bigint' && !isHandle(v, mem) && mem.BigInt ? mem.BigInt(v) : numberArg(v)
@@ -1306,7 +1319,7 @@ export const wrap = (src, state) => {
     } catch (error) {
       decodeThrown(error)
     } finally { if (mark) leave(mark, false, false, returned) }
-  }, { owners: new WeakMap(), classes: null }) : classes ? { owners: new WeakMap(), classes: null } : null
+  }, { owners: new WeakMap(), classes: null, parsed }) : classes || parsed ? { owners: classes && new WeakMap(), classes: null, parsed } : null
   if (state) { state.fnOf = fnOf; state.decode = decodeThrown }
   // What the host asks of an object it holds of a program whose prototypes are values (std/open.js `__o_host`)
   const oHost = realInst.exports.__jz_o_host

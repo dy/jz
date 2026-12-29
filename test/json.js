@@ -3,7 +3,7 @@ import test from 'tst'
 import { is, ok, throws } from 'tst/assert.js'
 import { instantiate, aux } from '../interop.js'
 import { run, cases, oracle, jz, compile, halfDecimals, expForm, sigDigits, ulpsApart } from './util.js'
-import { levels } from './_matrix.js'
+import { levels, onKernel, onWasi } from './_matrix.js'
 
 // JSON.stringify
 
@@ -667,6 +667,42 @@ test('JSON.parse: a layout registered past the reserve reads no row of the key i
     if (read.exports.h('{"k' + i + '":' + i + ',"z":1}', 'k' + i) !== 2 * i + 2) wrong++
   }
   is(wrong, 0, 'every layout past the reserve reads as itself')
+})
+
+test('JSON.parse: an object of a text the run alone knows reaches the host as Node makes it', () => {
+  // Its layout is registered as the text is read, so it is in no table the host has: the object came out as the
+  // BigInt its box reads as. And its id was the first past the program's own layouts, which the runtime's errors
+  // took theirs from too: beside a Map, whose constructor throws a TypeError, it came out as one.
+  const rows = [
+    ['s => JSON.parse(s)', ['{"a":1}', '{}', '[{"a":1,"a long name":"x"},{"a":2,"a long name":null},{"q":{"r":[{"t":1}]}}]', '{"2":1,"1":2,"b":3,"a":4,"b":5}', '{"\u043a":1,"\\u0061\\n":2,"":3}', '{"message":"m","name":"n"}']],
+    ['s => JSON.parse(s, (k, v) => k === "a" ? v + 1 : v)', ['{"a":1,"b":{"a":2}}']],
+    ['s => { const o = JSON.parse(s); o.added = 5; return [o, { a: 1, b: 2 }] }', ['{"a":1}', '{"b":1,"a":2}']],
+    ['s => new Map([[1, JSON.parse(s)]])', ['{"x":1,"y":2}', '{"message":"m","name":"n"}']],
+    ['s => { try { return [JSON.parse(s)] } catch (e) { return [e.name, JSON.parse("[" + s.slice(1) + "]")] } }', ['{"a":1}', '!{"b":1}']],
+    ['s => structuredClone(JSON.parse(s))', ['{"x":1,"y":[{"z":1}]}']],
+  ]
+  for (const optimize of levels(0, 2, 'size', 'speed')) for (const [fn, texts] of rows) {
+    const src = `export let f = ${fn}`, got = jz(src, { optimize }).exports.f, want = oracle(src).f
+    for (const text of [...texts, ...texts]) {
+      const a = got(text), b = want(text)
+      is(a, b, `${fn} of ${text} at ${optimize}`)
+      if (b.constructor === Object) is(Object.keys(a).join(), Object.keys(b).join(), `${fn} of ${text} at ${optimize}: the names in order`)
+    }
+  }
+  // (an id is another text's after a reset: the names are asked anew; and the reserve of ids grown past)
+  const j = instantiate(compile('export let f = (s) => JSON.parse(s)'))
+  is(j.exports.f('{"first":1}'), { first: 1 })
+  j.instance.exports.__jz_clear()
+  is(j.exports.f('{"second":2}'), { second: 2 }, 'after a reset')
+  for (let i = 0; i < 400; i++) is(j.exports.f(`{"k${i}":${i}}`), { ['k' + i]: i })
+  if (onWasi() || onKernel()) return
+  // (a field the host reads off an instance it holds, and two modules on one memory, each with the names of its own)
+  const c = jz('export class Doc { constructor(s) { this.d = JSON.parse(s) } }')
+  is(new c.exports.Doc('{"first":1}').d, { first: 1 })
+  c.memory.reset()
+  is(new c.exports.Doc('{"second":2}').d, { second: 2 }, 'a field, after a reset')
+  const src = 'export let f = (s) => JSON.parse(s)', one = jz(src), two = jz(src, { memory: one.memory })
+  is([one.exports.f('{"a":1}'), two.exports.f('{"b":1}'), one.exports.f('{"c":1}'), two.exports.f('{"d":1}')], [{ a: 1 }, { b: 1 }, { c: 1 }, { d: 1 }])
 })
 
 test('JSON.parse: objects of a repeated layout make no key strings', () => {

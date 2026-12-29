@@ -206,6 +206,10 @@ export function pullStdlib(sec) {
   installHelperCounters()
   resolveIncludes()
   if (ctx.core.includes.has('__catch_error')) catchErrorArms(sec)
+  // (a template names layouts of its own, the class of an error it throws, once the table of names is laid: the ids
+  // JSON.parse gives the layouts it meets start past those too)
+  const nextLayout = ctx.scope.globals.get('__schema_next')
+  if (nextLayout) nextLayout.init = ctx.schema.list.length
   // Helper templates can intern literals. Finalize the shared pool after
   // their realization, before reachability and the post-init heap snapshot.
   if (strPoolLen()) {

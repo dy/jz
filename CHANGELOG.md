@@ -28,6 +28,7 @@
 - `super.m()` and `arguments` inside an arrow called where it stands (`(() => super.m())()`), an accessor under an index (`set 0(v)`, `a[0] = 1`), and `delete name`.
 - `Array.prototype.push.call(this, x)`, `Uint8Array.prototype.fill.call(this, x)` and `super.toString()` inside a method of the same name call the builtin's; they called themselves without end.
 - A declaration under a builtin's name read above its own line (`let g = () => new Map(); class Map { … }`) is the program's.
+- The host reads an object `JSON.parse` made of a text known only as the program runs (`export const f = (s) => JSON.parse(s)`): it arrived as a BigInt, and in a program whose runtime throws a TypeError (`new Map(xs)`) as one.
 - A constructor that may be called without `new` (`if (!(this instanceof F)) return new F(x)`, `!new.target`), one whose prototype is made from a base's (`Object.create(B.prototype)`, `Object.setPrototypeOf`, `inherits`, with `B.call(this, …)`), a prototype given as one literal and an accessor defined on it are the class they spell. What no class says is refused with the reason: the base's call after `this`, or none.
 - A function handed its receiver where it is written reads it: `function () { … this.k … }.call(o)`, `.apply(this, arguments)`, `.bind(this)`, a generator and an async function among them.
 - `async function () { … }.call(this)` and `async function () { … }().then(f)` call the async function: what followed it was taken into it.
