@@ -213,9 +213,17 @@ export function laneAccess(body, name, outsideReads) {
 
 /** Whether some path through one iteration of `body` reads `name` before
  *  writing it. Operands evaluate in order, a set's value before its write; past
- *  an `if` the name is written when both arms write it. */
+ *  an `if` the name is written when both arms write it, past a block or a loop
+ *  when every way out of it has. A body flat.js wrote holds loops of no label,
+ *  which an `exit` alone leaves. */
 export function readsBeforeWrite(body, name) {
   let carried = false
+  // (the blocks and loops about: `def`, whether each way out met so far had it written)
+  const about = []
+  const leave = (label, def) => {
+    const e = about.findLast(e => label == null ? e.flat : e.label === label)
+    if (e) e.def = e.def == null ? def : e.def && def
+  }
   const seq = (list, from, def) => { for (let i = from; i < list.length && !carried; i++) def = walk(list[i], def); return def }
   const walk = (n, def) => {
     if (carried || !isArr(n)) return def
@@ -229,6 +237,19 @@ export function readsBeforeWrite(body, name) {
       const arm = (a) => isArr(a) && (a[0] === 'then' || a[0] === 'else') ? seq(a, 1, def) : def
       return arm(n[i + 1]) && arm(n[i + 2])
     }
+    if (op === 'block' || op === 'loop') {
+      const label = typeof n[1] === 'string' ? n[1] : null, e = { label, flat: op === 'loop' && label == null, def: null }
+      about.push(e)
+      const end = seq(n, label == null ? 1 : 2, def)
+      about.pop()
+      return e.flat ? e.def ?? end : op === 'loop' || e.def == null ? end : end && e.def
+    }
+    if (op === 'br_if') { def = seq(n, 2, def); leave(n[1], def); return def }
+    if (op === 'exit') { def = walk(n[1], def); leave(null, def); return def }
+    // (nothing follows these in their list)
+    if (op === 'br') { def = seq(n, 2, def); leave(n[1], def); return true }
+    if (op === 'br_table') { def = seq(n, 1, def); for (const l of n) if (typeof l === 'string') leave(l, def); return true }
+    if (op === 'return' || op === 'unreachable') { seq(n, 1, def); return true }
     return seq(n, 1, def)
   }
   seq(body, 0, false)

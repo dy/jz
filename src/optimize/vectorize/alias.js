@@ -153,6 +153,8 @@ export function gateStrips(r, node, fnLocals, distinct, pointerOf, globals, fres
   const wrote = new Map(), sites = loop ? memorySites(loop, r.sites, wrote) : []
   if (!sites.some(s => s.store)) return r
   const { defs, copies, pre, preWritten, steps, written } = addressFacts(node, loop, fnLocals)
+  // (what a loop inside the pass sets, by a name of its own at each: superword.js placesOf)
+  for (const name of r.moving ?? []) written.add(name)
   for (const [local, g] of globals ?? []) if (!copies.has(local) && !written.has(local)) copies.set(local, g)
   const byDefs = through(defs), byCopies = through(copies)
   // The statements a lift runs lane by lane, in the loop's order (an outer strip's epilogue):

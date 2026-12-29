@@ -130,11 +130,19 @@ function cycles(nodes, often, bare = false) {
       held.set(n[1], arms ? next++ : v)
       return v
     }
+    // (a loop inside the pass, by the trips it is taken to make: nothing starts beside them, and a value of the
+    // trip is none of what follows)
+    if (op === 'loop') {
+      spent += TRIPS * tripOf(n, often, bare)
+      walkAst(n, { enter: c => { if (c[0] === 'local.set' || c[0] === 'local.tee') held.set(c[1], next++) } })
+      return next++
+    }
+    if (op === 'exit' || op === 'br_if') { onInt(1); visit(n[n.length - 1]); return next++ }
     if (op === 'if') {
       onInt(1)
       let far = missArm(n, tests)
       for (const c of n) if (isArr(c) && c[0] !== 'then' && c[0] !== 'else') { visit(c); far ??= farArm(c) }
-      const every = n.filter(c => isArr(c) && (c[0] === 'then' || c[0] === 'else')), sides = every.filter(c => !rare.has(c) && c[0] !== far)
+      const every = n.filter(c => isArr(c) && (c[0] === 'then' || c[0] === 'else')), sides = every.filter(c => !rare.has(c) && c[0] !== far && !c.some(x => x.cold === true))
       // (a branch every pass takes alike)
       if (sides.length < every.length) {
         arms++
@@ -202,6 +210,15 @@ function cycles(nodes, often, bare = false) {
   for (const n of nodes) visit(n)
   return sum()
 }
+// The trips a loop inside a pass is taken to make, whatever its test: enough that its trip is most of the pass.
+const TRIPS = 12
+/** The loops a lift was taken for, each to what a trip of it costs in its strips. */
+export const tripCost = new WeakMap()
+/** The cycles of a trip of the loop `n`: what it has to do, or what it waits for from the one before. */
+const tripOf = (n, often, bare) => {
+  const body = n.slice(typeof n[1] === 'string' ? 2 : 1)
+  return tripCost.get(n) ?? (bare ? cycles(body, often, true) : Math.max(cycles(body, often) + LOOP, chain(body)))
+}
 /**
  * What a lift costs one pass of the loop it lifts, the one measure the chooser compares
  * (index.js): of the loops the lift emits beside the loop as written (`scalarLoop`, its tail,
@@ -246,6 +263,7 @@ function chain(nodes) {
     if (!isArr(n) || rare.has(n)) return none
     const op = n[0]
     if (op === 'local.get') return depth.get(n[1]) ?? none
+    if (op === 'loop') return none
     if (op === 'local.set' || op === 'local.tee') {
       const d = at(n[2], armed)
       depth.set(n[1], armed ? Math.max(d, depth.get(n[1])) : d)
@@ -288,6 +306,13 @@ export const saving = (body, lifted, lanes) => time(body) - stripCost(lifted, la
 const GAIN = 0.95
 /** Whether `lifted`, `lanes` passes of `body` at a time, is the cheaper: where not, its lowering declines. */
 export const isProfitable = (body, lifted, lanes) => stripCost(lifted, lanes) < time(body) * GAIN
+/** Whether a lift of the whole of `loop` at `cost` a pass is cheaper than its pass with the loops inside it lifted, each
+ *  at its own. */
+export const beatsInner = (loop, cost) => cost < time(loop.slice(2)) * GAIN
+// A strip's branch over an arm none of its passes takes: what a branch the data takes at random costs, twice over.
+const LONG = 2 * MISS
+/** Whether an arm of a strip is worth a branch over it. */
+export const isLong = (arm) => cycles(arm, NEVER) > LONG
 /** The most passes of a run a core starts the next one beside: what its adds wait for, the loops around it do not. */
 export const SHORT = 40
 /**

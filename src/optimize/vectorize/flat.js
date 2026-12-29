@@ -1,6 +1,9 @@
-// The body of a loop as a list of three statements, every value a tree that writes nothing:
+// The body of a loop as a list of four statements, every value a tree that writes nothing:
 //
-//   (local.set $x E)    (T.store [offset=k] A E)    (if C (then …) (else …))
+//   (local.set $x E)    (T.store [offset=k] A E)    (if C (then …) (else …))    (loop …)
+//
+// The loop is one inside it, its statements run again and again until one of them, `(exit C)`, finds C
+// true: every way out of it stands in its own list. What a branch forward skips (`continue`) is an arm.
 //
 // The emitter spells one computation many ways: a value teed where it is first read, a block
 // of statements that ends in its value, an arm that sets before it answers, a small function
@@ -9,24 +12,20 @@
 // it moves past writes one it reads (`seen`). A conditional value whose arms hold no statement
 // stays a value. Both arms of an `if` that end in a store to one place store once, after it.
 //
-// Null where a pass does anything else: a call the lanes do not know, a loop, a branch, a
+// Null where a pass does anything else: a call but of the math runtime, a branch of another shape, a
 // global's write.
 import { nodeEqual } from '../../ast.js'
 import { findBodyStart } from '../../ir.js'
-import { inlinePureCallExpr } from './inline-pure.js'
+import { mathKernel } from '../effects.js'
+import { readsBeforeWrite } from './addr-model.js'
 import { LOAD_OPS, PPC_CALL2, STORE_OPS } from './lane-tables.js'
 import { isArr } from './node-utils.js'
 import { hulled } from './values.js'
 
 // operators a pass of independent iterations may hold: arithmetic, reads, choices
 const VALUE = /^(?:(?:i32|i64|f32|f64)\.(?!store|atomic)\w+|global\.get|local\.get|select|memory\.size)$/
-const LEAVES = new Set(['br', 'br_if', 'br_table', 'return', 'unreachable', 'throw', 'throw_ref', 'rethrow', 'loop'])
-const leaves = (n) => isArr(n) && (LEAVES.has(n[0]) || n.some(leaves))
-const resultOf = (fn) => {
-  const end = findBodyStart(fn)
-  for (let i = 2; i < end; i++) if (isArr(fn[i]) && fn[i][0] === 'result') return fn[i][1]
-  return 'f64'
-}
+const goes = (n, label) => isArr(n) && ((n[0] === 'br' || n[0] === 'br_if') && n[1] === label || n.some(c => goes(c, label)))
+const LOCAL = /^local\.(?:get|set|tee)$/
 
 /** The flat statements of `body`. `types`: a local's wasm type, the locals made here added; `fresh`:
  *  the ids of new names; `pure`: the functions a call of one is replaced by its value. `from`: the
@@ -47,7 +46,7 @@ export function flatten(body, types, fresh, pure = null, from = new Map()) {
     }
     if (op === 'block') {
       let i = typeof e[1] === 'string' ? 2 : 1
-      if (!isArr(e[i]) || e[i][0] !== 'result' || leaves(e)) return null
+      if (!isArr(e[i]) || e[i][0] !== 'result') return null
       for (i++; i < e.length - 1; i++) if (!statement(e[i], list, seen)) return null
       return value(e[e.length - 1], list, seen)
     }
@@ -86,6 +85,20 @@ export function flatten(body, types, fresh, pure = null, from = new Map()) {
     list.push(['if', c, ...arms.map((a, i) => [i ? 'else' : 'then', ...a.own, ['local.set', name, a.v]])])
     return read(name, seen)
   }
+  /** What the pure function `fn` answers for `args`: its statements ahead of the value it ends in, its locals named anew. */
+  const answer = (fn, args, list, seen) => {
+    const start = findBodyStart(fn), names = new Map(), body = fn.slice(start), end = body.pop()
+    let k = 0
+    for (const [kind, name, type] of fn.slice(2, start)) {
+      if (kind !== 'param' && kind !== 'local') continue
+      const own = `$__ia${fresh.next++}`, v = kind === 'param' ? value(args[k++], list, seen) : readsBeforeWrite(fn.slice(start), name) ? [type + '.const', 0] : undefined
+      types.set(own, type)
+      names.set(name, own)
+      if (v === null || v !== undefined && !set(own, v, list, seen)) return null
+    }
+    const named = (n) => !isArr(n) ? n : hulled(n, names.has(n[1]) && LOCAL.test(n[0]) ? [n[0], names.get(n[1]), ...n.slice(2).map(named)] : n.map(named))
+    return k === args.length && body.every(s => statement(named(s), list, seen)) ? value(named(end[0] === 'return' ? end[1] : end), list, seen) : null
+  }
   const called = (e, list, seen) => {
     const name = e[1]
     // (inside a small function's body, whose arguments are numbers, a Number's coercion is it)
@@ -95,15 +108,12 @@ export function flatten(body, types, fresh, pure = null, from = new Map()) {
     }
     if (pure?.has(name) && !PPC_CALL2[name]) {
       if (depth > 7) return null
-      const own = [], v = inlinePureCallExpr(e, pure, fresh, own, resultOf(pure.get(name)))
-      if (v == null) return null
-      for (const [, n, t] of own) types.set(n, t)
       depth++
-      const out = value(v, list, seen)
+      const out = answer(pure.get(name), e.slice(2), list, seen)
       depth--
       return out
     }
-    if (!PPC_CALL2[name] && name !== '$__to_int32') return null
+    if (!PPC_CALL2[name] && name !== '$__to_int32' && !mathKernel(name)) return null
     const out = ['call', name]
     for (let i = 2; i < e.length; i++) {
       const v = value(e[i], list, seen)
@@ -156,13 +166,62 @@ export function flatten(body, types, fresh, pure = null, from = new Map()) {
       return true
     }
     if (op === 'block') {
-      let i = typeof s[1] === 'string' ? 2 : 1
-      if (leaves(s)) return false
+      const label = typeof s[1] === 'string' ? s[1] : null, i = label ? 2 : 1
       if (isArr(s[i]) && s[i][0] === 'result') return statement(['drop', s], list, seen)
-      for (; i < s.length; i++) if (!statement(s[i], list, seen)) return false
+      const at = label ? s.findIndex(c => isArr(c) && c[0] === 'loop' && goes(c, label)) : -1
+      if (at < 0) return forward(s.slice(i), label, list, seen)
+      // (what stands past the loop runs where it ends and not where it is left)
+      return !s.slice(at + 1).some(isArr) && s.slice(i, at).every(c => statement(c, list, seen)) && inside(s[at], label, list, seen)
+    }
+    if (op === 'loop') return inside(s, null, list, seen)
+    return false
+  }
+  /** `(if C (then S… (br $label)) [(else E…)])` as `{ c, own, other }`, or null: its first arm leaves for `label`, nothing else of it does. */
+  const parting = (s, label) => {
+    const then = isArr(s) && s[0] === 'if' && isArr(s[2]) && s[2][0] === 'then' ? s[2] : null, end = then?.[then.length - 1]
+    return !isArr(end) || end[0] !== 'br' || end[1] !== label || end.length > 2 ? null : { c: s[1], own: then.slice(1, -1), other: s[3]?.slice(1) ?? [] }
+  }
+  // (each value of a statement by itself: nothing it reads waits past it)
+  const alone = (e, list, seen) => { const at = seen.length, v = value(e, list, seen); seen.length = at; return v }
+  /** The statements `items` of the block `label`, what a branch to its end skips in the other arm of its condition. */
+  const forward = (items, label, list, seen) => {
+    for (let i = 0; i < items.length; i++) {
+      const s = items[i], leaves = label && isArr(s) && s[0] === 'br_if' && s[1] === label && s.length === 3 ? { c: s[2], own: [], other: [] } : label && parting(s, label)
+      if (label && isArr(s) && s[0] === 'br' && s[1] === label && s.length === 2 && i === items.length - 1) return true
+      if (!leaves) { if (!statement(s, list, seen)) return false; continue }
+      const c = alone(leaves.c, list, seen), then = ['then'], other = ['else']
+      if (c == null || !leaves.own.every(x => statement(x, then, seen)) || !forward([...leaves.other, ...items.slice(i + 1)], label, other, seen)) return false
+      const tail = together([then, other], types, fresh, from)
+      if (then.length > 1 || other.length > 1) list.push(['if', c, then, other])
+      list.push(...tail)
       return true
     }
-    return false
+    return true
+  }
+  /** The loop `loop`, which a branch to `out` leaves: its trip's statements, one way out at least among them. */
+  const inside = (loop, out, list, seen) => {
+    const own = ['loop'], label = typeof loop[1] === 'string' ? loop[1] : null
+    let ends = false, exits = 0
+    const exit = (c) => { const v = alone(c, own, seen); if (v == null) return false; own.push(['exit', v]); exits++; return true }
+    for (let i = label ? 2 : 1; i < loop.length; i++) {
+      const s = loop[i], last = i === loop.length - 1, op = isArr(s) ? s[0] : s
+      if (last && op === 'br' && s[1] === label && s.length === 2) { ends = true; break }
+      if (last && op === 'br_if' && s[1] === label && s.length === 3) { ends = exit(['i32.eqz', s[2]]); break }
+      if (out && op === 'br_if' && s[1] === out && s.length === 3) { if (!exit(s[2])) return false; continue }
+      const by = out && parting(s, out)
+      if (!by) { if (!statement(s, own, seen)) return false; continue }
+      // (what the passes that leave set as they do, under the condition they leave by)
+      const c = alone(by.c, own, seen), name = `$__arm${fresh.next++}`, then = ['then']
+      if (c == null || !by.own.every(x => statement(x, then, seen))) return false
+      types.set(name, 'i32')
+      own.push(['local.set', name, c])
+      if (then.length > 1) own.push(['if', ['local.get', name], then, ['else']])
+      if (!exit(['local.get', name]) || !by.other.every(x => statement(x, own, seen))) return false
+    }
+    if (!ends || !exits) return false
+    if (loop.cold === true) own.cold = true
+    list.push(own)
+    return true
   }
   const out = []
   for (const s of body) if (!statement(s, out, [])) return null

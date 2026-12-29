@@ -113,26 +113,48 @@ const setsOf = (list) => {
 }
 
 
+/** Whether what the pass sets the local `name` to is what a read of it finds, of the locals `of` it is made: no trip of a
+ *  loop sets one between the two. */
+const holds = (list, name, of) => {
+  const get = (n) => isArr(n) && (n[0] === 'local.get' ? n[1] === name : n.some(get)), put = (n) => isArr(n) && (n[0] === 'local.set' && of.has(n[1]) || n.some(put))
+  const at = list.findIndex(s => isArr(s) && s[0] === 'local.set' && s[1] === name)
+  if (at < 0) { const by = list.filter(get); return by.length < 2 && by.every(s => s[0] === 'loop' && holds(s, name, of)) }
+  if (list.slice(0, at + 1).some(get)) return false
+  let last = list.length - 1
+  while (last > at && !get(list[last])) last--
+  return !list.slice(at + 1, last).some(put) && !(isArr(list[last]) && list[last][0] === 'loop' && put(list[last]))
+}
+
+const NONE = new Set()
 /** How the pass `list` of the loop `bl` holds its locals: `sets`, every one it sets with the values;
  *  `defs`, a local every write of which is one value of register arithmetic, written before it is
- *  read; `moves(name)`, a counter; `still(n)`, a value no pass changes; `registers(n)`, one of
- *  register arithmetic. */
-export function localsOf(list, bl) {
+ *  read; `moves(name)`, a counter; `still(n)`, a value no pass changes; `alike(n)`, one every pass of a strip
+ *  has where it stands, of those and the locals `shared` (nest.js); `registers(n)`, one of register arithmetic. */
+export function localsOf(list, bl, shared = NONE) {
   const iv = bl.incVar, ivs = bl.ivs ?? [], sets = setsOf(list), defs = new Map()
   const registers = (n) => !isArr(n) || ((PURE.test(n[0]) || n[0] === 'select' || n[0] === 'if' || n[0] === 'then' || n[0] === 'else' || n[0] === 'result' || n[0] === 'local.get' || n[0] === 'global.get') && n.every(registers))
   for (const [name, values] of sets) {
     if (!values.every(registers) || laneAccess(list, name, null) !== 'write') continue
     const key = nodeKey(values[0])
-    if (values.every(v => nodeKey(v) === key)) defs.set(name, values[0])
+    if (!shared.has(name) && values.every(v => nodeKey(v) === key)) defs.set(name, values[0])
+  }
+  if (shared.size) {
+    const of = new Map(), made = (name) => {
+      if (!of.has(name)) { const out = new Set(); of.set(name, out); walkAst(defs.get(name), { enter: n => { if (n[0] === 'local.get') { if (shared.has(n[1])) out.add(n[1]); else if (defs.has(n[1])) for (const x of made(n[1])) out.add(x) } } }) }
+      return of.get(name)
+    }
+    for (const name of [...defs.keys()]) made(name)
+    for (const [name, by] of of) if (by.size && (sets.get(name).length > 1 || !holds(list, name, by))) defs.delete(name)
   }
   const moves = (name) => name === iv || ivs.some(k => k.name === name)
   const still = (n) => !isArr(n) || (n[0] === 'local.get' ? !moves(n[1]) && !sets.has(n[1]) : registers([n[0]]) && n.every(still))
-  return { sets, defs, moves, still, registers }
+  const alike = (n) => !isArr(n) || (n[0] === 'local.get' ? shared.has(n[1]) || !moves(n[1]) && !sets.has(n[1]) : registers([n[0]]) && n.every(alike))
+  return { sets, defs, moves, still, alike: shared.size ? alike : still, registers }
 }
 
 /** What is known of the values of a pass whose locals are `at` (localsOf). An environment is the
  *  locals set so far, the latest first. `count()`: the loop's counter in a pass, { name, lo, hi }, or null. */
-export function facts({ defs, still }, types, consts, count = () => null) {
+export function facts({ defs, alike }, types, consts, count = () => null) {
   // ---- values of the pass, one definition each ----
   // A cell is one definition of a local: its value `e` as of `env`, its lanes made where it stands
   // (`slot`) in each width asked for (`lanes`), its truth the same way (`masks`). `of`: another
@@ -156,7 +178,7 @@ export function facts({ defs, still }, types, consts, count = () => null) {
   let counts
   const counter = () => counts === undefined ? counts = count() : counts
   const fixed = new Map()
-  const invariant = (e) => { let r = fixed.get(e); if (r === undefined) fixed.set(e, r = still(e)); return r }
+  const invariant = (e) => { let r = fixed.get(e); if (r === undefined) fixed.set(e, r = alike(e)); return r }
 
   // ---- ranges ----
   const LOCAL_WORD = span(I32_MIN, 0xffffffff)
@@ -319,6 +341,12 @@ export function settled(list, F, from, outside) {
     if (!m) { const r = typeOf(c) === 'i32' ? range(c, v) : null; return !r ? null : r.lo > 0 || r.hi < 0 ? true : r.lo === 0 && r.hi === 0 ? false : null }
     const a = wide(c[1], range(c[1], v)), b = wide(c[2], range(c[2], v))
     if (!a || !b) return null
+    // (no word is past the highest one read unsigned, or short of zero)
+    if (m[1] === 'i32' && m[3] === '_u' && isI32Const(c[2])) {
+      const k = constNum(c[2])
+      if (k === -1 && (m[2] === 'le' || m[2] === 'gt')) return m[2] === 'le'
+      if (k === 0 && (m[2] === 'ge' || m[2] === 'lt')) return m[2] === 'ge'
+    }
     // (two words by one reading of both)
     if (m[1] === 'i32') { const s = a.hi <= I32_MAX && b.hi <= I32_MAX, u = a.lo >= 0 && b.lo >= 0; if (m[3] === '_s' ? !s : m[3] ? !u : !s && !u) return null }
     // (a NaN beside the numbers answers as a comparison that does not hold)
@@ -399,6 +427,19 @@ export function settled(list, F, from, outside) {
           j.cond = cond; j.a = a; j.b = b
           env = bind(name, a && b ? j : unknown(), env)
         }
+      } else if (s[0] === 'loop') {
+        // (a trip finds what the one before it left, and so does what follows the loop)
+        const own = new Set()
+        walkAst(s, { enter: n => { if (n[0] === 'local.set') own.add(n[1]) } })
+        const base = env, blur = () => { for (const name of own) env = bind(name, unknown(), env) }
+        blur()
+        out.push(['loop', ...run(s)])
+        env = base
+        blur()
+      } else if (s[0] === 'exit') {
+        const c = made(bare(s[1]), env), d = decided(c, env)
+        if (d !== false) out.push(['exit', c])
+        env = under(env, c, false)
       } else out.push(made(s, env))
     }
     return out
@@ -410,7 +451,7 @@ export function settled(list, F, from, outside) {
     for (const s of out) walkAst(s, { enter: n => { if (n[0] === 'local.get') read.add(n[1]) } })
     more = false
     const kept = (list) => list.filter(s => { const k = s[0] !== 'local.set' || read.has(s[1]) || outside?.has(s[1]); if (!k) more = true; return k })
-      .map(s => s[0] === 'if' ? ['if', s[1], ...s.slice(2).map(a => [a[0], ...kept(a.slice(1))])] : s)
+      .map(s => s[0] === 'if' ? ['if', s[1], ...s.slice(2).map(a => [a[0], ...kept(a.slice(1))])] : s[0] === 'loop' ? ['loop', ...kept(s.slice(1))] : s)
       .filter(s => s[0] !== 'if' || s.slice(2).some(a => a.length > 1))
     out = kept(out)
   }

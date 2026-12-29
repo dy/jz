@@ -39,7 +39,7 @@ import { countsSigned, legal, localsHold } from './legality.js'
 import { constNum, isI32Const } from './addr-model.js'
 import { gateWaits, widenWaits, writesUnder } from './alias.js'
 import { canonicalizeIfBr, describeLoop, foldVecIdentities, matchBlockLoop, normalizeTransparentBlocks, stripScaffold, strips, writeOut } from './scaffold.js'
-import { passCost } from './cost-model.js'
+import { beatsInner, passCost, tripCost } from './cost-model.js'
 import { STORE_OPS } from './lane-tables.js'
 import { armVectorizer, disarmVectorizer, vecState } from './state.js'
 import { tryMap } from './superword.js'
@@ -441,6 +441,9 @@ export function vectorizeLaneLocal(fn, opts = {}) {
         }
         vecState.reasons = null
       }
+      // Strips of a loop that holds loops, against the lifts of those.
+      if (r?.nest && inner.length && !beatsInner(node.find(c => isArr(c) && c[0] === 'loop'), r.cost)) return inner
+      if (r) tripCost.set(node.find(c => isArr(c) && c[0] === 'loop'), r.cost)
       if (r) simdFired = true   // one of the real SIMD recognizers above matched
       if (paired) r = paired
       if (r) return [[parent, idx, node, r]]

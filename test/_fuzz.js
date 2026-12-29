@@ -28,7 +28,7 @@ import { collect } from './_gc.js'
 const KERNEL_HANG_SEEDS = new Set([84])
 
 // PRNG — explicit LCG so every program + input vector reproduces from its seed.
-const mkRng = (seed) => {
+export const mkRng = (seed) => {
   let s = seed >>> 0
   const r = () => (s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296
   r.int = (n) => (r() * n) | 0
