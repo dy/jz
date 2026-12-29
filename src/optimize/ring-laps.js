@@ -63,6 +63,7 @@
  */
 import { cloneIR } from '../ir.js'
 import { wordOf } from './address.js'
+import { liveSeq } from './liveness.js'
 import { readLoop } from './vectorize/addr-model.js'
 import { nodeEqual } from '../ast.js'
 
@@ -82,7 +83,6 @@ const getOf = (n, x) => isArr(n) && n[0] === 'local.get' && n[1] === x && n.leng
 const has = (n, pred) => isArr(n) && (pred(n) || n.some(c => has(c, pred)))
 const names = (n, x) => has(n, c => (c[0] === 'local.get' || c[0] === 'local.set' || c[0] === 'local.tee') && c[1] === x)
 const reads = (n, x) => has(n, c => c[0] === 'local.get' && c[1] === x)
-const gets = (n, x) => !isArr(n) ? 0 : n.reduce((sum, c) => sum + gets(c, x), getOf(n, x) ? 1 : 0)
 const writes = (n, x) => has(n, c => (c[0] === 'local.set' || c[0] === 'local.tee') && c[1] === x)
 const same = (a, b) => nodeEqual(a, b)
 const size = (n) => isArr(n) ? n.reduce((s, c) => s + size(c), 1) : 0
@@ -184,6 +184,8 @@ const rewriteFunc = (fn) => {
   let uid = 0
   const fresh = () => { let s = `$__rl${uid++}`; while (taken.has(s)) s = `$__rl${uid++}`; taken.add(s); return s }
   const locals = []
+  /** The locals live past the statement `s` of the function as it stands. */
+  const livePast = (s) => { const past = new Map([[s, null]]); liveSeq(fn, new Set(), new Map(), new Map(), past); return past.get(s) }
 
   // the plan for loop L, or null
   const plan = (L) => {
@@ -221,8 +223,9 @@ const rewriteFunc = (fn) => {
     // step writes at the wrap alone, the lap writes where it wraps, after S2, which must leave it alone
     const [t, s] = ring.temps
     if (t === p || t === i || s === p || s === i || s && (s === t || names(S2, s))) return null
-    // (a first temporary nothing but the step reads is the step's own: the lap need not write it)
-    const lone = !!t && gets(fn, t) === gets(S[at], t)
+    // (a first temporary nothing reads past the step before it is written again is the step's own, one slot with
+    // another value or not: the lap need not write it, and its rounds may be written out)
+    const lone = !!t && !livePast(S[at]).has(t)
     // the loop leaves by its own test alone: no branch out, back but at the end, or call
     const inside = new Set()
     const defs = (n) => { if (!isArr(n)) return; if (LABELED.has(n[0]) && label(n)) inside.add(n[1]); for (const c of n) defs(c) }

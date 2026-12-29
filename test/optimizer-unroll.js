@@ -1249,23 +1249,25 @@ test('unrollRounds: stores to several arrays that cannot stand together leave th
 
 // The rounds come after the passes that take a loop apart by what it does (optimize/pass-table.js): a ring's
 // laps, a pointer's exit test. Written out first, a ring stepped `p = (p + 1) % M` kept its remainder in each
-// of a round's four trips, where a lap has none: 2.2 ns a sample where 0.86, for M of 441.
-test('unrollRounds: a ring is walked in laps, not in rounds that keep its remainder', () => {
-  const ring = (M) => `const N = 1024, M = ${M}
+// of a round's four trips, where a lap has none: 2.2 ns a sample where 0.86, for M of 441. The lap itself is
+// written out in rounds however the step is spelled: its value waits in a local that holds an address elsewhere
+// in the trip, and kept for that, it left the rounds to the reset under a test alone.
+test('unrollRounds: a ring is walked in laps, its laps in rounds, however its step is written', () => {
+  const STEPS = ['p = (p + 1) % M', 'p++; if (p === M) p = 0', 'p = p + 1 === M ? 0 : p + 1', 'p = p + 1 < M ? p + 1 : 0']
+  const ring = (M, step) => `const N = 1024, M = ${M}
 const ring = new Float64Array(M), x = new Float64Array(N), y = new Float64Array(N)
 for (let i = 0; i < N; i++) x[i] = (i * 7 % 13) * 0.25
-export let run = (n) => { let p = 0, s = 0; for (let i = 0; i < n; i++) { s += x[i] - ring[p]; ring[p] = x[i]; y[i] = s; p = (p + 1) % M } return n ? y[n - 1] + ring[0] + p : 0 }`
-  for (const M of [441, 16, 7]) {
+export let run = (n) => { let p = 0, s = 0; for (let i = 0; i < n; i++) { s += x[i] - ring[p]; ring[p] = x[i]; y[i] = s; ${step} } return n ? y[n - 1] + ring[0] + p : 0 }`
+  for (const M of [441, 16, 7]) for (const step of STEPS) {
     // (the calls in one order on a module of its own: the ring holds what the calls before left)
-    const src = ring(M), NS = [0, 1, 3, 4, 5, 6, 7, 8, 15, 16, 17, 440, 441, 442, 1024, 9, 0], want = oracle(src).run, wants = NS.map(n => want(n))
+    const src = ring(M, step), NS = [0, 1, 3, 4, 5, 6, 7, 8, 15, 16, 17, 440, 441, 442, 1024, 9, 0], want = oracle(src).run, wants = NS.map(n => want(n))
     for (const optimize of new Set([...levels(0, 2, 3), 'speed'])) {
       const got = jz(src, { optimize }).exports.run
-      NS.forEach((n, k) => is(got(n), wants[k], `a ring of ${M} at ${JSON.stringify(optimize)}: run(${n}), call ${k}`))
+      NS.forEach((n, k) => is(got(n), wants[k], `a ring of ${M}, ${step}, at ${JSON.stringify(optimize)}: run(${n}), call ${k}`))
     }
     if (onKernel()) continue
-    // the laps take the loop, and the rounds what the laps leave (the arm for a cursor outside its ring)
-    const text = funcWat(compile(src, { optimize: 'speed', wat: true }), 'run'), lap = text.indexOf('(loop $__rl'), round = text.indexOf('(loop $__round')
-    ok(lap >= 0 && (round < 0 || lap < round), `a ring of ${M}: its laps stand ahead of any round (${lap}, ${round})`)
+    const loops = [...funcWat(compile(src, { optimize: 'speed', wat: true }), 'run').matchAll(/\(loop (\$__(?:rl|round))/g)].map(m => m[1])
+    is(loops.slice(0, 2), ['$__rl', '$__round'], `a ring of ${M}, ${step}: its laps ahead of any round, the first lap's trips in rounds`)
   }
 })
 
