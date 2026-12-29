@@ -920,3 +920,21 @@ test('call release: a value kept ahead of a caught throw stands after the frame'
     }
   }
 })
+
+// Closures of one text are one body in the module (wat/assemble/closure-table.js), and a frame is given by a closure's name:
+// `via` over a function that counts was given one that restores the heap as it returns, and `via` over a function that makes
+// an array ran the same body.
+test('call release: a body two closures share keeps what either of them hands out', () => {
+  const HANDS = {
+    'an array': ['(n) => [n, n + 1]', 'v[0] * 10 + v[1]'], 'an object': ['(n) => ({ a: n, b: [n] })', 'v.a * 10 + v.b[0]'], 'a text': ["(n) => 'text of letters ' + n", 'v.length + v.charCodeAt(16)'],
+    'a typed array': ['(n) => new Float64Array([n, n + 1])', 'v[0] * 10 + v[1]'], 'a function': ['(n) => (m) => n * m', 'v(3)'], 'a Map': ["(n) => new Map([['k', n]])", "v.get('k')"],
+  }
+  for (const how of ['(...a) => f.apply(null, a)', '(x) => f.call(null, x)']) for (const [name, [made, read]] of Object.entries(HANDS)) for (const first of ['count', 'make']) {
+    const both = { count: 'count = via((n) => n * 2)', make: `make = via(${made})` }, src = `const via = (f) => ${how}
+      const ${both[first]}, ${both[first === 'count' ? 'make' : 'count']}
+      const read = (v) => ${read}
+      export const f = (n) => { const a = count(n), b = make(n), c = make(n + 5), d = count(n + 7), e = make(n + 9); return [a, read(b), read(c), d, read(e)].join() }`
+    const js = oracle(src)
+    for (const optimize of levels(1, 2, 'size', 'speed')) { const { f } = jz(src, { optimize }).exports; for (const n of [2, 5]) is(f(n), js.f(n), `${name} by ${how}, ${first} first, O${optimize}: f(${n})`) }
+  }
+})

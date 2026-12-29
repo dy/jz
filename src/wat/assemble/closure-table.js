@@ -272,6 +272,8 @@ export function dedupClosureBodies(closureFuncs, sec) {
       }
     }
   } })
+  // (what is known of a closure by its name is asked of the body that stands for it: compile/index.js)
+  ctx.closure.merged = new Map([...redirect].map(([gone, kept]) => [gone.slice(1), kept.slice(1)]))
   // Table entries keep their bare-name contract.
   ctx.closure.table = ctx.closure.table.map(n => {
     const target = redirect.get(`$${n}`)

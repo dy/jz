@@ -1179,9 +1179,11 @@ export function assemble(ast, profiler) {
     else ctx.transform.whyNotRewind?.(name, 'result: may hold a heap value')
   }
   const unflagged = (sites) => sites != null && [...sites].some(n => !ctx.plans.instrumented?.has(n))
+  // Closures of one text are one body by now: what the census says of any of them it says of the body.
+  const closureBody = (name) => `$${ctx.closure.merged?.get(name) ?? name}`
   for (const [name, id] of ctx.closure.summaryId ?? [])
     if (id === undefined || !ctx.plans.closureSites?.has(id) || ctx.plans.closureUnsited?.has(id) || unflagged(ctx.plans.closureSites.get(id))) {
-      unsafe.add(`$${name}`); entry.add(`$${name}`)
+      unsafe.add(closureBody(name)); entry.add(closureBody(name))
       ctx.transform.whyNotRewind?.(`$${name}`, 'escape at entry: ' + (id === undefined ? 'no summary id' : !ctx.plans.closureSites?.has(id) ? 'no census' : ctx.plans.closureUnsited?.has(id) ? 'an escape at no node' : 'a site left unflagged: ' + JSON.stringify([...ctx.plans.closureSites.get(id)].find(n => !ctx.plans.instrumented?.has(n)) ?? null).slice(0, 160)))
     }
   // A function the frozen graph does not reach is neither analyzed nor
@@ -1206,13 +1208,20 @@ export function assemble(ast, profiler) {
   // A closure's frame, by its own facts: every escape of it a site flagged where it runs. It takes one where
   // its result is no storage of its own for certain: the question a function's frame asks of any other result
   // costs a program of closures more (a parser's 3%) than the garbage its callers' frames and loops would free.
+  // A body several closures share takes one where each of them would: `(...a) => f.apply(null, a)` over a function
+  // that counts, and over one that makes an array.
+  const frameless = new Set(), framed = new Map()
   for (const [name, id] of ctx.closure.summaryId ?? []) {
-    const frame = id === undefined ? undefined : ctx.plans.closureFrames?.get(id)
-    if (frame === undefined || ctx.memory.atomic || frame.lent || entry.has(`$${name}`) || frame.arenaUnsafe || frame.keeps) continue
-    const result = ctx.summary?.closureResultOf(id)
-    if (!frame.foundResult && !holdsNoHeap(result)) { ctx.transform.whyNotRewind?.(`$${name}`, 'result: may be storage the closure made'); continue }
-    if (frame.flagged) conditional.set(`$${name}`, frame.siteWhy ?? 'an escape')
-    rewindBy(`$${name}`, frame, ['f64'], true, false, result, false)
+    const body = closureBody(name), frame = id === undefined ? undefined : ctx.plans.closureFrames?.get(id)
+    const keeps = frame === undefined || ctx.memory.atomic || frame.lent || entry.has(body) || frame.arenaUnsafe || frame.keeps
+    if (keeps || !frame.foundResult && !holdsNoHeap(ctx.summary?.closureResultOf(id))) {
+      frameless.add(body)
+      if (!keeps) ctx.transform.whyNotRewind?.(`$${name}`, 'result: may be storage the closure made')
+    } else if (frame.flagged || !framed.has(body)) framed.set(body, frame)
+  }
+  for (const [body, frame] of framed) if (!frameless.has(body)) {
+    if (frame.flagged) conditional.set(body, frame.siteWhy ?? 'an escape')
+    rewindable.set(body, 'f64')
   }
   // An export that keeps memory on every call, read off the rewind's verdict
   // (optimize/arena-rewind.js): it allocates and is not rewound, or the host's

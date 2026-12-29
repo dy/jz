@@ -728,6 +728,7 @@ export function reset(proto, globals, bridge) {
     rest: false,          // a function the program holds as a value takes a rest parameter (plan/scope sets).
     owner: null,          // Map<closureBodyName, enclosing function name> — the wasm name section only.
     summaryId: null,      // Map<closureBodyName, summary closure id | undefined>: link's targets of a resolved call.
+    merged: null,         // Map<closureBodyName, the body of the same text it was merged into> (wat/assemble/closure-table.js dedupClosureBodies)
     emitting: null,       // the closure body being emitted (closure-emit.js): the owner of closures minted inside it
   }
 
