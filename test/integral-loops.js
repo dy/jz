@@ -1543,6 +1543,29 @@ test('integral loops: a bound the function declares once, of names with hulls, t
   }
 })
 
+test('integral loops: a loop stepped by a name under an end every call hands on is a word as written, so no box', () => {
+  // `i += len` under `i < n`: the box holds `i`, `a = i + j` and `b = a + half` as words, which they are where
+  // every call hands 64 on. Asked with no hull of `n`, the function's own walk left them unbounded and the nest
+  // stood twice, twice its text (an FFT's stages, 8 to 18% slower on x64).
+  const prog = (end) => `const run = (re, w, n) => { let s = 0
+      for (let len = 2; len <= n; len <<= 1) { const half = len >> 1, step = (n / len) | 0
+        for (let i = 0; i < n; i += len) for (let j = 0, k = 0; j < half; j++, k += step) {
+          const a = i + j, b = a + half, x = re[b] * w[k]; re[b] = re[a] - x; re[a] = re[a] + x; s += x } }
+      return s }
+    export let main = (q) => { const re = new Float64Array(64), w = new Float64Array(64)
+      for (let i = 0; i < 64; i++) { re[i] = i % 7; w[i] = i % 5 }
+      return run(re, w, ${end}) + run(w, re, ${end}) }`
+  for (const [end, held] of [['64', true], ['re.length', true], ['q', false]]) {
+    const src = prog(end), js = oracle(src)
+    for (const optimize of levels(0, 2, 'speed', 'size')) {
+      const got = jz(src, { optimize }).exports
+      for (const n of [64, 32, 1, 0]) is(got.main(n), js.main(n), `${end} at ${optimize}: main(${n})`)
+    }
+    if (belowOpt(2)) continue
+    is(countNodes(planned(src, 'run'), n => Array.isArray(n) && n[0] === 'while'), held ? 1 : 2, `${end}: ${held ? 'the loop stands once' : 'a copy in a box beside the loop as written'}`)
+  }
+})
+
 test('integral loops: a count some call hands an integer of no word takes the copy\'s word, one handed a word runs as written', () => {
   // `(n | 0) - 1` is an integer one below the least int32 where n is it, so the call stores a float
   // and the parameter is one (narrow/index.js argWasmType: being integer-valued is not an i32

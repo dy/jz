@@ -746,6 +746,11 @@ const writtenUnder = (node, entry, func) => {
   try { scanIntervalIdx(node, () => null, { entry, written }) } finally { restoreActiveFunction(ctx, prev) }
   return written
 }
+/** What the calls of `func` pass its parameters, as the walk's entry: a hull, or null where it knows none. */
+const callersEntry = (func) => {
+  const hulls = ctx.summary?.paramRangesOf?.(func.name)
+  return new Map(func.sig.params.map((p, i) => [p.name, hulls?.[i] ?? null]))
+}
 /** The statements of a loop body or a block, as a list. */
 const stmtsOf = (b) => b == null ? [] : Array.isArray(b) && b[0] === '{}' ? stmtsOf(b[1]) : Array.isArray(b) && b[0] === ';' ? b.slice(1) : [b]
 /** The nodes of `copy` by the node of `orig` each was cloned from (cloneWithSubst keeps the shape). */
@@ -1676,7 +1681,8 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
       // (`t >>= 1`) gains nothing, nor an integer the program holds within 2^52 (`child = 2 * i + 1`
       // under `child < n` over a length), which optimize/int-narrow.js carries as it is.
       // (the function's own walk, once: each write in its context, a length before the loop among it)
-      storedAsIs ??= writtenUnder(body, new Map(), func)
+      // (and each parameter the hull its calls pass: `i += len` under `i < n` for the 2048 every call hands on)
+      storedAsIs ??= writtenUnder(body, callersEntry(func), func)
       const sized = (v) => !!v && v.int && !v.nan && v.lo >= -(2 ** 52) && v.hi <= 2 ** 52
       let gain = false
       for (const [node, v] of floor.vals) if (nrWord(v) && storedAsIs.has(node) && !sized(storedAsIs.get(node))) { gain = true; break }
