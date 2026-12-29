@@ -3927,3 +3927,14 @@ Every unmerged head of the lane is in tools/own/branches-2026-12-23.bundle (15 h
           sod      open: libsodium. Read as far as the 64-bit halves; rebased on fields once that is checked.
           an2, lens, dx, bh, pb   open, as the pin landing left them. subscript's heads: landed as 10.8.10.
 ```
+
+## Branches of the fields landing (2026-12-29)
+
+```
+          fields   the sixty-eight commits and the record. Goes when main's battery on them has ended, with loops, r1, nx3, bl and p15d, which went into it, and the fields-pre* names.
+          empty    landed ahead of it. Can be removed.
+          watr11, ring, arms   next, each to land on its own: watr 5.13.11; the bindings split ahead of the inliner; a branch over known layouts emitted once.
+          order, dead   landed. Can be removed.
+          sod      open: libsodium. Its 64-bit halves are read; to be rebased on main and landed in pieces.
+          an2, lens, dx, bh, pb   open, as the dead landing left them.
+```
