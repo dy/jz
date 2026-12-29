@@ -61,7 +61,7 @@
 import { SPAN_BINARY, spanBinary } from './span.js'
 import { NR_NONE, nrPoint, nrInts, nrReals, nrValue, nrJoin, nrEqual, nrBinary, nrUnary, nrMath, nrReal, nrHull } from './num-range.js'
 import { powRuntime } from '../prepare/math-kernel.js'
-import { MUTATE_OPS, EXACT_MATH, extractParams, isBrand, returnExprs, isBlockBody, lazyWrite, ACCESSOR_GET, ACCESSOR_SET, BIND, CLASS_T, TYPEOF, isNumberGuard, typeofPredicate, canonicalKeyOrder, schemaKey, isArrayIndexKey, layoutView, ENUM_DATA, isTdzDecl, spreadExclusions, some, onEveryPath, REFS_THROUGH_ARROWS, STATIC_BASE, T as SEP, nodeEqual, hasOwnContinue, isSpread, siteArgs, regexGroups } from '../ast.js'
+import { MUTATE_OPS, FLIPPED, NEGATED, EXACT_MATH, extractParams, isBrand, returnExprs, isBlockBody, lazyWrite, ACCESSOR_GET, ACCESSOR_SET, BIND, CLASS_T, TYPEOF, isNumberGuard, typeofPredicate, canonicalKeyOrder, schemaKey, isArrayIndexKey, layoutView, ENUM_DATA, isTdzDecl, spreadExclusions, some, onEveryPath, REFS_THROUGH_ARROWS, STATIC_BASE, T as SEP, nodeEqual, hasOwnContinue, isSpread, siteArgs, regexGroups } from '../ast.js'
 import { encodeTypedElemAux, TYPED_ELEM_CODE, TYPED_ELEM_VIEW_FLAG, TYPED_ELEM_ANY_VIEW_FLAG, ctorFromElemAux, intElemSpan, TYPED_ELEM_BIGINT_FLAG, DATA_VIEW_FLAG, PTR } from '../../layout.js'
 import { ITER_RECORD_KEYS } from '../std/iter-helpers.js'
 import { PROMISE_KEYS } from '../std/async.js'
@@ -1320,8 +1320,6 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
   // test, and an order's arm clamps the hull at its constant or one past it, which the round
   // after the jump records as a step of its own.
   const stops = new Map()
-  const FLIPPED = { '<': '>', '>': '<', '<=': '>=', '>=': '<=' }
-  const NEGATED = { '<': '>=', '>=': '<', '>': '<=', '<=': '>', '===': '!==', '!==': '===', '==': '!=', '!=': '==' }
   const literalInt = (e) => Array.isArray(e) && e[0] == null && Number.isInteger(e[1]) ? e[1] : Array.isArray(e) && e[0] === 'u-' && e.length === 2 && Array.isArray(e[1]) && e[1][0] == null && Number.isInteger(e[1][1]) ? -e[1][1] : null
   const stopsOf = (name, i) => {
     let per = stops.get(name)
@@ -1330,7 +1328,7 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
     const f = funcByName.get(name), param = paramNamesOf(f)[i], out = new Set()
     const walk = (n) => {
       if (!Array.isArray(n) || n[0] === '=>' || n[0] === 'str') return
-      if (n.length === 3 && NEGATED[n[0]] !== undefined) {
+      if (n.length === 3 && NEGATED.has(n[0])) {
         const k = n[1] === param ? literalInt(n[2]) : n[2] === param ? literalInt(n[1]) : null
         if (k !== null) out.add(k)
       }
@@ -6555,12 +6553,12 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
   }
   const narrows = (c, when) => {
     let op = c[0], x = c[1], k = c[2]
-    if (typeof x !== 'string') { if (typeof k !== 'string') return; x = c[2]; k = c[1]; op = FLIPPED[op] ?? op }
+    if (typeof x !== 'string') { if (typeof k !== 'string') return; x = c[2]; k = c[1]; op = FLIPPED.get(op) }
     const key = keyOf(x), at = key === null || callAssigned(key) ? null : spanOf(k)
     if (!at || at[0] !== at[1]) return
     const nums = numRangeOf(x)
     if (!nums || !nums.int || !Number.isFinite(nums.lo) || !Number.isFinite(nums.hi)) return
-    if (!when) op = NEGATED[op]
+    if (!when) op = NEGATED.get(op)
     const K = at[0]
     let lo = nums.lo, hi = nums.hi
     if (op === '<') hi = Math.min(hi, K - 1)
@@ -6755,7 +6753,7 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
     }
     const numeric = numericProofs(c, when, isNumberHere)
     if (numeric.size) for (const name of numeric) refineName(name, bitOf(K.NUMBER))
-    if (c.length === 3 && NEGATED[op] !== undefined) narrows(c, when)
+    if (c.length === 3 && NEGATED.has(op)) narrows(c, when)
     // `Array.isArray(x)`: an array where it holds, anything else where it fails
     if (op === '()' && c[1] === 'Array.isArray' && c.length === 3) {
       const mask = when ? bitOf(K.ARRAY) : TAGS & ~bitOf(K.ARRAY)

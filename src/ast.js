@@ -371,6 +371,10 @@ export const lazyWrite = (n) => Array.isArray(n) && (n[0] === '??' || n[0] === '
 
 export const RELATIONAL_OPS = new Set(['<', '<=', '>', '>='])
 export const EQUALITY_OPS = new Set(['==', '!=', '===', '!=='])
+/** A comparison with its sides changed over (`a < b` is `b > a`). */
+export const FLIPPED = new Map([['<', '>'], ['<=', '>='], ['>', '<'], ['>=', '<='], ['==', '=='], ['!=', '!='], ['===', '==='], ['!==', '!==']])
+/** The comparison that holds where one fails: of an order, where neither side is NaN. */
+export const NEGATED = new Map([['<', '>='], ['<=', '>'], ['>', '<='], ['>=', '<'], ['==', '!='], ['!=', '=='], ['===', '!=='], ['!==', '===']])
 /** Relational and equality operators: each always yields a boolean. */
 export const COMPARE_OPS = new Set([...RELATIONAL_OPS, ...EQUALITY_OPS])
 

@@ -2696,6 +2696,30 @@ test('integral loops: a fractional stride keeps the loop, a scan the head its lo
   ok(!names('phase').some(n => n.includes(`${T}stride`)), 'no word for a fractional stride')
 })
 
+test('integral loops: a test spelled either way round, negated or not, takes the one copy', () => {
+  // (`!(i >= n)` is `i < n` where neither is NaN, which the copy's guard holds: read so only for a bare counter on
+  // the left, a scan written `!(n <= i)` or `!(i + 1 >= n)` lost its copy, and its lanes with it)
+  const GROUPS = [
+    ['i < n', 'n > i', '!(i >= n)', '!(n <= i)'], ['i <= n', 'n >= i', '!(i > n)', '!(n < i)'],
+    ['i + 1 < n', 'n > i + 1', '!(i + 1 >= n)', '!(n <= i + 1)'], ['i < n - 1', '!(i >= n - 1)', '!(n - 1 <= i)'], ['i + k < n', '!(i + k >= n)', '!(n <= i + k)'],
+  ]
+  const DOWN = [['i >= n', 'n <= i', '!(i < n)', '!(n > i)'], ['i > n', 'n < i', '!(i <= n)', '!(n >= i)']]
+  const up = [c => `for (let i = 0; ${c}; i++) b[i] = a[i] * 2`, c => `let i = 0; while (true) { if (!(${c})) break; b[i] = a[i] * 2; i++ }`]
+  const down = [c => `for (let i = 63; ${c}; i--) b[i] = a[i] * 2`, c => `let i = 63; while (${c}) { b[i] = a[i] * 2; i-- }`]
+  const src = (loop) => `const a = new Float64Array(64), b = new Float64Array(64)
+for (let i = 0; i < 64; i++) a[i] = i * 0.5 - 7
+export let run = (n, k) => { b.fill(0); { ${loop} } let s = 0; for (let i = 0; i < 64; i++) s = s * 3 % 1009 + b[i]; return s }`
+  const shape = (w) => [w.match(/\(loop/g)?.length, /v128/.test(w)].join()
+  for (const [groups, heads] of [[GROUPS, up], [DOWN, down]]) for (const cs of groups) for (const head of heads) for (const optimize of levels(2, 'speed')) {
+    let first = null
+    for (const c of cs) {
+      const m = jzWat(src(head(c)), { optimize }), want = oracle(src(head(c))).run, f = m.fresh().exports.run
+      if (!onWasi() && !belowOpt(2)) { const s = shape(m.wat); is(s, first ??= s, `${head(c)} at ${optimize}: the loops and lanes of ${cs[0]}`) }
+      for (const n of [0, 1, 7, 7.5, 64, 70, -1, -0]) for (const k of [0, 3]) is(f(n, k), want(n, k), `${head(c)} at ${optimize}: n ${n}, k ${k}`)
+    }
+  }
+})
+
 test('integral loops: a stride cursor enters tested, an accumulator by a stride keeps the loop', () => {
   // `t` enters a run of a whole stride where the loop as written left it after a run of
   // a fractional one (`o.k * i`, 0.5 at i = 1); `s += step` indexes nothing, a word of it buys nothing

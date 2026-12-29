@@ -23,11 +23,13 @@
  *   - A step of a binding and at once its remainder by a number, `x += v; x %= m`
  *     (`x = x % m`), is the remainder of the sum, `x = (x + v) % m`: the wrap in
  *     its one form, the sum in the dividend where its readers look for it.
- *   - A loop test with a counter on the right and none on the left is mirrored:
- *     `n > i` is `i < n`. Converting a Number calls nothing, so the order of the
- *     two conversions cannot be seen.
+ *   - A loop test with the counter it moves on the right, at a constant offset or
+ *     as it is, and none on the left is mirrored: `n > i` is `i < n`, `n > i + 1` is
+ *     `i + 1 < n`. Converting a Number calls nothing, so the order of the two
+ *     conversions cannot be seen.
  *   - `while (true) { if (c) break; B }` is `while (!c) B`, `for (;;)` alike.
- *   - `!(a >= b)` is `a < b` where neither side can be NaN (`3 >= NaN` is false).
+ *   - `!(a >= b)` is `a < b` where neither side can be NaN (`3 >= NaN` is false),
+ *     `!(a === b)` is `a !== b` whatever they hold, `!(a || b)` is `!a && !b`.
  *   - A `for` counting an integer up by one, declared by the loop from an integer
  *     literal, tested against a constant B: `i <= B` is `i < floor(B) + 1`, and
  *     `i !== B` is `i < B` where B is an integer at or above the start.
@@ -55,15 +57,13 @@
  *
  * @module normalize
  */
-import { MUTATE_OPS, RELATIONAL_OPS, EQUALITY_OPS, REFS_THROUGH_ARROWS, T, noted, copyLoc, collectAssignedNames, collectParamName, extractParams, isReassigned, refsName } from './ast.js'
+import { MUTATE_OPS, RELATIONAL_OPS, EQUALITY_OPS, FLIPPED, NEGATED, REFS_THROUGH_ARROWS, T, noted, copyLoc, collectAssignedNames, collectParamName, extractParams, isReassigned, refsName } from './ast.js'
 import { constNumExpr } from './static.js'
 import { ctx } from './ctx.js'
 import { K, tagOf, NULL_BITS } from './summary/kind.js'
 
-const MIRROR = new Map([['<', '>'], ['<=', '>='], ['>', '<'], ['>=', '<=']])
 // (a Number's result of these is an integer of 32 bits, whatever the operands hold)
 const WORD_OPS = new Set(['|', '&', '^', '<<', '>>', '>>>', '~'])
-const NEGATE = new Map([['<', '>='], ['<=', '>'], ['>', '<='], ['>=', '<']])
 // (the arithmetic an assignment compounds, `x op= v`. A word operation's is written out before this,
 // `x = x | v`, by prepare: the one form of those. A remainder keeps both spellings: its compound and
 // its binary operator are two emitters still, each the faster on some divisor)
@@ -151,7 +151,12 @@ export function numberNames(body, outer = () => null, params = []) {
 const forms = (isNumber, valueOf, isReal = isNumber, written = null) => {
   const value = (n) => num(n) ?? (typeof n === 'string' ? valueOf(n) : null)
   const counter = (n) => typeof n === 'string' && isNumber(n) && valueOf(n) == null && (!written || written.has(n))
-  const notNaN = (n) => typeof n === 'string' && isReal(n) || value(n) != null && !Number.isNaN(value(n))
+  const finite = (n) => { const k = value(n); return k != null && Number.isFinite(k) }
+  const notNaN = (n) => typeof n === 'string' && isReal(n) || value(n) != null && !Number.isNaN(value(n)) ||
+    isArr(n) && n.length === 3 && (n[0] === '+' || n[0] === '-') && (notNaN(n[1]) && finite(n[2]) || finite(n[1]) && notNaN(n[2]))
+  /** The counter a side of a test reads, as it is or at a constant offset; else null. */
+  const counterOf = (n) => counter(n) ? n : !isArr(n) || n.length !== 3 || n[0] !== '+' && n[0] !== '-' ? null
+    : counter(n[1]) && value(n[2]) != null ? n[1] : n[0] === '+' && counter(n[2]) && value(n[1]) != null ? n[2] : null
 
   /** The amount a statement steps a name by, else null. */
   const stepBy = (s) => {
@@ -184,23 +189,24 @@ const forms = (isNumber, valueOf, isReal = isNumber, written = null) => {
     if (op === (k > 0 ? '+=' : '-=') && num(v) === Math.abs(k)) return s
     return note(s, [k > 0 ? '+=' : '-=', x, [null, Math.abs(k)]])
   }
-  const test = (c) => {
+  /** The test of a loop, read for truth; `moves(name)`: the loop's step or body writes the name. */
+  const test = (c, moves) => {
     if (!isArr(c)) return c
     const op = c[0]
-    if ((op === '&&' || op === '||') && c.length === 3) { c[1] = test(c[1]); c[2] = test(c[2]); return c }
+    if ((op === '&&' || op === '||') && c.length === 3) { c[1] = test(c[1], moves); c[2] = test(c[2], moves); return c }
     if (op === '!' && c.length === 2) {
       const x = c[1]
-      return isArr(x) && x.length === 3 && NEGATE.has(x[0]) && notNaN(x[1]) && notNaN(x[2]) ? test(note(c, [NEGATE.get(x[0]), x[1], x[2]])) : c
+      if (!isArr(x) || x.length !== 3) return c
+      if (x[0] === '&&' || x[0] === '||') return test(note(c, [x[0] === '&&' ? '||' : '&&', ['!', x[1]], ['!', x[2]]]), moves)
+      return EQUALITY_OPS.has(x[0]) || NEGATED.has(x[0]) && notNaN(x[1]) && notNaN(x[2]) ? test(note(c, [NEGATED.get(x[0]), x[1], x[2]]), moves) : c
     }
-    return c.length === 3 && MIRROR.has(op) && counter(c[2]) && !counter(c[1]) && !isReassigned(c[1], c[2]) ? note(c, [MIRROR.get(op), c[2], c[1]]) : c
+    const right = c.length === 3 && FLIPPED.has(op) ? counterOf(c[2]) : null
+    if (right == null || !moves(right) || isReassigned(c[1], right)) return c
+    const left = counterOf(c[1])
+    return left != null && moves(left) ? c : note(c, [FLIPPED.get(op), c[2], c[1]])
   }
   return { step, test }
 }
-
-/** A test in the one form where `isNumber` holds its names Numbers, never NaN:
- *  a versioned copy whose guard holds them so (plan/integral-loops.js).
- *  Rewrites `c` in place where it can. */
-export const normalTest = (c, isNumber, valueOf = () => null) => forms(isNumber, valueOf).test(c)
 
 /** Rewrite `node`, a statement tree, into the one loop form. */
 export function normalize(node, isNumber, valueOf = () => null, isReal = isNumber, lengthOf = () => false) {
@@ -245,7 +251,7 @@ export function normalize(node, isNumber, valueOf = () => null, isReal = isNumbe
     // (a countdown in a `for`'s test, from its own declaration, wherever the loop stands)
     const down = n[0] === 'for' && n[3] == null && n[1] != null ? stepTest(n[2]) : null
     if (down) countdown(n, n[1], down)
-    if (n[at] != null) n[at] = test(n[at])
+    if (n[at] != null) n[at] = test(n[at], (x) => isReassigned(n[body], x) || n[0] === 'for' && isReassigned(n[3], x))
     if (n[0] === 'for') { visit(n[1]); n[3] = steps(n[3]); counted(n) }
     visit(n[at])
     n[body] = stmt(n[body])
@@ -294,7 +300,7 @@ export function normalize(node, isNumber, valueOf = () => null, isReal = isNumbe
     let cmp = '!==', K = 0, st = c
     if (isArr(c) && c.length === 3) {
       let [op, a, b] = c
-      if (constNumExpr(a, valueOf) != null) { const t = a; a = b; b = t; op = MIRROR.get(op) ?? op }
+      if (constNumExpr(a, valueOf) != null) { const t = a; a = b; b = t; op = FLIPPED.get(op) ?? op }
       cmp = op === '!=' ? '!==' : op; K = constNumExpr(b, valueOf); st = a
       if (K == null || !Number.isInteger(K) || Math.abs(K) >= 2 ** 52 || !(cmp === '>' || cmp === '>=' || cmp === '!==')) return null
     }

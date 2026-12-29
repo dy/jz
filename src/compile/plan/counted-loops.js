@@ -41,7 +41,7 @@
  */
 
 import { ctx } from '../../ctx.js'
-import { T, MUTATE_OPS, COMPARE_OPS, TRY, numberGuard, hasOwnContinue, some, walkAst, stmtList, cloneNode, noted, extractParams, collectParamName, collectParamNames, nodeEqual, callNode } from '../../ast.js'
+import { T, MUTATE_OPS, COMPARE_OPS, RELATIONAL_OPS, FLIPPED, TRY, numberGuard, hasOwnContinue, some, walkAst, stmtList, cloneNode, noted, extractParams, collectParamName, collectParamNames, nodeEqual, callNode } from '../../ast.js'
 import { frameNode, frameRoots } from '../../function.js'
 import { closureCensus } from '../loop-model.js'
 import { freshId } from '../../ir.js'
@@ -591,7 +591,6 @@ const stepDown = (n) => {
   const post = Array.isArray(n) && n[0] === 'postfix' && n.length === 2, dec = post ? n[1] : n
   return Array.isArray(dec) && dec[0] === '--' && dec.length === 2 && typeof dec[1] === 'string' ? [dec[1], post] : null
 }
-const MIRROR = new Map([['<', '>'], ['<=', '>='], ['>', '<'], ['>=', '<=']])
 /**
  * The test of a loop that counts down, read over integers: `{ i, B, rel, met, stepped }`, the loop going round
  * while `i rel B`, the counter read as its step left it.
@@ -604,10 +603,10 @@ const MIRROR = new Map([['<', '>'], ['<=', '>='], ['>', '<'], ['>=', '<=']])
  */
 const downTest = (test) => {
   let op = '!==', a = test, B = lit(0)
-  if (Array.isArray(test) && test.length === 3 && (MIRROR.has(test[0]) || test[0] === '!==' || test[0] === '!=')) {
+  if (Array.isArray(test) && test.length === 3 && (RELATIONAL_OPS.has(test[0]) || test[0] === '!==' || test[0] === '!=')) {
     op = test[0]; a = test[1]; B = test[2]
     // (a step on the right of its test; a counter alone there src/normalize.js has turned round)
-    if (stepDown(B)) { a = test[2]; B = test[1]; op = MIRROR.get(op) ?? op }
+    if (stepDown(B)) { a = test[2]; B = test[1]; op = FLIPPED.get(op) }
   }
   const s = stepDown(a)
   if (!s) return typeof a === 'string' && (op === '>' || op === '>=') ? { i: a, B, rel: op, met: false, stepped: false } : null

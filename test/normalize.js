@@ -309,6 +309,26 @@ test('normalize: once kinds are known, a counter declared from a parameter is in
   }
 })
 
+test('normalize: a test turned round, negated or both is the one test, its counter at an offset or not', () => {
+  const src = (loop) => `const a = new Float64Array(64)\nexport let f = (k, n) => { let s = 0; ${loop} s += a[i]; return s }`
+  // (the constants where they are used: a pool numbers them in the order the source reads them)
+  for (const optimize of ownedLevels(2, 'speed').map(level => ({ level, poolFloats: false, hoistConstantPool: false }))) for (const [canon, spellings] of [
+    ['for (let i = k; i + 1 < n; ++i)', ['for (let i = k; n > i + 1; ++i)']],
+    ['for (let i = k; i - 1 <= n; ++i)', ['for (let i = k; n >= i - 1; ++i)']],
+    ['for (let i = 0; i + 1 < 9; ++i)', ['for (let i = 0; 9 > i + 1; ++i)', 'for (let i = 0; !(i + 1 >= 9); ++i)', 'for (let i = 0; !(9 <= i + 1); ++i)']],
+    ['for (let i = 0; i < 9 && a[i] !== n; ++i)', ['for (let i = 0; !(i >= 9 || a[i] === n); ++i)', 'for (let i = 0; !(9 <= i || a[i] === n); ++i)', 'for (let i = 0; !(!(i < 9) || a[i] === n); ++i)']],
+    // (an equality is told apart from its negation whatever the two hold)
+    ['for (let i = 0; i !== n; ++i)', ['for (let i = 0; n !== i; ++i)', 'for (let i = 0; !(i === n); ++i)', 'for (let i = 0; !(n === i); ++i)']],
+    // (the counter the loop moves is the one on the left, another loop's on the right)
+    ['for (let j = 0; j < 5; ++j) for (let i = 0; i < j; ++i)', ['for (let j = 0; j < 5; ++j) for (let i = 0; j > i; ++i)', 'for (let j = 0; 5 > j; ++j) for (let i = 0; !(j <= i); ++i)']],
+  ]) {
+    const want = wat(src(canon), { optimize })
+    for (const s of spellings) ok(wat(src(s), { optimize }) === want, `${s} compiles as ${canon} at ${optimize.level}`)
+  }
+  // (a side that may be NaN keeps its negation: `!(i >= n)` goes round where `i < n` does not)
+  ok(wat(src('for (let i = k; !(i >= n); ++i)'), { optimize: 0 }) !== wat(src('for (let i = k; i < n; ++i)'), { optimize: 0 }), 'a bound of any Number')
+})
+
 // Programs on the edges, each against Node at every level.
 const CASES = [
   // a step and its remainder, fused: a phase from any start, a remainder by zero and by a fraction, a string's sum
@@ -323,6 +343,13 @@ const CASES = [
   // the test its one exit: a copy over the bound's word reads `i < n` (plan/integral-loops.js), the loop as written the rest
   ['export let f = (n) => { let i = 0, s = 0; while (true) { if (i >= n) break; s += i * 2; i++ } return s }', [10, 3.5, -1, 0, '7', 47.5]],
   ['export let f = (n) => { const a = new Float64Array(16); let i = 0; while (true) { if (i >= n) break; a[i] = i + 0.5; i++ } let s = 0; for (let k = 0; k < 16; k++) s += a[k]; return s }', [16, 3.5, -2, 0, '9']],
+  // the counter at an offset of either side, a NaN bound among the rest; two exits read as one test
+  ['export let f = (n) => { let s = 0; for (let i = 0; n > i + 1; i++) s += i; for (let i = 9; n <= i - 2; i--) { s += i; if (i < -20) break } return s }', [10, 3.5, -1, 0, NaN, Infinity > 1 ? 47.5 : 0]],
+  ['export let f = (n) => { const a = [3, 1, 4, 1, 5, 9, 2, 6]; let i = 0, s = 0; while (true) { if (i >= 8 || a[i] === n) break; s = s * 10 + a[i]; i++ } return s * 10 + i }', [4, 9, 7, NaN, 3, 6]],
+  ['export let f = (n) => { const a = [3, 1, 4, 1, 5, 9, 2, 6]; let i = 0, s = 0; while (!(i >= n || a[i] === 9)) { s = s * 10 + a[i]; i++ } return s * 10 + i }', [4, 8, 2.5, 0, -1]],
+  ['export let f = (n) => { const a = [3, 1, 4, 1]; let i = 0, s = 0; while (!(i >= 4 && s >= n)) { s += a[i & 3]; i++; if (i > 90) break } return s * 100 + i }', [4, 30, -1, NaN]],
+  // a side that writes the counter stays where it is written
+  ['export let f = (n) => { let i = 0, s = 0; while ((i = i + 1) + n > i) { s += i; if (i > 9) break } return s * 100 + i }', [1, 0, -1, 2.5]],
   // a flipped test over a string bound converts it, either way round
   ['export let f = (n) => { let s = 0; for (let i = 0; n > i; i -= -1) s += i; return s }', [5, '5', 2.5, NaN]],
   // a left side that calls: it reads after the counter now, and writes nothing the test reads

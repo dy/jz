@@ -18,7 +18,7 @@
  * @module type/interval-proof
  */
 import {
-  I32_MIN, I32_MAX, isI32, isReassigned, MUTATE_OPS, ASSIGN_OPS as WRITE_OPS,
+  I32_MIN, I32_MAX, isI32, isReassigned, MUTATE_OPS, FLIPPED, NEGATED, ASSIGN_OPS as WRITE_OPS,
   stmtList, walkAst, some, someDeep, REFS_THROUGH_ARROWS, REFS_IN_EXPR, refsName, callArgs, alwaysLeaves, collectAssignedNames, effectiveWriteValue, nodeEqual,
 } from '../ast.js'
 import { ctx, getFactStore } from '../ctx.js'
@@ -104,10 +104,6 @@ const memberNumbers = (e, slot) => {
 // The one integer a value is, or null; whether a pair is inside one word.
 const point = (v) => v && v.int && !v.nan && v.lo === v.hi ? v.lo : null
 const inWord = (h) => h != null && h[0] >= I32_MIN && h[1] <= I32_MAX
-// The test that holds where one failed, NaN aside.
-const NEGATED = { '<': '>=', '<=': '>', '>': '<=', '>=': '<', '===': '!==', '!==': '===' }
-// (a comparison read with its sides changed over)
-const FLIPPED = { '<': '>', '<=': '>=', '>': '<', '>=': '<=', '===': '===', '!==': '!==' }
 // Initializer roots whose true result can carry range facts through a named const.
 const RANGE_GUARD_OPS = new Set(['&&', '<', '<=', '>', '>=', '===', '!=='])
 
@@ -569,7 +565,7 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     if (!Array.isArray(c) || c.length !== 3) return null
     let [op, l, r] = c
     // (a step of a name on the right of a constant, `0 < i--`: the comparison read the other way)
-    if (FLIPPED[op] && steppedOf(r) && !steppedOf(l) && constNum(l)) { const t = l; l = r; r = t; op = FLIPPED[op] }
+    if (FLIPPED.has(op) && steppedOf(r) && !steppedOf(l) && constNum(l)) { const t = l; l = r; r = t; op = FLIPPED.get(op) }
     // rhs: a literal or module constant, a body-known value (`xi >= ww`, or a
     // RANGE-valued name — `child < end` inside the extract loop, where end is
     // the enclosing downward iv: the sound bound is the range's op-side
@@ -612,7 +608,7 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     const known = valueOf(l)
     // (a name of known numbers against a number: `==` is `===` there, no conversion to run)
     if (known && (op === '==' || op === '!=')) op = op === '==' ? '===' : '!=='
-    if (assigned.length && NEGATED[op] && R.int && R.lo === R.hi) notePoint(l, R.lo - bias)
+    if (assigned.length && NEGATED.has(op) && R.int && R.lo === R.hi) notePoint(l, R.lo - bias)
     const v = known ?? (seedUnknown && !bias ? fullI32Range(l) : null)
     if (!v) return null
     if (bias) {
@@ -623,7 +619,7 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     if (negate) {
       // (a NaN on the right fails the test whatever the name holds)
       if (relational && R.nan) return null
-      op = NEGATED[op]
+      op = NEGATED.get(op)
       if (!op) return null
     }
     // A test of `<` and the like failing leaves a NaN; `!==` holding does, and `===` where both

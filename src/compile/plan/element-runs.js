@@ -39,7 +39,7 @@
  * @module compile/plan/element-runs
  */
 import { ctx } from '../../ctx.js'
-import { T, ASSIGN_OPS, TRY, TYPEOF, copyNode, noted, nodeKey, callNode, walkAst } from '../../ast.js'
+import { T, ASSIGN_OPS, RELATIONAL_OPS, FLIPPED, TRY, TYPEOF, copyNode, noted, nodeKey, callNode, walkAst } from '../../ast.js'
 import { freshId } from '../../ir.js'
 import { copyLoop, versionLoops } from './versions.js'
 import { K, tagOf, core, isNullable } from '../../summary/kind.js'
@@ -234,7 +234,6 @@ const slope = (e, i) => e === i ? 1 : typeof e === 'string' || literal(e) ? 0
   : e[0] === '+' ? slope(e[1], i) + slope(e[2], i) : e[0] === '-' ? slope(e[1], i) - slope(e[2], i)
   : literal(e[1]) ? e[1][1] * slope(e[2], i) : slope(e[1], i) * e[2][1]
 const subst = (e, map) => typeof e === 'string' ? map.get(e) ?? e : isArr(e) && e[0] != null ? e.map((c, i) => i ? subst(c, map) : c) : e
-const FLIPPED = { '<': '>', '<=': '>=', '>': '<', '>=': '<=' }
 /** How far `s` moves a name, where it moves one by one: 1, -1, or 0. */
 const unit = (s) => !isArr(s) || typeof s[1] !== 'string' ? 0 : isUnitIncrement(s, s[1]) ? 1 : isUnitDecrement(s, s[1]) ? -1 : 0
 /** The counters of a loop of `steps`, or null: `way`, how each steps a round (1, -1, or 0 for a name its head
@@ -243,7 +242,7 @@ const unit = (s) => !isArr(s) || typeof s[1] !== 'string' ? 0 : isUnitIncrement(
  *  value; `apart`, the two its test keeps apart, the lesser first. A last value may be half a round on, which
  *  leaves an index of one step a round where it was. */
 const countersOf = (init, test, steps) => {
-  if (init != null && (!isArr(init) || init[0] !== 'let') || !isArr(test) || !FLIPPED[test[0]]) return null
+  if (init != null && (!isArr(init) || init[0] !== 'let') || !isArr(test) || !RELATIONAL_OPS.has(test[0])) return null
   const first = new Map(), way = new Map(), outer = []
   for (let k = 1; init != null && k < init.length; k++) { const d = init[k]; if (!isArr(d) || d[0] !== '=' || typeof d[1] !== 'string') return null; first.set(d[1], d[2]); way.set(d[1], 0) }
   for (const s of steps) {
@@ -257,7 +256,7 @@ const countersOf = (init, test, steps) => {
   for (const [n, e] of first) if (e !== n && !outside(e)) return null
   // the counter the test holds below its end, or above it, and that end's own value
   let [op, x, y] = test
-  if (!way.get(x)) { [x, y] = [y, x]; op = FLIPPED[op] }
+  if (!way.get(x)) { [x, y] = [y, x]; op = FLIPPED.get(op) }
   if (!way.get(x) || way.get(x) > 0 !== (op[0] === '<')) return null
   const strict = op.length === 1, ahead = way.get(x), less = (e, by) => by === 0 ? e : [by < 0 ? '+' : '-', e, [null, Math.abs(by)]]
   const last = new Map(), meets = typeof y === 'string' && way.get(y) === -ahead

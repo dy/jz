@@ -3,7 +3,7 @@
  * @module analyze-scans
  */
 
-import { ASSIGN_OPS, COMPARE_OPS, MUTATE_OPS, TRY, commaList, effectiveWriteValue, ACCESSOR_GET, ACCESSOR_SET, collectAssignedNames, collectParamName, collectParamNames, extractParams, classifyParam, PARAM_DEFAULT, isBlockBody, REFS_IN_EXPR, refsName, some, T, isLiteralStr, walkAst, isReassigned, takeScratchMap, releaseScratchMap, I32_MIN, I32_MAX } from '../ast.js'
+import { ASSIGN_OPS, COMPARE_OPS, FLIPPED, MUTATE_OPS, TRY, commaList, effectiveWriteValue, ACCESSOR_GET, ACCESSOR_SET, collectAssignedNames, collectParamName, collectParamNames, extractParams, classifyParam, PARAM_DEFAULT, isBlockBody, REFS_IN_EXPR, refsName, some, T, isLiteralStr, walkAst, isReassigned, takeScratchMap, releaseScratchMap, I32_MIN, I32_MAX } from '../ast.js'
 import { ctx, getFactStore } from '../ctx.js'
 import {
   staticObjectProps, staticArrayElems, staticIndexKey, staticValue, intExprRange, NO_VALUE,
@@ -291,11 +291,10 @@ const COMPARE_NULLISH = [USE.COMPARE, undefined, undefined, undefined, undefined
 const COMPARE_MISS = [USE.COMPARE, undefined, undefined, undefined, undefined, undefined, false, undefined, true]
 const GUARDED_STEP = [USE.REASSIGN, undefined, undefined, undefined, undefined, undefined, undefined, undefined, true]
 const isNumLit = (e) => Array.isArray(e) && e[0] == null && typeof e[1] === 'number'
-const FLIP = { '<': '>', '<=': '>=', '>': '<', '>=': '<=' }
 // How `x op k` (the name on the left when `left`) answers for undefined and
 // for zero: 2 when both are false, 1 when both agree otherwise, 0 when they differ.
 const missClass = (op, left, k) => {
-  const o = left ? op : FLIP[op] ?? op
+  const o = left ? op : FLIPPED.get(op) ?? op
   if (o === '>') return k >= 0 ? 2 : 0
   if (o === '>=') return k > 0 ? 2 : 0
   if (o === '<') return k <= 0 ? 2 : 0

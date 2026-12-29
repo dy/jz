@@ -230,7 +230,7 @@
 import { ctx } from '../../ctx.js'
 import { frameNode } from '../../function.js'
 import { includeModule } from '../../autoload.js'
-import { T, I32_MIN, I32_MAX, MUTATE_OPS, TRY, TYPEOF, REFS_THROUGH_ARROWS, numberGuard, some, walkAst, cloneNode, extractParams, collectParamName, isReassigned, callArgs, refsName, nodeKey, nodeEqual, callNode, alwaysLeaves } from '../../ast.js'
+import { T, I32_MIN, I32_MAX, MUTATE_OPS, FLIPPED, NEGATED, TRY, TYPEOF, REFS_THROUGH_ARROWS, numberGuard, some, walkAst, cloneNode, extractParams, collectParamName, collectAssignedNames, isReassigned, callArgs, refsName, nodeKey, nodeEqual, callNode, alwaysLeaves } from '../../ast.js'
 import { freshId } from '../../ir.js'
 import { cloneWithSubst } from '../../type.js'
 import { collectBindings, nodeSize, landing } from './common.js'
@@ -239,7 +239,6 @@ import { occursOutside } from './counted-loops.js'
 import { closureCensus } from '../loop-model.js'
 import { isExported } from '../func-exports.js'
 import { constIntExpr, counterInit, forCounterRange, intExprRange, int32, nameShift } from '../../static.js'
-import { normalTest } from '../../normalize.js'
 import { isExactDivision, markExactDivisions, scanIntervalIdx } from '../../type/interval-proof.js'
 import { enterActiveFunction, restoreActiveFunction } from '../active-function.js'
 import { nrWord } from '../../summary/num-range.js'
@@ -500,19 +499,19 @@ const wordSteps = (root, words, stepped) => {
  *  enters from a literal or a name no declaration after its own may write (its
  *  start is read past them), and neither the steps moved nor the other
  *  declarations read it. `{ wrap, loop }`, or null for any other loop. */
-/** A loop's negated test in the one form where its names are Numbers (`!(i >= n)` is
- *  `i < n`): { loop, at, orig, test }, else null. */
+/** A loop's negated test in the one form where neither of its sides is NaN (`!(i >= n)` and `!(n <= i)`
+ *  are `i < n`): { loop, at, orig, test }, else null. */
 const negatedTest = (loop) => {
-  const at = loop[0] === 'for' ? 2 : 1, orig = loop[at]
-  if (!Array.isArray(orig) || orig[0] !== '!') return null
+  const at = loop[0] === 'for' ? 2 : 1, orig = loop[at], c = Array.isArray(orig) && orig[0] === '!' ? orig[1] : null
+  if (!Array.isArray(c) || c.length !== 3 || !BOUND_TESTS.has(c[0])) return null
   // (where the test is the loop's one exit: a loop that breaks too, an escape or a search, has no
   // trips for the copy to count, and as written it stays the escape vectorizer's, which reads one
   // inner loop where a copy makes two: optimize/vectorize/divergent-escape.js)
   if (some(loop[loop.length - 1], n => n[0] === 'break' || n[0] === 'return' || n[0] === 'throw')) return null
-  const names = new Set()
-  walkAst(orig, { enter: (n) => { for (let i = 1; i < n.length; i++) if (typeof n[i] === 'string') names.add(n[i]) } })
-  const test = normalTest(cloneNode(orig), (x) => names.has(x))
-  return Array.isArray(test) && BOUND_TESTS.has(test[0]) && test.length === 3 ? { loop, at, orig, test } : null
+  const written = collectAssignedNames(loop, new Set())
+  const moves = (e) => typeof e === 'string' ? written.has(e) : Array.isArray(e) && e.some((x, i) => i > 0 && moves(x))
+  const op = NEGATED.get(c[0]), a = cloneNode(c[1]), b = cloneNode(c[2])
+  return { loop, at, orig, test: moves(b) && !moves(a) ? [FLIPPED.get(op), b, a] : [op, a, b] }
 }
 
 const canonicalHead = (loop, view, shared) => {
@@ -2183,9 +2182,6 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
       for (const h of hs) walkAst(h, { enter: n => { if (n[0] === '()') { walkAst(n[2], { enter: m => { for (const x of m) take(x) } }); return false } for (const x of n) take(x) } })
     }
     // a test's refinement of a name's hull in the arm it holds in
-    const CMP = { '<': '<', '<=': '<=', '>': '>', '>=': '>=', '===': '===', '==': '===' }
-    const FLIP = { '<': '>', '<=': '>=', '>': '<', '>=': '<=', '===': '===' }
-    const NEG = { '<': '>=', '<=': '>', '>': '<=', '>=': '<', '!==': '===', '!=': '===' }
     const refine = (c, truth) => {
       if (!Array.isArray(c)) return
       const op = c[0]
@@ -2193,10 +2189,10 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
       if (/&&$/.test(op) && c.length === 3) { if (truth) { refine(c[1], true); refine(c[2], true) } return }
       if (/\|\|$/.test(op) && c.length === 3) { if (!truth) { refine(c[1], false); refine(c[2], false) } return }
       if (c.length !== 3) return
-      let o = truth ? CMP[op] : NEG[op]
-      if (!o) return
+      let o = truth ? op : NEGATED.get(op)
+      if (!BOUND_TESTS.has(o) && o !== '===' && o !== '==') return
       let [, x, y] = c
-      if (!(typeof x === 'string' && env.has(x))) { if (!(typeof y === 'string' && env.has(y))) return; [x, y] = [y, x]; o = FLIP[o] }
+      if (!(typeof x === 'string' && env.has(x))) { if (!(typeof y === 'string' && env.has(y))) return; [x, y] = [y, x]; o = FLIPPED.get(o) }
       // (an integer's bound is the next integer within; a float's, the bound itself)
       const int = isIntName(x), b = int ? hullOf(y) : floatHull(y)
       if (!b) return
@@ -2683,10 +2679,13 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
       if (!seenTests.has(k)) { seenTests.add(k); wordTests.push(t) }
     }
     if (!names.length && !heldDivisors.length && !numbers.length && !present.length && !counterBound && !cursors.size && !wraps.length && !box) continue
-    // (each side of a test read in the one form a word of the copy: the bound its rounding, in range by the guard,
-    // a name an int32 by its test or entering as a literal; else the loop again, as written)
-    const word = (e) => e === counterBound?.name || typeof e === 'string' && (names.includes(e) || counters.includes(e)) || Array.isArray(e) && e[0] == null && Number.isFinite(e[1])
-    if (trial && !(word(trial.test[1]) && word(trial.test[2]))) { retried.add(loops[k][0]); k--; continue }
+    // (each side of a test read in the one form a word of the copy, or a sum or difference of two: a name an int32
+    // by its test or entering as a literal, a literal, the counter of a `for` whose bound the guard holds in range,
+    // and that bound, whatever computes it; else the loop again, as written)
+    const iv = counterBound?.testAt === 2 ? loop[1][1][1] : null
+    const word = (e) => typeof e === 'string' ? e === iv || names.includes(e) || counters.includes(e) : Array.isArray(e) && e[0] == null && Number.isFinite(e[1])
+    const side = (e) => word(e) || Array.isArray(e) && (e[0] === '+' || e[0] === '-') && e.length === 3 && word(e[1]) && word(e[2])
+    if (trial && !(side(trial.test[1]) && (counterBound?.testAt === trial.at || side(trial.test[2])))) { retried.add(loops[k][0]); k--; continue }
     // A Number the copy writes gets a name of its own too: a local has one
     // representation, and the original loop keeps the float values the copy
     // does not. The copy's own declarations also get fresh names. Fixed
