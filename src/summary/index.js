@@ -1306,19 +1306,19 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
   // the next round's calls) and reads a parameter's own hull from the round
   // before, so a bound flows through a chain of calls; a hull still changing
   // after three rounds (a recursion feeding its own argument, two functions
-  // trading bounds) goes on to a stop or two and opens for good past them
-  // (settleArgs), so the fixpoint ends. A function the host
+  // trading bounds) goes on to a stop, then to the word's ends, and opens for
+  // good past those (settleEntry), so the fixpoint ends. A function the host
   // or a closure table may call takes anything: its hull is never asked for
   // (query.js paramRangesOf).
   const argRanges = new Map()   // function name → { ranges: ([lo, hi] | null)[] }, the settled hulls of the last round
   const roundArgs = new Map()    // reusable buffers for the next round's arguments
   const argumentEntries = []     // same entries, in insertion order, without per-round Map iterator pairs
   let argumentRound = 0
-  // A position whose hull moves: how often, whether it went on past what its calls handed it (`ahead`: to a
-  // constant the function tests it against, or to the word's end, `word`), what they handed it last (`given`,
-  // and `ints` of it), whether it came back to that.
-  const moving = new Map()       // function name → ({ moves, ahead, word, given, ints, back } | null)[]
-  const STOP_AT = 3, WORD_AT = 7, OPEN_AT = 10   // the moves that take a hull to such a constant, to the word's end, and that open it
+  // A position whose hull moves: how often, whether it went on to a constant the function tests it against
+  // (`stop`), what its calls handed it last (`given`, and `ints` of it).
+  const moving = new Map()       // function name → ({ moves, stop, given, ints } | null)[]
+  let wentBack = false           // whether the hulls went back to that (settleArgs)
+  const STOP_AT = 3, WORD_AT = 5, OPEN_AT = 100   // the moves that take a hull to such a constant and to the word's end, and the mark of an open one
   const opened = (name, i) => moving.get(name)?.[i]?.moves >= OPEN_AT
   // The constants a function's own tests compare a parameter with, ascending: where a moving
   // hull may stop. A hull that ends at an equality's constant is left one short of it by the
@@ -1439,16 +1439,18 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
     }
     argumentRound++
     if (changed) return
-    // Nothing moved: a hull wider than what its calls hand it goes back to that, once, for they hand on no more from less.
+    // Nothing moved: a hull wider than what its calls hand it goes back to that, for they hand on no more from less.
+    // One round more reads the narrower ones; what that one narrows in its turn holds without another.
+    let back = false
     for (const [name, own] of moving) {
       const at = argRanges.get(name)
       if (at) for (let i = 0; i < own.length; i++) {
         const m = own[i]
-        if (!m?.given || !at.ranges[i] || m.back || sameHull(m.given, at.ranges[i]) && m.ints === at.ints[i]) continue
-        at.ranges[i] = m.given; at.ints[i] = m.ints; m.back = true
-        changed = intervalsMoved = true
+        if (!m?.given || !at.ranges[i] || sameHull(m.given, at.ranges[i]) && m.ints === at.ints[i]) continue
+        at.ranges[i] = m.given; at.ints[i] = m.ints; back = true
       }
     }
+    if (back && !wentBack) wentBack = changed = intervalsMoved = true
   }
   const settleEntry = (entry) => {
     const name = entry.name, n = entry.ranges.length
@@ -1469,7 +1471,7 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
       if (sameHull(r, p) && !(r && ints !== last.ints[i])) { last.ints[i] = ints; continue }
       changed = intervalsMoved = true
       if (!own) moving.set(name, own = entry.ranges.map(() => null))
-      if (!m) m = own[i] = { moves: 0, ahead: false, word: false, given, ints: entry.ints[i], back: false }
+      if (!m) m = own[i] = { moves: 0, stop: false, given, ints: entry.ints[i] }
       m.moves++
       if (r !== null && p !== null) {
         // A hull still moving at its third round is a recursion feeding its own argument
@@ -1478,17 +1480,16 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
         const grown = r
         if (m.moves === STOP_AT) {
           const at = stopsOf(name, i), lo = r[0] < p[0] ? at.filter(v => v <= grown[0]).pop() : undefined, hi = r[1] > p[1] ? at.find(v => v >= grown[1]) : undefined
-          if (lo !== undefined || hi !== undefined) { r = [lo ?? r[0], hi ?? r[1]]; m.ahead = true }
+          if (lo !== undefined || hi !== undefined) { r = [lo ?? r[0], hi ?? r[1]]; m.stop = true }
         }
         // One that moves on past the rounds such a test takes, in this function or in one it hands the argument
-        // to, goes to the word's own end and may stay there (`f(i + 1)` under `i < n` with n any word, an
-        // argument handed on as it came or made a word); one that moves on from there opens, as does one of
-        // fractions, which no word holds, a round past the constants.
-        const inWord = ints > 0 && grown[0] >= WORD_MIN && grown[1] <= WORD_MAX
-        if (m.moves >= (m.word && inWord ? OPEN_AT : ints > 0 || m.ahead ? WORD_AT : STOP_AT + 1)) {
-          r = inWord && !m.word ? [grown[0] < p[0] ? WORD_MIN : grown[0], grown[1] > p[1] ? WORD_MAX : grown[1]] : null
-          if (r) m.word = m.ahead = true
-          else m.moves = OPEN_AT
+        // to (whose hull stops at its third move: what it hands back is this one's fourth), goes to the word's own end and may stay there (`f(i + 1)` under `i < n` with n any word, an
+        // argument handed on as it came or made a word), the end that moves alone; one that moves on from there
+        // opens, as does one of fractions, which no word holds. (What such a hull stood at before is no loss: where
+        // its calls hand it less once nothing moves, it goes back to that, settleArgs.)
+        if (m.moves >= (m.stop ? WORD_AT + 1 : WORD_AT)) {
+          r = ints > 0 && grown[0] >= WORD_MIN && grown[1] <= WORD_MAX ? [grown[0] < p[0] ? WORD_MIN : grown[0], grown[1] > p[1] ? WORD_MAX : grown[1]] : null
+          if (r === null) m.moves = OPEN_AT
         }
       }
       last.ranges[i] = r; last.ints[i] = ints
