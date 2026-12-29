@@ -202,6 +202,7 @@ const ASKED = [
   ['dyn_', 'a property read by a key or off a shape that did not resolve'],
   ['ext_', 'an operation on what may be the host\'s object'],
   ['typed_', 'an element of a value of no known kind or width'],
+  ['key_read', 'an element of a value of no known kind or width'],
   ['to_num', 'a value of no known kind read as a number'],
   ['to_str', 'a value of no known kind read as a string'],
   ['cmp', 'a comparison of two values of no known kind'],

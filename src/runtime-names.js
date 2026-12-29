@@ -13,7 +13,7 @@
  *  a key or off a shape the compiler does not know; an element of a value of no known kind, or
  *  of a typed array of no known width; a conversion, a comparison or a truth test of a value of
  *  no known kind; an operation on what may be the host's object. */
-export const DYNAMIC_HELPER = /^\$__(?:dyn_|ext_|typed_idx|typed_get_idx|typed_set_idx|to_num|to_str|cmp$|eq$|is_truthy|is_str_key|key_eq|arr_prop)/
+export const DYNAMIC_HELPER = /^\$__(?:dyn_|ext_|typed_idx|typed_get_idx|typed_set_idx|key_read|to_num|to_str|cmp$|eq$|is_truthy|is_str_key|key_eq|arr_prop)/
 
 export const IT_OPEN = 'jz_iter$__it_open', IT_STEP = 'jz_iter$__it_step', IT_SKIP = 'jz_iter$__it_skip',
   IT_REST = 'jz_iter$__it_rest', IT_CLOSE = 'jz_iter$__it_close'

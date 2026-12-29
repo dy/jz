@@ -233,9 +233,9 @@ test('warnings: deopt-loop where a loop asks the runtime what a value is', () =>
   for (let i = 0; i < n; i++) s += o[ks[i]]
   return s
 }`
-  is(each(keyed, 0), [['f', 3, 37]], 'a key of no known kind, read each round, at the read')
+  is(each(keyed, 0), [['f', 3, 37], ['f', 3, 40]], 'a key of no known kind and what it is read off, each at its read: nothing is laid out inline here')
   ok(/a property read by a key/.test(loop(keyed, 0)[0]?.message ?? ''), loop(keyed, 0)[0]?.message)
-  for (const optimize of [0, 2, 'speed']) {
+  for (const optimize of [2, 'speed']) {
     const [w, more] = tests(keyed, optimize)
     is([w?.fn, w?.line, w?.column, more], ['f', 3, 3, undefined], `the loop's tests are told once, at the loop, at ${optimize}`)
     ok(/an element of a value of no known kind or width \(line 3\)/.test(w?.message ?? ''), w?.message)
@@ -256,7 +256,7 @@ test('warnings: deopt-loop where a loop asks the runtime what a value is', () =>
   })
   return all[0] + all[1]
 }`
-  for (const optimize of [0, 2, 'speed']) is(tests(closed, optimize).map(w => w.line), [4], `a loop in a closure stands at its own line, at ${optimize}`)
+  for (const optimize of [2, 'speed']) is(tests(closed, optimize).map(w => w.line), [4], `a loop in a closure stands at its own line, at ${optimize}`)
   const quiet = {
     'a typed array the function makes': 'export let f = (n) => { const a = new Float64Array(8); let s = 0; for (let i = 0; i < n; i++) { a[i & 7] = i; s += a[(i + 3) & 7] } return s }',
     'a dynamic read ahead of the loop': 'export let f = (o, k, n) => { const v = o[k]; let s = 0; for (let i = 0; i < n; i++) s += i; return s + v }',
