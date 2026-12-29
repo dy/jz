@@ -2,7 +2,7 @@
 // point's coordinates, each answering what Node answers: values of the copies' own and shared ones, tests of each
 // copy's and of the pass's, inner loops that gather a window, indices clamped or one pass's own, elements read and
 // written in place, a slot apart from their like, copies that differ in one place (another operator, constant, slot or
-// order). Strips run one copy for all where they are alike (src/optimize/vectorize/reroll.js); the counts leave part of
+// order), a statement they share that reads one copy's local. Strips run one copy for all where they are alike (src/optimize/vectorize/reroll.js); the counts leave part of
 // a strip, and the arrays may be one.
 import test from 'tst'
 import { population, sampled } from './_population.js'
@@ -50,7 +50,11 @@ const program = (seed) => {
   const mid = lines.flatMap(l => l.mid ?? [])
   if (mid.length) parts.push(g.chance(0.4) ? `if (m > 1) { ${mid.join('; ')} }` : g.chance(0.4) ? `if (i & 1) { ${mid.join('; ')} }` : mid.join('; '))
   if (of.form === 3) parts.push(`for (let k = 0; k < ${g.pick(['5', '5', 'm', '3'])}; k++) { const v = (${g.pick([`near(i + k - 2, n)`, `i + k`])}) * ${M}${row}; ${lines.map(l => l.trip).join('; ')} }`)
-  parts.push(...lines.map(l => l.body))
+  // (what one copy's local gives all of them, and a local beside them)
+  const own = mkRng(seed * 7919), t = [1, 2, 3, 5].includes(of.form) ? `t${own.int(M)}` : null, given = t && own.chance(0.15)
+  if (given) parts.push(`const u = ${t} * 2`)
+  parts.push(...lines.map((l, j) => given ? l.body.replace(/^(.*) = ([^;]*)$/, float ? '$1 = $2 + u' : '$1 = ($2) + u | 0') : l.body))
+  if (t && own.chance(0.15)) parts.push(own.pick([`l += ${t}`, `l = ${t}`, `l = Math.max(l, ${t})`]))
   if (g.chance(0.15)) parts.push(g.pick(['l += i', 'l = x', 'if (i > 2) l = 7']))
   return { name: `copies ${seed}`, args: ARGS, src: `${HEAD}\nexport let f = (n, m, g) => { init(); let l = 0; for (let i = ${g.pick(['0', '0', '1'])}; i < n; i++) { ${parts.filter(Boolean).join('; ')} } ${TAIL} }` }
 }

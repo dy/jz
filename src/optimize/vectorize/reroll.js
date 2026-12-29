@@ -4,7 +4,6 @@
 //
 //   Larsen and Amarasinghe, "Exploiting superword level parallelism with multimedia instruction sets", PLDI 2000: the
 //   statements side by side, found from their stores back.
-import { walkAst } from '../../ast.js'
 import { byCounter, difference, index } from '../address.js'
 import { setsIn } from './nest.js'
 import { isArr } from './node-utils.js'
@@ -135,9 +134,7 @@ export function rerolled(list, { places, alike, sets, defs }, types, iv, lane, a
   }
   const once = (list) => list.flatMap(s => !isArr(s) ? [s] : owner.has(s) ? owner.get(s) ? [] : [first(s)] : s[0] === 'loop' ? [once(s)] : s[0] === 'if' ? [[s[0], s[1], ...s.slice(2).map(once)]] : [s])
   const out = once(list)
-  // (what the copies share reads none of theirs but by the first's name)
-  let own = true
-  for (const s of out) walkAst(s, { enter: n => { if (n[0] === 'local.get' && copy.get(n[1]) > 0) own = false } })
-  for (const name of common) if (copy.has(name)) own = false
-  return own ? { m, list: out, of, copy } : null
+  // What the copies share reads no local of theirs, the first's neither: a lane of it is each copy's
+  const apart = (n) => !isArr(n) || (n[0] === 'local.get' ? !copy.has(n[1]) : owner.has(n) || n.every(apart))
+  return list.every(apart) && ![...common].some(name => copy.has(name)) ? { m, list: out, of, copy } : null
 }
