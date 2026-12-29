@@ -278,3 +278,20 @@ test('a last call of a large function, joined to nothing, stays a tail call', ()
     export let f = (x, y) => total(x, y, 3)`
   is(selfCalls(joined, 'total', off), 0, 'joined to an answer: a loop, whose depth no stack bounds')
 })
+
+// A function that answers an array of fixed length answers its elements, a result each: no block a round or a splice makes holds them.
+test('a function of several results calls itself: its answers are the host\'s', () => {
+  const rows = [
+    `const rec = (n, a) => { if (n > 0) { const [p, q] = rec(n - 1, a + n); return [p, q] } return [a, a * 2] }`,
+    `const rec = (n, a) => { if (n > 0) { const [p, q] = rec(n - 1, a + n); return [q, p + 1] } return [a, a * 2] }`,
+    `const rec = (n, a) => { if (n <= 0) return [a, 1]; return rec(n - 1, a + n) }`,
+    `const rec = (n, a) => { if (n <= 0) return [a, 1]; const l = rec(n - 2, a), r = rec(n - 1, a + 1); return [l[0] + r[1], r[0] - l[1]] }`,
+    `const rec = (n, a) => { let s = 0; for (let i = 0; i < 2 && n > 0; i++) { const [p] = rec(n - 1, a + i); s += p } return [s + a, n, s] }`,
+    `const rec = (n, a) => { if (n <= 0) return [a, 1n]; const [p, q] = rec(n - 1, a * 0.5); return [p + n, q * 2n] }`,
+  ]
+  for (const row of rows) for (const optimize of ['speed', ...levels(0, 2, 3, 'size')]) {
+    const src = `${row}\nexport let f = (n, a) => { const t = rec(n, a), [p, q] = rec(n + 1, a + 1); return t.join() + ':' + p + ':' + q }`
+    const got = jz(src, { optimize }).exports, host = oracle(src)
+    for (const [n, a] of [[0, 1], [1, 2], [5, 0.5], [8, -3]]) is(got.f(n, a), host.f(n, a), `O${optimize} f(${n}, ${a}) of ${row}`)
+  }
+})

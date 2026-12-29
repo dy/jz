@@ -48,7 +48,7 @@ export function loopRecursion(fn, cfg) {
   let result = null, plain = true
   for (let i = 2; i < at; i++) {
     const d = fn[i]
-    if (d[0] === 'result') { result = d; if (d.length !== 2) plain = false }
+    if (d[0] === 'result') { if (result || d.length !== 2) plain = false; result = d }
     else if (d[0] === 'param' || d[0] === 'local') { (d[0] === 'param' ? params : locals).push(d); taken.add(d[1]); if (d.length !== 3 || d[2] === 'v128') plain = false }
   }
   const isSelf = (n) => isArr(n) && (n[0] === 'call' || n[0] === 'return_call') && n[1] === self

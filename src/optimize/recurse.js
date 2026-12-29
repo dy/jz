@@ -76,7 +76,7 @@ export function spliceRecursion(fn, facts) {
   for (let i = 2; i < at; i++) {
     const d = fn[i]
     if (d[0] === 'param' || d[0] === 'local') { bound.push(d); if (d.length !== 3 || d[2] === 'v128') whole = false }
-    else if (d[0] === 'result') { result = d; if (d.length !== 2) whole = false }
+    else if (d[0] === 'result') { if (result || d.length !== 2) whole = false; result = d }
   }
   const read = (n, held) => {
     const op = n[0], mine = op === 'call' && n[1] === self
