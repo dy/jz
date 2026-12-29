@@ -95,6 +95,7 @@
 import { T, NONE, OP_NUM, intern, text, walk, node, str, num, push, clone, insertAfter, remove, fromWat } from '../ir/tape.js'
 import { T as MARK } from '../ast.js'
 import { hostName } from '../function.js'
+import { DBG_INVARIANTS, assertReleased } from '../debug.js'
 
 // JZ_DEBUG_POISON=1: a rewound frame overwrites what it frees, so a pointer
 // kept into it reads all ones where it would read what the freed block held
@@ -844,8 +845,9 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
       if (T.op[n] !== CALL || text(T.a[n]) !== REUSES) return
       let got = null, many = false
       walk(T.next[T.a[n]], (m) => { const s = opText(m); if (s === 'local.get') { if (got !== null) many = true; got = text(T.a[m]) } else if (s === 'call' || s === 'global.get' || s?.endsWith('.load')) many = true })
-      const ty = got === null ? null : types.get(got)
-      if (many || got === null || !(ty === 'f64' || ty === 'i64' || ty === 'i32')) plain = false
+      if (!many && got === null) return   // (a constant: the binding held none)
+      const ty = types.get(got)
+      if (many || !(ty === 'f64' || ty === 'i64' || ty === 'i32')) plain = false
       else out.set(got, ty)
     })
     return plain ? out : null
@@ -887,7 +889,7 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
         for (const [name, ty] of carried) { const z = node(intern(ty + '.const')); push(z, num(0)); const set = node(LOCAL_SET); push(set, str(name)); push(set, z); insertAfter(parents.get(r) ?? f, at, set); at = set }
         if (DBG_POISON) poisoned.push([r, parents.get(r) ?? f, mark])
       }
-      else { drop(r); report?.(name, 'loop: ' + (rec == null ? 'no record' : loopNode === undefined ? 'no loop' : tape !== null ? 'tape: ' + tape : carried === null ? 'a table kept from the iteration before' : 'no allocation')) }
+      else { if (DBG_INVARIANTS && tape !== null) assertReleased(name, tape); drop(r); report?.(name, 'loop: ' + (rec == null ? 'no record' : loopNode === undefined ? 'no loop' : tape !== null ? 'tape: ' + tape : carried === null ? 'a table kept from the iteration before' : 'no allocation')) }
     }
     for (const s of saves) if (!keepLocals.has(text(T.a[s]))) drop(s)
   }

@@ -120,7 +120,7 @@
  * @module compile/analyze/frame-effects
  */
 import { ASSIGN_OPS, ACCESSOR_GET, ACCESSOR_SET, RELATIONAL_OPS, isFunctionNode, isBlockBody, returnExprs, walkAst, extractParams, isReassigned, lazyWrite, takeScratchMap, releaseScratchMap, takeScratchSet, releaseScratchSet } from '../../ast.js'
-import { K, tagOf, hasTag, tagsOf, valOf, core, kindOfVal, bitOf, NULL_BITS, NUMBER_OPS } from '../../summary/kind.js'
+import { K, tagOf, hasTag, tagsOf, valOf, core, kindOfVal, mayName, bitOf, NULL_BITS, NUMBER_OPS } from '../../summary/kind.js'
 import { TO_PRIMITIVE, accessorName, holdsAccessors, runsImplicitly, runsHeldAccessor, runsConversion, runsNothing, primitiveKind, primitiveElements, mayBeTyped } from '../../evaluation-effects.js'
 import { ctx } from '../../ctx.js'
 import { frameRoots } from '../../function.js'
@@ -756,7 +756,7 @@ function census(scopeView, roots, declRoots, params, typedParams = NO_NAMES, con
   // A receiver the emitter cannot read again it keeps as it is evaluated (`kept`, emit/dispatch.js).
   const store = (recv, heap, grows, numeric = false, arg = false, asked = false, keyed = false) => {
     recv = receiverOf(recv)
-    if (freshLocal(recv) || freshInit(recv) || madeHere(recv)) return
+    if (madeNow(recv)) return
     outer()
     // a typed array takes numbers in place: nothing grows, nothing is held
     if (numeric && typedRecv(recv)) return
@@ -766,6 +766,21 @@ function census(scopeView, roots, declRoots, params, typedParams = NO_NAMES, con
     if (grows) { if (!olderName(recv)) youngGrowth = true; escape('grows ' + spell(recv), kind, { grows: arg ? false : recv, kept, keyed }) }
     if (heap) escape('heap value into ' + spell(recv), kind, { asked, kept, older: olderName(recv) && !(numeric && mayBeTyped(view, recv)) })
     recvOf = was
+  }
+  const madeNow = (recv) => freshLocal(recv) || freshInit(recv) || madeHere(recv)
+  // What the runtime files in a table of its own, which stands longer than the call: a member beside an
+  // array's elements or a record's slots, a layout JSON.parse meets first. Its write lowers the flag where
+  // it is made (link reads it off the runtime's text), so a frame waits for the flag; a loop's rounds
+  // cannot be given back without a look at the table, which a compaction takes.
+  const filed = (why) => { if (!conditional) return verdict(why); out.flagged = true; out.siteWhy ??= why }
+  // Whether the member `key` of storage made here, a name or (`computed`) an expression, stands in that table.
+  const beside = (recv, key, computed) => {
+    recv = receiverOf(recv)
+    if (!madeNow(recv)) return false
+    const k = recvKind(recv), t = k == null ? K.ANY : tagOf(core(k))
+    if (t === K.HASH) return false
+    if (computed && t !== K.OBJECT) return mayName(view?.kindOfExpr(key) ?? -1)
+    return computed || key !== 'length' && !fixedSlot(view, recv, key)
   }
   const anyHeap = (list) => list.some(v => mayCarryFreshHeap(view, v))
   // A value the receiver of the store `n` held already, read off it by the
@@ -837,6 +852,7 @@ function census(scopeView, roots, declRoots, params, typedParams = NO_NAMES, con
     if (runsGetters(name)) return unknownCall('accessor ' + name)
     if (!SCALAR_CALLEES.test(name)) allocates()
     const i = callbackArg(name), list = argList(args)
+    if (name === 'JSON.parse' && !(isArr(list[0]) && list[0][0] === 'str')) filed('a layout of JSON.parse')
     if (i != null && list[i] !== undefined) callback(list[i], name)
     if (TYPED_FROM.test(name)) { if (list[0] !== undefined) convertElements(list[0]) }
     else if (!NON_CONVERTING.test(name)) list.forEach((a, j) => { if (j !== i) convert(a) })
@@ -1017,6 +1033,7 @@ function census(scopeView, roots, declRoots, params, typedParams = NO_NAMES, con
         const fns = accessorFunctions(target[2], target[1], target[2] + ACCESSOR_SET)
         if (fns === null) unknownCall('accessor ' + target[2]); else reaches(fns)
         // a slot of a layout the summary knows is written in place; any other property may take storage
+        if (beside(target[1], target[2], false)) filed('a member beside the slots of ' + spell(target[1]))
         if (scratch && isName(target[1]) && decl.has(target[1])) outer()
         else store(target[1], stored && !(plain && heldBy(target[1], val, n)), !fixedSlot(view, target[1], target[2]), false, false, asked)
       } else if (isArr(target) && target[0] === '[]') {
@@ -1037,6 +1054,7 @@ function census(scopeView, roots, declRoots, params, typedParams = NO_NAMES, con
         // stored is, whatever the value, and a table with room for the entry allocates
         // nothing to tell the growth by (`keyed`: its check asks the key the store inserted).
         const keyed = !lit && mayCarryFreshHeap(view, target[2])
+        if (beside(recv, lit ? target[2][1] : target[2], !lit)) filed('a member beside the elements of ' + spell(recv))
         store(recv, stored && !(plain && heldBy(recv, val, n)), grows, !lit, false, asked, keyed)
         if (plain && mayBeTyped(view, recv)) convert(val)   // a typed element store converts its value
       } else if (isArr(target) && target[0] === '{}') {
@@ -1052,6 +1070,7 @@ function census(scopeView, roots, declRoots, params, typedParams = NO_NAMES, con
       const recv = flat ? t : member ? t[1] : t
       if (!member) escape('delete')
       else if (!freshLocal(recv)) escape('delete', readable(recv) ? SITE.RECV : SITE.ZERO, { older: olderName(recv) })
+      else if (tagOf(core(recvKind(recv) ?? -1)) !== K.HASH) filed('delete')
       walkExpr(recv)
       if (flat) walkExpr(n[2])
       else if (member && t[0] === '[]') walkExpr(t[2])
