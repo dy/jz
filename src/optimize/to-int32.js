@@ -156,7 +156,7 @@ const lower = (n, s) => {
 // 1.5·2^52 read as bits is one: exact for those, while a fraction rounds, and
 // NaN, ±Infinity and anything past ±2^51 leave a word no conversion maps back
 // to x. The word itself stays the element's index only where the test holds
-// (every read of it a `select` on the test's own local).
+// (every read the test's word reaches a `select` on the local the test's answer is in).
 const sameRead = (a, b) => isArr(a) && isArr(b) && b[0] === 'local.get' && (a[0] === 'local.get' || a[0] === 'local.tee') && a[1] === b[1]
 const keyTest = n => {
   if (!isArr(n) || n[0] !== 'f64.eq' || n.length !== 3) return null
@@ -194,13 +194,32 @@ const exactKeys = fn => {
     for (const c of n) walk(c, n)
   }
   for (let i = 2; i < fn.length; i++) walk(fn[i], fn)
-  // (a word and its test's local travel together, loop copies included: every
-  // write of either is such a test, and every read of the word selects on it)
-  const paired = (word, held) => held != null &&
-    writes.get(word).every(w => tests.some(t => t.word === word && t.held === held && t.holder === w)) &&
-    writes.get(held).every(w => tests.some(t => t.word === word && t.held === held && w[2] === t.test)) &&
-    (reads.get(word) ?? []).every(([, p]) => p?.[0] === 'select' && p[1]?.[0] === 'local.get' && p[1][1] === word && p[3]?.[0] === 'local.get' && p[3][1] === held)
-  for (const t of tests) if (t.word == null || paired(t.word, t.held))
+  const reached = (asked, by) => {
+    const past = new Map(asked.map(n => [n, NONE]))
+    if (by.length) liveSeq(fn, NONE, new Map(), new Map(), past, new Set(by))
+    return past
+  }
+  // A word and its test's local travel together, loop copies included: every write of either is such a test, and
+  // every read of the word selects on it. Where watr gave either's slot to another value too, as far as the writes
+  // reach: no test's word comes to another read, and nothing else written to the local to a select of the pair.
+  const pairs = new Map()
+  const paired = (word, held) => {
+    const known = pairs.get(word)?.get(held)
+    if (known !== undefined) return known
+    const own = tests.filter(t => t.word === word && t.held === held), words = own.map(t => t.holder), answers = own.map(t => t.test)
+    const by = [], strays = writes.get(held).filter(w => !answers.includes(w[2]))
+    for (const [r, p] of reads.get(word) ?? []) {
+      const select = p?.[0] === 'select' && p[1] === r && p[3]?.[0] === 'local.get' && p[3][1] === held
+      if (!select) by.push(r)
+      else if (strays.length) by.push(p[3])
+    }
+    const past = reached([...words, ...strays], by)
+    const ok = words.every(w => !past.get(w).has(word)) && strays.every(w => !past.get(w).has(held))
+    if (!pairs.has(word)) pairs.set(word, new Map())
+    pairs.get(word).set(held, ok)
+    return ok
+  }
+  for (const t of tests) if (t.word == null || t.held != null && paired(t.word, t.held))
     t.holder[t.at] = ['i32.wrap_i64', ['i64.reinterpret_f64', ['f64.add', t.x, MAGIC()]]]
   // A checked access's wide key (emit/dispatch.js emitIndex): `w = trunc(x)`,
   // tested by `convert(w) == x` and met against the length in i64, its word
@@ -220,12 +239,7 @@ const exactKeys = fn => {
     for (const [r, p] of reads.get(w)) if (!tested.includes(r) && p?.[0] !== 'i32.wrap_i64' && !(p?.[0] === 'i64.lt_u' && p[1] === r)) others.push(r)
   }
   if (!words.length) return
-  const reached = (by) => {
-    const past = new Map(words.map(n => [n, NONE]))
-    if (by.length) liveSeq(fn, NONE, new Map(), new Map(), past, new Set(by))
-    return past
-  }
-  const tested = reached(checks), other = reached(others)
+  const tested = reached(words, checks), other = reached(words, others)
   for (const n of words) if (tested.get(n).has(n[1]) && !other.get(n).has(n[1]))
     n[2] = ['i64.sub', ['i64.reinterpret_f64', ['f64.add', n[2][1], MAGIC()]], ['i64.const', '0x4338000000000000']]
 }

@@ -380,3 +380,50 @@ test('index words: a typed element in a key sum may miss, and its NaN keys no el
     for (const [x, C] of [[1, 1.5], [3, 1.5], [6, 1], [2, 0.5], [120, 1.5]]) ok(Object.is(g(x, C), host.g(x, C)), `O${optimize} g(${x}, ${C}): ${g(x, C)} for ${host.g(x, C)}`)
   }
 })
+
+// A key of unknown range is an element's index where its word converts back to it, and a
+// word that does not names none: the word needs no exact truncation past the test
+// (optimize/to-int32.js exactKeys). watr gives the word and the answer slots other values
+// use too, so the proof goes by what each write reaches, not by the slot's every use.
+test('index words: each key of a function takes the short word, whatever its slot held before', () => {
+  const src = `let xs = [1.5, 2.5, 3.5, 4.5], ys = [5, 6, 7, 8]
+    export let pick = (i, j, k) => { let s = 0; const a = xs[i]; if (a > 2) s = xs[j] + ys[k]; else s = ys[j] - xs[k]; return s + ys[i] }
+    export let swap = (i, j) => { const a = xs[i], b = xs[j]; xs[i] = b; xs[j] = a; return a - b * 2 }`
+  const text = wat(src, { optimize: { level: 'speed', poolFloats: false } })
+  for (const f of ['pick', 'swap']) {
+    const body = funcWat(text, f)
+    ok(/6755399441055744/.test(body) && !/i64\.trunc_sat_f64_s/.test(body), `${f}: no key keeps the 64-bit truncation`)
+  }
+  for (const optimize of levels(0, 2, 'speed', 'size')) {
+    const got = jz(src, { optimize }).exports, host = oracle(src)
+    for (const x of [1, 3, ...EDGES]) for (const [y, z] of [[0, 1], [x, 2], [2, x], [x, x]]) {
+      is(got.pick(x, y, z), host.pick(x, y, z), `O${optimize} pick(${x}, ${y}, ${z})`)
+      // (a store under a key that is no index would add a property)
+      if (Number.isInteger(x) && x >= 0 && x < 4) is(got.swap(x, z & 3), host.swap(x, z & 3), `O${optimize} swap(${x}, ${z & 3})`)
+    }
+  }
+})
+
+test('index words: a key whose word or answer is read elsewhere keeps the exact truncation', async () => {
+  const key = (x) => `(local.set $h (f64.eq (f64.convert_i32_s (local.tee $w (i32.wrap_i64 (i64.trunc_sat_f64_s ${x})))) ${x}))`
+  const X = '(local.get $x)', Y = '(local.get $y)', PICK = '(select (local.get $w) (i32.const -1) (local.get $h))'
+  const rows = [
+    // [name, body, whether the short word is right]
+    ['two keys in one slot', `${key(X)} (local.set $r ${PICK}) ${key(Y)} (i32.add (local.get $r) (i32.mul ${PICK} (i32.const 3)))`, true],
+    ['the slots held others before', `(local.set $w (i32.const 7)) (local.set $h (local.get $w)) (local.set $r (i32.add (local.get $w) (local.get $h))) ${key(X)} (i32.add (local.get $r) ${PICK})`, true],
+    ['the slots hold others after', `${key(X)} (local.set $r ${PICK}) (local.set $w (i32.const 5)) (local.set $h (i32.const 1)) (i32.add (local.get $r) (i32.add (local.get $w) (local.get $h)))`, true],
+    ['the word is read bare', `${key(X)} (local.set $r ${PICK}) (i32.add (local.get $r) (local.get $w))`, false],
+    ['the word is read bare on one path', `${key(X)} (local.set $r ${PICK}) (if (local.get $c) (then (local.set $w (i32.const 5)))) (i32.add (local.get $r) (local.get $w))`, false],
+    ['the answer is another\'s where the word is read', `${key(X)} (local.set $r ${PICK}) (local.set $h (i32.const 1)) (i32.add (local.get $r) ${PICK})`, false],
+    ['the answer is another\'s on one path', `${key(X)} (if (local.get $c) (then (local.set $h (i32.const 1)))) ${PICK}`, false],
+    ['a loop brings the word round to a bare read', `(loop $l (local.set $r (i32.add (local.get $r) (local.get $w))) ${key(X)} (local.set $r (i32.add (local.get $r) ${PICK})) (local.set $c (i32.sub (local.get $c) (i32.const 1))) (br_if $l (i32.gt_s (local.get $c) (i32.const 0)))) (local.get $r)`, false],
+  ]
+  for (const [name, body, short] of rows) {
+    const text = `(module (func (export "f") (param $x f64) (param $y f64) (param $c i32) (result i32) (local $w i32) (local $h i32) (local $r i32) ${body}))`
+    const run = async (ir) => (await WebAssembly.instantiate(compileWat(ir))).instance.exports.f
+    const lowered = guardToInt32(parseWat(text), true), left = (JSON.stringify(lowered).match(/i64\.trunc_sat_f64_s/g) || []).length
+    is(left === 0, short, `${name}: ${short ? 'the short word' : 'the exact truncation'}`)
+    const got = await run(lowered), exact = await run(parseWat(text))
+    for (const x of EDGES) for (const [y, c] of [[2, 0], [x / 2, 1], [0.5, 2]]) is(got(x, y, c), exact(x, y, c), `${name}: ${x}, ${y}, ${c}`)
+  }
+})
