@@ -614,22 +614,25 @@ function stripDeadLateData(module, lazySpans, staticSpan, records) {
     const cover = []
     for (let i = 0; i < recs.length; i += 3) cover.push(recs[i], recs[i + 1])
     const covered = mergeRanges(cover)
-    // The 4-aligned words the segments hold in [lo, hi). Data is never folded:
-    // a word names a literal by its exact pointer, past a header of 4, 8 or 16
-    // bytes (a string's length, an interned string's hash too, an array's).
+    // The 4-aligned words of [lo, hi), read off the memory the segments lay out:
+    // a segment starts and ends at a byte that is not zero (compile/index.js
+    // leaves a run of zeros out), which may be inside a pointer's word. Data is
+    // never folded: a word names a literal by its exact pointer, past a header of
+    // 4, 8 or 16 bytes (a string's length, an interned string's hash too, an array's).
+    let top = 0
+    for (let si = 0; si < segs.length; si++) top = Math.max(top, segs[si].base + segs[si].bytes.length)
+    const laid = new Uint8Array(top + 3)
+    for (let si = 0; si < segs.length; si++) laid.set(segs[si].bytes, segs[si].base)
     const held = new Uint8Array(limit + 1)
     let fresh = 0
     const words = (lo, hi, unowned) => {
-      for (let si = 0; si < segs.length; si++) {
-        const base = segs[si].base, bytes = segs[si].bytes
-        let a = Math.max(lo, base)
-        const end = Math.min(hi, base + bytes.length)
-        a += (4 - a % 4) % 4
-        for (; a + 4 <= end; a += 4) {
-          if (unowned && (inRanges(covered, a) || inRanges(hardR, a))) continue
-          const i = a - base, w = bytes[i] + bytes[i + 1] * 256 + bytes[i + 2] * 65536 + bytes[i + 3] * 16777216
-          if (w <= limit && !held[w]) { held[w] = 1; fresh++ }
-        }
+      const end = Math.min(hi, top)
+      for (let a = lo + (4 - lo % 4) % 4; a < end; a += 4) {
+        const w = laid[a] + laid[a + 1] * 256 + laid[a + 2] * 65536 + laid[a + 3] * 16777216
+        if (w === 0 || w > limit || held[w]) continue
+        if (unowned && (inRanges(covered, a) || inRanges(hardR, a))) continue
+        held[w] = 1
+        fresh++
       }
     }
     const heldIn = (lo, hi) => (lo + 4 <= hi && held[lo + 4]) || (lo + 8 <= hi && held[lo + 8]) || (lo + 16 <= hi && held[lo + 16])

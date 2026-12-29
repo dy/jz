@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- An object with a layout of its own could lose every field, silently, by where its names lay in the module's data: its names were dropped as unused.
 - A program whose prototypes are values compiles: a class made in a function or over a base a variable holds, `new` of a held function, `Object.setPrototypeOf`, `C.prototype` read, written or listed, `Reflect`, `Symbol.hasInstance`. It is compiled a second time with prototypes looked up as it runs; every other program keeps its layouts. The WebTransport server of [discussion 124](https://github.com/dy/jz/discussions/124), one bundled file of 1 MB, compiles as it is and serves.
 - `Object.defineProperty(o, k, { get, set })`, `defineProperties` and `getOwnPropertyDescriptor` take and give accessors, and a literal's getter stands beside a computed key or a spread.
 - BigInts of any size: a program with a literal, a shift or a power past 64 bits computes every BigInt exactly. `b ** 5n` is a power of BigInts.

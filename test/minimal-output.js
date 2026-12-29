@@ -615,6 +615,27 @@ export let f = () => pick(${k})`
   }
 })
 
+// The strip above finds what the data itself names by reading its words, and a run of zeros is
+// no part of any segment: a pointer whose lowest byte is zero, after such a run, starts in the
+// run. The table of layouts follows one where a wide layout has narrow ones around it, and its
+// first word was not read where the names of the first layout lay at a multiple of 256: they left
+// the binary, and every field of that layout read undefined. The data moved 8 bytes at a time
+// meets each address there is.
+test('minimal: a pointer whose lowest byte is zero keeps what it names, after a run of zeros', () => {
+  const src = (pad) => `const pad = '${'p'.repeat(pad)}'
+const read = (o, k) => o[k]
+export const run = (text) => {
+  const l = [{ type: 1, data: 2 }, { a: 1, b: 1, c: 1, d: 1, e: 1, f: 1, g: 1, h: 1 }, { p: 1 }, { q: 1 }, { r: 1 }, { s: 1 }, { t: 1 }, JSON.parse(text)]
+  return pad.length + ' ' + l.map((o) => [read(o, 'type'), read(o, 'a'), read(o, 't'), read(o, 'z')].join()).join(' ')
+}`
+  const wrong = []
+  for (let pad = 8; pad <= 256; pad += 8) {
+    const got = jz(src(pad), { optimize: false }).exports.run('{"z":9}')
+    if (got !== pad + ' 1,,, ,1,, ,,, ,,, ,,, ,,, ,,1, ,,,9') wrong.push(got)
+  }
+  is(wrong.join('; '), '', 'every layout keeps its names, wherever they lie')
+})
+
 // Per-instance RUNTIME HEAP cost of a constructed Error. audit-#9 P0-2 shrank
 // the object from 3 slots (['message','name','__errcls__']) to 2
 // (['message','name']) — class identity moved to the schema id, so this is
