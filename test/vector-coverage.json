@@ -16,7 +16,7 @@
   "cond": {"2":"VVVVVVVVVVVVVVV","speed":"VVVVVVVVVVVVVVV"},
   "tern": {"2":"VVVVVVVVVVVVVVV","speed":"VVVVVVVVVVVVVVV"},
   "last": {"2":"VVVVVVVVVVVVVVV","speed":"VVVVVVVVVVVVVVV"},
-  "count": {"2":"...............","speed":"..............."},
+  "count": {"2":"VVVVVVVVVVVVVVV","speed":"VVVVVVVVVVVVVVV"},
   "min": {"2":"VVVVVVVVVVVVVVV","speed":"VVVVVVVVVVVVVVV"},
   "minIf": {"2":"...............","speed":"VVVVVVVVVVVVVVV"},
   "rev": {"2":"VVVVVVVVVVVVVVV","speed":"VVVVVVVVVVVVVVV"},

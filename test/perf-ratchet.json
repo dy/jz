@@ -1,39 +1,39 @@
 {
   "js": {
     "int": {
-      "total": 1349,
-      "entered": 647
+      "total": 1097,
+      "entered": 395
     },
     "float": {
-      "total": 1372,
-      "entered": 608
+      "total": 1148,
+      "entered": 384
     },
     "mixed": {
-      "total": 2292,
-      "entered": 1046
+      "total": 2194,
+      "entered": 948
     },
     "cond": {
-      "total": 1223,
-      "entered": 587
+      "total": 1083,
+      "entered": 447
     },
     "buf": {
-      "total": 32409,
+      "total": 31099,
       "entered": 1884
     },
     "nest": {
-      "total": 5273,
-      "entered": 1910
+      "total": 5061,
+      "entered": 1698
     },
     "slice": {
-      "total": 235431,
-      "entered": 27965
+      "total": 234183,
+      "entered": 27549
     },
     "ring": {
       "total": 30840,
       "entered": 4720
     },
     "condref": {
-      "total": 192237,
+      "total": 180540,
       "entered": 2250
     },
     "fgather": {
@@ -43,39 +43,39 @@
   },
   "wasi": {
     "int": {
-      "total": 1349,
-      "entered": 647
+      "total": 1097,
+      "entered": 395
     },
     "float": {
-      "total": 1372,
-      "entered": 608
+      "total": 1148,
+      "entered": 384
     },
     "mixed": {
-      "total": 2292,
-      "entered": 1046
+      "total": 2194,
+      "entered": 948
     },
     "cond": {
-      "total": 1223,
-      "entered": 587
+      "total": 1083,
+      "entered": 447
     },
     "buf": {
-      "total": 32409,
+      "total": 31099,
       "entered": 1884
     },
     "nest": {
-      "total": 5273,
-      "entered": 1910
+      "total": 5061,
+      "entered": 1698
     },
     "slice": {
-      "total": 235415,
-      "entered": 27965
+      "total": 234167,
+      "entered": 27549
     },
     "ring": {
       "total": 30840,
       "entered": 4720
     },
     "condref": {
-      "total": 192237,
+      "total": 180540,
       "entered": 2250
     },
     "fgather": {
