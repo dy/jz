@@ -2,7 +2,7 @@
 // realization, before reachability; otherwise the pool's copy length can omit constants that the
 // linked helpers read.
 
-import { DBG_INVARIANTS, assertCtxInvariants, assertLayoutIds, phaseCheckpointEmulation } from '../debug.js'
+import { DBG_INVARIANTS, assertCtxInvariants, assertEmptied, assertLayoutIds, phaseCheckpointEmulation } from '../debug.js'
 import { jsonShapeStrings } from '../kind/shape.js'
 import { alwaysHasMethod } from '../kind/methods.js'
 import { warn, OPTF } from '../ctx.js'
@@ -275,6 +275,7 @@ export function assemble(ast, profiler) {
       constStrings: jsonShapeStrings,
       constString: (name) => ctx.scope.shapeStrs?.get(name) ?? ctx.scope.constStrs?.get(name) ?? null,   // a module const's folded string (kind/shape.js jsonConstString)
     })
+    if (DBG_INVARIANTS && summary) assertEmptied(summary, ctx.funcs.list)
     return summary && Object.assign(summary, { losses, opens })
   }
   let built = null

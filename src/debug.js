@@ -3,7 +3,7 @@
 import { isInactiveFunction } from './compile/active-function.js'
 import { frameRoots } from './function.js'
 import { isWordOp } from '../layout.js'
-import { BUILTIN_MEMBER, nodeKey, placedArgs, siteArgs } from './ast.js'
+import { BIND, BUILTIN_MEMBER, nodeKey, placedArgs, siteArgs, trapValue } from './ast.js'
 
 export const DBG_INVARIANTS = typeof process === 'undefined' ? false : process.env?.JZ_DEBUG_INVARIANTS === '1'
 
@@ -35,6 +35,22 @@ export function assertTree(module) {
 export function assertOwnBody(arrow, byBody) {
   if (!Array.isArray(arrow[2])) throw new Error(`[summary verify] a closure's body is no node: ${nodeKey(arrow).slice(0, 200)}`)
   if (byBody.has(arrow[2])) throw new Error(`[summary verify] two closures share one body: ${nodeKey(arrow).slice(0, 200)}`)
+}
+
+/** What the plan emptied as reached by nothing (compile/plan/unreached.js) no later `summary` of the program reaches: a pass
+ *  that writes a call of it wrote one the summary before had not followed. (A call on an object of several shapes joins
+ *  what a read of the member answers: that walks a method's binder, which nothing calls, and not the closure it makes.) */
+export function assertEmptied(summary, funcs) {
+  const closures = (n, name) => {
+    if (n[0] === 'str') return
+    if (n[0] === '=>' && trapValue(n[2]) !== undefined && summary.reaches(summary.closureIdOfBody(n[2]))) throw new Error(`[plan verify] a closure of ${name} was emptied, and runs`)
+    for (let i = 1; i < n.length; i++) if (Array.isArray(n[i])) closures(n[i], name)
+  }
+  for (const f of funcs) {
+    if (!Array.isArray(f.body) || f.raw) continue
+    if (trapValue(f.body) !== undefined && !f.name.endsWith(BIND) && summary.reaches(f.name)) throw new Error(`[plan verify] ${f.name} was emptied, and runs`)
+    closures(f.body, f.name)
+  }
 }
 
 /** The first id JSON.parse gives a layout it meets is past every layout the module names. */

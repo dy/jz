@@ -177,8 +177,8 @@ export const compileSource = (code, opts, jzify = null) => run(code, normalizeOp
 export const compileInternal = (code, opts, jzify = null) => run(code, foldOptions(opts), jzify)
 
 // A program the closed model of classes refuses is compiled again in the open one, where its prototypes
-// are values (jzify/index.js reopens): a refusal of the source, by `err`.
-const reopens = (e, opts) => opts._open === undefined && !opts.strict && e?.name === 'Error' && ctx.transform.jzify?.reopens(e.message) === true
+// are values (jzify/index.js reopens): a refusal of the source, by `err`; a check of the compiler's own that fails is no refusal.
+const reopens = (e, opts) => opts._open === undefined && !opts.strict && e === ctx.error.refusal && e.name === 'Error' && ctx.transform.jzify?.reopens(e.message) === true
 
 /** In-process entry for tests that inspect ctx, profiles, or analysis snapshots. */
 export function compileInProcess(code, opts = {}, jzify = null) {

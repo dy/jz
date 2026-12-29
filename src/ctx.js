@@ -787,6 +787,7 @@ export function reset(proto, globals, bridge) {
     lead: 0,        // the length of a prelude the compiler put before the program (opts.define)
     loc: null,
     node: null,
+    refusal: null,  // the last error `err` threw: what refuses the source, apart from a check of the compiler's own that failed
   }
 
   ctx.transform = {
@@ -1290,6 +1291,7 @@ export function err(msg, cause, syntax = false) {
   const firstFrame = stackLines.findIndex(line => line.trimStart().startsWith('at '))
   const frames = firstFrame >= 0 ? stackLines.slice(firstFrame) : stackLines.slice(1)
   e.stack = `${e.name}: ${detail}\n${frames.join('\n')}`
+  ctx.error.refusal = e
   throw e
 }
 

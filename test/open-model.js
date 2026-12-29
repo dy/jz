@@ -5,8 +5,8 @@
 // each stands alone.
 import test from 'tst'
 import { is } from 'tst/assert.js'
-import { levels } from './_matrix.js'
-import { jz, oracle } from './util.js'
+import { levels, onKernel } from './_matrix.js'
+import { compileInProcess, jz, oracle } from './util.js'
 import { STATICS } from '../jzify/open-builtins.js'
 
 const said = (f) => { try { const v = f(); return typeof v === 'string' ? v : JSON.stringify(v) } catch (e) { return `${e.name}: ${e.message}` } }
@@ -413,6 +413,18 @@ export let f = () => { const h = held.get(1); return [g(), h()] }`,
   `const _P = (C) => Reflect.getPrototypeOf(C), _z = _P(class {}); class A { get x() { return 1 } } class B extends A { m() { try { return delete super.x } catch (e) { return e.name } } }
 export let f = () => [new B().m(), new B().x]`,
 ]))
+
+// The open model takes what the closed one refuses. An error of another make (a check of the compiler's own, a callback's) is
+// the program's answer: compiled again, it was never seen.
+test('open model: only a refusal of the source is compiled again', () => {
+  if (onKernel()) return   // the native compiler's: the kernel's host asks by the message (scripts/self.js)
+  const src = `class C { constructor(n) { this.l = [n, n + 1] } sum() { return this.l[0] + this.l[1] } }
+    const kept = [], g = (n) => { const c = new C(n); kept.push(c); return c.sum() }
+    export const f = (n) => { let s = 0; for (let i = 0; i < n; i++) s += g(i); return s }`
+  let asked = 0, said = ''
+  try { compileInProcess(src, { optimize: 2, whyNotRewind: () => { asked++; throw new Error('no refusal') } }) } catch (e) { said = e.message }
+  is([said, asked], ['no refusal', 1])
+})
 
 // A function the program names and never calls has no kinds, and is compiled all the same: an object it keeps as its fields'
 // locals, or a rest list as its arguments, is a name with no value to hand to a function or to test the layout of.
