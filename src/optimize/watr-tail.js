@@ -15,7 +15,7 @@ import { foldWrappedWords, narrowBoxedLocals, narrowFlagLocals } from './int-nar
  */
 import { shareSplitSlots } from './split-slots.js'
 import { dropDeadCopies } from './dead-copies.js'
-import watOptimize, { vacuum, mergeBlocks, propagate, mergeLocals, coalesceLocals, localReuse, bool, conditions, poolConstants, normalize as watrPasses } from 'watr/optimize'
+import watOptimize, { vacuum, mergeBlocks, propagate, mergeLocals, coalesceLocals, localReuse, bool, conditions, poolConstants, deadcode, unbranch, normalize as watrPasses } from 'watr/optimize'
 import { constWords, hexHalf } from '../static-data.js'
 import {
   SIMD_PINNED, LANE_PINS, solveEffects,
@@ -56,7 +56,7 @@ import { leadChains } from './lead-chains.js'
 import { issueOrder } from './issue-order.js'
 import { splitFuncs, loopPasses } from './split-funcs.js'
 import { inlineTiny } from './inline-tiny.js'
-import { numberValues, CHECKED } from './numbering.js'
+import { numberValues, CHECKED, SETTLED, SETTLED_CHECKED } from './numbering.js'
 import { joinReads } from './byte-reads.js'
 import { stage, on } from './pass-table.js'
 import { DBG_INVARIANTS, assertTree } from '../debug.js'
@@ -743,6 +743,15 @@ const shareTemps = (m) => {
   return out
 }
 
+/** The functions `fns` cleaned as watr cleans a module, each in place: nothing after a jump, no jump to where control
+ *  stands, no block nothing leaves, no local nothing reads. (Twice: a block that goes brings what follows it out.) */
+const tidy = (fns) => {
+  let m = ['module', ...fns]
+  for (let i = 0; i < 2; i++) m = unbranch(deadcode(mergeBlocks(vacuum(m))))
+  m = localReuse(mergeBlocks(vacuum(m)))
+  for (let i = 0; i < fns.length; i++) if (m[i + 1] !== fns[i]) { const fn = fns[i], to = m[i + 1]; fn.length = 0; for (const c of to) fn.push(c) }
+}
+
 // Each step of the tail, `(t, cfg, x)`: `t.m` the module as it stands (watr's fixpoint
 // hands back a module of its own), `t.watrOpts` watr's options, `t.user` whether a name is
 // the program's, `t.time` the host's timer; `x` the tail's facts (compile/index.js tailFacts).
@@ -799,9 +808,15 @@ export const TAIL = [
   ['joinReads', (t) => { for (const n of t.m) joinReads(n) }],
   // (two statements over adjacent Numbers, as the optimizer leaves them: one over two lanes)
   ['packPairs', (t, cfg, x) => { if (!x.noSimd) t.time('packPairs', () => packPairs(t.m)) }],
-  // (an element load under a guard takes the word a store or a load under that guard left: the walk's guard facts;
-  // then a checked word's test against an integral literal compares words)
-  ['forwardChecked', (t, cfg, x) => { t.time('forwardChecked', () => { const fx = t.effects(x); for (const fn of t.m) numberValues(fn, CHECKED, fx); foldCheckedCompares(t.m) }) }],
+  // (an element load under a guard takes the word a store or a load under that guard left: the walk's guard facts; a
+  // test one of them settled goes; then a checked word's test against an integral literal compares words)
+  ['forwardChecked', (t, cfg, x) => { t.time('forwardChecked', () => {
+    const fx = t.effects(x), kind = cfg.forwardChecked === false ? SETTLED : cfg.settledTests === false ? CHECKED : SETTLED_CHECKED
+    const did = t.m.filter(fn => numberValues(fn, kind, fx))
+    // (what a settled test leaves: an arm's statements in a block, a branch to the end it stands at, dead code after one)
+    if (kind.settles && did.length) tidy(did)
+    if (cfg.forwardChecked !== false) foldCheckedCompares(t.m)
+  }) }],
   ['stripDeadLateData', (t, cfg, x) => { stripDeadLateData(t.m, x.lazyDataSpans, x.staticDataSpan, x.dataRecords) }],
   ['unrollTrips', (t) => { t.time('unrollTrips', () => unrollTrips(t.m)) }],
   ['ringLaps', (t) => { t.time('ringLaps', () => ringLaps(t.m)) }],

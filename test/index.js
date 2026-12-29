@@ -304,7 +304,7 @@ const TESTS = [
   'inline-pure-leaf',
   'inline-dispatch',
   'lean-dict',
-  'int-narrow', 'numbering', 'liveness',
+  'int-narrow', 'numbering', 'settled-tests', 'liveness',
   'specialize', 'alias-locals', 'guards', 'inline-args', 'inline-hoist', 'inline-cycles', 'growth', 'push', 'forward-hops',
   'store-int32',
   'present-number',

@@ -11,12 +11,11 @@ import { markCount } from './address.js'
 import { verifyFn } from '../ir.js'
 import { stage, on } from './pass-table.js'
 import { recursionUnroll } from './recurse.js'
-import { dropSettledTests } from './settled-tests.js'
 import { stripDeadCanons } from './nan-canon.js'
 import { sinkStores } from './sink-stores.js'
 import { earlyStores } from './early-stores.js'
 import { vectorizeLaneLocal } from './vectorize/index.js'
-import { numberValues, narrowByteLoads, TAG, OFFSET, SUBSCRIPT, LOAD_AT, CONSTANT, STORED } from './numbering.js'
+import { numberValues, narrowByteLoads, TAG, OFFSET, SUBSCRIPT, LOAD_AT, CONSTANT, STORED, SETTLED } from './numbering.js'
 import {
   boolConvertToSelect, foldV128Memargs, inlinePtrOffsetFastPass, fusedRewrite, lowerToInt32Tails, refoldMemargs, foldLoadCasts, holdWordNumbers,
 } from './peephole.js'
@@ -136,7 +135,7 @@ export const RUN = [
   // A read of a local that holds a constant there: the constant, for the folds and the engine.
   ['propagateConstants', (fn) => numberValues(fn, CONSTANT)],
   // One a dominating test settled goes.
-  ['settledTests', (fn) => dropSettledTests(fn)],
+  ['settledTests', (fn, cfg, facts) => numberValues(fn, SETTLED, facts.effects)],
   // (a location a loop stores at an address it does not change, overlapped by no other access: a local across the loop)
   ['keepLocations', (fn, cfg, facts) => keepLocations(fn, facts)],
   // Preserve source-unrolled SSA scratch before propagation sinks its single

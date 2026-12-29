@@ -26,7 +26,9 @@
  * What one arm alone leaves holds past the join under that arm's guard (CHECKED): the walk
  * numbers every pure expression by its op and its operands' numbers, so a later `if` whose test
  * computes the same value is known to run its then arm only where the earlier one ran, and a
- * load there reads what the earlier arm stored or loaded (the guard facts, below).
+ * load there reads what the earlier arm stored or loaded (the guard facts, below). What a test
+ * passed says of its operands' numbers holds wherever the test dominates and settles the tests
+ * after it (SETTLED: optimize/settled-tests.js).
  *
  * Whether to keep a value in a local is apart from whether two are one: a run of two sites or
  * more holds it in a local the first site tees (a lone site is pure cost); a load is read from
@@ -44,16 +46,17 @@
  *
  * The uses, each a kind of value asked by a step of the table where its pass stood: TAG
  * (`hoistPtrType`), OFFSET (`hoistPtrOffset`), SUBSCRIPT (`hoistAddrBase`), STORED
- * (`forwardStores`), LOAD_AT (`reuseLoads`), CONSTANT (`propagateConstants`), CHECKED
- * (`forwardChecked`, after watr) (optimize/pass-table.js; no record keyed by a step's name, its
- * header says why).
+ * (`forwardStores`), LOAD_AT (`reuseLoads`), CONSTANT (`propagateConstants`), SETTLED
+ * (`settledTests`), and in one walk after watr CHECKED and SETTLED (`forwardChecked`)
+ * (optimize/pass-table.js; no record keyed by a step's name, its header says why).
  *
  * @module optimize/numbering
  */
 import { findBodyStart, nextLocalId, buildRefcount, leavesTo, leftLabels, localsWritten } from '../ir.js'
 import { NO_MODULE } from './effects.js'
 import { constText } from '../ast.js'
-import { HEADER_STORE_FREE, addressOf, carry, evaluated, keyOf, linear, memop, mayAlias, wordOf } from './address.js'
+import { HEADER_STORE_FREE, addressOf, carry, constBits, evaluated, keyOf, linear, memop, mayAlias, wordOf } from './address.js'
+import { COMPARES, facts as factsOf } from './settled-tests.js'
 import { accessOf, clone, deadTees, localGetCounts } from './vectorize/access.js'
 import { normalizeTransparentBlocks } from './vectorize/scaffold.js'
 
@@ -122,7 +125,14 @@ export const STORED = { site: () => null, stores: true }
 // what a guarded arm left in the bytes it read or wrote: a load in an arm of the same guard, later, reads
 // the value (the walk's guard facts, below). After watr, where a checked read is an `if` of its bound test
 // (before it, a `select` of a clamped index): `grid[i] += k; if (grid[i] >= 4)` loads `grid[i]` once.
-export const CHECKED = { site: () => null, guards: true }
+export const CHECKED = { site: () => null, numbers: true, guards: true }
+// what a test passed says of a later one (optimize/settled-tests.js): an `if` a dominating test settled is the arm it
+// takes, a comparison its 0 or 1, a word whose bits are known the word. The receiver guards of one binding are the shape
+// (`doc.length`, then `doc[k]` twice: three tests for undefined), a callee spliced under its caller's test of a value
+// (`k ? …` around `k === 0 ? 0 : …`), a box's tag asked again by each access of one object.
+export const SETTLED = { site: () => null, numbers: true, settles: true }
+// both, in one walk after watr: its inliner brings a callee's tests of a value under its caller's
+export const SETTLED_CHECKED = { site: () => null, numbers: true, guards: true, settles: true }
 const CONST = new Set(['i32.const', 'i64.const', 'f32.const', 'f64.const'])
 const isConst = (n) => isArr(n) && n.length === 2 && CONST.has(n[0])
 // (one constant at two writes: -0 is not 0, and a NaN, whose payload `===` does not see, is none)
@@ -137,7 +147,7 @@ const look = (root) => (x) => x[0] === 'local.get' && root(x[1]) !== x[1] ? 'l:'
 
 /** Number `fn`'s values of `kind` (TAG, OFFSET, SUBSCRIPT, LOAD_AT) and read each run of two sites or more from one local,
  *  or (CONSTANT) read each local where it holds a constant as the constant, or (STORED) forward what stores left, or
- *  (CHECKED) what guarded arms left; `fx` the module's effects. */
+ *  (CHECKED) what guarded arms left, or (SETTLED) take each settled test's way; `fx` the module's effects. */
 export function numberValues(fn, kind, fx = NO_MODULE) {
   if (!isArr(fn) || fn[0] !== 'func') return false
   const bodyStart = findBodyStart(fn)
@@ -148,10 +158,13 @@ export function numberValues(fn, kind, fx = NO_MODULE) {
   const root = (name) => alias.get(name) ?? name
   const runs = new Map()   // key → its runs: [{ sites, deps, moves }] (LOAD_AT's the walk's memory keeps)
   // (STORED's memory normalizes the body first: the counts below are of what the walk sees)
-  const mem = kind.stores || kind.loads || kind.guards ? memory(fn, bodyStart, fx, root, kind, kind.loads ? runs : null) : null
+  const mem = kind.stores || kind.loads || kind.numbers ? memory(fn, bodyStart, fx, root, kind, kind.loads ? runs : null) : null
+  const facts = mem?.facts ?? null
   const refs = buildRefcount(fn)
   const consts = kind.consts ? constLocals(fn, bodyStart) : null
   let shared = 0, did = false
+  // a node's place takes `to`
+  const swap = (parent, idx, to) => { parent[idx] = to; did = true }
   // the loops the walk is in, each with the locals it writes once asked; a nest's are kept, so a nest inside one asked
   // is walked once (a local a join sets behind the walk, STORED's, is one no read before the set names)
   const loops = [], memo = new WeakMap(), writes = (n) => memo.get(n) ?? memo.set(n, localsWritten(n, new Set(), memo)).get(n)
@@ -197,31 +210,40 @@ export function numberValues(fn, kind, fx = NO_MODULE) {
       const before = open, beforeAlias = alias, beforeHeld = held, beforeMem = mem?.save()
       // (CHECKED: the guard's numbers, held in the then arm)
       const guard = mem?.guard(n[ci]) ?? null
-      const ends = []
+      // (SETTLED: what the test's answer says holds in its arm; an arm a settled test never takes is not walked)
+      const test = facts ? mem.numberOf(n[ci]) : null, way = facts && typeof n[1] === 'string' ? facts.enter(n[1]) : null, from = facts?.mark(), only = facts && !shared && mem.alone(n[ci], true) ? facts.truth(test) : null
+      const ends = [], told = []
       for (const arm of ['then', 'else']) {
+        if (only === (arm === 'else')) { ends.push([null, null, null, null]); told.push(null); continue }
         const a = n.find((c, j) => j > 0 && isArr(c) && c[0] === arm)
         open = new Map(before); alias = new Map(beforeAlias); if (held) held = new Map(beforeHeld)
         mem?.arm(beforeMem)
         const g = arm === 'then' ? guard : null
         if (g) mem.enter(g)
+        facts?.note(test, arm === 'then')
         if (a) for (let j = 1; j < a.length; j++) walk(a[j], a, j)
         if (g) mem.leave(g)
         const done = !(a && never(a[a.length - 1]))
         if (g && done) mem.ran(g)
         ends.push(done ? [open, alias, held, mem?.save()] : [null, null, null, null])
+        if (facts) { told.push(done ? facts.since(from) : null); facts.undo(from) }
       }
       open = meet(ends[0][0], ends[1][0]); alias = meet(ends[0][1], ends[1][1])
       if (held) held = meet(ends[0][2], ends[1][2], sameConst)
       mem?.meet(ends[0][3], ends[1][3], beforeMem)
       if (guard) mem.promote(guard)
+      facts?.join(told[0], told[1])
+      if (way) facts.end(way, !!(told[0] || told[1]))
       if (leftTo(n)) { clear(); mem?.clear(writes(n)) }
-      else mem?.choice(n, ci)
+      else if (only == null) mem?.choice(n, ci)
+      if (only != null) swap(parent, idx, mem.took(n, ci, only))
       return
     }
     if (op === 'block') {
       // (CHECKED: a labeled block's start, what its end keeps where no way through it wrote memory)
-      const b = mem?.open(n)
+      const b = mem?.open(n), way = facts && typeof n[1] === 'string' ? facts.enter(n[1]) : null
       for (let i = 1; i < n.length; i++) walk(n[i], n, i)
+      if (way) facts.end(way, !never(n[n.length - 1]))
       // (a branch to the block's end may come from before a run's first site)
       if (leftTo(n)) { clear(); mem?.clear(writes(n), b) }
       else if (b) mem.shut(b)
@@ -235,7 +257,10 @@ export function numberValues(fn, kind, fx = NO_MODULE) {
       if (loop) mem?.head(n, changed); else mem?.clear(changed)
       if (kept) held = new Map(kept)
       if (loop) loops.push(loop)
-      for (let i = 1; i < n.length; i++) walk(n[i], n, i)
+      // (what a round's tests say holds to its end and past it, the loop left there alone; a handler is reached from anywhere)
+      const from = loop ? null : facts?.mark()
+      if (facts && op === 'try_table') for (const c of n) if (isArr(c) && String(c[0]).startsWith('catch')) facts.leave(c[c.length - 1])
+      for (let i = 1; i < n.length; i++) { walk(n[i], n, i); if (from != null) facts.undo(from) }
       if (loop) loops.pop()
       const end = held
       clear(); mem?.clear(changed)
@@ -255,11 +280,11 @@ export function numberValues(fn, kind, fx = NO_MODULE) {
       return
     }
     if (typeof op !== 'string') return
-    if (mem) return mem.op(n, parent, idx, shared, acc)
+    if (mem) { const to = mem.op(n, parent, idx, shared, acc); if (to) swap(parent, idx, to); return }
     if (op === 'call' ? fx.header(n[1]) : MOVES.test(op) && !HEADER_STORE_FREE.has(op)) for (const [k, r] of [...open]) if (r.moves) open.delete(k)
   }
   for (let i = bodyStart; i < fn.length; i++) walk(fn[i], fn, i)
-  if (kind.stores || kind.guards) return mem.end()
+  if (kind.stores || kind.numbers) return mem.end() || did
   if (held) return did
   // the runs of two sites or more, one local a name
   let id = null
@@ -341,6 +366,34 @@ const LOAD = /^(i32|i64|f32|f64)\.load(8_[su]|16_[su]|32_[su])?$/
 const slotOf = (a, op) => a.key == null ? null : `${a.key}|${a.at}|${op}`
 // (the integer operations whose operands commute)
 const SWAPS = new Set(['i32.add', 'i32.mul', 'i32.and', 'i32.or', 'i32.xor', 'i32.eq', 'i32.ne', 'i64.add', 'i64.mul', 'i64.and', 'i64.or', 'i64.xor', 'i64.eq', 'i64.ne'])
+for (const t of ['f32', 'f64']) { SWAPS.add(t + '.eq'); SWAPS.add(t + '.ne') }
+// (a comparison by the `eq`, `lt` or `le` whose answer gives its own: [that op, its operands turned, its other answer])
+const AS = new Map()
+for (const t of ['i32', 'i64', 'f32', 'f64']) {
+  AS.set(t + '.ne', [t + '.eq', false, true])
+  if (t[0] === 'f') { AS.set(t + '.gt', [t + '.lt', true, false]); AS.set(t + '.ge', [t + '.le', true, false]) }
+  else for (const s of ['_s', '_u']) { AS.set(t + '.gt' + s, [t + '.lt' + s, true, false]); AS.set(t + '.ge' + s, [t + '.lt' + s, false, true]); AS.set(t + '.le' + s, [t + '.lt' + s, true, true]) }
+}
+// (a cast and the one that undoes it, bit for bit)
+const UNDOES = { 'i64.reinterpret_f64': 'f64.reinterpret_i64', 'f64.reinterpret_i64': 'i64.reinterpret_f64', 'i32.wrap_i64': 'i64.extend_i32_u' }
+// (the words a settled bit pattern stands for: a comparison's answer, a masked or a shifted word)
+const WORDS = new Set([...COMPARES, ...AS.keys(), 'i64.eqz', 'i32.and', 'i32.or', 'i32.xor', 'i32.shl', 'i32.shr_u', 'i32.shr_s', 'i32.wrap_i64', 'i32.add', 'i32.sub'])
+// (an op that may trap where nothing ran before it)
+const traps = (op) => op.includes('.div') || op.includes('.rem') || op.includes('.trunc_f')
+// (a constant's two words, or null)
+const F64 = new Float64Array(1), F64_WORDS = new Int32Array(F64.buffer)
+const wordsOf = (n) => {
+  const op = n[0], v = n[1]
+  if (n.length !== 2) return null
+  if (op === 'i32.const') { const w = wordOf(n); return w == null ? null : [w, 0] }
+  if (op === 'i64.const') { const b = constBits(n); return b == null ? null : [Number(BigInt.asIntN(32, b)), Number(BigInt.asIntN(32, b >> 32n))] }
+  if (op !== 'f64.const') return null
+  if (typeof v === 'string' && v.startsWith('nan:0x')) { const h = v.slice(6); return [parseInt(h.slice(-8), 16) | 0, parseInt(h.slice(0, -8) || '0', 16) | 0x7ff00000] }
+  const x = typeof v === 'number' ? v : Number(v)
+  if (x !== x) return null
+  F64[0] = x
+  return [F64_WORDS[0], F64_WORDS[1]]
+}
 // (the load a full-width store's bytes read back as)
 const FULL = { 'i32.store': 'i32.load', 'i64.store': 'i64.load', 'f32.store': 'f32.load', 'f64.store': 'f64.load' }
 // (an op whose value is a function of its operands' alone: a register operation, no access, call or control)
@@ -466,11 +519,42 @@ const memory = (fn, bodyStart, fx, root, kind, runs) => {
   const fresh = (p, type) => { let n = p + next++; while (names.has(n)) n = p + next++; names.add(n); added.push(['local', n, type]); return n }
   // (CHECKED: each node's number as last evaluated, the shapes numbered, a header load's slot, the then arms the walk
   // is in, and the entries the region put in the table)
-  const vns = kind.guards ? new WeakMap() : null, shapes = new Map(), loadSlot = new WeakMap(), arms = []
+  const vns = kind.numbers ? new WeakMap() : null, shapes = new Map(), loadSlot = new WeakMap(), arms = []
+  // (a number's shape, `[op, a, b, c]`; the loads an access before them made: they cannot trap)
+  const made = new Map(), again = kind.settles ? new WeakSet() : null
   // (and the memory and the global writes it has seen)
   let created = [], uniq = 0, mw = 0, gw = 0
   const intern = (s) => { let v = shapes.get(s); if (v === undefined) shapes.set(s, v = '#' + shapes.size); return v }
   const vn = (x) => isArr(x) ? vns.get(x) : undefined
+  // (a node several parents hold is read by each after all: where its value is another the next time, it has no number)
+  const is = (n, v, shared) => { vns.set(n, shared && vns.has(n) && vns.get(n) !== v ? null : v) }
+  const make = (op, a, b, c) => {
+    const t = op + ' ' + a + (b === undefined ? '' : c === undefined ? ' ' + b : ' ' + b + ' ' + c)
+    let v = shapes.get(t)
+    if (v === undefined) { shapes.set(t, v = '#' + shapes.size); made.set(v, [op, a, b, c]) }
+    return v
+  }
+  const constant = (n) => {
+    const w = wordsOf(n), t = w ? `${n[0]} ${w[0]}${n[0] === 'i32.const' ? '' : ' ' + w[1]}` : constText(n)
+    let v = shapes.get(t)
+    if (v === undefined) { shapes.set(t, v = '#' + shapes.size); if (w) made.set(v, ['const', w[0], w[1]]) }
+    return v
+  }
+  const zero = vns && constant(['i32.const', 0]), wide0 = vns && constant(['i64.const', 0])
+  // a value by its op and its operands' numbers, one name whatever way it is written: a comparison as the `eq`, the
+  // `lt` or the `le` that answers it, a test for zero as `eqz`, a choice by its test, a cast undone as what it cast
+  const name = (op, a, b, c) => {
+    const r = AS.get(op)
+    if (r) { const v = r[1] ? name(r[0], b, a) : name(r[0], a, b); return r[2] ? name('i32.eqz', v) : v }
+    if (op === 'select') return make('if', c, a, b)
+    if (op === 'i64.eqz') return name('i64.eq', a, wide0)
+    if (op === 'i32.eq' && (a === zero || b === zero)) return name('i32.eqz', b === zero ? a : b)
+    const s = made.get(a)
+    if (op === 'i32.eqz' && s && s[0] === 'i32.eqz' && COMPARES.has(made.get(s[1])?.[0])) return s[1]
+    if (s && UNDOES[op] === s[0]) return s[1]
+    return SWAPS.has(op) && a > b ? make(op, b, a) : make(op, a, b, c)
+  }
+  const facts = kind.settles ? factsOf((v) => made.get(v), name) : null
   // the region the walk is in (an arm), what it may change in place, and its depth of arms; the locals each region wrote
   let region = 0, regions = 0, depth = 0, seq = 0, wroteHere = new Set()
   // (the definitions, a chain of links: a region's own writes over those of the regions around it,
@@ -511,22 +595,88 @@ const memory = (fn, bodyStart, fx, root, kind, runs) => {
   const accOf = (n) => addressOf(n, now, evaluated)
   // (CHECKED's numbers: a local's at entry is its own, a global's as of its last write)
   const defVn = (name) => { const d = defIn(defs, name); return d === undefined ? 'l:' + name : (d.vn ??= `l:${name}@${d.at}`) }
-  const number = (n) => {
-    const op = n[0]
-    let v = null
-    if (op === 'local.get') v = defVn(n[1])
-    else if (op === 'global.get') v = now(n) ?? 'g:' + n[1]
-    else if (op.endsWith('.const')) v = intern(constText(n))
-    else if (pure(op)) {
-      v = op
-      for (let i = 1; i < n.length && v != null; i++) { const c = n[i], x = isArr(c) ? vns.get(c) : String(c); v = x == null ? null : v + ' ' + x }
-      // (an integer operation of two operands either way round: one number)
-      if (v != null && n.length === 3 && SWAPS.has(op)) { const a = vn(n[1]), b = vn(n[2]); if (a > b) v = op + ' ' + b + ' ' + a }
-      if (v != null) v = intern(v)
-    }
-    if (v == null) vns.delete(n); else vns.set(n, v)
+  // (an operation of up to three values, or by its text: a lane's index, more operands)
+  const shapeOf = (n, op, from) => {
+    const k = n.length - from
+    let plain = k > 0 && k < 4
+    for (let i = from; i < n.length; i++) { if (!isArr(n[i])) plain = false; else if (vns.get(n[i]) == null) return null }
+    if (plain) return name(op, vns.get(n[from]), k > 1 ? vns.get(n[from + 1]) : undefined, k > 2 ? vns.get(n[from + 2]) : undefined)
+    let t = op
+    for (let i = from; i < n.length; i++) t += ' ' + (isArr(n[i]) ? vns.get(n[i]) : n[i])
+    return intern(t)
   }
-  const fill = (slot, e) => { sSet(ownKnown(), slot, e); if (e.src) created.push([slot, e]) }
+  const number = (n, shared) => {
+    const op = n[0]
+    is(n, op === 'local.get' ? defVn(n[1]) : op === 'global.get' ? now(n) ?? 'g:' + n[1] : op.endsWith('.const') ? constant(n) :
+      pure(op) ? shapeOf(n, op, 1) : null, shared)
+  }
+  const fill = (slot, e) => { sSet(ownKnown(), slot, e); if (e.src && kind.guards) created.push([slot, e]) }
+  // ---- SETTLED: what a settled value or test becomes ----
+  // whether `n` computes and no more: registers, a pure helper's call, a load an access before it made; a tee where `tees`
+  const alone = (n, tees) => {
+    if (!isArr(n)) return true
+    const op = n[0]
+    if (op === 'local.tee' ? !tees : op === 'call' ? fx.kind(n[1]) !== 'pure' : op === 'if' ? typeof n[1] === 'string' :
+      op !== 'local.get' && op !== 'global.get' && op !== 'then' && op !== 'else' && op !== 'result' && (!pure(op) || op.includes('.load') || traps(op)) && !again.has(n)) return false
+    for (let i = 1; i < n.length; i++) if (isArr(n[i]) && !alone(n[i], tees)) return false
+    return true
+  }
+  // what is left of a test that goes: its tees, each a set; the test computed for them where one is inside another's
+  // value or an arm
+  const writesOf = (n) => {
+    const out = []
+    const visit = (x, whole) => {
+      if (!isArr(x)) return true
+      if (x[0] === 'local.tee') { if (whole || !visit(x[2], true)) return false; out.push(['local.set', x[1], x[2]]); return true }
+      for (let i = 1; i < x.length; i++) if (!visit(x[i], whole || x[0] === 'then' || x[0] === 'else')) return false
+      return true
+    }
+    return visit(n, false) ? out : [['drop', n]]
+  }
+  // the arm a settled `if` takes: its value alone, or a block of the `if`'s type
+  const took = (n, ci, yes) => {
+    const arm = n[yes ? ci + 1 : ci + 2], left = writesOf(n[ci]), body = arm ? arm.slice(1) : []
+    if (!left.length && !body.length) return ['nop']
+    if (!left.length && body.length === 1 && isArr(body[0]) && typeof n[1] !== 'string') return body[0]
+    const b = ['block', ...n.slice(1, ci), ...left, ...body]
+    vns.set(b, typeof n[1] === 'string' ? null : vn(body[body.length - 1]) ?? null)
+    return b
+  }
+  const word = (w) => { const c = ['i32.const', w]; vns.set(c, constant(c)); return c }
+  // a word whose bits are known; a choice whose test is; the part of an `and` or an `or` that is the whole
+  const answered = (n) => {
+    const op = n[0]
+    if (op === 'select' && n.length === 4) {
+      const t = facts.truth(vn(n[3]))
+      return t != null && alone(n[3]) && alone(n[t ? 2 : 1]) ? n[t ? 1 : 2] : undefined
+    }
+    if (!WORDS.has(op)) return
+    const w = facts.word(vn(n))
+    if (w != null) { if (alone(n)) return word(w) }
+    if (op !== 'i32.and' && op !== 'i32.or') return
+    for (let i = 1; i < 3; i++) {
+      const c = wordOf(n[i]), x = n[3 - i]
+      if (c != null && (op === 'i32.or' ? c === 0 : facts.within(vn(x), c))) return x
+    }
+  }
+  // a branch a settled test takes or never takes, else what its going on says; a table of a known index
+  const branched = (n, shared) => {
+    const c = n[n.length - 1], op = n[0]
+    if (op === 'br_table') {
+      const w = shared || !alone(c) ? null : facts.word(vn(c)), to = w == null ? null : n[1 + Math.min(w >>> 0, n.length - 3)]
+      if (to != null) { facts.leave(to); return ['br', to] }
+      for (let i = 1; i < n.length && !isArr(n[i]); i++) facts.leave(n[i])
+      return
+    }
+    if (op === 'br') { facts.leave(n[1]); return }
+    if (op !== 'br_if') return
+    const t = shared || n.length !== 3 || !alone(c, true) ? null : facts.truth(vn(c))
+    if (t !== false) facts.leave(n[1], vn(c))
+    if (t == null) { facts.note(vn(c), false); return }
+    const left = writesOf(c)
+    if (t) left.push(['br', n[1]])
+    return left.length > 1 ? ['block', ...left] : left[0] ?? ['nop']
+  }
   // a load or a store a fact's value is taken from tees it into a local of its own, once
   const take = (s) => {
     if (!s.w) {
@@ -546,9 +696,9 @@ const memory = (fn, bodyStart, fx, root, kind, runs) => {
   }
   const guarded = (n, parent, idx, shared) => {
     const acc = accOf(n), slot = vslot(acc, n[0])
-    if (!slot) { vns.set(n, '@' + uniq++); return }
+    if (!slot) { is(n, '@' + uniq++, shared); return }
     // (a load whose address writes a local stays: the write would go with it)
-    const f = shared || !arms.length ? null : fact(slot)
+    const f = shared || !kind.guards || !arms.length ? null : fact(slot)
     if (f && !localsWritten(n).size) {
       const w = take(f.src)
       parent[idx] = w
@@ -556,8 +706,9 @@ const memory = (fn, bodyStart, fx, root, kind, runs) => {
       return
     }
     let e = known.m.get(slot)
-    if (!e) fill(slot, e = { acc, vn: '@' + uniq++, src: shared ? null : { node: n, at: -1, w: null, type: n[0].slice(0, n[0].indexOf('.')) } })
-    vns.set(n, e.vn)
+    if (e) again?.add(n)
+    else fill(slot, e = { acc, vn: '@' + uniq++, src: shared ? null : { node: n, at: -1, w: null, type: n[0].slice(0, n[0].indexOf('.')) } })
+    is(n, e.vn, shared)
     loadSlot.set(n, slot)
   }
   // `i <u (load(H) >> k)`, a wide index's `w <u extend(load(H) >> k)`: the index's number, H's, k and the header's slot
@@ -568,7 +719,7 @@ const memory = (fn, bodyStart, fx, root, kind, runs) => {
     if (!isArr(len) || len[0] !== 'i32.shr_u' || len.length !== 3) return null
     const h = len[1], k = wordOf(len[2]), i = vn(b[1])
     if (k == null || k < 0 || k > 3 || i == null || !isArr(h) || h[0] !== 'i32.load' || h.length !== 2 || !loadSlot.has(h)) return null
-    return { idx: b[0] === 'i64.lt_u' ? shapes.get('i32.wrap_i64 ' + i) : i, hdr: vn(h[1]), k, slot: loadSlot.get(h) }
+    return { idx: b[0] === 'i64.lt_u' ? name('i32.wrap_i64', i) : i, hdr: vn(h[1]), k, slot: loadSlot.get(h) }
   }
   // (the header slot a store inside the length an enclosing test bounds leaves as it was)
   const kept = (n) => {
@@ -719,7 +870,7 @@ const memory = (fn, bodyStart, fx, root, kind, runs) => {
       const name = n[1]
       if (known.reads.has(name)) for (const k of [...known.reads.get(name)]) sDel(ownKnown(), k)
       define(name, shared ? null : n[2], vns && !shared ? vn(n[2]) : undefined)
-      if (vns && n[0] === 'local.tee') vns.set(n, defVn(name))
+      if (vns && n[0] === 'local.tee') is(n, defVn(name), shared)
       // a load into a local: a later load of its bytes reads the local (`last` is STORED's alone)
       if (n[0] === 'local.set' && !shared && n[2] === last && last[0] === 'f64.load') {
         const slot = slotOf(lastAcc, 'f64.load')
@@ -729,14 +880,15 @@ const memory = (fn, bodyStart, fx, root, kind, runs) => {
     at: accOf,
     op: (n, parent, idx, shared, acc) => {
       const k = memOp(n[0])
-      if (!k) { if (vns) number(n); return }
+      if (!k) { if (!vns) return; number(n, shared); return facts && !shared ? answered(n) : undefined }
       if (k === 'any') { if (!n[0].startsWith('memory.')) setGlobal(null); return forgetAll() }
       if (k === 'load') return load(n, parent, idx, shared)
       if (k === 'store') return vns ? guardedStore(n, shared, acc) : store(n, parent, shared, acc)
       if (k === 'lane') return forgetAll()
-      if (k === 'call') return call(n[1])
+      if (k === 'call') { call(n[1]); if (vns && fx.kind(n[1]) === 'pure') is(n, shapeOf(n, 'call ' + n[1], 2), shared); return }
       if (k === 'global.set') return setGlobal(n[1])
       readAll()
+      if (facts) return branched(n, shared)
     },
     // (CHECKED) an if's test: its numbers and the bound it reads, held in its then arm (`enter`, `leave`), and what
     // the arm put in the table and holds at its end (`ran`), a fact past the join (`promote`); an if of a pure test
@@ -756,12 +908,12 @@ const memory = (fn, bodyStart, fx, root, kind, runs) => {
       g.ran = null
     },
     choice: (n, c) => {
-      if (!vns) return
-      const t = n[c + 1], e = n[c + 2]
-      const ok = n.length === c + 3 && isArr(n[1]) && n[1][0] === 'result' && isArr(t) && t[0] === 'then' && t.length === 2 && isArr(e) && e[0] === 'else' && e.length === 2
-      const x = ok ? vn(n[c]) : null, y = ok ? vn(t[1]) : null, z = ok ? vn(e[1]) : null
-      if (x == null || y == null || z == null) vns.delete(n); else vns.set(n, intern(`if ${x} ${y} ${z}`))
+      if (!vns || n.length !== c + 3 || !isArr(n[1]) || n[1][0] !== 'result' || n[1].length !== 2) return
+      // (an arm's value is its last expression's, or one of its own)
+      const x = vn(n[c]), end = (a) => vn(a[a.length - 1]) ?? '@' + uniq++
+      if (x != null) vns.set(n, make('if', x, end(n[c + 1]), end(n[c + 2])))
     },
+    facts, numberOf: vn, alone, took,
     // the function's end reads what is pending; a store overwritten and never read goes, whole, or
     // leaving its operands' tees behind where something reads them
     end: () => {

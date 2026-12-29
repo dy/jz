@@ -135,7 +135,7 @@ export const PASSES = [
   P('narrowByteLoads', 'func', '+reuseLoads', { after: [['reuseLoads', 'a part of a word read alone, the narrow load of it']] }),
   P('propagateConstants', 'func', 'propagateConstants', {
     after: [['forwardStores', 'the temporaries its forwarded loads read'], ['specializeLoops', 'each copy\'s own'], ['narrowInts', 'the constants of the integer registers']] }),
-  P('settledTests', 'func', 'settledTests', { after: [['combineGuards', 'over the guards every pass above left'], ['specializeLoops', 'the same']] }),
+  P('settledTests', 'func', 'settledTests', { after: [['combineGuards', 'over the guards every pass above left'], ['specializeLoops', 'the same']], takes: 'effects' }),
   P('keepLocations', 'func', '+keepLocations', {
     after: [['vectorizeLaneLocal', 'the lifts read a loop\'s accesses as written'], ['specializeLoops', 'each copy keeps its own'], ['reuseLoads', 'a load an earlier one read is gone first']],
     takes: 'freshTypedGlobals shared', reads: 'mem', lost: 'mem', why: 'the loops as the loop passes leave them, the allocations they read still told apart' }),
@@ -213,7 +213,7 @@ export const PASSES = [
   P('narrowFlagLocals', 'tail', '', { after: [['watOptimize', 'a flag of literals, read as the optimizer leaves it']] }),
   P('joinReads', 'tail', 'fusedRewrite', { after: [['watOptimize', 'the bytes its propagation brought to one expression'], ['propagate', 'the same, without the fixpoint']] }),
   P('packPairs', 'tail', '+packPairs', { after: [['watOptimize', 'the statements as the optimizer leaves them, their addresses a pointer and a memarg'], ['joinReads', 'the same']], takes: 'noSimd' }),
-  P('forwardChecked', 'tail', 'forwardChecked', { after: [['watOptimize', 'the checked reads and stores watr left']], takes: 'callsNothing' }),
+  P('forwardChecked', 'tail', 'forwardChecked|settledTests', { after: [['watOptimize', 'the checked reads and stores watr left']], takes: 'callsNothing' }),
   P('stripDeadLateData', 'tail', '', { after: [['watOptimize', 'its inlining and folding expose the last dead call']], takes: 'lazyDataSpans staticDataSpan dataRecords' }),
   P('unrollTrips', 'tail', '+unrollTrips', { after: [['watOptimize', 'on the loops the optimizer leaves']] }),
   P('ringLaps', 'tail', '+ringLaps', { after: [['unrollTrips', 'before the passes after it read a counted loop\'s counter']] }),

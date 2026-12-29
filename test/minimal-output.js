@@ -10,7 +10,7 @@ import { onWasi, onKernel, levels, adaptI64 } from './_matrix.js'
 import { scalarCase } from './_scalar-core-cases.js'
 import { oracle, compile, jz, jzWat, funcWat, hasFunc } from './util.js'
 import { ctx } from '../src/ctx.js'
-import { dropSettledTests } from '../src/optimize/settled-tests.js'
+import { numberValues, SETTLED } from '../src/optimize/numbering.js'
 import { fusedRewrite } from '../src/optimize/peephole.js'
 import encodeWat from 'watr/compile'
 import { ptrBits, PTR } from '../layout.js'
@@ -1201,7 +1201,7 @@ test('minimal: a settled test goes', () => {
   for (const optimize of levels(0, 2, 'size')) { const m = jzWat(src, { optimize }); for (const n of [0, 1, 2]) is(out(m.fresh().exports.f, n), out(oracle(src).f, n), `O${optimize}, n=${n}`) }
   const guards = (settledTests) => (funcWat(compile(src, { optimize: { level: 'size', watr: false, sourceInline: false, settledTests }, wat: true }), 'g').match(/\$__throw_property_nullish\b/g) || []).length
   is([guards(false), guards(true)], [3, 1], 'one guard for the three reads of a binding')
-  const drop = (body) => { const fn = ['func', '$f', ['local', '$x', 'f64'], ['local', '$y', 'f64'], ['local', '$c', 'i32'], ...body]; dropSettledTests(fn); return JSON.stringify(fn) }
+  const drop = (body) => { const fn = ['func', '$f', ['local', '$x', 'f64'], ['local', '$y', 'f64'], ['local', '$c', 'i32'], ...body]; numberValues(fn, SETTLED); return JSON.stringify(fn) }
   const test = (name = '$x') => ['i64.eq', ['i64.reinterpret_f64', ['local.get', name]], ['i64.const', '0x7ff']]
   const guard = (name) => ['if', test(name), ['then', ['call', '$t'], ['unreachable']]]
   const count = (body) => (drop(body).match(/"\$t"/g) || []).length
@@ -1238,7 +1238,7 @@ test('minimal: an arm knows its test\'s answer', () => {
   for (const optimize of levels(0, 2, 'size')) { const m = jzWat(src, { optimize }); for (const n of [0, 1, 5, 40]) is(m.fresh().exports.f(n), oracle(src).f(n), `O${optimize}, n=${n}`) }
   const asks = (settledTests) => (funcWat(compile(src, { optimize: { level: 'speed', watr: false, settledTests }, wat: true }), 'f').match(/\(f64\.eq \(local\.get \$\S+\) \(f64\.const 0\)\)/g) || []).length
   ok(asks(false) > 0 && asks(true) === 0, 'the callee\'s `k === 0` goes under the caller\'s `if (k)`')
-  const drop = (body) => { const fn = ['func', '$f', ['local', '$x', 'f64'], ['local', '$c', 'i32'], ['local', '$d', 'i32'], ['local', '$t', 'i32'], ...body]; dropSettledTests(fn); return JSON.stringify(fn) }
+  const drop = (body) => { const fn = ['func', '$f', ['local', '$x', 'f64'], ['local', '$c', 'i32'], ['local', '$d', 'i32'], ['local', '$t', 'i32'], ...body]; numberValues(fn, SETTLED); return JSON.stringify(fn) }
   const get = (name) => ['local.get', name], call = (name) => ['call', name]
   const ask = (test) => ['if', test, ['then', call('$A')], ['else', call('$B')]]
   const arms = (body) => { const s = drop(body); return (s.includes('"$A"') ? 'A' : '') + (s.includes('"$B"') ? 'B' : '') }
@@ -1254,7 +1254,7 @@ test('minimal: an arm knows its test\'s answer', () => {
   is(arms([['block', '$b', ['if', get('$c'), ['then', call('$p')], ['else', ['br', '$b']]]], ask(get('$c'))]), 'AB', 'a branch past a block brings the other answer')
   is(arms([['if', ['i32.and', get('$t'), ['i32.eqz', ['local.tee', '$t', get('$d')]]], ['then', ask(get('$d'))]]]), 'B', 'a read before the test\'s own write says nothing')
   ok(drop([['if', ['result', 'f64'], get('$c'), ['then', ['if', ['result', 'f64'], get('$c'), ['then', ['f64.const', 1]], ['else', ['f64.const', 2]]]], ['else', ['f64.const', 3]]]])
-    .includes('["block",["result","f64"],["f64.const",1]]'), 'the arm taken in a block of the if\'s type')
+    .includes('["then",["f64.const",1]]'), 'the arm taken, its value alone')
   const value = (body) => JSON.parse(drop(body)).flat(Infinity).join(' ').match(/local\.set \$t (.*?)(?= local\.set| \$|$)/)?.[1]
   is(value([['if', ['f64.ne', k, zero], ['then', ['local.set', '$t', ['f64.ne', k, zero]]]]]), 'i32.const 1', 'a comparison held is 1')
   is(value([['if', get('$c'), ['then', ['local.set', '$t', ['i32.eqz', get('$c')]]]]]), 'i32.const 0', 'its eqz 0')

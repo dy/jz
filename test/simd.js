@@ -4165,7 +4165,8 @@ test('memop: a copy whose index adds a constant or an invariant lifts to memory.
     const want = new Function(src.replace('export const main =', 'return'))()()
     is(runVec(src, SIMD_OPT).main(), want, `${name}: lifted = JS`)
     is(runVec(src, NOVEC).main(), want, `${name}: scalar = JS`)
-    ok(/memory\.copy/.test(wat(src, SIMD_OPT)), `${name}: memory.copy`)
+    // (`forward` writes ahead of what it reads, two bytes on: the test of the two ranges is settled, and the loop alone is left)
+    is(/memory\.copy/.test(wat(src, SIMD_OPT)), name !== 'forward', `${name}: memory.copy`)
   }
 })
 
