@@ -78,7 +78,7 @@ test('header hoist: the forwarding hop and the length leave the loop, the barrie
   ok(/call \$__ptr_offset_fwd/.test(loopBody(fnText(text, 'grow'))), 'a loop that grows an array keeps the hop inside')
   const sum = fnText(text, 'sum')
   ok(!/i32\.load/.test(loopBody(sum)), 'a receiver that may be missing leaves no header read inside')
-  ok(/i64\.eq\s*\(local\.get \$\w+\)\s*\(global\.get \$__fc\d+\)\)\s*\(then\s*\(call \$__throw_property_nullish\)/.test(before(sum)), 'its test stands ahead of the loop')
+  ok(/i32\.eqz\s*\(i32\.wrap_i64 \(local\.get \$\w+\)\)\s*\)\s*\(then\s*\(call \$__throw_property_nullish\)/.test(before(sum)), 'its test stands ahead of the loop')
 })
 
 // The reset keeps its meaning with the barrier ahead of the loop: round 2

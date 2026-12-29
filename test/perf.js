@@ -1347,9 +1347,11 @@ test('codegen: typed-array global base decode hoists out of the stencil loop', (
   // (folded whole: a word's guard may read its bound from a pooled float global)
   const run = foldWords(parseWat(wat)).find(n => Array.isArray(n) && n[0] === 'func' && typeof n[1] === 'string' && n[1].startsWith('$run')) || []
   let decodes = 0, loopDecodes = 0
+  const asked = new Set()
   walkWat(run, (n, inside) => {
-    // Null checks also reinterpret atoms; only extracting an offset decodes a base.
-    if (n[0] !== 'i32.wrap_i64' || !['i64.and', 'i64.reinterpret_f64'].includes(n[1]?.[0])) return
+    // A null check reads the low word too, under a test of zero; only extracting an offset decodes a base.
+    if (n[0] === 'i32.eqz') { if (n[1]?.[0] === 'i32.wrap_i64') asked.add(n[1]); return }
+    if (n[0] !== 'i32.wrap_i64' || asked.has(n) || !['i64.and', 'i64.reinterpret_f64'].includes(n[1]?.[0])) return
     decodes++
     if (inside) loopDecodes++
   })

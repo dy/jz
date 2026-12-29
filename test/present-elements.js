@@ -21,8 +21,9 @@ const same = (src, calls = [[0], [1], [4], [9]], what = '') => {
   }
 }
 // The copies of the export's loops at 'speed' that leave at a read's miss (a branch to a `$__sp` label
-// of their own), each with its compares against the undefined box and the null box.
-const BOXES = ['(i64.const 0x7FF8000200000000)', '(i64.const 0x7FF8000100000000)']
+// of their own), each with its tests for a missing value: compares against the undefined box and the null box,
+// and an address's word against zero (src/ir/sentinels.js isMissing).
+const TESTS = /\(i64\.const 0x7FF80002[0]{8}\)|\(i64\.const 0x7FF80001[0]{8}\)|\(i32\.eqz\s*\(i32\.wrap_i64/g
 const copies = (src) => {
   const f = funcWat(compile(src, { optimize: 'speed', wat: true }), 'run'), out = []
   for (const m of f.matchAll(/\(loop (\$\S+\.f\d+)\n/g)) {
@@ -31,7 +32,7 @@ const copies = (src) => {
     const text = f.slice(m.index, end), inner = text.indexOf('(loop ', 1)
     // (its own statements: up to the first loop inside it)
     const own = inner < 0 ? text : text.slice(0, inner)
-    if (own.includes('(br_if $__sp')) out.push({ name: m[1], tests: BOXES.reduce((n, b) => n + own.split(b).length - 1, 0) })
+    if (own.includes('(br_if $__sp')) out.push({ name: m[1], tests: (own.match(TESTS) ?? []).length })
   }
   return out
 }

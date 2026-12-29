@@ -1297,7 +1297,8 @@ test('minimal: a logical op of a missing Number is a Number', () => {
     export let f = (n) => { const lists = new Map(); for (let i = 0; i < n; i++) { let l = lists.get(i % 3); if (l === undefined) { l = []; lists.set(i % 3, l) } l.push(i) } let t = 0; for (const [k, v] of tally(lists)) t += k * 10 + v; return t }`
   for (const optimize of levels(0, 2, 'size')) { const m = jzWat(src, { optimize }); for (const n of [0, 2, 7]) is(m.fresh().exports.f(n), oracle(src).f(n), `O${optimize}, n=${n}`) }
   const w = funcWat(compile(src, { optimize: { level: 'size', watr: false, sourceInline: false }, wat: true }), 'tally')
-  is((w.match(/\((i64|f64)\.eq\b/g) || []).length, 2, 'no conversion of the operand')
+  // (the counted value against itself; whether the walked list is missing is its word against zero)
+  is((w.match(/\((i64|f64)\.eq\b/g) || []).length, 1, 'no conversion of the operand')
   const mixed = `export let f = (n) => { const m = new Map(); m.set(1, 'a'); m.set(2, n); return (m.get(n) || 0) + 1 }`
   for (const optimize of levels(0, 2, 'size')) { const m = jzWat(mixed, { optimize }); for (const n of [0, 1, 2, 3]) is(m.fresh().exports.f(n), oracle(mixed).f(n), `mixed, O${optimize}, n=${n}`) }
   const bools = `export let f = (n) => { const m = new Map(); m.set(1, true); m.set(2, n > 1); return (m.get(n) || 0) + 1 }`

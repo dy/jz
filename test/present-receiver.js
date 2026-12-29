@@ -38,11 +38,11 @@ test('present receiver: the bounds test is the only test, a null-holding array k
   walk(parseWat(x), n => {
     if(n[0]!=='loop')return
     loops++
-    is((JSON.stringify(n).match(/i64\.eq/g) || []).length, 0, 'each x loop compares no sentinel: its receivers throw from their bounds tests')
+    is((JSON.stringify(n).match(/i64\.eq|"i32\.eqz",\["i32\.wrap_i64"/g) || []).length, 0, 'each x loop tests no receiver: they throw from their bounds tests')
   })
   ok(loops>0,'the guarded paths contain loops')
   ok(/call \$__throw_property_nullish/.test(x), 'the miss arm throws')
-  ok(/i64\.eq/.test(y), 'y still tests the element it read: the array holds a null')
+  ok(/i32\.eqz\s*\(i32\.wrap_i64/.test(y), 'y still tests the element it read: the array holds a null')
 })
 
 // A program's one missing-receiver check still calls the throw helper
