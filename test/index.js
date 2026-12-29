@@ -242,6 +242,7 @@ const TESTS = [
   'header-hoist',
   'iterate-present',
   'param-range',
+  'param-range-population',
   'typed-present',
   'fn-alias',
   'forward-store',

@@ -35,7 +35,7 @@ test('parameter hull: an unbounded call, a widening recursion, an escaped functi
   is(JSON.stringify(ranges(`function f(x, y) { return x + y }
     export const w = (v) => f(v, 2) + f(1, 3)`, 'f')), JSON.stringify([null, [2, 3]]), 'a host value leaves x open, y keeps its hull')
   is(JSON.stringify(ranges(`function r(k, n) { return n ? r(k + 1, n - 1) : k }
-    export const t = () => r(0, 3)`, 'r')), JSON.stringify([null, null]), 'a recursion widening an argument it never tests opens')
+    export const t = () => r(0, 3)`, 'r')), JSON.stringify([null, [0, 3]]), 'a recursion widening an argument it never tests opens, beside one it tests for its truth')
   is(JSON.stringify(ranges(`function f(x) { return x }
     export const s = () => f(1) + f(...[2, 3])`, 'f')), JSON.stringify([null]), 'a spread argument leaves the position open')
   is(JSON.stringify(ranges(`function nz(v, out, o) { out[o] = v; return out }
@@ -90,6 +90,49 @@ test('parameter hull: a recursion counting to a constant it tests settles there'
   is(hulls(src, ['even', 'odd']), '[[0,6]] [[0,5]]', 'two functions feeding each other')
   agree(src, 'run')
   for (const optimize of levels(0, 1, 2, 3, 'size', 'speed')) agree(src, 'run', [], { optimize })
+})
+
+// The bound a recursion's test compares its argument with may be any word, or stand in another function of
+// the ring: a hull that goes on moving past the constants takes the word's end, and holds there where the
+// test leaves it one short. The parameter is then a word by its calls alone (narrow/index.js seedParamKindsOf).
+const signature = (src, name) => funcWat(wat(src, { optimize: 0 }), name).match(/\(param \$\S+ \w+\)/g).map(p => p.slice(-4, -1)).join(' ')
+test('parameter hull: a recursion to a bound that is any word, and one tested a call or two away', () => {
+  const programs = [
+    [`const walk = (i, n) => { if (i < n) return 1 + walk(i + 1, n); return 0 }
+      export const f = (n) => walk(0, n | 0) + walk(3, 9)`, { walk: ['[[0,2147483647],[-2147483648,2147483647]]', 'i32 i32'] }, [[5], [-4], [0]]],
+    [`const v = [0, 1, 2, 3, 4, 5, 6, 7]
+      const sum = (n) => n > 0 ? v[n - 1] + sum(n - 1) : 0
+      export const f = (k) => { let i = 0, s = 0; while (i < 8) { s += sum(8 - 1 - i) * (k & 3); i++ } return s }`, { sum: ['[[0,7]]', 'i32'] }, [[1], [3]]],
+    [`const a = (n) => b(n - 1), b = (n) => c(n), c = (n) => { if (n <= 0) return 0; return 1 + a(n) }
+      export const f = () => a(7)`, { a: ['[[1,7]]', 'i32'], b: ['[[0,6]]', 'i32'], c: ['[[0,6]]', 'i32'] }, [[]]],
+    [`const gcd = (a, b) => b === 0 ? a : gcd(b, a % b)
+      export const f = (x, y) => gcd(x & 1023, y & 1023)`, { gcd: ['[[0,1023],[0,1023]]', 'i32 i32'] }, [[12, 18], [1023, 0], [0, 0]]],
+    [`const make = (d) => { if (!d) return null; return { l: make(d - 1), r: make(d - 1) } }
+      const count = (t) => t ? 1 + count(t.l) + count(t.r) : 0
+      export const f = () => count(make(4))`, { make: ['[[0,4]]', 'i32'] }, [[]]],
+  ]
+  for (const [src, want, calls] of programs) {
+    for (const name in want) {
+      is(hulls(src, [name]), want[name][0], `${name}'s hull`)
+      if (belowOpt(1)) is(signature(src, name), want[name][1], `${name}'s carriers`)
+    }
+    for (const args of calls) for (const optimize of levels(0, 1, 2, 3, 'size', 'speed')) agree(src, 'f', args, { optimize })
+  }
+})
+test('parameter hull: an argument that may be -0, or steps past the word, stays a number', () => {
+  // (-(k & 3) is -0 where k & 3 is zero, and 1 / n tells)
+  const zero = `const g = (n) => n > 9 ? 0 : 1 / n + g(n + 1)
+    export const f = (k) => g(-(k & 3))`
+  is(hulls(zero, ['g']), '[[-3,10]]')
+  if (belowOpt(1)) is(signature(zero, 'g'), 'f64', 'a hull with -0 in it is no word')
+  const far = `const up = (x, n) => n > 0 ? up(x + 1e9, n - 1) : x
+    export const f = (k) => up(k & 7, 6)`
+  is(hulls(far, ['up']), '[null,[0,6]]', 'a sum no test stops')
+  const double = `const g = (x, d) => d > 40 ? x : g(x * 2, d + 1)
+    export const f = () => g(1, 0)`
+  is(hulls(double, ['g']), '[null,[0,41]]')
+  if (belowOpt(1)) is(signature(double, 'g'), 'f64 i32')
+  for (const optimize of levels(0, 1, 2, 3, 'size', 'speed')) { for (const k of [0, 1, 7]) { agree(zero, 'f', [k], { optimize }); agree(far, 'f', [k], { optimize }) } agree(double, 'f', [], { optimize }) }
 })
 
 test('parameter hull: a recursion past its test, of fractions, or with no test opens', () => {

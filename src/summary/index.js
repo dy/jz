@@ -1068,7 +1068,7 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
       const span = scope === current ? spans.get(e) : undefined
       if (span) return span
       const left = scope === current && tested.size ? tested.get(keyOf(e)) : undefined
-      if (left) return left
+      if (left) return left.span
       const noted = hullsShut ? undefined : hulls.get(e)
       if (noted) return noted
       const constant = constSpans.size ? constSpans.get(keyOf(e)) : undefined
@@ -1198,11 +1198,13 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
       if (key === null) return null
       if (scope === current) {
         const left = tested.size ? tested.get(key) : undefined
-        if (left) return nrInts(left[0], left[1])
+        if (left) return left.nums
         // (a frame's const of an integer expression: `n1 = n - 1`)
         const held = constNums.size ? constNums.get(key) : undefined
         if (held) return held
       }
+      const hull = hullsShut ? undefined : hulls.get(e)
+      if (hull) return nrValue(hull[0], hull[1], true, hull[0] > 0 || hull[1] < 0, false)
       const s = bindingScope[key]
       if (typeof s === 'number' && closureParams[s]?.includes(e)) return paramNumsOf(key)
       return typeof scope === 'string' && key === keyIn(scope, e) ? argNumsOf(scope, e) : null
@@ -1303,18 +1305,21 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
   // round records afresh (the loop bounds and constants a round learns bound
   // the next round's calls) and reads a parameter's own hull from the round
   // before, so a bound flows through a chain of calls; a hull still changing
-  // after four rounds (a recursion feeding its own argument, two functions
-  // trading bounds) opens for good, so the fixpoint ends. A function the host
+  // after three rounds (a recursion feeding its own argument, two functions
+  // trading bounds) goes on to a stop or two and opens for good past them
+  // (settleArgs), so the fixpoint ends. A function the host
   // or a closure table may call takes anything: its hull is never asked for
   // (query.js paramRangesOf).
   const argRanges = new Map()   // function name → { ranges: ([lo, hi] | null)[] }, the settled hulls of the last round
   const roundArgs = new Map()    // reusable buffers for the next round's arguments
   const argumentEntries = []     // same entries, in insertion order, without per-round Map iterator pairs
   let argumentRound = 0
-  const moved = new Map()        // function name → each position's bound-change count; four opens it
-  const jumped = new Map()       // function name → the positions whose hull jumped to a tested constant: two more moves open those
-  const JUMP_AT = 3
-  const opened = (name, i) => (moved.get(name)?.[i] ?? 0) >= (jumped.get(name)?.[i] ? JUMP_AT + 3 : 4)
+  // A position whose hull moves: how often, whether it went on past what its calls handed it (`ahead`: to a
+  // constant the function tests it against, or to the word's end, `word`), what they handed it last (`given`,
+  // and `ints` of it), whether it came back to that.
+  const moving = new Map()       // function name → ({ moves, ahead, word, given, ints, back } | null)[]
+  const STOP_AT = 3, WORD_AT = 7, OPEN_AT = 10   // the moves that take a hull to such a constant, to the word's end, and that open it
+  const opened = (name, i) => moving.get(name)?.[i]?.moves >= OPEN_AT
   // The constants a function's own tests compare a parameter with, ascending: where a moving
   // hull may stop. A hull that ends at an equality's constant is left one short of it by the
   // test, and an order's arm clamps the hull at its constant or one past it, which the round
@@ -1332,6 +1337,7 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
         const k = n[1] === param ? literalInt(n[2]) : n[2] === param ? literalInt(n[1]) : null
         if (k !== null) out.add(k)
       }
+      else if (n[1] === param && (n[0] === 'if' || n[0] === '?:' || n[0] === '!' || n[0] === '&&' || n[0] === '||')) out.add(0)   // (a test of its truth)
       for (let j = 1; j < n.length; j++) walk(n[j])
     }
     walk(f.body)
@@ -1375,14 +1381,13 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
   // an integer; NR_NONE before a round has bound it, null where a call or the
   // body leaves it unbounded.
   /** Whether every argument a named function's parameter takes is an integer (noteArgs). */
-  const integerArgs = (fn, name) => { const f = funcByName.get(fn), i = f ? paramNamesOf(f).indexOf(name) : -1; return i >= 0 && argRanges.get(fn)?.ints[i] !== false }
+  const integerArgs = (fn, name) => { const f = funcByName.get(fn), i = f ? paramNamesOf(f).indexOf(name) : -1; return i >= 0 && argRanges.get(fn)?.ints[i] !== 0 }
   const argNumsOf = (fn, name) => {
     const f = funcByName.get(fn)
     if (!f || !paramNamesOf(f).includes(name)) return null
     if (!argRanges.has(fn)) return openCaller(fn, f) ? null : NR_NONE
-    const r = paramRangeOf(fn, name)
-    // (an argument may be -0: the hull's ends do not say it never is)
-    return r === null ? null : nrValue(r[0], r[1], argRanges.get(fn).ints[paramNamesOf(f).indexOf(name)] !== false, false, false)
+    const r = paramRangeOf(fn, name), ints = r === null ? 0 : argRanges.get(fn).ints[paramNamesOf(f).indexOf(name)]
+    return r === null ? null : nrValue(r[0], r[1], ints > 0, ints > 1, false)
   }
   // Every bind of a named function's parameters notes the call's arguments
   // (`bind`): the argument list aligned with the parameters, or null where
@@ -1395,10 +1400,10 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
     if (!f || openCaller(name, f) || !runs(current)) return
     let entry = roundArgs.get(name)
     if (!entry) {
-      entry = { name, ranges: names.map(() => undefined), ints: names.map(() => true), shapes: names.map(() => undefined), round: argumentRound }
+      entry = { name, ranges: names.map(() => undefined), ints: names.map(() => 2), shapes: names.map(() => undefined), round: argumentRound }
       roundArgs.set(name, entry); argumentEntries.push(entry)
     }
-    else if (entry.round !== argumentRound) { entry.ranges.fill(undefined); entry.ints.fill(true); entry.shapes.fill(undefined); entry.round = argumentRound }
+    else if (entry.round !== argumentRound) { entry.ranges.fill(undefined); entry.ints.fill(2); entry.shapes.fill(undefined); entry.round = argumentRound }
     let spread = false
     for (let i = 0; i < names.length; i++) {
       if (i < n && kspread[base + i]) spread = true
@@ -1412,9 +1417,10 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
       // An unbounded argument already opens this position for the round.
       // Later bounds cannot narrow it, so do not build and discard their hulls.
       if (prev === null) continue
-      const r = spread || i >= n || args === null || opened(name, i) ? null : rangeOf(argAt(args, i))
-      // (every argument at the position an integer: the parameter's numbers are the hull's integers)
-      if (r !== null && entry.ints[i] !== false && numRangeOf(argAt(args, i))?.int !== true) entry.ints[i] = false
+      const known = !(spread || i >= n || args === null || opened(name, i)), v = known ? numRangeOf(argAt(args, i)) : null
+      const r = known ? rangeOf(argAt(args, i)) ?? nrHull(v) : null
+      // (what every argument at the position is: 2 an integer and never -0, which no end of the hull tells; 1 an integer; 0 any number)
+      if (r !== null && entry.ints[i] > 0) entry.ints[i] = v?.int !== true ? 0 : v.nz ? entry.ints[i] : 1
       if (prev === undefined || r === null) entry.ranges[i] = r
       else {
         const lo = Math.min(prev[0], r[0]), hi = Math.max(prev[1], r[1])
@@ -1422,57 +1428,83 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
       }
     }
   }
-  // A hull that changed changes the summary; one that has changed four rounds over opens. The round's
-  // hulls are then the settled ones: a function's as the walk comes to it, where every scope that calls
-  // it has been walked, any other's at the round's end.
+  // A hull that changed changes the summary. The round's hulls are then the settled ones: a function's as
+  // the walk comes to it, where every scope that calls it has been walked, any other's at the round's end.
+  const WORD_MIN = -0x80000000, WORD_MAX = 0x7fffffff
+  const sameHull = (a, b) => a === b || !!a && !!b && a[0] === b[0] && a[1] === b[1]
   const settleArgs = () => {
     for (const entry of argumentEntries) {
       if (entry.round === argumentRound) settleEntry(entry)
       else if (argRanges.delete(entry.name)) changed = intervalsMoved = true
     }
     argumentRound++
+    if (changed) return
+    // Nothing moved: a hull wider than what its calls hand it goes back to that, once, for they hand on no more from less.
+    for (const [name, own] of moving) {
+      const at = argRanges.get(name)
+      if (at) for (let i = 0; i < own.length; i++) {
+        const m = own[i]
+        if (!m?.given || !at.ranges[i] || m.back || sameHull(m.given, at.ranges[i]) && m.ints === at.ints[i]) continue
+        at.ranges[i] = m.given; at.ints[i] = m.ints; m.back = true
+        changed = intervalsMoved = true
+      }
+    }
   }
   const settleEntry = (entry) => {
-    const name = entry.name
-    let last = argRanges.get(name)
-    const prev = last?.ranges
-    for (let i = 0; i < entry.ranges.length; i++) {
-      let r = entry.ranges[i]
-      if (r === undefined) r = entry.ranges[i] = null
-      const p = prev?.[i] ?? null
-      // (an integrality that changes moves the position as a hull that changes does)
-      const intsMoved = !!(r && p) && (entry.ints[i] !== false) !== (last.ints[i] !== false)
-      if (!intsMoved && (r === p || (r && p && r[0] === p[0] && r[1] === p[1]))) continue
-      changed = intervalsMoved = true
-      let moves = moved.get(name)
-      if (!moves) moved.set(name, moves = [])
-      const m = (moves[i] ?? 0) + 1
-      moves[i] = m
-      // A hull still moving at its third round is a recursion feeding its own argument
-      // (`f(n - 1)` under `n !== 0`): the end that moved jumps to the constant the function
-      // tests the parameter against, and the rounds after say whether it holds there (up to
-      // three more moves: the step an order's test admits past its constant, and back); a
-      // hull with no such test, or one that moves on, opens as before.
-      if (m === JUMP_AT && r && p) {
-        const at = stopsOf(name, i), lo = r[0] < p[0] ? at.filter(v => v <= r[0]).pop() : undefined, hi = r[1] > p[1] ? at.find(v => v >= r[1]) : undefined
-        if (lo !== undefined || hi !== undefined) { entry.ranges[i] = [lo ?? r[0], hi ?? r[1]]; (jumped.get(name) ?? jumped.set(name, []).get(name))[i] = true }
+    const name = entry.name, n = entry.ranges.length
+    // (a function bound for the first time runs from here on: `runs`)
+    let last = argRanges.get(name), own = moving.get(name)
+    const first = last === undefined
+    if (first) { argRanges.set(name, last = { ranges: entry.ranges.map(() => null), ints: entry.ints.map(() => 2), shapes: entry.shapes.map(() => null) }); changed = true }
+    for (let i = 0; i < n; i++) {
+      // (what the round's calls hand on stays in `entry`, which later ones may add to; the settled hull in `last`)
+      const given = entry.ranges[i] ?? null, p = last.ranges[i]
+      let r = given, ints = entry.ints[i], m = own?.[i]
+      if (m) { m.given = given; m.ints = ints }
+      // A hull grows from round to round: two functions that hand each other theirs, a round behind, would pass each other for good.
+      if (r && p) {
+        if (p[0] < r[0] || p[1] > r[1]) r = [Math.min(r[0], p[0]), Math.max(r[1], p[1])]
+        if (last.ints[i] < ints) ints = last.ints[i]
       }
-      if (opened(name, i)) entry.ranges[i] = null
+      if (sameHull(r, p) && !(r && ints !== last.ints[i])) { last.ints[i] = ints; continue }
+      changed = intervalsMoved = true
+      if (!own) moving.set(name, own = entry.ranges.map(() => null))
+      if (!m) m = own[i] = { moves: 0, ahead: false, word: false, given, ints: entry.ints[i], back: false }
+      m.moves++
+      if (r !== null && p !== null) {
+        // A hull still moving at its third round is a recursion feeding its own argument
+        // (`f(n - 1)` under `n !== 0`): the end that moved goes on to the constant the function
+        // tests the parameter against, and the rounds after say whether it holds there.
+        const grown = r
+        if (m.moves === STOP_AT) {
+          const at = stopsOf(name, i), lo = r[0] < p[0] ? at.filter(v => v <= grown[0]).pop() : undefined, hi = r[1] > p[1] ? at.find(v => v >= grown[1]) : undefined
+          if (lo !== undefined || hi !== undefined) { r = [lo ?? r[0], hi ?? r[1]]; m.ahead = true }
+        }
+        // One that moves on past the rounds such a test takes, in this function or in one it hands the argument
+        // to, goes to the word's own end and may stay there (`f(i + 1)` under `i < n` with n any word, an
+        // argument handed on as it came or made a word); one that moves on from there opens, as does one of
+        // fractions, which no word holds, a round past the constants.
+        const inWord = ints > 0 && grown[0] >= WORD_MIN && grown[1] <= WORD_MAX
+        if (m.moves >= (m.word && inWord ? OPEN_AT : ints > 0 || m.ahead ? WORD_AT : STOP_AT + 1)) {
+          r = inWord && !m.word ? [grown[0] < p[0] ? WORD_MIN : grown[0], grown[1] > p[1] ? WORD_MAX : grown[1]] : null
+          if (r) m.word = m.ahead = true
+          else m.moves = OPEN_AT
+        }
+      }
+      last.ranges[i] = r; last.ints[i] = ints
     }
     // (a size that changes changes the summary; one that has changed four rounds over opens)
-    for (let i = 0; i < entry.shapes.length; i++) {
-      let s = entry.shapes[i]
-      if (s === undefined) s = entry.shapes[i] = null
-      const p = last?.shapes?.[i] ?? null
-      if (s === p || (s && p && sameShape(s, p))) continue
-      changed = true
-      let moves = shapeMoves.get(name)
-      if (!moves) shapeMoves.set(name, moves = [])
-      if ((moves[i] = (moves[i] ?? 0) + 1) >= 4) entry.shapes[i] = null
+    for (let i = 0; i < n; i++) {
+      let s = entry.shapes[i] ?? null
+      const p = first ? null : last.shapes[i]
+      if (s !== p && !(s && p && sameShape(s, p))) {
+        changed = true
+        let moves = shapeMoves.get(name)
+        if (!moves) shapeMoves.set(name, moves = [])
+        if ((moves[i] = (moves[i] ?? 0) + 1) >= 4) s = entry.shapes[i] = null
+      }
+      last.shapes[i] = s
     }
-    // (a function bound for the first time runs from here on, `runs`)
-    if (!last) { argRanges.set(name, last = { ranges: entry.ranges.map(() => null), ints: entry.ranges.map(() => true), shapes: entry.ranges.map(() => null) }); changed = true }
-    for (let i = 0; i < entry.ranges.length; i++) { last.ranges[i] = entry.ranges[i]; last.ints[i] = entry.ints[i]; last.shapes[i] = entry.shapes[i] }
   }
   /** A loop `for (let i = a; i < b; i += c)` whose body leaves `i` alone: the
    *  counter and the integers it takes in the body; null for any other loop. */
@@ -1867,7 +1899,7 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
   // holds that one there (`if (k === 0) rows.push({ k })`, the last arm of a ladder over `s & 3`).
   const storedLiteral = (e) => {
     const left = typeof e === 'string' && tested.size ? tested.get(keyOf(e)) : undefined
-    return left !== undefined && left[0] === left[1] ? left[0] : literalOf(e)
+    return left !== undefined && left.span[0] === left.span[1] ? left.span[0] : literalOf(e)
   }
   const elemOf = (k) => {
     if (!celled(k)) return ANY
@@ -6462,8 +6494,8 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
   // the prior masks in reverse.
   const refined = new Map() // binding id or member path → the tag bits its kind is read within
   // The integers a test leaves a name of integers on the path it guards (`n !== 0` of 0 to 6: 1 to 6;
-  // `c < 6`: 5 down), by binding. Nothing assigns a name that has such numbers: a parameter with a
-  // hull, a frame's const, a counter in its loop's body.
+  // `c < 6`: 5 down; `c < n` with n of 0 to 6 the same), by binding: `{ span, nums }`, their hull and all that is
+  // known of them.
   const tested = new Map()
   // The tests of its tag an object passed on the path, by the binding that holds it: the last one's place on the
   // stack (`~place` where the test failed), the one before it there as what the map held.
@@ -6488,7 +6520,7 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
   // mask a test saved, to restore where its arm ends, is of the value the name held
   // before (`if (o == null) return; if (typeof o === 'number') o = null`: the second
   // test's arm ends by restoring "not nullish").
-  const endProofs = (key) => { refined.delete(key); tagged.delete(key); for (let i = 0; i < rtop; i++) if (rKeys[i] === key && rMaps[i] !== tested) rPriors[i] = undefined }
+  const endProofs = (key) => { refined.delete(key); tested.delete(key); tagged.delete(key); for (let i = 0; i < rtop; i++) if (rKeys[i] === key) rPriors[i] = undefined }
   // What a later part writes is not what an earlier one tested: `x != null && (x = next()) !== undefined` leaves x null.
   const rewritten = (n) => { for (const name of assignedIn(n)) { const key = keyOf(name); if (key !== null) endProofs(key) } }
   // A test of a tag, `x.p === C` with C a string or an integer, or a choice of several of one read (`x.p === 'a' ||
@@ -6551,26 +6583,26 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
     if (passing.length === sites.length || passing.length > 1 && SET_BASE + closureSets.length >= UNKNOWN) return k
     return (k & ~UNKNOWN) | (passing.length === 1 ? passing[0] : closureSet(passing, true))
   }
-  const narrows = (c, when) => {
-    let op = c[0], x = c[1], k = c[2]
-    if (typeof x !== 'string') { if (typeof k !== 'string') return; x = c[2]; k = c[1]; op = FLIPPED.get(op) }
-    const key = keyOf(x), at = key === null || callAssigned(key) ? null : spanOf(k)
-    if (!at || at[0] !== at[1]) return
+  const narrowed = (x, op, by) => {
+    if (typeof x !== 'string') return
+    const key = keyOf(x), at = key === null || callAssigned(key) ? null : spanOf(by)
+    if (!at) return
     const nums = numRangeOf(x)
     if (!nums || !nums.int || !Number.isFinite(nums.lo) || !Number.isFinite(nums.hi)) return
-    if (!when) op = NEGATED.get(op)
-    const K = at[0]
     let lo = nums.lo, hi = nums.hi
-    if (op === '<') hi = Math.min(hi, K - 1)
-    else if (op === '<=') hi = Math.min(hi, K)
-    else if (op === '>') lo = Math.max(lo, K + 1)
-    else if (op === '>=') lo = Math.max(lo, K)
-    else if (op === '===' || op === '==') { lo = Math.max(lo, K); hi = Math.min(hi, K) }
-    else if (lo === K) lo = K + 1
-    else if (hi === K) hi = K - 1
+    if (op === '<') hi = Math.min(hi, at[1] - 1)
+    else if (op === '<=') hi = Math.min(hi, at[1])
+    else if (op === '>') lo = Math.max(lo, at[0] + 1)
+    else if (op === '>=') lo = Math.max(lo, at[0])
+    else if (op === '===' || op === '==') { lo = Math.max(lo, at[0]); hi = Math.min(hi, at[1]) }
+    else if (at[0] !== at[1]) return
+    else if (lo === at[0]) lo++
+    else if (hi === at[0]) hi--
     if (lo > hi || lo === nums.lo && hi === nums.hi) return
-    pushProof(tested, key, [lo, hi], null)
+    pushProof(tested, key, { span: [lo, hi], nums: nrValue(lo, hi, true, nums.nz, false) }, null)
   }
+  // (each side by the other's hull)
+  const narrows = (c, when) => { const op = when ? c[0] : NEGATED.get(c[0]); narrowed(c[1], op, c[2]); narrowed(c[2], FLIPPED.get(op), c[1]) }
   // A name a store (`p.rate = 0.1`, `p[i] += v`) or a method call (`p.m()`)
   // went through holds no nullish value after it: either throws where `p` is
   // undefined or null, so what follows on its path reads `p` as an object,
@@ -6718,7 +6750,7 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
   }
   /** Push what the condition `c` proves when it is `when`. */
   const proves = (c, when) => {
-    if (typeof c === 'string') { if (when) refineName(c, NOT_NULLISH); return }
+    if (typeof c === 'string') { if (when) refineName(c, NOT_NULLISH); narrowed(c, when ? '!==' : '===', 0); return }
     if (!Array.isArray(c)) return
     const op = c[0]
     // `(d = ops[i++])` as a condition: the assigned name is truthy on the path it guards.
@@ -8013,7 +8045,7 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
   if (opens) opens.length = 0
   hostUnseen = false
   kinds.length = 0; incoming.length = 0; internalIncoming.length = 0; fields.length = 0; slotLits.length = 0; objectKinds.clear(); decisions.clear(); opaqueSchemas.clear(); hostSchemas.clear(); retainedSchemas.clear(); hostArrays.clear(); absentStored.clear(); retainedArrays.clear(); hostClosures.clear(); results.clear(); escaped.clear(); loose = false; certainKeys.clear(); boolKeys.clear(); for (let i = 0; i < elems.length; i++) { elems[i] = K.NONE; ownElems[i] = K.NONE; cellUp[i] = i }
-  tuples.clear(); lens.length = 0; stores.clear(); elemNums.length = 0; elemShapes.length = 0; elemNumRaises.clear(); paramNums.clear(); paramNumRaises.clear(); built.length = 0; grown.clear(); unknown.clear(); resizedElsewhere.clear(); shortened.clear(); wildCells.clear(); lostCells.length = 0; initStored.clear(); multiSite.clear(); lengthsRead.clear(); presentReads.clear(); builtReads.clear(); presentStores.clear(); readsRefused.clear(); builtRefused.clear(); storesRefused.clear(); siteResults.clear(); sitesAnswered.clear(); madeAt.clear(); madeAnswered.clear(); steadyStores.clear(); missingReads.clear(); throwing.clear(); spreadSources.clear(); argRanges.clear(); roundArgs.clear(); argumentEntries.length = 0; moved.clear(); jumped.clear(); shapeMoves.clear(); moduleConstRanges.clear(); numsStrict = false
+  tuples.clear(); lens.length = 0; stores.clear(); elemNums.length = 0; elemShapes.length = 0; elemNumRaises.clear(); paramNums.clear(); paramNumRaises.clear(); built.length = 0; grown.clear(); unknown.clear(); resizedElsewhere.clear(); shortened.clear(); wildCells.clear(); lostCells.length = 0; initStored.clear(); multiSite.clear(); lengthsRead.clear(); presentReads.clear(); builtReads.clear(); presentStores.clear(); readsRefused.clear(); builtRefused.clear(); storesRefused.clear(); siteResults.clear(); sitesAnswered.clear(); madeAt.clear(); madeAnswered.clear(); steadyStores.clear(); missingReads.clear(); throwing.clear(); spreadSources.clear(); argRanges.clear(); roundArgs.clear(); argumentEntries.length = 0; moving.clear(); shapeMoves.clear(); moduleConstRanges.clear(); numsStrict = false
   wildStore.all = false; pendingIndexed = false; wildStore.values = wildStore.indexed = wildStore.any = wildStore.beside = K.NONE; wildProps.clear(); sideProps.clear(); sideWild.clear(); closureProps.clear(); closureWild.clear(); sideByProp.clear();
   // (what a cell holds beside its elements, under a Number that may name none, a name, a key of no known
   // kind, and a Map's keys: joins of this solve's kinds, as the elements above are. Kept, what was stored

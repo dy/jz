@@ -20,6 +20,8 @@
 
 import { DBG_INVARIANTS } from '../../debug.js'
 import { ctx, err, getFactStore } from '../../ctx.js'
+import { isReassigned } from '../../ast.js'
+import { frameNode } from '../../function.js'
 import { withTypedElemOverlay } from '../flow-state.js'
 import { I32_MIN, I32_MAX } from '../../ir.js'
 import { staticArrayLen } from '../../static.js'
@@ -84,6 +86,8 @@ function seedParamKindsOf(paramReps, addressTaken, func) {
     if (hasTag(kd, K.NULLISH)) { r.nullable = true; continue }
     if (hasTag(kd, K.ABSENT)) { r.mayBeUndefined = true; r.presence = 'maybe-undef'; if (t === K.BIGINT) continue }
     r.val = valOf(core(kd))
+    // (the hull of its arguments, where every call hands it a word: the word is its type, the 'wasm' rule below)
+    if (r.val === VAL.NUMBER && func.defaults?.[func.sig.params[k].name] == null && !isReassigned(frameNode(func), func.sig.params[k].name)) r.range = summary.paramWordOf(func.name, k) ?? undefined
     if (t === K.OBJECT && p !== UNKNOWN) r.schemaId = p
     if (t === K.TYPED) r.typedCtor = p !== UNKNOWN ? ctorFromElemAux(p) : null
     if (t === K.ARRAY) {

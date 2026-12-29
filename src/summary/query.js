@@ -949,6 +949,11 @@ export function summaryQueries(facts, internal = false) {
       // call the walk binds (index.js `argRanges`), null per position a call
       // leaves unbounded; null for a function the host or a dispatcher may call.
       paramRangesOf: name => paramRanges.get(name)?.ranges ?? null,
+      // The hull at one position where every call hands it a word: an integer of 32 bits, never -0; else null.
+      paramWordOf: (name, i) => {
+        const at = paramRanges.get(name), r = at?.ints[i] > 1 ? at.ranges[i] : null
+        return r && r[0] >= -0x80000000 && r[1] <= 0x7fffffff ? r : null
+      },
       // A typed element read the summary holds inside the array's count: its
       // index needs no bounds test and its value is never the undefined of a miss.
       presentTypedRead: presentTyped,
