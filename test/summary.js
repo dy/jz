@@ -2260,3 +2260,16 @@ if (!onKernel()) test('summary: an exported parameter an array carries to its re
     is(ctx.summary.numericEntries.some(([, name]) => name.startsWith('n')), asks, `${put}, ${read}`)
   }
 })
+
+// A field of a record read whole is asked for as what it holds. Given `n` a Number, a field it reaches and that takes a string
+// too says so, where of an entry of any kind it says nothing: the list the earlier summary found was then lost for good.
+if (!onKernel()) test('summary: exported parameters a field holds beside a string stay Numbers in every later summary', () => {
+  compileInProcess(`const setValue = (v, t) => ({ startTime: t, type: 'setValue', value: v })
+const expRamp = (v, t, i) => ({ endTime: t, insertTime: i, type: 'exponentialRampToValue', value: v })
+const linRamp = (v, t, i) => ({ endTime: t, insertTime: i, type: 'linearRampToValue', value: v })
+const target = (v, t, c) => ({ startTime: t, target: v, timeConstant: c, type: 'setTarget' })
+const mk = (k) => k % 4 === 0 ? setValue(k, k) : k % 4 === 1 ? expRamp(k, k + 1, k) : k % 4 === 2 ? linRamp(k, k + 2, k) : target(k, k + 3, 0.5)
+export let keyed = (n) => { const e = mk(n), key = n > 1 ? 'type' : 'value'; e[key] = 'setValue'; return e.type === 'setValue' ? 1 : 0 }
+export let copied = (n) => { const e = { ...mk(n) }; return e.type === 'linearRampToValue' ? 1 : 0 }`, { optimize: 2 })
+  is(ctx.summary.numericEntries.map(([fn]) => fn).join(), 'keyed,copied')
+})

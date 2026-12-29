@@ -155,18 +155,22 @@ const memberBefore = (a, b) => typeof a === typeof b ? a < b : typeof a === 'num
  *  releases the solver's arena (scripts/self.js checkpointPhase). */
 export function summarize(ast, options) {
   const { registerLayouts = null, checkpoint = null } = options
-  let byCalls = true
+  let byCalls = true, numericEntries = options.numericEntries ?? []
+  // A solve that finds one of its assumptions not to hold (every function reached by its calls, the entries of the
+  // earlier list Numbers) answers nothing: it runs again without it.
   const solve = discover => {
-    const run = () => solveSummary(ast, { ...options, discover, byCalls })
-    // (first, armed: what the walks of the solve published note is asked of its readers)
-    const found = DBG_INVARIANTS && options.numericEntries?.length ? entriesFound(options.numericEntries, list =>
-      solveSummary(ast, { ...options, discover, byCalls, numericEntries: list, onLose: null, onOpen: null }).numericEntries) : null
-    const solved = checkpoint ? checkpoint(run) : run()
-    if (found !== null) assertEntries(found, options.numericEntries, solved.numericEntries)
-    return solved
+    for (;;) {
+      const run = () => solveSummary(ast, { ...options, discover, byCalls, numericEntries })
+      // (first, armed: what the walks of the solve published note is asked of its readers)
+      const found = DBG_INVARIANTS && numericEntries.length ? entriesFound(numericEntries, list =>
+        solveSummary(ast, { ...options, discover, byCalls, numericEntries: list, onLose: null, onOpen: null }).numericEntries) : null
+      const solved = checkpoint ? checkpoint(run) : run()
+      if (solved.refuted) byCalls = false
+      else if (solved.strayed) numericEntries = []
+      else { if (found !== null) assertEntries(found, numericEntries, solved.numericEntries); return solved }
+    }
   }
   let solved = solve(typeof registerLayouts === 'function')
-  if (solved.refuted) { byCalls = false; solved = solve(typeof registerLayouts === 'function') }
   // Discovery names layouts outside the solve: the registry is the compile's. A
   // registry that adds none declines the discovery, and the solve runs again
   // without provisional identities: no discarded solve donates local layout IDs
@@ -174,7 +178,6 @@ export function summarize(ast, options) {
   if (solved.discovered) {
     if (registerLayouts(solved.discovered)) return null
     solved = solve(false)
-    if (solved.refuted) { byCalls = false; solved = solve(false) }
   }
   return publish(solved)
 }
@@ -8211,7 +8214,9 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
     }
   }
   // The exported parameters an earlier summary held Numbers start as such, and the demand below says whether they
-  // are still: a rewrite between the two may have taken the last use that asked for one.
+  // are still. One it does not find again is a list to drop (`strayed`), not an entry: a rewrite between the two may
+  // have taken the last use that asked for it, or a field it reaches holds a string beside it, which a reader of the
+  // whole record takes as it is, and which a solve from none, the entry of any kind there, sees nothing of.
   const given = numericEntries.map(([fn, param]) => keyIn(fn, param)).filter(key => seedable.has(key))
   entriesGiven = given.length > 0
   if (!solve(given)) return { discovered: [...unnamed.values()] }
@@ -8261,7 +8266,8 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
   }
   current = null
   const seeded = [...seedable.keys()].filter(p => (entryNumeric.has(p) || isCompatible(p)) && (given.includes(p) || tagOf(kinds[p] ?? K.NONE) === K.ANY))
-  if (seeded.length !== given.length || seeded.some(p => !given.includes(p))) {
+  if (given.some(p => !seeded.includes(p))) return { strayed: true }
+  if (seeded.length !== given.length) {
     resetSolve()
     if (!solve(seeded)) return { discovered: [...unnamed.values()] }
   }
