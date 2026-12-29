@@ -91,6 +91,11 @@
 - An index that writes a name writes it where the element was just stored: `xs[i] = c; y = xs[(k = i)]` left `k` as it was.
 - A loop that tests something on the way to a read past the array's end tests it still: `while (m > 5 && q < 2) { r += T[j] ?? -1; q++ }` ran its rounds for every `m` once `T[j]` was a miss.
 - What a function stores ahead of a caught throw in its loop is kept: its memory was given back as the function returned, and a later call wrote over it.
+- A member stored under a text key in a typed array or an `ArrayBuffer` an earlier call made (`a[name + i] = x`) is kept: it went with the memory of the call that stored it, and a read after it trapped or missed.
+- A callback of `forEach`, `map`, `filter`, `reduce`, `sort` and the rest gives back each round what it made and nobody holds: 200,000 rounds of a few objects held 16 MB, 128 in a `sort`'s comparator.
+- A function held as a value gives back what its call and its loops made, as one called by its name does.
+- A loop runs alike however it is written: its counter declared outside it or started from a value, its test turned round or negated (`n > i`, `!(i >= n)`), its step a name or a product. A window over an image written with `for` took 1.7 to 2.6 times what it took with `while`.
+- A parameter the program's own calls hand integers is held in an integer register in a function that calls itself too.
 - A closure of more than eight parameters costs a closure call its own slots, no longer those of the program's longest call of anything.
 - An element handed to a local by the block that computes its key or by a conditional's arm (`hi = stack[top]`, `k = c ? a[i] : b[i]`) is tested for an integer in a loop's specialized copy, as one handed to it directly is: bench/quicksort runs in 0.95 of its time.
 - A product of integers a double would round is held in an integer register in a loop's specialized copy, which leaves where its magnitude passes 2^51 (an engine's multiply overflow check): ALAC's adaptive Golomb decoder steps its mean so, and bench/decode-alac runs in 0.73 of its time on an Apple M4 and 0.90 on an EPYC 9V74.
