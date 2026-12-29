@@ -3194,6 +3194,52 @@ export let two = (n, s) => { for (let i = 0; i < n; i++) { s += p[i] >>> 0; s +=
   }
 })
 
+// A pass that does one thing to several elements side by side is as many passes of one (reroll.js): its strips read and
+// store whole vectors, no lane sorted from another, whatever each copy's locals are named; a pass whose elements stand
+// at an index of its own is a strip by itself. Copies unlike in one thing stay a pass.
+test('vectorize: copies side by side in a pass run as passes of one', () => {
+  const src = `const q = new Uint8Array(4096), r = new Uint8Array(4096), a = new Float64Array(4096), b = new Float64Array(4096)
+export let init = () => { for (let i = 0; i < 4096; i++) { q[i] = i * 57; a[i] = (i * 37 % 23 - 11) * 0.375 } }
+export let sum = () => { let h = 0; for (let i = 0; i < 4096; i++) h = Math.imul(h, 31) + r[i] + b[i] * 8 | 0; return h }
+export let shade = () => { for (let i = 0; i < 1024; i++) { const o = i * 4; r[o] = q[o] >> 1; r[o + 1] = q[o + 1] >> 1; r[o + 2] = q[o + 2] >> 1; r[o + 3] = q[o + 3] >> 1 } }
+export let lens = () => { for (let i = 0; i < 1024; i++) { const o = i * 4, s = (i * 37 & 1023) * 4; let x = q[s], y = q[s + 1], z = q[s + 2], w = q[s + 3]; if (x > 99) x = 99; if (y > 99) y = 99; if (z > 99) z = 99; if (w > 99) w = 99; r[o] = x; r[o + 1] = y; r[o + 2] = z; r[o + 3] = w } }
+export let point = (g) => { for (let i = 0; i < 2048; i++) { const x = a[2 * i], y = a[2 * i + 1]; b[2 * i] = x * x - g; b[2 * i + 1] = y * y - g } }
+export let swap = () => { for (let i = 0; i < 1024; i++) { const o = i * 4; r[o] = q[o + 2]; r[o + 1] = q[o + 1]; r[o + 2] = q[o]; r[o + 3] = q[o + 3] } }`
+  const want = oracle(src), names = ['shade', 'lens', 'point', 'swap']
+  for (const optimize of ownedLevels(0, 2, 'speed')) {
+    const got = jz(src, { optimize }).exports
+    for (const name of names) { for (const m of [got, want]) { m.init(); m[name](0.3) } is(got.sum(), want.sum(), `${name} at ${optimize}`) }
+  }
+  for (const optimize of ownedLevels(2, 'speed')) for (const name of ['shade', 'lens', 'point']) {
+    const body = funcWat(wat(src, { optimize }), name)
+    ok(/v128\.load/.test(body) && !/i8x16\.shuffle|load8|store8/.test(body.slice(body.indexOf('v128'), body.lastIndexOf('v128'))), `${name} at ${optimize}: whole vectors, none sorted`)
+  }
+})
+
+// A word a counted loop inside the pass sums is held in halves where all its trips' terms stay within them, signed or
+// not, and in words one term past: rows of the greatest and the least elements, over counts on both sides of the ends.
+test('vectorize: a sum a counted loop of the pass takes is held in the lanes it fits', () => {
+  const EL = { Uint8Array: [255, 0], Int8Array: [127, -128], Int16Array: [32767, -32768], Uint16Array: [65535, 0] }
+  const counts = { Uint8Array: [3, 128, 129, 257, 258], Int8Array: [3, 256, 257, 258], Int16Array: [1, 2, 3], Uint16Array: [1, 2, 3] }
+  for (const T in EL) for (const k of counts[T]) for (const op of ['+=', '-=']) {
+    const src = `const a = new ${T}(${k + 64}), o = new Int32Array(64), b = new Uint8Array(64), h = new Int16Array(64)
+export let f = (n, v, j) => { for (let i = 0; i < a.length; i++) a[i] = v; a[j] = 5
+  for (let i = 0; i < n; i++) { let s = 1; for (let k = 0; k < ${k}; k++) s ${op} a[i + k]; b[i] = s / 3; h[i] = s >> 1 }
+  for (let i = 0; i < n; i++) { let s = 0; for (let k = ${k}; k > 0; k--) { s ${op} a[i + k - 1]; if (k & 1) s ${op} a[i] } o[i] = s; b[i] ^= s }
+  let r = 0; for (let i = 0; i < 64; i++) r = Math.imul(r, 31) + o[i] + b[i] * 3 + h[i] | 0
+  return r }`
+    const want = oracle(src).f
+    for (const optimize of ownedLevels(0, 2, 'speed')) {
+      const got = jz(src, { optimize }).exports.f
+      for (const n of [7, 16, 64]) for (const v of EL[T]) for (const j of [0, 40]) is(got(n, v, j), want(n, v, j), `${T} by ${k}, ${op}: f(${n}, ${v}, ${j}) at ${optimize}`)
+    }
+  }
+  if (!ownedLevels('speed').length) return
+  const sums = (k) => { const w = wat(`const a = new Uint8Array(4096), b = new Uint8Array(2048); export let f = () => { for (let i = 0; i < 2048; i++) { let s = 0; for (let k = 0; k < ${k}; k++) s += a[i + k]; b[i] = s >> 4 } return b[3] }`, { optimize: 'speed' }); return /i16x8\.add/.test(w) && !/i32x4\.add/.test(w) }
+  is(sums(20), true, 'twenty bytes in halves')
+  is(sums(300), false, 'three hundred in words')
+})
+
 // A run known to be short is weighed whole (cost-model.js runCost): what is set ahead of its strips and landed past
 // them, and the passes they leave. Three rows of three neighbours stay as written, where one strip of two rows and the
 // third alone took 1.11 of the time; a sum of eleven is taken two at a time, 0.64 of it where eight took 1.09.

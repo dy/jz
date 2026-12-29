@@ -22,6 +22,8 @@ export const SUM = { add: 'add', sub: 'sub', mul: 'mul' }
 //
 // `{ lo, hi, int, nan }`: the numbers a value holds lie in lo..hi, `int` whole, `nan` NaN beside
 // them. A word is read signed. Null where nothing is known.
+/** The bytes of a lane. */
+export const BYTES = { i8: 1, i16: 2, i32: 4, i64: 8, f32: 4, f64: 8, round: 4 }
 export const I32_MIN = -0x80000000, I32_MAX = 0x7fffffff
 export const span = (lo, hi, int = true, nan = false) => lo !== lo || hi !== hi ? null : { lo, hi, int, nan }
 export const ANY = { lo: -Infinity, hi: Infinity, int: false, nan: true }
@@ -185,7 +187,7 @@ export function facts({ defs, alike }, types, consts, count = () => null) {
   // (what a cell can hold is asked of it once: a value stands on another many times over)
   const rangeOfCell = (c) => c.range !== undefined ? c.range : c.range = rangeIn(c)
   const rangeIn = (c) => {
-    if (c.serial) return null
+    if (c.serial) return c.serial.range ?? null
     if (c.of) {
       const r = rangeOfCell(c.of) ?? ANY
       return { lo: Math.max(r.lo, c.lo), hi: Math.min(r.hi, c.hi), int: r.int, nan: r.nan && c.nan }

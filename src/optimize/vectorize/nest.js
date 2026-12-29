@@ -11,6 +11,7 @@
 //   PACT 2008. What passes share and where they part: Karrenberg and Hack, "Whole-function vectorization", CGO 2011.
 import { walkAst } from '../../ast.js'
 import { isLong } from './cost-model.js'
+import { readTest } from './addr-model.js'
 import { LOAD_OPS, STORE_OPS } from './lane-tables.js'
 import { isArr } from './node-utils.js'
 
@@ -32,8 +33,8 @@ export const setsIn = (n) => { const out = new Set(); walkAst(n, { enter: c => {
 /**
  * The nest of the flat pass `list` of a loop whose counters `moves` tells, or null where it holds a loop lanes
  * do not run: one that some passes do not come to, or one that stores. `{ shared, loops, forks }`: `shared`, the locals one
- * register holds for the strip; `loops`, each loop of the list → `{ parts, carried, after }`, whether the passes leave it
- * apart, the locals in lanes a later trip reads, and those read past it; `forks`, each `if` of one test for the strip → the locals
+ * register holds for the strip; `loops`, each loop of the list → `{ parts, carried, after, most }`, whether the passes leave it
+ * apart, the locals in lanes a later trip reads, those read past it, and the most trips it runs, or Infinity; `forks`, each `if` of one test for the strip → the locals
  * in lanes read past it. A shared local read past a loop the passes leave apart has a
  * local of its own there, set ahead of each way out (in place; `types` and `fresh` take it).
  */
@@ -94,10 +95,36 @@ export function nestOf(list, moves, types, fresh) {
     if (after) at.after.add(name)
     if (readsFirst(loop, name, after)) at.carried.add(name)
   }
+  const count = (own) => own.forEach((s, i) => { if (isLoop(s)) { loops.get(s).most = most(own, i); count(s) } else if (isArr(s) && s[0] === 'if') armsOf(s).forEach(count) })
+  count(list)
   for (const [fork, after] of forks) for (const name of setsIn(fork)) if (varying.has(name) && past(fork, name)) after.add(name)
   const shared = new Set()
   for (const s of list) for (const name of setsIn(s)) if (!varying.has(name)) shared.add(name)
   return { shared, loops, forks }
+}
+
+// (a loop counted past this many trips is one of any number)
+const COUNTED = 4096
+const PASSES = { '<': (a, b) => a < b, '<=': (a, b) => a <= b, '>': (a, b) => a > b, '>=': (a, b) => a >= b, '==': (a, b) => a === b, '!=': (a, b) => a !== b }
+const constant = (n) => isArr(n) && (n[0] === 'i32.const' || n[0] === 'f64.const') ? Number(n[1]) : NaN
+/** The most trips of the loop `own[at]`: where its first way out tests a counter stepped by a constant from a constant
+ *  against another, those it runs, and one more where a trip begins ahead of the test; else Infinity. */
+const most = (own, at) => {
+  const loop = own[at], out = loop.findIndex(s => isArr(s) && s[0] === 'exit'), t = out < 0 ? null : readTest(loop[out][1])
+  if (!t || t.tee || !t.signed && t.type !== 'f64') return Infinity
+  const name = t.counter, by = loop.findIndex(s => isArr(s) && s[0] === 'local.set' && s[1] === name), step = by < 0 ? null : loop[by][2]
+  if (!step || !/\.(add|sub)$/.test(step[0]) || !reads(step[1], name) || loop.some((s, i) => i !== by && isArr(s) && sets(s, name))) return Infinity
+  let from = at - 1
+  while (from >= 0 && !(isArr(own[from]) && sets(own[from], name))) from--
+  const k = constant(step[2]) * (step[0].endsWith('sub') ? -1 : 1), bound = constant(t.bound), holds = PASSES[t.rel]
+  let v = from >= 0 && own[from][0] === 'local.set' ? constant(own[from][2]) : NaN, n = 0
+  if (!Number.isInteger(k) || !Number.isInteger(v) || Number.isNaN(bound) || !holds || !(step[1][0] === 'local.get')) return Infinity
+  if (by < out) v += k
+  for (; n < COUNTED; n++, v += k) {
+    const yes = t.side === 'left' ? holds(v + t.shift, bound) : holds(bound, v + t.shift)
+    if (yes === (t.flips % 2 === 0)) return n + (out > 1 ? 1 : 0)
+  }
+  return Infinity
 }
 
 /** Whether a trip of `loop` sets `name` ahead of its statement `at`, whatever it reads of it. */

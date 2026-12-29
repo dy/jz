@@ -31,15 +31,15 @@ import { branches, hasLoop, nestOf, setsIn, strays } from './nest.js'
 import { NEUTRAL, foldsOf, neutral } from './folds.js'
 import { matchCanonSelect, matchMagnitude } from './idioms.js'
 import { LOAD_OPS, PPC_CALL2, STORE_OPS } from './lane-tables.js'
+import { rerolled } from './reroll.js'
 import { refusedFor, vecState } from './state.js'
 import { isArr } from './node-utils.js'
 import { READS, simdBound, simdLoop, stripOpen } from './scaffold.js'
-import { ANY, COMPARE, FLIP, I32_MAX, I32_MIN, SUM, asCells, bare, choiceOf, constValue, conversion, facts, fits, hulled, localsOf, settled, span, union } from './values.js'
+import { ANY, BYTES, COMPARE, FLIP, I32_MAX, I32_MIN, SUM, asCells, bare, choiceOf, constValue, conversion, facts, fits, hulled, localsOf, settled, span, union } from './values.js'
 
 // ---- Lanes ----
 
 // (`round`: the nearest single of each Number)
-const BYTES = { i8: 1, i16: 2, i32: 4, i64: 8, f32: 4, f64: 8, round: 4 }
 const SHAPE = { i8: 'i8x16', i16: 'i16x8', i32: 'i32x4', i64: 'i64x2', f32: 'f32x4', f64: 'f64x2', round: 'f32x4' }
 /** The register a lane's scalar lives in. */
 const HELD = { i8: 'i32', i16: 'i32', i32: 'i32', i64: 'i64', f32: 'f32', f64: 'f64', round: 'f32' }
@@ -285,7 +285,7 @@ function placesOf(list, locals, bl, nest) {
  * strips, and the loop runs on from there as written. `mirrored`: the lanes hold the passes last to first, as
  * elements read back to front load, which a fold in any order takes as they are.
  */
-function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial, folding, inOrder, nest, { apart, stop, mirrored }) {
+function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial, folding, inOrder, nest, spans, { apart, stop, mirrored }) {
   const { sets, defs, moves, still, places, registers } = at, iv = bl.incVar
   const { cell, guardOf, guarding, bind, typeOf, invariant, rangeOfCell, wide, range, truncated, under, whole53, truth } = F
   const find = (name, v = env) => F.find(name, v), exact = (e, v = env) => F.exact(e, v)
@@ -549,10 +549,10 @@ function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial,
     return joins(T, L) ? sideBySide(T, L, k => keptOf(c.serial, k)) : no(`${c.serial.name}: a ${T} the loop carries in ${L} lanes`)
   }
   /** What a trip of a loop inside the pass finds in a local, in the lanes `L`. */
-  const flowing = ({ name, phi: { T, of } }, L) => {
+  const flowing = ({ name, range, phi: { T, of } }, L) => {
     const v = of.map(get)
     if (T === L) return v
-    if (T === 'i32' && HELD[L] === 'i32') return narrow(v, T, L, null)
+    if (HELD[T] === 'i32' && HELD[L] === 'i32') return BYTES[T] > BYTES[L] ? narrow(v, T, L, range ?? null) : widen(v, T, L, range.lo < 0)
     if (T !== 'f64' || HELD[L] !== 'f32') return no(`${name}: a ${T} a loop carries in ${L} lanes`)
     const d = v.map(p => ['f32x4.demote_f64x2_zero', p]), out = []
     for (let i = 0; i < d.length; i += 2) out.push(d[i + 1] ? lows(d[i], d[i + 1]) : d[i])
@@ -607,7 +607,7 @@ function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial,
   }
   const cellOf = (c, k) => {
     if (c.of) return cellOf(c.of, k)
-    if (c.serial?.phi) { const { T, of } = c.serial.phi, per = 16 / BYTES[T]; return [`${SHAPE[T]}.extract_lane`, k % per, get(of[Math.floor(k / per)])] }
+    if (c.serial?.phi) { const { T, of } = c.serial.phi, per = 16 / BYTES[T]; return [`${SHAPE[T]}.extract_lane${BYTES[T] < 4 ? c.serial.range.lo < 0 ? '_s' : '_u' : ''}`, k % per, get(of[Math.floor(k / per)])] }
     if (c.serial) return keptOf(c.serial, k)
     if (c.guard) return null
     const t = c.passes[k] ??= within(c.slot, c.env, () => {
@@ -983,7 +983,7 @@ function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial,
   // (a cell has one price, in the lanes that make it cheapest: a reader pays what its own lanes add)
   const cellPrice = (c, L) => {
     if (c.of) return cellPrice(c.of, L)
-    if (c.serial) return regrouping('i32', L, null)
+    if (c.serial) return regrouping(c.serial.phi && HELD[c.serial.phi.T] === 'i32' ? c.serial.phi.T : 'i32', L, c.serial.range ?? null)
     if (c.cond) return cellPrice(c.a, L) + cellPrice(c.b, L)
     const T = typeOf(c.e)
     if (T !== 'i32' && T !== 'f64') return 0
@@ -1195,7 +1195,7 @@ function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial,
     for (let i = 1; i < e.length; i++) if (isArr(e[i]) && e[i][0] !== 'result') most = Math.max(most, readAs(e[i]))
     return Math.min(4, most)
   }
-  const readCellAs = (c) => c.serial ? 4 : c.of ? readCellAs(c.of) : c.e && ofWord(c.e[0]) ? within(out, c.env, () => readAs(c.e[1])) : c.lanes.size ? Math.min(...[...c.lanes.keys()].map(L => BYTES[L] ?? 4))
+  const readCellAs = (c) => c.serial ? BYTES[c.serial.phi?.T] ?? 4 : c.of ? readCellAs(c.of) : c.e && ofWord(c.e[0]) ? within(out, c.env, () => readAs(c.e[1])) : c.lanes.size ? Math.min(...[...c.lanes.keys()].map(L => BYTES[L] ?? 4))
     : c.cond ? Math.max(readCellAs(c.a), readCellAs(c.b)) : within(out, c.env, () => readAs(c.e))
   // Whether a Number is a word converted, or a constant that is one: `d === 0` over a Uint32Array's
   // element compares the words, whatever else reads `d` as a double.
@@ -1268,7 +1268,7 @@ function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial,
     if (!isArr(n)) return true
     if (!n.slice(1).every(sweeps)) return false
     if (!LOAD_OPS[n[0]] && !STORE_OPS[n[0]]) return true
-    const p = places.get(n)
+    const own = places.get(n), p = own.as ?? own
     if (p.kind !== 'each') { if (p.site !== p.at) return false; swept.add(p) }
     return true
   }
@@ -1530,6 +1530,7 @@ function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial,
         }
         if (serial?.names.has(s[1])) { env = bind(s[1], carriedAt(s, s[1]), env); continue }
         if (nest?.shared.has(s[1])) { emit(cloneNode(s)); turns++; continue }
+        if (about && types.get(s[1]) === 'i32' && !spans.has(s)) { spans.set(s, termOf(s)); spans.grew ||= !!spans.get(s) }
         const slot = ['__seq__']
         emit(slot)
         env = bind(s[1], cell(s[2], env, slot), env)
@@ -1544,13 +1545,34 @@ function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial,
   // ---- loops inside the pass ----
   // (`turns`: how often a local every pass shares was set: what is made of those has one value between two)
   let turns = 0, about = null
+  // What a statement adds to the word it sets, a sum of itself, by its range; or null
+  const termOf = ([, name, e]) => {
+    const own = (n) => isLocalGet(n, name), x = e[0] === 'i32.add' ? own(e[1]) ? e[2] : own(e[2]) ? e[1] : null : e[0] === 'i32.sub' && own(e[1]) ? e[2] : null, r = x && range(x, env)
+    return r && (e[0] === 'i32.sub' ? span(-r.hi, -r.lo) : r)
+  }
+  /** How far the trips of the loop `s` may take the word `name`, or null: a counted loop's, each of them a sum. */
+  const growth = (s, name) => {
+    let lo = 0, hi = 0
+    const add = (r) => { if (!r) return false; lo += Math.min(r.lo, 0); hi += Math.max(r.hi, 0); return true }
+    const over = (list) => list.every(s => !isArr(s) || (s[0] === 'local.set' ? s[1] !== name || add(spans.get(s)) : s[0] === 'loop' ? !setsIn(s).has(name) || add(growth(s, name)) : s[0] !== 'if' || s.slice(2).every(over)))
+    const { most } = nest.loops.get(s)
+    return most < Infinity && over(s) ? span(lo * most, hi * most) : null
+  }
   /** The loop `s` run by every pass of the strip at once: a local a trip takes from the one before in lanes of its own
    *  register (`phi`), what a pass leaves with in others (`out`), and where the passes leave apart, those still in it (`act`). */
   const trips = (s) => {
     const { parts, carried, after } = nest.loops.get(s), id = fresh.next++, brk = `$__nest_brk${id}`, label = `$__nest${id}`
     const outer = about, base = env, kept = new Map(), phis = new Map(), own = ['__seq__'], slot = ['__seq__'], past = ['__seq__']
-    const laneOf = (name) => types.get(name)
-    const flow = (name, of, slot) => { const c = cell(null, null, slot); c.serial = { name, phi: { T: laneOf(name), of } }; return c }
+    // (a sum known to stay within halves is one of halves)
+    const known = new Map(), rangeOf = (name) => {
+      if (!known.has(name)) {
+        const c = types.get(name) === 'i32' ? find(name, base) : null, from = c && rangeOfCell(c), by = from && growth(s, name), r = by && span(from.lo + by.lo, from.hi + by.hi)
+        known.set(name, r && r.lo >= I32_MIN && r.hi <= I32_MAX ? r : null)
+      }
+      return known.get(name)
+    }
+    const laneOf = (name) => !parts && N >= 8 && fits(rangeOf(name), 16) ? 'i16' : types.get(name)
+    const flow = (name, of, slot) => { const c = cell(null, null, slot); c.serial = { name, range: rangeOf(name), phi: { T: laneOf(name), of } }; return c }
     // (one no pass has set yet is read past the loop only where a trip sets it)
     const entry = (name) => { const c = find(name, base); return c ? lanesOf(c, laneOf(name)) : all(laneOf(name), zero) }
     for (const name of carried) {
@@ -1561,7 +1583,7 @@ function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial,
     // (left by one test for all, a local is as that trip finds it, unless the trip has set it by then)
     const plainly = (name) => !parts && phis.has(name) && s.every((e, i) => !isArr(e) || e[0] !== 'exit' || !s.slice(1, i).some(x => setsIn(x).has(name)))
     for (const name of after) if (!plainly(name)) kept.set(name, all(laneOf(name), () => temp('v128', 'out')))
-    about = { brk, parts, kept, act: null, W: null }
+    about = { brk, parts, kept, laneOf, act: null, W: null }
     if (parts) {
       const W = about.W = s.reduce((w, e) => isArr(e) && e[0] === 'exit' && !invariant(e[1]) ? w ?? widthOf(e[1]) : w, null), per = 16 / BYTES[W]
       about.act = all(W, () => { const t = temp('v128', 'act'); emit(['local.set', t, ['v128.const', SHAPE[W], ...Array.from({ length: per }, (_, i) => i < N ? '-1' : '0')]]); return t })
@@ -1616,12 +1638,12 @@ function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial,
   const widthOf = (c) => MASKS.slice(MASKS.indexOf(natural(c))).find(filled) ?? 'i64'
   const some = (m) => ['v128.any_true', m.reduce((a, b) => ['v128.or', a, b])]
   const leave = (c) => {
-    const { brk, parts, kept, act, W } = about
+    const { brk, parts, kept, laneOf, act, W } = about
     // (what a pass leaves with, where `m` holds, or every pass alike)
     const landing = (m) => {
       const own = []
       for (const [name, of] of kept) {
-        const T = types.get(name), x = find(name)
+        const T = laneOf(name), x = find(name)
         // (made of what every pass shares, and none of it set since: made here, where it is asked for)
         const v = x.e && x.turn === turns && !x.lanes.size && invariant(x.e) ? splat(x.e, T) : lanesOf(x, T)
         if (!v) return null
@@ -1698,7 +1720,7 @@ function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial,
   const mixed = ordered.map(o => o.fold).filter(f => exactly.has(f))
   if (mixed.length) {
     for (const f of mixed) f.rounds = true
-    return strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial, folding, inOrder, nest, { apart, stop, mirrored })
+    return strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial, folding, inOrder, nest, spans, { apart, stop, mirrored })
   }
   // (a fold in the loop's own order: a lane's terms after those of the lane before)
   for (let k = 0; k < N && ordered.length; k++) {
@@ -1994,13 +2016,25 @@ export function tryMap(loop, fnLocals, fresh, { pure = null, consts = null, sing
   const types = new Map(fnLocals), from = new Map(), flat = flatten(bl.body.map(asCells), types, fresh, pure, from)
   if (!flat?.length) return null
   const list = settled(flat, facts(localsOf(flat, bl), types, consts, count), from, bl.outsideReads)
-  const own = { loop, bl, ahead, list, types, from, fresh, fnLocals, consts, singles, count, wide, trips, starts }
-  const nest = branches(list) ? nestOf(list, (name) => name === bl.incVar || !!bl.ivs?.some(k => k.name === name), types, fresh) : null
+  const own = { loop, bl, ahead, list, types, from, fresh, fnLocals, consts, singles, count, wide, trips, starts, moves: (name) => name === bl.incVar || !!bl.ivs?.some(k => k.name === name) }
+  const nest = branches(list) ? nestOf(list, own.moves, types, fresh) : null
   if (hasLoop(list)) return nest ? lifted(own, nest) : refusedFor('nest')
   return (nest?.forks.size ? lifted(own, nest) : null) ?? lifted(own, null)
 }
+/** `n` where the word `name` is zero. */
+const atStart = (n, name) => {
+  if (!isArr(n)) return n
+  if (isLocalGet(n, name)) return i32(0)
+  const to = n.map(c => atStart(c, name)), none = (c) => isI32Const(c) && constNum(c) === 0
+  if (to.every((c, i) => c === n[i])) return n
+  if (n[0] === 'i32.mul' && (none(to[1]) || none(to[2]))) return i32(0)
+  if (n[0] === 'i32.add') { if (none(to[2])) return to[1]; if (none(to[1])) return to[2] }
+  if (n[0] === 'i32x4.splat' && none(to[1])) return zero()
+  if (n[0] === 'i32x4.add') { const z = (c) => c[0] === 'v128.const' && nodeEqual(c, zero()); if (z(to[2])) return to[1]; if (z(to[1])) return to[2] }
+  return as(n, hulled(n, to))
+}
 /** The lift tryMap returns of its flat pass `list`, what its passes share told by `nest`. */
-function lifted({ loop, bl, ahead, list, types, from, fresh, fnLocals, consts, singles, count, wide, trips, starts }, nest) {
+function lifted({ loop, bl, ahead, list, types, from, fresh, fnLocals, consts, singles, count, wide, trips, starts, moves }, nest) {
   const shared = nest?.shared ?? NONE, at = placesOf(list, localsOf(list, bl, shared), bl, nest)
   if (!at || nest && strays(nest, at.places)) return null
   const flags = new Map(), tails = new Set(), carried = new Set()
@@ -2021,7 +2055,7 @@ function lifted({ loop, bl, ahead, list, types, from, fresh, fnLocals, consts, s
     fold.start = starts(name)
   }
   const serial = carried.size ? serialOf(list, carried, at) : null
-  if (carried.size && (!serial || nest)) return refusedFor('carried')
+  const stuck = carried.size > 0 && (!serial || !!nest)
   const stores = [...at.places.values()].some(p => p.store)
   if (!stores && !flags.size && !folds.size) return null
   // (a pass that reads neither an element nor the counter is every other pass: the loop as written adds one value)
@@ -2035,14 +2069,18 @@ function lifted({ loop, bl, ahead, list, types, from, fresh, fnLocals, consts, s
   const widths = [...at.places.values()].map(p => BYTES[p.lane]), most = 16 / Math.min(list.some(ofWords) && !list.some(leaves) ? 4 : 8, ...widths)
   const ways = [{}]
   if ([...at.places.values()].some(p => p.kind === 'each')) { ways.push({ apart: true }); if (!stores && !flags.size && !serial && !nest) ways.push({ apart: true, stop: true }) }
-  const F = facts(at, types, consts, count)
-  const short = trips != null && trips <= SHORT
-  const stripsOf = (N) => {
+  const short = trips != null && trips <= SHORT, plain = { m: 1, list, at, nest, bl, F: facts(at, types, consts, count), flags, serial, folding: folds.size ? folding : null, orders, ways, spans: new Map() }
+  // The strips of `N` passes of the form `own`: `m` lanes a pass
+  const stripsOf = (N, { m, list: own, at, nest, bl, F, flags, serial, folding, orders, ways, spans } = plain) => {
     let best = null
-    for (const inOrder of orders) for (const own of ways) {
-      const how = inOrder ? { ...own, mirrored: false } : own
-      const s = strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial, folds.size ? folding : null, inOrder, nest, how)
+    for (const inOrder of orders) for (const way of ways) {
+      const how = inOrder ? { ...way, mirrored: false } : way
+      const make = () => { spans.grew = false; return strip(N * m, own, at, F, bl, types, fresh, consts, singles, flags, serial, folding, inOrder, nest, spans, how) }
+      // (a strip that first finds how far its inner loops take a word is made again by what it found)
+      let s = make()
+      if (spans.grew) s = make()
       if (!s) continue
+      if (m > 1) s.body = s.body.map(n => atStart(n, bl.incVar))
       const cost = stripCost(s.body, N) * (rounds && !inOrder && !s.exactly.size ? 4 / 3 : 1) * (how.stop ? ONE_TEST : 1)
       if (!best || cost < best.cost) best = { N, s, cost }
     }
@@ -2054,14 +2092,29 @@ function lifted({ loop, bl, ahead, list, types, from, fresh, fnLocals, consts, s
   const paysOff = ({ N, s, cost }) => (s.ordered ? isLighter : isProfitable)(list, s.body, N) && (!short || isWorthRun(list, cost))
   let best = null
   const tried = new Map()
-  for (let N = 2, last = Math.min(trips ?? 16, folds.size && wide ? Math.max(most, Math.min(16, 4 * most)) : nest && wide ? 2 * most : most); N <= last; N *= 2) {
+  if (!stuck) for (let N = 2, last = Math.min(trips ?? 16, folds.size && wide ? Math.max(most, Math.min(16, 4 * most)) : nest && wide ? 2 * most : most); N <= last; N *= 2) {
     const one = stripsOf(N)
     // (a core with more units than the model's waits for a float's own chain sooner: more accumulators at the same cost)
     if (one && (!best || one.cost < best.cost * (short ? 1 : !folds.size || !wide ? 0.9 : rounds ? 0.98 : 0.95))) best = one
     if (one) tried.set(N, one)
-    if (!best && !folds.size) return null
+    if (!best && !folds.size) break
   }
-  if (!best) return null
+  // A pass of copies side by side: strips of one of them, where those cost less, of several passes or, where what the
+  // copies share is each pass's own, of one
+  const beside = (alone) => {
+    const lane = `$__lane${fresh.next++}`, copies = rerolled(list, at, types, bl.incVar, lane, alone)
+    if (!copies || alone && [...flags.keys(), ...tails, ...carried, ...folds.keys()].some(name => copies.copy.has(name))) return false
+    types.set(lane, 'i32')
+    const { m, list: one } = copies, own = { ...bl, incVar: lane, ivs: [] }, nest = nestOf(one, name => name === lane, types, fresh)
+    const places = nest && placesOf(one, localsOf(one, own, nest.shared), own, nest)
+    if (!places || places.peel.left) return false
+    for (const [n, p] of places.places) p.as = copies.of.get(n) ?? p
+    const form = { m, list: one, at: places, nest, bl: own, F: facts(places, types, consts, count), flags: new Map(), serial: null, folding: null, orders: [false], ways: [{}], spans: new Map() }
+    for (let N = 1; N * m <= most && N <= (alone ? 1 : trips ?? N); N *= 2) { const s = stripsOf(N, form); if (s && (!best || s.cost < best.cost)) best = { ...s, shared: nest.shared } }
+    return true
+  }
+  if (bl.dir !== -1 && stores && !(!folds.size && !flags.size && !tails.size && !carried.size && beside(false))) beside(true)
+  if (!best) return stuck ? refusedFor('carried') : null
   if (!paysOff(best)) return refusedFor('cost')
 
   const iv = bl.incVar, ivs = bl.ivs ?? [], { peel } = at
@@ -2103,9 +2156,9 @@ function lifted({ loop, bl, ahead, list, types, from, fresh, fnLocals, consts, s
   const strips = [...run(best), ...rest && paysOff(rest) && (best.N - rest.N) / 2 * saving(list, rest.s.body, rest.N) > APART ? run(rest) : []]
   // (the pass at the row's near end, whose own neighbour is the far one, runs as written)
   const first = peel.left ? [['if', ['i32.lt_s', get(iv), cloneNode(bl.bound)], ['then', ...loop.body.map(cloneNode), ...bl.loopNode.slice(bl.incIdx, bl.endIdx).map(cloneNode)]]] : []
-  for (const name of new Set([...serial?.names ?? NONE, ...shared])) if (!fnLocals.has(name)) decls.push(['local', name, types.get(name)])
+  for (const name of new Set([...serial?.names ?? NONE, ...shared, ...best.shared ?? NONE])) if (!fnLocals.has(name)) decls.push(['local', name, types.get(name)])
   const wrapper = ['block', ...bl.preamble.map(cloneNode), ...first, ...strips, bl.blockNode]
   const sites = new Map()
   for (const [n, p] of at.places) for (const own of from.get(n)) sites.set(own, p.site)
-  return { sites, moving: at.moving, nest: !!nest, wrapper, newLocalDecls: decls, landed: new Set([...ahead.map(s => s[1]), ...flags.keys(), ...tails, ...shared, ...serial ? serial.names : NONE]), reductions: new Set(folds.keys()), reordered: rounds && !best.s.ordered && !best.s.exactly.length, inductions: ivs.map(k => k.name) }
+  return { sites, moving: at.moving, nest: !!nest, wrapper, newLocalDecls: decls, landed: new Set([...ahead.map(s => s[1]), ...flags.keys(), ...tails, ...shared, ...best.shared ?? NONE, ...serial ? serial.names : NONE]), reductions: new Set(folds.keys()), reordered: rounds && !best.shared && !best.s.ordered && !best.s.exactly.length, inductions: ivs.map(k => k.name) }
 }
