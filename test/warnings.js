@@ -529,6 +529,20 @@ test('warnings: shape-loss diagnostics leave emitted code unchanged across compi
   }
 })
 
+// An object's shape is lost where the program hands it over: the function that answers it, the closure's return, the
+// call that takes it, the declaration of an exported binding. (It stood at whatever statement was walked last.)
+test('warnings: a lost shape stands where the program hands the object over', () => {
+  const at = (src) => warningsFor(src).filter(e => e.code === 'shape-lost').map(e => `${e.fn ?? ''}:${e.line}`)
+  const rows = {
+    'export const o = { a: 1 }\nlet n = 0\nn = 5\nexport const g = () => n': [':1'],
+    'const o = { a: 1 }\nlet n = 0\nexport const f = () => o\nn = 5\nexport const g = () => n': ['f:3'],
+    'const o = { a: 1 }\nlet n = 0\nexport const f = (k) => {\n  if (k) n++\n  return o\n}\nn = 5\nexport const g = () => n': ['f:3'],
+    'const o = { a: 1 }\nlet n = 0\nexport const f = () => {\n  return () => o\n}\nexport const g = () => n': [':4'],
+    'const o = { a: 1 }\nlet n = 0\nexport const f = (k, v) => {\n  o[k] = v\n}\nexport const g = () => n': [],
+  }
+  for (const [src, want] of Object.entries(rows)) is(at(src), want, src)
+})
+
 test('warnings: the summary keeps shapes through the forms it models', () => {
   const lost = (src) => warningsFor(src).filter(e => e.code === 'shape-lost').map(e => e.message)
   // a static method's argument through the lifted function; Object.defineProperty as the store it lowers to

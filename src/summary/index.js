@@ -499,7 +499,7 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
   }
   // Why a shape is being lost, for the advisory (`onLose`): the outermost
   // cause of a cascade names the root.
-  let losing = null, site = null   // the statement being walked names the site of a loss
+  let losing = null, site = null, giver = null   // the statement being walked names the site of a loss
   const losingAs = (why, f, value, state) => { if (losing) return f(value, state); losing = why; try { return f(value, state) } finally { losing = null } }
   const TAG_NAME = Object.fromEntries(Object.entries(K).map(([name, tag]) => [tag, name.toLowerCase()]))
   const lose = (k, other = null) => {
@@ -1016,7 +1016,7 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
   const setLen = (c, n, why) => {
     const old = lens[c]
     if (old === n) return
-    if (onOpen && old >= 0) onOpen(old, why, current, site)
+    if (onOpen && old >= 0) onOpen(old, why, current ?? giver, site)
     lens[c] = n; changed = true
   }
   const fixLen = (c, n) => {
@@ -2226,7 +2226,7 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
     accessorName(prop) || accessorAt(prop))
   const loseShape = (sid) => {
     if (opaqueSchemas.has(sid)) return
-    if (onLose) onLose(layouts[sid], losing ?? 'escaped', current, site)
+    if (onLose) onLose(layouts[sid], losing ?? 'escaped', current ?? giver, site)
     opaqueSchemas.add(sid); changed = true
     poisonLost(sid)
     escapeMixedOf(sid)
@@ -2325,6 +2325,9 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
     if (paramOf(k) === UNKNOWN || t !== K.CLOSURE && t !== K.OBJECT && !celled(k)) { if ((tagsOf(k) & MAY_CALL) !== 0) hostUnseen = true; return }
     losingAs('handed to the host', escapeHostValue, k, seen ?? hostSeen)
   }
+  /** What the host is handed when no statement is being walked: the result of the function `fn`, whose body is `node`,
+   *  or an exported binding's value (`fn` null), `node` its initializer. */
+  const handOver = (fn, node, k) => { giver = fn; site = node; escapeToHost(k); giver = null }
   const escapeHostValue = (k, seen) => {
     const t = tagOf(k), p = paramOf(k)
     if (t === K.CLOSURE) { retain(k); for (const id of membersOf(p)) { if (!hostClosures.has(id)) { hostClosures.add(id); changed = true } escapeId(id) } }
@@ -2359,7 +2362,7 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
         if (vi >= 0) escapeToHost(slots(sid)[vi], seen)
         continue
       }
-      if (onLose && !opaqueSchemas.has(sid)) onLose(layouts[sid], 'handed to the host', current, site)
+      if (onLose && !opaqueSchemas.has(sid)) onLose(layouts[sid], 'handed to the host', current ?? giver, site)
       seen.add(sid); hostSchemas.add(sid); changed = true
       forFolded(sid, s => escapeToHost(kind(K.OBJECT, s), seen))
       poisonLost(sid)
@@ -7558,14 +7561,19 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
     if (plain) walkFunction(name, f.body, paramNamesOf(f), f.defaults)
     if (contexts !== undefined) for (const c of contexts.values()) { activeCtx = c; walkFunction(name, f.body, paramNamesOf(f), f.defaults); activeCtx = null }
     severally = false
-    if (answering.has(name) || hostClosures.has(name)) escapeToHost(results.get(name) ?? K.NONE)
+    if (answering.has(name) || hostClosures.has(name)) {
+      // (an exported binding's value, by the function that reads it: what its declaration gave it)
+      const value = f.sig.value, key = value === undefined ? undefined : keyIn(MODULE, value), k = results.get(name) ?? K.NONE
+      if (value === undefined) handOver(name, f.body, k)
+      else handOver(null, key === undefined ? null : definitions[key]?.[1], k)
+    }
   }
   const walkClosure = (id) => {
     if (escaped.has(id)) for (const p of closureParams[id]) if (p != null) bindParam(keyIn(id, p), ANY)
     if (hostClosures.has(id) || escaped.has(id)) runDefaults(id, closureDefaults[id])
     if (closureParams[id].restName != null) { if (escaped.has(id)) restUnknown(id, closureParams[id].restName); else raise(kinds, keyIn(id, closureParams[id].restName), restArrayOf(id)) }
     walkFunction(id, closureBodies[id], closureParams[id], closureDefaults[id])
-    if (hostClosures.has(id)) escapeToHost(results.get(id) ?? K.NONE)
+    if (hostClosures.has(id)) handOver(id, closureBodies[id], results.get(id) ?? K.NONE)
   }
   const walkAll = () => {
     changed = false
@@ -7584,7 +7592,7 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
     for (let i = 0; i < fresh.length; i++) walkScope(fresh[i])
     current = null
     for (const c of initStored) { const r = cell(c); if (grown.has(r)) { unknown.add(r); resizedElsewhere.add(r) } }
-    for (const name of hostGlobals) { const key = keyIn(MODULE, name); if (key !== undefined) escapeToHost(kinds[key] ?? K.NONE) }
+    for (const name of hostGlobals) { const key = keyIn(MODULE, name); if (key !== undefined) handOver(null, definitions[key]?.[1], kinds[key] ?? K.NONE) }
     const seen = new Set()
     for (const key of declared.get(MODULE)?.values() ?? []) retain(kinds[key] ?? K.NONE, seen)
     for (const id of hostClosures) for (const key of captures.get(id) ?? []) retain(kinds[key] ?? K.NONE, seen)

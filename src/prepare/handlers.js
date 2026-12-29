@@ -1091,26 +1091,27 @@ const handlers = {
     }
     // `=> {` opens a body: an object the arrow returns comes parenthesized.
     const block = Array.isArray(body) && body[0] === '{}'
+    // A function body always has a position, its own or else the nearest
+    // written one around the arrow: a fault anywhere in the function falls back to it (ctx.js here).
+    const at = { loc: Array.isArray(body) && body.loc != null ? body.loc : ctx.error.loc }
+    const returned = (value) => withLoc(['return', value], at)
     let preparedBody = block ? prepBraces(body) : prep(body)
     // `() => ({})` preps to a bare `['{}']`, which is an empty block's form: the
     // grouping that made it an expression is gone, so it is a return of it.
     if (!block && Array.isArray(preparedBody) && preparedBody[0] === '{}' && preparedBody.length === 1)
-      preparedBody = ['{}', [';', ['return', ['{}']]]]
+      preparedBody = ['{}', [';', returned(['{}'])]]
     // An expression body that declares (a destructuring assignment's temporary, in
     // `(x) => ([a, b] = r).length`) is a block that returns it: a declaration stands
     // among a body's locals, and an expression body has none of its own. So is a bare
     // name (`x => x`): a body is a node, by which the summary knows the closure and
     // which holds its position and its having no `prototype`.
-    if (!block && !isBlockBody(preparedBody) && (!Array.isArray(preparedBody) || declares(preparedBody))) preparedBody = ['{}', [';', ['return', preparedBody]]]
+    if (!block && !isBlockBody(preparedBody) && (!Array.isArray(preparedBody) || declares(preparedBody))) preparedBody = ['{}', [';', returned(preparedBody)]]
     if (bodyPrefix.length) {
       const prefix = bodyPrefix.filter(x => x != null)
       preparedBody = isBlockBody(preparedBody) ? ['{}', [';', ...prefix, ...(preparedBody[1]?.slice(1) ?? [])]]
-        : ['{}', [';', ...prefix, ['return', preparedBody]]]
+        : ['{}', [';', ...prefix, returned(preparedBody)]]
     }
-    preparedBody = localizeDeadParams(nextParams, preparedBody, fnScope)
-    // A function body always has a position, its own or else the nearest
-    // written one around the arrow: a fault anywhere in the function falls back to it (ctx.js here).
-    if (Array.isArray(preparedBody) && preparedBody.loc == null) preparedBody.loc = Array.isArray(body) && body.loc != null ? body.loc : ctx.error.loc
+    preparedBody = withLoc(localizeDeadParams(nextParams, preparedBody, fnScope), at)
     const inner = nextParams.length === 0 ? null : nextParams.length === 1 ? nextParams[0] : [',', ...nextParams]
     const result = ['=>', Array.isArray(params) && params[0] === '()' ? ['()', inner] : inner, preparedBody]
     // a function with no `prototype` (jzify transform.js prototypeless) stays one
@@ -3313,6 +3314,7 @@ export function defineValueExports() {
     if (getter == null) {
       getter = `${T}get$${target}`
       if (!defFunc(getter, prep(['=>', ['()', null], target]))) continue
+      ctx.funcs.list[ctx.funcs.list.length - 1].sig.value = target
       getters.set(target, getter)
     }
     ctx.funcs.exports[name] = getter
