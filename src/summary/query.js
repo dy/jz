@@ -173,11 +173,12 @@ export function summaryQueries(facts, internal = false) {
     for (const member of membersOf(id)) result = merge(result, canon(resultOfId(member)))
     return result
   }
-  const propOf = (arr, prop) => { const c = cell(paramOf(arr)); return merge(merge(isArrayIndexKey(prop) ? elemOf(arr) : cellProps.get(c)?.get(prop) ?? K.NONE, String(+prop) === prop ? cellNumeric.get(c) ?? K.NONE : K.NONE), cellWild.get(c) ?? K.NONE) }
+  const getsHere = (c, prop) => cellProps.get(c)?.has(getterOf(prop)) === true   // (an accessor's half kept in a cell: the solver's)
+  const propOf = (arr, prop) => { const c = cell(paramOf(arr)); if (getsHere(c, prop)) return ANY; return merge(merge(isArrayIndexKey(prop) ? elemOf(arr) : cellProps.get(c)?.get(prop) ?? K.NONE, String(+prop) === prop ? cellNumeric.get(c) ?? K.NONE : K.NONE), cellWild.get(c) ?? K.NONE) }
   const numericPropsOf = (arr, own = false) => { const c = cell(paramOf(arr)); if (!own && hostArrays.has(c) && retainedArrays.has(c)) return ANY; let k = merge(cellNumeric.get(c) ?? K.NONE, cellWild.get(c) ?? K.NONE); for (const [name, pk] of cellProps.get(c) ?? []) if (String(+name) === name) k = merge(k, pk); return k }
   const anyPropOf = arr => { const c = cell(paramOf(arr)); let k = merge(merge(elemOf(arr), cellNumeric.get(c) ?? K.NONE), cellWild.get(c) ?? K.NONE); for (const pk of cellProps.get(c)?.values() ?? []) k = merge(k, pk); return k }
   // A keyed dictionary's entry by name: the solver's hashPropOf.
-  const hashPropOf = (h, prop) => { const c = cell(paramOf(h)); if (!keyedCells.has(c)) return elemOf(h); return join(cellProps.get(c)?.get(prop) ?? K.NONE, cellWild.get(c) ?? K.NONE) }
+  const hashPropOf = (h, prop) => { const c = cell(paramOf(h)); if (getsHere(c, prop)) return ANY; if (!keyedCells.has(c)) return elemOf(h); return join(cellProps.get(c)?.get(prop) ?? K.NONE, cellWild.get(c) ?? K.NONE) }
   // Solver bottom means an index has no evidence, not that an emitted read is
   // absent. Unlike the solver's pending transfer, a query must retain entries.
   // (the solver's entryOf otherwise: a number that may be missing, or a key only
@@ -233,6 +234,9 @@ export function summaryQueries(facts, internal = false) {
   const memberMayBeOwn = prop => ((ownNames.get(prop) ?? 0) & bitOf(K.OBJECT)) !== 0
   const holds = prop => byProp.has(prop) || membersByName.has(prop), objectHolds = prop => holds(prop) || holds(getterOf(prop))
   const lostSchema = sid => facts.opaqueSchemas.has(sid) || facts.hostSchemas.has(sid)
+  // an accessor's half installed beside the slots (the solver's)
+  const halfBeside = (sid, half) => sideProps.get(sid)?.get(half) ?? K.NONE
+  const installedRead = (sid, prop) => { const g = halfBeside(sid, getterOf(prop)); return g === K.NONE ? K.NONE : tagOf(g) === K.CLOSURE && paramOf(g) !== UNKNOWN ? closureResult(paramOf(g)) : ANY }
   // Names stored beside a shape's slots: the solver's sideOf/anySideOf.
   const sideOf = (sid, prop) => merge(sideProps.get(sid)?.get(prop) ?? K.NONE, sideWild.get(sid) ?? K.NONE)
   const anySideOf = sid => { let k = lostSchema(sid) ? merge(wildStore.any, sideWild.get(sid) ?? K.NONE) : sideWild.get(sid) ?? K.NONE; for (const pk of sideProps.get(sid)?.values() ?? []) k = merge(k, pk); return k }
@@ -580,33 +584,36 @@ export function summaryQueries(facts, internal = false) {
       slots(sid).forEach((slot, i) => { const p = schemas[sid][i]; k = merge(k, typeof p === 'string' && p.endsWith(ACCESSOR_GET) ? memberOf(kind(K.OBJECT, sid), p.slice(0, -ACCESSOR_GET.length)) : slot) })
       return k
     }
+    const memberOfShape = (r, prop) => {
+      if (iterRecord(paramOf(r))) return ITER_RECORD_KEYS.includes(prop) ? kind(K.CLOSURE) : NULLISH
+      const i = schemas[paramOf(r)].indexOf(prop)
+      if (i >= 0) {
+        // (a slot under a member's name: what the instance holds there, or where it holds nothing the member bound, or what a
+        // getter answers: the solver's shadowedBy)
+        const own = slotKind(paramOf(r), i), method = classMember(r, prop), fn = method ? binderOf(method) : classMember(r, getterOf(prop))
+        if (!fn) return own
+        const told = !method || tagOf(core(own)) === K.NONE || tagOf(core(own)) === K.CLOSURE && paramOf(own) !== UNKNOWN
+        return told && results.has(fn) ? merge(own, resultOfId(fn)) : ANY
+      }
+      const gi = schemas[paramOf(r)].indexOf(getterOf(prop))
+      if (gi >= 0) {
+        if (facts.deletable?.has(paramOf(r))) return ANY
+        const g = slotKind(paramOf(r), gi)
+        return tagOf(g) === K.CLOSURE && paramOf(g) !== UNKNOWN ? closureResult(paramOf(g)) : tagOf(g) === K.NONE ? K.NONE : ANY
+      }
+      const getter = classMember(r, getterOf(prop)), fn = getter ?? (classMember(r, prop) ? binderOf(classMember(r, prop)) : null)
+      if (fn) return memberMayBeOwn(prop) ? ANY : results.has(fn) ? resultOfId(fn) : ANY
+      // a lost shape also holds what receivers the summary cannot name stored (the solver's `member`)
+      const side = merge(NULLISH, sideOf(paramOf(r), prop))
+      if (!lostSchema(paramOf(r))) return side
+      return memberMayBeOwn(prop) ? ANY : merge(side, canonicalNumeric(prop) ? wildStore.indexed : wildStore.values)
+    }
     const memberOf = (r, prop) => {
       const t = tagOf(r)
       if (t === K.NONE) return K.NONE
       if (t === K.OBJECT && paramOf(r) !== UNKNOWN) {
         if (paramOf(r) >= SET_BASE) { let k = K.NONE; for (const sid of shapesOf(paramOf(r))) k = merge(k, memberOf(kind(K.OBJECT, sid), prop)); return k }
-        if (iterRecord(paramOf(r))) return ITER_RECORD_KEYS.includes(prop) ? kind(K.CLOSURE) : NULLISH
-        const i = schemas[paramOf(r)].indexOf(prop)
-        if (i >= 0) {
-          // (a slot under a member's name: what the instance holds there, or where it holds nothing the member bound, or what a
-          // getter answers: the solver's shadowedBy)
-          const own = slotKind(paramOf(r), i), method = classMember(r, prop), fn = method ? binderOf(method) : classMember(r, getterOf(prop))
-          if (!fn) return own
-          const told = !method || tagOf(core(own)) === K.NONE || tagOf(core(own)) === K.CLOSURE && paramOf(own) !== UNKNOWN
-          return told && results.has(fn) ? merge(own, resultOfId(fn)) : ANY
-        }
-        const gi = schemas[paramOf(r)].indexOf(getterOf(prop))
-        if (gi >= 0) {
-          if (facts.deletable?.has(paramOf(r))) return ANY
-          const g = slotKind(paramOf(r), gi)
-          return tagOf(g) === K.CLOSURE && paramOf(g) !== UNKNOWN ? closureResult(paramOf(g)) : tagOf(g) === K.NONE ? K.NONE : ANY
-        }
-        const getter = classMember(r, getterOf(prop)), fn = getter ?? (classMember(r, prop) ? binderOf(classMember(r, prop)) : null)
-        if (fn) return memberMayBeOwn(prop) ? ANY : results.has(fn) ? resultOfId(fn) : ANY
-        // a lost shape also holds what receivers the summary cannot name stored (the solver's `member`)
-        const side = merge(NULLISH, sideOf(paramOf(r), prop))
-        if (!lostSchema(paramOf(r))) return side
-        return memberMayBeOwn(prop) ? ANY : merge(side, canonicalNumeric(prop) ? wildStore.indexed : wildStore.values)
+        return merge(memberOfShape(r, prop), installedRead(paramOf(r), prop))
       }
       if (t === K.HASH) return orAbsent(hashPropOf(r, prop))
       if (dictOrObject(r)) {
@@ -648,7 +655,7 @@ export function summaryQueries(facts, internal = false) {
         if (fn) result = !memberMayBeOwn(name) ? results.has(fn) ? resultOfId(fn) : ANY : ANY
         else if (builtinMayOwn(r, name)) result = ANY
         else if (t === K.OBJECT && paramOf(r) !== UNKNOWN) {
-          const i = schemas[paramOf(r)].indexOf(name), getter = schemas[paramOf(r)].includes(getterOf(name))
+          const i = schemas[paramOf(r)].indexOf(name), getter = schemas[paramOf(r)].includes(getterOf(name)) || halfBeside(paramOf(r), getterOf(name)) !== K.NONE
           const fk = i >= 0 ? slotKind(paramOf(r), i) : getter ? memberOf(r, name) : K.NONE
           const beside = i < 0 && !getter && (memberMayBeOwn(name) || mayOwnMember(r, name) && tagOf(core(sideOf(paramOf(r), name))) !== K.NONE)
           result = beside ? ANY : i < 0 && !getter && OBJECT_PROTO_METHODS.has(name)
@@ -721,7 +728,7 @@ export function summaryQueries(facts, internal = false) {
       const i = schemas[site]?.indexOf(prop) ?? -1
       if (i < 0) return siteLacks(site, prop) ? NO_LITERALS : null
       // (a getter of the name answers in the slot's place)
-      return lostSchema(site) || schemas[site].includes(getterOf(prop)) || getterAt(site, prop) ? null : slotLits?.[site]?.[i] ?? null
+      return lostSchema(site) || schemas[site].includes(getterOf(prop)) || halfBeside(site, getterOf(prop)) !== K.NONE || getterAt(site, prop) ? null : slotLits?.[site]?.[i] ?? null
     }
     const bothLiterals = (a, b) => a === null || b === null ? null : a === b || b.size === 0 ? a : a.size === 0 ? b : new Set([...a, ...b])
     // The length a module `const`'s array has once the start has filled it (index.js `built`, `grown`, `unknown`,

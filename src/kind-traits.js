@@ -167,7 +167,7 @@ export function calleeValType(callee, _args, ctx) {
     const arr = Array.isArray(a1) && a1[0] === ',' ? a1[1] : a1
     return typedCtorName(typedStorageCtorFromContext(ctx, arr)) === 'BigInt64Array' ? VAL.BIGINT : VAL.NUMBER
   }
-  const builtin = builtinCalleeVal(callee)
+  const builtin = ctx.funcs.map?.has(callee) ? null : builtinCalleeVal(callee)   // (a function of the program's under a builtin's name is the program's)
   if (builtin != null) return builtin
   const hostVT = ctx.module.hostImportValTypes?.get(callee)
   if (hostVT) return hostVT

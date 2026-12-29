@@ -308,6 +308,17 @@ test('empty literal allocation follows its own writes, not a forwarded result ki
   }
 })
 
+test('a function under a builtin\'s name answers as the program wrote it, called or constructed', () => {
+  // (the summary took `Array`, `Number` and `String` for the builtin whatever the program declared: a field `length`
+  // read as an array's count, a record as a Number)
+  const names = ['Array', 'Number', 'String', 'Boolean', 'BigInt', 'parseInt', 'isNaN', 'Object', 'Error', 'Set', 'Float64Array', 'ArrayBuffer', 'structuredClone']
+  for (const optimize of levels(0, 1, 2, 3, 'speed', 'size')) for (const n of names) {
+    const src = `function ${n}(a, b) { return { x: a + b, length: 'long', size: 'big' } }
+      export let f = () => { const r = new ${n}(3, 4), q = ${n}(1, 2); return [r.length, typeof r, r.x, r.size + 1, q.length + 1, typeof q].join() }`
+    is(jz(src, { optimize }).exports.f(), 'long,object,7,big1,long1,object', `${n}, O${optimize}`)
+  }
+})
+
 test('user constructors shadow built-in new lowering', () => {
   const source = `
     function RegExp(x) { return { x } }

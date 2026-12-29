@@ -793,6 +793,18 @@ test('inactive collection readers add no runtime error or BigInt demand', () => 
   }
 })
 
+test('a spread of a Map, a Set or an array the program gave an iterator reads what that iterator yields', () => {
+  // The array the runtime drains it into was read as the collection it came of: a Map's by its table, past the
+  // module's memory, a Set's one element late.
+  const src = ['new Map()', 'new Map([[1, 2]])', 'new Set([1])', 'new Set()', '[1, 2, 3]'].map((made, i) => `
+    export let spread${i} = () => { const o = ${made}; o[Symbol.iterator] = function* () { yield 4; yield 5 }; const h = [...o]; return [h.length, h.join(), h[0] + 1, Math.max(...o), new Set(o).size] }
+    export let walked${i} = () => { const o = ${made}; o[Symbol.iterator] = function* () { yield 4; yield 5 }; let s = ''; for (const x of o) s += x; return s }`).join('')
+  for (const optimize of levels(0, 1, 2, 3, 'speed', 'size')) {
+    const got = jz(src, { optimize }).exports, want = oracle(src)
+    for (const name of Object.keys(want)) is(got[name](), want[name](), `${name} O${optimize}`)
+  }
+})
+
 test('an empty collection constructor keeps its own allocation beside custom iteration', () => {
   // `new Map()` consumes nothing: routed through the iterator-protocol helper
   // (as `new Map(iterable)` is once a program iterates by protocol) every

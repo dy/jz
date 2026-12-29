@@ -176,7 +176,7 @@ export function synthesizeToPrimitive() {
     if (exotic) body.unshift(exoticStep(hint))
     ctx.funcs.list.push(createFunction(name,
       block(['let', M, V], ...body),
-      { params: [{ name: R, type: 'f64' }], results: ['f64'], dispatcher: true }))
+      { params: [{ name: R, type: 'f64' }], results: ['f64'], dispatcher: true, language: true }))
     ctx.funcs.runtimeRoots.add(name)
   }
 }

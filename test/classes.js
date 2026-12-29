@@ -1565,6 +1565,25 @@ test('class: an accessor of a class in a function overrides its module-scope bas
   }
 })
 
+// The accessor stands on the instance beside its fields (jzify/classes.js recordAccessor): the summary read the name as
+// missing, so a test of what the getter answers was decided (`t ? 1 : 2` gave 2 for a getter of 5) and a field took the
+// kind the setter was handed, not the one it stores (`typeof` of an array gave number).
+test('class: what an accessor of a class in a function answers and stores has the kind it has', () => {
+  const src = `class List extends Array { get k() { return 5 } set s(v) { this.z = [v, 'a'] } }
+    export let getter = () => { class B { constructor(v) { this.x = v } } class D extends B { get total() { return this.x + 2 } } const d = new D(3), t = d.total; return [t === undefined ? 'missing' : t + 1, typeof t, t == null, t ? 1 : 2] }
+    export let setter = () => { class B { constructor(v) { this.x = v } } class D extends B { set total(v) { this.x = [v, 'a'] } } const d = new D(3); d.total = 5; const t = d.x; return [typeof t, t.length, t === 3, d.total === undefined] }
+    export let method = () => { class B { constructor(v) { this.x = v } } class D extends B { get total() { return (a) => a + this.x } } const d = new D(3); return [d.total(2), d.total('a'), typeof d.total] }
+    export let both = () => { class B { constructor(v) { this.y = v } read() { return this.total } } class D extends B { get total() { return this.y + 2 } set total(v) { this.y = v } }
+      const d = new D(3); let s = 0; for (let i = 0; i < 4; i++) { s += d.total; d.total = i * 2 } return [s, d.y, d.read(), Object.keys(d).join('|'), JSON.stringify(d)] }
+    export let grown = () => { class B { constructor(v) { this.x = v } } class D extends B { n() { return this.x + 1 } get total() { return this.x + 2 } } const d = new D(3); for (let i = 0; i < 2; i++) d['k' + i] = i; return [d.n() + d.total, d.k1] }
+    export let overArray = () => { const w = new List(); w.s = 3; return [typeof w.k, w.k ? 1 : 2, w.k == null, w.k + 1, typeof w.z, w.z.length] }
+    export let converted = () => { class C { constructor() { this.k = () => 7 } get valueOf() { return this.k } } class S { constructor() { this.p = [1, 2] } toString() { return this.p.map((x) => x * 2).join('-') } } return [Number(new C()), '' + new S()] }`
+  for (const optimize of levels(0, 1, 2, 3, 'speed', 'size')) {
+    const want = oracle(src), got = jz(src, { optimize }).exports
+    for (const name of Object.keys(want)) is(got[name](), want[name](), `${name} O${optimize}`)
+  }
+})
+
 // A getter or a setter that throws completes its read or its store abruptly, and the `try`
 // around it catches what it threw (ECMA-262 14.15.3 TryStatement evaluation, 7.3.2 Get,
 // 7.3.4 Set): the accessor of a class in a function is a closure its instance holds, which

@@ -40,6 +40,6 @@ export function synthesizeToJSON() {
       ['return', V]]
     : [inherited]
   ctx.funcs.list.push(createFunction(TO_JSON, ['{}', [';', ...body]],
-    { params: [{ name: V, type: 'f64' }, { name: K, type: 'f64' }], results: ['f64'], dispatcher: true }))
+    { params: [{ name: V, type: 'f64' }, { name: K, type: 'f64' }], results: ['f64'], dispatcher: true, language: true }))
   ctx.funcs.runtimeRoots.add(TO_JSON)
 }
