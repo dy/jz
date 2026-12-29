@@ -2190,5 +2190,5 @@ function lifted({ loop, bl, ahead, list, types, from, fresh, fnLocals, consts, s
   const wrapper = ['block', ...bl.preamble.map(cloneNode), ...first, ...strips, bl.blockNode]
   const sites = new Map()
   for (const [n, p] of at.places) for (const own of from.get(n)) sites.set(own, p.site)
-  return { sites, moving: at.moving, nest: !!nest, wrapper, newLocalDecls: decls, landed: new Set([...ahead.map(s => s[1]), ...flags.keys(), ...tails, ...shared, ...best.shared ?? NONE, ...serial ? serial.names : NONE]), reductions: new Set(folds.keys()), reordered: rounds && !best.shared && !best.s.ordered && !best.s.exactly.length, inductions: ivs.map(k => k.name) }
+  return { sites, moving: at.moving, nest: !!nest, wrapper, newLocalDecls: decls, landed: new Set([...ahead.map(s => s[1]), ...flags.keys(), ...tails, ...shared, ...best.shared ?? NONE, ...serial ? serial.names : NONE]), reductions: new Set(folds.keys()), reordered: rounds && !best.shared && !best.s.ordered && !best.s.exactly.size, inductions: ivs.map(k => k.name) }
 }
