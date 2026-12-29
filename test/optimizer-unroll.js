@@ -4,9 +4,6 @@ import test from 'tst'
 import { almost, is, ok, throws } from 'tst/assert.js'
 import { onKernel, levels, belowOpt, ownedLevels } from './_matrix.js'
 import parseWat from 'watr/parse'
-import { compileJzAt } from '../bench/_lib/compile.js'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import encodeWat from 'watr/compile'
 import { splitLoopPrivateScratch } from '../src/optimize/licm.js'
 import { unrollTrips } from '../src/optimize/unroll-trips.js'
@@ -15,10 +12,7 @@ import { funcWat, run, oracle, jz, compile } from './util.js'
 import { parse, loopCount, count, walk } from '../scripts/wat-probe.mjs'
 import { findFunc } from './_optimizer.js'
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
-
-test('recursionUnroll: non-zero acc init fuses as += (shared-acc reset bug)', () => {
-  // watr's count(): `let s = 1; for(..) s += cnt(n[i]); return s`.
+test('a recursion that folds its own answers starts each level from its own value, zero or one', () => {
   const src = `
     const cnt = (n) => { if (!Array.isArray(n)) return 1; let s = 1; for (let i = 0; i < n.length; i++) s += cnt(n[i]); return s }
     const sum = (n) => { if (!Array.isArray(n)) return n; let s = 0; for (let i = 0; i < n.length; i++) s += sum(n[i]); return s }
@@ -512,14 +506,6 @@ test('nested small const-count for-loop unroll is opt-in', () => {
     }
   `, { wat: true, optimize: { watr: false, nestedSmallConstForUnroll: true } })
   ok(!/\(loop\b/.test(wat), 'bounded nested loops should unroll only when explicitly enabled')
-})
-// The unroller's size gate reads the body after the integer narrowing: nqueens' `avail`
-// is a Number with its conversions before it (112 nodes against the gate of 110; 90 after).
-test('recursion unroll: the size gate reads the narrowed body', () => {
-  // The specimen as the harness compiles it: the solver's arguments come from the
-  // kernel's Int32Array of sizes, so its parameters are words and the unroll is due.
-  const wat = compileJzAt({ id: 'nqueens', js: join(ROOT, 'bench/nqueens/nqueens.js') }, { level: 'speed' }, (code, opts) => compile(code, { ...opts, wat: true }))
-  ok(/_ru2/.test(wat), 'two levels of the call are unrolled into the solver')
 })
 
 // An innermost loop of 4 to 16 iterations known at compile time is its body written out once per

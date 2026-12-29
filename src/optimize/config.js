@@ -68,7 +68,7 @@ const ALL_ON = Object.freeze(Object.fromEntries(PASS_NAMES.map(n => [n, true])))
 const ALL_OFF = Object.freeze(Object.fromEntries(PASS_NAMES.map(n => [n, false])))
 // Default (level 2) preset body — shared with 'fast' below, which derives from it.
 const L3_PRESET = Object.freeze({ ...ALL_ON, packRawLanes: true, hoistConstantPool: false, poolFloats: true, selectBits: true, maskOperands: true, searchLoops: true, carryStores: true, sinkStores: true, keepLocations: true, skipLatches: true, guardExtremes: true, relaxExtremes: true, joinExitTests: true, stillLoads: true, pairTests: true, shortAnds: true, testedChoices: true, unrollTrips: true, unrollRounds: true, packPairs: true, hoistVectorConsts: true, leadGathers: true, pointerExits: true, jumpPointers: true, ringLaps: true, earlyStores: true, leadChains: true, issueOrder: true, jamItems: true, arrayMinCap: 4, tableLoad: 2, reduceUnroll: true, relaxedFloat: true, relaxedSimd: true, inlineFns: true, inlineTiny: true, rotateLoops: true, watrLicm: true, watrLsr: true, watrProfile: 'speed', watrGuard: false, carryKeys: true, selectArmUpdates: true, wordTruncation: 'add' })
-const L2_PRESET = Object.freeze({ ...ALL_ON, packRawLanes: true, nestedSmallConstForUnroll: 'auto', splitScratch: false, boolConvertToSelect: false, watrIfset: true, speculateSchemaBranches: false, recursionUnroll: false, unswitchStringRepLoop: false, selectArmUpdates: false, guardedUpdate: false, typedDecode: false, inlinePush: false, watrProfile: 'speed', inlinePtrOffsetFast: false, guardedToInt32: false, splitFuncs: false, loopPasses: false, pairIterations: false, copySmallStates: false })
+const L2_PRESET = Object.freeze({ ...ALL_ON, packRawLanes: true, nestedSmallConstForUnroll: 'auto', splitScratch: false, boolConvertToSelect: false, watrIfset: true, speculateSchemaBranches: false, recursionLoops: false, recursionUnroll: false, unswitchStringRepLoop: false, selectArmUpdates: false, guardedUpdate: false, typedDecode: false, inlinePush: false, watrProfile: 'speed', inlinePtrOffsetFast: false, guardedToInt32: false, splitFuncs: false, loopPasses: false, pairIterations: false, copySmallStates: false })
 
 // The level off: no pass but the sharing of slots among the compiler's own temporaries, which
 // rewrites no instruction (watr's coalesceLocals and localReuse rename a local to a slot another
@@ -142,7 +142,8 @@ const LEVEL_PRESETS = Object.freeze({
     smallConstForUnroll: false, nestedSmallConstForUnroll: false, splitScratch: false, vectorizeLaneLocal: false, splitCharScan: false, splitArrayScan: false,
     countedLoops: false,      // a versioned loop keeps its original as the other arm — speed-for-size
     hoistGlobalConstLoads: false, maskedSuffixGuard: false,
-    recursionUnroll: false,   // body tripling is a size regression — speed-only
+    recursionLoops: false,    // a loop around a function for its last call: speed-only
+    recursionUnroll: false,   // a function's body again for each of its calls of itself: speed-for-size
     unrollRecurrence: false,  // ×2 body duplication is a size regression — speed-only
     selectArmUpdates: false,  // latency-for-predictability trade — speed-only
     guardedUpdate: false,     // latency-for-predictability trade — speed-only

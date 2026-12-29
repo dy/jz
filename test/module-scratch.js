@@ -140,9 +140,10 @@ test('module scratch: a call that writes the array between, the stores after it 
     // (the program's own functions: a value the host passes may be a string, whose runtime loads)
     for (const fn of ['f', 'pw', 'deep'].filter(fn => hasFunc(text, fn))) ok(!/\bf64\.(load|store)/.test(funcWat(text, fn)), `${name}: no load and no store in ${fn}`)
   }
-  // (in memory: a store of the element a callee reads back, whether a global or static data holds the array)
+  // (in memory: a store of the element a callee reads back, whether a global or static data holds the array;
+  // a last call as a loop leaves no recursion for the read to be in)
   for (const [name, [src]] of Object.entries(calledOver)) {
-    const text = wat(src, { optimize: 3 })
+    const text = wat(src, { optimize: { level: 3, recursionLoops: false } })
     ok(['rec', 'deep'].some(fn => hasFunc(text, fn) && /\bf64\.store/.test(funcWat(text, fn))), `${name}: the array stays`)
   }
 })

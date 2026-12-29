@@ -2361,7 +2361,8 @@ test('frame effects: a frame enters where it first has work', () => {
     tried: 'top',        // a place under a handler
     keep: 'top',         // the receiver told on every call, ahead of the value
   }
-  const flags = { watr: false, sourceInline: false, inlineFns: false }
+  // (pair's last call a call: as rounds of a loop, optimize/recursion-loops.js, its places are one frame's)
+  const flags = { watr: false, sourceInline: false, inlineFns: false, recursionLoops: false }
   for (const level of [2, 3, 'speed']) {
     const text = compile(LATE, { wat: true, optimize: { level, ...flags } })
     for (const name in WANT) is(lateEntry(text, name), WANT[name], `${name} at ${level}`)

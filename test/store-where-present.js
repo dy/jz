@@ -189,13 +189,14 @@ test('store where present: a field that holds another kind reads as that kind', 
 // program holds a BigInt elsewhere, so a step of a value of unknown kind asks whether it is one
 // (src/compile/emit/incdec.js `noBigintStep`): a field the summary holds to numbers, strings,
 // Booleans and the missing values is none and steps as a number. `init`: what `open` gives the
-// field; `bump`: the stepping method's body; a count of 1 leaves the field undefined.
+// field; `bump`: the stepping method's body; a count of 1 leaves the field undefined. The step
+// is after the call, which as the last thing done would be a loop's round, inlined out of `walk`.
 const STEP = (init, bump = 'this.count++; return k') => `const wide = 5n
 class Counter {
   open(n) { this.count = ${init} }
   shut() { this.count = undefined }
   bump(k) { ${bump} }
-  walk(n) { if (n === 0) return 0; return this.bump(n) + this.walk(n - 1) }
+  walk(n) { if (n === 0) return 0; return this.walk(n - 1) + this.bump(n) }
 }
 const counter = new Counter()
 export let twice = () => Number(wide * 2n)

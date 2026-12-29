@@ -10,7 +10,8 @@ import { oracle } from './util.js'
 const flat = s => s.replace(/\s+/g, ' ')
 const HEAP = 'export let f = (n) => { let a = new Float64Array(n); a[0] = 1.5; return a[0] }'
 const LOOP = 'export let f = (n) => { let a = new Float64Array(n); for (let i = 0; i < n; i++) a[i] = a[i] * 2; return a[0] }'
-const TAIL = 'export let sum = (n, acc) => n === 0 ? acc : sum(n - 1, acc + n)'
+// (two functions: a function's own last call is a loop, optimize/recursion-loops.js)
+const TAIL = 'const odd = (n, acc) => n === 0 ? acc : even(n - 1, acc + n)\nexport let even = (n, acc) => n === 0 ? -acc : odd(n - 1, acc - n)'
 const GROW = 'export let f = (n) => { const a = []; for (let i = 0; i < n; i++) a.push(i); return a }'
 const THROW = 'export let f = (x) => { if (x < 0) throw new RangeError("neg"); return x }'
 const DEP = 'export let f = (n) => { let a = new Float64Array(n); for (let i = 1; i < n; i++) a[i] = a[i - 1] + 1; return a[0] }'

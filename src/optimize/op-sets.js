@@ -72,3 +72,7 @@ export const PURE_LICM_OPS = new Set([
   'f64.reinterpret_i64', 'i64.reinterpret_f64', 'f32.reinterpret_i32', 'i32.reinterpret_f32',
   'f64.promote_f32', 'f32.demote_f64', 'select',
 ])
+/** Whether `n` reads one of the locals `names` by a `local.get`. */
+export const readsOf = (n, names) => isArr(n) && (n[0] === 'local.get' && names.has(n[1]) || n.some(c => readsOf(c, names)))
+/** Whether `n` is register arithmetic alone: of constants, locals and the operators above. */
+export const arithmetic = (n) => isArr(n) && (n[0] === 'local.get' || typeof n[0] === 'string' && n[0].endsWith('.const') || PURE_LICM_OPS.has(n[0]) && n.every((c, i) => i === 0 || arithmetic(c)))

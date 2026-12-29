@@ -399,7 +399,7 @@ test('loop cells: which loops hold their cells', () => {
     for (const n of [0, 1, 5]) is(jz(src, { optimize }).exports.run(n), oracle(src).run(n), `at the budget's edge: run(${n}) at ${JSON.stringify(optimize)}`)
   // a state of two beside the coefficients it reads: an array only read is held in the room the stored ones leave, ten of the twelve Numbers
   // (`f` calls itself, so no caller takes its body and its loops are its own)
-  const beside = (co) => `const f = (st, co, out, n, d) => { if (d > 0) return f(st, co, out, n, d - 1); for (let i = 0; i < n; i++) { st[0] = st[0] * co[0] + ${Array.from({ length: co - 1 }, (_, k) => `co[${k + 1}]`).join(' + ')}; st[1] += st[0]; out[i] = st[1] } }
+  const beside = (co) => `const f = (st, co, out, n, d) => { if (d > 0) { f(st, co, out, n, d - 1); return } for (let i = 0; i < n; i++) { st[0] = st[0] * co[0] + ${Array.from({ length: co - 1 }, (_, k) => `co[${k + 1}]`).join(' + ')}; st[1] += st[0]; out[i] = st[1] } }
     const mk = (n, d) => d > 0 ? mk(n, d - 1) : new Float64Array(n)
     export let run = (n) => { const st = mk(2, 1), co = mk(${co}, 1), out = mk(n, 1); for (let k = 0; k < ${co}; k++) co[k] = 0.01 * k; f(st, co, out, n, 1); return st[1] }`
   is(holds(beside(15)), true, 'two cells stored into beside fifteen only read')

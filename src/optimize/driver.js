@@ -10,7 +10,8 @@ import { DBG_INVARIANTS } from '../debug.js'
 import { markCount } from './address.js'
 import { verifyFn } from '../ir.js'
 import { stage, on } from './pass-table.js'
-import { recursionUnroll } from './recurse.js'
+import { spliceRecursion } from './recurse.js'
+import { loopRecursion } from './recursion-loops.js'
 import { stripDeadCanons } from './nan-canon.js'
 import { sinkStores } from './sink-stores.js'
 import { earlyStores } from './early-stores.js'
@@ -122,11 +123,11 @@ export const RUN = [
   // Wide fallback copies otherwise hide both the vector loop scaffold and checked-access i32 certificates.
   ['wideAccumulator', (fn) => wideAccumulator(fn)],
   ['narrowFloat32', (fn) => narrowFloat32(fn)],
-  // Recursion-unrolling clones the body the passes above leave (nqueens' `avail`
-  // is an f64 with its conversions before the narrowing, 112 nodes against a gate
-  // of 110; 90 after). Self-calls are still clean `call` nodes: watr's inliner
-  // runs after this driver. Speed-tier only.
-  ['recursionUnroll', (fn) => recursionUnroll(fn)],
+  // A function's last call of itself: the next round of a loop around its body.
+  ['recursionLoops', (fn, cfg) => loopRecursion(fn, cfg)],
+  // A small function's calls of itself, each a copy of its body (as the passes above leave it,
+  // the self-calls still plain `call` nodes: watr's inliner runs after this driver).
+  ['recursionUnroll', (fn, cfg, facts) => spliceRecursion(fn, facts)],
   // A load only its bits are read of is the load of the integer type.
   ['foldLoadCasts', (fn) => foldLoadCasts(fn)],
   // A load an earlier one read, nothing stored between; then a part of a word read alone, the narrow load of it.

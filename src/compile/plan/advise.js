@@ -4,6 +4,7 @@ import { intLiteralValue } from '../../static.js'
 import { VAL } from '../../reps.js'
 import { adviseJsstringCarrier } from '../narrow.js'
 import { DYNAMIC_HELPER } from '../../runtime-names.js'
+import { ROUNDS } from '../../optimize/recursion-loops.js'
 
 /** Compile-time advisories: heap growth, generic dispatch; the SIMD hints after the lift. */
 const HEAP_LOOP_OPS = new Set(['for', 'while'])
@@ -215,13 +216,14 @@ const ASKED = [
  *  helper's name past `$__`, `loop` the innermost. `arm`: whether the call is the other side of a path
  *  written inline ahead of it, an arm of a test the compiler wrote for the very expression the call is
  *  of (a pass's own test stands nowhere). A condition of the program's own stands elsewhere: a call
- *  under one runs each round it holds. */
+ *  under one runs each round it holds. The rounds of a function's last call of itself
+ *  (optimize/recursion-loops.js) are a recursion of the program, no loop of it. */
 const eachDynamicLoopCall = (fn, visit) => {
   // `tests`: the places of the tests an arm of which the node stands in, up to its loop
   const walk = (n, loop, tests) => {
     if (!Array.isArray(n)) return
     if (loop && (n[0] === 'call' || n[0] === 'return_call') && typeof n[1] === 'string' && DYNAMIC_HELPER.test(n[1])) visit(n, n[1].slice(3), beside(tests, n.sourceLoc ?? null), loop)
-    const inner = n[0] === 'loop' ? n : loop, under = n[0] === 'if' ? { at: n.sourceLoc ?? null, up: tests } : tests
+    const inner = n[0] === 'loop' && !(typeof n[1] === 'string' && ROUNDS.test(n[1])) ? n : loop, under = n[0] === 'if' ? { at: n.sourceLoc ?? null, up: tests } : tests
     for (let i = 1; i < n.length; i++) walk(n[i], inner, inner !== loop ? null : n[i]?.[0] === 'then' || n[i]?.[0] === 'else' ? under : tests)
   }
   walk(fn, null, null)

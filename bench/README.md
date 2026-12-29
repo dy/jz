@@ -991,15 +991,17 @@ leads), at `speed` and at JavaScript's float results; JZ's bytes are its size bu
 | `tokenizer` | 0.045 ms | 0.044 ms | 0.048 ms | 0.94 | 0.92 | 1.4 kB | 31.1 kB |
 | `treesum` | 31.7 ms | 31.8 ms | 26.0 ms | 1.22 | 1.23 | 1.1 kB | 33.3 kB |
 
-JZ trails on `treesum` and ties `nqueens` at the band's edge, and both by what V8 does with
-the recursion. V8 inlines a hot wasm function into itself while the result fits a budget:
-in a module with few small functions that budget is twice the function's size, which one
-copy already fills, and it grows with the module's share of small functions
+The `nqueens` and `treesum` rows are from before two rules on recursion, and there JZ trailed
+by what V8 does with one. V8 inlines a hot wasm function into itself while the result fits a
+budget: in a module with few small functions that budget is twice the function's size, which
+one copy already fills, and it grows with the module's share of small functions
 (`--trace-wasm-inlining`). JZ's modules hold 4 functions (`nqueens`) and 22 (`treesum`)
-and get no copy; Blood's hold 65 and 77 and get three. With `--no-wasm-inlining` JZ takes 0.96 of
-Blood's time on `treesum` and 0.69 on `nqueens`, and one unused small function added to
-JZ's module takes it to 0.76 and 0.90 of its own. `WASM_TODO` (`test/bench.js`) has the
-rest of what was measured.
+and got no copy; Blood's hold 65 and 77 and get three. JZ now makes the copies itself
+(`src/optimize/recurse.js`), and at `speed` turns a last self-call under an integer sum into
+a loop (`src/optimize/recursion-loops.js`). On three EPYC 7763 and a
+Xeon 6975P-C (bench-probe run 52411630117, 7 paired rounds) `treesum` then takes 0.73 to 1.00
+of Blood's time, 0.68 to 0.77 of its own before, and `nqueens` 0.97 to 1.03 of Blood's.
+`WASM_TODO` (`test/bench.js`) has the rest of what was measured.
 
 Install BloodJS from its [v0.5.1 release](https://github.com/bona-sh/bloodjs/releases/tag/v0.5.1),
 one executable that prints no version: name it `bloodjs-0.5.1` for the run to record the

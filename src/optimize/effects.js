@@ -310,6 +310,8 @@ export function solveEffects(funcs, { imports = null, callsNothing = null, later
      *  the same, or throw the same (`throws`). */
     still: (name) => returns(name) && row(name).every((w, i) => (i ? w : w & ~(MARK | THROW)) === 0),
     kind,
+    /** Does it call itself by itself alone: nothing else it calls may come back to it. */
+    alone: (name) => ids.has(name) && members[compOf[ids.get(name)]].length === 1 && (row(name)[0] & HOST) === 0,
     /** Its result types, where the module defines or imports it. */
     results: (name) => results.get(name) ?? null,
   }
@@ -322,7 +324,7 @@ export const lazyEffects = (solve) => {
   const get = () => fx ??= solve()
   return { sets: (name, g) => get().sets(name, g), setsAny: (name) => get().setsAny(name), setAfterStart: (g) => get().setAfterStart(g), writes: (name) => get().writes(name),
     memOf: (name) => get().memOf(name), header: (name) => get().header(name), throws: (name) => get().throws(name), marked: (name) => get().marked(name),
-    host: (name) => get().host(name), returns: (name) => get().returns(name), still: (name) => get().still(name), results: (name) => get().results(name), kind }
+    host: (name) => get().host(name), alone: (name) => get().alone(name), returns: (name) => get().returns(name), still: (name) => get().still(name), results: (name) => get().results(name), kind }
 }
 
 /** The summary of a module of no functions: a helper answers as HELPERS says, any other name
