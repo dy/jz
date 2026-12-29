@@ -478,7 +478,7 @@ function census(scopeView, roots, declRoots, params, typedParams = NO_NAMES, con
   let view = scopeView
   // These tables belong only to this walk; published facts own their storage.
   const decl = takeScratchMap(), arrows = takeScratchMap(), reads = takeScratchMap()
-  const assigned = takeScratchSet(), scanned = takeScratchSet(), writtenNested = takeScratchSet(), nestedDecl = takeScratchSet()
+  const assigned = takeScratchSet(), scanned = takeScratchSet(), writtenNested = takeScratchSet(), nestedDecl = takeScratchSet(), nestedFresh = takeScratchSet()
   try {
   // A parameter the export boundary types (narrow/param-abi.js `boundaryTyped`)
   // is a typed array the summary, built before the narrowing, still holds as
@@ -549,7 +549,9 @@ function census(scopeView, roots, declRoots, params, typedParams = NO_NAMES, con
   //    when called.
   // `decl`: fresh/other origin; `arrows`: constant callbacks; `reads`: the
   // member read bound by one declaration. The sets track writes, visited
-  // callbacks, writes from nested functions and their local declarations.
+  // callbacks, writes from nested functions and their local declarations;
+  // `nestedFresh` those of them written nowhere but there, with fresh storage:
+  // a callback walked in place makes it at each of its calls.
   // `declared`: a let/const/var of this scope. A write to a name the scope does
   // not declare is a write to an enclosing binding and must not enter `decl`,
   // or the effect walk would take it for a local.
@@ -557,7 +559,11 @@ function census(scopeView, roots, declRoots, params, typedParams = NO_NAMES, con
   let byMethod = null, madeArrays = null   // a binding declared as an array method's result on a name → the name; the names declared as arrays made here
   const note = (name, init, nested, declared) => {
     if (!isName(name)) return
-    if (nested) { writtenNested.add(name); if (declared) nestedDecl.add(name); return }
+    if (nested) {
+      if (declared && !writtenNested.has(name) && init !== null && (init === undefined || freshInit(init) || holdsNone(init))) nestedFresh.add(name); else nestedFresh.delete(name)
+      writtenNested.add(name); if (declared) nestedDecl.add(name)
+      return
+    }
     const cur = decl.get(name)
     if (!declared) assigned.add(name)
     if (!declared && cur == null) return
@@ -620,7 +626,7 @@ function census(scopeView, roots, declRoots, params, typedParams = NO_NAMES, con
   }
   // A write from a nested function to a name the scope does not declare is a
   // write to a shared cell of an enclosing scope: outer, like the name itself.
-  const freshLocal = (name) => isName(name) && decl.get(name) === 'fresh' && !params.has(name) && !writtenNested.has(name)
+  const freshLocal = (name) => isName(name) && (decl.get(name) === 'fresh' && !params.has(name) && !writtenNested.has(name) || nestedFresh.has(name) && !decl.has(name))
   // A binding of an enclosing scope or of the module: neither this scope's
   // nor a nested function's own.
   const outerName = (name) => !decl.has(name) && !params.has(name) && !nestedDecl.has(name)
@@ -1118,7 +1124,7 @@ function census(scopeView, roots, declRoots, params, typedParams = NO_NAMES, con
     if (typeof n === 'string' && consts.has(n) && ctx.scope.userGlobals?.has(n) && outerName(n)) out.stableNames.add(n)
   return out
   } finally {
-    releaseScratchSet(nestedDecl); releaseScratchSet(writtenNested); releaseScratchSet(scanned); releaseScratchSet(assigned)
+    releaseScratchSet(nestedFresh); releaseScratchSet(nestedDecl); releaseScratchSet(writtenNested); releaseScratchSet(scanned); releaseScratchSet(assigned)
     releaseScratchMap(reads); releaseScratchMap(arrows); releaseScratchMap(decl)
   }
 }
