@@ -1246,7 +1246,7 @@ test('addFitsI32 keeps the i32.add/i32.sub fast path when the sum is genuinely r
   // The guarded counter stays a word.
   const watLoop = compile(
     'export let f = (n) => { let i = 0, s = 0; while (i < n) { s = s + i; i = i + 1 } return s | 0 }',
-    { wat: true, optimize: { level: 2, simd: false } })
+    { wat: true, optimize: { level: 2, vectorizeLaneLocal: false } })
   const fnL = funcWat(watLoop, 'f')
   let fastLoop
   walk(parseWat(watLoop), n => { if (!fastLoop && n[0] === 'loop') fastLoop = JSON.stringify(n) })
