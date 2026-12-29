@@ -4,7 +4,7 @@
 // helper's kind dispatch is for operands that may be strings or objects.
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
-import { levels } from './_matrix.js'
+import { belowOpt, levels } from './_matrix.js'
 import { funcWat, oracle, run, wat } from './util.js'
 
 const fnText = (text, name) => funcWat(text, name + '$exp', name)
@@ -152,4 +152,50 @@ test('number equality: a number or an object beside a long constant compares by 
     numbers.forEach((n, i) => { for (const x of [n, String(n), n + 1]) is(wasm['n' + i](x), host['n' + i](x), `${n} at ${optimize}`) })
     for (let k = 0; k < 7; k++) is(wasm.o(k), host.o(k), `value ${k} at ${optimize}`)
   }
+})
+
+// Strict equality of values of any kind, by their bits where those tell: a value of each kind beside every other, held
+// where nothing says which it is, and beside a name whose kind is known. The moved ones grew after another name held them.
+test('strict equality: every pair of kinds answers what the host answers, its kinds known or not', () => {
+  const made = {
+    zero: '0', minus: '-0', one: '1', half: '0.5', nan: 'NaN', big: '2 ** 53', inf: '1 / 0',
+    empty: "''", short: "'ab'", shortMade: "'a' + tail", long: "'a text of some length'", longMade: "'a text of some ' + word", digits: "'1'",
+    yes: 'true', no: 'false', nil: 'null', none: 'undefined',
+    object: '{ v: 1 }', like: '{ v: 1 }', instance: 'new C(1)', list: '[1, 2]', listLike: '[1, 2]', moved: 'grown', fn: '() => 1', fn2: '(x) => x', named: 'helper',
+    map: 'new Map([[1, 2]])', set: 'movedSet', date: 'new Date(5)', regex: '/a/g', typed: 'new Uint8Array(3)', view: 'new Float64Array(2).subarray(1)', buffer: 'new ArrayBuffer(8)',
+    symbol: "Symbol('s')", bigint: '5n', bigintLike: '2n + 3n', wide: '(1n << 62n) + 1n', wideLike: '(1n << 62n) + 1n', error: "new Error('x')", promise: 'Promise.resolve(1)',
+  }
+  const names = Object.keys(made)
+  const src = `class C { constructor(v) { this.v = v } }
+    const tail = String.fromCharCode(98), word = ['len', 'gth'].join(''), helper = (x) => x + 1
+    const grown = [0], movedSet = new Set(), first = [grown, movedSet]
+    for (let i = 0; i < 300; i++) { grown.push(i); movedSet.add(i) }
+    ${names.map(n => `const _${n} = ${made[n]}`).join('\n    ')}
+    const V = [${names.map(n => '_' + n).join(', ')}], W = V.slice()
+    W.push(first[0], first[1])
+    export const size = () => W.length
+    const same = (a, b) => a === b, differ = (a, b) => a !== b
+    export const eq = (i, j) => (same(V[i], W[j]) ? 1 : 0) + (differ(V[i], W[j]) ? 2 : 0)
+    ${names.map(n => `export const is_${n} = (j) => (W[j] === _${n} ? 1 : 0) + (_${n} === W[j] ? 2 : 0) + (W[j] !== _${n} ? 4 : 0)`).join('\n    ')}`
+  const host = oracle(src), n = host.size()
+  for (const optimize of levels(0, 2, 'speed', 'size')) {
+    const wasm = run(src, { optimize }), wrong = []
+    for (let i = 0; i < names.length; i++) for (let j = 0; j < n; j++) {
+      const other = names[j] ?? (j === names.length ? 'the moved list' : 'the moved set')
+      if (wasm.eq(i, j) !== host.eq(i, j)) wrong.push(`${names[i]} beside ${other}`)
+      if (wasm['is_' + names[i]](j) !== host['is_' + names[i]](j)) wrong.push(`known ${names[i]} beside ${other}`)
+    }
+    is(wrong.join('; '), '', `${names.length * n} pairs at ${optimize}`)
+  }
+})
+
+test('strict equality: beside an object, or none, no helper is asked', () => {
+  if (belowOpt(1)) return
+  const text = wat(`class N { constructor(k) { this.k = k; this.next = null } }
+    const head = new N('a'), second = new N('b')
+    head.next = second
+    export const link = (on) => { head.next = on ? second : null }
+    export const f = (x) => x === head.next
+    export const g = (x) => x !== head.next`, { optimize: 2 })
+  for (const name of ['f', 'g']) ok(!fnText(text, name).includes('$__eq_strict'), name)
 })

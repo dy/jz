@@ -1,7 +1,7 @@
 import test from 'tst'
 import { is, ok, throws } from 'tst/assert.js'
 import { spawnSync } from 'node:child_process'
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync, existsSync, statSync } from 'node:fs'
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync, rmSync, existsSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { suiteArgs, suiteOf, splits, SUITES, QUICK, dividesLevels } from './_suites.js'
@@ -30,6 +30,14 @@ test('test suites: every file has exactly one owner, and listing compiles nothin
   const hosted = list('all', { JZ_TEST_TARGET: 'jz.wasm', JZ_KERNEL: '/no-kernel-listing-must-not-read' })
   ok(hosted.includes('fuzz') && hosted.includes('wat-invariants'), 'hosted suite retains the generated checks')
   ok(!hosted.some(n => suiteOf(n) === 'bootstrap'), 'no recursive bootstrap test registration')
+})
+
+// A file named in no list runs nowhere and says nothing of it (test/byte-reads.js, written 2026-12-26 and never run).
+test('test suites: every test file is in one, or is a gate that runs by itself', () => {
+  const alone = ['bench', 'bench-claims', 'bench-merge', 'ecosystem-perf', 'self-compile-perf', 'test262', 'test262-builtins', 'test262-out', 'three']
+  const support = ['index', 'kernel-target', 'util']   // (what the others import or are run by)
+  const files = readdirSync(join(root, 'test')).filter(f => f.endsWith('.js') && f[0] !== '_').map(f => f.slice(0, -3)), listed = new Set(list('all'))
+  is(files.filter(f => !listed.has(f)).sort().join(), [...alone, ...support].sort().join())
 })
 
 test('quick tier: a few of core\'s files, run by --suite=quick, within its budget', () => {

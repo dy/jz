@@ -7,13 +7,13 @@
 
 import { i64Hex, STR_INTERN_BIT } from '../../../layout.js'
 import { ACCESSOR_GET, T, TYPEOF, isNullishLit } from '../../ast.js'
-import { LAYOUT, PTR, ctx, inc, setLinkDemand, ssoBitI64Hex } from '../../ctx.js'
+import { FORWARDING_MASK, LAYOUT, PTR, ctx, inc, setLinkDemand, ssoBitI64Hex } from '../../ctx.js'
 import { mayHoldHostValue } from '../func-exports.js'
 import {
   asF64, asI32, asI64, carrierF64, cloneIR, emitNum, freshId, isBoolAtom, isLit, isLiteralStr, isNull, isNullish, isPresentBigint, isPureIR, isUndef, litVal, forkBigint, holdBigint, payloadEq, wideBig, wideCall, nullableBoolBoxIR, numberNanIR, ptrTypeEq, boxedPtrTypeEq, readI64, resolveValType, taggedBigint, temp, tempI32, tempI64, throwTypeErrorIR, toNumF64, truthyIR, typed,
 } from '../../ir.js'
 import { hasAmbiguousBoolMerge, valTypeOf } from '../../kind.js'
-import { K, NUMBER, core, hasTag, isNullable, tagOf } from '../../summary/kind.js'
+import { K, NUMBER, bitOf, core, hasTag, isNullable, tagOf, tagsOf } from '../../summary/kind.js'
 import { VAL, lookupValType, intCertainOf } from '../../reps.js'
 import { foldIntCompare } from '../../ir/numeric.js'
 import { nonNegIntLiteral, intExprRange } from '../../static.js'
@@ -30,6 +30,19 @@ import { withRefinements } from '../flow-types.js'
 // The kinds whose storage moves as it grows (layout.js FORWARDING_MASK; a
 // HASH compares through the dynamic helpers).
 const GROWABLE_KINDS = new Set([VAL.ARRAY, VAL.SET, VAL.MAP])
+// The kinds a reference's bits tell: their blocks never move, and no two of them are equal by content. Strictly beside
+// a value of any kind such a value equals the same bits alone, and so does a missing one.
+const FIXED_KINDS = new Set([...REF_EQ_KINDS].filter(k => !GROWABLE_KINDS.has(k)))
+const FIXED_TAGS = [K.OBJECT, K.CLOSURE, K.TYPED, K.BUFFER, K.DATE, K.REGEX, K.NULLISH, K.ABSENT].reduce((bits, tag) => bits | bitOf(tag), 0)
+const toldByBits = (n, val) => {
+  if (val) return FIXED_KINDS.has(val)
+  const k = ctx.summary?.at(ctx.func.current)?.kindOfExpr(n), tags = k == null ? 0 : tagsOf(k)
+  return tags !== 0 && (tags & ~FIXED_TAGS) === 0
+}
+// The pointer kinds whose bits do not tell them: equal by content, or moved as they grow. By a pointer's tag, 16 up: the
+// low five bits of a boxed pointer above its tag are the tag and the quiet bit of its NaN, and a NaN of a Number has either
+// no quiet bit or no tag.
+const TOLD_BY_CALL = (FORWARDING_MASK | 1 << PTR.STRING | 1 << PTR.BIGINT) << 16
 // An array no reference can hold stale: one the summary proves never
 // resized (it never moves), or a binding that always holds its array's live
 // pointer and that nothing aliases (analyze-scans.js neverGrown, ownCurrent).
@@ -658,6 +671,8 @@ function emitLooseEq(a, b, negate, strict) {
       ['if', ['result', 'i32'], ['i64.eq', aG, bG], ['then', ['i32.const', 1]], ['else', ['call', '$__same_ref', aG, bG]]]], 'i32')
     return negate ? typed(['i32.eqz', same], 'i32') : same
   }
+  if (strict && (toldByBits(a, vta) || toldByBits(b, vtb)))
+    return typed([`i64.${eqOp}`, ['i64.reinterpret_f64', asF64(va)], ['i64.reinterpret_f64', asF64(vb)]], 'i32')
   // String content compares by bits first, then by content for heap strings.
   // Loose unknown partners take the shared conversion path before these
   // shortcuts; strict comparisons need only a string tag and content check.
@@ -753,21 +768,25 @@ function emitLooseEq(a, b, negate, strict) {
     const call = typed(['call', '$__eq_strict', asI64(va), asI64(vb)], 'i32')
     return negate ? typed(['i32.eqz', call], 'i32') : call
   }
-  // Strict equality inline for the two answers a bit test settles: equal
-  // bits are equal values (a NaN's own bits excepted), and two packed strings
-  // with different bits are different strings (an AST walker compares its
-  // operator names this way); everything else is the helper's chain.
+  // Strict equality inline for the answers the operands' bits settle: equal bits are equal values (a NaN's own bits
+  // excepted); a Number equals a Number of its value alone (0 and -0 differ by bits); two values of other bits, one an
+  // object, a function or an atom, differ; and so do two packed strings (an AST walker compares its operator names this
+  // way). A heap string, a BigInt and a value that may have moved are the helper's.
   const ia = tempI64('seq'), ib = tempI64('seq'), aG = ['local.get', `$${ia}`], bG = ['local.get', `$${ib}`]
   const ssoMask = i64Hex(LAYOUT.NAN_PREFIX_BITS | (BigInt(LAYOUT.TAG_MASK) << BigInt(LAYOUT.TAG_SHIFT)) | (BigInt(LAYOUT.SSO_BIT) << BigInt(LAYOUT.AUX_SHIFT)))
   const ssoString = i64Hex(LAYOUT.NAN_PREFIX_BITS | (BigInt(PTR.STRING) << BigInt(LAYOUT.TAG_SHIFT)) | (BigInt(LAYOUT.SSO_BIT) << BigInt(LAYOUT.AUX_SHIFT)))
   const isSso = g => ['i64.eq', ['i64.and', g, ['i64.const', ssoMask]], ['i64.const', ssoString]]
+  const aF = ['f64.reinterpret_i64', aG], bF = ['f64.reinterpret_i64', bG]
+  const byCall = ['i32.and', ['i32.shr_u', ['i32.const', TOLD_BY_CALL], ['i32.wrap_i64', ['i64.shr_u', aG, ['i64.const', LAYOUT.TAG_SHIFT]]]], ['i32.const', 1]]
   const eq = typed(['block', ['result', 'i32'],
     ['local.set', `$${ia}`, asI64(va)], ['local.set', `$${ib}`, asI64(vb)],
     ['if', ['result', 'i32'], ['i64.eq', aG, bG],
       ['then', ['i32.eqz', numberNanIR(['f64.reinterpret_i64', aG])]],
-      ['else', ['if', ['result', 'i32'], ['i32.and', isSso(aG), isSso(bG)],
-        ['then', ['i32.const', 0]],
-        ['else', ['call', '$__eq_strict', aG, bG]]]]]], 'i32')
+      ['else', ['if', ['result', 'i32'], ['f64.eq', aF, aF],
+        ['then', ['f64.eq', aF, bF]],
+        ['else', ['if', ['result', 'i32'], ['i32.or', ['i32.eqz', byCall], ['i32.and', isSso(aG), isSso(bG)]],
+          ['then', ['i32.const', 0]],
+          ['else', ['call', '$__eq_strict', aG, bG]]]]]]]], 'i32')
   return negate ? typed(['i32.eqz', eq], 'i32') : eq
 }
 

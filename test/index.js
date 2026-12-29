@@ -165,6 +165,7 @@ const TESTS = [
   'declare-unseen-keys',
   'closed-layouts',
   'integral-loops',
+  'byte-reads',
   'boxed-counters',
   'rules',
   'index-words',
