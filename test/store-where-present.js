@@ -125,6 +125,9 @@ test('store where present: a pointer stored into an older receiver and a younger
   const AHEAD = /\(if \(i32\.gt_u \(i32\.wrap_i64 \(i64\.reinterpret_f64 \(local\.get \$[^)]+\)\)\) \(i32\.wrap_i64 \(i64\.reinterpret_f64 \(local\.get \$[^)]+\)\)\)\) \(then \(call \$__esc_put/
   ok(AHEAD.test(wat('speed')), 'at the speed tier the compare stands ahead of the call')
   ok(!AHEAD.test(wat('size')) && wat('size').includes('(call $__esc_put'), 'at the size tier the store calls')
+  // what is stored there is a node or null, never a Number: no store asks (`v != v` ahead of the call)
+  const NUMBER = /\(f64\.ne \(local\.get (\$[^)]+)\) \(local\.get \1\)\) \(then (?:(?!\(if \(f64\.ne).){0,300}\(call \$__esc_put/
+  for (const optimize of ['size', 'speed']) ok(!NUMBER.test(wat(optimize)), `at ${optimize} a store of a node asks no Number of it`)
 })
 
 // A read `recv[i]` through such a receiver, past the test of it for a missing value, is a known

@@ -172,6 +172,7 @@
 - A class used for different things (a list of texts, a list of Numbers) is compiled for each use: two programs over containers of their own take 0.52 and 0.72 of the time (M4 Max).
 - A loop that may collect as it runs begins and ends without a call where nothing stands in its way: short loops in functions called often (a walk up a tree's parents) take 0.91 to 0.96 of the time in two programs (M4 Max).
 - `node === head` calls nothing where one side is an object, a function or missing, and `a === b` of unknown values calls a helper for texts of over six bytes, BigInts, arrays, Maps and Sets alone.
+- `if (!node)`, `node == null`, `node ?? x` and `list.next === null` of an object that may be missing are one comparison, not two: programs of objects lose 1 to 7% of their bytes.
 - `(i & m) === v ? a : list[i - 1]` reads `list[i - 1]` without a bounds test: a test of a counter's bit field bounds the counter on each arm.
 - A hole of an array (an elision, a count left unfilled, an index past the end) reads `undefined` wherever the read lands: a field read or a store through it throws as in JS, a Boolean array's hole is no `false`, a Number array's is no `NaN`, and `Number.isNaN` of it is `false`.
 - A function that returns an array literal with a hole returns the hole: `forEach`, `map`, `indexOf` and `for…in` pass it by.

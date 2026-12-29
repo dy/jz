@@ -1767,7 +1767,7 @@ function emitSite(node, expect) {
     const t = Array.isArray(ir) ? ir.type : undefined
     if (ir?.inPlace) return expect === 'void' && t !== 'void' ? typed(['drop', ir], 'void') : ir
     if (t === 'f64' || t === 'i32') {
-      const out = whereNew(ir, flag, held.pre, mark, ctx.plans.siteKeyed?.has(origin) === true)
+      const out = whereNew(ir, flag, held.pre, mark, ctx.plans.siteKeyed?.has(origin) === true, storesBox(node))
       return expect === 'void' ? typed(['drop', out], 'void') : out
     }
     return recv === null ? withEscapeFlag(ir, ['block', ...held.pre, flag]) : around(ir, held.pre, [flag])
@@ -1781,13 +1781,19 @@ function emitSite(node, expect) {
   const flag = siteFlag(node), ir = emitNode(node, expect)
   return ir?.inPlace ? ir : withEscapeFlag(ir, flag)
 }
+// Whether what an assignment stores is no Number, by the summary: null, undefined or a box, each a NaN.
+const storesBox = (node) => {
+  const kind = node[0] === '=' ? ctx.summary?.at(ctx.func.current)?.kindOfExpr(node[2]) ?? 0 : 0
+  return summaryTagsOf(kind) !== 0 && !hasTag(kind, K.NUMBER)
+}
 /** A value about to be stored, with the flag lowered by `flag` after it is
  *  made when a running call may have allocated it (`__esc_new`), or when the
  *  heap moved since `mark` kept its top; `pre`: what `flag` reads, taken
  *  before the value is made. `keyed`: the store's key may be a string a running
  *  call made, which the receiver holds where the key is new to it: the note of
- *  the keys inserted is asked too (`keyNoted`), and cleared. */
-export function whereNew(ir, flag, pre = [], mark = null, keyed = false) {
+ *  the keys inserted is asked too (`keyNoted`), and cleared. `boxed`: the value is known
+ *  for no Number, and is not asked. */
+export function whereNew(ir, flag, pre = [], mark = null, keyed = false, boxed = false) {
   if (flag === null) return ir
   if (flag === ROOT) return rooted(ir)
   // a number is no pointer: only the store's own allocation is left to ask
@@ -1806,7 +1812,8 @@ export function whereNew(ir, flag, pre = [], mark = null, keyed = false) {
   let lower
   if (put != null) {
     inc(put)
-    const r = escLocal('f64', ESC_MARK), read = ['local.set', r, flag[2]], noNumber = ['f64.ne', val(), val()]
+    const r = escLocal('f64', ESC_MARK), read = ['local.set', r, flag[2]]
+    const unlessNumber = (...then) => boxed ? then : [['if', ['f64.ne', val(), val()], ['then', ...then]]]
     const call = ['call', '$' + put, val(), ['local.get', r]]
     // The helper's first answer is asked here at the speed tiers, a compare of two addresses: a value made
     // no later than its receiver tells it nothing, and the call is for the younger one alone. For a receiver
@@ -1815,8 +1822,8 @@ export function whereNew(ir, flag, pre = [], mark = null, keyed = false) {
     const low = (x) => ['i32.wrap_i64', ['i64.reinterpret_f64', x]]
     const asked = flag.own !== true || ctx.transform.optimize?.leanRuntime ? call : ['if', ['i32.gt_u', low(val()), low(['local.get', r])], ['then', call]]
     const other = [moved, keyed ? keyNoted() : null].filter(c => c !== null)
-    lower = other.length === 0 ? [['if', noNumber, ['then', read, asked]]]
-      : [read, ['if', other.reduce((a, c) => ['i32.or', a, c]), ['then', [flag[0], flag[1], ['local.get', r]]], ['else', ['if', noNumber, ['then', asked]]]]]
+    lower = other.length === 0 ? unlessNumber(read, asked)
+      : [read, ['if', other.reduce((a, c) => ['i32.or', a, c]), ['then', [flag[0], flag[1], ['local.get', r]]], ['else', ...unlessNumber(asked)]]]
   } else {
     if (!number) inc('__esc_new')
     const ask = [moved, number ? null : ['call', '$__esc_new', val()], keyed ? keyNoted() : null].filter(c => c !== null).reduce((a, c) => ['i32.or', a, c])
