@@ -5678,6 +5678,8 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
       return
     }
     else if (op === '=>') {
+      // (a body a pass left a bare name, `() => C.a` once the class's static is a binding of its own, is written out as prepare writes it: a closure is known by its body, a node)
+      if (!Array.isArray(n[2])) n[2] = ['{}', [';', ['return', n[2]]]]
       const id = closureId(n)
       // keyed by the parameter node, or by the body of an arrow with none: a null key would name every such arrow
       parent.set(id, scope); scopeOfParams.set(n[1] ?? n[2], id)

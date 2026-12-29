@@ -62,6 +62,15 @@ test('unreached: a closure whose body is a bare name is known apart from another
   for (const optimize of LEVELS) { const { f } = jz(src, { optimize }).exports, w = oracle(src).f; for (let i = 0; i < 4; i++) is(f(i), w(i), `O${optimize}, ${i}`) }
 })
 
+// A class's static is a binding of its own past prepare (plan/scope.js flattenFuncNamespaces), so `() => C.a` is left the name
+// for a body: armed, the compile refused it.
+test('unreached: a closure that reads a static alone is known apart from another that reads the same one', () => {
+  const src = `class C { static a = 5 } const h = [function (y) { return C.a }, (y) => C.a, () => 7]
+    export const f = (x) => { C.a = x + 2; const un = () => C.a; return h[x % 3](7) + (h[0] === h[1] ? 100 : 0) + (typeof un === 'function' ? 1000 : 0) }`
+  const want = oracle(src).f
+  for (const optimize of LEVELS) { const { f } = jz(src, { optimize }).exports; for (let i = 0; i < 4; i++) is(f(i), want(i), `O${optimize}, ${i}`) }
+})
+
 test('unreached: a test of a class nothing makes is false, and one of a class made anywhere is asked', () => {
   const src = `class A { constructor() { this.v = 1 } } class B extends A { constructor() { super(); this.w = 2 } } class C { constructor() { this.v = 3 } }
     class M extends Map { } class E extends Error { } class N { }
