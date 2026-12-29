@@ -1384,17 +1384,13 @@ export const resolveClosureWidth = (programFacts) => {
   // rest parameter counts them, so they take slots. Past the slots a call's
   // arguments go in the list a spread call hands on (`ctx.closure.call`).
   const handed = Math.max(maxCall, rest ? programFacts.maxHanded : 0)
-  const hasSpread = programFacts.hasSpread || handed > MAX_CLOSURE_ARITY
+  // Every closure call pays for each slot, and the program's widest call may be
+  // of a plain function: the slots are at most MAX_CLOSURE_ARITY, or what the
+  // widest closure, or function held as a value, has to fill where that is more.
+  const most = Math.max(MAX_CLOSURE_ARITY, maxDef, maxRestSlots, maxValueArity)
   const need = Math.max(handed, maxDef + (hasRest ? 1 : 0), maxValueArity, floor)
-  // A closure, or a function held as a value, with more slots to fill than
-  // MAX_CLOSURE_ARITY widens the one closure signature to what the program
-  // needs, its widest call with it, so no call has an argument past it. A
-  // program with none keeps the slots at most MAX_CLOSURE_ARITY: what they
-  // cost every closure call stays bounded by a longer call of a plain
-  // function, and a spread call past them hands a rest parameter the rest
-  // through $__closure_spill.
-  const wide = Math.max(maxDef, maxRestSlots, maxValueArity) > MAX_CLOSURE_ARITY
-  ctx.closure.width = wide ? need : hasSpread && hasRest ? MAX_CLOSURE_ARITY : Math.min(MAX_CLOSURE_ARITY, need)
+  const hasSpread = programFacts.hasSpread || handed > most
+  ctx.closure.width = hasSpread && hasRest ? most : Math.min(most, need)
   ctx.closure.spread = hasSpread
   ctx.closure.rest = rest
 }

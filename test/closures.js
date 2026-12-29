@@ -663,6 +663,22 @@ test('arity: a closure past the inline slots widens the closure signature', () =
       is(e.rest(x), want.rest(x), `${optimize}: eight fixed and a rest`)
     }
   }
+  // (a longer call elsewhere, of a builtin, a plain function or a closure, gives the signature no slot)
+  for (const [form, more] of Object.entries({
+    builtin: 'export const more = (x) => Math.max(x, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)',
+    plain: `function far(a, b, c, d, e, f, g, h, i, j, k, l) { let s = 0; for (let q = 0; q < a; q++) s += far(q, b, c, d, e, f, g, h, i, j, k, l); return s + b * 2 + l }
+      export const more = (x) => far(x, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)`,
+    closure: 'export const more = (x) => fns[x & 1](x, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)',
+  })) {
+    const code = `const fns = [(a, b, c, d, e, f, g, h, i) => a - i, (...r) => r.length * 10 + (r[11] ?? 0)]
+      export const call = (k, x) => fns[k & 1](x, 1, 2, 3, 4, 5, 6, 7, 8)
+      ${more}`, js = oracle(code)
+    for (const optimize of levels(0, 1, 2, 3, 'size')) {
+      const e = runHost(code, { optimize })
+      for (const x of [0, 1, 4]) is([e.call(0, x), e.call(1, x), e.more(x)], [js.call(0, x), js.call(1, x), js.more(x)], `${form} O${optimize}: ${x}`)
+    }
+    if (!onKernel()) { wat(code, 0); is(ctx.closure.width, 9, `${form}: nine slots`) }
+  }
   // (the nested form, its calls kept as closure calls)
   is(runHost(`export let f = () => {
       let g = (a,b,c,d,e,f,g,h,i) => a + i

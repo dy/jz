@@ -194,14 +194,15 @@ export const facts = (shape, name) => {
       shift(back, wide, n, w0, w1, false)
       return push(x, p0, p1, s0, s1, dry, e)
     }
-    return part(how, x, y, m0, m1, w0, w1, dry, e) && part(how, y, x, m0, m1, w0, w1, dry, e)
-  }
-  // (a part's bit is the whole's where the other part lets it through: a one of an `and`, a zero of an `or`)
-  const part = (how, p, other, m0, m1, w0, w1, dry, d) => {
-    bits(other, d)
-    if (how === AND) return push(p, m0 & (w0 | v0), m1 & (w1 | v1), w0, w1, dry, d)
-    if (how === OR) return push(p, m0 & (~w0 | k0 & ~v0), m1 & (~w1 | k1 & ~v1), w0, w1, dry, d)
-    return push(p, m0 & k0, m1 & k1, w0 ^ v0, w1 ^ v1, dry, d)
+    // (a part's bit is the whole's where the other part lets it through: a one of an `and`, a zero of an `or`)
+    for (let i = 0; i < 2; i++) {
+      const p = i ? y : x
+      bits(i ? x : y, e)
+      if (!(how === AND ? push(p, m0 & (w0 | v0), m1 & (w1 | v1), w0, w1, dry, e)
+        : how === OR ? push(p, m0 & (~w0 | k0 & ~v0), m1 & (~w1 | k1 & ~v1), w0, w1, dry, e)
+        : push(p, m0 & k0, m1 & k1, w0 ^ v0, w1 ^ v1, dry, e))) return false
+    }
+    return true
   }
   // The word `v` is not zero (`yes`), or is.
   const note = (v, yes, d) => {
