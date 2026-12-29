@@ -154,7 +154,8 @@ test('host functions: a module that only hands a value on takes any', () => {
   for (const v of values) { is(echo(v), v); pass(v) }
   is(h.heard, values.map(v => [v]))
   is(all(...values), values)
-  ok(compile('export let f = x => x', { optimize: 2, host: 'js' }).length < 120, 'for the bytes of a memory')
+  for (const f of ['x => x', 'x => { return x }', 'x => { const y = x; return y }', '(x, y) => y ? x : null'])
+    ok(compile(`export let f = ${f}`, { optimize: 2, host: 'js' }).length < 280, `${f}: for the bytes of a memory, and no copy for a typed array's kind`)
 })
 
 // The host's `performance.now` calls nothing back, whatever name the program gives it: an array of a

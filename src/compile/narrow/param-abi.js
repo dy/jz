@@ -861,8 +861,9 @@ export function applyExportTypedArrayAbi(paramReps, callSites, addressTaken, ope
       // output's stores are numbers once its input is typed. A variant is a body more: where a loop's
       // copy for a kind is off (`splitLoopKinds`, the size tier and the level off), so is a
       // function's. A parameter whose element the body reads as text (`use.text`: one compared
-      // with a string, asked its code) is a string to every caller that means it.
-      if (use && (use.numeric || open && ctx.transform.optimize?.splitLoopKinds !== false && !use.text))
+      // with a string, asked its code) is a string to every caller that means it. And one the body
+      // only hands on (`return x`), nothing in it looked at or stored, gains nothing by its kind.
+      if (use && (use.numeric || open && ctx.transform.optimize?.splitLoopKinds !== false && !use.text && (use.seen || use.writes)))
         slots.push({ k, writes: use.writes, inPlace: use.writes && use.reads, open: !use.numeric, strict: use.strict, grows: use.numeric && p.growth || null })
     })
     if (!slots.length) continue
