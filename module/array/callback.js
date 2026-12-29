@@ -209,7 +209,7 @@ export function makeCallback(fn, argReps, elem = null, thisArg, index = elem ? e
       // (nothing it runs makes an array shorter: the walk asks its length once)
       const kept = preservesLoopBounds(body, ctx.summary?.at(ctx.func.current), [])
       let inside = false
-      const round = roundFrame(fn)
+      const round = roundFrame(fn), made = ctx.plans.closureFrames?.get(ctx.summary?.closureIdOfBody(body))?.freshObjects ?? null
       // `produce` makes of the body's value what the walk wants of it; null: its
       // statements alone, the value dropped. `put`: the statements the walk makes of
       // it; `bare`: what `produce` makes names no heap storage, whatever the value.
@@ -272,6 +272,8 @@ export function makeCallback(fn, argReps, elem = null, thisArg, index = elem ? e
             if (view?.aliasDeclared(name, fn[1] ?? fn[2])) aliased.push(name)
             if (ctx.plans.bigint) mintsBigint(name, own?.bindingKindOf(name) !== BIGINT)
           }
+          // (what the round makes under a name of its own is the walk's function's: no store into it is undone)
+          if (made) ctx.func.freshObjects = new Set([...ctx.func.freshObjects ?? [], ...made])
           let effects = [], result, held = null
           const bounds = ctx.types.assumedBounds
           if (inside) {

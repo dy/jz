@@ -853,7 +853,9 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
     })
     return plain ? out : null
   }
-  const allocatesIn = (id) => { let hit = false; walk(id, (n) => { if (hit) return false; if (T.op[n] === CALL) { const c = text(T.a[n]); if (c === '$__alloc' || c === '$__alloc_hdr' || c === '$__alloc_hdr_n' || info.get(c)?.allocs) hit = true } }); return hit }
+  // Whether what a loop runs allocates, a call by the table any function it may reach.
+  const allocated = (t) => info.get(t)?.allocs === true, tableAllocates = [...table].some(allocated)
+  const allocatesIn = (rec, id) => { let hit = false; walk(id, (n) => { if (hit) return false; if (callsTable(T.op[n])) hit = rec.resolved ? rec.targets.some(allocated) : tableAllocates; else if (T.op[n] === CALL) { const c = text(T.a[n]); if (c === '$__alloc' || c === '$__alloc_hdr' || c === '$__alloc_hdr_n' || info.get(c)?.allocs) hit = true } }); return hit }
   phase(() => { if (rewrite) for (let f = T.a[root]; f !== NONE; f = T.next[f]) {
     if (T.op[f] !== FUNC) continue
     const name = text(T.a[f])
@@ -881,7 +883,7 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
       while (loopNode !== undefined && opText(loopNode) !== 'loop' && !saved(loopNode)) loopNode = parents.get(loopNode)
       const tape = rec == null || loopNode === undefined ? null : tapeUnsafeIn(rec, loopNode)
       const carried = rec != null && loopNode !== undefined && tape === null ? carriedIn(loopNode, types) : null
-      const keep = rec != null && loopNode !== undefined && tape === null && carried !== null && allocatesIn(loopNode)
+      const keep = rec != null && loopNode !== undefined && tape === null && carried !== null && allocatesIn(rec, loopNode)
       if (keep) {
         const mark = text(T.a[T.next[T.a[r]]])
         keepLocals.add(mark)

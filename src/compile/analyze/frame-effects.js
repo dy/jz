@@ -454,6 +454,16 @@ const isLiteral = (n) => isObjectLiteral(n) || madeArray(n)
 // returns it (`a.fill(0)`: `a` holds an array where the method runs as the array's, and holds
 // storage of this call only where it holds an array this call made, which the walk's end asks).
 const heldName = (n) => isName(n) ? n : isArr(n) && n[0] === '()' && isArr(n[1]) && n[1][0] === '.' && RECEIVER_RESULT.has(n[1][2]) ? heldName(n[1][1]) : null
+/** Of a scope's names of storage made in it (`freshObjects`), one declared from a name that holds no such storage, or lost it at a write anywhere, holds none. */
+const dropUnfounded = ({ freshObjects, freshOf }) => {
+  if (freshOf) for (let again = true; again;) {
+    again = false
+    for (const [name, of] of freshOf) if (freshObjects.has(name) && !freshObjects.has(of)) { freshObjects.delete(name); again = true }
+  }
+}
+/** Whether every value a function hands back is storage it made by a literal, by the names its census holds to that. */
+const handsBackMade = (body, { freshObjects, freshBy, freshOf }) =>
+  returnExprs(body).every(e => isLiteral(e) || isName(e) && freshObjects?.has(e) === true && !freshBy?.has(e) && !freshOf?.has(e))
 /** How many times `name` stands in `roots`, as a binding, a read or any other string (a count that errs high). */
 const namings = (roots, name) => {
   let k = 0
@@ -573,9 +583,12 @@ function census(scopeView, roots, declRoots, params, typedParams = NO_NAMES, con
     // a run of element accesses reads once, plan/element-runs.js; `const a1 = a.fill(0)`, an array
     // method's result that is its receiver): such storage while the name keeps it, which the walk's
     // end decides.
-    const of = heldName(init)
-    if (declared && cur == null && (init === undefined || isLiteral(init) || of)) {
+    // One declared as the result of a function of the program holds such storage where that function
+    // hands back what it made (`freshBy`), which its own census says (`settleFresh`).
+    const of = heldName(init), by = isArr(init) && init[0] === '()' && knownFunc(init[1]) ? init[1] : null
+    if (declared && cur == null && (init === undefined || isLiteral(init) || of || by !== null)) {
       (out.freshObjects ??= new Set()).add(name)
+      if (by !== null) (out.freshBy ??= new Map()).set(name, by)
       if (of) (freshOf ??= new Map()).set(name, of)
       if (of && !isName(init)) (byMethod ??= new Map()).set(name, of)
       if (madeArray(init)) (madeArrays ??= new Set()).add(name)
@@ -617,11 +630,8 @@ function census(scopeView, roots, declRoots, params, typedParams = NO_NAMES, con
   // call made and is named nowhere but at its declaration and this call: an own `fill` given it, or a
   // write of it, would come between, as `compile/plan/site-receivers.js` leaves a receiver it reads once)
   if (byMethod) for (const [name, of] of byMethod) if (!madeArrays?.has(of) || namings(declRoots, of) !== 2) out.freshObjects?.delete(name)
-  // (a name declared from one that holds no such storage, or lost it at a write anywhere, holds none)
-  if (freshOf) for (let again = true; again;) {
-    again = false
-    for (const [name, of] of freshOf) if (out.freshObjects.has(name) && !out.freshObjects.has(of)) { out.freshObjects.delete(name); again = true }
-  }
+  out.freshOf = freshOf
+  dropUnfounded(out)
   // A write from a nested function to a name the scope does not declare is a
   // write to a shared cell of an enclosing scope: outer, like the name itself.
   const freshLocal = (name) => isName(name) && (decl.get(name) === 'fresh' && !params.has(name) && !writtenNested.has(name) || nestedFresh.has(name) && !decl.has(name))
@@ -1337,6 +1347,7 @@ function frameEffectsOf(func, loops) {
   // stands around it: none of its stores is an escape.
   if (func.start) { out.keeps = true; out.keepsWhy = 'runs once, at the start'; out.unsited = false; out.sites.clear(); loops = false }
   out.madeResult = returnsMade(body)
+  out.handsBackMade = handsBackMade(body, out)
   out.foundResult = !func.rest && returnsFound(body, params, func.defaults, view)
   // a loop's scope declares nothing of the function's: its parameters are
   // outer storage there (a block kept in one outlives the iteration);
@@ -1462,6 +1473,10 @@ export function transitiveFrameEffects(funcs, roots = null, loops = true) {
   // This graph is only traversed. Snapshot its rows once, without another hash
   // table or a fresh Map-entry snapshot on every hosted fixpoint round.
   const nodes = [...own, ...closureOwn]
+  for (const [, o] of nodes) if (o.freshBy) {
+    for (const [name, by] of o.freshBy) if (own.get(by)?.handsBackMade !== true) o.freshObjects.delete(name)
+    dropUnfounded(o)
+  }
   const facts = new Map()
   for (const [name, o] of nodes) facts.set(name, { writesOuter: o.writesOuter, arenaUnsafe: o.arenaUnsafe, keeps: o.keeps, flagged: o.flagged, unsited: o.unsited, callsUnknown: o.callsUnknown, runsAccessor: o.runsAccessor, allocates: o.allocates,
     why: o.why, keepsWhy: o.keepsWhy, siteWhy: o.siteWhy, callees: o.callees, loops: new Set(), allocLoops: new Set(), releaseLoops: new Set(), releaseAfterTest: new Set(), freshObjects: o.freshObjects ?? null, madeResult: o.madeResult === true, foundResult: o.foundResult === true })

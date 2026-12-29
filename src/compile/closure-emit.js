@@ -213,6 +213,7 @@ export function emitClosureBody(cb, functionPlan) {
   ctx.closure.emitting = cb.name
   try {
   ctx.func.boxedResult = true
+  ctx.func.freshObjects = ctx.plans.closureFrames?.get(ctx.closure.summaryId?.get(cb.name))?.freshObjects ?? null
 
   // The one-shot prepared frame carries the already-built Set views, so
   // emission allocates no duplicate classification state.
