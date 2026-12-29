@@ -8,8 +8,9 @@
  * nine taps). V8 unrolls such a loop fully only below four iterations, and
  * partially otherwise with its exit test kept in every copy, so each tap paid a
  * compare, a branch and the counter's step on the chain of its sums. Written
- * out, the counter is a literal in every copy and the engine folds it into the
- * addresses and the tests it reaches.
+ * out, the counter is a literal in every copy, an address that moves with it a
+ * displacement from one pointer (optimize/unroll-rounds.js `pointersOf`), and
+ * the engine folds the counter into the tests it reaches.
  *
  * A loop qualifies where
  *   - its body is straight-line work: no loop, no branch, no `if`, no handler
@@ -40,11 +41,14 @@
  */
 import { wordOf } from './address.js'
 import { readLoop, readTest, stepOf } from './vectorize/addr-model.js'
+import { copyOf, pointersOf, stepsOf } from './unroll-rounds.js'
+import { liveSeq } from './liveness.js'
 
 const isArr = Array.isArray
 export const MIN_TRIPS = 4, MAX_TRIPS = 16, MAX_SIZE = 300
 const LISTS = new Set(['func', 'block', 'loop', 'then', 'else'])
 const LABELLED = new Set(['block', 'loop', 'if', 'try', 'try_table'])
+const HEADER = new Set(['param', 'result', 'local', 'export', 'type'])
 const WRAPPER = new Set(['then', 'else', 'result', 'param', 'type', 'local', 'export'])
 const CMP = {
   'i32.lt_s': (a, b) => a < b, 'i32.le_s': (a, b) => a <= b, 'i32.gt_s': (a, b) => a > b, 'i32.ge_s': (a, b) => a >= b,
@@ -55,7 +59,8 @@ const CMP = {
 
 // `(i32.add (local.get $k) (i32.const s))`: s, else null (the forms of a step this pass takes of stepOf's)
 const stepBy = (k, v) => { const s = stepOf(k, v); return s && s.op === 'i32.add' && !s.swapped && s.by != null ? s.by : null }
-const size = (n) => { if (!isArr(n)) return 0; let s = typeof n[0] === 'string' && !WRAPPER.has(n[0]) ? 1 : 0; for (let i = 1; i < n.length; i++) s += size(n[i]); return s }
+/** The instructions of `n`. */
+export const size = (n) => { if (!isArr(n)) return 0; let s = typeof n[0] === 'string' && !WRAPPER.has(n[0]) ? 1 : 0; for (let i = 1; i < n.length; i++) s += size(n[i]); return s }
 const some = (n, f) => isArr(n) && (f(n) || n.some((c, i) => i > 0 && some(c, f)))
 const writes = (n, k) => some(n, m => (m[0] === 'local.set' || m[0] === 'local.tee') && m[1] === k)
 
@@ -67,6 +72,7 @@ const ARITH = {
 }
 // what a body written out may not hold: it is straight-line work
 const STRAIGHT_OUT = new Set(['loop', 'if', 'br', 'br_if', 'br_table', 'return', 'throw', 'throw_ref', 'rethrow', 'try', 'try_table', 'return_call', 'return_call_indirect', 'return_call_ref'])
+const CALLS = new Set(['call', 'call_indirect', 'call_ref'])
 const HANDLER = new Set(['try', 'try_table', 'catch', 'catch_all', 'catch_ref', 'catch_all_ref', 'delegate'])
 const FLOW = new Set(['if', 'block', 'loop', 'br', 'br_if', 'br_table', 'return', 'unreachable', 'try', 'try_table', 'throw', 'return_call', 'return_call_indirect'])
 
@@ -138,35 +144,25 @@ const testOf = (cond, bound) => {
   return s == null ? null : { k: t.counter, step: s, test }
 }
 
-/** The copy `i` of `stmts`, the labels their blocks declare named afresh (nothing branches to them). */
-const copyOf = (stmts, i, taken) => {
-  const names = new Map()
-  const declare = (n) => {
-    if (!isArr(n)) return
-    if (LABELLED.has(n[0]) && typeof n[1] === 'string' && n[1][0] === '$' && !names.has(n[1])) {
-      let name = `${n[1]}_u${i}`
-      while (taken.has(name)) name += '_'
-      taken.add(name)
-      names.set(n[1], name)
-    }
-    for (let j = 1; j < n.length; j++) declare(n[j])
-  }
-  stmts.forEach(declare)
-  const copy = (n) => {
-    if (!isArr(n)) return n
-    const out = n.map((c, j) => j === 0 ? c : copy(c))
-    if (LABELLED.has(n[0]) && names.has(n[1])) out[1] = names.get(n[1])
-    return out
-  }
-  return stmts.map(copy)
-}
-
 /** Write out the qualifying loops of every function in `module`. */
 export function unrollTrips(module) {
   if (!isArr(module)) return module
   for (const fn of module) {
     if (!isArr(fn) || fn[0] !== 'func' || !some(fn, n => n[0] === 'loop')) continue
-    const taken = new Set(), at = entryValues()
+    const taken = new Set(), at = entryValues(), decls = [], names = new Set()
+    let past = null, head = 1
+    for (let i = 1; i < fn.length; i++) if (isArr(fn[i]) && HEADER.has(fn[i][0])) { head = i + 1; if (typeof fn[i][1] === 'string') names.add(fn[i][1]) }
+    // the pointers of a loop written out, and whether a local is live past it as the function came (optimize/liveness.js)
+    const pointer = () => { let i = decls.length, p; do p = `$__tp${i++}`; while (names.has(p)); names.add(p); decls.push(['local', p, 'i32']); return p }
+    const outsideOf = (loop) => {
+      if (!past) {
+        past = new Map()
+        some(fn, n => { if (n[0] === 'loop') past.set(n, null); return false })
+        liveSeq(['func', ...fn.slice(head)], new Set(), new Map(), new Map(), past)
+      }
+      const live = past.get(loop)
+      return (name) => !live || live.has(name)
+    }
     some(fn, n => { if (LABELLED.has(n[0]) && typeof n[1] === 'string') taken.add(n[1]); return false })
     const visit = (n, path) => {
       for (let i = 1; i < n.length; i++) {
@@ -176,19 +172,21 @@ export function unrollTrips(module) {
         visit(c, path)
         path.pop()
         if (c[0] === 'loop' && LISTS.has(n[0])) {
-          const out = unrollAt(c, n, i, path, taken, at)
+          const out = unrollAt(c, n, i, path, taken, at, outsideOf, pointer)
           if (out) { n.splice(i, 1, ...out); i += out.length - 1 }
         }
       }
     }
     visit(fn, [])
+    if (decls.length) fn.splice(head, 0, ...decls)
   }
   return module
 }
 
 // The statements that replace `loop` (child `pos` of the statement list `list`, `path` its
-// ancestors), or null. `at` reads a local's word on the way in.
-function unrollAt(loop, list, pos, path, taken, at) {
+// ancestors), or null. `at` reads a local's word on the way in, `outsideOf` says what is live past
+// a loop, `pointer` names a local for an address.
+function unrollAt(loop, list, pos, path, taken, at, outsideOf, pointer) {
   const label = typeof loop[1] === 'string' && loop[1][0] === '$' ? loop[1] : null
   if (!label) return null
   const body = loop.slice(2)
@@ -222,9 +220,23 @@ function unrollAt(loop, list, pos, path, taken, at) {
   else { for (;;) { if (++trips > MAX_TRIPS) return null; v = (v + step) | 0; if (!t.test(v)) break } }
   if (trips < MIN_TRIPS) return null
   if (trips * inner.reduce((s, x) => s + size(x), 0) > MAX_SIZE) return null
-  // (a bottom test that steps the counter leaves the step in each copy)
-  const tail = shape === 'bottom' && t.step != null ? [['local.set', k, ['i32.add', ['local.get', k], ['i32.const', String(t.step)]]]] : []
-  const out = []
-  for (let i = 0; i < trips; i++) out.push(...copyOf(inner.concat(tail), i, taken))
+  // A round of every trip (optimize/unroll-rounds.js): a local a trip steps once is the word it holds there or a
+  // constant past what it came with, an access whose address it moves a displacement from one pointer. (Not where
+  // the body calls: a callee may write a global an address reads, or throw to a handler that reads the counter.)
+  const calls = inner.some(s => some(s, m => CALLS.has(m[0]))), stride = new Map(), steps = calls ? stride : stepsOf(inner)
+  const work = inner.filter((st, i) => st[0] !== 'local.set' || steps.get(st[1])?.[1] !== i)
+  for (const [name, [d]] of steps) stride.set(name, d)
+  if (t.step != null) {
+    if (calls) work.push(['local.set', k, ['i32.add', ['local.get', k], ['i32.const', String(step)]]])
+    else stride.set(k, step)
+  }
+  const outside = outsideOf(loop), { at: sites, inits, idle } = pointersOf(work, stride, outside, pointer, trips)
+  const out = [...inits], word = (i) => ['i32.const', (k0 + i * step) | 0]
+  for (let i = 0; i < trips; i++) {
+    const ahead = new Map()
+    for (const [name, d] of stride) ahead.set(name, name === k ? word(i) : i * d)
+    for (const st of work) if (!idle.has(st)) out.push(copyOf(st, ahead, i, taken, sites, null))
+  }
+  for (const [name, d] of stride) if (outside(name)) out.push(['local.set', name, name === k ? word(trips) : ['i32.add', ['local.get', name], ['i32.const', trips * d]]])
   return out
 }

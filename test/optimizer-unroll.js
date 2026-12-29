@@ -543,6 +543,19 @@ test('unrollTrips: a loop of 4 to 16 known iterations is written out at speed', 
 // The loops `unrollTrips` writes out, and the ones it leaves: four to sixteen trips by the wasm
 // words' arithmetic, a counter stepped once by a literal and set on the straight path in, no
 // other branch to the head, at most 300 instructions written out (LLVM's -O3 full-unroll bar).
+// Every start, step and form of index, read back: the words of the copies are the loop's.
+test('unrollTrips: the copies read and leave what the trips did', () => {
+  const loop = (from, to, by, at) => `{ let s = 0, i = ${from}, j = q + 3; for (; ${by > 0 ? `i < ${to}` : `i > ${to}`}; i += ${by}) { s = (s * 3 + W[${at}] + (B[(i & 63) + q] ^ j)) | 0; D[j] += i * 0.5 + E[${at}]; j += 2 } h = Math.imul(h ^ s, 16777619) + i + j }`
+  const loops = []
+  for (const at of ['i + 20', 'q + i + 20', '(i + 20) * 3', '40 - i', 'j', 'j - i + 20', 'q * 4 + (i + 20) * 2'])
+    for (const [from, to, by] of [[0, 4, 1], [-4, 5, 1], [-7, 9, 3], [0, 16, 1], [15, 0, -1], [6, -6, -2]]) loops.push(loop(from, to, by, at))
+  const src = `const W = new Int32Array(256), B = new Uint8Array(256), D = new Float64Array(256), E = new Float32Array(256)
+    for (let i = 0; i < 256; i++) { W[i] = Math.imul(i, 0x9E3779B1); B[i] = i * 41; D[i] = i * 0.25; E[i] = i * 0.75 - 9 }
+    export let f = (q) => { let h = 7; ${loops.join('\n')} ; let t = 0; for (let i = 0; i < 256; i++) t += D[i] * (i + 1); return h + t }`
+  const host = oracle(src).f
+  for (const optimize of ownedLevels('speed', 2)) { const f = run(src, { optimize }).f; for (const q of [0, 1, 5, 13]) is(f(q), host(q), `O${optimize} q=${q}`) }
+})
+
 test('unrollTrips: which loops it writes out', () => {
   const g = n => ['local.get', n], c = v => ['i32.const', String(v)], set = (n, v) => ['local.set', n, v]
   const step = (n, s) => set(n, ['i32.add', g(n), c(s)])
@@ -574,8 +587,18 @@ test('unrollTrips: which loops it writes out', () => {
     ['block', '$b', ['br_if', '$b', ['i32.ge_s', g('$k'), g('$n')]], ['loop', '$l', ['block', '$x', work],
       ['br_if', '$l', ['i32.lt_s', ['local.tee', '$k', ['i32.add', g('$k'), c(1)]], g('$n')]]]]))
   is([loops(rot), reads(rot)], [0, 9], 'a bottom test against a local bound of nine: nine copies')
-  is(new Set(JSON.stringify(rot).match(/\$x_u\d+/g)).size, 9, 'each copy names its block afresh')
-  is(JSON.stringify(rot).split('"$k"').length - 1, 2 + 2 + 9 * 3, 'each copy keeps the step the test made')
+  is(new Set(JSON.stringify(rot).match(/\$x_r\d+/g)).size, 9, 'each copy names its block afresh')
+  // (the address stands once, ahead of the copies: a copy reads its byte a displacement past it, and steps nothing)
+  const offsets = m => (JSON.stringify(m).match(/"i32.load8_u"(?:,"offset=\d+")?/g) || []).map(x => Number(x.match(/=(\d+)/)?.[1] ?? 0))
+  is(offsets(rot), [0, 1, 2, 3, 4, 5, 6, 7, 8], 'nine bytes off one pointer')
+  is(JSON.stringify(rot).split('"$k"').length - 1, 2 + 2 + 1, 'the counter is read where the pointer is set')
+  is(offsets(unrollTrips(top(12, 'i32.lt_s', 0, -3))), [12, 9, 6, 3, 0], 'a loop that counts down reads above its last trip\'s byte')
+  // (a callee may throw to a handler that reads the counter, or write a global an address reads)
+  const called = unrollTrips(top(0, 'i32.ge_s', 5, 1, [work, ['call', '$g']]))
+  is([loops(called), offsets(called), JSON.stringify(called).split('"$k",["i32.add"').length - 1], [0, [0, 0, 0, 0, 0], 5], 'a body that calls steps its counter in each copy')
+  const past = (...end) => JSON.stringify(unrollTrips(fn(...top(0, 'i32.ge_s', 5)[1].slice(6), ...end)))
+  ok(!past().includes('["i32.const",5]'), 'a counter nothing reads after the loop is not left')
+  ok(past(set('$s', g('$k'))).includes('["local.set","$k",["i32.const",5]]'), 'one read after it holds the word the loop left')
   // the counter set in the guard's test (watr sinks a counter's first set into its first read): the
   // way into the loop is the one the guard did not take, past the set
   const guarded = (k0) => fn(set('$n', c(9)), ['block', '$b', ['br_if', '$b', ['i32.ge_s', k0, g('$n')]], ['loop', '$l', work,

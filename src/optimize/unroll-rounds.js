@@ -101,9 +101,10 @@ const reads = (n, k) => some(n, m => m[0] === 'local.get' && m[1] === k)
 // (the literals this pass writes are numbers, as the loop's own are: the inspection that bounds a
 // function's work by its loops reads no spelled immediate, compile/func-inspect.js)
 /** Trip `tag` of a round: `n` with each read of a stepped local a constant further (`ahead`: local →
- *  its distance), each access `at` holds read off its pointer at the trip's offset, each label
- *  a block declares named afresh, and a tee of `unread` (a local no trip of a round reads) its value. */
-const copyOf = (n, ahead, tag, taken, at, unread, names = new Map()) => {
+ *  its distance, or the word it holds there), each access `at` holds read off its pointer at the trip's
+ *  offset, each label a block declares named afresh, and a tee of `unread` (a local no trip of a round
+ *  reads) its value. */
+export const copyOf = (n, ahead, tag, taken, at, unread, names = new Map()) => {
   const declare = (m) => {
     if (!isArr(m)) return
     if (LABELLED.has(m[0]) && typeof m[1] === 'string' && m[1][0] === '$' && !names.has(m[1])) {
@@ -118,7 +119,7 @@ const copyOf = (n, ahead, tag, taken, at, unread, names = new Map()) => {
   const far = (m) => isArr(m) && m[0] === 'local.get' && m.length === 2 && ahead.get(m[1]) ? ahead.get(m[1]) : 0
   const copy = (m) => {
     if (!isArr(m)) return m
-    if (far(m)) return ['i32.add', ['local.get', m[1]], ['i32.const', far(m)]]
+    if (far(m)) return isArr(far(m)) ? [...far(m)] : ['i32.add', ['local.get', m[1]], ['i32.const', far(m)]]
     if (m[0] === 'local.tee' && m[1] === unread) return copy(m[2])
     const site = at.get(m)
     if (site) {
@@ -156,6 +157,8 @@ const copyOf = (n, ahead, tag, taken, at, unread, names = new Map()) => {
  * A tee inside an address that goes is run by no trip of a round: its local may be read in such
  * addresses alone, and by nothing past the loop (`outside(name)`: whether it is live there). So
  * is a statement that sets such a local to arithmetic (`idle`: the address a strip's loads share).
+ *
+ * `trips`: the trips of the round (all of them, of a loop written out whole: optimize/unroll-trips.js).
  */
 const SPAN = 0x3fffffff
 // what may trap, or touch memory, beside the accesses: an operation that traps (op-sets.js), a memory or table operation
@@ -166,7 +169,7 @@ const readsOf = (n, gone, kept) => {
   if (n[0] === 'local.get') kept.add(n[1])
   for (let i = 1; i < n.length; i++) readsOf(n[i], gone, kept)
 }
-const pointersOf = (work, stride, outside, fresh) => {
+export const pointersOf = (work, stride, outside, fresh, trips = ROUND) => {
   // what a trip writes, and the value a read of a local holds where the trip wrote it before the read
   const wrote = new Set(), held = new Map(), last = new Map()
   const order = (m) => {
@@ -207,7 +210,7 @@ const pointersOf = (work, stride, outside, fresh) => {
     lows.set(key, Math.min(lows.get(key) ?? lin.k, lin.k))
   }
   for (const st of work) find(st)
-  sites = sites.filter(x => x.k - lows.get(x.key) + x.off + ROUND * Math.abs(x.c) <= SPAN)
+  sites = sites.filter(x => x.k - lows.get(x.key) + x.off + trips * Math.abs(x.c) <= SPAN)
   for (;;) {
     const gone = new Set(sites.map(x => x.node[x.a])), kept = new Set()
     for (const st of work) readsOf(st, gone, kept)
@@ -235,11 +238,11 @@ const pointersOf = (work, stride, outside, fresh) => {
     for (const x of g) if (x.k < low.k) low = x
     // (a sum that moves down a trip is lowest in the round's last trip: the pointer stands there, and the trips
     // before it read above it)
-    const addr = low.node[low.a], back = low.c < 0 ? (ROUND - 1) * low.c : 0, own = !back && addr[0] === 'local.get' && stride.has(addr[1])
+    const addr = low.node[low.a], back = low.c < 0 ? (trips - 1) * low.c : 0, own = !back && addr[0] === 'local.get' && stride.has(addr[1])
     const p = own ? addr[1] : fresh()
     if (!own) {
       inits.push(['local.set', p, back ? ['i32.add', entry(addr), ['i32.const', back]] : entry(addr)])
-      bumps.push(['local.set', p, ['i32.add', ['local.get', p], ['i32.const', ROUND * low.c]]])
+      bumps.push(['local.set', p, ['i32.add', ['local.get', p], ['i32.const', trips * low.c]]])
     }
     for (const x of g) at.set(x.node, { p, a: x.a, at: x.k - low.k + x.off - back, c: x.c })
   }
@@ -323,6 +326,21 @@ const storesOf = (work, at, still, trips) => {
   return { hold, order, tests }
 }
 
+/** The locals `body` steps once by a constant, each in a statement nothing after reads it past: name →
+ *  [the step, the statement's place]. */
+export const stepsOf = (body) => {
+  const steps = new Map()
+  for (let i = 0; i < body.length; i++) {
+    const s = body[i]
+    if (s[0] !== 'local.set' || s.length !== 3 || typeof s[1] !== 'string') continue
+    const d = stepBy(s[1], s[2])
+    if (d == null || d === 0) continue
+    if (body.some((o, j) => j !== i && writes(o, s[1])) || body.some((o, j) => j > i && reads(o, s[1]))) continue
+    steps.set(s[1], [d, i])
+  }
+  return steps
+}
+
 /** Write the qualifying loops of every function in `module` out in rounds. */
 export function unrollRounds(module) {
   if (!isArr(module)) return module
@@ -392,16 +410,7 @@ function roundsOf(loop, lim, done, round, taken, local, outside, ran) {
   const reach = !meets && rel[5] === 'e'
   const k = t.counter, E = t.bound
   if (wordOf(E) == null && !(isArr(E) && E[0] === 'local.get' && E.length === 2 && typeof E[1] === 'string' && E[1] !== k && !writes(loop, E[1]))) return null
-  // the locals the body steps once by a constant, each in a statement nothing after reads it past
-  const steps = new Map()
-  for (let i = 0; i < body.length; i++) {
-    const s = body[i]
-    if (s[0] !== 'local.set' || s.length !== 3 || typeof s[1] !== 'string') continue
-    const d = stepBy(s[1], s[2])
-    if (d == null || d === 0) continue
-    if (body.some((o, j) => j !== i && writes(o, s[1])) || body.some((o, j) => j > i && reads(o, s[1]))) continue
-    steps.set(s[1], [d, i])
-  }
+  const steps = stepsOf(body)
   // the counter's step: the test's own (the step it tees, or the copy of it the trip took), or the body's
   let s, unread = null
   if (t.tee) {
