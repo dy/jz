@@ -30,6 +30,7 @@ import { K, tagOf, paramOf, isNullable, hasTag, valOf, core, UNKNOWN } from '../
 import { typedElemAux, ctorFromElemAux } from '../../../layout.js'
 import { MAX_CLOSURE_ARITY, UNDEF_NAN, freshId } from '../../ir.js'
 import { analyzeFuncNamespaces } from '../analyze.js'
+import { invalidateRewrittenBody, setFuncBody } from '../analyze/body-facts.js'
 import { liftedPropOf } from '../analyze/func-namespaces.js'
 import { collectGlobalBareEscapes } from '../analyze-scans.js'
 import { bindingFlows, flowNumbers, flowRanges, WORD_VALUE } from '../../type/interval-proof.js'
@@ -1325,33 +1326,39 @@ export const dropUnreadGlobals = (ast, programFacts) => {
 
 /**
  * The stores into a function's own properties that hold nothing a running
- * program reads, dropped once the graph is frozen. A derived class's link to
- * its base (jzify/classes.js STATIC_BASE) serves reads through the class
- * alone: a class the call graph never reaches, which nothing reads, stores
- * into or hands out, keeps no link, whose store would make its value for
- * nothing. And the store that defines a lifted member (`f.prop = f$prop`,
- * kept where the function keeps its table) holds a function the graph does
- * not reach only where no code that runs reads the slot: a read by the
- * member's name, a computed call, and a value that hands the table out each
- * reach the member or take its address (program-index.js). The store would
- * name a function that is no part of the module.
+ * program reads, taken out once the graph is frozen: `f.p = v` is `v` there, a
+ * statement of a `v` that does nothing an empty one. A function the graph does
+ * not reach has no reader of its table: a read by its name, a computed one and
+ * a value that hands it out each reach it (program-index.js). A store would
+ * make its value for nothing, and it is no part of the module: a class that
+ * only code taken out named, a derived class's link to its base (jzify/classes.js
+ * STATIC_BASE). And the store that defines a lifted member (`f.prop = f$prop`,
+ * kept where the function keeps its table) goes where the graph does not reach
+ * the member, which each of those reads of the slot would.
  */
 export const dropUnreachedStores = (ast, programFacts) => {
-  const { reachableForLowering } = programFacts.programIndex
-  let changed = false
+  const { reachableForLowering } = programFacts.programIndex, { names, map } = ctx.funcs, view = ctx.summary?.at(null)
+  const unreached = name => names.has(name) && !reachableForLowering(map.get(name))
+  const dead = n => Array.isArray(n) && n[0] === '=' && Array.isArray(n[1]) && n[1][0] === '.' && typeof n[1][1] === 'string' && names.has(n[1][1]) &&
+    (unreached(n[1][1]) || n[2] === `${n[1][1]}$${n[1][2]}` && unreached(n[2]))
   const visit = (n) => {
-    if (!Array.isArray(n) || n[0] !== ';') return
+    let changed = false
     for (let i = 1; i < n.length; i++) {
-      const s = n[i]
-      if (Array.isArray(s) && s[0] === ';') { visit(s); continue }
-      if (!Array.isArray(s) || s[0] !== '=' || !Array.isArray(s[1]) || s[1][0] !== '.' || typeof s[1][1] !== 'string') continue
-      const base = s[1][1], prop = s[1][2]
-      const f = prop === STATIC_BASE ? ctx.funcs.map.get(base)
-        : ctx.funcs.names.has(base) && s[2] === `${base}$${prop}` ? ctx.funcs.map.get(s[2]) : null
-      if (f && !reachableForLowering(f)) { n[i] = [';']; changed = true }
+      while (dead(n[i])) { n[i] = n[0] === ';' && inert(n[i][2], view) ? [';'] : n[i][2]; changed = true }
+      if (Array.isArray(n[i]) && n[i][0] !== 'str' && visit(n[i])) changed = true
     }
+    return changed
   }
-  for (const root of [...(ctx.module.moduleInits || []), ast]) visit(root)
+  let changed = false
+  for (const root of [...(ctx.module.moduleInits || []), ast]) if (Array.isArray(root) && visit(root)) changed = true
+  // (a function's code stores on one only where the facts list a property written)
+  if ([...programFacts.propMap.keys()].some(unreached)) for (const f of ctx.funcs.list) if (f.body && !f.raw && reachableForLowering(f)) {
+    const held = [null, f.body]
+    if (!visit(held)) continue
+    changed = true
+    if (held[1] !== f.body) setFuncBody(f, held[1])
+    else invalidateRewrittenBody(f.body)
+  }
   return changed
 }
 

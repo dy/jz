@@ -7,6 +7,7 @@ import test from 'tst'
 import { is, ok, throws } from 'tst/assert.js'
 import { levels, belowOpt, onWasi, onKernel } from './_matrix.js'
 import { oracle, jz, compile } from './util.js'
+import { population, sampled } from './_population.js'
 
 const show = (v) => JSON.stringify(v, (k, x) => x === undefined ? '<undefined>' : x)
 const agree = (cases) => {
@@ -300,4 +301,25 @@ const o = (n) => ({ kind: 'o', size: n, from: (x) => x * 2 })
 const g = (r, n) => { if (n > 2) { return r.kind + r.size + r.from(n) } return '-' }
 export let f = (n = 5) => { let s = ''; if (n > 3) { s += F.kind; s += F.size; s += F.from(n) } return s + g(F, n) + g(o(4), n) }`
   for (const optimize of levels(0, 1, 2, 3, 'speed', 'size')) is(jz(src, { optimize }).exports.f(), oracle(src).f(), `at ${optimize}`)
+})
+
+// Where the plan takes out the last code that named a function (a walk of an empty object, a dead arm), nothing reaches it
+// and it is no part of the module: a store on it, a class's static initializer among them, is the value it stores. Kept, it
+// asked for the function as a value: "'A' is not a known function or built-in, asked for in '$tramp_A'".
+const UNREACHED = {
+  'a function': 'const A = () => 5; A.s = 1', 'a class': 'class A { static s = 1; m() { return 2 } }', 'a function declared': 'function A() { return 5 } A.s = 1; A.t = () => 9',
+  'a call stored': 'const A = () => 5; A.s = h()', 'two stores': 'const A = () => 5; A.s = 1; A.t = A.s + 1', 'an object stored': 'const A = () => 5; A.s = { a: 1 }',
+}
+const NAMED = {
+  'by a walk of {}': 'for (const x in {}) k++; const K = A; return k', 'by a walk of []': 'for (const x of []) k++; const K = A; return k', 'by nothing else': 'const K = A; return 4', 'by a read': 'const K = A; return K.s ? 1 : 2',
+  'by a dead read': 'if (false) return A.s; return 3', 'by a value kept': 'const o = { a: A }; return o.a ? 7 : 8', 'by typeof': "const K = A; return typeof K === 'function' ? 1 : 2", 'by a store beside': 'A.s = 2; const K = A; for (const x in {}) k++; return k',
+  'by a store used': 'const v = (A.s = 3); const K = A; for (const x in {}) k++; return k + v', 'by a store in an if': 'if (m) A.s = 4; const K = A; for (const x in {}) k++; return k', 'by a compound': 'A.s += 1; const K = A; for (const x in {}) k++; return k',
+  'by a step': 'A.s++; const K = A; for (const x in {}) k++; return k', 'by a store of a call': 'A.s = h(); const K = A; for (const x in {}) k++; return k + hs', 'by a chain': 'A.s = A.u = h(); const K = A; for (const x in {}) k++; return k + hs',
+  'by a key': "A['s'] = 5; const K = A; for (const x in {}) k++; return k", 'by a key of a name': 'A[key] = 5; const K = A; for (const x in {}) k++; return k', "by an arrow's store": 'const q = () => A.s = 6; const K = A; for (const x in {}) k++; return k + q()',
+}
+const unreached = Object.entries(UNREACHED).flatMap(([head, decl]) => Object.entries(NAMED).map(([how, body]) => ({
+  name: `${head}, named ${how}`, args: [[1], [0]], src: `let hs = 0; const h = () => { hs++; return 7 }; const key = 'w'\n${decl}\nexport const f = (m) => { let k = 0; ${body} }`,
+})))
+test(sampled('function properties: a store on a function nothing reaches is its value'), () => {
+  population('unreached store', unreached, { configs: levels(0, 2, 'size', 'speed'), own: ['A', 'h', 'hs', 'key'], chunk: 6 })
 })

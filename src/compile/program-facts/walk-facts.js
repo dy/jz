@@ -292,8 +292,9 @@ const dispatchLeaves = (node, out = []) => {
 const storesIntoLinked = (target, linked) => linked.size > 0 && Array.isArray(target) && (target[0] === '.' || target[0] === '[]') &&
   typeof target[1] === 'string' && linked.has(target[1]) && target[2] !== STATIC_BASE
 
-// Whether a store through `target` may call an accessor of the function it names (a class's static setter).
-const storeCalls = (target) => isFuncRef(target[1], ctx.funcs.names) && accessorName(target[2])
+// Whether a store `n` on a function's property reads the slot as well: a compound's or a step's old value (a step's
+// target is its operand's own node), or a class's static setter of the name, which it may call.
+const storeReads = (n) => isFuncRef(n[1][1], ctx.funcs.names) && (n[0] !== '=' || n[2]?.[1] === n[1] || accessorName(n[1][2]))
 
 /** Walk one AST root and accumulate program facts. Function bodies are WeakMap-cached
  *  so plan-phase rescans skip unchanged bodies after inlining/scalarization passes.
@@ -342,11 +343,10 @@ function walkFactsRoot(root, full, callerFunc, doSchema, cache = true) {
     // `if (ns.hook)`, `!ns.hook`, `cond ? …`) never hands the callable on.
     if (TEST_SLOTS[op]) for (const i of TEST_SLOTS[op])
       if (Array.isArray(node[i]) && node[i][0] === '.') testMembers.add(node[i])
-    // A write target (`ns.p = fn`, `ns.p ??= fn`) stores into the slot; it reads
-    // no function value, but the setter a class may have of the name.
+    // A write target (`ns.p = fn`) stores into the slot; it reads no function value but where the store reads it too.
     if (MUTATE_OPS.has(op) && Array.isArray(node[1]) && node[1][0] === '.') {
       calleeMembers.add(node[1])
-      if (storeCalls(node[1])) acc.memberValueReads.push({ objName: node[1][1], prop: node[1][2] })
+      if (storeReads(node)) acc.memberValueReads.push({ objName: node[1][1], prop: node[1][2] })
     }
     if (fullWalk) {
       if (doSchema && op === '=' && Array.isArray(node[1]) && node[1][0] === '.') {
@@ -582,7 +582,7 @@ export function collectProgramFacts(ast) {
       f.memberCallSites.push({ callee: node[i], callerFunc: null })
       if (i !== 2 || !linkedBase(node)) addressTakenNames.add(node[i])
     }
-    if (MUTATE_OPS.has(node[0]) && Array.isArray(node[1]) && node[1][0] === '.' && !storeCalls(node[1])) initCalleeMembers.add(node[1])
+    if (MUTATE_OPS.has(node[0]) && Array.isArray(node[1]) && node[1][0] === '.' && !storeReads(node)) initCalleeMembers.add(node[1])
     // a store into a linked class at module scope roots the class (walkFacts above)
     if (MUTATE_OPS.has(node[0]) && storesIntoLinked(node[1], linked ??= linkedClasses())) f.memberCallSites.push({ callee: node[1][1], callerFunc: null })
     if (node[0] === '.' && isFuncRef(node[1], ctx.funcs.names) &&
