@@ -11,9 +11,9 @@
 // 7.1.17 ToString, 25.5.2.2 SerializeJSONProperty. The expected values are
 // Node's (util.js oracle).
 import test from 'tst'
-import { is } from 'tst/assert.js'
+import { is, ok } from 'tst/assert.js'
 import { levels } from './_matrix.js'
-import { run, oracle, jz, compile } from './util.js'
+import { run, oracle, jz, compile, wat, funcWat } from './util.js'
 
 // What each export returns of the value at `v`.
 const OPS = {
@@ -216,6 +216,46 @@ test('bool or number: a captured variable holding an integer, then a Boolean', (
     for (const optimize of levels(0, 2)) {
       const got = jz(src, { optimize }).exports
       for (let x = 0; x < 5; x++) is(got.f(x), want.f(x), `${value} by ${wn}, ${rn}, x = ${x} at ${optimize}`)
+    }
+  }
+})
+
+// A field or an element keeps a Boolean as its atom, so a read of one is tested by its bits and stored into another as it
+// is (src/ir/sentinels.js boolAtom); a name, in a local or a closure's cell, may hold the raw 0 or 1 of a comparison.
+test('bool number: a Boolean out of a field or an element is one comparison, and no conversion where it is stored again', () => {
+  const src = `class S { constructor(p, w) { this.p = p; this.w = w; this.link = null } }
+    const l = []
+    export let mk = (m) => { for (let i = 0; i < m; i++) l.push(new S(i % 2 === 0, i % 3 === 0)) }
+    export let f = (n) => { let c = 0; for (let i = 0; i < n; i++) { const s = l[i], t = l[n - 1 - i]; if (s.p && !t.w) c++; t.p = s.w; s.w = !s.w } return c }`
+  for (const optimize of levels(2, 'speed')) {
+    const text = funcWat(wat(src, { optimize }), 'f')
+    ok(!/__is_truthy|f64\.ne\b/.test(text), `no test of a number, at ${optimize}`)
+    const want = oracle(src), got = jz(src, { optimize }).exports
+    want.mk(9); got.mk(9)
+    for (const n of [9, 5, 9]) is(got.f(n), want.f(n), `f(${n}) at ${optimize}`)
+  }
+})
+
+test('bool number: a Boolean stored in any way answers every test of it as Node does', () => {
+  const C = 'class C { constructor() { this.a = this.b = false } }\nconst o = new C()'
+  const stored = {
+    'a literal field': ['', 'const o = { a: x > 2, b: true }', 'o.a'], 'a store': [C, 'o.a = x > 2', 'o.a'], 'a chain': [C, 'o.a = o.b = x > 2', 'o.b'], toggled: [C, 'o.a = !o.a', 'o.a'],
+    'or': [C, 'o.a = x > 2 || x < 0', 'o.a'], '||=': [C, 'o.a ||= x > 2', 'o.a'], '&&=': [C, 'o.a = true; o.a &&= x > 2', 'o.a'], 'a call': [`const big = (x) => x > 2\n${C}`, 'o.a = big(x)', 'o.a'],
+    'from a closure': [C, '[x].forEach((v) => { o.a = v > 2 })', 'o.a'], 'through a captured name': [C, 'let d = false; [x].forEach((v) => { d = v > 2 }); o.a = d', 'o.a'], 'a captured name': ['', 'let d = false; [x].forEach((v) => { d = v > 2 })', 'd'],
+    'pushed': ['const l = []', 'l.length = 0; l.push(x > 2)', 'l[0]'], 'a literal element': ['', 'const l = [x > 2, false]', 'l[0]'], 'filled': ['', 'const l = new Array(3).fill(x > 2)', 'l[1]'], mapped: ['', 'const l = [x, 1].map((v) => v > 2)', 'l[0]'],
+    'an element stored': ['const l = [false, false]', 'l[x & 1] = x > 2', 'l[x & 1]'], 'a rest argument': ['const g = (...r) => r', 'const l = g(x > 2, false)', 'l[0]'], 'a spread': ['', 'const p = { a: x > 2 }, o = { ...p, b: false }', 'o.a'],
+    'a pattern': [C, '[o.a] = [x > 2]', 'o.a'], 'one that may miss': ['', 'const l = [x > 2]', 'l[x & 3]'], 'beside null': [`class C { constructor() { this.a = null } }\nconst o = new C()`, 'if (x) o.a = x > 2', 'o.a'],
+    'a test of text': [C, "o.a = /3/.test('' + x)", 'o.a'], 'Boolean()': [C, 'o.a = Boolean(x)', 'o.a'], 'a getter': ['class C { constructor() { this.v = 0 } get a() { return this.v > 2 } }\nconst o = new C()', 'o.v = x', 'o.a'],
+    'a static': ['class C { static a = false }', 'C.a = x > 2', 'C.a'], nested: ['const q = { i: { a: false } }', 'q.i.a = x > 2', 'q.i.a'], 'a Map value': ['const m = new Map()', 'm.set(1, x > 2)', 'm.get(1)'], assigned: [C, 'Object.assign(o, { a: x > 2 })', 'o.a'],
+    'from another field': [C, 'o.b = x > 2; o.a = o.b', 'o.a'], 'from an element': [C, 'const l = [x > 2]; o.a = l[0]', 'o.a'], 'from one that may miss': [C, 'const l = [x > 2]; o.a = l[x & 3]', 'o.a'],
+  }
+  const reads = (R) => [`${R} ? 1 : 0`, `!${R} ? 1 : 0`, `${R} && k ? 1 : 0`, `k > 9 || ${R} ? 1 : 0`, `(${R} || k)`, `(${R} && k)`, `(${R} ?? k)`, `${R} === true ? 1 : 0`, `typeof ${R}`, `+${R}`, `w(() => ${R})`, `loop(${R})`,
+    `(() => { let c = 0; while (${R} && c < 3) c++; return c })()`]
+  for (const [name, [mod, store, R]] of Object.entries(stored)) {
+    const src = `${mod}\nconst w = (g) => g() ? 'y' : 'n'\nconst loop = (b) => { let c = 0; for (let i = 0; i < 4; i++) if (b) c++; return c }\nexport let f = (x, k) => { ${store}; return [${reads(R).join(', ')}] }`
+    for (const optimize of levels(0, 2, 3)) {
+      const want = oracle(src).f, got = jz(src, { optimize }).exports.f
+      for (const a of [[3, 5], [1, 5], [0, 0], [4, 10], [3, 5]]) is(got(...a), want(...a), `${name}, ${a} at ${optimize}`)
     }
   }
 })

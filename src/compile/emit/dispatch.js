@@ -18,7 +18,7 @@ import { STR_HCACHE_BIT, HEAP, ARRAY_RAW } from '../../../layout.js'
 import { ASSIGN_OPS, COMPOUND_OPS, JOIN_OPS, MUTATE_OPS, REFS_THROUGH_ARROWS, T, collectAssignedNames, commaList, firstRefKind, isBlockBody, isNullishLit, isReassigned, lazyWrite, onEveryPath, projectedElementInit, refsName, some, walkAst } from '../../ast.js'
 import { PTR, ctx, err, inc, emitArity, setLinkDemand, here, firstLoc, placeCalls, NOWHERE } from '../../ctx.js'
 import {
-  keyIndex, callWithArgs, bindingCarrierIR, FALSE_NAN, MAX_CLOSURE_ARITY, NULL_NAN, TRUE_NAN, UNDEF_NAN, WASM_OPS, bitsOf, boundValue, holdsBits, taggedBigint, asF64, asI32, asI64, asParamType, asPtrOffset, behind, block64, boolBoxIR, carrierF64, numberCarrierIR, emitNum, extractF64Bits, flat, isBoundName, isGlobal, boxedAddr, boxedPtrTypeEq, isLit, isNullish, isPresentBigint, litVal, factsOf, forkBigint, passedOn, rawBigInt, returnsBits, sameFacts, mayYieldUndefOf, mkPtrIR, nullExpr, nullableBoolBoxIR, ptrOffsetIR, readI64, readVar, resolveValType, wideBig, wideLiteral, temp, tempI32, tempI64, toI32, toNumF64, toStrI64, truthyIR, typed, unboxBoolIR, undefExpr, valKindToPtr,
+  keyIndex, callWithArgs, bindingCarrierIR, FALSE_NAN, MAX_CLOSURE_ARITY, NULL_NAN, TRUE_NAN, UNDEF_NAN, WASM_OPS, bitsOf, boundValue, holdsBits, taggedBigint, asF64, asI32, asI64, asParamType, asPtrOffset, behind, block64, boolAtom, boolBoxIR, boolTruthIR, carrierF64, numberCarrierIR, emitNum, extractF64Bits, flat, isBoundName, isGlobal, boxedAddr, boxedPtrTypeEq, isLit, isNullish, isPresentBigint, litVal, factsOf, forkBigint, passedOn, rawBigInt, returnsBits, sameFacts, mayYieldUndefOf, mkPtrIR, nullExpr, nullableBoolBoxIR, ptrOffsetIR, readI64, readVar, resolveValType, wideBig, wideLiteral, temp, tempI32, tempI64, toI32, toNumF64, toStrI64, truthyIR, typed, unboxBoolIR, undefExpr, valKindToPtr,
 } from '../../ir.js'
 import { isPresentNumber, isPresentString, hasAmbiguousBoolMerge, valTypeOf, boolTagged, takesRawBool, mixedBoolKind } from '../../kind.js'
 import { VAL, lookupValType, repOf, repOfGlobal, numericStorage, mayBeUndefined, builderCapacity } from '../../reps.js'
@@ -314,7 +314,7 @@ export function kindTruthyIR(node, ir) {
   // string (one atom); beside a number, a NaN-box is that string or nothing.
   const nonEmpty = () => ['i32.and', boxedPtrTypeEq(get(), PTR.STRING), ['i64.ne', ['i64.reinterpret_f64', get()], ['i64.const', '0x7FFA400000000000']]]
   const test = tags === summaryBitOf(K.BOOL)
-    ? ['i32.or', ['i32.and', ['f64.eq', get(), get()], ['f64.ne', get(), ['f64.const', 0]]], ['i64.eq', ['i64.reinterpret_f64', get()], ['i64.const', TRUE_NAN]]]
+    ? boolTruthIR(get, boolAtom(node, ir))
     : tags === summaryBitOf(K.NUMBER) ? ['i32.and', ['f64.eq', get(), get()], ['f64.ne', get(), ['f64.const', 0]]]
     : (tags & NEVER_BY_VALUE) === 0 ? ['i32.eqz', isNullish(get())]
     : tags === summaryBitOf(K.STRING) ? nonEmpty()
@@ -709,7 +709,7 @@ export function boolCarrier(name, node, ir) {
   }
   if (valTypeOf(node) !== VAL.BOOL) return ir
   const k = ctx.summary.at(ctx.func.current).kindOfExpr(node)
-  return k & SUMMARY_NULL_BITS ? nullableBoolBoxIR(ir) : boolBoxIR(ir)
+  return boolAtom(node, ir) ? ir : k & SUMMARY_NULL_BITS ? nullableBoolBoxIR(ir) : boolBoxIR(ir)
 }
 /** `node` emitted as the value a store into the binding `name` lands: a BigInt in the form the
  *  binding holds (ir/bigint.js boundValue), a Boolean in its own (boolCarrier). */

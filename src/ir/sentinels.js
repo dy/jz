@@ -193,13 +193,39 @@ function checkedArms(n) {
   return null
 }
 
+/** Whether `ir` is read out of memory, on every path. */
+const loaded = (ir) => {
+  if (!Array.isArray(ir)) return false
+  const op = ir[0], last = ir[ir.length - 1]
+  if (op === 'f64.load') return true
+  if (op === 'f64.reinterpret_i64') return Array.isArray(ir[1]) && ir[1][0] === 'i64.load'
+  if (op === 'f64.const') return typeof ir[1] === 'string' && ir[1].startsWith('nan:')
+  if (op === 'local.tee' || op === 'block' || op === 'then' || op === 'else') return loaded(last)
+  return op === 'if' && last[0] === 'else' && loaded(last) && loaded(ir[ir.length - 2])
+}
+/** Whether a Boolean read by `node` (emitted as `ir`) is its atom: a field's or an element's is, which a reader that
+ *  knows no kind tells from a number, and so is that of a name a field's reads share (analyze-for-emit.js). An
+ *  expression's may be the raw 0 or 1, as any other name's, in a local or in a cell. */
+export const boolAtom = (node, ir) => typeof node === 'string' ? ir[0] === 'local.get' && ir.type === 'f64' && ctx.func.fieldCaches?.has(node) === true
+  : Array.isArray(node) && (node[0] === '.' || node[0] === '[]') && loaded(ir)
+/** The truth of a value that is a Boolean, or missing, read by `get`: `atom`, its atom alone (boolAtom). */
+export const boolTruthIR = (get, atom = false) => {
+  const isTrue = ['i64.eq', ['i64.reinterpret_f64', get()], ['i64.const', TRUE_NAN]]
+  return typed(atom ? isTrue : ['i32.or', ['i32.and', ['f64.eq', get(), get()], ['f64.ne', get(), ['f64.const', 0]]], isTrue], 'i32')
+}
+
 /** Materialize the boxed-boolean carrier from a 0/1-valued expression: a select
  *  of the two atom literals, or the literal itself when the input folds to a
  *  constant. Used only at observation/escape sites — never in branch or
  *  arithmetic position. */
 export function boolBoxIR(e) {
-  const i = truthyIR(e)
+  let i = truthyIR(e)
   if (Array.isArray(i) && i[0] === 'i32.const') return typed((i[1] ? TRUE_IR : FALSE_IR).slice(), 'f64')
+  // (a value of another kind would be asked by the runtime: this one is a Boolean)
+  if (Array.isArray(i) && i[0] === 'call' && i[1] === '$__is_truthy') {
+    const t = temp('bool')
+    i = ['block', ['result', 'i32'], ['local.set', `$${t}`, asF64(e)], boolTruthIR(() => typed(['local.get', `$${t}`], 'f64'))]
+  }
   // A select of the two atoms: no pointer arithmetic, no helper frame
   // (`__mkptr` with a computed aux); truthyIR reads the condition back.
   return typed(['select', TRUE_IR.slice(), FALSE_IR.slice(), i], 'f64')
@@ -239,7 +265,7 @@ export function bigintEraseErr(kind, who) {
  *  Callers emit(node) ONCE and pass both (emitting per-arm inside a ternary wrapped
  *  by different coercions is the self-host-fragile shape — see emit.js 'return'). */
 export function carrierF64(node, emitted, kind = 'collection') {
-  if (valTypeOf(node) === VAL.BOOL) return boolBoxIR(emitted)
+  if (valTypeOf(node) === VAL.BOOL) return boolAtom(node, emitted) ? emitted : boolBoxIR(emitted)
   // A BigInt takes its box at the caller's edge (bridge.js storedValue). The strict mode is a diagnostic of one
   // that goes into a slot of any kind; it chooses no form.
   if (bigintStrict() && valTypeOf(node) === VAL.BIGINT &&
@@ -250,7 +276,7 @@ export function carrierF64(node, emitted, kind = 'collection') {
 
 /** BOOL-preserving carrier for statically narrow slots (a BigInt has taken its slot's form before: bridge.js). */
 export function carrierF64Narrow(node, emitted, kind = 'collection') {
-  if (valTypeOf(node) === VAL.BOOL) return boolBoxIR(emitted)
+  if (valTypeOf(node) === VAL.BOOL) return boolAtom(node, emitted) ? emitted : boolBoxIR(emitted)
   return asF64(emitted)
 }
 
