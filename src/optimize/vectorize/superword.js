@@ -77,6 +77,19 @@ const plain = (v) => v[0] === 'local.get' || v[0] === 'v128.const' || (SPLAT.tes
 
 // (a division no pass can trap in, its divisor a constant past zero)
 const QUOTIENT = /^i32\.(?:div|rem)_[su]$/, CONVERT = /\.(?:convert_i32_[su]|promote_f32)$/
+/** The multiplier and the shift that divide by `d` a word up to `most`, `x * m >> s`, `s` from `low` up by less than a lane's `bits`: or null,
+ *  where `m` or the product takes more than its bits. `past`: a word below zero among them, whose quotient is that and one.
+ *  (Granlund and Montgomery, "Division by invariant integers using multiplication", PLDI 1994.) */
+const inverse = (d, most, low, bits, product, past = false) => {
+  for (let s = 0, q = 0, r = 1; s < low + bits && q < 2 ** bits; s++) {
+    // (2^s = q * d + r)
+    const up = past || r > 0, e = up ? d - r : 0, m = up ? q + 1 : q
+    if (s >= low && (past ? most * e <= 2 ** s : most * e < 2 ** s) && m < 2 ** bits) return most * m < 2 ** product ? { m, s } : null
+    q *= 2; r *= 2
+    if (r >= d) { r -= d; q++ }
+  }
+  return null
+}
 const EXACT = new Set(['neg', 'abs', 'floor', 'ceil', 'trunc', 'nearest', 'min', 'max', 'copysign'])
 const STEP = new Set(['f64.add', 'f64.sub', 'f64.mul', 'f64.div', 'f64.sqrt'])
 // (a range this wide is a counter's, up to 2^31 passes, by a factor that leaves the word within a few)
@@ -962,6 +975,8 @@ function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial,
     }
     if (f === 'shr_s' || f === 'shr_u') { const T = shiftedIn(e, L); return at(count(T) + under0(e[1], T) + regrouping(T, L, range(e, env)), T) }
     if (op === 'i32.extend8_s' || op === 'i32.extend16_s') { const T = f === 'extend8_s' ? 'i8' : 'i16'; return at(BYTES[L] <= BYTES[T] ? under0(e[1], L) : under0(e[1], T) + regrouping(T, L, null)) }
+    const by = divided(e, L)
+    if (by) return at((by.high ? 4 : 2) * count(by.T) + under0(e[1], by.T) + regrouping(by.T, L, range(e, env)), by.T)
     const p = choiceOf(e)
     return at(p ? count(L) + under0(p[0], L) + under0(p[1], L) : regrouping('i32', L, null))
   }
@@ -995,6 +1010,35 @@ function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial,
     const k = !LOW[L] || e[0] !== 'i32.and' ? null : isI32Const(e[2]) ? [e[1], constNum(e[2])] : isI32Const(e[1]) ? [e[2], constNum(e[1])] : null
     return k && (k[1] & LOW[L]) === LOW[L] ? k[0] : null
   }
+  // How lanes divide by the constant of `e`, or null: `T`, those it is made in, and the inverse; `high`: by the upper half of a product twice as wide
+  const divided = (e, L) => {
+    if (!QUOTIENT.test(e[0]) || !isI32Const(e[2]) || !(constNum(e[2]) > 1)) return null
+    const d = constNum(e[2]), unsigned = e[0].endsWith('_u'), r = wide(e[1], range(e[1], env)), most = Math.max(-r.lo, r.hi)
+    if (unsigned && r.lo < 0) return null
+    const half = r.lo >= 0 && most < 2 ** 16 && BYTES[L] < 4 ? inverse(d, most, 16, 16, 32) : null
+    if (half) return { ...half, T: 'i16', high: true }
+    const word = r.lo >= 0 ? inverse(d, most, 0, 32, 32) : null
+    if (word) return { ...word, T: 'i32', high: false }
+    const long = inverse(d, most, 32, 32, 64, r.lo < 0)
+    return long && { ...long, T: 'i32', high: true, below: r.lo < 0 }
+  }
+  const quotient = (e, L, { T, m, s, high: upper, below }) => {
+    const x = value(e[1], T), v = x && hold(x), S = SHAPE[T], by = [`${S}.splat`, i32(m | 0)]
+    if (!v) return null
+    const W = T === 'i16' ? 'i32' : 'i64', b = BYTES[T], sign = T === 'i16' ? 'u' : 's'
+    let q = v.map(p => {
+      if (!upper) return [`${S}.mul`, cloneNode(p), by]
+      const of = (half) => [`${SHAPE[W]}.extmul_${half}_${S}_${sign}`, cloneNode(p), cloneNode(by)]
+      const lo = N * b > 8 ? of('low') : holdAt(of('low'))
+      return shuffle(lo, N * b > 8 ? of('high') : cloneNode(lo), k => { const l = Math.floor(k / b); return (2 * (l % (8 / b)) + 1) * b + k % b + (l < 8 / b ? 0 : 16) })
+    })
+    if (upper && T === 'i32' && m >= 2 ** 31) q = q.map((p, k) => [`${S}.add`, p, cloneNode(v[k])])
+    const left = upper ? s - 8 * b : s
+    if (left) q = q.map(p => [`${S}.shr_${below ? 's' : 'u'}`, p, i32(left)])
+    if (below) q = q.map((p, k) => [`${S}.sub`, p, [`${S}.shr_s`, cloneNode(v[k]), i32(31)]])
+    if (e[0].startsWith('i32.rem')) q = q.map((p, k) => [`${S}.sub`, cloneNode(v[k]), [`${S}.mul`, p, [`${S}.splat`, cloneNode(e[2])]]])
+    return regroup(q, T, L, range(e, env))
+  }
   const int = (e, L) => {
     const op = e[0], f = op.slice(4), S = SHAPE[L]
     if (truth(e, env)) { const m = test(e, MASK[L]); return m && m.map(p => ['v128.and', p, [`${S}.splat`, i32(1)]]) }
@@ -1022,6 +1066,8 @@ function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial,
       return w && regroup(w, 'i32', L, null)
     }
     if (op === 'i32.reinterpret_f32') return regroup(value(e[1], 'f32'), 'i32', L, null)
+    const by = divided(e, L)
+    if (by) return quotient(e, L, by)
     return apiece(e, L, `${op}: no ${L} lane operator`)
   }
   // The word of a Number that is an integer: the wrapping arithmetic of its terms' words

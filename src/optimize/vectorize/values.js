@@ -255,6 +255,11 @@ export function facts({ defs, alike }, types, consts, count = () => null) {
       case 'shl': return a && k != null ? word(span(a.lo * 2 ** (k & 31), a.hi * 2 ** (k & 31))) : null
       case 'shr_s': return k != null ? span((a?.lo ?? I32_MIN) >> (k & 31), (a?.hi ?? I32_MAX) >> (k & 31)) : a?.lo >= 0 ? span(0, a.hi) : null
       case 'shr_u': return k != null ? a?.lo >= 0 ? span(a.lo >>> (k & 31), a.hi >>> (k & 31)) : k & 31 ? span(0, 0xffffffff >>> (k & 31)) : null : a?.lo >= 0 ? span(0, a.hi) : null
+      // (by a constant past zero)
+      case 'div_u': if (!(a?.lo >= 0)) return null
+      case 'div_s': { if (!(k > 0)) return null; const r = a ?? span(I32_MIN, I32_MAX); return span(Math.trunc(r.lo / k), Math.trunc(r.hi / k)) }
+      case 'rem_u': if (!(a?.lo >= 0)) return null
+      case 'rem_s': { if (!(k > 0)) return null; const r = a ?? span(I32_MIN, I32_MAX); return span(r.lo < 0 ? Math.max(r.lo, 1 - k) : 0, r.hi > 0 ? Math.min(r.hi, k - 1) : 0) }
       case 'extend8_s': return span(-128, 127)
       case 'extend16_s': return span(-32768, 32767)
     }

@@ -212,8 +212,12 @@ function cycles(nodes, often, bare = false) {
 }
 // The trips a loop inside a pass is taken to make, whatever its test: enough that its trip is most of the pass.
 const TRIPS = 12
-/** The loops a lift was taken for, each to what a trip of it costs in its strips. */
-export const tripCost = new WeakMap()
+/** The loops a lift was taken for, each to what a trip of it costs: those past its last strip run as written. */
+const tripCost = new WeakMap()
+export const takes = (loop, { cost, lanes }) => {
+  const over = TRIPS % lanes
+  tripCost.set(loop, over ? ((TRIPS - over) * cost + over * tripOf(loop, SOME, false)) / TRIPS : cost)
+}
 /** The cycles of a trip of the loop `n`: what it has to do, or what it waits for from the one before. */
 const tripOf = (n, often, bare) => {
   const body = n.slice(typeof n[1] === 'string' ? 2 : 1)
@@ -243,7 +247,7 @@ export function passCost(r, scalarLoop) {
     for (let i = 1; i < n.length; i++) visit(n[i])
   }
   visit(r.wrapper)
-  return best ?? { cost: 0, work: 0 }
+  return best ? { cost: best.cost, work: best.work, lanes: best.w } : { cost: 0, work: 0, lanes: 1 }
 }
 
 // The cycles an op keeps its reader waiting: 3 for a float's or a load, more for a division, 1 for an integer's.
