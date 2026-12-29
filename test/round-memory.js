@@ -6,8 +6,8 @@
 // call ended: 64 MB for 200,000 rounds of a few objects. What a round keeps is test/callback-rounds-population.js's.
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
-import { levels, stressed } from './_matrix.js'
-import { jz, oracle } from './util.js'
+import { levels, onKernel, stressed } from './_matrix.js'
+import { agree, funcWat, jz, oracle, wat } from './util.js'
 
 const PRE = `class P { constructor(x) { this.x = x; this.t = [x, x + 1] } }
 const made = (i) => { const p = new P(i); return p.x + p.t.length }
@@ -72,4 +72,55 @@ test('round memory: what a comparator keeps of a round stands after the sort', (
       const after = []; for (let i = 0; i < 200; i++) after.push([i, i, i, i, i, i], 'filler ' + i)
       return S.every((v, i) => v === i) && G.t[1] === G.x + 1 && G.x % 5 === 3 && D.v.t[1] === D.v.x + 1 && c[0].x === 4 && c[0].t[1] === 5 && c[1].startsWith('a longer text ') && A.length === 20 && A.every(t => t[1] === t[0] + 1) && after.length === 400 }`
   for (const optimize of levels(0, 1, 2, 3, 'size')) for (const n of [40, 300]) is(jz(src, { optimize }).exports.f(n), true, `O${optimize}: f(${n})`)
+})
+
+test('round memory: a table the round makes, a store beside elements and what a held closure hands out go with the round', () => {
+  const over = (e, pre = '') => `${PRE}${pre}export const f = (n) => { const R = new Array(n).fill(0); let s = n * 0; ${e}; return s }`
+  const loop = (b, pre = '') => `${PRE}${pre}export const f = (n) => { ${rounds(b)} }`
+  // (a dictionary of the callback's own is one table, reused, as a loop's is)
+  still('a dictionary a callback fills', over("R.forEach((v, i) => { const d = {}; d['a longer key ' + i] = i; d['k' + i % 5] = v; s += d['a longer key ' + i] })"), 40)
+  still('a dictionary a nested callback fills', over("R.forEach((v, i) => { [1, 2].forEach(w => { const d = {}; d['a longer key ' + i] = w; s += d['a longer key ' + i] }) })"), 40)
+  // (a key that is a text files a member beside a typed array's elements, wherever the array was made)
+  still('a typed array older than the round, stored under a key that may be a text', loop('const p = new P(i); T[K[i % 3]] = p.x; s += p.t.length + T[1]', "const T = new Float64Array(4), K = ['x', '1', 'y']\n"))
+  for (const [name, of] of Object.entries({ 'under a name': '(i) => { const p = new P(i); return p }', 'as made': '(i) => new P(i)', 'written once more': '(i) => { const p = new P(i); p.x = p.t; return p }' }))
+    still(`an object a held closure hands out, ${name}`, loop('const p = H[i & 1](i); s += p.t.length + p.t[0]', `const H = [${of}, (i) => new P(i + 1)]\n`))
+})
+
+// A member beside an array's elements or a record's slots, a key taken away, a layout JSON.parse meets stand in tables of the
+// runtime's own, longer than the round: such a round is given back once the tables let go of it (a compaction), not outright.
+test('round memory: what the runtime files beside a value made in the round goes with it', () => {
+  const FILED = {
+    'a member of an array': 'const a = [i]; a.foo = i; s += a.foo', 'a member of an array by a key': 'const a = [3, 1, 2]; a[K[i % 3]] = i; s += a.length + a[1]',
+    'a member of a record by a key': 'const o = { a: i }; o[K[i % 3]] = i; s += o.a + (o.two ?? 1)', 'a member taken away': 'const o = { a: i, b: 2 }; delete o.a; s += o.b + (o.a ?? 5)',
+    'keys of a list': "const a = []; for (const k of ['1', '0', 'x']) a[k] = i; s += a.length + a.x", 'an index no array has': 'const a = [i, 2]; a[i % 3 - 1] = 7; s += a.length + (a[-1] ?? 0)',
+    'half an index': 'const a = [i, 2]; a[(i % 3) / 2] = 7; s += a.length + (a[0.5] ?? 0)', 'a text parsed': `const o = JSON.parse('{"a":' + i + ',"b' + i % 3 + '":2}'); s += o.a + (o.b1 ?? 0)`,
+  }
+  for (const [name, b] of Object.entries(FILED)) still(name, `const K = ['zero', '1', 'two']\nexport const f = (n) => { ${rounds(b)} }`)
+})
+
+// An array filled by a count is given back with its round by the heap's top alone; one filled under a key that may be no
+// index, a member beside its elements, waits for the runtime's table (`$lrw…` marks the first, emitted where the census says so).
+test('round memory: an array filled at an index is given back outright, one under any key is not', () => {
+  const fill = (b, pre = '') => `${pre}export const f = (n, m) => { let s = 0; for (let r = 0; r < m; r++) { const a = []; ${b}; s += a.length } return s }`
+  const outright = (src) => /\$[^\s)]*lrw\d/.test(funcWat(wat(src, { optimize: { level: 2, watr: false } }), 'f'))
+  const INDEX = {
+    'a count': 'for (let i = 0; i < n; i++) a[i] = i * r', 'a count to a constant': 'for (let i = 0; i < 12; i++) a[i] = i * r', 'every second': 'for (let i = 0; i < n; i += 2) a[i] = i * r',
+    'downward': 'for (let i = 11; i >= 0; i--) a[i] = i * r', 'the next one': 'for (let i = 0; i < n; i++) a[i + 1] = i * r', 'the one before': 'for (let i = 1; i < n; i++) a[i - 1] = i * r',
+    'the outer count': 'a[r] = 1', 'a remainder': 'a[r % 12] = 1', 'a third, floored': 'a[Math.floor(r / 3)] = 1', 'a third by a word': 'a[(r / 3) | 0] = 1', 'a third unsigned': 'a[(r / 3) >>> 0] = 1',
+    'its own length': 'for (let i = 0; i < 9; i++) a[a.length] = i * r', 'a second count': 'let d = 0; for (let i = 0; i < n; i++) if (i & 1) a[d++] = i * r', 'a copy of a count': 'let d = 0; for (let i = 0; i < n; i++) { const at = d; if (i & 1) { a[at] = i; d += 1 } }',
+  }
+  const ANY = { 'a parameter': ['a[n] = 1'], 'a field': ['for (let i = 0; i < 40; i++) a[ps[i].d] = 1', 'const ps = []; for (let i = 0; i < 40; i++) ps.push({ d: i % 12 - 0.5, w: i })\n'], 'a count below 0': ['for (let i = -2; i < n; i++) a[i] = i * r'], 'a half': ['a[r / 2] = 1'] }
+  if (!onKernel()) {
+    for (const [name, b] of Object.entries(INDEX)) ok(outright(fill(b)), `${name}: outright`)
+    for (const [name, [b, pre]] of Object.entries(ANY)) ok(!outright(fill(b, pre)), `${name}: not outright`)
+  }
+  for (const [name, [b, pre]] of [...Object.entries(INDEX).map(([k, b]) => [k, [b]]), ...Object.entries(ANY)]) for (const n of [0, 5, 12, -1, 0.5]) agree(fill(b, pre), 'f', [n, 40], undefined, `${name} of ${n}`)
+  // From 2 ** 32 - 1 a Number names a property, however the loop comes to it: what the round holds there is the array's own.
+  const FAR = {
+    'a count from past it': ['for (let i = 4294967290; i < 4294967300; i++) if (i > 4294967294) a[i] = i', 4294967297], 'a sum past it': ['for (let i = 0; i < 12; i++) a[i % 8 + 4294967296] = i', 4294967297],
+    'a product over again': ['let p = 5; for (let i = 0; i < 8; i++) { if (p > 4294967295) a[p] = i; p = p * 100 }', 50000000000], 'the same by a constant': ['let p = 5; for (let i = 0; i < 8; i++) { if (p > 4294967295) a[p] = i; const q = p * 100; p = q }', 50000000000],
+    'a sum of two over again': ['let p = 1, q = 1; for (let i = 0; i < 50; i++) { if (p > 4294967295) a[p] = i; const t = p + q; p = q; q = t }', 4807526976], 'all ones': ['for (let i = 0; i < 2; i++) a[(i - 1) >>> 0] = 7', 4294967295],
+  }
+  for (const [name, [b, at]] of Object.entries(FAR)) for (const optimize of [2, 'size', 'speed'])
+    agree(`export const f = (m) => { let s = 0; for (let r = 0; r < m; r++) { const a = [1]; ${b}; s += a.length + (a[${at}] ?? 0.5) } return s }`, 'f', [40], { optimize }, `${name} at ${optimize}`)
 })
