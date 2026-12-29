@@ -284,7 +284,7 @@ export function stripDeadCanons(fn, among = null) {
     const op = v[0]
     if (canonValue(v) != null || isCanonSelect(v, isArr(v[2]) && v[2][0] === 'local.get' ? v[2][1] : null)) return true
     if (op === 'f64.const') return typeof v[1] === 'number' || typeof v[1] === 'string' && !/nan:/.test(v[1])
-    if (NUMERIC.has(op)) return true
+    if (NUMERIC.has(op) || op === 'f64.load' && v.presentNumRead === true) return true
     // (a miss test of a Number is the Number)
     const m = missOf(v)
     if (m) return numeric(m.set ? m.set[2] : m.value, known)
@@ -401,12 +401,16 @@ export function stripDeadCanons(fn, among = null) {
     const f = flags.get(missLoops.get(n)), m = missOf(n), v = m.set ? m.set[2] : m.value
     return !!f?.name && isArr(v) && v[0] === 'local.get' && f.numbers.has(v[1])
   }
+  // (a value every write of which is a Number is none of the missing: an element its loop's bounds hold within
+  // the array, `s += x[i]; t += x[i] * x[i]`. The integer narrowing settles such a test for the loop as written,
+  // after the lifts, whose lanes kept it: a sum beside its squares ran 0.56 of its time with it gone)
+  const isPresent = (n) => { const m = missOf(n); return numeric(m.set ? m.set[2] : m.value) }
   const replace = (n) => {
     if (!isArr(n)) return n
     for (let i = 1; i < n.length; i++) n[i] = replace(n[i])
     // (null converts to 0, a Number of its own: a comparison reads it apart from a NaN, so its
     // test is dead only where the value is held a Number)
-    if (!among && misses.has(n) && (!missOf(n).zero && misses.get(n).every(unseen) || heldThere(n))) { changed = true; return missValue(n) }
+    if (!among && misses.has(n) && (!missOf(n).zero && misses.get(n).every(unseen) || heldThere(n) || isPresent(n))) { changed = true; return missValue(n) }
     const sinks = canons.get(n)
     if (sinks == null || among && !among.has(n) || !(sunk.has(n) || sinks.every(dead))) return n
     changed = true

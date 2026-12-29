@@ -190,8 +190,12 @@ function cycles(nodes, often, bare = false) {
     if (op === 'select' && isArr(n[1]) && isArr(n[2]) && (isFloat(n[1][0]) || isFloat(n[2][0]))) onLane(1)
     else if (op === 'i8x16.shuffle') onLane(shuffleCost(n))
     else if (isLanes(op) && name.startsWith('narrow')) onLane(PACK)
+    // (one op on arm64, three on x64)
+    else if (bare && name === 'bitselect') onLane(2)
     else if (isLanes(op)) onLane(name === 'splat' && op[0] === 'f' ? 0 : name === 'extract_lane' && Number(n[1]) === 0 ? (own(FLOAT_LANE, op) ?? 2) - 1 : own(FLOAT_LANE, op) ?? own(LANE_COST, name) ?? 1)
-    else if (op[0] === 'f' || name.startsWith('trunc')) onLane(own(LANE_COST, name) ?? 1)
+    // (a value converted alone is two ops on x64, whose register is cleared first: a sum of singles ran 0.75 to 0.94
+    // of its time two at once on EPYC 7763 and 9V45, a sum of integers 0.64 to 0.91, either 0.88 to 1.33 on an Apple M4)
+    else if (op[0] === 'f' || name.startsWith('trunc')) onLane(bare && (op === 'f64.promote_f32' || op.startsWith('f64.convert_i32')) ? 1.5 : own(LANE_COST, name) ?? 1)
     else onInt(own(INT_COST, name) ?? 1)
     return known(key)
   }
@@ -300,11 +304,14 @@ export const isWorthRun = (body, cost) => cost < tasks(body)
 // What a fold in the loop's own order has to save: a dot product the model puts at 0.89 ran 0.84 to 1.02 of its
 // time, two products of one load at 0.91 ran 1.00 to 1.03, a product over bytes at 0.95 ran 1.3 in rows of 32.
 const LIGHTER = 0.9
-const bare = (nodes) => between(often => cycles(nodes, often, true))
+// (its branches foretold: a range's fold before a read is a move by the end, wrap-branches.js, and one read in
+// four outside its table took the scalar loop no longer. Weighed as missed, a torus's gathers in lanes ran 1.18
+// to 1.39 of the loop's time on an EPYC 9V45)
+const bare = (nodes) => cycles(nodes, NEVER, true)
 /** Whether `lifted` keeps the pass waiting no longer than `body` does and has less to do: a fold in the
  *  loop's own order waits for its adds either way, and what it saves goes to the loops around it, whose
  *  next row a core starts while this one's adds are still coming in. An address that steps with the counter
  *  and the branch back are no saving: the loop as written sheds both, its passes run in rounds off a pointer
- *  (a sum of loads 1.03 to 1.26 of that loop's time in lanes, of loads that convert 0.90 to 1.26, a complex
- *  product 0.88 to 0.99, a product of sums 0.88 to 0.94, on an Apple M4). */
+ *  (a sum of loads 0.91 to 1.26 of that loop's time in lanes, a sum beside its squares 1.09 to 1.43, a complex
+ *  product 0.88 to 0.97, a product of sums 0.87 to 0.96, on an Apple M4). */
 export const isLighter = (body, lifted, lanes) => stripCost(lifted, lanes) <= time(body) && bare(lifted) < bare(body) * lanes * LIGHTER

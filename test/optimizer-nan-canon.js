@@ -407,6 +407,30 @@ test('nanCanon: a sum of table reads that may miss converts none of them, its ca
   is(conversions({ level: 'speed' }), 0, 'and none with it')
 })
 
+// An element read inside its array is a Number whatever its bits: the undefined test a second read of it carries goes
+// ahead of the lifts, whose lanes held it (`v128.bitselect` over an `i64x2.eq` a strip). An element of the missing
+// value's own bits, written through another view, stays the NaN it is.
+test('nanCanon: an element read within its array is asked for no undefined, in lanes as in the loop', () => {
+  const src = `let A = 0
+const x = new Float64Array(64), b = new BigUint64Array(x.buffer)
+export let fill = (n, at) => { A = n; for (let i = 0; i < 64; i++) x[i] = (i * 37 % 64) * 0.25 - 3; if (at >= 0) b[at] = 0x7FF8000200000000n }
+export let both = () => { let s = 0, t = 0; const to = A; for (let i = 0; i < to; i++) { s += x[i]; t += x[i] * x[i] } return [s, t] }
+export let first = () => { let s = 0, t = 0; const to = A; for (let i = 0; i < to; i++) { s += x[i]; t += x[i] * x[i] } return s }
+export let kind = () => { let s = 0, t = 0; const to = A; for (let i = 0; i < to; i++) { s += x[i]; t += x[i] * x[i] } return typeof s + (s === undefined) + (s ?? 'none') + (t == null) }`
+  const js = oracle(src)
+  for (const optimize of levels(false, 1, 2, 3, 'speed')) {
+    const m = jz(src, { optimize }).exports
+    for (const n of [0, 1, 6, 7, 16, 33, 64]) for (const at of [-1, 0, 5]) {
+      js.fill(n, at); m.fill(n, at)
+      for (const f of ['both', 'first', 'kind']) is(m[f](), js[f](), `${f} of ${n}, the bits at ${at}, at ${JSON.stringify(optimize)}`)
+    }
+  }
+  if (onKernel()) return
+  const fn = funcWat(compile(src, { wat: true, optimize: 'speed' }), 'first')
+  ok(/f64x2\.mul/.test(fn), 'the sums lift')
+  ok(!/i64x2\.eq/.test(fn), 'no strip asks its elements for the undefined box')
+})
+
 test('stripCanon sees through a hoisted-call temp (hoistNestedCalls single-def binding)', () => {
   // SYNTH DISSECTED WITH MEASURED SHARES (2026-07-25): stripCanon (emit.js) recurses
   // structurally into `select`/`if` arms to drop a redundant NaN-canon guard (the guard is

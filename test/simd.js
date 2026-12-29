@@ -3285,28 +3285,27 @@ for (let i = 0; i < N; i++) { pa.push(((i * 37 + 11) % 64) * 0.25 - 3); ta[i] = 
 
 // An integer element's sum into a Number that starts at a fraction converts its elements in lanes and
 // adds them in the loop's order, beside whatever else the pass sums: no sum of it is a word's, as one
-// from a whole Number is (superword.js `exact`). Below the speed tier it takes work the lanes share: a
-// conversion and its add alone run as long in lanes, and 1.08 to 1.26 of the time in rows of 16 to 40
-// on an Apple M4 (cost-model.js isLighter), so the loop is left as written.
+// from a whole Number is (superword.js `exact`). Below the speed tier too: two converted at once are one op,
+// where one alone is two on x64 (cost-model.js isLighter).
 test('vectorize: an integer element\'s sum from a fraction converts in lanes', () => {
   const head = `const N = 67
 const ia = new Int32Array(N), ib = new Int32Array(N), ua = new Uint16Array(N), fa = new Float32Array(N)
 for (let i = 0; i < N; i++) { ia[i] = (i * 37 + 11) % 64 - 20; ib[i] = (i * 29 + 5) % 32 - 9; ua[i] = (i * 53 + 7) % 60000; fa[i] = ((i * 37 + 11) % 64) * 0.25 - 3 }
 `
   const LOOP = 'for (let i = 0; i < N; i++)'
-  // [name, body, in lanes at level 2 too]
+  // [name, body, whether level 2 leaves the loop as written: an element narrower than a word is widened first]
   const rows = [
-    ['an Int32Array\'s sum', `let s = 0.5; ${LOOP} s += ia[i]; return s`, false],
-    ['a Uint16Array\'s sum into a fraction', `let s = 0.5; ${LOOP} s += ua[i]; return s`, false],
-    ['two sums of integer elements', `let s = 0.5, t = 0.25; ${LOOP} { s += ia[i]; t += ib[i] } return s * 3 + t`, false],
+    ['an Int32Array\'s sum', `let s = 0.5; ${LOOP} s += ia[i]; return s`],
+    ['a Uint16Array\'s sum into a fraction', `let s = 0.5; ${LOOP} s += ua[i]; return s`, true],
+    ['two sums of integer elements', `let s = 0.5, t = 0.25; ${LOOP} { s += ia[i]; t += ib[i] } return s * 3 + t`],
     ['a sum of products of integer elements', `let s = 0.5; ${LOOP} s += ia[i] * ib[i]; return s`],
     ['a sum of an integer element and a float', `let s = 0.5, t = 0.25; ${LOOP} { s += ia[i]; t += fa[i] * 0.5 } return s * 3 + t`],
-    ['an f32 element\'s sum', `let s = 0.5; ${LOOP} s += fa[i]; return s`, false],
+    ['an f32 element\'s sum', `let s = 0.5; ${LOOP} s += fa[i]; return s`],
   ]
-  for (const [name, body, lanes = true] of rows) {
+  for (const [name, body, scalar = false] of rows) {
     const src = head + `export let f = () => { ${body} }`
     for (const optimize of ownedLevels(2, 'speed')) is(jz(src, { optimize }).exports.f(), oracle(src).f(), `${name} at ${optimize}`)
-    if (ownedLevels(2).length) is(/f64x2\.(convert_low|promote_low)/.test(funcWat(wat(src, { optimize: 2 }), 'f')), lanes, `${name}: ${lanes ? 'converted in lanes' : 'left as written'} at level 2`)
+    if (ownedLevels(2).length) is(/f64x2\.(convert_low|promote_low)/.test(funcWat(wat(src, { optimize: 2 }), 'f')), !scalar, `${name}: ${scalar ? 'left as written' : 'converted in lanes'} at level 2`)
   }
 })
 
