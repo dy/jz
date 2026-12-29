@@ -17,7 +17,7 @@ import { ITER_RECORD_KEYS } from '../std/iter-helpers.js'
 import {
   K, kind, tagOf, paramOf, isNullable, hasTag, join, valOf, valBesidePresence, kindOfVal, core, UNKNOWN,
   ANY, NUMBER, STRING, BOOL, BIGINT, NULLISH, orAbsent, plus, arith, typedStore, typedAux, typedCtorsOf, typedElemKind, typedMethodKind, logicalMask, selectKind, lengthTop,
-  typedMade, DATA_VIEW, isCount, ARRAY_METHODS, FUNCTION_MEMBERS, OBJECT_PROTO_METHODS, objectProtoResult, NUMBER_OPS, BOOL_OPS, bitOf, TAGS, NULL_BITS, outsideKind, emptySpreadKind, primArray, UNION_TAGS, builtinUnion, unionPart, primitiveLacks, ABSENT, canonicalNumeric, keyKind, BUILTIN_OWNERS, mayOwn, mayOwnHere, mayName, unknownKind } from './kind.js'
+  typedMade, DATA_VIEW, isCount, ARRAY_METHODS, FUNCTION_MEMBERS, OBJECT_PROTO_METHODS, objectProtoResult, refusesMethod, NUMBER_OPS, BOOL_OPS, bitOf, TAGS, NULL_BITS, outsideKind, emptySpreadKind, primArray, UNION_TAGS, builtinUnion, unionPart, primitiveLacks, ABSENT, canonicalNumeric, keyKind, BUILTIN_OWNERS, mayOwn, mayOwnHere, mayName, unknownKind } from './kind.js'
 const NO_LITERALS = new Set()
 // Names every object has from its prototype: a read of one is never undefined.
 const INHERITED = new Set(['constructor', 'hasOwnProperty', 'isPrototypeOf', 'propertyIsEnumerable', 'toString', 'toLocaleString', 'valueOf',
@@ -644,7 +644,7 @@ export function summaryQueries(facts, internal = false) {
     /** A method call's result on a receiver of kind `r`: the solver's `method`. */
     const methodResult = (r, name, n) => {
       const t = tagOf(r)
-      if (t === K.NONE) return K.NONE
+      if (t === K.NONE || refusesMethod(t, name)) return K.NONE
       if ((t === K.HASH || dictOrObject(r) || (t === K.OBJECT && paramOf(r) === UNKNOWN)) && OBJECT_PROTO_METHODS.has(name) && !(hasTag(r, K.OBJECT) && objectHolds(name)) && !memberMayBeOwn(name) && !mayOwnMember(r, name))
         return objectProtoResult(r, name)
       if (t === K.OBJECT && paramOf(r) !== UNKNOWN && paramOf(r) >= SET_BASE) { let k = K.NONE; for (const sid of shapesOf(paramOf(r))) k = merge(k, methodResult(kind(K.OBJECT, sid), name, n)); return k }

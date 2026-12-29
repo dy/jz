@@ -258,11 +258,13 @@ export const ARRAY_METHODS = new Set(['push', 'pop', 'shift', 'unshift', 'slice'
 export const UNION_TAGS = [K.NUMBER, K.STRING, K.BOOL, K.BIGINT, K.ARRAY, K.TYPED]
 const UNION_BITS = UNION_TAGS.reduce((m, t) => m | bitOf(t), NULL_BITS)
 export const builtinUnion = k => tagOf(k) === K.ANY && (k & TAGS & ~UNION_BITS) === 0
-/** The part of the union `k` of tag `tag` that takes a call of `name`: NONE where there is none or its prototypes lack
- *  the name, so that the call throws, ANY where an array or a typed array beside it may own a member of any name. */
-export const unionPart = (k, tag, name) => !hasTag(k, tag) ? K.NONE
+/** Whether `name` is a method of arrays or typed arrays that a primitive of `tag` has not: a call of it throws. */
+export const refusesMethod = (tag, name) => PROTO_NAMES[tag] !== undefined && !PROTO_NAMES[tag].has(name) && (ARRAY_METHODS.has(name) || TYPED_MEMBERS.has(name))
+/** The part of the union `k` of tag `tag` that takes a call of `name`: NONE where there is none or the call throws,
+ *  ANY where an array or a typed array beside it may own a member of any name. */
+export const unionPart = (k, tag, name) => !hasTag(k, tag) || refusesMethod(tag, name) ? K.NONE
   : PROTO_NAMES[tag] === undefined ? tag === K.ARRAY && primArray(k) ? kind(tag, paramOf(k)) : kind(tag)
-  : PROTO_NAMES[tag].has(name) ? kind(tag) : ARRAY_METHODS.has(name) || TYPED_MEMBERS.has(name) ? K.NONE : ANY
+  : PROTO_NAMES[tag].has(name) ? kind(tag) : ANY
 export const NUMBER_OPS = new Set(['-', '*', '/', '%', '**', '&', '|', '^', '<<', '>>', '>>>', '~', '++', '--'])
 // Boolean value identity is shared by summary, value typing and integer
 // carriers, including the inliner's eager boolean operators. Membership

@@ -83,7 +83,7 @@ import {
   ANY, NUMBER, STRING, BOOL, BIGINT, NULLISH, ABSENT, core, orAbsent, join,
   valOf, kindOfVal, TYPED_CTOR, TYPED_STATIC, typedMade, DATA_VIEW, isCount, ARRAY_METHODS, OBJECT_PROTO_METHODS, objectProtoResult, NUMBER_OPS, BOOL_OPS,
   plus, arith, typedStore, typedAux, typedElemKind, typedMethodKind, typedInstance, instanceIds, ofClass, refineAux, logicalMask, selectKind, outsideKind, emptySpreadKind,
-  primArray, primitiveLacks, keyKind, canonicalNumeric, FUNCTION_MEMBERS, TYPED_MEMBERS, MAP_METHODS, SET_METHODS, UNION_TAGS, builtinUnion, unionPart,
+  primArray, primitiveLacks, keyKind, canonicalNumeric, FUNCTION_MEMBERS, TYPED_MEMBERS, MAP_METHODS, SET_METHODS, UNION_TAGS, builtinUnion, refusesMethod, unionPart,
   OWNERS, BUILTIN_OWNERS, ANY_NAME, LOST_NAME, CELL_TAGS, mayOwn, mayOwnHere, mayName, unknownKind } from './kind.js'
 export { K, UNKNOWN, kind, tagOf, paramOf, isNullable, tagsOf, hasTag, orNull, join, valOf, valsOf, core } from './kind.js'
 
@@ -4227,6 +4227,7 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
   }
   /** A call of the builtin `name` of a receiver of kind `held`, tag `t`, present where the method runs: its effects on the receiver and the arguments, and its result. */
   const builtinMethod = (held, t, name, base, n, node) => {
+    if (refusesMethod(t, name)) return K.NONE   // (alone as in a union, below: what the call throws on answers nothing and sees no argument)
     const recv = core(held)
     // Explicit receivers reach method closures; lexical arrows ignore them.
     if (t === K.CLOSURE && paramOf(recv) !== UNKNOWN && (name === 'call' || name === 'apply')) {

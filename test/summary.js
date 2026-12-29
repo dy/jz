@@ -2211,3 +2211,18 @@ test('summary: a value handed on by a builtin whose name some receiver holds as 
     for (const optimize of levels(0, 2, 3)) is(jz(src, { optimize }).exports.f(6), want, `${name}, O${optimize}`)
   }
 })
+
+test('summary: a method no primitive has answers nothing, of one kind as of several, and sees no argument', () => {
+  const program = (v) => `export const f = (n) => { const made = { a: n, b: 'b' + n }; let r = 5, v = ${v}; if (n > 1) r = v.slice(made); if (n > 2) r = v.push(made); return typeof r + made.a + made.b }
+    export const g = (n) => { try { return f(n) } catch (e) { return e instanceof TypeError } }`
+  // (a string has a slice: that one alone answers a string)
+  for (const [v, of] of Object.entries({ 'n * 2': K.NUMBER, 'n > 1': K.NUMBER, 'n > 1 ? 1 : true': K.NUMBER, "'a' + n": K.ANY, "n > 1 ? 1 : 'a' + n": K.ANY })) {
+    const src = program(v)
+    summarize(src)
+    is(tagOf(kindOf('f', 'r')), of, `${v}: what the call answers`)
+    if (of === K.ANY) ok(!hasTag(kindOf('f', 'r'), K.OBJECT), `${v}: a string or a number`)
+    ok(paramOf(kindOf('f', 'made')) !== UNKNOWN, `${v}: the argument keeps its shape`)
+    const want = oracle(src)
+    for (const optimize of levels(0, 2, 3, 'size')) for (const n of [1, 2, 3]) is(jz(src, { optimize }).exports.g(n), want.g(n), `${v}, O${optimize}: g(${n})`)
+  }
+})
