@@ -2260,14 +2260,14 @@ const LATE = `class Cell { constructor(v) { this.v = v; this.next = null } }
   function via(b, i) { let s = b.sum; if (i % 3 === 0) s += make(b, i).v; return s }
   function strict(b, i) { if (i % 89 === 0) throw make(b, -i); return b.n }
   // the program's store in an arm that runs on, the note at its head: as often as the data has it
-  function both(b, i) { if (i % 2 === 0) kept.push(b.head); if (i % 97 === 0) throw new RangeError('ninety-seven'); return kept.length }
+  function both(b, i) { if (i % 2 === 0) kept.push(new Cell(i)); if (i % 97 === 0) throw new RangeError('ninety-seven'); return kept.length }
   // and past a branch
-  function skip(b, i) { out: { if (i % 3 === 0) break out; kept.push(null) } if (i % 95 === 0) throw new RangeError('ninety-five'); return kept.length }
-  // an arm that throws, then two stores of an older cell, each barrier's note in an arm of the runtime's: an
-  // entry by the kernel in each, the second behind the mark's test
-  function hang(b, cell, i) { if ((cell.v + i) % 89 === 0) throw new RangeError('eighty-nine'); cell.next = b.head; b.last = cell; return cell.v }
+  function skip(b, i) { out: { if (i % 3 === 0) break out; kept.push(null); const t = new Float64Array(i % 4 + 1); b.sum += t.length } if (i % 95 === 0) throw new RangeError('ninety-five'); return kept.length }
+  // an arm that throws, then two stores of an older cell, each barrier's note in an arm of the runtime's (an
+  // entry by the kernel in each, the second behind the mark's test), then an arm that makes one
+  function hang(b, cell, i) { if ((cell.v + i) % 89 === 0) throw new RangeError('eighty-nine'); cell.next = b.head; b.last = cell; if (i % 5 === 0) b.head = new Cell(i); return cell.v }
   // a store in a loop
-  function many(b, n) { for (let k = 0; k < n % 4; k++) kept.push(null); if (n % 91 === 0) throw new RangeError('ninety-one'); return kept.length }
+  function many(b, n) { for (let k = 0; k < n % 4; k++) kept.push(new Cell(k)); if (n % 91 === 0) throw new RangeError('ninety-one'); return kept.length }
   // an arm that returns, and more of the body than a tail past it
   function leaf(b, i) {
     if (i % 6 === 0) { const c = new Cell(i); c.next = b.head; b.head = c; return b.n }
@@ -2347,12 +2347,12 @@ test('frame effects: a frame enters where it first has work', () => {
     far: '1/0/0/0',      // the body past an early return, a loop after the entry
     pair: '1/0/0/0',     // the body's first place inside an expression
     rows: '1/0/0/0',     // a loop in the arm, past its entry
-    check: '2/0/0/0',    // an arm that throws, and one the tail follows
+    check: '1/0/0/0',    // an arm that throws enters nothing; one the tail follows
     via: '1/0/0/0',      // the arm's place a call of the program's function
-    strict: '1/0/0/0',   // an arm that throws what such a call made
+    strict: 'none',      // nothing but an arm that throws what such a call made
     both: 'top',         // a store in an arm that runs on: the program's, as often as the data has it
     skip: 'top',         // and past a branch
-    hang: '1/2/1/1',     // an arm that throws, then two barriers' notes: by the kernel, the second and the return testing the mark
+    hang: '0/3/2/1',     // past an arm that throws two barriers' notes and an arm that makes: by the kernel, the later two and the return testing the mark
     many: 'top',         // a store in a loop
     leaf: '1/0/0/0',     // an arm that returns
     mixed: '1/0/0/0',    // past the entry, the program's place in one arm of two
@@ -2368,7 +2368,7 @@ test('frame effects: a frame enters where it first has work', () => {
     for (const name in WANT) is(lateEntry(text, name), WANT[name], `${name} at ${level}`)
   }
   const small = compile(LATE, { wat: true, optimize: { level: 'size', ...flags } })
-  for (const name in WANT) is(lateEntry(small, name), 'top', `${name} at the size tier`)
+  for (const name in WANT) is(lateEntry(small, name), WANT[name] === 'none' ? 'none' : 'top', `${name} at the size tier`)
   const wat2 = compile(LATE, { wat: true, optimize: { level: 2, ...flags } })
   const count = (f, re) => (f.match(re) ?? []).length
   const step = funcWat(wat2, 'step')
@@ -2448,7 +2448,9 @@ test('arena rewind on the tape: where a conditional frame enters', () => {
   const long = (n) => n === 0 ? d : ['i32.add', long(n - 1), ['i32.const', n]]
   const CASES = [
     ['an arm that returns', [['if', c, ['then', ...P, ret(1)]], more, zero], '1/0/0/0'],
-    ['an arm that traps', [['if', c, ['then', ...P, ['unreachable']]], more, zero], '1/0/0/0'],
+    ['an arm that traps', [['if', c, ['then', ...P, ['unreachable']]], more, zero], 'none'],
+    ['an arm that traps past a branch out of it', [['block', '$b', ['if', c, ['then', ...P, ['br_if', '$b', d], ['unreachable']]]], more, zero], 'top'],
+    ['a trap past the arm\'s end', [['block', '$b', ['br_if', '$b', d], ['if', c, ['then', ...P]], work, ['unreachable']], more, zero], 'none'],
     ['an arm the function\'s tail follows', [['if', c, ['then', ...P]], work, zero], '1/0/0/0'],
     ['an arm in an arm, the tail past both', [['if', c, ['then', work, ['if', d, ['then', ...P], ['else', work]]], ['else', work]], zero], '1/0/0/0'],
     ['the program\'s arm running on into more of the body', [['if', c, ['then', ...P]], ['if', d, ['then', work]], zero], 'top'],
@@ -2456,7 +2458,7 @@ test('arena rewind on the tape: where a conditional frame enters', () => {
     ['the body past an early return', [['if', c, ['then', ret(1)]], ...P, zero], '1/0/0/0'],
     ['a place on every call', [work, ...P, zero], 'top'],
     ['the runtime\'s places in an arm', [['if', c, ['then', G, N]], S, more, zero], '0/1/0/1'],
-    ['the runtime\'s arm, then one that traps', [['if', c, ['then', N]], S, ['if', d, ['then', ['drop', alloc], ['unreachable']]], more, zero], '0/2/1/1'],
+    ['the runtime\'s arm, then one that traps', [['if', c, ['then', G, N]], S, ['if', d, ['then', ['drop', alloc], ['unreachable']]], more, zero], '0/1/0/1'],
     ['the runtime\'s arm, then a place on every call', [['if', c, ['then', N]], S, ['drop', alloc], zero], 'top'],
     ['each arm of two the runtime\'s inside the program\'s arm, its place after', [['if', c, ['then', ['if', d, ['then', G], ['else', N]], S, ['drop', alloc]]], more, zero], 'top'],
     ['an arm of the runtime\'s and one of the program\'s: entered either way', [['if', c, ['then', G], ['else', ...P]], more, zero], '1/1/0/0'],
@@ -2496,7 +2498,7 @@ test('arena rewind on the tape: where a conditional frame enters', () => {
     const f = run(body)
     is(entry(f), want, what)
     if (returns !== undefined) is((src(f).match(/\["return"/g) ?? []).length, returns, `${what}: no copy of the tail where the paths may meet`)
-    is(entry(run(body, { optimize: { rewindGuard: false } })), 'top', `${what}, at the size tier`)
+    is(entry(run(body, { optimize: { rewindGuard: false } })), want === 'none' ? 'none' : 'top', `${what}, at the size tier`)
   }
 })
 
@@ -2520,6 +2522,11 @@ test('arena rewind on the tape: a frame with no place of its own takes none', ()
     $shown: [['drop', call('$leaf')], c],             // the host's: it releases by the frame
     $looped: [['drop', ['call', '$__iter_take', ['i32.const', 0]]], ['drop', call('$leaf')], ['call', '$__iter_leave', ['i32.const', 0]], c],   // a released loop's protocol
     $bare: [['drop', alloc], c],                      // no frame, in the table
+    $throws: [E, ['if', c, ['then', ['drop', alloc], ['unreachable']]], c],   // makes what it throws, and that alone
+    $overThrows: [['drop', call('$throws')], c],
+    $caught: [E, ['block', '$h', ['try_table', ['catch_all', '$h'], ['drop', alloc], ['unreachable']]], c],   // its own handler takes it: the call goes on
+    $byKey: [E, ['drop', ['call', '$__arr_prop']], ['drop', ['call', '$__arr_set_idx_ptr']], c],   // an array's, older than the frame
+    $grown: [E, ['drop', alloc], ['drop', ['call', '$__arr_set_idx_ptr']], c],   // an array it made, grown
   }
   const run = (names, table, opts = {}) => {
     const frames = names.filter(n => n !== '$bare'), why = new Map()
@@ -2528,6 +2535,7 @@ test('arena rewind on the tape: a frame with no place of its own takes none', ()
       ['global', '$__tab', ['mut', 'i32'], ['i32.const', 0]],
       ['table', '$t', 2, 'funcref'], ['elem', ['i32.const', 0], 'func', ...table],
       ['func', '$__iter_take', ['param', '$mark', 'i32'], ['result', 'i32'], ['local.get', '$mark']], ['func', '$__iter_leave', ['param', '$held', 'i32']],
+      ['func', '$__arr_prop', ['result', 'i32'], alloc], ['func', '$__arr_set_idx_ptr', ['result', 'i32'], alloc],
       ...names.map(n => fn(n, ...FUNCS[n]))]
     const out = onTape(m, root => arenaRewind(root, { rewindable: new Map(frames.map(n => [n, 'i32'])), asked: new Set(['$asks', '$relay']), heapAddr: null,
       censused: new Set(frames), conditional: new Map(frames.map(n => [n, 'outer binding tab'])), userGlobals: new Set(['__tab']),
@@ -2535,7 +2543,8 @@ test('arena rewind on the tape: a frame with no place of its own takes none', ()
     return { framed: (name) => /heap_save/.test(src(out.find(n => n[1] === name))), why }
   }
   const WANT = { $leaf: true, $asks: true, $through: false, $above: false, $round: false, $overAsked: true, $relay: false, $overRelay: false,
-    $noted: true, $direct: true, $byTable: true, $shown: true, $looped: true }
+    $noted: true, $direct: true, $byTable: true, $shown: true, $looped: true,
+    $throws: false, $overThrows: false, $caught: true, $byKey: false, $grown: true }
   for (const [tier, opts] of [['', {}], [' at the size tier', { optimize: { rewindGuard: false } }]]) {
     const { framed, why } = run(Object.keys(FUNCS), ['$bare', '$leaf'], opts)
     for (const name in WANT) is(framed(name), WANT[name], `${name}${tier}`)
@@ -2544,6 +2553,33 @@ test('arena rewind on the tape: a frame with no place of its own takes none', ()
     const own = run(['$byTable', '$leaf', '$relay'], ['$relay', '$leaf'], opts)
     is([own.framed('$byTable'), own.framed('$leaf'), own.framed('$relay')], [false, true, false], `a call through a table none of whose functions leaves what it made${tier}`)
   }
+})
+
+// What a frame would give back, and what none could: over many calls the module's memory stands still either way.
+const SPARED = `class Disk { constructor(size) { this.size = size; this.next = null } }
+  class Piles {
+    constructor() { this.piles = [null, null, null]; this.moves = 0 }
+    put(x, k, d) { if (d > 0) { this.put(x, k, d - 1); return 0 } const top = this.piles[k]; if (top && top.size > 9) throw new Error('past ' + k); x.next = null; this.piles[k] = x; return ++this.moves }
+    read(k, d) { if (d > 0) { this.read(k, d - 1); return 0 } return this.piles[k] === undefined ? 1 : 2 }
+  }
+  const filled = (n, d) => { if (d > 0) { filled(n, d - 1); return 0 } const a = []; for (let i = 0; i < n; i++) a[i] = i; return a.length }
+  const strict = (k, d) => { if (d > 0) { strict(k, d - 1); return 0 } if (k > 2) throw new RangeError('past ' + k); return k }
+  const more = (a, b, d) => { if (d > 0) { more(a, b, d - 1); return 0 } return a > b ? 1 : a * 2 > 9 ? 2 : 3 }
+  const kinds = ['a text of its own', 7, '12', 5, 'b', 2.5]
+  const p = new Piles(), disks = [new Disk(1), new Disk(2), new Disk(3), new Disk(4)]
+  export const run = (n, k) => { let s = 0; for (let i = 0; i < n; i++) { s += p.put(disks[i & 3], k, i & 1) + p.read(k, i & 1) + filled(20 + (i & 3), i & 1) + more(kinds[i % 6], kinds[(i + k * 2) % 6], i & 1); try { s += strict(k + (i & 1), i & 1) } catch (e) { s += e.message.length } } return s }`
+test('frame effects: a frame that could give nothing back is none, and memory stands still over what its calls leave', () => {
+  for (const optimize of levels(0, 1, 2, 3, 'size', 'speed')) for (const k of [1, 2, 1.5]) {
+    const { exports: m, memory } = jz(SPARED, { optimize }), want = oracle(SPARED)
+    is(m.run(2000, k), want.run(2000, k), `key ${k}, O${optimize}`)
+    is(m.run(40000, k), want.run(40000, k), `key ${k}, twenty times the rounds, O${optimize}`)
+    // (a loop collects what its rounds leave from level 2 on, the size tier apart)
+    if (optimize !== 0 && optimize !== 1 && optimize !== 'size' && !belowOpt(2)) ok(memory.buffer.byteLength <= 6 << 20, `key ${k}: ${memory.buffer.byteLength} bytes, O${optimize}`)
+  }
+  if (onKernel()) return
+  const text = compile(SPARED, { wat: true, optimize: { level: 'speed', watr: false, sourceInline: false, inlineFns: false, recursionLoops: false, recursionUnroll: false } })
+  const method = (name) => text.match(new RegExp(`\\(func \\$(Piles[^\\s()]*${name})[\\s)]`))[1]
+  is([method('put'), method('read'), 'strict', 'more'].map(n => /esc_save|heap_save/.test(funcWat(text, n))), [false, false, false, false], 'no frame')
 })
 
 // Results a function found and functions that make nothing of their own. Each helper makes storage in its frame
@@ -2623,7 +2659,7 @@ test('frame effects: a result the function found is asked nothing, and a functio
   if (onKernel()) return
   const WANT = {
     mk: 'none',          // its result is its own making on every return
-    push: 'frame', pop: 'frame',   // an error made to be thrown; the disk taken off was on the pile
+    push: 'none', pop: 'none',   // an error made to be thrown, and nothing else
     moveTop: 'none', move: 'none',
     keepFound: 'frame', swap: 'frame', early: 'frame', same: 'frame', either: 'frame', viewOf: 'frame', nameOf: 'frame',
     pass: 'frame',

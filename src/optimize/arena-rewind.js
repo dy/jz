@@ -1109,7 +1109,7 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
     if (asked.has(name) && !numberResult.has(name) && types.length === 1 && resultMade(f)) { report?.(name, 'result: always storage the frame made'); continue }
     if (heapless) continue
     rewound.add(name)
-    frames.push({ f, name, rec, types, resultType, cond, bump, tails })
+    frames.push({ f, name, rec, types, resultType, cond, bump, tails, spares: false })
   } })
   // Where a frame may first make something of its own to give back: an allocator's call, a call
   // of a function that allocates and gives nothing back itself, a call through a table that holds
@@ -1118,6 +1118,16 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
   // too, and nothing the caller could free (one asked for its result's age leaves what it made
   // to its caller, and is such a place; one with no place of its own, `placeless` below, makes
   // nothing to leave).
+  // Four kinds of place give the frame nothing worth its carrying, and are none of its own
+  // (`spared`):
+  // - one on a path that only ends in a throw or a trap (`if (top === null) throw new Error(…)`):
+  //   the frame's end is not reached;
+  // - the runtime's store into a container (an array, a record, a Map or a Set): what a growth
+  //   makes is the container's, which is older than the frame or was made at a place of the
+  //   frame's own;
+  // - a record of what a store is about to change in a value the module's start made: the log's;
+  // - the runtime's read by a key, its conversion to a number and its comparison: a primitive
+  //   leaves a key's text at most, an object what its own getter or `valueOf` did.
   const placeless = new Set()
   const leavesMade = (c) => info.get(c)?.allocs === true && !placeless.has(c) && !(rewound.has(c) && !asked.has(c) && !numberResult.has(c))
   let tableMakes = null
@@ -1128,6 +1138,28 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
     const c = text(T.a[id])
     return ALLOCATES.has(c) || (rec.allocCalls.has(c) && !neverReturns(c, id) && leavesMade(c))
   }
+  const TRAPS = new Set([UNREACHABLE, intern('throw'), intern('throw_ref')]), TRY_TABLE = intern('try_table'), TRY = intern('try')
+  // Whether every path from an instruction ends in a throw or a trap no handler of the function
+  // takes: the statements from its own on hold one, and nothing that may leave ahead of it.
+  const doomed = (rec, id) => {
+    guarded(rec, bodyStart(rec.f))
+    let ends = false
+    for (let n = id; ;) {
+      const p = n < up.length ? up[n] : -2
+      if (p === -2) return false
+      if (p !== NONE && (T.op[p] === TRY_TABLE || T.op[p] === TRY)) return false
+      if (!ends && (p === NONE || SEQUENCE.has(T.op[p]))) for (let c = n; c !== NONE; c = T.next[c]) {
+        const op = T.op[c]
+        if (op < 0) continue
+        if (TRAPS.has(op) || callsDirect(op) && neverReturns(text(T.a[c]), c)) { ends = true; break }
+        if (leaves(c)) return false
+      }
+      if (p === NONE) return ends
+      n = p
+    }
+  }
+  const LEAVES_LITTLE = /^\$__((arr|hash|dyn|map|rec)_set\w*|set_add\w*|arr_(prop|room|push\w*|grow\w*)|durable_\w+_snap|dyn_(get|has)\w*|to_(num|prim_num|key)|cmp)$/
+  const spared = (rec, id) => callsDirect(T.op[id]) && LEAVES_LITTLE.test(text(T.a[id])) || doomed(rec, id)
   // A lowering told ahead of the value it stands for: a store's receiver is noted before its
   // operand is made (`kept.push(new Float64Array(n))` lowers the flag to `kept`, then allocates),
   // so the frame has entered by then, as at a place. One that takes the value (`__esc_put…`)
@@ -1183,9 +1215,8 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
   // function: a rule checked each turn, its error made to be thrown); and where the function
   // holds a protocol of its own the outermost frame's entry resets (a released loop's floor, a
   // scope of the log).
-  const LOOP = intern('loop'), TRY_TABLE = intern('try_table'), TRY = intern('try'), EQZ = intern('i32.eqz')
+  const LOOP = intern('loop'), EQZ = intern('i32.eqz')
   const BR = intern('br'), BR_TABLE = intern('br_table')
-  const TRAPS = new Set([UNREACHABLE, intern('throw'), intern('throw_ref')])
   // Whether an arm is the runtime's own: nothing of the program's is done in it.
   const ownArm = (arm) => {
     let own = true
@@ -1201,22 +1232,23 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
   }
   // The statements a frame's places stand in, each with whether a place of the program's is
   // among them (PROG) and whether a handler stands around it (INSIDE); null where the function
-  // holds a protocol of its own, or a place no parent is known of.
+  // holds a protocol of its own, or a place no parent is known of. A place on a path that only
+  // throws is entered for none, where the frame has another.
   const PROG = 1, INSIDE = 2
   const holdsProtocol = (rec) => rec.reader || rec.logReader || rec.refs || rec.calls.has(ITER_TAKE) || rec.calls.has(ITER_LEAVE)
   const placed = (rec) => {
     if (holdsProtocol(rec)) return null
     // (the parents as `guarded` fills them, before anything of the function is rewritten)
     guarded(rec, bodyStart(rec.f))
-    const stmts = new Map(), arms = new Map()
+    const stmts = new Map(), arms = new Map(), places = []
+    eachBody(rec.f, (id) => { if (makesAt(rec, id) || notesAhead(id)) places.push(id) })
+    const lasting = places.filter(id => !doomed(rec, id))
     let known = true
-    eachBody(rec.f, (id) => {
-      if (!known) return false
-      if (!makesAt(rec, id) && !notesAhead(id)) return
+    for (const id of lasting.length ? lasting : places) {
       let top = NONE, inside = 0, arm = NONE
       for (let n = id; ; n = up[n]) {
         const p = n < up.length ? up[n] : -2
-        if (p === -2) { known = false; return false }
+        if (p === -2) { known = false; break }
         if (top === NONE && (p === NONE || SEQUENCE.has(T.op[p]))) top = n
         if (p === NONE) break
         const op = T.op[p]
@@ -1225,7 +1257,7 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
       }
       if (arm !== NONE && !arms.has(arm)) arms.set(arm, ownArm(arm))
       stmts.set(top, (stmts.get(top) ?? 0) | inside | (arm !== NONE && arms.get(arm) ? 0 : PROG))
-    })
+    }
     return known && stmts.size > 0 ? stmts : null
   }
   // A frame with no place makes nothing of its own on any call, and gives nothing back on any:
@@ -1233,21 +1265,32 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
   // mark, and the first to do so in a call began at this frame's mark, so the flag stands below
   // this frame's too. It takes no frame, and its call is no place of a caller's whatever is
   // asked of its result (what it returns it did not make); a frame whose only places were such
-  // calls is one too. The host's own keep theirs (the host releases by it), as does a function
-  // holding a protocol of its own, left as it was.
+  // calls is one too. So is one whose every place is spared: a method that checks and throws,
+  // indexes by a key or compares a value no kind proves (its saved words stood live across its
+  // calls, a disk's move between piles a fifth slower for them). The little such an arm leaves is
+  // the frame's around it, the loop's or the host's to free. The host's own keep theirs (the host
+  // releases by it), as does a function holding a protocol of its own, left as it was.
+  // Of the frames that may take none, all are taken for such until one is found a place: what
+  // calls itself, or another round a cycle, makes nothing by that call alone.
   phase(() => {
     const open = frames.filter(fr => !exported.has(fr.name) && !hosted.has(fr.name) && !holdsProtocol(fr.rec))
-    for (let grew = true; grew;) {
-      grew = false
+    for (const fr of open) placeless.add(fr.name)
+    for (let fell = true; fell;) {
+      fell = false
       for (const fr of open) {
-        if (placeless.has(fr.name)) continue
-        let has = false
-        eachBody(fr.f, (id) => { if (has) return false; if (makesAt(fr.rec, id) || notesAhead(id)) has = true })
-        if (has) continue
-        placeless.add(fr.name); tableMakes = null; grew = true
-        report?.(fr.name, 'no place: what it calls gives back all it made')
+        if (!placeless.has(fr.name)) continue
+        let has = false, noted = false
+        fr.spares = false
+        eachBody(fr.f, (id) => {
+          if (has) return false
+          if (notesAhead(id)) noted = true
+          else if (makesAt(fr.rec, id)) { if (spared(fr.rec, id)) fr.spares = true; else has = true }
+        })
+        if (!has && (!noted || fr.spares)) continue
+        placeless.delete(fr.name); tableMakes = null; fell = true
       }
     }
+    for (const fr of open) if (placeless.has(fr.name)) report?.(fr.name, fr.spares ? 'no place: what it makes is thrown, a container\'s, the log\'s or a conversion\'s' : 'no place: what it calls gives back all it made')
   })
   // The frame's state at an instruction: not reached, not entered (0), entered on some paths
   // (1), entered with the runtime's places alone passed (2), entered with one of the program's
