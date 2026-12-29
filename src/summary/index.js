@@ -83,8 +83,8 @@ import {
   ANY, NUMBER, STRING, BOOL, BIGINT, NULLISH, ABSENT, core, orAbsent, join,
   valOf, kindOfVal, TYPED_CTOR, TYPED_STATIC, typedMade, DATA_VIEW, isCount, ARRAY_METHODS, OBJECT_PROTO_METHODS, objectProtoResult, NUMBER_OPS, BOOL_OPS,
   plus, arith, typedStore, typedAux, typedElemKind, typedMethodKind, typedInstance, instanceIds, ofClass, refineAux, logicalMask, selectKind, outsideKind, emptySpreadKind,
-  primArray, primitiveLacks, keyKind, canonicalNumeric, FUNCTION_MEMBERS, TYPED_MEMBERS, MAP_METHODS, SET_METHODS, UNION_TAGS, builtinUnion, refusesMethod, unionPart,
-  OWNERS, BUILTIN_OWNERS, ANY_NAME, LOST_NAME, CELL_TAGS, mayOwn, mayOwnHere, mayName, unknownKind } from './kind.js'
+  primArray, primitiveLacks, keyKind, canonicalNumeric, FUNCTION_MEMBERS, TYPED_MEMBERS, MAP_METHODS, SET_METHODS, UNION_TAGS, builtinUnion, unionPart,
+  OWNERS, BUILTIN_OWNERS, ANY_NAME, LOST_NAME, CELL_TAGS, mayOwn, mayOwnHere, mayName, unknownKind, lengthTop, refusesMethod, ARRAY_LENGTH_TOP } from './kind.js'
 export { K, UNKNOWN, kind, tagOf, paramOf, isNullable, tagsOf, hasTag, orNull, join, valOf, valsOf, core } from './kind.js'
 
 /** The depth `flat(depth)` flattens to (ToIntegerOrInfinity, at least 0): 1 when
@@ -979,6 +979,33 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
   // and the element stores whose index it found a span of integers (a counter's, a parameter's whose every
   // argument is one): where the array's length is fixed, which holds the span, the cell's own store
   const presentStores = new Set(), storesRefused = new Map()
+  // The elements of an array read or stored under a key that is an index by the numbers the walk holds there, a whole one
+  // from 0 below 2^31 (`indexKeys`), or whole from 0 with no end known (`risingKeys`: a count that grows by steps an array
+  // is longer than, so past every length an array reaches it stands at an index, whose store throws, long before the 2^32 - 1
+  // from which a Number names a property). Any other Number may name one (`a[-1]`, `a[0.5]`, `a[i + 2 ** 32]`).
+  const indexKeys = new Set(), indexRefused = new Map(), risingKeys = new Set(), risingRefused = new Map()
+  const noteIndex = (n, idx, ik) => {
+    const r = ik === NUMBER ? numsOf(idx, current, null) : null, held = r !== null && r !== NR_NONE && r.int && r.lo >= 0 && r.hi <= 0x7fffffff
+    keepProof(indexKeys, indexRefused, n, held)
+    keepProof(risingKeys, risingRefused, n, !held && ik === NUMBER && rises(idx))
+  }
+  /** Whether a Number's expression is whole and never below 0, by its form: a literal an array may have an element at
+   *  (`whole0`), a name every store of which is such an expression or a step up (`storeBits`), its step, a sum, a product or
+   *  a remainder of them, what `&` with a word from 0 leaves (`word0`), `>>>` of one, and one a version's guard holds inside
+   *  a word made that word (`guarded`, plan/integral-loops.js). */
+  const word0 = (e) => { const k = literalInt(e); return k !== null && k >= 0 && k <= 0x7fffffff }
+  const rises = (e) => {
+    if (typeof e === 'string') { const key = keyOf(e); return key !== null && storeBits[key] !== undefined && !(storeBits[key] & 8) }
+    if (!Array.isArray(e)) return false
+    if (e[0] == null) return whole0(e)
+    if (e[0] === 'postfix' || e[0] === '>>>') return rises(e[1])
+    if (e[0] === '&') return word0(e[1]) || word0(e[2])
+    if (e[0] === '|') return e.guarded === true && rises(e[1])
+    return e[0] === '++' && e.length === 2 ? rises(e[1]) : (e[0] === '+' || e[0] === '*' || e[0] === '%' && literalInt(e[2]) > 0) && e.length === 3 && rises(e[1]) && rises(e[2])
+  }
+  /** Whether such an expression grows by what its names hold, a product or a sum of them, or a name declared as one. */
+  const scales = (e) => typeof e === 'string' ? (storeBits[keyOf(e)] & 16) !== 0 : Array.isArray(e) && e[0] !== '%' && e[0] !== '&' &&
+    (e[0] === '*' || e[0] === '+' && !whole0(e[1]) && !whole0(e[2]) || scales(e[1]) || scales(e[2]))
   // (and those below the length their array was built to, for the code that meets it built: `steady`, storeAt's `inside`.
   // An array in the table when the solve ends had no store at or past that length, so a verdict once given stands.)
   const steadyStores = new Set()
@@ -1230,6 +1257,11 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
       if (callee.startsWith('math.')) return nrMath(callee.slice(5), rangesOf(args, scope, env), powRuntime)
       if (funcByName.has(callee) && keyOf(callee, scope ?? MODULE) === null) return inlineNums(callee, args, scope, env)
       return null
+    }
+    // (the length of the array or the text a name holds)
+    if (op === '.' && e.length === 3 && e[2] === 'length' && typeof e[1] === 'string' && env === null) {
+      const key = keyOf(e[1], scope ?? MODULE), k = key === null ? ANY : kinds[key] ?? K.NONE, top = k === K.NONE ? 0 : lengthTop(k)
+      return k === K.NONE ? NR_NONE : top === null ? null : nrInts(0, top)
     }
     // an element of a dense array of numbers, at an index inside its fixed length
     if (op === '[]' && e.length === 3 && typeof e[1] === 'string' && env === null) {
@@ -1612,6 +1644,12 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
     if (!(lo <= hi)) { loseHull(name); return }
     widenHull(name, lo, hi)
     if (d.bound != null && !boundLost.has(name) && indexBounds.get(name) !== d.bound) { indexBounds.set(name, d.bound); changed = true }
+  }
+  /** The numbers `r` of a declaration's value inside the bounds its version's guard proved of it: `m = a.length` under `m > 0`. */
+  const withinNote = (r, d) => {
+    if (!r || !r.int || d.lo == null) return r
+    const lo = Math.max(r.lo, d.lo), hi = Math.min(r.hi, d.hi ?? HULL_TOP)
+    return lo > hi || lo === r.lo && hi === r.hi ? r : nrValue(lo, hi, true, r.nz || lo > 0, r.nan)
   }
   const keepHull = (name, op, value) => {
     const bound = indexBounds.get(name)
@@ -4933,6 +4971,7 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
       : typedPresentAt(n) || !runs(current) ? typedElemKind(recv) : orAbsent(typedElemKind(recv))
     if (t === K.HASH) return orAbsent(elemOf(recv))
     if (t === K.ARRAY) {
+      noteIndex(n, idx, ik)
       // (an array its call is still building reads what the program stored: buildingRead)
       const own = paramOf(recv) !== UNKNOWN && buildingRead(n[1])
       keepProof(builtReads, builtRefused, n, own)
@@ -5304,7 +5343,7 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
       const ik = expr(idx)
       if (mayName(ik) && !markListed(recv, idx, v)) markWild(recv, v)
       if (ik !== K.NONE && hasTag(recv, K.TYPED) && !typedElementKey(idx, ik === NUMBER)) raise(elems, typedPropsCellOf(recv), v)
-      if (t === K.ARRAY) { if (paramOf(recv) !== UNKNOWN) { storeAt(recv, idx, typeof target[1] === 'string' ? target[1] : null, target); raiseEntry(recv, ik, v, idx, hasTag(v, K.NUMBER) ? nums() : NR_NONE, op === '=' && hasTag(v, K.TYPED) ? typedShapeOf(current ?? MODULE, value) : null) } else escape(v) }
+      if (t === K.ARRAY) { noteIndex(target, idx, ik); if (paramOf(recv) !== UNKNOWN) { storeAt(recv, idx, typeof target[1] === 'string' ? target[1] : null, target); raiseEntry(recv, ik, v, idx, hasTag(v, K.NUMBER) ? nums() : NR_NONE, op === '=' && hasTag(v, K.TYPED) ? typedShapeOf(current ?? MODULE, value) : null) } else escape(v) }
       else if (t === K.HASH) { if (paramOf(recv) !== UNKNOWN) raiseWild(recv, v); else escape(v) }
       else if (dictOrObject(recv)) storeWildThrough(recv, ik, v)
       // a function's property under a computed name: any of its names may hold it
@@ -5614,7 +5653,7 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
           const r = rangeOf(d[2]), key = keyOf(d[1])
           if (r) constRanges.set(key, r)
           else constRanges.delete(key)
-          if (current !== null && key !== null) { const nums = r ? numRangeOf(d[2]) : null; if (nums && nums.int && Number.isFinite(nums.lo) && Number.isFinite(nums.hi)) constNums.set(key, nums); else constNums.delete(key) }
+          if (current !== null && key !== null) { const nums = r ? withinNote(numRangeOf(d[2]), d) : null; if (nums && nums.int && Number.isFinite(nums.lo) && Number.isFinite(nums.hi)) constNums.set(key, nums); else constNums.delete(key) }
           // (a module's constant holds its initializer's interval in every function: a frame's reset keeps it)
           if (current === null && key !== null) {
             const was = moduleConstRanges.get(key)
@@ -5692,7 +5731,8 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
   // body no walk reaches keeps no kind, and its bindings answer by these
   // (`storeBits`): 1 a store that may be a Boolean, 2 one that may be another
   // value (a declaration without one holds undefined; a parameter what a call passes),
-  // 4 one of anything but an empty literal or nothing (`dictGlobals`).
+  // 4 one of anything but an empty literal or nothing (`dictGlobals`), 8 one that is no whole literal from 0 and no
+  // step up (`rises`), 16 a declaration by a product or a sum of names (`scales`).
   // A Boolean by its syntax: a literal, a comparison, a predicate builtin (`Array.isArray`).
   const bool = (e) => e[0] === 'bool' || (e[0] == null && typeof e[1] === 'boolean') || BOOL_OPS.has(e[0]) ||
     (e[0] === '()' && e.length === 3 && typeof e[1] === 'string' && !funcByName.has(e[1]) && builtinCalleeVal(e[1]) === VAL.BOOL)
@@ -5706,7 +5746,9 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
     (e[0] === '?:' && onlyBool(e[2]) && onlyBool(e[3])) || ((e[0] === ',' || e[0] === '()' && e.length === 2) && onlyBool(e[e.length - 1])))
   const emptyLit = (e) => Array.isArray(e) && e[0] === '{}' && e.length === 1
   const layoutless = (name) => { const bound = boundSchema(name); return bound == null || !schemas[bound].length }
-  const storeBitsOf = (e) => e === undefined ? 2 : (boolish(e) ? 1 : 0) | (onlyBool(e) ? 0 : 2) | (emptyLit(e) || isNullishLit(e) ? 0 : 4)
+  const whole0 = (e) => { const k = literalInt(e); return k !== null && k >= 0 && k <= ARRAY_LENGTH_TOP }
+  const RISING = new Set(['+', '*', '%', '&', '|', '>>>', 'postfix', '++'])
+  const storeBitsOf = (e) => e === undefined ? 10 : (whole0(e) || typeof e === 'string' || Array.isArray(e) && RISING.has(e[0]) ? 0 : 8) | (boolish(e) ? 1 : 0) | (onlyBool(e) ? 0 : 2) | (emptyLit(e) || isNullishLit(e) ? 0 : 4)
   const declareIn = (scope, name) => {
     let d = declared.get(scope)
     if (!d) declared.set(scope, d = new Map())
@@ -5725,6 +5767,8 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
   // Such a binding is initialized like a declared one where no read runs before
   // that statement (`settleAssumed`, over the settled kinds).
   const initWrites = new Set()
+  const risingStores = []            // flat scope/name/value/assigned records: the stores `rises` decides once every binding is declared
+  const risingStore = (scope, name, e, assigned) => { if (!whole0(e) && !(storeBitsOf(e) & 8)) risingStores.push(scope, name, e, assigned) }
   const collect = (n, scope, straight = false) => {
     if (!Array.isArray(n)) return
     const op = n[0]
@@ -5738,6 +5782,7 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
           declareIn(scope, name)
           const bare = typeof d === 'string'
           writes.push(scope, name, bare ? null : d[2], bare, storeBitsOf(bare ? undefined : d[2]))
+          if (!bare) risingStore(scope, name, d[2], false)
         }
         if (Array.isArray(d)) collect(d[2], scope)
       }
@@ -5759,7 +5804,8 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
     }
     else if (op === 'catch' && typeof n[2] === 'string') declareIn(scope, n[2])
     if (MUTATE_OPS.has(op) && typeof n[1] === 'string') writes.push(scope, n[1], straight && scope === MODULE && op === '=' ? n[2] : null, false,
-      op === '=' ? storeBitsOf(n[2]) : 6)
+      op === '=' ? storeBitsOf(n[2]) : op === '++' || op === '+=' && whole0(n[2]) ? 6 : 14)
+    if (op === '=' && typeof n[1] === 'string') risingStore(scope, n[1], n[2], true)
     // Writes make an empty literal a dictionary unless it has a materialized schema.
     if (MUTATE_OPS.has(op) && Array.isArray(n[1]) && (n[1][0] === '[]' || n[1][0] === '.')) { let root = n[1][1]; while (Array.isArray(root) && root[0] === '[]') root = root[1]; if (typeof root === 'string') dictUses.push(scope, root) }
     if (op === '()' && n[1] === 'Object.assign') { const t = args(n[2])[0]; if (typeof t === 'string') dictUses.push(scope, t) }
@@ -5855,11 +5901,25 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
   for (let i = 0; i < dictUses.length; i += 2) { const scope = dictUses[i]; current = scope === MODULE ? null : scope; const key = keyOf(dictUses[i + 1]); if (key !== null) dictKeys.add(key) }
   current = null
   const storeBits = []               // dense binding id → the bits of its stores by syntax
-  for (const key of paramKeys) storeBits[key] = 6
+  for (const key of paramKeys) storeBits[key] = 14
   for (let i = 0; i < writes.length; i += 5) {
     const key = keyOf(writes[i + 1], writes[i])
     if (key !== null) storeBits[key] = (storeBits[key] ?? 0) | writes[i + 4]
   }
+  // (a name given another's value rises where that one does: all of them do till one store does not. A name assigned a
+  // product or a sum of names may come back into it, `p = p * 100`, and pass every index in a few rounds)
+  for (let again = true; again;) {
+    again = false
+    for (let i = 0; i < risingStores.length; i += 4) {
+      const scope = risingStores[i], e = risingStores[i + 2]
+      current = scope === MODULE ? null : scope
+      const key = keyOf(risingStores[i + 1])
+      if (key === null || storeBits[key] & 8) continue
+      const bits = !rises(e) ? 8 : !scales(e) ? 0 : risingStores[i + 3] ? 8 : 16
+      if ((storeBits[key] | bits) !== storeBits[key]) { storeBits[key] |= bits; again = true }
+    }
+  }
+  current = null
   // The module's own bindings that hold dictionaries alone (module/object.js `{}`): keys are written into them, no
   // layout is bound to them, and an empty literal is all the program ever gives them, null and undefined apart. The
   // declaration alone does not say so: `let st = {}` given `{ x: 1 }` by a function holds that object, no table of keys.
@@ -7184,7 +7244,7 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
   const queryFacts = {
     byProp, membersByName,
     kinds, incoming, internalIncoming, fields, slotLits, results, closures, declared, parent, nameKeys, forwards, siteResults, madeAt, receivers,
-    scopeOfSig, scopeOfBody, scopeOfParams, cellUp, elems, ownElems, elemNums, elemShapes, tuples, lens, stores, built, grown, short, unknown, lengthsRead, presentReads, builtReads, presentStores, steadyStores, spreadSources, paramRanges: argRanges, cellProps, cellWild, cellNumeric, hostArrays, retainedArrays, closureSets, closureSetIds, cells, jsonKinds, closuresByBody, unions, shapeUnions,
+    scopeOfSig, scopeOfBody, scopeOfParams, cellUp, elems, ownElems, elemNums, elemShapes, tuples, lens, stores, built, grown, short, unknown, lengthsRead, presentReads, builtReads, presentStores, indexKeys, risingKeys, steadyStores, spreadSources, paramRanges: argRanges, cellProps, cellWild, cellNumeric, hostArrays, retainedArrays, closureSets, closureSetIds, cells, jsonKinds, closuresByBody, unions, shapeUnions,
     schemas, layouts, layoutCount, sitesByLayout, untracked, foldedLayouts, objectKinds, methods, sidByKey,
     funcNames: new Set(funcByName.keys()), stdNames: new Set(funcs.filter(f => f.sig.std).map(f => f.name)), imports: new Map(imports), mixed, exitJoins, hulls, indexBounds,
     numeric, strung, computed, asked, elemsOf, ownNames, ownCalled, wildCells, lostCells, causedErrors, strayProps, propArrays, escaped, typedReadPresent, typedProps, typedPropsByAux, openSchemas, indexedSchemas, hostSchemas, opaqueSchemas, copiedSchemas, deletable, deleteReach, assignedProps, keysSeen, deepRead,

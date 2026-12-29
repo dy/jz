@@ -400,6 +400,9 @@ const BOUND_TESTS = new Set(['<', '<=', '>', '>='])
 const ALL_LOOPS = new Set(['for', 'while', 'do', 'for-in', 'for-of'])
 const LEAVES = new Set(['break', 'continue', 'return', 'throw'])
 
+/** `e | 0` where a version's guard holds `e` inside a word: the number it was (summary/index.js `rises`). */
+const sameWord = (e) => { const word = ['|', e, [null, 0]]; word.guarded = true; return word }
+
 const CHOICES = new Set(['&&', '||', '??', '?:'])
 /** Every step of a word of `root`, a loop's copy (`words`: names it holds int32s in, each step inside the word by the
  *  copy's guard), as the word's own assignment, `w = (w + k) | 0`: the analyses read a word off it.
@@ -414,7 +417,7 @@ const CHOICES = new Set(['&&', '||', '??', '?:'])
 const wordSteps = (root, words, stepped) => {
   const by = (n) => litStep(n, n[1]) ?? (n[0] === '--' || n[0] === '-1' ? -1 : null)
   const sum = (e, k) => k > 0 ? ['+', e, [null, k]] : k < 0 ? ['-', e, [null, -k]] : e
-  const step = (w, k) => ['=', w, ['|', sum(w, k), [null, 0]]]
+  const step = (w, k) => ['=', w, sameWord(sum(w, k))]
   const after = (off) => [...off].filter(([, k]) => k).map(([w, k]) => step(w, k))
   const block = (list) => list.length === 1 ? list[0] : ['{}', [';', ...list]]
   // (its words are written by literal steps alone, each by steps of one sign: no sum on the way leaves the word)
@@ -2778,10 +2781,10 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     for (const w of box?.held ?? []) for (const { p, i, node } of box.writes.get(w)) {
       const op = node[0], e = op === '=' ? node[2] : op === '++' || op === '+1' ? ['+', w, [null, 1]] : op === '--' || op === '-1' ? ['-', w, [null, 1]] : [op.slice(0, -1), w, node[2]]
       if (Array.isArray(e) && BITWISE.has(e[0])) continue
-      const wrapped = ['=', w, ['|', e, [null, 0]]]
+      const wrapped = ['=', w, sameWord(e)]
       boxWraps.push([p, wrapped, p[i]]); p[i] = wrapped
     }
-    for (const [n, i, e] of wraps) n[i] = ['|', imulify(cloneNode(e)), [null, 0]]
+    for (const [n, i, e] of wraps) n[i] = sameWord(imulify(cloneNode(e)))
     // (later statements first, so each position stays as the walk saw it)
     for (const b of [...bails].sort((x, y) => y.at - x.at)) b.list.splice(b.at, 0, ...b.pre)
     // (the copy steps a cursor by its stride's word, read once before the loop: the guard held it to an int32)
@@ -2789,7 +2792,7 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     for (const [c, n, e] of strides) {
       const w = `${c}${T}stride${freshId(ctx)}`
       fresh.add(w); locals.add(w)
-      strideDecls.push(['=', w, ['|', e, [null, 0]]]); n[2] = w
+      strideDecls.push(['=', w, sameWord(e)]); n[2] = w
     }
     const copy = cloneWithSubst(loop, new Map(), own)
     for (const t of below) t.slot[0][t.slot[1]] = t.bail
@@ -2835,10 +2838,10 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
       headSteps = wordSteps(copy, words, (st) => {
         const n = st[0] === 'postfix' ? st[1] : st
         if (!Array.isArray(n) || !words.has(n[1])) return null
-        if (stepOf(n) != null) return ['=', n[1], ['|', ['+', n[1], [null, stepOf(n)]], [null, 0]]]
-        if (n[0] === '--' || n[0] === '-1') return ['=', n[1], ['|', ['-', n[1], [null, 1]], [null, 0]]]
-        if (n[0] === '+=' || n[0] === '-=') return ['=', n[1], ['|', [n[0][0], n[1], n[2]], [null, 0]]]
-        if (n[0] === '=' && delta(n[2], n[1]) != null) return ['=', n[1], ['|', n[2], [null, 0]]]
+        if (stepOf(n) != null) return ['=', n[1], sameWord(['+', n[1], [null, stepOf(n)]])]
+        if (n[0] === '--' || n[0] === '-1') return ['=', n[1], sameWord(['-', n[1], [null, 1]])]
+        if (n[0] === '+=' || n[0] === '-=') return ['=', n[1], sameWord([n[0][0], n[1], n[2]])]
+        if (n[0] === '=' && delta(n[2], n[1]) != null) return ['=', n[1], sameWord(n[2])]
         return null
       })
     }
@@ -2931,7 +2934,7 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     for (const a of arm.values()) fresh.add(a)
     const inArm = (node) => arm.size ? cloneWithSubst(node, new Map(), arm) : node
     // (the declarations first: an enclosing copy reads them there, plan/integral-loops.js `undo`)
-    const decl = ['let', ...[...arm].map(([c, a]) => ['=', a, ['|', c, [null, 0]]]), ...[...boundDecl, ...strideDecls, ...outer.filter(n => !names.includes(n)).map(n => ['=', own.get(n), counters.includes(n) ? [null, counterBound.entry] : cursors.has(n) ? cursorEntry.has(n) ? [null, cursorEntry.get(n)] : ['|', n, [null, 0]] :
+    const decl = ['let', ...[...arm].map(([c, a]) => ['=', a, ['|', c, [null, 0]]]), ...[...boundDecl, ...strideDecls, ...outer.filter(n => !names.includes(n)).map(n => ['=', own.get(n), counters.includes(n) ? [null, counterBound.entry] : cursors.has(n) ? cursorEntry.has(n) ? [null, cursorEntry.get(n)] : sameWord(n) :
       boxed(n) ? box.entries.get(n).lit != null ? [null, box.entries.get(n).lit] : ['|', n, [null, 0]] : already(n) ? ['u+', n] : n])].map(inArm)]
     // what the copy wrote under a name of its own, where the body reads it after the loop
     // or a loop around runs it again (a Number every write keeps an integer is renamed too: its sum is the copy's)

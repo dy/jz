@@ -624,9 +624,10 @@ function emitElementStore(arr, idx, val, node) {
   const boundedArray = typeof arr === 'string' && valTypeOf(arr) === VAL.ARRAY && (arrIdxInBounds(ctx, arr, idx) ||
     built != null && indexRange != null && indexRange[0] >= 0 && indexRange[1] < built)
   const whole = isPresentNumber(ctx, idx) && wholeKey(idx)
-  const indexOnly = whole && (boundedArray || indexRange != null && indexRange[0] >= 0 && indexRange[1] <= 0x7fffffff)
+  const named = valTypeOf(arr) === VAL.ARRAY ? view?.indexKey(node) : 0   // (what the summary says of the key)
+  const indexOnly = named === 2 || whole && (boundedArray || indexRange != null && indexRange[0] >= 0 && indexRange[1] <= 0x7fffffff)
   // An array index past 2^31 too, below 2^32 - 1 (storeArrayPayload 'wide')
-  const arrayIndex = indexOnly || whole && indexRange != null && indexRange[0] >= 0 && indexRange[1] <= 0xfffffffe
+  const arrayIndex = indexOnly || named === 1 || whole && indexRange != null && indexRange[0] >= 0 && indexRange[1] <= 0xfffffffe
   // Static object fields, array length and a name some accessor has use the same
   // carrier, setter and resize semantics as dot syntax, including expression receivers.
   if (isLiteralStr(idx) && (idx[1] === 'length' || accessorName(idx[1]) && arrayIndexKey(idx[1]) == null ||

@@ -39,7 +39,7 @@ export const viewThrough = (view, orig, number = null) => ({
 
 export function summaryQueries(facts, internal = false) {
   const { byProp, membersByName, kinds, incoming, internalIncoming, fields, slotLits, results, receivers, closures, closuresByBody, declared, parent, nameKeys, forwards, siteResults, madeAt,
-    scopeOfSig, scopeOfBody, scopeOfParams, cellUp, elems, ownElems, elemNums, elemShapes, tuples, lens, stores, built, grown, short, unknown, builtLens, lengthsRead, presentReads, builtReads, presentStores, steadyStores, spreadSources, paramRanges, cellProps, cellWild, cellNumeric, hostArrays, retainedArrays, closureSets, closureSetIds, cells, jsonKinds, unions, shapeUnions,
+    scopeOfSig, scopeOfBody, scopeOfParams, cellUp, elems, ownElems, elemNums, elemShapes, tuples, lens, stores, built, grown, short, unknown, builtLens, lengthsRead, presentReads, builtReads, presentStores, indexKeys, risingKeys, steadyStores, spreadSources, paramRanges, cellProps, cellWild, cellNumeric, hostArrays, retainedArrays, closureSets, closureSetIds, cells, jsonKinds, unions, shapeUnions,
     schemas, layouts, sitesByLayout, foldedLayouts, objectKinds, methods, sidByKey, funcNames, imports, numeric, strung, computed, asked, elemsOf, ownNames, ownCalled, wildCells, lostCells, causedErrors, typedReadPresent: solverTypedReadPresent, typedLengths, scalarValues, scalarFields, typedProps, typedPropsByAux, openSchemas, indexedSchemas,
     sideProps, sideWild, wildStore, keyedCells, cellShapes, cellLostObject, shapeCells, closureProps, closureWild, escaped, iterSites, reached, defaultRuns, boolKeys, storeBits, paramKeys, fnAssigned, mixed, exitJoins, hulls, indexBounds, strayProps, propArrays, mapKeys, heldKeys, absentStored, recast } = facts
   // The solver owns union-find compression; querying a root never writes it.
@@ -968,6 +968,9 @@ export function summaryQueries(facts, internal = false) {
       presentArrayRead: n => presentReads.has(n),
       // an element store at an index the walk found a span of integers, where the receiver keeps its length: by the
       // walk every store of such an array is inside it (one at 7 into an array of three opens it, and is no such store)
+      // An array's element read or stored under a key that is an index (index.js noteIndex): 2 one below 2^31, 1 a count
+      // whose end is not known, 0 a key that may be none.
+      indexKey: n => indexKeys.has(n) ? 2 : risingKeys.has(n) ? 1 : 0,
       presentArrayStore: n => presentStores.has(n) && fixedLen(kindOfExpr(n[1])) != null,
       // (or inside the length its array was built to, for the code that meets it built: a loop saves such an array
       // for the reset once, ahead of itself, where it has no range of its counter yet, emit/control-flow.js durableLoopArrays)
@@ -1219,7 +1222,7 @@ export function summaryQueries(facts, internal = false) {
         if (jsonKinds.has(a)) jsonKinds.set(b, jsonKinds.get(a))
         if (facts.decisions?.has(a)) facts.decisions.set(b, facts.decisions.get(a))
         if (lengthsRead.has(a)) lengthsRead.set(b, lengthsRead.get(a))
-        if (a[0] === '[]') for (const found of [presentReads, builtReads, presentStores, steadyStores, facts.fillStores]) if (found.has(a)) found.add(b)
+        if (a[0] === '[]') for (const found of [presentReads, builtReads, presentStores, indexKeys, risingKeys, steadyStores, facts.fillStores]) if (found.has(a)) found.add(b)
         for (let i = 1; i < a.length; i++) walk(a[i], b[i])
       }
       walk(from, to)

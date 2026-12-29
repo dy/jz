@@ -120,7 +120,7 @@
  * @module compile/analyze/frame-effects
  */
 import { ASSIGN_OPS, ACCESSOR_GET, ACCESSOR_SET, RELATIONAL_OPS, isFunctionNode, isBlockBody, returnExprs, walkAst, extractParams, isReassigned, lazyWrite, takeScratchMap, releaseScratchMap, takeScratchSet, releaseScratchSet } from '../../ast.js'
-import { K, tagOf, hasTag, tagsOf, valOf, core, kindOfVal, mayName, bitOf, NULL_BITS, NUMBER_OPS } from '../../summary/kind.js'
+import { K, tagOf, hasTag, tagsOf, valOf, core, kindOfVal, bitOf, NULL_BITS, NUMBER_OPS } from '../../summary/kind.js'
 import { TO_PRIMITIVE, accessorName, holdsAccessors, runsImplicitly, runsHeldAccessor, runsConversion, runsNothing, primitiveKind, primitiveElements, mayBeTyped } from '../../evaluation-effects.js'
 import { ctx } from '../../ctx.js'
 import { frameRoots } from '../../function.js'
@@ -773,13 +773,14 @@ function census(scopeView, roots, declRoots, params, typedParams = NO_NAMES, con
   // it is made (link reads it off the runtime's text), so a frame waits for the flag; a loop's rounds
   // cannot be given back without a look at the table, which a compaction takes.
   const filed = (why) => { if (!conditional) return verdict(why); out.flagged = true; out.siteWhy ??= why }
-  // Whether the member `key` of storage made here, a name or (`computed`) an expression, stands in that table.
-  const beside = (recv, key, computed) => {
+  // Whether the member `key` of storage made here, a name or (`computed`) an expression, stands in that table. An array's
+  // under a Number does where the number is no index (`index`: the store writes an element, by the summary or by the loop).
+  const beside = (recv, key, computed, index = false) => {
     recv = receiverOf(recv)
     if (!madeNow(recv)) return false
     const k = recvKind(recv), t = k == null ? K.ANY : tagOf(core(k))
     if (t === K.HASH) return false
-    if (computed && t !== K.OBJECT) return mayName(view?.kindOfExpr(key) ?? -1)
+    if (computed && t !== K.OBJECT) { const k = view?.kindOfExpr(key) ?? -1; return mayName(k) || t !== K.TYPED && !index && hasTag(k, K.NUMBER) }
     return computed || key !== 'length' && !fixedSlot(view, recv, key)
   }
   const anyHeap = (list) => list.some(v => mayCarryFreshHeap(view, v))
@@ -1054,7 +1055,7 @@ function census(scopeView, roots, declRoots, params, typedParams = NO_NAMES, con
         // stored is, whatever the value, and a table with room for the entry allocates
         // nothing to tell the growth by (`keyed`: its check asks the key the store inserted).
         const keyed = !lit && mayCarryFreshHeap(view, target[2])
-        if (beside(recv, lit ? target[2][1] : target[2], !lit)) filed('a member beside the elements of ' + spell(recv))
+        if (beside(recv, lit ? target[2][1] : target[2], !lit, !grows || view?.indexKey?.(target) > 0)) filed('a member beside the elements of ' + spell(recv))
         store(recv, stored && !(plain && heldBy(recv, val, n)), grows, !lit, false, asked, keyed)
         if (plain && mayBeTyped(view, recv)) convert(val)   // a typed element store converts its value
       } else if (isArr(target) && target[0] === '{}') {
