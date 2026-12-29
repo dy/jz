@@ -211,7 +211,7 @@ export function numberValues(fn, kind, fx = NO_MODULE) {
       // (CHECKED: the guard's numbers, held in the then arm)
       const guard = mem?.guard(n[ci]) ?? null
       // (SETTLED: what the test's answer says holds in its arm; an arm a settled test never takes is not walked)
-      const test = facts ? mem.numberOf(n[ci]) : null, way = facts && typeof n[1] === 'string' ? facts.enter(n[1]) : null, from = facts?.mark(), only = facts && !shared && mem.alone(n[ci], true) ? facts.truth(test) : null
+      const test = facts ? mem.numberOf(n[ci]) : null, way = facts && typeof n[1] === 'string' ? facts.enter(n[1]) : null, from = facts?.mark(), only = facts && !shared ? facts.truth(test) : null
       const ends = [], told = []
       for (const arm of ['then', 'else']) {
         if (only === (arm === 'else')) { ends.push([null, null, null, null]); told.push(null); continue }
@@ -623,8 +623,9 @@ const memory = (fn, bodyStart, fx, root, kind, runs) => {
     return true
   }
   // what is left of a test that goes: its tees, each a set; the test computed for them where one is inside another's
-  // value or an arm
+  // value or an arm, or where it does more than compute
   const writesOf = (n) => {
+    if (!alone(n, true)) return [['drop', n]]
     const out = []
     const visit = (x, whole) => {
       if (!isArr(x)) return true
@@ -671,7 +672,7 @@ const memory = (fn, bodyStart, fx, root, kind, runs) => {
     }
     if (op === 'br') { facts.leave(n[1]); return }
     if (op !== 'br_if') return
-    const t = shared || n.length !== 3 || !alone(c, true) ? null : facts.truth(vn(c))
+    const t = shared || n.length !== 3 ? null : facts.truth(vn(c))
     if (t !== false) facts.leave(n[1], vn(c))
     if (t == null) { facts.note(vn(c), false); return }
     const left = writesOf(c)
@@ -914,7 +915,7 @@ const memory = (fn, bodyStart, fx, root, kind, runs) => {
       const x = vn(n[c]), end = (a) => vn(a[a.length - 1]) ?? '@' + uniq++
       if (x != null) vns.set(n, make('if', x, end(n[c + 1]), end(n[c + 2])))
     },
-    facts, numberOf: vn, alone, took,
+    facts, numberOf: vn, took,
     // the function's end reads what is pending; a store overwritten and never read goes, whole, or
     // leaving its operands' tees behind where something reads them
     end: () => {

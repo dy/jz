@@ -32,6 +32,9 @@ test('settled: a word read in any spelling', () => {
   const from = (k) => ['i32.sub', ['i32.and', get('$c'), i32(255)], i32(k)]
   is([under(['i32.eqz', from(23)], ['i32.eq', ['i32.and', get('$c'), i32(15)], i32(7)]), under(['i32.eq', ['i32.and', get('$c'), i32(255)], i32(23)], ['i32.eq', from(20), i32(3)])], ['A', 'A'], 'through a difference')
   is(under(['i32.eq', ['i32.xor', get('$c'), i32(5)], i32(1)], ['i32.eq', get('$c'), i32(4)]), 'A', 'an xor undone')
+  // (`a[undefined] = v`: the key names no element whatever the length, and finding the length may call)
+  const past = () => ['i32.lt_u', i32(-1), ['i32.load', ['call', '$hop', get('$p')]]]
+  is(settle([ask(past())]), JSON.stringify([['block', ['drop', past()], ['call', '$B']]]), 'what the test computes runs, and its arm alone')
 })
 
 test('settled: a choice that went one way, a branch passed, a load read again', () => {
@@ -68,7 +71,7 @@ const program = (seed) => {
     if (r < 91) return ['i32.wrap_i64', long(d - 1)]
     if (r < 94) return ['select', word(d - 1), word(d - 1), word(d - 1)]
     if (r < 97) return ['if', ['result', 'i32'], word(d - 1), ['then', word(d - 1)], ['else', word(d - 1)]]
-    return ['local.tee', w(), word(d - 1)]
+    return r < 99 ? ['local.tee', w(), word(d - 1)] : ['call', '$ask', word(d - 1)]
   }
   const long = (d) => {
     const r = d > 0 ? rnd() : 0
@@ -93,6 +96,7 @@ const program = (seed) => {
     () => ['i64.eq', box(), i64(pick(['0x7FF8000100000000', '0x7FF8000000000000']))],
     () => ['i32.and', get(w()), i32(pick([1, 2, 4, 6, 15]))],
     () => [pick(['i32.eq', 'i32.lt_u']), get(w()), i32(pick([1, 2, 3, 16, 23]))],
+    () => ['i32.lt_u', i32(pick([-1, -1, 15])), ['i32.load', ['i32.and', ['call', '$ask', word(1)], i32(12)]]],
     () => word(3),
   ]
   const test = (d = 2) => {
@@ -126,8 +130,8 @@ const WORDS = [0, 1, 2, 3, 4, 7, 15, 16, 23, 28, -1, 32, 0x7fffffff, -2147483648
 test('settled: random functions of nested tests answer as they did', () => {
   if (onWasi() || onKernel()) return
   let log
-  const env = { e: { m: (k) => { log.push(k) }, d: (a, b, c, x) => { log.push(a, b, c, Object.is(x, -0) ? '-0' : x) } } }
-  const run = (body) => new WebAssembly.Instance(new WebAssembly.Module(encodeWat(['module', ['import', '"e"', '"m"', ['func', '$mark', ['param', 'i32']]], ['import', '"e"', '"d"', ['func', '$end', ['param', 'i32', 'i32', 'i32', 'f64']]],
+  const env = { e: { m: (k) => { log.push(k) }, a: (v) => { log.push('asked ' + v); return v }, d: (a, b, c, x) => { log.push(a, b, c, Object.is(x, -0) ? '-0' : x) } } }
+  const run = (body) => new WebAssembly.Instance(new WebAssembly.Module(encodeWat(['module', ['import', '"e"', '"m"', ['func', '$mark', ['param', 'i32']]], ['import', '"e"', '"a"', ['func', '$ask', ['param', 'i32'], ['result', 'i32']]], ['memory', 1], ['data', i32(0), '"\\ff\\ff\\ff\\ff\\01\\00\\00\\00\\10"'], ['import', '"e"', '"d"', ['func', '$end', ['param', 'i32', 'i32', 'i32', 'f64']]],
     ['func', '$f', ['export', '"f"'], ['param', '$x0', 'f64'], ['param', '$x1', 'f64'], ['param', '$x2', 'f64'], ['param', '$w0', 'i32'], ['param', '$w1', 'i32'], ['param', '$w2', 'i32'], ['local', '$n', 'i32'], ...body]])), env).exports.f
   let changed = 0
   for (let p = 1; p <= 500; p++) {
