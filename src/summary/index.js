@@ -985,7 +985,8 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
   // from which a Number names a property). Any other Number may name one (`a[-1]`, `a[0.5]`, `a[i + 2 ** 32]`).
   const indexKeys = new Set(), indexRefused = new Map(), risingKeys = new Set(), risingRefused = new Map()
   const noteIndex = (n, idx, ik) => {
-    const r = ik === NUMBER ? numsOf(idx, current, null) : null, held = r !== null && r !== NR_NONE && r.int && r.lo >= 0 && r.hi <= 0x7fffffff
+    // (its finite values: a NaN's hull is empty, inside every bound)
+    const r = ik === NUMBER ? numRangeOf(idx) : null, held = r !== null && r !== NR_NONE && r.int && r.lo >= 0 && r.hi <= 0x7fffffff
     keepProof(indexKeys, indexRefused, n, held)
     keepProof(risingKeys, risingRefused, n, !held && ik === NUMBER && rises(idx))
   }
@@ -6811,9 +6812,9 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
     if (!when) return NO_NAMES
     if (op === '!==' && typeof c[1] === 'string' && c[1] === c[2]) return new Set([c[1]])
     if (op === '===' && c[1] !== c[2]) {   // `v === v` holds for undefined too
-      if (typeof c[1] === 'string' && (isNumLit(c[2]) || isNum(c[2]))) return new Set([c[1]])
-      if (typeof c[2] === 'string' && (isNumLit(c[1]) || isNum(c[1]))) return new Set([c[2]])
-      return NO_NAMES
+      // (each side by what the other is: of two numbers both, so a name known for one proves no less than before)
+      const one = typeof c[1] === 'string' && (isNumLit(c[2]) || isNum(c[2])), other = typeof c[2] === 'string' && (isNumLit(c[1]) || isNum(c[1]))
+      return one && other ? new Set([c[1], c[2]]) : one ? new Set([c[1]]) : other ? new Set([c[2]]) : NO_NAMES
     }
     if (op === '()' && typeof c[1] === 'string' && funcByName.has(c[1])) {
       let proven = numericPredicates.get(c[1])

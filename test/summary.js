@@ -1063,6 +1063,13 @@ test('summary: a numeric-compatible parameter arrives as a number (README.md#exp
   ok(err instanceof RangeError, 'the numeric path too (before: a wrapped byte count, length 0)')
 })
 
+test('summary: an equality of two numbers proves both of its sides', () => {
+  // `b` arrives as a number, every read of it standing under the test. Held as one from a solve's start it was proven no
+  // more, `a` alone was, and the entry was lost again (armed, summary/invariants.js assertEntries throws).
+  const { f } = jz('export let f = (a, b) => { a = 0; let v = 1; if (a === b) v = b; return v }').exports
+  for (const [b, want] of [[0, 0], [-0, -0], [3, 1], [NaN, 1]]) is(f(1, b), want)
+})
+
 test('summary: a parameter read before its reassignment has its incoming kind', () => {
   // subscript's parse: `cur = s` precedes `s = expr()`, so `cur` is the argument's string.
   const src = `let cur = ''; const parse = (s) => (cur = s, s = [1, 2], s.length); export const f = () => parse('abc') + cur.length`

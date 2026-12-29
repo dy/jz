@@ -19,6 +19,7 @@ const RECV = {
 }
 const KEY = {
   'a text made there': "'the name of ' + (i % 9)", 'a text of a list': 'ks[i % 9]', 'a text or a number': '(i % 3 ? ks[i % 9] : i % 8)', 'a literal': "'a name with blanks'", 'an index': 'i % 8', 'a fraction': 'i % 4 + 0.5', 'a negative': '-1 - i % 3',
+  'no number': '0 / 0', 'no number or no finite one': '(i % 3) / 0',
 }
 const VAL = { 'a number': 'i * 0.5', 'a text': "'a value ' + i % 11", 'an object': '{ at: i % 13 }' }
 const KEYS = "const ks = []; for (let i = 0; i < 9; i++) ks.push('the name of ' + i)"
