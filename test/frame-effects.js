@@ -2711,3 +2711,19 @@ test('frame effects: a result the function found is asked nothing, and a functio
     is(seq(jz(FOUND, { optimize }).exports), want, `and written into their callers at ${optimize}`)
   }
 })
+
+test('frame effects: a conversion that makes a builtin\'s text keeps nothing', () => {
+  // `own` alone has a method: any other value converts as the builtin it is, inside the kernel the program's methods run in
+  const program = (made) => `const own = [1]; own.valueOf = () => 'own'
+    const text = (v) => '' + v, any = (i) => i === -1 ? own : ${made}
+    const pass = (i) => { const pad = new Float64Array(512); pad[0] = i; return text(any(i)).length + pad[0] }
+    export let f = (n) => { let s = 0; for (let i = 0; i < n; i++) s += pass(i); return s }
+    export let g = () => text(any(-1))`
+  for (const made of ['[i, i + 1]', '/a+/', "new Error('e' + i)", 'new Map([[i, 1]])']) for (const optimize of levels(2, 3, 'size', 'speed')) {
+    const src = program(made), { exports: m, memory } = jz(src, { optimize }), want = oracle(src)
+    is(m.f(5), want.f(5), `${made} at ${optimize}`)
+    const size = memory.buffer.byteLength
+    is([m.f(5000), m.g()], [want.f(5000), 'own'], `${made}, five thousand passes at ${optimize}`)
+    if (!stressed()) ok(memory.buffer.byteLength - size <= 2 << 20, `${made} at ${optimize}: five thousand passes of 4 KB grow ${memory.buffer.byteLength - size} bytes`)
+  }
+})
