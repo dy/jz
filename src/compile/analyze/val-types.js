@@ -1,10 +1,11 @@
 /** Project settled value and presence facts; derive physical storage constraints. */
 import { OPTF, ctx } from '../../ctx.js'
-import { ASSIGN_OPS, MUTATE_OPS, refsName, REFS_IN_EXPR, nodeEqual, walkAst } from '../../ast.js'
+import { ASSIGN_OPS, MUTATE_OPS, callArgs, refsName, REFS_IN_EXPR, nodeEqual, walkAst } from '../../ast.js'
 import { VAL, meetRange, updateRep } from '../../reps.js'
 import { valTypeOf } from '../../kind.js'
 import { intExprRange } from '../../static.js'
 import { isCondExpr } from '../../type.js'
+import { declaredNames, runsInPlace, walkOf } from '../in-place.js'
 import { makeTypedTracker, joinReassignedTypedLens, dropDisagreeingTypedDefs } from './trackers.js'
 import { analyzeValueFacts } from './body-facts.js'
 import { hasSingleInitializer } from '../analyze-scans.js'
@@ -149,7 +150,10 @@ function dictDomainOf(body, name) {
  * and schema resolution.
  */
 export function analyzeValTypes(body) {
-  const summary = ctx.summary?.at(body)
+  // The statements walked, their summary, and the names that are theirs: the body's, or, inside a
+  // callback a walk of the emitter runs in place (compile/in-place.js), whose statements are this
+  // function's, the callback's, by the names it declares (null: every name).
+  let scope = body, summary = ctx.summary?.at(body), own = null
   const setVal = name => {
     const k = summary?.kindOf(name) || ANY
     const nullable = hasTag(k, K.ABSENT) || hasTag(k, K.NULLISH)
@@ -242,20 +246,22 @@ export function analyzeValTypes(body) {
   // receiver of `name[key]` (read or write), apart from its declaration. Such
   // a fresh HASH never deletes/enumerates/escapes, so its upsert may use the
   // lean no-tombstone/no-order/no-durable-log probe.
-  const leanDictUse = (name) => dictWalkLean(body, name)
+  const leanDictUse = (name) => dictWalkLean(scope, name)
   // Count/histogram dictionaries: if every read is immediately bitwise-
   // coerced and every write is a statement, the slot may retain only the
   // observable ToInt32 bits. Missing `undefined|0` and a zero slot are equal.
-  const i32DictUse = (name) => dictWalkI32(body, name)
+  const i32DictUse = (name) => dictWalkI32(scope, name)
   // Upper bound on distinct keys: `const k = domain[index]; dict[k] = …`
   // cannot insert more unique keys than domain.length. Capacity planning uses
   // this only as a preallocation hint (the table still grows), so a missed
   // alias costs speed while an over/underestimate cannot affect semantics.
-  const dictDomain = (name) => dictDomainOf(body, name)
+  const dictDomain = (name) => dictDomainOf(scope, name)
   function walk(node) {
     if (!Array.isArray(node)) return
     const op = node[0]
     if (op === '=>') return  // don't leak inner-closure val types
+    const run = op === '()' ? walkOf(node, summary) : null
+    if (run !== null) { const fn = callArgs(node)[run.at]; if (runsInPlace(fn)) within(fn) }
     if (op === 'let' || op === 'const') {
       for (let i = 1; i < node.length; i++) {
         const a = node[i]
@@ -306,7 +312,7 @@ export function analyzeValTypes(body) {
         }
       }
     }
-    if (op === '=' && typeof node[1] === 'string') {
+    if (op === '=' && typeof node[1] === 'string' && (own === null || own.has(node[1]))) {
       walk(node[2])
       const merged = ctx.schema.resolve?.(node[1])
       const hasPropertyWrites = ctx.types.dynWriteVars?.has(node[1]) || ctx.types.literalWriteKeys?.get(node[1])?.size
@@ -325,6 +331,12 @@ export function analyzeValTypes(body) {
       return
     }
     for (let i = 1; i < node.length; i++) walk(node[i])
+  }
+  function within(fn) {
+    const was = scope, seen = summary, names = own
+    scope = fn[2]; summary = ctx.summary?.at(fn[1] ?? fn[2]); own = declaredNames(scope)
+    walk(scope)
+    scope = was; summary = seen; own = names
   }
   walk(body)
   // (a closure's store, which the walk does not meet, of anything but the literal the name holds)
