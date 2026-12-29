@@ -11,11 +11,10 @@
  * @module optimize/devirt
  */
 import { NUMBER } from '../summary/kind.js'
-import { findBodyStart, nextLocalId, cloneIR, isPureIR } from '../ir.js'
+import { findBodyStart, nextLocalId, cloneIR, isPureIR, carry } from '../ir.js'
 import { walkAst } from '../ast.js'
 import { LAYOUT, OBJECT_SCHEMA_HI_MASK, objectSchemaGuardHex, i64Hex } from '../../layout.js'
 import { inlinePureCallExpr } from './vectorize/inline-pure.js'
-import { carry } from './address.js'
 
 const DBG_DSR = typeof process !== 'undefined' && !!process.env?.JZ_DBG_DSR
 const OBJECT_TAG = objectSchemaGuardHex(0)

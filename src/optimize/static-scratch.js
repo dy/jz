@@ -20,8 +20,8 @@
 // that does, or calls one that does, or is not this module's.
 import { walkAst } from '../ast.js'
 import { PTR, TYPED_ELEM_VIEW_FLAG, decodePtrType, decodePtrAux } from '../../layout.js'
-import { findBodyStart } from '../ir.js'
-import { accessOf, clone } from './vectorize/access.js'
+import { findBodyStart, cloneIR } from '../ir.js'
+import { accessOf } from './vectorize/access.js'
 import { isArr } from './vectorize/node-utils.js'
 import { solveEffects } from './effects.js'
 import { INDIRECT } from './op-sets.js'
@@ -355,7 +355,7 @@ const forwardIn = (fn, bindings, mayStore) => {
   const decls = []
   // The value a store wrote, read again: a constant, or the local its store now sets.
   const ref = (e) => {
-    if (e.lit) return clone(e.lit)
+    if (e.lit) return cloneIR(e.lit)
     if (!e.local) {
       e.local = `$__sw${locals++}`
       decls.push(['local', e.local, e.type])

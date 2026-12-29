@@ -12,12 +12,12 @@
  * @module optimize/licm
  */
 import { LAYOUT, TYPED_ELEM_VIEW_FLAG } from '../../layout.js'
-import { findBodyStart, writtenLocals, localsWritten, buildRefcount, nextLocalId } from '../ir.js'
+import { findBodyStart, writtenLocals, localsWritten, buildRefcount, nextLocalId, carry } from '../ir.js'
 import { T, cloneNode, walkAst } from '../ast.js'
 import { hoistInvariants, isMemWrite } from 'watr/optimize'
 import { NO_MODULE } from './effects.js'
 import { trapsOp, PURE_LICM_OPS } from './op-sets.js'
-import { addressOf, carry, constOf, linear, mayAlias, memop, roots, wordOf } from './address.js'
+import { addressOf, constOf, linear, mayAlias, memop, roots, wordOf } from './address.js'
 import { boundOf, fitsI32, intRanges } from './int-range.js'
 import { loopWrites } from './numbering.js'
 

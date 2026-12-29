@@ -28,6 +28,7 @@
  *
  * @module optimize/pair-tests
  */
+import { cloneIR } from '../ir.js'
 import { liveSeq } from './liveness.js'
 import { nodeKey, nodeEqual } from '../ast.js'
 import { BARRIERS, LISTS, HEADER } from './op-sets.js'
@@ -42,7 +43,6 @@ const JOINS = { 'i32.or': ['v128.or', 'v128.any_true'], 'i32.and': ['v128.and', 
 export const MIN_TESTS = 4
 
 const some = (n, f) => isArr(n) && (f(n) || n.some((c, i) => i > 0 && some(c, f)))
-const clone = (n) => isArr(n) ? n.map(clone) : n
 const isMemWrite = (op) => typeof op === 'string' && (op.includes('.store') || op.startsWith('memory.') || op.includes('.atomic.') || op.startsWith('table.'))
 const ops = (n) => { if (!isArr(n)) return 0; let s = n[0] === 'local.get' || n[0] === 'local.tee' || typeof n[0] === 'string' && n[0].endsWith('.const') ? 0 : 1; for (let i = 1; i < n.length; i++) s += ops(n[i]); return s }
 
@@ -128,10 +128,10 @@ function pairJoin(join, stmt, live, loops, fresh, hoists) {
     const name = fresh()
     splats.set(key, name)
     if (!(a[0] === 'f64.const' || a[0] === 'local.get' && !written.has(a[1]))) cost += 1
-    return ['local.tee', name, ['f64x2.splat', clone(a)]]
+    return ['local.tee', name, ['f64x2.splat', cloneIR(a)]]
   }
   const pack = (a, b) => {
-    const v = ['f64x2.replace_lane', '1', ['f64x2.splat', clone(a)], clone(b)]
+    const v = ['f64x2.replace_lane', '1', ['f64x2.splat', cloneIR(a)], cloneIR(b)]
     if (still(a) && still(b)) { const name = fresh(); packs.push(['local.set', name, v]); return ['local.get', name] }
     cost += 2
     return v

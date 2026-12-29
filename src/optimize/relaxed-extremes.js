@@ -80,6 +80,7 @@
  * @module optimize/relaxed-extremes
  */
 
+import { cloneIR } from '../ir.js'
 import { LISTS, HEADER } from './op-sets.js'
 
 const isArr = Array.isArray
@@ -194,7 +195,7 @@ const shorten = (n, names, at) => {
  *  where `check` holds, the full operators where not; null where it holds none. */
 const versioned = (loop, start, out, names, at = boundsOf(loop, names)) => {
   if (!out.some(c => holdsTree(c, names))) return null
-  const plain = relabel(clone([...loop.slice(0, start), ...out]), names.label)
+  const plain = relabel(cloneIR([...loop.slice(0, start), ...out]), names.label)
   loop.length = start
   for (const c of out) loop.push(shorten(c, names, at))
   return ['if', ['local.get', names.check], ['then', ...at.pre, loop], ['else', plain]]
@@ -336,7 +337,7 @@ function relaxLoop(loop, names, relaxed) {
   const region = []
   for (const x of seq) if (x.tree) region.push(['local.set', x.root, relax(x.tree)]); else if (x.set) region.push(x.set)
   // (the round as an IEEE engine runs it, untested, its labels its own)
-  const copy = relabel(clone([...loop.slice(0, start), ...out.slice(0, first), ...region, ...out.slice(first)]), names.label)
+  const copy = relabel(cloneIR([...loop.slice(0, start), ...out.slice(0, first), ...region, ...out.slice(first)]), names.label)
   // (the test, about five instructions and one for each tree and each leaf it sums, against what the
   // pseudo-operators cost past the relaxed ones: two for a minimum, four for a maximum, against a
   // bound one and two; and wherever a root is carried to the next round, whose wait is the one
@@ -353,7 +354,6 @@ function relaxLoop(loop, names, relaxed) {
   return ['if', ['local.get', names.check], ['then', ...at.pre, loop], ['else', copy]]
 }
 
-const clone = (n) => isArr(n) ? n.map(clone) : n
 /** `n` with every label it declares renamed by `fresh`, and every branch to one. */
 const relabel = (n, fresh) => {
   const to = new Map()

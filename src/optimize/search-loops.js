@@ -37,6 +37,8 @@
  * @module optimize/search-loops
  */
 
+import { cloneIR } from '../ir.js'
+
 const isArr = Array.isArray
 // (sets, not patterns: the compiler compiles itself, and its source keeps to plain string tests)
 const LEAVES = new Set(['br', 'br_if', 'br_table', 'return', 'return_call', 'return_call_indirect', 'return_call_ref',
@@ -44,7 +46,6 @@ const LEAVES = new Set(['br', 'br_if', 'br_table', 'return', 'return_call', 'ret
 const LABELLED = new Set(['block', 'loop', 'if', 'try', 'try_table'])
 
 const some = (n, pred) => isArr(n) && (pred(n) || n.some(c => some(c, pred)))
-const clone = (n) => isArr(n) ? n.map(clone) : n
 // a condition that runs straight through: no branch, no call, no loop of its own
 const plain = (e) => !some(e, n => typeof n[0] === 'string' && (LEAVES.has(n[0]) || n[0] === 'loop' || n[0].startsWith('call')))
 const label = (n) => typeof n[1] === 'string' && n[1][0] === '$' ? n[1] : null
@@ -69,7 +70,7 @@ const searchOf = (loop, fresh) => {
   const out = fresh('out'), found = fresh('found'), S = fresh('search'), skip = fresh('skip')
   const scan = ['loop', S,
     ['block', skip, ...body.slice(2, k).map(c => ['br_if', skip, c[2]]), ['br', found]],
-    ['br_if', S, clone(latch[2])],
+    ['br_if', S, cloneIR(latch[2])],
     ['br', out]]
   return ['block', out, ['loop', L, ['block', B, ['block', found, scan], ...rest], latch]]
 }

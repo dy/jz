@@ -52,6 +52,7 @@
  *
  * @module optimize/lead-gathers
  */
+import { cloneIR } from '../ir.js'
 import { trapsOp } from './op-sets.js'
 
 const isArr = Array.isArray
@@ -66,7 +67,6 @@ const HEAD = new Set(['export', 'import', 'type', 'param', 'result', 'local'])
 const label = (n) => typeof n[1] === 'string' && n[1][0] === '$' ? n[1] : null
 const typed = (n) => n.slice(2, 4).some(c => isArr(c) && (c[0] === 'result' || c[0] === 'param' || c[0] === 'type'))
 const has = (n, pred) => isArr(n) && (pred(n) || n.some(c => has(c, pred)))
-const copy = (n) => isArr(n) ? n.map(copy) : n
 const size = (n) => isArr(n) ? n.reduce((s, c) => s + size(c), 1) : 0
 const g = (x) => ['local.get', x]
 const op = (n) => isArr(n) && typeof n[0] === 'string' ? n[0] : ''
@@ -233,7 +233,7 @@ const rewriteFunc = (fn) => {
     const ahead1 = (n) => {
       if (!isArr(n)) return n
       if (n[0] === 'local.tee') return ahead1(n[2])
-      if (n[0] === 'local.get' && next.has(n[1]) && !teed.has(n[1])) return copy(next.get(n[1]))
+      if (n[0] === 'local.get' && next.has(n[1]) && !teed.has(n[1])) return cloneIR(next.get(n[1]))
       return n.map(ahead1)
     }
     const runs = ahead1(back[2])
@@ -243,7 +243,7 @@ const rewriteFunc = (fn) => {
     has(E, n => { if (n[0] === 'local.get' && next.has(n[1])) reads++; return false })
     const pre = [], test = reads > 1 ? fresh('i32') : null
     if (test) pre.push(['local.set', test, runs])
-    const nextE = asSet(over(E, x => ['select', copy(next.get(x)), g(x), test ? g(test) : copy(runs)]))
+    const nextE = asSet(over(E, x => ['select', cloneIR(next.get(x)), g(x), test ? g(test) : cloneIR(runs)]))
     const copies = carried.map(x => ['local.set', x, g(ahead.get(x))])
     if (root) copies.push(['local.set', now, g(root)])
     first.parent[first.at] = g(root ? now : E[1])

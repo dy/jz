@@ -8,7 +8,7 @@
  *
  * @module optimize/unswitch
  */
-import { findBodyStart, nextLocalId, cloneIR } from '../ir.js'
+import { findBodyStart, nextLocalId, cloneIR, carry } from '../ir.js'
 import { walkAst, nodeKey } from '../ast.js'
 import { PTR, ATOM, atomNanHex, encodePtrHi, TYPED_ELEM_CODE, TYPED_ELEM_VIEW_FLAG, TYPED_ELEM_CLAMPED_FLAG, TYPED_ELEM_F16_FLAG } from '../../layout.js'
 import { matchExitBrIf, isLocalGet } from './vectorize/addr-model.js'
@@ -173,7 +173,7 @@ export function unswitchTypedParamLoop(fn, f16 = false) {
       for (const d of guarded.drops) { const key = nodeKey(d); if (!hoisted.has(key)) hoisted.set(key, cloneIR(d)) }
       return ['f64.load', ['i32.add', ['local.get', base], ['i32.shl', cloneIR(guarded.index), ['i32.const', 3]]]]
     }
-    return n.map((c, i) => i === 0 ? c : cloneRead(c, p, base, hoisted, ind))
+    return carry(n, n.map((c, i) => i === 0 ? c : cloneRead(c, p, base, hoisted, ind)))
   }
 
   function processBlock(blockNode, parent, idx) {
@@ -527,10 +527,11 @@ export function unswitchStringRepLoop(fn) {
       if (m) out.push(m)
     } })
   }
+  // (a copy, each matching select its arm)
   const choose = (n, flag, arm) => {
     if (!Array.isArray(n)) return n
     if (match(n) === flag) return choose(n[arm], flag, arm)
-    return n.map(x => choose(x, flag, arm))
+    return carry(n, n.map(x => choose(x, flag, arm)))
   }
   walkAst(fn, { enter: (n, parent, idx) => {
     if (!Array.isArray(n) || n[0] !== 'loop' || !parent || size(n) > 250 ||
@@ -540,8 +541,8 @@ export function unswitchStringRepLoop(fn) {
     const flag = flags[0]
     if (flag && flags.every(x => x === flag) && !hasCallOrWrite(n, flag)) {
       parent[idx] = ['if', ['local.get', flag],
-        ['then', choose(cloneIR(n), flag, 1)],
-        ['else', choose(cloneIR(n), flag, 2)]]
+        ['then', choose(n, flag, 1)],
+        ['else', choose(n, flag, 2)]]
       return false
     }
   } })

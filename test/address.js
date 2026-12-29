@@ -7,7 +7,9 @@ import test from 'tst'
 import { is, ok } from 'tst/assert.js'
 import { levels } from './_matrix.js'
 import { oracle, run } from './util.js'
-import { addressOf, evaluated, linear, keyOf, mayAlias, markCount, carry, headerStore, byCounter, index, difference, resolve } from '../src/optimize/address.js'
+import { addressOf, evaluated, linear, keyOf, mayAlias, markCount, headerStore, byCounter, index, difference, resolve } from '../src/optimize/address.js'
+import { carry, cloneIR } from '../src/ir.js'
+import { unswitchStringRepLoop } from '../src/optimize/unswitch.js'
 import { numberValues, STORED, LOAD_AT, SUBSCRIPT } from '../src/optimize/numbering.js'
 const forwardStores = (fn, fx) => numberValues(fn, STORED, fx)
 const reuseLoads = (fn, fx) => numberValues(fn, LOAD_AT, fx)
@@ -225,6 +227,19 @@ test('address: a rebuilt access keeps its region', () => {
   const f = ['func', '$f', ['drop', load], ['drop', ['i32.load', g('$q')]]]
   is(markCount(f), { accesses: 2, marked: 1 }, 'the accesses and the marked ones')
   is(carry(load, ['f64.load', 'offset=8', g('$p')]).mem, 'e3', 'carry')
+})
+
+test('address: a copy says what its original did: the memory it names, the layout it makes, where it was written', () => {
+  const load = Object.assign(['f64.load', g('$p')], { mem: 'e3', schemaSid: 4, sourceLoc: 17 })
+  const inner = cloneIR(['f64.neg', load])[1]
+  ok(inner !== load, 'a node of its own')
+  is([inner.mem, inner.schemaSid, inner.sourceLoc], ['e3', 4, 17], 'cloneIR')
+  // a loop copied for a short string and for one in memory (unbase64 of three decoders of the bench lost the mark)
+  const either = ['select', g('$s$ccp64'), g('$s$ccldb'), g('$s$ccsso')]
+  const f = ['func', '$f', ['loop', '$l', ['drop', load], ['drop', either]]]
+  unswitchStringRepLoop(f)
+  is(f[2][0], 'if', 'one copy a representation')
+  is(markCount(f), { accesses: 2, marked: 2 }, 'both keep the mark')
 })
 
 // `pts[(o + i) * 2]` and `pts[(o + i) * 2 + 1]`, the second's field in the memarg: one sum, which

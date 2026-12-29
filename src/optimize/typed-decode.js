@@ -36,8 +36,7 @@
  *
  * @module optimize/typed-decode
  */
-import { findBodyStart, nextLocalId, cloneIR, localsWritten } from '../ir.js'
-import { carry } from './address.js'
+import { findBodyStart, nextLocalId, cloneIR, localsWritten, carry } from '../ir.js'
 import { stripDeadCanons } from './nan-canon.js'
 import { PTR, encodePtrHi, TYPED_ELEM_CODE, TYPED_ELEM_VIEW_FLAG } from '../../layout.js'
 

@@ -39,7 +39,7 @@
  *
  * @module optimize/carry-stores
  */
-import { nextLocalId, findBodyStart } from '../ir.js'
+import { nextLocalId, findBodyStart, cloneIR } from '../ir.js'
 import { accessAt, addressOf, linear, memop, mayAlias } from './address.js'
 import { NO_MODULE } from './effects.js'
 
@@ -58,7 +58,6 @@ const STORE_W = { 'i32.store': 4, 'i64.store': 8, 'f32.store': 4, 'f64.store': 8
 const label = (n) => typeof n[1] === 'string' && n[1][0] === '$' ? n[1] : null
 const typed = (n) => n.some((c, i) => i > 0 && isArr(c) && (c[0] === 'result' || c[0] === 'param' || c[0] === 'type'))
 const some = (n, f) => isArr(n) && (f(n) || n.some((c, i) => i > 0 && some(c, f)))
-const clone = (n) => isArr(n) ? n.map(clone) : n
 const pure = (e) => isArr(e) && PURE.has(e[0]) && e.every((c, i) => i === 0 || !isArr(c) || pure(c))
 const localsOf = (e, out) => { if (isArr(e)) { if (e[0] === 'local.get') out.add(e[1]); for (let i = 1; i < e.length; i++) localsOf(e[i], out) } return out }
 const writesAny = (n, names) => some(n, m => (m[0] === 'local.set' || m[0] === 'local.tee') && names.has(m[1]))
@@ -149,8 +148,8 @@ function carryLoop(fn, loop, parent, pos, fx) {
     const at = findBodyStart(fn)
     fn.splice(at, 0, ['local', c, type])
     // the first round's load, where it would run; the rest read the local
-    let init = ['local.set', c, clone(found)]
-    for (let t = tests.length - 1; t >= 0; t--) init = ['if', clone(tests[t].test), ['then', init]]
+    let init = ['local.set', c, cloneIR(found)]
+    for (let t = tests.length - 1; t >= 0; t--) init = ['if', cloneIR(tests[t].test), ['then', init]]
     found.length = 0
     found.push('local.get', c)
     st[st.length - 1] = ['local.tee', c, st[st.length - 1]]

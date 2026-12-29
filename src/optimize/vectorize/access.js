@@ -23,7 +23,6 @@ export const accessOf = (n) => {
 }
 export { constOf }
 export const memarg = (op, off, base, ...rest) => off ? [op, `offset=${off}`, base, ...rest] : [op, base, ...rest]
-export const clone = n => isArr(n) ? n.map(clone) : n
 
 export const hasOp = (n, ops) => { let hit = false; walkAst(n, { enter: x => { if (hit) return false; if (ops.has(x[0])) hit = true } }); return hit }
 export const BRANCH_OPS = new Set(['br', 'br_if', 'br_table', 'return', 'return_call', 'unreachable', 'throw', 'try_table', 'loop', 'block', 'call_indirect'])

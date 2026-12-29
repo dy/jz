@@ -22,6 +22,7 @@
  * @module optimize/select-arms
  */
 
+import { cloneIR } from '../ir.js'
 import { intRanges } from './int-range.js'
 import { nodeEqual } from '../ast.js'
 
@@ -140,7 +141,6 @@ const merge = (a, b, pa, pb, s) => {
   return out
 }
 const pure = n => !isArr(n) || ((PURE.test(n[0]) || LEAF.has(n[0])) && n.every(pure))
-const copy = n => isArr(n) ? n.map(copy) : n
 const reads = (n, out = new Set()) => { if (isArr(n)) { if (n[0] === 'local.get' || n[0] === 'local.tee') out.add(n[1]); n.forEach(c => reads(c, out)) } return out }
 
 /** Rewrite each two-armed choice of values in `module`'s functions whose arms share their tree. */
@@ -175,7 +175,7 @@ export function selectArms(module) {
         if (!tree || !s.sel.length) continue
         const tested = reads(test)
         if ([...s.writes].some(x => tested.has(x))) continue
-        for (const sel of s.sel) sel[3] = sel !== s.sel[0] ? copy(test) : test
+        for (const sel of s.sel) sel[3] = sel !== s.sel[0] ? cloneIR(test) : test
         n[i] = tree
       }
     }

@@ -44,6 +44,7 @@
  *
  * @module optimize/extreme-guards
  */
+import { cloneIR } from '../ir.js'
 import { liveSeq } from './liveness.js'
 
 const isArr = Array.isArray
@@ -64,7 +65,6 @@ const get = (n, x) => isArr(n) && n[0] === 'local.get' && n.length === 2 && n[1]
 const reads = (n, x) => some(n, m => m[0] === 'local.get' && m[1] === x)
 const writes = (n, x) => some(n, m => (m[0] === 'local.set' || m[0] === 'local.tee') && m[1] === x)
 const nanConst = (n) => isArr(n) && n[0] === 'f64.const' && n.length === 2 && String(n[1]) === 'nan'
-const clone = (n) => isArr(n) ? n.map(clone) : n
 
 /** `(select (f64.const nan) (local.tee $t E) (f64.ne (local.get $t) (local.get $t)))`: the temp, else null. */
 const canonTemp = (n) => isArr(n) && n[0] === 'select' && n.length === 4 && nanConst(n[1]) && isArr(n[2]) && n[2][0] === 'local.tee' &&
@@ -126,7 +126,7 @@ function guardLoop(loop, parent, pos, fresh, local, movable) {
       v = ['local.get', name]
     } else loop[r.at] = null
     keeps.push([r.op === 'f64.min' ? 'f64.gt' : 'f64.lt', v, ['local.get', r.m]])
-    const value = [r.op, ['local.get', r.m], clone(v)]
+    const value = [r.op, ['local.get', r.m], cloneIR(v)]
     takes.push(['local.set', r.m, r.canon ? ['select', r.canon[1], ['local.tee', r.canon[2][1], value], r.canon[3]] : value])
   }
   // (the label that leaves the loop: its block's, where the loop ends one, else a block of its own)
@@ -137,11 +137,11 @@ function guardLoop(loop, parent, pos, fresh, local, movable) {
   const body = loop.slice(2, end).filter(s => s !== null)
   // each extreme's test leaves the loop where it fails, for code after it that takes the extreme,
   // tests and takes the ones after it, and runs the latch: the round that keeps every one falls through
-  let list = [['loop', L, ...body, ...keeps.map((k, j) => ['br_if', rares[j], ['i32.eqz', k]]), clone(latch), ['br', out]]]
+  let list = [['loop', L, ...body, ...keeps.map((k, j) => ['br_if', rares[j], ['i32.eqz', k]]), cloneIR(latch), ['br', out]]]
   for (let j = 0; j < taken.length; j++) {
-    const rare = [clone(takes[j])]
-    for (let q = j + 1; q < taken.length; q++) rare.push(['if', ['i32.eqz', clone(keeps[q])], ['then', clone(takes[q])]])
-    rare.push(['br_if', again, clone(latch[2])])
+    const rare = [cloneIR(takes[j])]
+    for (let q = j + 1; q < taken.length; q++) rare.push(['if', ['i32.eqz', cloneIR(keeps[q])], ['then', cloneIR(takes[q])]])
+    rare.push(['br_if', again, cloneIR(latch[2])])
     if (j < taken.length - 1) rare.push(['br', out])
     list = [['block', rares[j], ...list], ...rare]
   }

@@ -63,8 +63,8 @@
  *
  * @module optimize/keep-locations
  */
-import { findBodyStart, nextLocalId, buildRefcount } from '../ir.js'
-import { memop, linear, resolve, accessAt, mayAlias, carry, roots } from './address.js'
+import { findBodyStart, nextLocalId, buildRefcount, carry, cloneIR } from '../ir.js'
+import { memop, linear, resolve, accessAt, mayAlias, roots } from './address.js'
 import { quiet, scalarOp, LISTS } from './op-sets.js'
 import { localGetCounts } from './vectorize/access.js'
 import { CARRIED_ALL, CARRIED_FIRST } from '../compile/fp-registers.js'
@@ -82,7 +82,6 @@ const NUMBER = '#'
 const some = (n, f) => isArr(n) && (f(n) || n.some((c, i) => i > 0 && some(c, f)))
 const label = (n) => typeof n[1] === 'string' && n[1][0] === '$' ? n[1] : null
 const typed = (n) => n.some((c, i) => i > 0 && isArr(c) && (c[0] === 'result' || c[0] === 'param' || c[0] === 'type'))
-const clone = (n) => isArr(n) ? n.map(clone) : n
 const writesMemory = (n) => some(n, m => typeof m[0] === 'string' && (m[0].includes('.store') || m[0].startsWith('memory.') || m[0].includes('.atomic')))
 const isWrite = (n) => (n[0] === 'local.set' || n[0] === 'local.tee') && typeof n[1] === 'string'
 
@@ -231,7 +230,7 @@ function keepLoop(loop, list, at, ctx) {
   if (bad || exits.length + (guard || falls ? 1 : 0) > EXITS) return 0
   // the rewrite: each access of a kept location a read or a write of its local (the test ahead of
   // the loop copied first: it reads the memory a kept location of the head test holds there)
-  const test = guard && clone(guard)
+  const test = guard && cloneIR(guard)
   ctx.read ??= localGetCounts(ctx.fn)
   const reads = [], backs = []
   for (const g of chosen) {
@@ -239,8 +238,8 @@ function keepLoop(loop, list, at, ctx) {
     const rep = g.sites.find(x => x.node.mem != null) ?? g.sites[0]
     const local = ctx.fresh(g.type), n = rep.node, addr = rep.at
     const memarg = n.slice(1, rep.m.ai)
-    if (g.load) reads.push(['local.set', local, carry(n, [g.type + '.load', ...memarg, clone(addr)])])
-    backs.push(carry(n, [g.type + '.store', ...memarg, clone(addr), ['local.get', local]]))
+    if (g.load) reads.push(['local.set', local, carry(n, [g.type + '.load', ...memarg, cloneIR(addr)])])
+    backs.push(carry(n, [g.type + '.store', ...memarg, cloneIR(addr), ['local.get', local]]))
     for (const s of g.sites) {
       const x = s.node, v = s.m.store ? x[s.m.ai + 1] : null, base = stagedBy(s.m.addr, ctx)
       const access = v ? ['local.set', local, v] : ['local.get', local]
@@ -248,7 +247,7 @@ function keepLoop(loop, list, at, ctx) {
       if (base.length) x.push('block', ...(v ? [] : [['result', g.type]]), ...base, access); else x.push(...access)
     }
   }
-  const back = () => backs.map(n => carry(n, clone(n)))
+  const back = () => backs.map(cloneIR)
   for (const { n, parent } of exits) {
     if (n[0] === 'br_if') { const to = n[1], c = n[2]; n.length = 0; n.push('if', c, ['then', ...back(), ['br', to]]); continue }
     parent.splice(parent.indexOf(n), 0, ...back())

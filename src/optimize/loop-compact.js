@@ -80,13 +80,12 @@
  * @module optimize/loop-compact
  */
 import { T as MARK } from '../ast.js'
-import { bitLocals, localsWritten } from '../ir.js'
+import { bitLocals, cloneIR, localsWritten } from '../ir.js'
 import { liveSeq } from './liveness.js'
 import { scalarOp } from './op-sets.js'
 
 const HEADER = new Set(['export', 'param', 'result', 'local'])
 const written = (label) => typeof label === 'string' ? label.replace(/(?:\.f\d+)+$/, '') : label
-const clone = (n) => Array.isArray(n) ? n.map(clone) : n
 // The locals of `fn` that hold a BigInt's bits: those it was emitted with, in a specialized path's copy too, and what the passes made of them.
 const bitsOf = (fn, emitted) => {
   const held = new Set()
@@ -234,9 +233,9 @@ export function insertLoopCompacts(funcs, owners, { shared, memoryMax, globals, 
       let floor = ['local.get', mark], next = ['select', later, ['i32.const', -1], ['i32.gt_u', later, ['global.get', '$__heap']]]
       if (leaves) {
         floor = ['select', ['global.get', '$__heap'], floor, ends
-          ? ['if', ['result', 'i32'], clone(leaves), ['then', ['i32.eqz', ['call', '$__gc_end', ['local.get', mark], ['local.get', thresh]]]], ['else', ['i32.const', 0]]]
-          : clone(leaves)]
-        next = ['select', ['i32.const', -1], next, clone(leaves)]
+          ? ['if', ['result', 'i32'], cloneIR(leaves), ['then', ['i32.eqz', ['call', '$__gc_end', ['local.get', mark], ['local.get', thresh]]]], ['else', ['i32.const', 0]]]
+          : cloneIR(leaves)]
+        next = ['select', ['i32.const', -1], next, cloneIR(leaves)]
       }
       return ['if', ['call', '$__gc_begin', floor, ['i32.const', logged ? 2 : 1]],
         ['then', ...marks, ['call', '$__gc_walk'], ...fwds, ['drop', ['call', '$__gc_move']],

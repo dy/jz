@@ -36,10 +36,10 @@
  * @module optimize/sink-stores
  */
 import { walkAst } from '../ast.js'
-import { findBodyStart, localsWritten } from '../ir.js'
-import { accessOf, hasOp, localGetCounts, windowLook, clone, CONTROL_OPS } from './vectorize/access.js'
+import { findBodyStart, localsWritten, carry, cloneIR } from '../ir.js'
+import { accessOf, hasOp, localGetCounts, windowLook, CONTROL_OPS } from './vectorize/access.js'
 import { isArr } from './vectorize/node-utils.js'
-import { accessAt, carry, linear, memop, mayAlias, overlaps, resolve } from './address.js'
+import { accessAt, linear, memop, mayAlias, overlaps, resolve } from './address.js'
 import { NO_MODULE } from './effects.js'
 
 const NONE = new Set()
@@ -226,8 +226,8 @@ function sinkLoop(fn, block, path, copies, fresh, fx) {
   const ran = fresh('i32')
   const order = gs.flatMap(g => g.filter(c => kept.includes(c)).sort((a, b) => a.last - b.last || a.off - b.off))
   const flush = () => order.map(c => {
-    const v = sunk.has(c.slot) ? clone(sunk.get(c.slot).e) : ['local.get', local.get(c.slot)]
-    return carry(c.sts[0].node, c.off ? ['f64.store', `offset=${c.off}`, clone(c.base), v] : ['f64.store', clone(c.base), v])
+    const v = sunk.has(c.slot) ? cloneIR(sunk.get(c.slot).e) : ['local.get', local.get(c.slot)]
+    return carry(c.sts[0].node, c.off ? ['f64.store', `offset=${c.off}`, cloneIR(c.base), v] : ['f64.store', cloneIR(c.base), v])
   })
   for (const t of throws) t.list.splice(t.list.indexOf(t.node), 0, ['if', ['local.get', ran], ['then', ...flush()]])
   loop.splice(loop.length - 1, 0, ['local.set', ran, ['i32.const', 1]])

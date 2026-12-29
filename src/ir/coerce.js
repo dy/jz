@@ -65,17 +65,21 @@ export function objectToPrimitive(v, hint) {
  *  branch of an if/else or more than one argument position. If both occurrences
  *  can execute, the caller must prove duplication safe; mutually exclusive
  *  branches or a replacement clone may contain effects. Does not preserve `.type`/
- *  `.ptrKind` (a plain array map): every consumer of a cloned node already re-derives
- *  those from context (`node?.type ? node : typed(node, 'f64')`). Schema liveness
- *  is different: the linker needs the producer's tag after emission, so each
- *  cloned occurrence retains it even when its original becomes unreachable; and a copy
- *  stands where its original was written (`sourceLoc`). */
-export const cloneIR = (n) => {
-  if (!Array.isArray(n)) return n
-  const copy = n.map(cloneIR)
-  if (n.schemaSid != null) copy.schemaSid = n.schemaSid
-  if (n.sourceLoc != null) copy.sourceLoc = n.sourceLoc
-  return copy
+ *  `.ptrKind`: every consumer of a cloned node already re-derives those from context
+ *  (`node?.type ? node : typed(node, 'f64')`). What `carry` keeps it does. */
+export const cloneIR = (n) => Array.isArray(n) ? carry(n, n.map(cloneIR)) : n
+
+/** `to`, a node made in place of `from`, with what a later reader asks of either: which memory a load
+ *  or a store names (`mem`, ir/mem-alias.js), the layout an allocation makes, which the linker keeps
+ *  while one occurrence is reached (`schemaSid`), that it is a BigInt's bits (`bigintRaw`, ir/tag.js),
+ *  where it was written (`sourceLoc`); returns `to`. */
+export const carry = (from, to) => {
+  if (!Array.isArray(from) || !Array.isArray(to)) return to
+  if (from.mem != null) to.mem = from.mem
+  if (from.schemaSid != null) to.schemaSid = from.schemaSid
+  if (from.bigintRaw === true) to.bigintRaw = true
+  if (from.sourceLoc != null) to.sourceLoc = from.sourceLoc
+  return to
 }
 
 /** ToNumber for a runtime value that may carry a nullish sentinel: null→+0, undefined→NaN,

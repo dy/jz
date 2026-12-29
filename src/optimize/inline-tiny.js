@@ -73,6 +73,7 @@
  *
  * @module optimize/inline-tiny
  */
+import { cloneIR } from '../ir.js'
 import { inline, inlineOnce, propagate, mergeBlocks, coalesceLocals, vacuum } from 'watr/optimize'
 import { mathKernel } from './effects.js'
 import { IR_FULL, irSize } from '../growth.js'
@@ -100,7 +101,6 @@ const tinySize = (fn, max) => {
   return n
 }
 
-const copy = (x) => isArr(x) ? x.map(copy) : x
 const exported = (fn) => fn.some(x => isArr(x) && x[0] === 'export')
 const calls = (x, name) => isArr(x) && (x[0] === 'call' && x[1] === name || x.some(c => calls(c, name)))
 const funcs = (module) => module.filter(n => isArr(n) && n[0] === 'func' && typeof n[1] === 'string')
@@ -173,7 +173,7 @@ const spliceKernels = (module, bound, user) => {
         if (size <= room) {
           room -= size
           const name = `${x[1]}$at${k++}`
-          copies.push(['func', name, ...copy(body.slice(2))])
+          copies.push(['func', name, ...cloneIR(body.slice(2))])
           made.add(name)
           x[1] = name
         }
@@ -223,7 +223,7 @@ export function inlineTiny(module, { pin = [], max = 16, loop = max, kernel = 0,
     // function for each candidate, the compiler's own build, 16,887 functions and 4,189 candidates,
     // spent 23 of its 50 minutes here)
     const called = leafLoopSites(fns.filter(n => user(n[1])), warm, name => defined.has(name) && !user(name))
-    for (const n of fns) if (called.has(warm.get(n[1]))) { module.push(['func', warm.get(n[1]), ...copy(n.slice(2))]); tiny++ }
+    for (const n of fns) if (called.has(warm.get(n[1]))) { module.push(['func', warm.get(n[1]), ...cloneIR(n.slice(2))]); tiny++ }
     for (const name of [...warm.keys()]) if (!called.has(warm.get(name))) warm.delete(name)
   }
   if (!tiny) {

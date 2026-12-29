@@ -49,9 +49,8 @@
  *
  * @module optimize/wide-accumulator
  */
-import { findBodyStart, cloneIR } from '../ir.js'
+import { findBodyStart, cloneIR, carry } from '../ir.js'
 import { walkAst } from '../ast.js'
-import { carry } from './address.js'
 import { int32Operand, guardedInt32Operand } from '../ir/numeric.js'
 import { intRanges, loopTrips } from './int-range.js'
 import { IR_FULL, irSize, kernelLoopIR } from '../growth.js'

@@ -34,7 +34,7 @@
  * @module optimize/lead-chains
  */
 
-import { clone } from './vectorize/access.js'
+import { cloneIR } from '../ir.js'
 
 const isArr = Array.isArray
 // the links a chain runs ahead of the work hanging off it
@@ -107,7 +107,7 @@ const splitTees = (s) => {
 const schedule = (run, fresh, types) => {
   // one value per statement: tees split out, each repeated write but the last renamed
   let stmts = []
-  for (const s of run) stmts.push(...splitTees(clone(s)))
+  for (const s of run) stmts.push(...splitTees(cloneIR(s)))
   if (stmts.some(s => s[0] === 'local.set' && !types.has(s[1]))) return null
   // a tee left inside a statement writes a value the dependences below do not see
   let nested = false
@@ -117,7 +117,7 @@ const schedule = (run, fresh, types) => {
   for (let i = 0; i < stmts.length; i++) if (stmts[i][0] === 'local.set') last.set(stmts[i][1], i)
   const cur = new Map()
   const renamed = stmts.map((s, i) => {
-    const r = clone(s)
+    const r = cloneIR(s)
     const sub = (n) => {
       if (!isArr(n)) return
       if (n[0] === 'local.get' && cur.has(n[1])) n[1] = cur.get(n[1])

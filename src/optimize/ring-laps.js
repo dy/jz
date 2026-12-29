@@ -61,6 +61,7 @@
  *
  * @module optimize/ring-laps
  */
+import { cloneIR } from '../ir.js'
 import { wordOf } from './address.js'
 import { readLoop } from './vectorize/addr-model.js'
 import { nodeEqual } from '../ast.js'
@@ -84,7 +85,6 @@ const reads = (n, x) => has(n, c => c[0] === 'local.get' && c[1] === x)
 const gets = (n, x) => !isArr(n) ? 0 : n.reduce((sum, c) => sum + gets(c, x), getOf(n, x) ? 1 : 0)
 const writes = (n, x) => has(n, c => (c[0] === 'local.set' || c[0] === 'local.tee') && c[1] === x)
 const same = (a, b) => nodeEqual(a, b)
-const copy = (n) => isArr(n) ? n.map(copy) : n
 const size = (n) => isArr(n) ? n.reduce((s, c) => s + size(c), 1) : 0
 const g = (x) => ['local.get', x], k = (v) => ['i32.const', String(v)]
 
@@ -244,16 +244,16 @@ const rewriteFunc = (fn) => {
     const e = fresh(), a = fresh(), b = fresh(), outer = fresh(), inner = fresh()
     locals.push(e, a, b)
     // entered with the cursor in its ring and a pass to run
-    let guard = ['i32.and', ['i32.lt_u', g(p), copy(m)], [op, g(i), copy(N)]]
-    if (ring.signed) guard = ['i32.and', guard, ['i32.gt_s', copy(m), k(0)]]
-    const end = ['local.set', e, ['i32.add', g(i), ['select', ['local.tee', a, ['i32.sub', copy(N), g(i)]], ['local.tee', b, ['i32.sub', copy(m), g(p)]],
+    let guard = ['i32.and', ['i32.lt_u', g(p), cloneIR(m)], [op, g(i), cloneIR(N)]]
+    if (ring.signed) guard = ['i32.and', guard, ['i32.gt_s', cloneIR(m), k(0)]]
+    const end = ['local.set', e, ['i32.add', g(i), ['select', ['local.tee', a, ['i32.sub', cloneIR(N), g(i)]], ['local.tee', b, ['i32.sub', cloneIR(m), g(p)]],
       ['i32.lt_u', g(a), g(b)]]]]
     const [t, s] = ring.temps
     const step = ['i32.add', g(p), k(1)]
-    const lap = ['loop', inner, ...S.slice(0, at).map(copy), ['local.set', p, t && !lone ? ['local.tee', t, step] : step], ...S2.map(copy),
+    const lap = ['loop', inner, ...S.slice(0, at).map(cloneIR), ['local.set', p, t && !lone ? ['local.tee', t, step] : step], ...S2.map(cloneIR),
       ['br_if', inner, ['i32.ne', ['local.tee', i, ['i32.add', g(i), k(1)]], g(e)]]]
-    const wrap = ['if', ['i32.eq', g(p), copy(m)], ['then', ['local.set', p, s ? ['local.tee', s, ['i32.sub', g(p), copy(m)]] : k(0)], ...(W ?? []).map(copy)]]
-    return ['if', guard, ['then', ['loop', outer, end, lap, wrap, ['br_if', outer, [op, g(i), copy(N)]]]], ['else', L]]
+    const wrap = ['if', ['i32.eq', g(p), cloneIR(m)], ['then', ['local.set', p, s ? ['local.tee', s, ['i32.sub', g(p), cloneIR(m)]] : k(0)], ...(W ?? []).map(cloneIR)]]
+    return ['if', guard, ['then', ['loop', outer, end, lap, wrap, ['br_if', outer, [op, g(i), cloneIR(N)]]]], ['else', L]]
   }
 
   // innermost first, each loop planned against its body as the source left it

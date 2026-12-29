@@ -27,13 +27,13 @@
 //
 // Runs after the integer pass, over what the specialization built.
 
+import { cloneIR } from '../ir.js'
 import { constBits, conditional } from './int-range.js'
 import { nodeKey } from '../ast.js'
 
 const isArr = Array.isArray
 const DECL = new Set(['param', 'local', 'result', 'export', 'type'])
 const TAG = /(\.f\d+)$/
-const clone = n => isArr(n) ? n.map(clone) : n
 // (where a sum is read for the statements ahead of the loop, not for a node in it)
 const AHEAD = Object.freeze(['ahead'])
 const ANSWER = /^i(32|64)\.(eqz|eq|ne|[lg][te]_[su])$/
@@ -306,7 +306,7 @@ const combine = (loop, holder, tag, types) => {
     let out = null
     const add = x => { out = out ? ['i64.add', out, x] : x }
     for (const t of p.terms.values()) {
-      const v = t.type === 'i64' ? clone(t.node) : ['i64.extend_i32_s', clone(t.node)]
+      const v = t.type === 'i64' ? cloneIR(t.node) : ['i64.extend_i32_s', cloneIR(t.node)]
       add(t.k === 1 ? v : ['i64.mul', v, ['i64.const', String(t.k)]])
     }
     if (p.a) add(p.a === 1 ? j : ['i64.mul', j, ['i64.const', String(p.a)]])
@@ -316,7 +316,7 @@ const combine = (loop, holder, tag, types) => {
   // The sum as the word an index is.
   const narrow = (p, more = 0) => {
     const only = p.terms.size === 1 && !p.a ? [...p.terms.values()][0] : null
-    if (only && only.k === 1 && only.type === 'i32') return p.c + more ? ['i32.add', clone(only.node), ['i32.const', p.c + more]] : clone(only.node)
+    if (only && only.k === 1 && only.type === 'i32') return p.c + more ? ['i32.add', cloneIR(only.node), ['i32.const', p.c + more]] : cloneIR(only.node)
     if (!p.terms.size && p.a === 1) return p.c + more ? ['i32.add', ['local.get', counter], ['i32.const', p.c + more]] : ['local.get', counter]
     return ['i32.wrap_i64', wide(p, ['i64.extend_i32_s', ['local.get', counter]], more)]
   }
@@ -431,13 +431,13 @@ const combine = (loop, holder, tag, types) => {
   for (const { g, lo, hi } of ahead.values()) {
     const base = less(g.index, 0), len = wide(g.length, null)
     if (!base.a) {
-      ask(['i64.ge_u', wide(base, null, lo), clone(len)])
+      ask(['i64.ge_u', wide(base, null, lo), cloneIR(len)])
       if (hi !== lo) ask(['i64.ge_u', wide(base, null, hi), len])
       continue
     }
-    const first = ['i64.extend_i32_s', ['local.get', counter]], last = ['i64.sub', ['i64.extend_i32_s', clone(bound)], ['i64.const', '1']]
+    const first = ['i64.extend_i32_s', ['local.get', counter]], last = ['i64.sub', ['i64.extend_i32_s', cloneIR(bound)], ['i64.const', '1']]
     ask(['i64.lt_s', wide(base, base.a > 0 ? first : last, lo), ['i64.const', '0']])
-    ask(['i64.ge_s', wide(base, base.a > 0 ? clone(last) : clone(first), hi), len])
+    ask(['i64.ge_s', wide(base, base.a > 0 ? cloneIR(last) : cloneIR(first), hi), len])
   }
   if (tests.length) holder.splice(holder.indexOf(loop), 0, ...tests)
 

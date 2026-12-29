@@ -52,12 +52,12 @@
  *
  * @module optimize/numbering
  */
-import { findBodyStart, nextLocalId, buildRefcount, leavesTo, leftLabels, localsWritten } from '../ir.js'
+import { findBodyStart, nextLocalId, buildRefcount, leavesTo, leftLabels, localsWritten, carry, cloneIR } from '../ir.js'
 import { NO_MODULE } from './effects.js'
 import { constText } from '../ast.js'
-import { HEADER_STORE_FREE, addressOf, carry, constBits, evaluated, keyOf, linear, memop, mayAlias, wordOf } from './address.js'
+import { HEADER_STORE_FREE, addressOf, constBits, evaluated, keyOf, linear, memop, mayAlias, wordOf } from './address.js'
 import { COMPARES, facts as factsOf } from './settled-tests.js'
-import { accessOf, clone, deadTees, localGetCounts } from './vectorize/access.js'
+import { accessOf, deadTees, localGetCounts } from './vectorize/access.js'
 import { normalizeTransparentBlocks } from './vectorize/scaffold.js'
 
 const isArr = Array.isArray
@@ -753,7 +753,7 @@ const memory = (fn, bodyStart, fx, root, kind, runs) => {
     if (slot) {
       const e = known.m.get(slot)
       if (e && e.join) join(e)
-      if (e && e.value) { parent[idx] = clone(e.value); return }
+      if (e && e.value) { parent[idx] = cloneIR(e.value); return }
     }
     if (pending.m.size) for (const e of sForget(ownPending(), acc)) read(e)
     last = n; lastAcc = acc
@@ -801,7 +801,7 @@ const memory = (fn, bodyStart, fx, root, kind, runs) => {
   // A load reads a slot both arms stored: each arm sets one local right after its store
   const join = (e) => {
     const v = fresh('$__fj', 'f64')
-    for (const r of e.join) r.parent.splice(r.parent.indexOf(r.node) + 1, 0, ['local.set', v, clone(r.value)])
+    for (const r of e.join) r.parent.splice(r.parent.indexOf(r.node) + 1, 0, ['local.set', v, cloneIR(r.value)])
     e.join = null
     e.value = ['local.get', v]
   }

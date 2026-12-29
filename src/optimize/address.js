@@ -44,6 +44,7 @@
  *
  * @module optimize/address
  */
+import { cloneIR } from '../ir.js'
 import { nodeKey, walkAst } from '../ast.js'
 import { LAYOUT } from '../../layout.js'
 import { PURE_LICM_OPS } from './op-sets.js'
@@ -319,7 +320,7 @@ export const resolve = (n, look = null, depth = 0, tees = { m: null }) => {
   }
   if (op === 'local.get' || op === 'global.get') {
     if (typeof n[1] !== 'string') return null
-    if (op === 'local.get' && tees.m?.has(n[1])) return copy(tees.m.get(n[1]))
+    if (op === 'local.get' && tees.m?.has(n[1])) return cloneIR(tees.m.get(n[1]))
     const r = look ? look(n) : undefined
     if (r === undefined) return n
     const named = (s) => typeof s === 'string' && s.startsWith('l:') ? ['local.get', s.slice(2)] : null
@@ -360,7 +361,6 @@ export const evaluated = (n) => {
   const out = at(n, false)
   return lost ? null : out
 }
-const copy = (n) => isArr(n) ? n.map(copy) : n
 
 /**
  * An access through `look` (or the subtree `pre` resolves its address to, read as it
@@ -401,7 +401,7 @@ export const rootOf = (lin) => {
 export const overlaps = (a, b) => a.key == null || b.key == null || a.key !== b.key ? null : a.at < b.at + b.bytes && b.at < a.at + a.bytes
 
 /** A function's loads and stores and how many of them carry the emitter's mark: a step that
- *  rebuilds an access carries its mark over (`carry`), so under JZ_DEBUG_INVARIANTS one that
+ *  rebuilds an access carries its mark over (ir/coerce.js carry), so under JZ_DEBUG_INVARIANTS one that
  *  leaves fewer marked than it found, beyond the accesses it removed, fails (optimize/driver.js). */
 export const markCount = (fn) => {
   let accesses = 0, marked = 0
@@ -412,13 +412,6 @@ export const markCount = (fn) => {
   }
   walk(fn)
   return { accesses, marked }
-}
-/** `to`, a load or a store a pass made in place of `from`, with `from`'s mark; returns `to`. */
-export const carry = (from, to) => {
-  if (!isArr(from) || !isArr(to)) return to
-  if (from.mem != null) to.mem = from.mem
-  if (from.sourceLoc != null) to.sourceLoc = from.sourceLoc
-  return to
 }
 
 const layoutsOf = (m) => m.slice(m.indexOf(':') + 1).split(',')

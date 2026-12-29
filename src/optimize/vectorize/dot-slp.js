@@ -1,7 +1,8 @@
+import { cloneIR } from '../../ir.js'
 import { nodeEqual as exprEq, nodeKey, walkAst } from '../../ast.js'
 import { collectWrites, laneAccess } from './addr-model.js'
 import { index, keyOf, linear, resolve, roots } from '../address.js'
-import { accessOf, constOf, deadTees, hasOp, inertFor, localGetCounts, localReads, memarg, windowDefs, windowLook, clone, TEE } from './access.js'
+import { accessOf, constOf, deadTees, hasOp, inertFor, localGetCounts, localReads, memarg, windowDefs, windowLook, TEE } from './access.js'
 import { f64Zero, forEachLocalDef, isArr, localGetName } from './node-utils.js'
 
 const matchF64MulLocals = n => {
@@ -391,7 +392,7 @@ const slpFieldPairs = (fn) => {
         const y = loadDef(list[k])
         if (y && y.off - x.off === 8 && oneBase(x.base, j, y.base, k, windowDefs(list, Math.max(1, j - SLP_WINDOW), k))) {
           // The v128 reads through the second scalar's base: its tee, or a copy of a tee-free expression.
-          const base = y.base[0] === 'local.tee' ? ['local.get', y.base[1]] : hasOp(y.base, TEE) ? null : clone(y.base)
+          const base = y.base[0] === 'local.tee' ? ['local.get', y.base[1]] : hasOp(y.base, TEE) ? null : cloneIR(y.base)
           if (base) pairs.set(x.name + '\0' + y.name, { off: x.off, base, x: list[j], y: list[k], list })
           break
         }
