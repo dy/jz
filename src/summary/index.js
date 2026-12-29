@@ -3752,6 +3752,7 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
     const own = new Set()   // the layouts of the classes that hold `fn` under the name
     for (const e of classes?.values() ?? NO_MEMBERS) if (e.methods.get(name) === fn) for (const layout of sidsOfBrand.get(e.brand) ?? NO_MEMBERS) own.add(layout)
     if (!own.size) return recv
+    if (!hasTag(recv, K.OBJECT)) return null   // (a Map or a Set is no instance of a class with a layout)
     const ids = new Set()
     for (const sid of opaqueSchemas) if (own.has(layouts[sid])) ids.add(canonSid(sid))
     for (const sid of hostSchemas) if (own.has(layouts[sid])) ids.add(canonSid(sid))
@@ -6706,6 +6707,12 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
     return Array.isArray(b) && b[0] === 'return' && Array.isArray(b[1]) && b[1][0] === 'bool' && b[1][1] === 1
   }
   const allFlags = (id, prop) => { for (const sid of shapesOf(id)) if (!flagOf(sid, prop)) return false; return true }
+  // The tags `__ptr_is` tests of `name`, one or either of several (the readers of a collection's method, prepare/entry.js).
+  const ptrTags = (c, name) => {
+    if (!Array.isArray(c)) return 0
+    if (c[0] === '||' || c[0] === '__eager||') { const a = ptrTags(c[1], name), b = ptrTags(c[2], name); return a && b && a | b }
+    return c[0] !== '__ptr_is' || c[1] !== name ? 0 : c[2][1] === PTR.MAP ? bitOf(K.MAP) : c[2][1] === PTR.SET ? bitOf(K.SET) : 0
+  }
   /** Push what the condition `c` proves when it is `when`. */
   const proves = (c, when) => {
     if (typeof c === 'string') { if (when) refineName(c, NOT_NULLISH); return }
@@ -6716,6 +6723,12 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
     if (op === '!') { proves(c[1], !when); return }
     if ((op === '(' || op === '()' && c.length === 2)) { proves(c[1], when); return }
     if ((op === '&&' && when) || (op === '||' && !when)) { proves(c[1], when); rewritten(c[2]); proves(c[2], when); return }
+    if (op === '__ptr_is' || op === '||' || op === '__eager||') {
+      let first = c
+      while (Array.isArray(first) && first[0] !== '__ptr_is') first = first[1]
+      const tags = Array.isArray(first) && typeof first[1] === 'string' ? ptrTags(c, first[1]) : 0
+      if (tags) { refineName(first[1], when ? tags : TAGS & ~tags); return }
+    }
     const tag = tagTestOf(c)
     if (tag !== null) {
       const key = keyOf(tag.read[1])

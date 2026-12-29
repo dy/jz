@@ -21,6 +21,9 @@ test('unreached: a function nothing runs leaves nothing of its text', () => {
       export const f = (x) => g.a(x)`,
     'a closure inside one never called': `const t = { on: (x) => x, off: (x) => { const inner = (y) => y + 'only-here'; return [x].map(inner) } }
       export const f = (x) => t.on(x)`,
+    'a method of a class, its name read of a Map by a computed key': `class P { constructor(x) { this.x = x } set(v) { this.x = v + 'only-here'; return this } }
+      const held = [], key = (x) => ['get', 'set'][x > 1 ? 1 : 0]
+      export const f = (x) => { held.push(new P(x), 'a', [1]); const m = new Map([['a', 3]]); m[key(x)].call(m, 'b', 9); return m.get('b') + JSON.stringify(held[0]) }`,
   }
   for (const [name, src] of Object.entries(rows)) for (const optimize of LEVELS) {
     is(jz(src, { optimize }).exports.f(3), oracle(src).f(3), `${name}, O${optimize}`)
