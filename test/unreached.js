@@ -104,3 +104,22 @@ test('unreached: a test of a class nothing makes is false, and one of a class ma
     for (let i = 0; i < 9; i++) is(f(i), want(i), `O${optimize}, ${i}`)
   }
 })
+
+test('unreached: a function kept under a key only the run knows stands: a conversion may read the key', () => {
+  // No call the summary follows names it, and the converters call it (compile/emit/to-primitive.js):
+  // its body was a trap where a class of the program converts itself.
+  const HELD = {
+    'an own store': (key, fn) => `const o = {}; o[K(${key})] = ${fn}`,
+    'an entry': (key, fn) => `const o = Object.fromEntries([[K(${key}), ${fn}]])`,
+    'an entry of a written key': (key, fn) => `const o = Object.fromEntries([[${key}, ${fn}]])`,
+  }
+  const USE = { text: ["'toString'", "() => 'S' + k", 'String(o)'], 'a sum of texts': ["'toString'", "() => 'S' + k", "o + '!'"], number: ["'valueOf'", '() => 40 + k', 'o * 2'], sum: ["'valueOf'", '() => 40 + k', 'o + 1'] }
+  for (const [held, h] of Object.entries(HELD)) for (const [use, [key, fn, read]] of Object.entries(USE)) {
+    const src = `class C { constructor(x) { this.x = x } toString() { return 'C' + this.x } valueOf() { return this.x } }
+      const names = [0, 1], K = (n) => names[0] ? 'other' : n
+      export const made = () => String(new C(1)) + (new C(2) + 1)
+      export const f = (k) => { ${h(key, fn)}; return ${read} }`
+    const want = oracle(src)
+    for (const optimize of LEVELS) { const got = jz(src, { optimize }).exports; is([got.f(3), got.made()], [want.f(3), want.made()], `${held}, ${use}, O${optimize}`) }
+  }
+})

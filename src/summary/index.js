@@ -2289,8 +2289,12 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
   const markOwn = (recv, name, v) => { noteOwn(ownNames, recv, name); if (!unknownKind(recv) || mayBeFunction(v)) noteOwn(ownCalled, recv, name) }
   const wildCells = new Set(), lostCells = []
   const mayBeFunction = (v) => hasTag(v, K.CLOSURE) && (tagOf(v) === K.CLOSURE || loose)
+  // (the functions kept under a key only the run knows, a language call's name for all that shows: `walkAll`)
+  const underKeys = new Set()
   const markWild = (recv, v) => {
-    if (!mayBeFunction(v) || unknownKind(recv)) return
+    if (!mayBeFunction(v)) return
+    if (tagOf(v) === K.CLOSURE && paramOf(v) !== UNKNOWN) for (const id of membersOf(paramOf(v))) underKeys.add(id)
+    if (unknownKind(recv)) return
     markOwn(recv, ANY_NAME, v)
     if ((recv & CELL_TAGS) === 0) return
     if (!celled(recv)) markOwn(recv & CELL_TAGS, LOST_NAME, v)
@@ -7617,6 +7621,9 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
     // (an accessor's slot escaped with its shape, loseShape: only data slots are left to a read)
     if (lostFieldsRead) for (const prop of byProp.keys()) if (lostFieldsRead & 2 || canonicalNumeric(prop)) escapeLostReads(prop)
     settleArgs()
+    // A conversion, an `await`, an iteration may read the key such a function is kept under: one that no call the walk
+    // follows ever reached is called there, if anywhere.
+    if (!changed) for (const id of underKeys) if (!reached.has(id)) escapeId(id)
     if (numsDeferred && !numsStrict && (!changed || !intervalsMoved)) { numsStrict = true; changed = true; for (const id of deferredCells) raiseNums(cell(id), null) }
     return changed
   }
