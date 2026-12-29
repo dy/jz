@@ -431,10 +431,11 @@ const eitherFact = (f, g) => {
  *
  * Returns the best `{ name, schemaIds, schemaSlots, accesses }`, or null. Nested closures are
  * excluded: they may run after the guarded branch and outlive its refinement. A receiver whose
- * layouts a test proved (`refs`, the branch's own, or an enclosing one) needs no guess.
+ * layouts a test proved (`refs`, the branch's own, or an enclosing one) or the summary names
+ * needs no guess: a guard among them would pick its own arm, and the body stand twice.
  */
 export function inferSchemaBranch(body, refs) {
-  const schemas = ctx.schema?.list
+  const schemas = ctx.schema?.list, view = ctx.summary?.at(ctx.func.current)
   if (!schemas?.length) return null
   const byName = new Map()
   walkAst(body, { enter: n => {
@@ -453,8 +454,8 @@ export function inferSchemaBranch(body, refs) {
     // when a single guard amortizes over multiple dynamic accesses.
     if (row.accesses < 2 || isReassigned(body, name)) continue
     if (ctx.schema.idOf?.(name) != null) continue
-    // (of the layouts a test left it: where all of them carry the fields there is nothing to guard)
-    const left = (refs.get(name) ?? ctx.func.refinements?.get(name))?.schemaIds
+    // (of the layouts it may have: where all of them carry the fields there is nothing to guard)
+    const left = (refs.get(name) ?? ctx.func.refinements?.get(name))?.schemaIds ?? view?.shapesOfExpr(name)
     const candidates = []
     for (let sid = 0; sid < schemas.length; sid++) {
       const schema = schemas[sid]

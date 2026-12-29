@@ -195,6 +195,36 @@ test('schema discriminant hint narrows one guard but preserves alien-schema fall
   is(f(1), 0, 'same tag on alien schema takes dynamic missing-field path')
 })
 
+test('schema speculation: a branch over a receiver of known layouts stands once', () => {
+  // The summary names every layout the receiver may have, and each holds the fields the branch reads: a
+  // guard among them would take its own arm, and the branch stand twice, a copy behind each answer.
+  const src = `
+    class Task { constructor(id, rank) { this.id = id; this.rank = rank; this.input = null; this.pending = false } }
+    const table = [new Task(0, 3), new Task(1, 4), null, new Task(3, 9)]
+    const put = (k, packet, low) => {
+      const t = table[k]
+      if (t === null) return -1
+      if (t.input === null) { t.input = packet; t.pending = true; if (t.rank > low) return t.id * 1000 + 7 }
+      return t.rank
+    }
+    const wide = (o, on) => { let s = 0; if (on) { s += o.r * o.k; s += o.r - o.k * 1001 } return s }
+    const some = (i) => i % 4 === 0 ? undefined : i % 4 === 1 ? { r: i, k: 1 } : i % 4 === 2 ? { r: i, k: 2, s: i * 2 } : { r: i + 1, k: 3, s: 1, t: 2 }
+    export const f = (n) => {
+      let s = 0
+      for (let i = 0; i < n; i++) {
+        s = (s * 31 + put(i & 3, { at: i }, i % 7) + wide(some(i), i % 4 !== 0)) | 0
+        if (i % 5 === 0) for (const t of table) if (t !== null) t.input = null
+      }
+      return s
+    }`
+  const want = oracle(src).f(50)
+  for (const optimize of levels(0, 2, 'size', 'speed')) is(run(src, { optimize }).f(50), want, `O${optimize}`)
+  if (belowOpt(2)) return
+  const w = compile(src, { wat: true, optimize: { level: 'speed', watr: false, sourceInline: false, inlineFns: false, poolFloats: false } })
+  for (const [name, mark] of [['put', 1000], ['wide', 1001]])
+    is((funcWat(w, name).match(new RegExp(`f64\\.const ${mark}\\b`, 'g')) || []).length, 1, `${name}: one copy of its branch`)
+})
+
 test('devirtSchemaReads: duplicate read of the same (receiver, prop) reuses one dispatch', () => {
   // The shapes-bench k=1/6 residual: two reads of `o.r` paid TWO full
   // sid-dispatch blocks. Two schemas carry r so the reads exercise dispatch

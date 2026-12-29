@@ -196,6 +196,7 @@
 - watr 5.13.10: a copy stays past the branch its loop leaves by (a loop at `optimize: 'size'` could answer its next round's value), a store a branch or a throw leaves with is kept.
 - watr 5.13.11: a large module's text is optimized in two thirds of the time (11.6 MB in 4.0 s where 5.8), a store whose local a `throw` carries is kept.
 - A function whose parameter holds a count or an array keeps its loop over the array when it is spliced into its caller: a moving average at the speed tier runs in 0.17 of its time (M4).
+- A branch that reads several fields of an object whose layouts the compiler knows is emitted once at the speed tier; a guard among those layouts stood ahead of two equal copies (src/compile/flow-types.js `inferSchemaBranch`).
 - Pair a pixel loop over Number counters again (`pairIterations`; src/optimize/vectorize/alias.js, index.js): blackhole runs 1.34 of V8's speed on an EPYC 7763 where 1.05.
 - Fold an index back into its range by branches (src/optimize/wrap-branches.js): a neighbourhood on a torus runs 0.72 of its time on an EPYC 9V45 and 0.90 on an EPYC 7763; lenia's frame 0.92 of V8's speed on a Xeon 6975P-C where 0.80.
 - Lead a cascade's outputs where its coefficients are read from memory (src/optimize/lead-chains.js): sosfilter runs 0.89 of its time on a Xeon 8573C, 0.92 on an EPYC 9V74, 1.05 on an EPYC 7763.
