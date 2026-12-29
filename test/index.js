@@ -135,6 +135,7 @@ const TESTS = [
   'reachability',
   'unreached',
   'held-atoms',
+  'quiet-reads',
   'reachability-mutants',
   'self-families',
   'interval-proof',

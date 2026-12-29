@@ -19,6 +19,8 @@ import {
   ANY, NUMBER, STRING, BOOL, BIGINT, NULLISH, orAbsent, plus, arith, typedStore, typedAux, typedCtorsOf, typedElemKind, typedMethodKind, logicalMask, selectKind, lengthTop,
   typedMade, DATA_VIEW, isCount, ARRAY_METHODS, FUNCTION_MEMBERS, OBJECT_PROTO_METHODS, objectProtoResult, refusesMethod, NUMBER_OPS, BOOL_OPS, bitOf, TAGS, NULL_BITS, outsideKind, emptySpreadKind, primArray, UNION_TAGS, builtinUnion, unionPart, primitiveLacks, ABSENT, canonicalNumeric, keyKind, BUILTIN_OWNERS, mayOwn, mayOwnHere, mayName, unknownKind } from './kind.js'
 const NO_LITERALS = new Set()
+// The names the keys that are no Number and no text spell.
+const ATOM_KEYS = ['undefined', 'null', 'true', 'false']
 // Names every object has from its prototype: a read of one is never undefined.
 const INHERITED = new Set(['constructor', 'hasOwnProperty', 'isPrototypeOf', 'propertyIsEnumerable', 'toString', 'toLocaleString', 'valueOf',
   '__defineGetter__', '__defineSetter__', '__lookupGetter__', '__lookupSetter__', '__proto__', 'length'])
@@ -1114,6 +1116,15 @@ export function summaryQueries(facts, internal = false) {
         const k = kindOfExpr(e), ids = tagOf(k) === K.CLOSURE && paramOf(k) !== UNKNOWN ? membersOf(paramOf(k)) : null
         if (ids?.some(id => closureProps.get(id)?.size > 0 || closureWild.has(id))) return true
         return (!ids || ids.some(id => escaped.has(id))) && [...ownNames.values()].some(tags => (tags & bitOf(K.CLOSURE)) !== 0)
+      },
+      // Whether a key `at` that is no index names nothing on the array or string `e`: a Number, a truth value or a
+      // missing one spells a number, "true", "false", "null" or "undefined", and no store of the program's put a
+      // property under any (none stays on a string).
+      missesKey: (e, at) => {
+        const k = core(kindOfExpr(e)), named = kindOfExpr(at) & TAGS
+        if (named === 0 || (named & ~(bitOf(K.NUMBER) | bitOf(K.BOOL) | NULL_BITS)) !== 0) return false
+        if (tagOf(k) === K.STRING) return true
+        return tagOf(k) === K.ARRAY && paramOf(k) !== UNKNOWN && numericPropsOf(k) === K.NONE && ATOM_KEYS.every(name => propOf(k, name) === K.NONE)
       },
       arrayNumericPropertiesAbsent: e => { const k = core(kindOfExpr(e)); return tagOf(k) === K.ARRAY && paramOf(k) !== UNKNOWN && numericPropsOf(k) === K.NONE },
       mayBeNullishExpr: e => { const k = kindOfExpr(e); return hasTag(k, K.NULLISH) || hasTag(k, K.ABSENT) },

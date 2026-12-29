@@ -1082,6 +1082,8 @@ export default (ctx) => {
           setup.push(['local.set', `$${key}`, hull ? asI32(emit(idx)) : storedValue(idx)])
           if (hull) keyHull = new Map([[key, { val: VAL.NUMBER, rlo: hull[0], rhi: hull[1] }]])
           else if (keyType) ctx.func.localValTypesOverlay.set(key, presentNumber ? NUMBER : keyType)
+          // (the summary answers for the captured key as for the expression too)
+          scope?.alias(key, idx, false)
         }
         // A name a statement of this block already checked is present (dispatch.js
         // emitBlockBody); the block emitter holds a name checked here present past it.
@@ -1103,7 +1105,7 @@ export default (ctx) => {
         result = withRefinements(keyHull, key, () => direct
           ? withRefinements(new Map([[arr, { val: directArray ? VAL.ARRAY : VAL.TYPED, notNullish: true }]]), key, () => ctx.core.emit['[]'](arr, key, directArray ? node : null))
           : ctx.core.emit['[]'](h, key, node))
-      } finally { if (!direct) scope?.unalias(h) }
+      } finally { if (!direct) scope?.unalias(h); if (key !== idx) scope?.unalias(key) }
       // (a word the read through the name answers stays one: an element of a dense array of words)
       const word = directArray && result?.type === 'i32'
       const wrapped = behind(setup, word ? result : asF64(result))
@@ -1129,7 +1131,11 @@ export default (ctx) => {
       ctx.func.localValTypesOverlay.set(key, VAL.STRING)
       return typed(['block', ['result', 'f64'], ...setup, asF64(ctx.core.emit['[]'](arr, key))], 'f64')
     }
-    const useRuntimeKeyDispatch = !numericKey && keyType !== VAL.STRING
+    // A key that names an element or nothing: what is no index, a missing value's box or a truth value's among them,
+    // reads as -1, past every length. It takes a Number's paths, but for the proofs that ask its range.
+    const missesKey = !numericKey && scope?.missesKey(arr, idx) === true
+    const elementOnly = numericKey || missesKey
+    const useRuntimeKeyDispatch = !elementOnly && keyType !== VAL.STRING
     // A proven count/histogram dictionary stores only each value's observable
     // ToInt32 bits. All reads were proven bitwise-coerced, so wrap the standard
     // hash lookup's low word directly (missing undefined has low word zero).
@@ -1239,7 +1245,7 @@ export default (ctx) => {
     // rejected at an evidence-free boundary; internal constructors set their
     // own specialized demand flags.
     if (vt == null) {
-      if (!numericKey) {
+      if (!elementOnly) {
         ctx.module.include('typedarray')
         setLinkDemand('typedProperties')
       }
@@ -1263,7 +1269,7 @@ export default (ctx) => {
     // (the size tier keeps the one call: the plain arm below is a copy of a
     // computed read at every such site)
     const lean = !!ctx.transform.optimize?.leanRuntime
-    if (!strictCode() && methodReader?.active && !numericKey && (vt === VAL.MAP || vt === VAL.SET || vt == null && lean))
+    if (!strictCode() && methodReader?.active && !elementOnly && (vt === VAL.MAP || vt === VAL.SET || vt == null && lean))
       return emit(['()', methodReader.name, [',', arr, idx]])
     // A receiver of no known kind asks the reader of collection method values
     // only where it is a Map or a Set: an array's, a typed array's or an
@@ -1271,7 +1277,7 @@ export default (ctx) => {
     // can, where the reader's call, its own tests and its generic read stood
     // before every such read (a compiler's AST walk, a byte table by a key of
     // no proven kind).
-    if (!strictCode() && methodReader?.active && !numericKey && vt == null && !plainComputed && !lean) {
+    if (!strictCode() && methodReader?.active && !elementOnly && vt == null && !plainComputed && !lean) {
       const r = temp('bcr'), k = temp('bck'), rG = typed(['local.get', `$${r}`], 'f64')
       holds(r, arr)
       const collection = ['i32.or', ptrTypeEq(rG, PTR.MAP), ptrTypeEq(rG, PTR.SET)]
@@ -1295,7 +1301,7 @@ export default (ctx) => {
     // 26,813 locals, of 14 more than wasm takes).
     const va = emit(arr)
     let viIR = null
-    const vi = () => viIR ??= emitIndex(idx)
+    const vi = () => viIR ??= missesKey ? keyIndex(storedValue(idx)) : emitIndex(idx)
     const ptrExpr = asF64(numberCarrierIR(arr, va))
     // Unknown property receivers can be host objects, just as for dot reads.
     // Numeric element paths do not request this fallback.
@@ -1364,11 +1370,11 @@ export default (ctx) => {
     // A receiver that is an array where it is present (`params.state`, held
     // or not yet): a nullish one throws as the read would, a present one
     // reads as a proven array.
-    const presentArray = vt == null && rep?.presentVal === VAL.ARRAY && numericKey && !ctx.func.boxed?.has(arr) && !ctx.transform.optimize?.leanRuntime
+    const presentArray = vt == null && rep?.presentVal === VAL.ARRAY && elementOnly && !ctx.func.boxed?.has(arr) && !ctx.transform.optimize?.leanRuntime
     // an index proven inside the length (type/canonical-bounds.js arrIdxInBounds) reads the cell alone
     // (or one the summary holds inside the length, summary/query.js presentArrayRead)
     const summaryPresent = node != null && ctx.summary?.at(ctx.func.current)?.presentArrayRead?.(node) === true
-    const inBounds = summaryPresent || arrIdxInBounds(ctx, arr, idx)
+    const inBounds = !missesKey && (summaryPresent || arrIdxInBounds(ctx, arr, idx))
     // a cell the summary holds free of holes (no construction of a count left unfilled, no store past the count) reads without the tomb test
     const elemKind = typeof arr === 'string' ? ctx.summary?.at(ctx.func.current)?.elemKindOf(arr) : null
     const holeFree = elemKind != null && elemKind !== 0 && !hasTag(elemKind, K.ABSENT)
@@ -1652,7 +1658,7 @@ export default (ctx) => {
       // inline, so watr hoists the loop-invariant len load and CSEs the base — the
       // residual cost is a single (predictable) compare per access, not a call. Skipping
       // the check would read raw memory for OOB indices (e.g. `a[1]` on a length-1 array).
-      if (keyIsNum) {
+      if (elementOnly) {
         const index = vi(), idxI32 = tempI32('ai')
         // The read is a receiver whose consumer throws on a missing value
         // (the nullable paths above): the miss arm throws here instead.
@@ -1705,14 +1711,14 @@ export default (ctx) => {
         if (nums || raw) { rd.checkedNumRead = true; rd.numberArmsCanonical = true }
         return holeNumberRead(rd, holeNumber)
       }
-      const index = useRuntimeKeyDispatch && !keyIsNum ? null : vi(), baseTmp = temp()
+      const index = useRuntimeKeyDispatch ? null : vi(), baseTmp = temp()
       // A present Number keeps the element path; boxed keys need ToPropertyKey.
       // The element path is the checked load above, in line and spelled the same
       // (a key that is no index reads as -1, past every length). Its base is the
       // receiver's after the key ran, as any read's: a key that may rebind the
       // receiver's name left a held value here (`changing`, at the top). The
       // size tier calls the read.
-      if (useRuntimeKeyDispatch && !keyIsNum)
+      if (useRuntimeKeyDispatch)
         return typed(['block', ['result', 'f64'],
           ['local.set', `$${baseTmp}`, ptrExpr],
           emitDynamicKeyDispatch(typed(['local.get', `$${baseTmp}`], 'f64'), keyExpr => {

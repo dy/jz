@@ -362,9 +362,10 @@ export function analyzeFuncForEmit(func, programFacts) {
   // A temp holding a field's pointer names the field it was read from: a push
   // that moves the array rebinds the field too (module/array.js `.push`).
   const fieldCaches = ctx.func.fieldCaches = new Map()
-  const cacheName = read => {
-    const name = freshCseName()
-    summary?.alias(name, read, false)
+  // (a name bound in a closure's body is read by that closure's own view of the summary)
+  const cacheName = (read, closure) => {
+    const name = freshCseName();
+    (closure === undefined ? summary : ctx.summary?.at(closure[1]))?.alias(name, read, false)
     if (read[0] === '[]') cseReads.push([name, read])
     else {
       fieldCaches.set(name, read)

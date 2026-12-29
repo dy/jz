@@ -217,7 +217,8 @@ const storeLeaves = (storageOf, disjointArrays, F) => {
  * @param storageOf   (name, read?) => the receiver's typed constructor (`new.Float64Array`, a
  *                    `….view` suffix for a view), ARRAY, UNTYPED, or null when unknown.
  *                    With a read node, null also rejects a value its temp cannot represent.
- * @param freshName   (value) => string — unique temp local name for the cached value
+ * @param freshName   (value, closure) => string — unique temp local name for the cached value, bound in
+ *                    the body of `closure`, the nearest arrow the statements stand in (undefined: `body`'s own)
  * @param isNumeric   (node) => boolean — payload is Number, possibly absent
  * @param isReadonlyCall (callNode) => boolean — the callee writes no storage that exists before
  *                    the call (frame-effects.js), so cached loads survive it
@@ -255,7 +256,7 @@ export function cseLoads(body, storageOf, freshName, isNumeric, isReadonlyCall =
   }
 
   // Process the statement list of a `[';', …]` node (children [1..]).
-  const runSeq = (seq) => {
+  const runSeq = (seq, closure) => {
     // key → { arr, ctor, idxNode, read (the first occurrence's node), idxVars, firstStmt, occ: [{ parent, idx, numeric }] }
     const avail = new Map()
     // A bound-once receiver can hold an already available array element.
@@ -458,7 +459,7 @@ export function cseLoads(body, storageOf, freshName, isNumeric, isReadonlyCall =
     for (const e of shared) {
       if (e.field != null) {
         // The statement evaluates this read first: a declaration before it holds the value.
-        const read = ['.', e.arr, e.field], temp = freshName(read)
+        const read = ['.', e.arr, e.field], temp = freshName(read, closure)
         inserts.push({ at: e.firstStmt, order: e.order, binding: ['const', ['=', temp, read]] })
         for (const o of e.occ) o.parent[o.idx] = temp
         continue
@@ -467,7 +468,7 @@ export function cseLoads(body, storageOf, freshName, isNumeric, isReadonlyCall =
       const read = e.read, allNumeric = e.occ.every(o => o.numeric)
       // A load every use of which is a bitwise operand holds its word: ToInt32 of
       // ToInt32 is the one, so the uses read it as they read the Number, converted once.
-      const cached = e.occ.every(o => o.word) ? ['|', read, [null, 0]] : allNumeric ? ['u+', read] : read, temp = freshName(cached)
+      const cached = e.occ.every(o => o.word) ? ['|', read, [null, 0]] : allNumeric ? ['u+', read] : read, temp = freshName(cached, closure)
       // Declare storage before the statement, but evaluate the load exactly at
       // its first occurrence, after preceding operands and their effects.
       // The first load dominates every use; the initializer is unobservable.
@@ -487,7 +488,11 @@ export function cseLoads(body, storageOf, freshName, isNumeric, isReadonlyCall =
   }
 
   // Walk to every `[';', …]` sequence; run CSE on each, then recurse into its (now-rewritten) stmts.
-  walkAst(body, { enter: n => { if (n[0] === ';') runSeq(n) } })
+  const closures = []
+  walkAst(body, {
+    enter: n => { if (n[0] === '=>') closures.push(n); else if (n[0] === ';') runSeq(n, closures[closures.length - 1]) },
+    exit: n => { if (n[0] === '=>') closures.pop() },
+  })
   return eliminated
 }
 

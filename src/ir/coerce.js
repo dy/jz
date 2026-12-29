@@ -14,7 +14,7 @@ import { ctx, inc, PTR, LAYOUT, OPTF } from '../ctx.js'
 import { ERR_CLASS_NAMES, ERR } from '../../err-codes.js'
 import { ptrBits, i64Hex, OBJECT_SCHEMA_HI_MASK, objectSchemaGuardHex } from '../../layout.js'
 import { VAL, repOf, numericStorage, mayBeUndefined, intCertainOf } from '../reps.js'
-import { valTypeOf, censusMaybeUndefined, censusMaybeUndefinedKind, numericDenied, boolTagged, mixedBoolKind, payloadFree, hasAmbiguousBoolMerge, isPresentNumber } from '../kind.js'
+import { valTypeOf, censusMaybeUndefined, censusMaybeUndefinedKind, numericDenied, payloadFree, hasAmbiguousBoolMerge, isPresentNumber } from '../kind.js'
 import { intExprRange } from '../static.js'
 import { K, bitOf, hasTag, tagOf, NULL_BITS, TAGS, NUMBER_OPS } from '../summary/kind.js'
 import { COMPOUND_NUMERIC_OPS } from '../kind-traits.js'
@@ -225,21 +225,22 @@ export const missToNaN = (v) => {
 const nullishNumber = (v) => !Array.isArray(v) || v[0] !== 'f64.const' ? null
   : v[1] === `nan:${UNDEF_NAN}` ? typed(['f64.const', 'nan'], 'f64') : v[1] === `nan:${NULL_NAN}` ? typed(['f64.const', 0], 'f64') : null
 
-/** ToNumber for a runtime value that is a Number or an atom (a closure's
- *  result in a program without `__to_num`): true→1, false/null→0, any other
- *  NaN-box→NaN, a real number itself. `valIR` is duplicated (a local read). */
-export const coerceAtomsToNum = (valIR) => {
+/** ToNumber for a runtime value that is a Number or an atom: true→1,
+ *  false/null→0, any other NaN-box→NaN, a real number itself. `truth`: it may
+ *  be a truth value. `valIR` is duplicated (a local read). */
+export const coerceAtomsToNum = (valIR, truth = true) => {
   const atom = nullishNumber(valIR)
   if (atom) return atom
   const bits = () => ['i64.reinterpret_f64', cloneIR(valIR)]
   return typed(['if', ['result', 'f64'],
     ['f64.eq', cloneIR(valIR), cloneIR(valIR)],
     ['then', cloneIR(valIR)],
-    ['else', ['select',
-      ['f64.const', 1],
-      ['select', ['f64.const', 0], ['f64.const', 'nan'],
-        ['i32.or', ['i64.eq', bits(), ['i64.const', FALSE_NAN]], ['i64.eq', bits(), ['i64.const', NULL_NAN]]]],
-      ['i64.eq', bits(), ['i64.const', TRUE_NAN]]]]], 'f64')
+    ['else', !truth ? ['select', ['f64.const', 0], ['f64.const', 'nan'], ['i64.eq', bits(), ['i64.const', NULL_NAN]]]
+      : ['select',
+        ['f64.const', 1],
+        ['select', ['f64.const', 0], ['f64.const', 'nan'],
+          ['i32.or', ['i64.eq', bits(), ['i64.const', FALSE_NAN]], ['i64.eq', bits(), ['i64.const', NULL_NAN]]]],
+        ['i64.eq', bits(), ['i64.const', TRUE_NAN]]]]], 'f64')
 }
 
 /** String payloads need only the possible sentinel spellings. The caller
@@ -290,6 +291,7 @@ const heapToNum = (vt, v) => {
 const fallsBackPresent = (n) => Array.isArray(n) && (n[0] === '||' || n[0] === '??') && n.length === 3 &&
   (Array.isArray(n[2]) && (n[2][0] == null && n[2].length === 2 && n[2][1] != null || n[2][0] === 'str') || fallsBackPresent(n[2]))
 
+const NUMBER_OR_ATOM = bitOf(K.NUMBER) | bitOf(K.BOOL) | NULL_BITS
 export function toNumF64(node, v, word = false) {
   // Source literals stay constant even when emit interns their sentinel in
   // a global. Recognize them before asking whether a runtime helper is loaded.
@@ -486,22 +488,19 @@ export function toNumF64(node, v, word = false) {
     (v[0] === 'call' && typeof v[1] === 'string' && v[1].startsWith('$math.')) ||
     ((v[0] === 'block' || v[0] === 'if') && isNumericIR(v))
   )) return v
-  // A possible nonnumeric value still converts when no earlier proof applied.
-  // The summary decides between full ToNumber and a fold of nullish/boolean
-  // atoms; a demand for numeric use alone says nothing about stored values.
-  const atoms = !ctx.core.stdlib['__to_num'] && ctx.summary != null &&
-    (typeof node === 'string' ? boolTagged(node) : mixedBoolKind(ctx.summary.at(ctx.func.current).kindOfExpr(node)))
-  if (!ctx.core.stdlib['__to_num'] && ctx.summary) {
-    const k = ctx.summary.at(ctx.func.current).kindOfExpr(node)
-    const nonNumeric = k & ~(bitOf(K.NUMBER) | bitOf(K.BOOL) | NULL_BITS) & TAGS
-    // Numeric use does not prove numeric storage: a Number/object union
-    // still invokes valueOf, even if every read asks for a number.
-    if (nonNumeric !== 0) ctx.module.include('number')
-    else if (atoms || numericDenied(node) && (k & (bitOf(K.BOOL) | NULL_BITS)) !== 0) {
-      const t = temp('atom')
-      return typed(['block', ['result', 'f64'], ['local.set', `$${t}`, asF64(v)], coerceAtomsToNum(typed(['local.get', `$${t}`], 'f64'))], 'f64')
-    }
+  // A value the summary holds to a Number, a truth value or a missing one has no
+  // text to read and no method to ask: it converts where it stands, with no call,
+  // so the code around it allocates nothing by it (no frame, no release).
+  const kinds = readKind & TAGS
+  if (kinds !== 0 && (kinds & ~NUMBER_OR_ATOM) === 0) {
+    if (word && (kinds & bitOf(K.BOOL)) === 0) return asF64(asStored(v))
+    const t = temp('atom')
+    return typed(['block', ['result', 'f64'], ['local.set', `$${t}`, asF64(v)],
+      coerceAtomsToNum(typed(['local.get', `$${t}`], 'f64'), (kinds & bitOf(K.BOOL)) !== 0)], 'f64')
   }
+  // Numeric use does not prove numeric storage: a Number/object union still
+  // invokes valueOf, even if every read asks for a number.
+  if (kinds !== 0 && !ctx.core.stdlib['__to_num']) ctx.module.include('number')
   if (!ctx.core.stdlib['__to_num']) {
     // No full ToNumber helper loaded — the program provably has no strings.
     // A nullish *literal* still coerces (null→+0, undefined→NaN) — fold it

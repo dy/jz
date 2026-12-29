@@ -129,7 +129,8 @@ test('missing key: a present Number reads its element in line', () => {
 
 // (the size tier keeps the helpers functions: a program that holds raw Numbers in an array links this one)
 test('missing key: the helper\'s element tests its hole itself', () => {
-  const cell = funcWat(wat(built('push'), { optimize: 'size' }), '__arr_cell')
+  // (by a key of any kind: one that is a Number or missing names an element or nothing, and asks no helper)
+  const cell = funcWat(wat(`${built('push')}\nexport let any = (k) => a[k]`, { optimize: 'size' }), '__arr_cell')
   ok(cell.startsWith('(func'), 'the program links the helper')
   ok(!/\bcall\b/.test(cell), 'which calls nothing')
 })
