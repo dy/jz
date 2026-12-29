@@ -28,7 +28,11 @@ const init = (a, b) => {
 
 const runKernel = (a, b) => {
   let h = 0x811c9dc5 | 0
-  for (let i = 0; i < N_ITERS; i++) h = mix(h, dot(a, b) | 0)
+  // Each pass reads what the one before left: it cannot be taken once for all.
+  for (let i = 0; i < N_ITERS; i++) {
+    a[0] = h & 7
+    h = mix(h, dot(a, b) | 0)
+  }
   return h >>> 0
 }
 

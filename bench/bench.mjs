@@ -2080,6 +2080,9 @@ const REFERENCE_CHECKSUMS = {
   // two of nish's benchmark programs (amritk/nish bench/<name>.ts at 0.70.0): node 25,
   // deno, bun, the jsc shell and jz agree on each, spectral at single precision
   spectral: 1590348307, treesum: 557937103,
+  // each pass writes a value of the running hash into the first element, so none is taken
+  // once for all: native C, Rust, Go and Zig, node 25, deno, bun, AssemblyScript, MoonBit and jz agree
+  dotprod: 3407563844, poly: 4243140248,
 }
 // The self-compile case checksums the bytes the compiler under test emits, so
 // every codegen change moves its answer and no stored checksum can be its
@@ -2093,7 +2096,7 @@ const SOURCE_ORACLE = new Set(['jz'])
 const ALL_SOURCE_ORACLE = process.env.JZ_BENCH_ORACLE === 'source'
 // A case whose source changed its checksum: its pinned reference wins over the one an
 // earlier dataset stored under the old hash, until a reference run stores the new one.
-const REPINNED = new Set(['deltae', 'colorconv', 'colorlch', 'colorlog', 'colorpq'])
+const REPINNED = new Set(['deltae', 'colorconv', 'colorlch', 'colorlog', 'colorpq', 'dotprod', 'poly'])
 const sourceOracle = c => {
   const r = runProc([process.execPath, join(LIB, 'run-v8.mjs'), c.js], { env: { ...process.env, JZ_BENCH_PASSES: 'first' } })
   if (r.error) console.log(`[oracle] ${c.id} FAIL: ${r.error}`)

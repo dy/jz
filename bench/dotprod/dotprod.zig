@@ -44,10 +44,12 @@ fn dot(a: []const f64, b: []const f64) f64 {
     return s;
 }
 
-fn runKernel(a: []const f64, b: []const f64) u32 {
+fn runKernel(a: []f64, b: []const f64) u32 {
     var h: u32 = 0x811c9dc5;
     var i: usize = 0;
     while (i < N_ITERS) : (i += 1) {
+        // Each pass reads what the one before left: it cannot be taken once for all.
+        a[0] = @as(f64, @floatFromInt(h & 7));
         h = mix(h, @as(u32, @bitCast(@as(i32, @intFromFloat(dot(a, b))))));
     }
     return h;

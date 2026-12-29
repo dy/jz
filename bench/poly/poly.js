@@ -20,7 +20,10 @@ const init = (f64, i32) => {
 
 const runKernel = (f64, i32) => {
   let h = 0x811c9dc5 | 0
+  // Each pass reads what the one before left: it cannot be taken once for all.
   for (let i = 0; i < N_ITERS; i++) {
+    f64[0] = (h & 255) * 0.25
+    i32[0] = h & 1023
     const a = sum(f64)
     const b = sum(i32)
     h = mix(h, a | 0)

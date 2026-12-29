@@ -19,6 +19,9 @@ fn init(f: f64[:], n: i32[:]) {
 fn run_kernel(f: f64[:], n: i32[:]) -> u32 {
     var h: u32 = 0x811c9dc5;
     for i in N_ITERS {
+        // Each pass reads what the one before left: it cannot be taken once for all.
+        f[0] = (h & 255) as f64 * 0.25;
+        n[0] = (h & 1023) as i32;
         let a = sum(f);
         let b = sum(n);
         h = mix(h, a as i64 as! u32);

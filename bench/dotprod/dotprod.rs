@@ -40,9 +40,11 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
     s
 }
 
-fn run_kernel(a: &[f64], b: &[f64]) -> u32 {
+fn run_kernel(a: &mut [f64], b: &[f64]) -> u32 {
     let mut h = 0x811c_9dc5u32;
     for _ in 0..N_ITERS {
+        // Each pass reads what the one before left: it cannot be taken once for all.
+        a[0] = (h & 7) as f64;
         h = mix(h, dot(a, b) as i32 as u32);
     }
     h
@@ -54,12 +56,12 @@ fn main() {
     init(&mut a, &mut b);
 
     let mut cs = 0u32;
-    for _ in 0..N_WARMUP { cs = run_kernel(&a, &b); }
+    for _ in 0..N_WARMUP { cs = run_kernel(&mut a, &b); }
 
     let mut samples = [0.0; N_RUNS];
     for sample in &mut samples {
         let t0 = Instant::now();
-        cs = run_kernel(&a, &b);
+        cs = run_kernel(&mut a, &b);
         *sample = t0.elapsed().as_secs_f64() * 1000.0;
     }
 

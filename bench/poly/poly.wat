@@ -68,6 +68,7 @@
   ;; Hot loop: N_ITERS rounds, each mixes both sums into FNV-1a accumulator.
   ;; matches poly.js:
   ;;   for i in 0..N_ITERS:
+  ;;     f64[0] = (h & 255) * 0.25; i32[0] = h & 1023
   ;;     h = mix(h, sumF64(f64) | 0)
   ;;     h = mix(h, sumI32(i32) | 0)
   (func (export "runKernel")
@@ -79,6 +80,10 @@
     (block $exit
       (loop $top
         (br_if $exit (i32.ge_s (local.get $r) (local.get $iters)))
+        ;; each pass reads what the one before left: it cannot be taken once for all
+        (f64.store (local.get $f64Ptr)
+          (f64.mul (f64.convert_i32_u (i32.and (local.get $h) (i32.const 255))) (f64.const 0.25)))
+        (i32.store (local.get $i32Ptr) (i32.and (local.get $h) (i32.const 1023)))
         ;; h = mix(h, (f64 sum) | 0)
         (local.set $h
           (i32.mul

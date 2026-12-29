@@ -53,6 +53,9 @@ func sumI32(xs []int32) int32 {
 func runKernel(f64 []float64, i32 []int32) uint32 {
 	h := uint32(0x811c9dc5)
 	for i := 0; i < nIters; i++ {
+		// Each pass reads what the one before left: it cannot be taken once for all.
+		f64[0] = float64(h&255) * 0.25
+		i32[0] = int32(h & 1023)
 		h = mix(h, uint32(sumF64(f64)))
 		h = mix(h, uint32(sumI32(i32)))
 	}

@@ -50,6 +50,8 @@ func dot(a, b []float64) float64 {
 func runKernel(a, b []float64) uint32 {
 	h := uint32(0x811c9dc5)
 	for i := 0; i < nIters; i++ {
+		// Each pass reads what the one before left: it cannot be taken once for all.
+		a[0] = float64(h & 7)
 		h = mix(h, uint32(int32(dot(a, b))))
 	}
 	return h

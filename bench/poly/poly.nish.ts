@@ -27,6 +27,9 @@ const init = (f64: f64[], i32: i32[]): void => {
 const runKernel = (f64: f64[], i32: i32[]): u32 => {
   let h: u32 = 0x811c9dc5
   for (let i = 0; i < N_ITERS; i++) {
+    // Each pass reads what the one before left: it cannot be taken once for all.
+    f64[0] = toF64(h & 255) * 0.25
+    i32[0] = toI32(h & 1023)
     const a = sum(f64)
     const b = sum(i32)
     h = mix(h, toU32(toI32(a)))

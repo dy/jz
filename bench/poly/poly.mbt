@@ -35,6 +35,9 @@ fn sum_i32(xs : Array[Int]) -> Int {
 fn run_kernel(f64s : Array[Double], i32s : Array[Int]) -> UInt {
   let mut h : UInt = 0x811c9dc5
   for _i in 0..<n_iters {
+    // Each pass reads what the one before left: it cannot be taken once for all.
+    f64s[0] = (h & 255).to_double() * 0.25
+    i32s[0] = (h & 1023).reinterpret_as_int()
     h = mix_u32(h, sum_f64(f64s).to_int().reinterpret_as_uint())
     h = mix_u32(h, sum_i32(i32s).reinterpret_as_uint())
   }

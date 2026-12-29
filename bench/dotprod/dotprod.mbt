@@ -27,6 +27,8 @@ fn dot(a : Array[Double], b : Array[Double]) -> Double {
 fn run_kernel(a : Array[Double], b : Array[Double]) -> UInt {
   let mut h : UInt = 0x811c9dc5
   for _i in 0..<n_iters {
+    // Each pass reads what the one before left: it cannot be taken once for all.
+    a[0] = (h & 7).to_double()
     h = mix_u32(h, dot(a, b).to_int().reinterpret_as_uint())
   }
   h

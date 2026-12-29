@@ -32,6 +32,8 @@ function init(a: Float64Array, b: Float64Array): void {
 function runKernel(a: Float64Array, b: Float64Array): u32 {
   let h: u32 = 0x811c9dc5
   for (let i = 0; i < N_ITERS; i++) {
+    // Each pass reads what the one before left: it cannot be taken once for all.
+    unchecked(a[0] = <f64>(h & 7))
     h = (h ^ <u32>(<i32>dot(a, b))) * 0x01000193
   }
   return h

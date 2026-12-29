@@ -41,9 +41,12 @@ fn sum_i32(xs: &[i32]) -> i32 {
     s
 }
 
-fn run_kernel(f64: &[f64], i32: &[i32]) -> u32 {
+fn run_kernel(f64: &mut [f64], i32: &mut [i32]) -> u32 {
     let mut h = 0x811c_9dc5u32;
     for _ in 0..N_ITERS {
+        // Each pass reads what the one before left: it cannot be taken once for all.
+        f64[0] = (h & 255) as f64 * 0.25;
+        i32[0] = (h & 1023) as i32;
         h = mix(h, sum_f64(f64) as u32);
         h = mix(h, sum_i32(i32) as u32);
     }
@@ -56,12 +59,12 @@ fn main() {
     init(&mut f64, &mut i32);
 
     let mut cs = 0u32;
-    for _ in 0..N_WARMUP { cs = run_kernel(&f64, &i32); }
+    for _ in 0..N_WARMUP { cs = run_kernel(&mut f64, &mut i32); }
 
     let mut samples = [0.0; N_RUNS];
     for sample in &mut samples {
         let t0 = Instant::now();
-        cs = run_kernel(&f64, &i32);
+        cs = run_kernel(&mut f64, &mut i32);
         *sample = t0.elapsed().as_secs_f64() * 1000.0;
     }
 

@@ -24,9 +24,11 @@ static void init(double* a, double* b) {
   }
 }
 
-static uint32_t run_kernel(const double* a, const double* b) {
+static uint32_t run_kernel(double* a, const double* b) {
   uint32_t h = 0x811c9dc5u;
   for (int i = 0; i < N_ITERS; i++) {
+    // Each pass reads what the one before left: it cannot be taken once for all.
+    a[0] = (double)(h & 7);
     h = mix_u32(h, (uint32_t)(int32_t)dot(a, b));
   }
   return h;

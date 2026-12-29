@@ -39,6 +39,9 @@ function init(f64: Float64Array, i32: Int32Array): void {
 function runKernel(f64: Float64Array, i32: Int32Array): u32 {
   let h: u32 = 0x811c9dc5
   for (let i = 0; i < N_ITERS; i++) {
+    // Each pass reads what the one before left: it cannot be taken once for all.
+    unchecked(f64[0] = <f64>(h & 255) * 0.25)
+    unchecked(i32[0] = h & 1023)
     const a = sumF64(f64)
     const b = sumI32(i32)
     h = (h ^ <u32>(<i32>a)) * 0x01000193

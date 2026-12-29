@@ -25,9 +25,12 @@ static void init(double* f64, int32_t* i32) {
   }
 }
 
-static uint32_t run_kernel(const double* f64, const int32_t* i32) {
+static uint32_t run_kernel(double* f64, int32_t* i32) {
   uint32_t h = 0x811c9dc5u;
   for (int i = 0; i < N_ITERS; i++) {
+    // Each pass reads what the one before left: it cannot be taken once for all.
+    f64[0] = (double)(h & 255) * 0.25;
+    i32[0] = (int32_t)(h & 1023);
     h = mix_u32(h, (uint32_t)(int)sum_f64(f64));
     h = mix_u32(h, (uint32_t)sum_i32(i32));
   }

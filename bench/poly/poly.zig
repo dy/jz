@@ -41,10 +41,13 @@ fn sumI32(xs: []const i32) i32 {
     return s;
 }
 
-fn runKernel(f64s: []const f64, i32s: []const i32) u32 {
+fn runKernel(f64s: []f64, i32s: []i32) u32 {
     var h: u32 = 0x811c9dc5;
     var i: usize = 0;
     while (i < N_ITERS) : (i += 1) {
+        // Each pass reads what the one before left: it cannot be taken once for all.
+        f64s[0] = @as(f64, @floatFromInt(h & 255)) * 0.25;
+        i32s[0] = @as(i32, @intCast(h & 1023));
         h = mix(h, @as(u32, @bitCast(@as(i32, @intFromFloat(sumF64(f64s))))));
         h = mix(h, @as(u32, @bitCast(sumI32(i32s))));
     }

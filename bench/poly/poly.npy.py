@@ -32,6 +32,9 @@ def init(f64, i32):
 def run_kernel(f64, i32):
     h = 0x811C9DC5
     for _ in range(N_ITERS):
+        # Each pass reads what the one before left: it cannot be taken once for all.
+        f64[0] = (h & 255) * 0.25
+        i32[0] = h & 1023
         a = int(np.sum(f64))
         b = int(np.sum(i32))
         h = mix(h, a)

@@ -23,7 +23,11 @@ fn init(a: f64[:], b: f64[:]) {
 
 fn run_kernel(a: f64[:], b: f64[:]) -> u32 {
     var h: u32 = 0x811c9dc5;
-    for i in N_ITERS { h = mix(h, dot(a, b) as i64 as! u32); }
+    // Each pass reads what the one before left: it cannot be taken once for all.
+    for i in N_ITERS {
+        a[0] = (h & 7) as f64;
+        h = mix(h, dot(a, b) as i64 as! u32);
+    }
     return h;
 }
 
