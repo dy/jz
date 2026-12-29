@@ -896,3 +896,27 @@ test('call release: dropped short-circuit stores do not retain scratch frames', 
     if (order === 4) is(growth(memory, () => e.run(7)), 0, 'the discarded store is no escape')
   }
 })
+
+test('call release: a value kept ahead of a caught throw stands after the frame', () => {
+  // The callee's throw leaves the escape flag at the lowest it stood, for the handler to
+  // take: a body that had read that one as it was entered gave back what it had just kept.
+  const throwing = `const g = (i) => { const t = [i, i + 1, i + 2]; if (i > 1e9) log[0] = t; if (t[2] > 1) throw t[1]; return t[0] }
+      const churn = () => { let s = 0; for (let i = 0; i < 40; i++) { const q = [i, i, i, i, i, i, i, i]; s += q[i & 7] } return s }`
+  for (const [form, src] of Object.entries({
+    loop: `const keep = [null], log = [null]
+      ${throwing}
+      export const f = (n) => { let s = 0; keep[0] = { a: [n, n + 1, n + 2, n + 3] }; for (let i = 0; i < 4; i++) { try { s += g(i + n) } catch (e) { s += 1 } } return s }
+      export const h = () => churn() + keep[0].a[0] * 1000 + keep[0].a[3]`,
+    twice: `let keep = null; const log = [null]
+      ${throwing}
+      const k = (n) => { let s = 0; const u = [n, n]; keep = { a: [n, n + 1, n + 2, n + 3] }; try { s += g(n) } catch (e) { s += 1 } try { s += g(n + 1) } catch (e) { s += 1 } return s + u[0] }
+      export const f = (n) => k(n) + churn()
+      export const h = () => churn() + keep.a[0] * 1000 + keep.a[3]`,
+  })) for (const optimize of levels(0, 1, 2, 3, 'size')) {
+    const want = oracle(src), { exports } = jz(src, { optimize })
+    for (const n of [5, 7]) {
+      is(exports.f(n), want.f(n), `${form} O${optimize}: f(${n})`)
+      is(exports.h(), want.h(), `${form} O${optimize}: what f(${n}) kept`)
+    }
+  }
+})
