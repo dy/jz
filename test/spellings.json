@@ -38,10 +38,10 @@
   "kernel/callbackNest/forEach/speed": {"ops":25748},
   "kernel/callbackNest/forEach in for-of/2": {"simd":"lost"},
   "kernel/callbackNest/forEach in for-of/speed": {"simd":"lost"},
-  "kernel/callbackNest/reduce in reduce/2": {"ops":96},
-  "kernel/callbackNest/reduce in reduce/speed": {"ops":25844},
+  "kernel/callbackNest/reduce in reduce/2": {"ops":144},
+  "kernel/callbackNest/reduce in reduce/speed": {"ops":25892},
   "kernel/callbackMap/for-of, a pattern/2": {"ops":69},
   "kernel/callbackMap/for-of, a pattern/speed": {"ops":4357},
-  "kernel/callbackMap/forEach/2": {"ops":768},
-  "kernel/callbackMap/forEach, a value answered/2": {"ops":768}
+  "kernel/callbackMap/forEach/2": {"ops":640},
+  "kernel/callbackMap/forEach, a value answered/2": {"ops":640}
 }

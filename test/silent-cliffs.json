@@ -17,9 +17,6 @@
  "decode-alac/~closure0": {
   "arr_prop?": 1
  },
- "decode-tta/merge": {
-  "typed_idx?": 2
- },
  "decode-wav/jz:__Float16Array": {
   "typed_get_idx": 1
  },
