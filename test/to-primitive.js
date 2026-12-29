@@ -987,7 +987,7 @@ test('ToPrimitive: a method stored on an array, a typed array, a Map, a Set, a b
   const program = (kind) => `const said = (f) => { try { return String(f()) } catch (e) { return e.name } }
     ${Object.keys(gives).map(given => `export const ${given} = () => { const v = ${makes[kind]}; ${gives[given]}; const held = [v, 5, 'q'], any = held[held.length - 3]
       return [said(() => v * 2), said(() => any * 2), said(() => v == 7), said(() => any == 7), said(() => v > 6), said(() => any > 6), said(() => +any)${prints(kind, given)
-      ? ", said(() => v + 1), said(() => any + 1), said(() => `${v}!`), said(() => `${any}!`), said(() => String(any)), said(() => ({ z: 3 })[any]), said(() => [any, 1].join('|'))" : ''}] }`).join('\n    ')}`
+      ? ", said(() => v + 1), said(() => any + 1), said(() => `${v}!`), said(() => `${any}!`), said(() => String(any)), said(() => '' + v), said(() => '' + any), said(() => 'a' + v + 'b'), said(() => v + ':' + any + ';'), said(() => { let s = 'q'; s += 'a' + v + 'b'; return s }), said(() => ({ z: 3 })[any]), said(() => [any, 1].join('|'))" : ''}] }`).join('\n    ')}`
   for (const kind of Object.keys(makes)) for (const open of ['', 'const base = (C) => Reflect.getPrototypeOf(C); base(class {});']) for (const optimize of ownedLevels(0, 2, 3, 'size')) {
     const src = program(kind), want = oracle(src), got = jz(open + src, { optimize }).exports
     for (const given of Object.keys(gives)) is(got[given](), want[given](), `${kind}, ${given}, ${open ? 'open' : 'closed'}, O${optimize}`)

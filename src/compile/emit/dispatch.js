@@ -21,6 +21,7 @@ import {
   keyIndex, callWithArgs, bindingCarrierIR, FALSE_NAN, MAX_CLOSURE_ARITY, NULL_NAN, TRUE_NAN, UNDEF_NAN, WASM_OPS, bitsOf, boundValue, holdsBits, taggedBigint, asF64, asI32, asI64, asParamType, asPtrOffset, behind, block64, boolAtom, boolBoxIR, boolTruthIR, carrierF64, numberCarrierIR, emitNum, extractF64Bits, flat, isBoundName, isGlobal, boxedAddr, boxedPtrTypeEq, isLit, isNullish, isPresentBigint, litVal, factsOf, forkBigint, passedOn, rawBigInt, returnsBits, sameFacts, mayYieldUndefOf, mkPtrIR, nullExpr, nullableBoolBoxIR, ptrOffsetIR, readI64, readVar, resolveValType, wideBig, wideLiteral, temp, tempI32, tempI64, toI32, toNumF64, toStrI64, truthyIR, typed, unboxBoolIR, undefExpr, valKindToPtr,
 } from '../../ir.js'
 import { isPresentNumber, isPresentString, hasAmbiguousBoolMerge, valTypeOf, boolTagged, takesRawBool, mixedBoolKind } from '../../kind.js'
+import { mayConvert } from '../../kind-traits.js'
 import { VAL, lookupValType, repOf, repOfGlobal, numericStorage, mayBeUndefined, builderCapacity } from '../../reps.js'
 import { constIntExpr, staticArrayElems, staticObjectProps, intExprRange } from '../../static.js'
 import { functionLength, isHostField } from '../../function.js'
@@ -502,12 +503,13 @@ export function tryConcatChain(a, b, selfAccum, bufTarget) {
   // (STRING/OBJECT/BOOL/NUMBER) or unknown-through-__to_str. BIGINT joins
   // numerically elsewhere — bail so the existing lowering keeps its path.
   for (const l of leaves) if (valTypeOf(l) === VAL.BIGINT) return null
-  // Flattening turns each leaf into ToString. An object may instead produce a
-  // number through ToPrimitive(default), or mutate a later operand during it.
-  // Preserve the pairwise evaluation when either conversion method can run.
+  // Flattening turns each leaf into ToString. An object, or a builtin's value
+  // the program gives a method, may instead produce a number through
+  // ToPrimitive(default), or mutate a later operand during it. Preserve the
+  // pairwise evaluation when either conversion method can run.
   if (ctx.funcs.runtimeRoots.has('__jz_tp_num') && leaves.some(l => {
     const vt = valTypeOf(l)
-    return vt == null || vt === VAL.OBJECT
+    return vt == null || mayConvert(vt)
   })) return null
   const asBuf = bufTarget != null && headAccum == null
   if (asBuf) inc('__alloc')
