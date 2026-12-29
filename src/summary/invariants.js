@@ -26,11 +26,29 @@ export function assertSettled(facts, round) {
   if (again || moved) throw new Error(`summary: one more round of a settled solve moves ${moved ?? 'a fact of its own'}`)
 }
 
-/** The exported parameters a solve holds Numbers from the start of an earlier summary's list are those one with no list finds. */
-export function assertEntries(fresh, held) {
-  if (!fresh || !held) return   // (a solve that asks for a restart answers none)
-  const text = list => list.map(([fn, param]) => `${fn}(${param})`).sort().join()
-  if (text(fresh) !== text(held)) throw new Error(`summary: the entries held Numbers are [${text(held)}] from an earlier summary's list, [${text(fresh)}] from none`)
+const entryNames = list => list.map(([fn, param]) => `${fn}(${param})`)
+
+/** The exported parameters solves of the program find Numbers with no earlier summary's list to start from: `first`, by one from
+ *  none, and `all`, by one more from what the last found while they do not name each of `held` and find more (a parameter
+ *  stored at an index another gives is asked for as a Number once that other is one). Null where a solve asks for a restart. */
+export function entriesFound(held, solve) {
+  const from = solve([])
+  if (!from) return null
+  const first = entryNames(from), want = entryNames(held)
+  let all = first
+  for (let list = from; want.some(e => !all.includes(e));) {
+    const next = solve(list)
+    if (!next || next.length <= list.length) break
+    list = next; all = entryNames(next)
+  }
+  return { first, all }
+}
+
+/** A solve started from an earlier summary's list `held` keeps what one from none finds, and of the list what such solves find. */
+export function assertEntries({ first, all }, held, kept) {
+  if (!kept) return
+  const now = entryNames(kept), lost = first.filter(e => !now.includes(e)), stale = entryNames(held).filter(e => now.includes(e) && !all.includes(e))
+  if (lost.length || stale.length) throw new Error(`summary: from an earlier summary's list the entries held Numbers lose [${lost}] and keep [${stale}], against a solve from none`)
 }
 
 // What each walk of that further round found an expression to be: node → [scope, kind, …].

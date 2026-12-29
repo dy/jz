@@ -69,7 +69,7 @@ import { VAL } from '../reps.js'
 import { typedElementKey, typedCtorName, keepsTypedLength, RECEIVER_TYPED_RESULT_METHODS } from '../typed-provenance.js'
 import { ATOMICS_VALUE_OPS, builtinCalleeVal, methodValType } from '../kind-traits.js'
 import { DBG_INVARIANTS, assertOwnBody } from '../debug.js'
-import { assertAnswers, assertEntries, assertSettled, noteKind } from './invariants.js'
+import { assertAnswers, assertEntries, assertSettled, entriesFound, noteKind } from './invariants.js'
 import { literalNullish, literalTruthiness } from '../kind/lattice.js'
 import { summaryQueries } from './query.js'
 import { buildResultContracts, unbounded, unboundedPresent } from './contract.js'
@@ -159,9 +159,10 @@ export function summarize(ast, options) {
   const solve = discover => {
     const run = () => solveSummary(ast, { ...options, discover, byCalls })
     // (first, armed: what the walks of the solve published note is asked of its readers)
-    const fresh = DBG_INVARIANTS && options.numericEntries?.length ? solveSummary(ast, { ...options, discover, byCalls, numericEntries: [], onLose: null, onOpen: null }) : null
+    const found = DBG_INVARIANTS && options.numericEntries?.length ? entriesFound(options.numericEntries, list =>
+      solveSummary(ast, { ...options, discover, byCalls, numericEntries: list, onLose: null, onOpen: null }).numericEntries) : null
     const solved = checkpoint ? checkpoint(run) : run()
-    if (fresh !== null) assertEntries(fresh.numericEntries, solved.numericEntries)
+    if (found !== null) assertEntries(found, options.numericEntries, solved.numericEntries)
     return solved
   }
   let solved = solve(typeof registerLayouts === 'function')
