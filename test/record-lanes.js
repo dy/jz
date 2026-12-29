@@ -83,7 +83,7 @@ test('record lanes: what an index local or a value block may not do keeps the lo
     ['a helper returning early', `const x = early(t) * pts[(o + i) * 2], y = early(1 - t) * pts[(o + i) * 2 + 1]
       s0 += x * x; s1 += x * y; s2 += y * y`],
     ['a helper writing a global', `const x = noted(t) * pts[(o + i) * 2], y = noted(1 - t) * pts[(o + i) * 2 + 1]
-      s0 += x * x; s1 += x * y; s2 += y * y`, true],
+      s0 += x * x; s1 += x * y; s2 += y * y`, 'speed'],
   ]
   const program = (body) => `const early = (t) => { if (t > 0.5) return 1.0 - t; return t * t }
 let seen = 0
