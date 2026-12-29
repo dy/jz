@@ -605,6 +605,14 @@ function walkRanges(fn, bodyStart, assume, regions, numeric, words, census, once
     abort = true
     return null
   }
+  /** The label that leads from the copy of a loop (`$loop.f1`) to the loop as written (`$__sp.f1s`, specialize.js), or null. */
+  const writtenOf = name => {
+    for (let i = labels.length - 1; i >= 0; i--) {
+      const l = labels[i].name
+      if (typeof l === 'string' && l.startsWith('$__sp') && l.endsWith('s') && name.endsWith(l.slice(5, -1))) return l
+    }
+    return null
+  }
   // The interval of an integer word read as the number it converts to.
   const word = v => v && v.int && !v.nan ? v : null
 
@@ -1393,6 +1401,10 @@ function walkRanges(fn, bodyStart, assume, regions, numeric, words, census, once
       }
       return v
     }
+    // The loop as written may be entered from ahead of its copy, where the copy's guards go in the end (guards.js
+    // `combine`), whatever test of the copy stands on the way to them now.
+    const written = name === null ? null : writtenOf(name)
+    if (written !== null) exitTo(written, { env: st.env && fork(st.env) }, null)
     // One head per loop, kept across the walks of the function: the hull of
     // what enters and what its back edges carried on the walk before. (Walked
     // once, what enters less what the loop writes.)

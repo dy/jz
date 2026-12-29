@@ -1196,3 +1196,15 @@ test('specialize: no way into a copy stands between a call of two values and wha
       return h
     }`, 'f', [5], undefined, name)
 })
+
+// A read's guard may go ahead of the copy (optimize/guards.js), and with it the way into the loop as written: what a test
+// between the two says of the round (`m > 5`) holds there no more, and the loop as written asks it itself.
+const HEADS = {
+  'a part of the head': (t) => `while (${t} && q < 2) {`, 'a break': (t) => `while (q < 2) { if (!(${t})) break;`,
+  'a continue': (t) => `while (q < 3) { if (!(${t})) { q++; continue }`, 'an arm': (t) => `while (q < 2) { if (${t})`,
+}
+for (const [name, head] of Object.entries(HEADS)) test(`specialize: a guard that goes ahead of a test, ${name}, leaves the test to the loop as written`, () => {
+  for (const [t, at] of [['m > 5', 'm - 4'], ['m < 3', '1 - m'], ['m === 7', '9'], ['on', 'm - 4']]) for (const read of ['T[j] ?? -1', '(F[j + q] ?? -3) + (F[j + q + 1] ?? -4)'])
+    agree(`const T = [5, 6, 7, 8], F = new Float64Array([1, 2, 3, 4, 5])
+      export const f = (k) => { let r = 0; for (let m = 0; m < k + 9; m++) { const j = ${at}, on = m === 4 || m === 8; let q = 0; ${head(t)} r += ${read}; q++ } r = r * 3 + q } return r }`, 'f', [3], undefined, `${t}, ${read}`)
+})

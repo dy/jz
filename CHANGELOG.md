@@ -89,6 +89,7 @@
 - A recursion that adds its own float answers in a loop, `s += f(m, x)`, gives JavaScript's bits at the default level: its levels' terms were added into one sum, and 445 answers of 1,240 differed for one such function.
 - An element read behind a `break` of its label is read again past it: `L: { if (c) break L; s = xs[i] } y = xs[i]` gave 0 for `y` where the block was left.
 - An index that writes a name writes it where the element was just stored: `xs[i] = c; y = xs[(k = i)]` left `k` as it was.
+- A loop that tests something on the way to a read past the array's end tests it still: `while (m > 5 && q < 2) { r += T[j] ?? -1; q++ }` ran its rounds for every `m` once `T[j]` was a miss.
 - What a function stores ahead of a caught throw in its loop is kept: its memory was given back as the function returned, and a later call wrote over it.
 - A closure of more than eight parameters costs a closure call its own slots, no longer those of the program's longest call of anything.
 - An element handed to a local by the block that computes its key or by a conditional's arm (`hi = stack[top]`, `k = c ? a[i] : b[i]`) is tested for an integer in a loop's specialized copy, as one handed to it directly is: bench/quicksort runs in 0.95 of its time.
