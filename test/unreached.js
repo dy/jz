@@ -4,7 +4,7 @@
 // its body, whatever way it is run.
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
-import { jz, compile, oracle } from './util.js'
+import { jz, compile, oracle, wat } from './util.js'
 import { levels, onKernel } from './_matrix.js'
 
 const LEVELS = levels(0, 1, 2, 3, 'speed', 'size')
@@ -121,5 +121,19 @@ test('unreached: a function kept under a key only the run knows stands: a conver
       export const f = (k) => { ${h(key, fn)}; return ${read} }`
     const want = oracle(src)
     for (const optimize of LEVELS) { const got = jz(src, { optimize }).exports; is([got.f(3), got.made()], [want.f(3), want.made()], `${held}, ${use}, O${optimize}`) }
+  }
+})
+
+test('unreached: the key of a for-in is one of its receiver\'s names, and a table filled under it holds functions under those', () => {
+  // `SIZE[k]` was a store under any name, a conversion's too: its closure stood, called with any value, and opened every
+  // handler it calls to the same (watr's table of sizes).
+  const src = (name, read) => `const H = { one: (n) => [n * 3], ${name}: (n) => [n, 1] }, SIZE = {}
+    for (const k in H) SIZE[k] = (n) => H[k](n).length + 77.25
+    export const f = (i) => H[i > 1 ? 'one' : '${name}'](i)[0]${read}`
+  if (!onKernel()) for (const optimize of [1, 2, 3]) ok(!/77\.25/.test(wat(src('two', ''), { optimize })), `the size of a handler nothing asks has no body, O${optimize}`)
+  // under a name the language calls it stands, and runs
+  for (const [name, read] of [['two', " + '' + typeof SIZE.two"], ['toString', " + ('' + SIZE)"], ['valueOf', ' + SIZE * 2'], ['toJSON', ' + JSON.stringify([SIZE])']]) {
+    const text = src(name, read), want = oracle(text).f
+    for (const optimize of LEVELS) { const { f } = jz(text, { optimize }).exports; for (const i of [1, 2]) is(f(i), want(i), `${name}, O${optimize}, ${i}`) }
   }
 })

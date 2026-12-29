@@ -2334,6 +2334,28 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
     if (!celled(recv)) markOwn(recv & CELL_TAGS, LOST_NAME, v)
     else { const c = cell(paramOf(recv)); if (!wildCells.has(c)) { wildCells.add(c); changed = true } }
   }
+  // The key of a `for…in` is one of its receiver's names (`for (const k in H) S[k] = (n) => H[k](n).length`): a store under
+  // it goes under each of them, where the walk can list them. Answers whether it did.
+  const markListed = (recv, idx, v) => {
+    const each = typeof idx === 'string' ? givenOnce(keyOf(idx))?.[1] : null
+    if (!Array.isArray(each) || each[0] !== '[]' || typeof each[1] !== 'string') return false
+    const list = givenOnce(keyOf(each[1]))?.[1], keys = Array.isArray(list) && list[0] === '?:' ? list[3] : list
+    if (!Array.isArray(keys) || keys[0] !== '()' || keys[1] !== '__keys_ro' || typeof keys[2] !== 'string') return false
+    const key = keyOf(keys[2]), from = key === null ? ANY : core(kinds[key] ?? K.NONE)
+    if (tagOf(from) === K.NONE) return true     // (no receiver yet: a later round's)
+    if (!knownShapes(from)) return false
+    for (const sid of shapesOf(paramOf(from))) {
+      if ((sideWild.get(sid) ?? K.NONE) !== K.NONE) return false
+      for (const name of schemas[sid]) if (accessorName(name)) return false
+    }
+    for (const sid of shapesOf(paramOf(from))) {
+      for (const name of schemas[sid]) markNamed(recv, name, v)
+      const side = sideProps.get(sid)
+      if (side !== undefined) for (const name of side.keys()) markNamed(recv, name, v)
+    }
+    return true
+  }
+  const markNamed = (recv, name, v) => { markOwn(recv, name, v); if (LANGUAGE_CALLS.has(name) && hasTag(v, K.CLOSURE)) escape(v) }
   const mayOwnMember = (k, name) => mayOwnHere(ownNames, wildCells, lostCells, cell, name, k), mayCallOwn = (k, name) => mayOwnHere(ownCalled, wildCells, lostCells, cell, name, k)
   // An accessor a derived class installs on its base's instance is stored under its half's slot
   // (`self.x__get = …`, jzify/classes.js recordAccessor): an own property `x` all the same.
@@ -5266,7 +5288,7 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
       if (mixedArrays) {
         testing++; receiver(target[1]); testing--
         const ik = expr(target[2]), n = nums()
-        if (mayName(ik)) markWild(kind(K.ARRAY), v)
+        if (mayName(ik) && !markListed(kind(K.ARRAY), target[2], v)) markWild(kind(K.ARRAY), v)
         for (const a of mixedArrays) { storeAt(a, target[2]); raiseEntry(a, ik, v, target[2], n) }
         return v
       }
@@ -5276,7 +5298,7 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
       const name = t === K.OBJECT && paramOf(recv) !== UNKNOWN ? numberName(idx) : null
       if (name !== null) { for (const sid of shapesOf(paramOf(recv))) indexSchema(sid); storeThrough(recv, name, v, op === '=' ? storedLiteral(value) : null); return v }
       const ik = expr(idx)
-      if (mayName(ik)) markWild(recv, v)
+      if (mayName(ik) && !markListed(recv, idx, v)) markWild(recv, v)
       if (ik !== K.NONE && hasTag(recv, K.TYPED) && !typedElementKey(idx, ik === NUMBER)) raise(elems, typedPropsCellOf(recv), v)
       if (t === K.ARRAY) { if (paramOf(recv) !== UNKNOWN) { storeAt(recv, idx, typeof target[1] === 'string' ? target[1] : null, target); raiseEntry(recv, ik, v, idx, hasTag(v, K.NUMBER) ? nums() : NR_NONE, op === '=' && hasTag(v, K.TYPED) ? typedShapeOf(current ?? MODULE, value) : null) } else escape(v) }
       else if (t === K.HASH) { if (paramOf(recv) !== UNKNOWN) raiseWild(recv, v); else escape(v) }
