@@ -12474,7 +12474,7 @@ As after the hd landing: no row of the plan closes with a pin.
 
 ## The dead landing: a round of the summary walks callers ahead of callees, what nothing runs has no body, and the armed checks speak of class programs again (2026-12-29)
 
-Thirteen commits, the integrator's, on `19c26cb7c`, `5f2abe99d` the last (branches `order`, its first commit, and `dead`). `src/`, `module/`, `jzify/`, `interop.js`, `index.js`: 30 files, 646 lines in, 316 out. Tests: 22 files, 459 in, 77 out.
+Fifteen commits, the integrator's, on `19c26cb7c`, `660892764` the last (branches `order`, its first commit, and `dead`). `src/`, `module/`, `jzify/`, `interop.js`, `index.js`: 30 files, 654 lines in, 317 out. Tests: 22 files, 492 in, 84 out.
 
 ### What landed
 
@@ -12519,6 +12519,7 @@ Contact 52427862510 at `50a954fbb` (Xeon 6975P-C, paired medians of jz over V8, 
 - A ring's index lost its bound, and a solve never settled, under the first order of the rounds.
 - An emptied closure gave an array a hole for a value, two closures of one bare name were one body, and `x => x` was made three times over.
 - **My first cure of a computed key read of a Map passed over a class's getter** (`class M extends Map { get get() { … } }`, `m[key]`): I had the reader call the collection's own method, having written that no class of the program's could be asked there. The landing check's touched leg found it, on both hosts. The summary's reading of the test replaced it.
+- **A function kept under a key only the run knows was dropped as reached by nothing** (`o[k] = f`, `Object.fromEntries([['toString', f]])`): `String(o)` and `o * 1` ran into a trap where a class of the program converts itself, main answering right. 36 of the 792 rows of a grid of functions the language calls, kept under such keys, and 27 of a second one. No suite and no battery showed it; it was found by grids written for the stack's converters. Such a function is walked once a round changes nothing (`782986691`, pinned in test/unreached.js, twelve programs at six levels), and both grids answer as main does, row for row.
 
 ### Checks
 
@@ -12526,13 +12527,16 @@ On `5f2abe99d`, pushed as `probe/land/dead`:
 
 - The landing check 52467403559: its six jobs green, the touched files' sweeps on both hosts among them. The runs of `51e0acb72` before it (52460983693) were red in those two legs by the regression above.
 - The battery: test 52467403622, 35 of its 36 jobs green, `claims` red as on main (the committed reference evidence predates the sources, and Porffor's is of alpha 13 for alpha 25: row 11's); self-compile 52467403632, 13 of 13; test262 52467403776; examples-perf 52467403565; bench 52467403551, red in `gate rest` alone, by the same Porffor evidence.
-- By hand: every bench case compiled at size and speed with the compiler's own checks on. Three refusals, main's own (`$unbase64` in decode-qoa, decode-alac and decode-tta: a pass drops the marks of one access), cured on `fields`.
+- `782986691` and the listing after it are read by their own runs on the same branch before main moves.
+- By hand, on `5f2abe99d`: every bench case compiled at size and speed with the compiler's own checks on. Three refusals, main's own (`$unbase64` in decode-qoa, decode-alac and decode-tta: a pass drops the marks of one access), cured on `fields`.
 
 ### Found and not fixed
 
 - A setter alone in a class of a function over a base that has the getter: `typeof t.v` is 'string' for 'undefined' where that export stands alone.
 - `{ get toJSON() { return () => 'j' } }` is written `{}`; `'ab'.replace({ [Symbol.replace](s, r) { … } }, 'c')` gives 'ab'; `g[Symbol.iterator]().next().value` of a function's own generator is undefined; `for (async of => {}; false;)` is refused.
 - A class's method read by a key only the run knows (`o[k]`, `o` an instance or a Map) throws a TypeError, on main too.
+- A conversion's method stored under a key only the run knows is never called by `String(o)` or `o * 1`: 454 of those 792 rows are wrong on main and here alike, silent, old. The other session's, with the conversions.
+- A value stored ahead of a caught throw in a loop is given back at levels 2, 3 and speed (main and the releases, silent): cured on `fields`.
 - An element first read behind a `break` of its label is read past the label from a temporary nothing filled, and `xs[i] = c; y = xs[(k = i)]` leaves `k` unwritten: main and the releases, silent. Both cured on the stack that lands next (`fields`).
 
 ### Open after it
