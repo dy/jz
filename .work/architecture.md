@@ -12439,6 +12439,39 @@ The corpus of 115 cases against `7a6206eef`, bytes at both tiers and the operato
 
 The table of the flt record stands: no row closes with this landing. The solver's rounds that move nothing (about 40% of jz's own compile), the loop work (branch `nx3`) and the recursion's ranges (`r1`) come next.
 
+## The sub1010 landing: subscript 10.8.10, and the landing check's base on its own packages (2026-12-28)
+
+Two commits, the integrator's, on `50a954fbb` (the hd landing's head): `e17fe67e4`, `6d0f7e4da`; 10 files, 97 lines in, 34 out. The pin moves from subscript 10.8.8 to 10.8.10, which the owner published that day (its commit `107d3ab`).
+
+### What landed
+
+- **A for head's own `in` and `of` bind below every other operator** (10.8.10, feature/loop.js, feature/var.js): `for (const k in 'a' in o ? o.a : o)`, `for (k in 0 in p)` and `for (k in a > b)` read as the grammar has them (ECMA-262 14.7.5). A declaration reads its first binding alone and leaves an `in` or `of` after it to the head.
+- **A case takes a whole expression** (14.12): `case 1, 2:` is a comma, where `2` was the body.
+- **A NUL inside a template is its text.**
+- **jz's parser entry follows** (src/parse.js): the first binding of a declaration is read at a comparison's precedence, so a line that starts with `[`, `(` or a backtick after `let a` starts a statement there as after the later bindings. `var x in y` outside a for head comes as an `in` of a declaration, and `for (x of a, b)` with the comma as the head's own: the early errors refuse both (src/early-errors.js).
+- **The landing check runs the base on the packages its own lock names** (scripts/test-tasks.mjs `copyOfTree`, `linkModules`, used by the check, scripts/bench-bytes.mjs and scripts/refactor-oracle.mjs): the base's copy was linked to the checkout's packages, so a branch that moves a pin had main's parser entry on the new parser. That text failed its own quick tier, and the leg, with no figure to stand beside, was held to the record of another machine.
+
+### What it costs and what it buys
+
+- One case of the corpus moves, `jessie`, whose source is the package itself: 2,010 bytes smaller at size, 2,076 at speed, and 1.024 times the operators at speed. The 114 others keep every byte, and no listing moves (the landing check, below).
+- Refused before, right now: the heads and the case above, and the NUL. Taken before, refused now, as the grammar asks: `for (using x = 1 of xs)`.
+- Compared over 25,411 files, the repository's sources and test262's language tests, node by node with positions: the heads' `in`, `of` and declarations carry positions they had not; the trees of two switch tests are the grammar's now; four tests of a `using` head with an initializer are refused, as they ask to be.
+
+### Regressions of mine, found before the landing
+
+- `let a` with `[`, `(` or a backtick on the next line was read as one expression with it, the first binding only: found by test/parser-bugs.js and the comparison above, cured in src/parse.js.
+
+### Checks
+
+- CI at `6d0f7e4da`: the landing check (52392269381), test262 and its builtins (52392269477), the self-hosted build, its suite and the recursive check, 13 of 13 jobs (52392269473); the core on its four legs, the generated suite, integration and the fuzz (52392269428, whose one red job is `claims`, red until the reference dataset is new); the bench's gates but `gate rest`, red on main too (52392269410). The examples' timing at `e17fe67e4` (52383654166): the commit after it touches scripts and one test of theirs.
+- The fuzz job of seeds 1001 to 2000 ran out of its 30 minutes on its first runner and passed in 13 on its second. The other four took 7 to 11.
+- The landing check's bytes, both landings together against main: 41 cases of 115 move, 61,803 bytes smaller at size, 109,363 at speed.
+- The quick tier armed at the default level (1,441 tests) and at level 3 (1,374), at `e17fe67e4`.
+
+### Open after it
+
+As after the hd landing: no row of the plan closes with a pin.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

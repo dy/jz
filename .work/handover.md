@@ -3853,7 +3853,7 @@ Every unmerged head of the lane is in tools/own/branches-2026-12-23.bundle (15 h
           dq       open, on tn: a loop that stores one constant is a fill wherever its bytes are one.
           nx       open, on tn: settled tests as a use of the one numbering (S4f).
           an2, lens, dx, bh, pb   open, as the cv landing left them.
-          subscript's heads   open: `for (k in a > b …)` and `case a, b:`; waits for a release of subscript.
+          subscript's heads   landed: subscript 10.8.10, pinned by sub1010 (2026-12-28).
 ```
 
 ## Branches of the l5 landing (2026-12-24)
