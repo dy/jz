@@ -36,21 +36,21 @@ export const refusedFor = (kind) => {
 
 const NO_NAMES = new Set()
 // The f64 locals of the function being lifted that hold a word: every write of one converts an
-// i32 (`f64.convert_i32_s`/`_u`), and it is no parameter (a local starts at 0, a word too). Its
-// value is an integer within ±2^32, so it takes from or adds to a converted word exactly in f64,
+// i32 (`f64.convert_i32_s`/`_u`), copies another or is a constant that is one, and it is no parameter (a local starts
+// at 0, a word too). Its value is an integer within ±2^32, so it takes from or adds to a converted word exactly in f64,
 // and the ToInt32 of that is the words' wrapping i32 add or subtract.
 export function wordsOf() {
   if (vecState.words) return vecState.words
   const fn = vecState.fn
   if (!fn) return NO_NAMES
-  const words = new Set(), not = new Set()
-  for (const c of fn) if (isArr(c) && c[0] === 'param' && typeof c[1] === 'string') not.add(c[1])
-  walkAst(fn, { enter: c => {
-    if ((c[0] !== 'local.set' && c[0] !== 'local.tee') || typeof c[1] !== 'string') return
-    const v = c[2]
-    if (c.length === 3 && isArr(v) && (v[0] === 'f64.convert_i32_s' || v[0] === 'f64.convert_i32_u')) words.add(c[1])
-    else not.add(c[1])
-  } })
-  for (const name of not) words.delete(name)
+  const words = new Set(), writes = []
+  for (const c of fn) if (isArr(c) && c[0] === 'local' && c[2] === 'f64') words.add(c[1])
+  walkAst(fn, { enter: c => { if ((c[0] === 'local.set' || c[0] === 'local.tee') && words.has(c[1])) writes.push(c) } })
+  const word = (v) => isArr(v) && (v[0] === 'f64.convert_i32_s' || v[0] === 'f64.convert_i32_u' || (v[0] === 'local.get' || v[0] === 'local.tee') && words.has(v[1])
+    || v[0] === 'f64.const' && Number.isInteger(+v[1]) && !Object.is(+v[1], -0) && +v[1] >= -(2 ** 31) && +v[1] < 2 ** 32)
+  for (let more = true; more;) {
+    more = false
+    for (const w of writes) if (words.has(w[1]) && !(w.length === 3 && word(w[2]))) { words.delete(w[1]); more = true }
+  }
   return vecState.words = words
 }

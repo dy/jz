@@ -1746,7 +1746,7 @@ function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial,
   const kept = new Set([...taken.values(), ...[...accs.values()].flatMap(own => [...own.values()].flatMap(a => a.names))])
   // (an address stands for the locals it is made of, till it takes its place below)
   const addressed = new Map(nest ? groups.map(g => { const own = []; walkAst(g.p.at, { enter: n => { if (n[0] === 'local.get') own.push(n[1]) } }); return [g.name, own] }) : [])
-  nested(body, new Set(decls.map(d => d[1]).filter(name => !kept.has(name))), addressed)
+  nested(body, new Map(decls.filter(d => !kept.has(d[1])).map(d => [d[1], d[2]])), addressed)
   // The addresses: one read once stands where it is read, any other in a local of its own.
   const heads = [], live = new Set()
   for (const s of body) walkAst(s, { enter: n => { if (n[0] === 'local.get') live.add(n) } })
@@ -1840,7 +1840,7 @@ function numbered(list, fresh) {
 /** A value `list` sets for one reader stands in that reader, where nothing between changes what it
  *  reads, and one nothing reads goes. A statement is what the optimizer after orders by the work that
  *  waits for it (watr's schedule), and what it keeps in a register across a call. `own`: the strip's locals, none read past
- *  it; `made`: names that stand for an address, each to the locals it reads. */
+ *  it, each to its type; `made`: names that stand for an address, each to the locals it reads. */
 function nested(list, own, made) {
   // (a loop's own, but for what is read past it)
   const loops = (n) => isArr(n) && (n[0] === 'loop' || n.some(loops))
@@ -1848,7 +1848,7 @@ function nested(list, own, made) {
     const past = new Set(), reads = (n) => { if (!isArr(n) || n === inner) return; if (n[0] === 'local.get') past.add(n[1]); n.forEach(reads) }
     list.forEach(reads)
     const from = inner[0] === 'loop' ? 2 : 1, body = inner.slice(from)
-    nested(body, new Set([...setsIn(inner)].filter(x => own.has(x) && !past.has(x))), made)
+    nested(body, new Map([...setsIn(inner)].filter(x => own.has(x) && !past.has(x)).map(x => [x, own.get(x)])), made)
     inner.splice(from, inner.length - from, ...body)
   }
   const facts = (s) => {
@@ -1864,6 +1864,7 @@ function nested(list, own, made) {
   }
   const row = list.map(facts), sets = new Map(), reads = new Map(), note = (m, x, k) => { m.set(x, (m.get(x) ?? 0) + k) }
   for (const r of row) { for (const x of r.sets) note(sets, x, 1); for (const x of r.reads) note(reads, x, 1) }
+  const stays = new Set()
   for (let i = row.length - 1; i >= 0; i--) {
     const r = row[i], name = r.s[1]
     if (r.s[0] !== 'local.set' || r.sets.size > 1 || sets.get(name) > 1 || !own.has(name) || reads.get(name) > 1) continue
@@ -1876,12 +1877,26 @@ function nested(list, own, made) {
     while (to < row.length && !row[to].reads.includes(name) && !(r.loads && row[to].stores) && !r.reads.some(n => row[to].sets.has(n))) to++
     const by = row[to]
     if (!by?.reads.includes(name) || by.s[0] !== 'local.set' && !by.stores || loops(by.s)) continue
+    // (moved, it keeps what it reads till there: more than one such value takes more registers than its own. The 72
+    // loads of a sum of 36 products in lanes of a word all waited for its reader)
+    if (to > i + 1 && new Set(r.reads.filter(n => own.has(n) && sets.get(n) && !row.some((x, k) => k >= to && x.reads.includes(n)))).size > 1) { stays.add(name); continue }
     let done = false
     const put = (n) => { for (let k = 1; k < n.length && !done; k++) if (isArr(n[k])) { if (n[k][0] === 'local.get' && n[k][1] === name) { n[k] = r.s[2]; done = true } else put(n[k]) } }
     put(by.s)
     row[to] = facts(by.s)
     row.splice(i, 1)
   }
+  // A value that stays takes the name of one of its type read out, as a sum's does in the source: one written and read
+  // once the optimizer after this would write where it is read
+  const named = new Map(), free = [], last = new Map()
+  if (stays.size) row.forEach((r, k) => { for (const x of r.reads) if (stays.has(x)) last.set(x, k) })
+  const rename = (n) => { if (isArr(n)) { if (named.has(n[1]) && (n[0] === 'local.get' || n[0] === 'local.set')) n[1] = named.get(n[1]); n.forEach(rename) } }
+  if (stays.size) row.forEach((r, k) => {
+    for (const x of new Set(r.reads)) if (last.get(x) === k) free.push(named.get(x) ?? x)
+    const at = r.s[0] === 'local.set' && stays.has(r.s[1]) ? free.findIndex(x => own.get(x) === own.get(r.s[1])) : -1
+    if (at >= 0) named.set(r.s[1], free.splice(at, 1)[0])
+    rename(r.s)
+  })
   list.splice(0, list.length, ...row.map(r => r.s))
 }
 
