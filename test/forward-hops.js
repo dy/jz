@@ -250,8 +250,9 @@ test('forward hops: a loop that stores by an index it cannot bound asks before t
   const isTest = c => Array.isArray(c) && c[0] === 'i32.eq' && Array.isArray(c[1]) && c[1][0] === 'i32.load' && Array.isArray(c[2]) && c[2][0] === 'i32.const' && Number(c[2][1]) === -1
   const isHop = n => n[0] === 'if' && (isTest(n[1]) || isTest(n[2]))
   const find = (n, pred, out = []) => { if (Array.isArray(n)) { if (pred(n)) out.push(n); for (let i = 1; i < n.length; i++) find(n[i], pred, out) } return out }
-  const loopsOf = (src) => find(parseWat(funcWat(wat(src, { optimize: 2 }), 'f')), n => n[0] === 'loop')
-  // the innermost loops that store an element (the helper is spliced into `f`): the scan's clearing loop
+  // the loops of the program's own functions, the helper spliced into `f` or a function of its own
+  const loopsOf = (src) => find(parseWat(wat(src, { optimize: 2 })), n => n[0] === 'func' && typeof n[1] === 'string' && !n[1].startsWith('$__')).flatMap(fn => find(fn, n => n[0] === 'loop'))
+  // the innermost loops that store an element: the scan's clearing loop
   const storing = loopsOf(STORES[0][1]).filter(l => find(l.slice(1), m => m[0] === 'loop').length === 0 && find(l, m => m[0] === 'f64.store').length > 0)
   ok(storing.length > 0, 'the clearing loops are there')
   for (const l of storing) is(find(l, isHop).length, 0, `no hop inside ${l[1]}`)

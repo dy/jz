@@ -47,8 +47,8 @@ test('held atoms: such a name answers as its value wherever it is read', () => {
       const sw = (x, n) => { switch (x) { case n: return 'hit'; case 0: return 'zero'; default: return 'no' } }
       const vals = [${VALUES}]
       export let f = (k) => { ${inside}; const out = []; for (let i = 0; i < vals.length; i++) { const x = vals[i]; out.push(${READS(N).join(', ')}) } return out }`
-    const want = oracle(src).f
-    for (const optimize of levels(0, 2, 3)) { const { f } = jz(src, { optimize }).exports; for (const k of [3, 0, 7]) is(f(k), want(k), `${name}, ${lit}, ${k} at ${optimize}`) }
+    // (one of the names is written by a call: each level's module beside a host's of its own)
+    for (const optimize of levels(0, 2, 3)) { const want = oracle(src).f, { f } = jz(src, { optimize }).exports; for (const k of [3, 0, 7]) is(f(k), want(k), `${name}, ${lit}, ${k} at ${optimize}`) }
   }
 })
 

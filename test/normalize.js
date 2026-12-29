@@ -158,7 +158,7 @@ test('normalize: a compound write of a binding that may hold a missing value is 
     const own = (st) => funcWat(wat(src(st), { optimize }), 'f')
     for (const [plain, compound] of [['pc = pc + 1', 'pc += 1'], ['pc = pc - 1', 'pc -= 1'], ['pc = pc * 2', 'pc *= 2']])
       ok(own(plain) === own(compound), `\`${plain}\` as \`${compound}\` at ${optimize}`)
-    if (optimize === 0) is((own('pc += 1').match(/f64\.ne/g) || []).length, 1, 'the step has no NaN guard of its own')
+    if (optimize === 0) is((own('pc += 1').match(/f64\.ne\b/g) || []).length, 0, 'the step has no NaN guard: a missing value is told by its bits')
     for (const st of ['pc += 1', 'pc++', 'pc -= 1', 'pc--', 'pc *= 2']) {
       const host = oracle(src(st)).f, f = jz(src(st), { optimize }).exports.f
       for (const n of [0, 1, 2, 5, 9, 40]) is(f(n), host(n), `${st} over ${n} rounds at ${optimize}`)

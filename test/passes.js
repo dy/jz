@@ -42,8 +42,8 @@ test('passes: interval fixpoints follow the compile budget without retaining cer
     is([runtime.exports.f(), runtime.exports.f()], [3, 3], `reuse ${JSON.stringify(profile)}`)
     if (onKernel()) continue
     const { put, read } = compile(src, { optimize, inspect: true }).inspect.functions
-    is(ctx.plans.programIndex.parameterAbiOf('put')?.get(1)?.range,
-      enabled ? [0, 3] : undefined, 'the caller interval certificate follows its pass')
+    // (what every call hands a parameter is the summary's own finding, at every tier; the pass below narrows from it)
+    is(ctx.plans.programIndex.parameterAbiOf('put')?.get(1)?.range, [0, 3], 'the callers bound the index')
     is(put.params[1].range, [0, 3], 'the ordinary summary retains the signed-word ABI magnitude at every tier')
     is(read.params[0].arrayElemRange, enabled ? [0, 3] : undefined, 'the entire all-writers cycle follows its pass')
   }
