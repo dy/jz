@@ -2933,6 +2933,7 @@ test('vectorize: a few strips are written out', () => {
     gather: ['let m = -Infinity', 'if (A[I[AT] & 63] > m) m = A[I[AT] & 63]', 'm'],
     bytes: ['', 'U[i + 8] = V[AT] + 3', 'U[FROM + 8] + U[TO + 7] * 256 + U[FROM + 9] * 65536'],
     back: ['let s = 0', 's = (s ^ I[90 - i]) | 0', 's'],
+    gain: ['const g = q + 0.5', 'O[i + 8] = A[AT] * g + g', 'O[FROM + 8] + O[TO + 7] * 3 + O[FROM + 11]'],
   }
   const fns = []
   for (const k in KINDS) for (const [from, len] of [[0, 8], [0, 9], [-3, 16], [5, 31], [0, 64], [-8, 67]]) for (const at of ['i + 8', 'q + i + 8']) {
@@ -2949,6 +2950,9 @@ ${fns.map((f, i) => `export let f${i} = ${f}`).join('\n')}`
   const text = (n) => funcWat(wat(`const I = new Int32Array(1024)\nfor (let i = 0; i < 1024; i++) I[i] = i\nexport let f = (q) => { let s = 0; for (let i = 0; i < ${n}; i++) s = (s + I[(q & 7) + i]) | 0; return s }`, { optimize: 'speed' }), 'f')
   ok(!/\(loop/.test(text(32)) && /v128\.load offset=\d/.test(text(32)), 'thirty-two passes: no loop, one address')
   ok(/\(loop/.test(text(1000)), 'a thousand: a loop')
+  const gain = funcWat(wat('const A = new Float64Array(64), O = new Float64Array(64)\nexport let f = (q) => { const g = q + 0.5; for (let i = 0; i < 16; i++) O[i] = A[i] * g; return O[3] }', { optimize: 'speed' }), 'f')
+  is((gain.match(/f64x2\.splat/g) ?? []).length, 1, 'the row\'s gain is set in lanes once')
+  ok(!/\(loop|f64\.mul/.test(gain), 'strips over every pass: the loop as written goes')
 })
 
 // A comparison keeps the zero it met first and passes a NaN by. Lanes meet the elements in another order, which

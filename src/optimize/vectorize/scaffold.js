@@ -1,8 +1,9 @@
 
 import { DBG_INVARIANTS } from '../../debug.js'
-import { cloneNode, walkAst } from '../../ast.js'
+import { cloneNode, nodeKey, walkAst } from '../../ast.js'
 import { dollar } from '../../ir.js'
 import { collectWrites, constNum, hasGlobalSet, hasImpureCall, hasSideEffect, isI32Const, isLocalGet, readExit, readStep, stepsByOneVia } from './addr-model.js'
+import { PURE, SPLAT } from './hoist-splats.js'
 import { isArr } from './node-utils.js'
 import { helperKind } from '../effects.js'
 import { byCounter, memop } from '../address.js'
@@ -73,19 +74,28 @@ export const simdLoop = (id, iv, bound, body, dir = 1) => {
 // (each strip loop remembers the limit local it runs to: where a test closes the strip, the
 // loop is skipped whole, alias.js gateStrips, rather than entered for no pass)
 export const stripLoops = new WeakMap()
+const NONE = []
 const stripLoop = (node, bound) => (stripLoops.set(node, bound), node)
 
-/** The strips of `wrapper`, a lift's, written out where their count is known: the counter starts at the word `from`
+/** The list of `wrapper` that runs `node` whatever a test says, or null. */
+const listOf = (wrapper, node) => {
+  if (wrapper[0] !== 'block' || typeof wrapper[1] === 'string') return null
+  if (wrapper.includes(node)) return wrapper
+  for (const c of wrapper) { const list = isArr(c) ? listOf(c, node) : null; if (list) return list }
+  return null
+}
+/** The strips of `wrapper`, a lift's of the block `loop`, written out where their count is known: the counter starts at the word `from`
  *  gives, the bound is a word, and they are few and small (optimize/unroll-trips.js, which leaves fewer than four to
- *  the engine and comes after the passes that fold: here the counter is a word in each, and so in the loop past them). */
-export const writeOut = (wrapper, from) => {
+ *  the engine and comes after the passes that fold: here the counter is a word in each, and so in the loop past them).
+ *  Returns the locals it adds. */
+export const writeOut = (wrapper, loop, from, fresh) => {
   const found = []
   walkAst(wrapper, { enter: n => { if (stripLoops.has(n)) found.push(n) } })
-  if (found.length !== 1 || found[0][1][0] !== '$') return
+  if (found.length !== 1 || found[0][1][0] !== '$') return NONE
   const [strip] = found, [, , head, ...rest] = strip[2], body = rest.slice(0, -1), last = readStep(body[body.length - 1])
   let at = null
   walkAst(wrapper, { enter: n => { if (n[0] === 'local.set' && n[1] === stripLoops.get(strip)) at = strips.get(n[2]) } })
-  if (!at || at.dir < 0 || !isI32Const(at.bound) || last?.name !== at.iv || !(last.by > 0) || head[0] !== 'br_if') return
+  if (!at || at.dir < 0 || !isI32Const(at.bound) || last?.name !== at.iv || !(last.by > 0) || head[0] !== 'br_if') return NONE
   // (a pass run ahead of the strips moves the counter, and so may a branch out of a block of the body)
   let ahead = false, named = false, past = false
   walkAst(wrapper, { enter: n => {
@@ -94,9 +104,9 @@ export const writeOut = (wrapper, from) => {
   } })
   walkAst(['body', ...body], { enter: n => { if ((n[0] === 'block' || n[0] === 'loop' || n[0] === 'if') && typeof n[1] === 'string') named = true } })
   const start = from(at.iv)
-  if (ahead || named || start == null) return
+  if (ahead || named || start == null) return NONE
   const count = Math.floor((constNum(at.bound) - start - (at.lanes - last.by)) / last.by)
-  if (!(count > 0) || count > MAX_TRIPS || count * body.reduce((s, n) => s + size(n), 0) > MAX_SIZE) return
+  if (!(count > 0) || count > MAX_TRIPS || count * body.reduce((s, n) => s + size(n), 0) > MAX_SIZE) return NONE
   const word = (k) => ['i32.const', start + k * last.by], writes = new Set()
   for (const s of body) collectWrites(s, writes)
   // (an access every strip makes is the first one's, in memory, and a displacement from it)
@@ -108,9 +118,28 @@ export const writeOut = (wrapper, from) => {
     if (moved) n.splice(1, m.ai - 1, `offset=${off}`, ...n.slice(1, m.ai).filter(x => !String(x).startsWith('offset=')))
     return n
   }
-  const out = []
+  // (a splat of what no strip writes is made once, ahead of them)
+  const out = [], held = new Map(), decls = []
+  const fixed = (n) => !isArr(n) || (n[0] === 'local.get' ? !writes.has(n[1]) : (n[0] === 'global.get' || PURE.test(n[0])) && n.every(fixed))
+  const once = (n) => {
+    for (let i = 1; i < n.length; i++) if (isArr(n[i])) n[i] = once(n[i])
+    if (!SPLAT.test(n[0]) || n[1][0].endsWith('.const') || !fixed(n[1])) return n
+    const key = nodeKey(n)
+    if (!held.has(key)) {
+      const name = `$__ws${fresh.next++}`
+      held.set(key, name)
+      out.push(['local.set', name, n])
+      decls.push(['local', name, 'v128'])
+    }
+    return ['local.get', held.get(key)]
+  }
+  if (count > 1) body.forEach(once)
   for (let k = 0; k < count; k++) out.push(...body.slice(0, -1).map(n => put(cloneNode(n), k, true)), ['local.set', at.iv, word(k + 1)])
   strip.splice(2, strip.length - 2, ...out)
+  // (strips no test may close, over every pass the loop has, leave it none)
+  const tail = start + count * last.by === constNum(at.bound) && listOf(wrapper, strip) ? listOf(wrapper, loop) : null
+  if (tail) tail.splice(tail.indexOf(loop), 1)
+  return decls
 }
 
 /** Whether a strip of `w` iterations from `iv` toward the limit `bound` (simdBound) runs. */

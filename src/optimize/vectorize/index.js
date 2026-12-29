@@ -408,7 +408,7 @@ export function vectorizeLaneLocal(fn, opts = {}) {
       else if (r && r.over === node && here.some(c => c[0][0] === 'loop')) r.widen = widenWaits(r, node, parent, idx, fnLocals, freshIdRef)
       // Past that test, a splat no pass of a strip changes is computed where the strip opens.
       if (r) r.newLocalDecls = [...r.newLocalDecls, ...hoistStripSplats(r.wrapper, freshIdRef, outsideReads)]
-      if (r && unrollTrips) writeOut(r.wrapper, starts)
+      if (r && unrollTrips) r.newLocalDecls = [...r.newLocalDecls, ...writeOut(r.wrapper, r.over, starts, freshIdRef)]
       // The strips' end, where their scaffold set one (stripScaffold), ahead of them: of a block
       // with a preamble, its last statement, cloned with it.
       if (r?.scaffold?.decls.length) r = { ...r, wrapper: r.scaffold.setup.length ? ['block', ...r.scaffold.setup, r.wrapper] : r.wrapper, newLocalDecls: [...r.scaffold.decls, ...r.newLocalDecls] }
