@@ -434,6 +434,18 @@ function maxCursorAdvance(n, c, w = null) {
   }
   return { k, m }
 }
+/** The step by a name a `while` of counter `iv` ends its round with, the counter's one write: `while (i < n) { …;
+ *  i += len }`, or the word of that sum (`wraps`), as the head of its `for` holds it. Null for any other body. */
+export const tailStep = (body, iv) => {
+  const list = Array.isArray(body) && body[0] === '{}' && Array.isArray(body[1]) && body[1][0] === ';' ? body[1] : body
+  const last = Array.isArray(list) && (list[0] === ';' || list[0] === '{}') ? list[list.length - 1] : null
+  if (!Array.isArray(last) || last[1] !== iv || last[0] !== '+=' && last[0] !== '=') return null
+  const wraps = last[0] === '=' && Array.isArray(last[2]) && last[2][0] === '|' && intLiteralValue(last[2][2]) === 0
+  const sum = wraps ? last[2][1] : last[2]
+  const by = last[0] === '+=' ? sum : !Array.isArray(sum) || sum[0] !== '+' || sum.length !== 3 ? null : sum[1] === iv ? sum[2] : sum[2] === iv ? sum[1] : null
+  return typeof by === 'string' && by !== iv && writesOf(body, iv).length === 1 ? { step: ['+=', iv, by], wraps } : null
+}
+
 /** The one name every stride step of `c` in `body` steps it by, or null: none, or two. */
 const cursorStrideOf = (body, c) => {
   let w = null, two = false
@@ -532,7 +544,14 @@ export function versionableTypedFor(init, cond, step, body, locals, entryHint = 
   const stable = stableLoopNames(body, cond, step)
   const stableExpr = e => !someDeep(e, n => typeof n === 'string' && !stable(n))
   let bump = 0, counts = true, wraps = false, inds = null, stepBy = null
-  if (down) {
+  const tail = step == null ? tailStep(body, iv) : null
+  if (tail && !down) {
+    // (the `for`'s step by a name, below, at the round's end: every access of the round reads the counter before it)
+    const [, , by] = tail.step
+    if (!stable(by)) return null
+    stepBy = { name: by, kind: exprType(by, locals) === 'i32' ? 'i32' : 'f64' }
+    wraps = tail.wraps
+  } else if (down) {
     if (!isUnitDecrement(step, iv) || isReassigned(body, iv)) return null
   } else if (isUnitIncrement(step, iv)) {
     if (isReassigned(body, iv)) return null

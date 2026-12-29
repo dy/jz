@@ -123,13 +123,52 @@ test('loop step: a strided counter lifts the butterfly guard and agrees with the
     }
   }
   if (belowOpt(2)) return
-  // the strided loop holding the vector butterfly tests no extent of its own
-  const fn = wat(strided('N >> 1'), { optimize: 'speed' })
+  ok(barePass(strided('N >> 1')), 'a strided loop around the vector butterfly with no guard inside')
+})
+
+// whether some strided loop holding the vector butterfly tests no extent of its own
+const barePass = (src) => {
+  const fn = wat(src, { optimize: 'speed' })
   const seg = (from) => { let d = 0, i = from; for (; i < fn.length; i++) { if (fn[i] === '(') d++; else if (fn[i] === ')' && --d === 0) break } return fn.slice(from, i + 1) }
   const loops = []
   for (let at = fn.indexOf('(loop'); at >= 0; at = fn.indexOf('(loop', at + 5)) loops.push(seg(at))
-  ok(loops.some(l => /v128\.store/.test(l) && (l.match(/\(loop/g) || []).length >= 3 && !/i64\.(lt|le|ge|gt)_s/.test(l)),
-    'a strided loop around the vector butterfly with no guard inside')
+  return loops.some(l => /v128\.store/.test(l) && (l.match(/\(loop/g) || []).length >= 3 && !/i64\.(lt|le|ge|gt)_s/.test(l))
+}
+
+// The same pass as a `while` that ends its round with the step, as written or as the planner leaves the
+// copy over words of a pass whose twiddles start at a sum (type/loop-versioning.js tailStep).
+test('loop step: a `while` that ends its round with the step by a value is bounded as its `for`', () => {
+  const at = strided('N').replace('for (let len', 'let from = 0\n  for (let len').replace('const step = (n / len) | 0', 'const step = 1')
+    .replace('wre[k], wi = wim[k]', 'wre[from + k], wi = wim[from + k]').replace('      }\n    }\n  }\n}', '      }\n    }\n    from += half\n  }\n}')
+  const loop = (src, step) => src.replace('for (let i = 0; i < n; i += len) {', 'let i = 0\n    while (i < n) {').replace('im[a] + ti\n      }\n', `im[a] + ti\n      }\n      ${step}\n`)
+  const forms = { 'twiddles from a sum': at }
+  for (const step of ['i += len', 'i = i + len', 'i = (i + len) | 0']) { forms[step] = loop(strided('N >> 1'), step); forms[`${step}, twiddles from a sum`] = loop(at, step) }
+  for (const [name, src] of Object.entries(forms)) {
+    const host = oracle(src).f
+    for (const optimize of levels(0, 2, 3, 'size')) ok(Object.is(host(2), jz(src, { optimize }).exports.f(2)), `${name} at ${optimize}`)
+    if (!belowOpt(2)) ok(barePass(src), `${name}: no guard inside`)
+  }
+})
+
+// Past the word's end a step that is the word of its sum comes round below the bound: the guard asks that
+// the last value and a step more stay inside.
+test('loop step: a word that steps past its end leaves the bounded copy', () => {
+  const top = 2147483647
+  for (const [name, body] of [['a store', 'y[i - o] = s'], ['a loop of stores', 'for (let j = 0; j < 2; j++) y[i + j - o] = s']]) {
+    const src = `export let f = (p) => {
+      const n = p[1] | 0, d = p[2] | 0, o = p[3] | 0, y = new Float64Array(16)
+      let i = p[0] | 0, s = 0
+      while (i < n) { if (s > 40) break; s++; ${body}; i = (i + d) | 0 }
+      let t = 0
+      for (let q = 0; q < 16; q++) t = t * 3 + y[q]
+      return t
+    }`
+    const host = oracle(src).f
+    for (const optimize of levels(0, 2, 3)) {
+      const f = jz(src, { optimize }).exports.f
+      for (const p of [[top - 9, top, 4, top - 9], [top - 9, top, 12, top - 9], [top - 7, top, 9, top - 7], [0, 16, 4, 0]]) ok(Object.is(host(p), f(p)), `${name}, by ${p[2]} from ${p[0]} at ${optimize}: ${f(p)} for ${host(p)}`)
+    }
+  }
 })
 
 // The guard of a nest reads a stride once: of one the rounds move, `e` of 3, then 2, then 1, the first

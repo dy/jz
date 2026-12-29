@@ -1001,7 +1001,7 @@ export const controlFlowOps = {
         // (versionableTypedNest's topExtent — the counter is exempt from the
         // stability check only when this substitution is possible).
         let topEnds
-        const topEndsOf = () => topEnds ??= (({ iv, ivKind, up, bound, boundKind, incl, stride, strideKind }) => {
+        const topEndsOf = () => topEnds ??= (({ iv, ivKind, up, bound, boundKind, incl, stride, strideKind, wraps }) => {
           const entry = slotI64(iv, ivKind)
           let b = incl ? slotI64(bound, boundKind) : ['i64.add', slotI64(bound, boundKind), i64c(up ? -1 : 1)]
           // A strided counter's last value is entry ± ⌊|b − entry| / stride⌋·stride:
@@ -1010,6 +1010,8 @@ export const controlFlowOps = {
             const s = slotI64(stride, strideKind), span = up ? ['i64.sub', b, entry] : ['i64.sub', entry, b]
             const reach = ['i64.mul', ['i64.div_s', span, s], s]
             b = up ? ['i64.add', entry, reach] : ['i64.sub', entry, reach]
+            // (a step that is the word of its sum lands inside the word from the last value)
+            if (wraps) conjs.push(['i64.le_s', ['i64.add', b, s], i64c(2147483647)])
           }
           return up ? { min: entry, max: b } : { min: b, max: entry }
         })(levels.topExtent)
@@ -1177,7 +1179,7 @@ export const controlFlowOps = {
           if (vs.down) result.push(['local.set', `$${maxIv}`, startIR(vs, false)])
           // (a counter stepped by the word of its sum lands inside the word from its greatest value: short of a
           // word's bound a unit step always does)
-          if (vs.wraps && (vs.bump > 1 || vs.incl || vs.offset != null || boundIR?.type !== 'i32'))
+          if (vs.wraps && !vs.stepBy && (vs.bump > 1 || vs.incl || vs.offset != null || boundIR?.type !== 'i32'))
             conjs.push(['i64.le_s', ['local.get', `$${maxIv}`], i64c(2147483647 - vs.bump)])
           // The fast bound's arithmetic also needs a closed hull for each
           // free name. An affine name±constant gets the exact signed-word
@@ -1216,6 +1218,7 @@ export const controlFlowOps = {
               : ['select', slotI64(vs.stepBy.name, vs.stepBy.kind), i64c(1), ['i64.ge_s', slotI64(vs.stepBy.name, vs.stepBy.kind), i64c(1)]]
             result.push(['local.set', `$${maxIv}`, ['i64.add', entry,
               ['i64.mul', ['i64.div_s', ['i64.sub', ['local.get', `$${maxIv}`], entry], stride], stride]]])
+            if (vs.wraps) conjs.push(['i64.le_s', ['i64.add', ['local.get', `$${maxIv}`], stride], i64c(2147483647)])
           }
           // one extent conjunct pair per (recv, a, slots) group: hi = a*maxIv+Σkᵢ·slotᵢ
           // +maxC < len, plus lo = a*entry+Σkᵢ·slotᵢ+minC ≥ 0 — folded when the static

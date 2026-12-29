@@ -21,7 +21,7 @@ import { intLiteralValue, intExprRange, counterInit } from '../static.js'
 import { idxKey, lengthRecv } from './canonical-bounds.js'
 import { intervalIdxRanges } from './interval-proof.js'
 import { containsNestedClosure } from './loop-unroll.js'
-import { versionableTypedFor, typedIdxProven, stableLoopNames, sourceVersionedLoop, affineIdxOfIV, SLOT_OPS } from './loop-versioning.js'
+import { versionableTypedFor, typedIdxProven, stableLoopNames, sourceVersionedLoop, affineIdxOfIV, tailStep, SLOT_OPS } from './loop-versioning.js'
 import { exprType } from './expr-type.js'
 import { runsCode } from '../evaluation-effects.js'
 
@@ -300,24 +300,25 @@ export function versionableTypedNest(init, cond, step, body, locals, entry = nul
   // on the other, which the emitter substitutes (control-flow.js, topEndsOf).
   // That needs a plain header — `iv < B`/`iv <= B` with `iv++`/`iv += k`, or
   // `iv > B`/`iv >= B` with `iv--`/`iv -= k` — and a lift reading the counter in
-  // any other form stays put.
-  const topIv = Array.isArray(step) && MUTATE_OPS.has(step[0]) && typeof step[1] === 'string' ? step[1] : null
+  // any other form stays put. (A `while` that ends its round with the step by a value has that header.)
+  const tail = step == null ? tailStep(body, condIvName(cond)) : null, head = tail?.step ?? step
+  const topIv = Array.isArray(head) && MUTATE_OPS.has(head[0]) && typeof head[1] === 'string' ? head[1] : null
   const topExtent = (() => {
     // (a counter the body writes as well holds values past either end: `if (…) lag = 60` reads past the bound)
-    if (topIv == null || !Array.isArray(cond) || cond[1] !== topIv || isReassigned(body, topIv)) return null
+    if (topIv == null || !Array.isArray(cond) || cond[1] !== topIv || !tail && isReassigned(body, topIv)) return null
     const up = cond[0] === '<' || cond[0] === '<=', down = cond[0] === '>' || cond[0] === '>='
     // (any positive step: the counter's values lie between its entry and the bound)
-    const by = step.length === 3 ? intLiteralValue(step[2]) ?? intExprRange(step[2])?.[0] : 1
+    const by = head.length === 3 ? intLiteralValue(head[2]) ?? intExprRange(head[2])?.[0] : 1
     if (!(by > 0)) return null
-    const stepUp = step[0] === '++' || step[0] === '+=', stepDown = step[0] === '--' || step[0] === '-='
+    const stepUp = head[0] === '++' || head[0] === '+=', stepDown = head[0] === '--' || head[0] === '-='
     if (!(up && stepUp) && !(down && stepDown)) return null
     const kind = (e) => exprType(e, locals) === 'i32' ? 'i32' : 'f64'
     // (a stride past one: the last value the counter takes stops short of the bound by up to a
     // stride, read at the nest's entry, so the loop must not change it)
-    const stride = by === 1 && intLiteralValue(step[2]) === 1 || step.length !== 3 ? null : step[2]
+    const stride = by === 1 && intLiteralValue(head[2]) === 1 || head.length !== 3 ? null : head[2]
     if (stride != null && someDeep(stride, n => typeof n === 'string' && !stableTop(n))) return null
     return { iv: topIv, ivKind: kind(topIv), up, bound: cond[2], boundKind: kind(cond[2]), incl: cond[0] === '<=' || cond[0] === '>=',
-      stride, strideKind: stride == null ? null : kind(stride) }
+      stride, strideKind: stride == null ? null : kind(stride), wraps: tail?.wraps }
   })()
   // (every name a node reads, a math function's own name none)
   const exprNames = (e, out) => { if (typeof e === 'string') out.push(e); else if (Array.isArray(e)) for (let k = mathOf(e) ? 2 : 1; k < e.length; k++) exprNames(e[k], out) }
