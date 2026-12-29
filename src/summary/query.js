@@ -17,7 +17,7 @@ import { ITER_RECORD_KEYS } from '../std/iter-helpers.js'
 import {
   K, kind, tagOf, paramOf, isNullable, hasTag, join, valOf, valBesidePresence, kindOfVal, core, UNKNOWN,
   ANY, NUMBER, STRING, BOOL, BIGINT, NULLISH, orAbsent, plus, arith, typedStore, typedAux, typedCtorsOf, typedElemKind, typedMethodKind, logicalMask, selectKind, lengthTop,
-  typedMade, DATA_VIEW, isCount, ARRAY_METHODS, FUNCTION_MEMBERS, OBJECT_PROTO_METHODS, objectProtoResult, refusesMethod, NUMBER_OPS, BOOL_OPS, bitOf, TAGS, NULL_BITS, outsideKind, emptySpreadKind, primArray, UNION_TAGS, builtinUnion, unionPart, primitiveLacks, ABSENT, canonicalNumeric, keyKind, BUILTIN_OWNERS, mayOwn, mayOwnHere, mayName, unknownKind } from './kind.js'
+  typedMade, DATA_VIEW, isCount, ARRAY_METHODS, FUNCTION_MEMBERS, OBJECT_PROTO_METHODS, objectProtoResult, refusesMethod, NUMBER_OPS, BOOL_OPS, bitOf, TAGS, NULL_BITS, outsideKind, emptySpreadKind, primArray, UNION_TAGS, builtinUnion, unionPart, primitiveLacks, ABSENT, canonicalNumeric, keyKind, OWNERS, BUILTIN_OWNERS, mayOwn, mayOwnHere, mayName, unknownKind } from './kind.js'
 const NO_LITERALS = new Set()
 // The names the keys that are no Number and no text spell.
 const ATOM_KEYS = ['undefined', 'null', 'true', 'false']
@@ -1314,6 +1314,8 @@ export function summaryQueries(facts, internal = false) {
     mayOwn: (prop, k) => mayOwnMember(k, prop),
     mayCallOwn: (prop, k) => mayCallOwn(k, prop),
     slotMayCall,
+    // Whether any value of the program may hold a function under the name, stored on it or in a slot of its layout.
+    anyMayCall: prop => mayOwn(ownCalled, prop, OWNERS) || slotMayCall(prop),
     // Whether some object of the program holds a member of the name itself: a field, a getter, a class's method.
     objectHolds,
     // Whether the host may call a function of the program it was handed: one the walk saw reach it, or any that left the

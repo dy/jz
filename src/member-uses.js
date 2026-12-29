@@ -94,6 +94,10 @@ export function plainMember(view, sids, prop) {
  *  (`@@toPrimitive` from jzify on) first, then OrdinaryToPrimitive's. */
 export const TO_PRIMITIVE_METHODS = ['@@toPrimitive', 'toString', 'valueOf']
 const definesAny = ({ defined, written }, names) => names.some(name => defined.has(name) || written.has(name))
+/** Whether some value may hold a function under the conversion's name `name`, stored on it or in its layout's slot, or
+ *  answer one by a getter: a converter calls what it finds there (emit/to-primitive.js), and nothing where none may. */
+export const mayHoldConversion = (name) => !ctx.summary || ctx.summary.anyMayCall(name) || !!ctx.transform.accessorNames?.has(name)
+
 /** Whether the program defines or stores a conversion method anywhere: the
  *  user conversions ToPrimitive would run (compile/emit/to-primitive.js). */
 export const definesToPrimitive = (uses) => definesAny(uses, TO_PRIMITIVE_METHODS) || ctx.transform.openMembers?.has('@@toStringTag') === true

@@ -124,7 +124,7 @@ import { K, tagOf, hasTag, tagsOf, valOf, core, kindOfVal, bitOf, NULL_BITS, NUM
 import { TO_PRIMITIVE, accessorName, holdsAccessors, runsImplicitly, runsHeldAccessor, runsConversion, runsNothing, primitiveKind, primitiveElements, mayBeTyped } from '../../evaluation-effects.js'
 import { ctx } from '../../ctx.js'
 import { frameRoots } from '../../function.js'
-import { TO_PRIMITIVE_METHODS } from '../../member-uses.js'
+import { TO_PRIMITIVE_METHODS, mayHoldConversion } from '../../member-uses.js'
 import { viewsOn } from '../../../module/schema.js'
 import { TO_JSON } from '../emit/to-json.js'
 import { reachOn } from '../../../module/core/reach.js'
@@ -247,9 +247,7 @@ const CALLBACK_METHODS = new Set(['forEach', 'map', 'filter', 'reduce', 'reduceR
 const callbackArg = (name) => name === 'Array.from' || name === 'Object.groupBy' || name === 'Map.groupBy' || TYPED_FROM.test(name) ? 1 : undefined
 const TYPED_FROM = /^((Int|Uint|Float|BigInt|BigUint)(8|16|32|64)(Clamped)?Array|Float16Array)\.from$/
 
-/** Whether some value may hold a conversion's method of its own, or answer one by a getter: a
- *  converter calls what it reads there (emit/to-primitive.js), and nothing where none may. */
-const convertsByHeld = () => TO_PRIMITIVE_METHODS.some(m => ctx.summary?.mayOwn?.(m, K.ANY) !== false || ctx.transform.accessorNames?.has(m))
+const convertsByHeld = () => TO_PRIMITIVE_METHODS.some(mayHoldConversion)
 
 // Pure callees that convert no argument.
 const NON_CONVERTING = /^(__object_rest|__tp_date_value|__tp_(date|regex|typed)_string|__keys_own|__o_own|__o_linked|__opaque|__is_host|__re_make|__re_unit|Array\.(isArray|of|from)|Object\.(is|getPrototypeOf|isFrozen|keys|values|entries|getOwnPropertyNames)|Boolean|Date\.now|performance\.now)$/

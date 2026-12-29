@@ -54,6 +54,7 @@ import {
 import { declareWrittenKeys } from './declare-written-keys.js'
 import { indexArrayPatterns, splitMapPairs } from './index-array-patterns.js'
 import { dropUnreached } from './unreached.js'
+import { dropAbsentCalls } from '../emit/to-primitive.js'
 import { resetBindingUsesCache, resetMutationNamesCache } from '../analyze-scans.js'
 import { declareUnseenKeys } from './declare-unseen-keys.js'
 import { peelClampedStencil } from '../peel-stencil.js'
@@ -157,6 +158,7 @@ export default function plan(ast, profiler, summarize) {
     // What nothing runs is no part of the program the steps below read, and a name that
     // holds null or a truth value for good is that literal where it is read.
     () => {
+      t('dropAbsentCalls', dropAbsentCalls)
       const dropped = sweep('dropUnreached', dropUnreached)
       if (sweep('holdAtoms', () => holdAtoms(ast)) || dropped) look()
     },

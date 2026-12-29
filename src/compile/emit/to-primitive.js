@@ -33,7 +33,8 @@ import { emit } from '../../bridge.js'
 import { errorCodeLiteral, ERR } from '../../../err-codes.js'
 import { stringHash } from '../../string-data.js'
 import { heldMember, openFn } from './open-objects.js'
-import { memberUses, definesToPrimitive, definesExoticToPrimitive, typedClassDefines, TO_PRIMITIVE_METHODS } from '../../member-uses.js'
+import { memberUses, definesToPrimitive, definesExoticToPrimitive, typedClassDefines, mayHoldConversion, TO_PRIMITIVE_METHODS } from '../../member-uses.js'
+import { setFuncBody } from '../analyze/body-facts.js'
 
 const T = '__jz_tp_'
 /** Hint string: `toString`, then `valueOf`. */
@@ -53,6 +54,27 @@ const classesWith = (name) => classes()
     .sort((a, b) => depth(b) - depth(a)) : []
 /** A class's members (a class over a typed array holds its own apart, compile/typed-classes.js). */
 const membersOf = (e) => e.members ?? e.methods
+
+/** The calls of an own method where no value holds a function under the name, taken out of the converters: what else
+ *  stands there is passed over, as the language has it, and the converter runs the program's code by a class alone. The
+ *  summary knows what is held once the program is whole, so the calls stand till then. */
+export const dropAbsentCalls = () => {
+  let changed = false
+  const settled = (n) => {
+    if (!Array.isArray(n) || n[0] === 'str') return n
+    if (n[0] === ';' && n.length === 3 && n[1][0] === '=' && Array.isArray(n[1][2]) && n[1][2][0] === '__tp_get' && !mayHoldConversion(n[1][2][2][1])) {
+      const [, , [test, missing, inherited, own]] = n
+      if (own[0] === 'if' && own[1][0] === '__tp_callable') { changed = true; return [';', n[1], [test, missing, settled(inherited), ...own.slice(3)]] }
+    }
+    return n.map(settled)
+  }
+  for (const name of [TO_PRIM_STR, TO_PRIM_NUM, TO_PRIM_DFLT]) {
+    const f = ctx.funcs.runtimeRoots.has(name) ? ctx.funcs.map.get(name) : null
+    changed = false
+    const body = f && settled(f.body)
+    if (changed) setFuncBody(f, body)
+  }
+}
 
 /** The prelude adds direct class calls and intrinsic property probes, not new
  * source member accesses, so the shared census remains valid after synthesis. */
