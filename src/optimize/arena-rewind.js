@@ -324,6 +324,9 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
     const v = T.next[T.a[id]]
     return v !== NONE && (allOnes(v) || opText(v) === 'global.get' && text(T.a[v]) === ESC_HELD)
   }
+  // A handler taking the lowest flag for its own (emit/statements.js flagCaught): what it hands on an
+  // escape lowered where it ran, so a frame reads it, and a loop whose rounds run no escape owes it nothing.
+  const takesLow = (id) => { const v = T.next[T.a[id]]; return v !== NONE && opText(v) === 'global.get' && text(T.a[v]) === ESC_LOW }
 
   // Imports: callees the module declares but does not define. Immutable
   // globals: pooled constants, values rather than tables.
@@ -576,14 +579,14 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
     if (name === null) continue
     const verdict = unsafe.has(name)
     const rec = { unsafe: verdict, why: verdict ? 'escape' : null, keeps: keeps.has(name), entry: entry.has(name), tapeUnsafe: false, tapeWhy: null, calls: new Set(), every: new Map(),
-      allocs: false, allocCalls: new Set(), indirect: false, refs: false, lowers: false, f, up: false, censused: censused.has(name), flagAt: [], flagWhy: null, indirectAt: [], ownFlag: false }
+      allocs: false, allocCalls: new Set(), indirect: false, refs: false, lowers: false, sinks: false, f, up: false, censused: censused.has(name), flagAt: [], flagWhy: null, indirectAt: [], ownFlag: false }
     eachBody(f, (id) => {
       const op = T.op[id]
       if (op === GLOBAL_GET && text(T.a[id]) === ESC_LOW) folds = true
       if (op === GLOBAL_SET) {
         const g = text(T.a[id])
         // the emitter's own lowering (a census site, a catch handler)
-        if (g === '$__esc') { if (!clearsFlag(id)) { rec.lowers = true; if (rec.censused) rec.ownFlag = true } }
+        if (g === '$__esc') { if (!clearsFlag(id)) { rec.lowers = true; if (!takesLow(id)) rec.sinks = true; if (rec.censused) rec.ownFlag = true } }
         else if (ENUMC.test(g)) rec.enumc = true
         else if (!strandsNothing(g) && !(censused.has(name) && userGlobals.has(g?.slice(1)))) escapeAt(rec, id, 'global.set ' + g)
       }
@@ -592,7 +595,7 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
       else if (callsDirect(op)) {
         const callee = text(T.a[id])
         if (callee === '$__alloc' || callee === '$__alloc_hdr' || callee === '$__alloc_hdr_n') rec.allocs = true
-        if (LOWERS.has(callee)) { if (!LOWERS.has(name)) { rec.lowers = true; if (rec.censused) rec.ownFlag = true } return }
+        if (LOWERS.has(callee)) { if (!LOWERS.has(name)) { rec.lowers = rec.sinks = true; if (rec.censused) rec.ownFlag = true } return }
         if (ITER_TAKES.has(callee)) { rec.calls.add(callee); return }
         if (callee === LOG_OPEN || callee === LOG_CLOSE) { if (callee === LOG_OPEN) rec.logReader = true; rec.calls.add(callee); return }
         if (callee !== null && REACH.test(callee)) return
@@ -695,7 +698,7 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
   // and nothing else touched has none, so its growth's call of the move writes nothing: no reason against
   // the iterations of a loop that has no other. The frames and the releases that read the flag read the
   // move's lowering as before.
-  for (const [, rec] of info) rec.loopFlag = rec.lowers || rec.flagAt.length > 0 || rec.unsafe || rec.keeps || rec.entry
+  for (const [, rec] of info) rec.loopFlag = rec.sinks || rec.flagAt.length > 0 || rec.unsafe || rec.keeps || rec.entry
   phase(() => { for (let changed = true; changed;) {
     changed = false
     for (const [name, rec] of info) {
@@ -811,7 +814,7 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
     walk(id, (n) => {
       if (why !== null) return false
       const op = T.op[n]
-      if (op === GLOBAL_SET) { const g = text(T.a[n]); if (g === '$__esc') { if (!clearsFlag(n)) why = 'lowers the flag' } else if (!strandsNothing(g)) why = 'global.set ' + g }
+      if (op === GLOBAL_SET) { const g = text(T.a[n]); if (g === '$__esc') { if (!clearsFlag(n) && !takesLow(n)) why = 'lowers the flag' } else if (!strandsNothing(g)) why = 'global.set ' + g }
       else if (callsRef(op)) why = opText(n)
       else if (callsTable(op)) { if (rec.resolved ? rec.targets.some(t => info.get(t).tapeFlag) : tableFlags) why = opText(n) }
       else if (callsDirect(op)) {

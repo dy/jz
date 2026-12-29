@@ -1382,7 +1382,7 @@ function arrowsIn(n, found) {
  * `unsited` whether an escape of it has no node the emitter could flag,
  * `allocLoops` the body nodes of the loops whose iteration allocates but lets
  * something escape, candidates for an in-place compaction (the map's
- * `closureAllocLoops` those of every closure);
+ * `closureAllocLoops` those of every closure, its `closureLoops` those that let nothing escape);
  * `loops` the body nodes of the loops whose iteration lets no allocation
  * escape and that allocate, themselves or through a callee, `closures` the
  * closures its own resolved calls run. With `roots` (the module's own code,
@@ -1537,10 +1537,10 @@ export function transitiveFrameEffects(funcs, roots = null, loops = true) {
       if (it) { f.releaseLoops.add(body); if (it.carriedStores) f.releaseAfterTest.add(body) }
     }
   }
-  // a closure's loops likewise, the compacting ones: a pipeline's phases and
-  // passes run in callbacks, and their loops are where a compile's memory goes
-  facts.closureAllocLoops = new Set()
-  for (const o of closureOwn.values()) for (const { body, own: l } of o.loops ?? []) if (allocating(l) && !rewindable(l)) facts.closureAllocLoops.add(body)
+  // a closure's loops likewise: a pipeline's phases and passes run in callbacks, and their loops
+  // are where a compile's memory goes
+  facts.closureLoops = new Set(); facts.closureAllocLoops = new Set()
+  for (const o of closureOwn.values()) for (const { body, own: l } of o.loops ?? []) if (allocating(l)) (rewindable(l) ? facts.closureLoops : facts.closureAllocLoops).add(body)
   // The compacting loops whose walk needs the escape log (emit/control-flow.js logScope): those whose
   // iteration, or code it may run, stores into a heap block, which its locals may name no longer by the
   // time it walks. A store into a binding's cell or a module binding writes what the walk's roots name

@@ -469,6 +469,7 @@ export function assemble(ast, profiler) {
       join(frame)
     }
     for (const o of facts.closureSiteFacts.values()) join(o)
+    for (const body of facts.closureLoops ?? []) loops.add(body)
     for (const body of facts.closureAllocLoops ?? []) { compacts.add(body); compacting = true }
     for (const body of facts.closureLogLoops ?? []) logged.add(body)
     // The escape flag, the lowest address an escape wrote into (all ones while
