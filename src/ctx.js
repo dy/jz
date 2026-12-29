@@ -1103,7 +1103,7 @@ export function warn(code, message, meta = {}, loc = null) {
  *  the innermost written node it was emitted for (`sourceLoc`, which the tape and a pass that keeps the
  *  node keep): what an advisory over the finished module names it by. `ir` is what the node at `loc`
  *  emitted; a part an inner written node emitted was walked with it. Asked only where a sink is wired.
- *  A loop no written node stands for (`machine`: an async function's or a generator's steps) says so, NOWHERE. */
+ *  A loop no written node stands for (`machine`: an async function's or a generator's steps, jzify/generators.js) says so, NOWHERE. */
 export const NOWHERE = -1
 export const placeCalls = (ir, loc, machine = false) => {
   if (!Array.isArray(ir) || ctx.warnings.placed.has(ir)) return

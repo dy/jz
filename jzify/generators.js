@@ -47,7 +47,7 @@
  */
 
 import { MUTATE_OPS, walkAst, some, TDZ_VALUE, withLoc, noted, collectParamName, extractParams, CLASS_T } from '../src/ast.js'
-import { ctx } from '../src/ctx.js'
+import { ctx, NOWHERE } from '../src/ctx.js'
 import { constantStore } from '../src/op-policy.js'
 import { isResourceDecl, resourceScope, resourceSteps } from './using.js'
 
@@ -148,6 +148,13 @@ const fieldsOf = (node, names, frame) => {
   if ((op === 'let' || op === 'const') && node.slice(1).some(d => names.has(Array.isArray(d) && d[0] === '=' ? d[1] : d)))
     return withLoc([';', ...node.slice(1).map(d => Array.isArray(d) && d[0] === '=' ? ['=', f(d[1]), f(d[2])] : typeof d === 'string' && names.has(d) ? ['=', f(d), [null, undefined]] : [op, d])], node)
   return withLoc(node.map((c, i) => i === 0 ? c : f(c)), node)
+}
+
+/** The loop a machine's steps run in. It is no loop of the program's: an advisory names none. */
+const stepping = (step) => {
+  const loop = ['while', [null, true], ['{}', [';', step]]]
+  loop.sourceLoc = NOWHERE
+  return loop
 }
 
 /** A loop over an iterator, closed when its body leaves early (IteratorClose):
@@ -1385,7 +1392,7 @@ export function createGeneratorLowering({ transform, transformStatement, transfo
     const errDecl = [...(guarded && !errAcross ? [S.ERR] : []), ...typing, ...stepBound]
     const nextBody = ['{}', [';',
       ['let', ['=', S.SENT, '__in'], ...errDecl],
-      ['while', [null, true], ['{}', [';', loopBody]]],
+      stepping(loopBody),
     ]]
 
     // The frame's fields: the machine's state, then the bindings and
@@ -1408,7 +1415,7 @@ export function createGeneratorLowering({ transform, transformStatement, transfo
         ['{}', [';', ...(guarded ? [['=', S.THR, '__in'], ['=', S.THRSET, [null, true]]] : [['=', S.NEXT, [null, -1]], ...reject('__in')])]]]
       const step = ['let', ['=', S.SENT, '__in'], ...errDecl, ...(guarded ? [S.THR, ['=', S.THRSET, [null, false]]] : [])]
       const machine = ['=>', ['()', [',', '__st', '__in']], ['{}', [';', step, enter, ['let', '__aw'],
-        ['while', [null, true], ['{}', [';', loopBody]]],
+        stepping(loopBody),
         ['()', '__await', [',', '__aw', ['.', frame, S.MACHINE]]]]]]
       const selfFields = [[S.PROMISE, ['()', '__p_async', cont ? K_PARAM : null]], ...(cont ? [[S.CONT, K_PARAM]] : []), [S.MACHINE, TDZ_VALUE.slice()], ...fields]
       return ['=>', transformParams(params), ['{}', [';', ...paramInit,
