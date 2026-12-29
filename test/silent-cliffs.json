@@ -74,11 +74,6 @@
  "stdlib-dists/temme2": {
   "to_num?": 7
  },
- "stdlib-dists/~closure5": {
-  "cmp?": 1,
-  "dyn_get_any?": 3,
-  "typed_idx_tagged?": 4
- },
  "stdlib-gamma/kernelRempio2": {
   "arr_prop?": 4
  },
@@ -110,9 +105,6 @@
  "watr/vec": {
   "typed_idx_tagged?": 2
  },
- "watr/ulebSize": {
-  "to_num?": 2
- },
  "watr/bin": {
   "typed_idx_tagged?": 1
  },
@@ -123,13 +115,16 @@
  "watr/blocktype": {
   "typed_idx_tagged?": 1
  },
- "watr/~closure56": {
+ "watr/~closure54": {
   "typed_idx_tagged?": 2
+ },
+ "watr/~closure56": {
+  "typed_idx_tagged?": 1
  },
  "watr/~closure58": {
   "typed_idx_tagged?": 1
  },
- "watr/~closure60": {
+ "watr/~closure59": {
   "typed_idx_tagged?": 1
  },
  "watr/~closure61": {
@@ -140,12 +135,6 @@
  },
  "watr/~closure65": {
   "typed_idx_tagged?": 1
- },
- "watr/~closure67": {
-  "typed_idx_tagged?": 1
- },
- "watr/slebSize32": {
-  "to_num?": 2
  },
  "watr/memargEnc": {
   "typed_idx_tagged?": 5
@@ -158,113 +147,113 @@
  "watr/numdata": {
   "typed_idx_tagged?": 3
  },
- "watr/~closure141": {
+ "watr/~closure139": {
   "typed_idx_tagged?": 1
  },
- "watr/~closure12": {
+ "watr/~closure10": {
   "dyn_get_any?": 2,
   "typed_idx_tagged?": 2
  },
- "watr/~closure16": {
+ "watr/~closure14": {
   "dyn_set?": 2,
   "to_num?": 1
  },
- "watr/~closure40": {
+ "watr/~closure38": {
+  "typed_idx_tagged?": 1
+ },
+ "watr/~closure61$s0": {
+  "typed_idx_tagged?": 2
+ },
+ "watr/~closure61$s1": {
+  "typed_idx_tagged?": 2
+ },
+ "watr/~closure62$s1": {
+  "dyn_get_any?": 1,
   "typed_idx_tagged?": 1
  },
  "watr/~closure63$s0": {
   "typed_idx_tagged?": 2
  },
- "watr/~closure63$s1": {
-  "typed_idx_tagged?": 2
- },
- "watr/~closure64$s1": {
-  "dyn_get_any?": 1,
+ "watr/~closure63$s2": {
   "typed_idx_tagged?": 1
  },
- "watr/~closure65$s0": {
-  "typed_idx_tagged?": 2
- },
- "watr/~closure65$s2": {
-  "typed_idx_tagged?": 1
- },
- "watr/~closure13$s1": {
+ "watr/~closure11$s1": {
   "dyn_get_any?": 4,
   "is_str_key?": 4,
   "typed_idx_tagged?": 4
  },
- "watr/~closure14$s0": {
+ "watr/~closure12$s0": {
   "dyn_get_any?": 1,
   "typed_idx_tagged?": 1
  },
- "watr/~closure14$s1": {
+ "watr/~closure12$s1": {
   "is_str_key?": 1
  },
- "watr/~closure14$s5": {
+ "watr/~closure12$s5": {
   "typed_idx_tagged?": 1
  },
- "watr/~closure13$s0$s0": {
+ "watr/~closure11$s0$s0": {
   "typed_idx_tagged?": 1
  },
- "watr/~closure13$s0$s2": {
+ "watr/~closure11$s0$s2": {
   "dyn_get_any?": 2,
   "is_str_key?": 2,
   "typed_idx_tagged?": 2
  },
- "watr/~closure13$s1$s0": {
+ "watr/~closure11$s1$s0": {
   "typed_idx_tagged?": 1
+ },
+ "webaudio/AudioParam._tick": {
+  "typed_idx_tagged?": 3
  },
  "webaudio/DspObject._tick": {
   "to_num?": 2
  },
- "webaudio/AudioParam._tick": {
-  "typed_idx_tagged?": 3
+ "webaudio/~closure86": {
+  "typed_idx_tagged?": 5,
+  "typed_set_idx_tagged?": 3
+ },
+ "webaudio/~closure89": {
+  "typed_idx_tagged?": 6,
+  "typed_set_idx_tagged?": 3
  },
  "webaudio/AudioScheduledSourceNode._tick": {
   "arr_prop?": 1,
   "typed_idx_tagged?": 2,
   "typed_set_idx_tagged?": 2
  },
- "webaudio/~closure113": {
-  "typed_idx_tagged?": 5,
-  "typed_set_idx_tagged?": 3
- },
- "webaudio/~closure116": {
-  "typed_idx_tagged?": 6,
-  "typed_set_idx_tagged?": 3
- },
  "webaudio/i0": {
   "to_num?": 2
  },
- "webaudio/~closure115": {
+ "webaudio/~closure88": {
   "typed_idx_tagged?": 2,
   "typed_set_idx_tagged?": 1
  },
- "webaudio/~closure118": {
+ "webaudio/~closure91": {
   "typed_idx_tagged?": 8,
   "typed_set_idx_tagged?": 4
  },
- "webaudio/~closure119": {
+ "webaudio/~closure92": {
   "typed_idx_tagged?": 4,
   "typed_set_idx_tagged?": 1
  },
- "webaudio/~closure120": {
+ "webaudio/~closure93": {
   "typed_idx_tagged?": 8,
   "typed_set_idx_tagged?": 1
  },
- "webaudio/~closure121": {
+ "webaudio/~closure94": {
   "typed_idx_tagged?": 10,
   "typed_set_idx_tagged?": 3
  },
- "webaudio/~closure122": {
+ "webaudio/~closure95": {
   "typed_idx_tagged?": 10,
   "typed_set_idx_tagged?": 1
  },
- "webaudio/~closure123": {
+ "webaudio/~closure96": {
   "typed_idx_tagged?": 13,
   "typed_set_idx_tagged?": 3
  },
- "webaudio/~closure124": {
+ "webaudio/~closure97": {
   "typed_idx_tagged?": 10,
   "typed_set_idx_tagged?": 4
  },
@@ -290,6 +279,7 @@
  },
  "webaudio/main": {
   "dyn_has?": 6,
+  "dyn_set?": 6,
   "ext_has?": 6
  },
  "webaudio/firwin.lanes": {
