@@ -134,6 +134,7 @@ export const PASS_NAMES = [
   'closedLayouts',            // a read or a store through an object of a few layouts the summary lists whole tests all but the last, with no dynamic arm (module/schema.js closedGuardsFor)
   'callChosenFunctions',      // a local holding one of several functions and only called: the choice of direct calls (plan/chosen-calls.js)
   'specializeCalledArgs',     // a parameter only called, given a named function: a copy calling it by name (plan/called-args.js)
+  'copyMakers',               // a class whose instances are used for different things: a copy for each use (plan/maker-copies.js), speed-for-size
   'splitByClosureArgs',       // a parameter called or read through, given different closures by different calls: a copy per set (plan/called-args.js)
   'splitArrayKinds',          // a function its callers hand arrays of different kinds, typed of one constructor, of another, plain: a copy for each (narrow/param-abi.js), speed-for-size
   'splitHostWorld',           // a function an export calls with the host's values, and the module calls too: a copy for each world (narrow/param-abi.js), speed-for-size

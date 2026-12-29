@@ -269,6 +269,16 @@ export function initSchema(ctx) {
     }
     return id
   }
+  /** Takes back the layouts registered since the list held `count`: none of them is a value's (plan/maker-copies.js). */
+  ctx.schema.takeBack = (count) => {
+    for (let id = ctx.schema.list.length; id-- > count;) {
+      const props = ctx.schema.list.pop(), brand = brandBySid.get(id)
+      byKey.delete(schemaKey(props, brand))
+      for (const p of props) byProp.get(p).pop()
+      ctx.schema.hidden.delete(props); ctx.schema.inherited.delete(props)
+      if (brand !== undefined) { brandBySid.delete(id); sidByBrand.delete(brand) }
+    }
+  }
   /** The class brand a schema was registered under, or null for a plain shape. */
   ctx.schema.brandOf = (id) => brandBySid.get(id) ?? null
   /** Every (sid, class) pair as `Name#id`, unique within the compilation: the

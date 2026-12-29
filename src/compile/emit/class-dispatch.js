@@ -548,7 +548,7 @@ export function synthesizeClassDispatchers() {
       stmts = [...(chain ? [chain] : []), ['return', fallback]]
     }
     const body = ['{}', [';', ...stmts]]
-    const func = createFunction(name, body, { params: [R, ...params(arity)].map(name => ({ name, type: 'f64' })), results: ['f64'], dispatcher: true })
+    const func = createFunction(name, body, { params: [R, ...params(arity)].map(name => ({ name, type: 'f64' })), results: ['f64'], dispatcher: true, ofClasses: true })
     ctx.funcs.list.push(func); byName.set(name, func)
   }
   // A read of a name is a class's getter or its method bound, whichever the
@@ -582,6 +582,15 @@ export function synthesizeClassDispatchers() {
     if (called.has(key)) callOf(key)
     if (read.has(key)) define(dispatcherName(key, 'read'), 0, readOf(key), ['.', R, key], key)
   }
+}
+
+/** The dispatchers made again, over the classes there are now (plan/maker-copies.js): an arm for each. */
+export function remakeClassDispatchers() {
+  const { funcs } = ctx, made = (f) => f.sig?.ofClasses === true
+  for (const f of funcs.list) if (made(f)) { funcs.map.delete(f.name); funcs.names.delete(f.name) }
+  funcs.list = funcs.list.filter(f => !made(f))
+  synthesizeClassDispatchers()
+  for (const f of funcs.list) if (made(f)) { funcs.map.set(f.name, f); funcs.names.add(f.name) }
 }
 
 /**

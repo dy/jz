@@ -55,6 +55,7 @@ import { declareWrittenKeys } from './declare-written-keys.js'
 import { indexArrayPatterns, splitMapPairs } from './index-array-patterns.js'
 import { dropUnreached } from './unreached.js'
 import { dropAbsentCalls } from '../emit/to-primitive.js'
+import { copyMakers, joinCopies } from './maker-copies.js'
 import { resetBindingUsesCache, resetMutationNamesCache } from '../analyze-scans.js'
 import { declareUnseenKeys } from './declare-unseen-keys.js'
 import { peelClampedStencil } from '../peel-stencil.js'
@@ -160,6 +161,16 @@ export default function plan(ast, profiler, summarize) {
       t('dropAbsentCalls', dropAbsentCalls)
       const dropped = sweep('dropUnreached', dropUnreached)
       if (sweep('holdAtoms', () => holdAtoms(ast)) || dropped) look()
+    },
+    // A class used for different things: a copy for each use, whose slots and results have one kind. A copy's own places
+    // tell further classes apart, a round each; then the copies handed the same are one again.
+    () => {
+      if (ctx.transform.optimize?.copyMakers !== true) return
+      let round = 0
+      for (; round < 8 && sweep('copyMakers', () => copyMakers(ast)); round++) look()
+      if (round === 0) return
+      if (sweep('joinCopies', () => joinCopies(ast))) look()
+      if (sweep('dropUnreached', dropUnreached)) look()
     },
     () => t('seedBigints', () => seedBigints(ast)),
     // The module globals' kinds are the summary's, whole-program from the start:

@@ -82,7 +82,7 @@ import { createFunction } from '../function.js'
 // program has: until a function is copied. The copy's closure takes a node of its own, the form
 // `(x) => …` has, so each is read by its own facts (a loop's copies by the kinds its own callers
 // pass, plan/kind-split.js callerView).
-const ownClosures = (body) => {
+export const ownClosures = (body) => {
   walkAst(body, { enter: (n) => { if (n[0] === '=>' && typeof n[1] === 'string') n[1] = ['()', n[1]] } })
   return body
 }

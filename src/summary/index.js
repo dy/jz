@@ -3250,7 +3250,7 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
         bind(callee, paramNamesOf(f), base, n, f.defaults, made ?? (seen && n ? initContextFor(callee, ks[base]) : null), node ? node[2] : null)
         const spec = guardedClone(callee)
         if (spec) bindGuarded(spec, base, n)
-        if (made) return made.result
+        if (made) return node ? siteResult(node, made.result) : made.result
         return resultAt(callee, base, n, node)
       }
       const key = keyOf(callee), k = key === null ? undefined : kinds[key]

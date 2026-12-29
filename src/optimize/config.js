@@ -174,6 +174,7 @@ const LEVEL_PRESETS = Object.freeze({
     pairIterations: false,    // a second copy of a pixel loop's body, its inner loop beside the first's: speed-for-size
     splitLoopKinds: false,    // a copy of a loop where a name of several kinds holds a typed array, and of an export where a parameter does (narrow/param-abi.js): speed-for-size
     specializeCalledArgs: false, // a copy of a function for each named function a call passes to a parameter it calls: speed-for-size
+    copyMakers: false,        // a copy of a class for each use its instances are made for (plan/maker-copies.js): speed-for-size
     splitByClosureArgs: false, // a copy of a function for each set of closures its calls pass a parameter it calls or reads through: speed-for-size
     callClosureFamilies: false, // a direct call for each closure a callee may be, under tests of its index, where one indirect call stood: speed-for-size
     splitArrayKinds: false,   // a copy of a function for each kind of array its callers hand it (narrow/param-abi.js): speed-for-size

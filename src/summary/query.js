@@ -1076,6 +1076,8 @@ export function summaryQueries(facts, internal = false) {
         }
         return pub(elemOf(k))
       },
+      // The layouts an object kind lists; null when it lists none.
+      layoutsOfKind: k => tagOf(core(k)) === K.OBJECT && paramOf(k) !== UNKNOWN ? [...new Set(shapesOf(paramOf(k)).map(sid => layouts[sid]))] : null,
       valOf: name => valOf(readKind(name)),
       // A layout's class member by slot name (`x`, `x__get`, `x__set`); null when its class has none or it is no class's.
       layoutMember: (sid, name) => methods.get(sid)?.get(name) ?? null,
@@ -1274,6 +1276,39 @@ export function summaryQueries(facts, internal = false) {
       !indexedSchemas.has(sid) && (sideWild.get(sid) ?? K.NONE) === K.NONE && !facts.foldedLayouts.has(layouts[sid]),
     sideKeys: sid => [...(sideProps.get(sid)?.keys() ?? [])],
     siteLayout: sid => layouts[sid],
+    // The construction sites that may meet, by the class `classOf` says a layout is of: for each class, the sets of its
+    // sites one binding, slot, element, property or result holds. `inside(scope)` says the classes a function's own
+    // bindings are not asked of (a method's receiver holds every instance), or null for a function not asked at all.
+    // What an unknown value holds is not among them (plan/maker-copies.js).
+    sitesMet: (classOf, inside) => {
+      const out = new Map(), seen = new Set(), NONE = new Set()
+      const note = (k, apart) => {
+        if (k == null || paramOf(k) === UNKNOWN || !hasTag(k, K.OBJECT)) return
+        const id = tagOf(core(k)) === K.OBJECT ? paramOf(k) : holdsCell(k) ? -1 - cell(paramOf(k)) : null
+        if (id === null || seen.has(id)) return
+        if (apart.size === 0) seen.add(id)
+        const by = new Map()
+        for (const site of id >= 0 ? shapesOf(id) : cellShapes.get(-1 - id) ?? []) {
+          const c = classOf(layouts[site])
+          if (c === undefined || apart.has(c)) continue
+          const l = by.get(c)
+          if (l) l.push(site); else by.set(c, [site])
+        }
+        for (const [c, sites] of by) if (sites.length > 1) { const l = out.get(c); if (l) l.push(sites); else out.set(c, [sites]) }
+      }
+      const apart = (scope) => { let s = scope; while (parent.get(s) !== undefined) s = parent.get(s); return inside(s) }
+      for (const [scope, names] of declared) { const own = apart(scope); if (own !== null) for (const key of names.values()) note(kinds[key], own) }
+      for (const [scope, k] of results) { const own = apart(scope); if (own !== null) note(k, own) }
+      for (const slots of fields) for (const k of slots ?? []) note(k, NONE)
+      for (const k of elems) note(k, NONE)
+      for (const props of [cellProps, sideProps, closureProps]) for (const m of props.values()) for (const k of m.values()) note(k, NONE)
+      for (const wild of [cellWild, sideWild, closureWild]) for (const k of wild.values()) note(k, NONE)
+      if (mapKeys) for (const k of mapKeys.values()) note(k, NONE)
+      return out
+    },
+    layoutOfSite: site => layouts[site],
+    /** Whether an unknown value may be an instance of the layout. */
+    layoutLost: layout => (sitesByLayout.get(layout) ?? []).some(lostSchema),
     joinedSites: () => {
       const out = []
       for (const id of shapeUnions.values()) if (id >= SET_BASE && id !== UNKNOWN) out.push(shapesOf(id))
