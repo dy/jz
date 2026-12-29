@@ -1031,12 +1031,16 @@ const wordStep = (s, name) => {
  * proof (a count held as a word wraps as its steps do: under 2^32 rounds of a step to 2^20, an exact sum), and the
  * loop's rounds carry the work alone, which lanes take. The loop has one way out, its test, and the counter one step of
  * one, a statement of the round (a word's is no wrap where the test holds it below its bound).
+ *
+ * A Number of no known value (`loose`: a count of the module's, a parameter) is stepped once where a test past the loop
+ * finds it an integer below 2^52, and as often as the loop went round where it is not, in a loop of its own.
  */
-function settleTally(node, parent, idx, counts, numberOf, view) {
+function settleTally(node, parent, idx, counts, numberOf, view, loose) {
   const isFor = node[0] === 'for', init = isFor ? node[1] : null, test = node[isFor ? 2 : 1], body = node[isFor ? 4 : 2]
   const stmts = stmtList(body)
   const step = (s, name) => stepOf(s, name) || wordStep(s, name)
-  if (!stmts || !Array.isArray(test) || parent[0] !== ';' || !stmts.some(s => counts.has(s?.[1]) && step(s, s[1])) || jumps(body)) return false
+  const count = (s) => typeof s?.[1] === 'string' && (counts.has(s[1]) && !!step(s, s[1]) || !!stepOf(s, s[1]) && loose(s[1]))
+  if (!stmts || !Array.isArray(test) || parent[0] !== ';' || !stmts.some(count) || jumps(body)) return false
   const steps = [...stmts, ...isFor && node[3] != null ? Array.isArray(node[3]) && node[3][0] === ',' ? node[3].slice(1) : [node[3]] : []]
   const near = (name) => { const r = numberOf(name); return !!r && r.whole && Math.max(Math.abs(r.lo), Math.abs(r.hi)) < 2 ** 52 }
   const once = (name) => { let k = 0; walkAst(node, { enter: n => { if (MUTATE_OPS.has(n[0]) && n[1] === name) k++ } }); return k === 1 }
@@ -1047,25 +1051,35 @@ function settleTally(node, parent, idx, counts, numberOf, view) {
   if (isFor && init != null) {
     const b = test[2], start = init[0] === 'let' && init.length === 2 && init[1]?.[1] === own ? init[1][2] : null
     // (a value the loop leaves alone; the start an integer: a literal, a name of one, or a word of such)
-    const still = (e) => isInt(e) || typeof e === 'string' && !ctx.scope.globals.has(e) && !writes(node, e), from = Array.isArray(start) && start[0] === '|' && intOf(start[2]) === 0 ? start[1] : start
-    if (test[0] !== '<' && test[0] !== '<=' || !still(from) || typeof from === 'string' && !near(from) || stepOf(node[3], own) !== 1 || writes(body, own) || !still(b)) return false
-    const whole = isInt(b) || near(b), up = test[0] === '<'
+    const still = (e) => intOf(e) != null || typeof e === 'string' && !ctx.scope.globals.has(e) && !writes(node, e), from = Array.isArray(start) && start[0] === '|' && intOf(start[2]) === 0 ? start[1] : start
+    if (test[0] !== '<' && test[0] !== '<=' || !still(from) || intOf(from) == null && !near(from) || stepOf(node[3], own) !== 1 || writes(body, own) || !still(b)) return false
+    const whole = intOf(b) != null || near(b), up = test[0] === '<'
     if (!whole && view?.kindOfExpr(b) !== NUMBER) return false
     if (!whole) includeModule('math')
     ends = whole
     const last = whole ? b : callNode(up ? 'math.ceil' : 'math.floor', b), past = up ? last : ['+', last, lit(1)]
-    rounds = () => ['?:', [test[0], cloneNode(start), cloneNode(b)], isInt(start) && start[1] === 0 ? cloneNode(past) : ['-', cloneNode(past), cloneNode(start)], lit(0)]
+    rounds = () => ['?:', [test[0], cloneNode(start), cloneNode(b)], intOf(start) === 0 ? cloneNode(past) : ['-', cloneNode(past), cloneNode(start)], lit(0)]
   } else {
     if (!near(own)) return false
     const from = fresh('clf')
     before = ['let', ['=', from, own]]
     rounds = () => ['-', own, from]
   }
-  const tallies = stmts.filter(s => { const name = s?.[1]; return typeof name === 'string' && name !== own && counts.has(name) && step(s, name) && [test, node[isFor ? 3 : 1], ...stmts].every(n => n === s || !mentions(n, name)) })
+  const tallies = stmts.filter(s => count(s) && s[1] !== own && [test, node[isFor ? 3 : 1], ...stmts].every(n => n === s || !mentions(n, s[1])))
   if (!tallies.length) return false
   node[isFor ? 4 : 2] = noted(body, [';', ...stmts.filter(s => !tallies.includes(s))])
   // (rounds that only counted, to a whole bound by a counter of the head's own: none is left to run)
-  parent.splice(idx, 1, ...before ? [before] : [], ...ends && tallies.length === stmts.length ? [] : [node], ...tallies.map(s => { const name = s[1], K = stepOf(s, name); return K ? ['+=', name, scale(K, rounds())] : ['=', name, ['|', ['+', name, scale(wordStep(s, name), rounds())], lit(0)]] }))
+  parent.splice(idx, 1, ...before ? [before] : [], ...ends && tallies.length === stmts.length ? [] : [node], ...tallies.flatMap(s => {
+    const name = s[1], K = stepOf(s, name)
+    if (!K) return [['=', name, ['|', ['+', name, scale(wordStep(s, name), rounds())], lit(0)]]]
+    if (counts.has(name)) return [['+=', name, scale(K, rounds())]]
+    const went = fresh('clr'), left = fresh('clq'), each = [';', ['+=', name, lit(K)]]
+    const alone = ['for', ['let', ['=', left, went]], ['>', left, lit(0)], ['-=', left, lit(1)], each]
+    alone.cold = each.cold = true
+    includeModule('math')
+    const whole = ['&&', ['&&', ['>', went, lit(0)], ['===', callNode('math.floor', name), name]], ['<', callNode('math.abs', name), lit(2 ** 52)]]
+    return [['let', ['=', went, rounds()]], ['if', whole, ['+=', name, scale(K, went)], alone]]
+  }))
   return true
 }
 /** Plan sweep, after the integral copies, whose counters are words: every tally past its loop (settleTally). */
@@ -1083,10 +1097,12 @@ export const settleTallies = () => {
     }, exit: node => { if (TRY.has(node[0])) guarded-- } })
     if (!loops.length) continue
     let counts = null, levels = null
-    const captured = closureCensus(frameNode(func)).mentioned
+    const captured = closureCensus(frameNode(func)).mentioned, view = ctx.summary?.at(func.sig)
+    // (for the lanes the loop may take without it: its test and its loop are more text than its step)
+    const loose = (name) => !!ctx.transform.optimize?.vectorizeLaneLocal && !captured.has(name) && !ctx.scope.globals.has(name) && view?.kindOfExpr(name) === NUMBER
     for (let n = loops.length - 1; n >= 0; n--) {
       const [node, parent] = loops[n]
-      if (settleTally(node, parent, parent.indexOf(node), counts ??= countsOf(func.body, captured), (name) => (levels ??= bindingNumbers(func)).get(name), ctx.summary?.at(func.sig))) changed = true
+      if (settleTally(node, parent, parent.indexOf(node), counts ??= countsOf(func.body, captured), (name) => (levels ??= bindingNumbers(func)).get(name), view, loose)) changed = true
     }
   }
   return changed

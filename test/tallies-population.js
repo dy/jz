@@ -24,7 +24,7 @@ const ROUNDS = {
   'read by the round': 's += a[i & 15] * k; k++', 'its step read': 's += a[k++ & 15]', 'its step stored at': 'b[k++ & 15] = a[i & 15]', 'under a test': 'if (a[i & 15] > 3) k++; s += i', 'beside a break': 'k++; if (a[i & 15] === 6) break; s += i',
   'by a half': 's += a[i & 15]; k += 0.5', 'in a nested loop': 'for (let q = 0; q < 3; q++) { s += a[(i + q) & 15]; k++ } j++', 'beside a store': 'b[i & 15] = a[i & 15] + 1; k++', 'nothing else': 'k++',
 }
-const STARTS = { 'from zero': 'let k = 0, j = 0', 'from five': 'let k = 5, j = -1', 'from below zero': 'let k = -2, j = 0', 'given later': 'let k, j = 0; k = 0', 'from a half': 'let k = 0.5, j = 0', 'from a parameter': 'let k = d, j = 0', 'given anew': 'let k = 9, j = 0; r += k; k = 0' }
+const STARTS = { 'from zero': 'let k = 0, j = 0', 'from five': 'let k = 5, j = -1', 'from below zero': 'let k = -2, j = 0', 'given later': 'let k, j = 0; k = 0', 'from a half': 'let k = 0.5, j = 0', 'from a parameter': 'let k = d, j = 0', 'where integers end': 'let k = 9007199254740987 + d, j = -4503599627370499 + d', 'from no number': 'let k = d / 0, j = -d * 0', 'given anew': 'let k = 9, j = 0; r += k; k = 0' }
 const READS = { returned: 'return r + s * 3 + k + j * 7', 'read by a closure': 'const g = () => k + 1; return g() + s + j', 'stepped again': 'for (let z = 0; z < 2; z++) { s += k; k++ } return s + k + j' }
 const ARGS = [[0, 0], [1, 0], [7, 2], [16, 3], [16.5, 3], [7, 2.5], [-4, 1], [0 / 0, 1], [-0, -0], [40, -2], [5, 9]]
 const TALLIES = Object.entries(LOOPS).flatMap(([loop, l]) => Object.entries(ROUNDS).flatMap(([round, b]) => Object.entries(STARTS).flatMap(([start, s]) => Object.entries(READS).map(([read, u]) => ({
@@ -59,6 +59,11 @@ test('tallies: the loop holds no step of a count nothing reads, and a window is 
     const [counted, plain] = ['k++;', ''].map(step => enteredLoopOps(parseWat(compile(src(step), { optimize, wat: true })), [[64]]))
     is(counted, plain, `the operators of the loops entered at ${optimize}, with the count and without it`)
     // rounds that only count are none: the nest runs its outer loop alone
+    // (a count of no known value: the module's)
+    const given = (step) => `let calls = 0
+      export let f = (n) => { const a = new Float64Array(n); let s = 0; for (let i = 0; i < n; i++) { ${step} s += a[i] } return s + calls }`
+    const [seen, bare] = ['calls++;', ''].map(step => enteredLoopOps(parseWat(compile(given(step), { optimize, wat: true })), [[64]]))
+    is(seen, bare, `the operators of the loops entered at ${optimize}, with a count of the module's and without it`)
     const nest = 'export let f = (n, m) => { let k = 0; for (let i = 0; i < n; i++) for (let j = 0; j < m; j++) k = (k + 3) | 0; return k }'
     const { runs: [{ ret, loops }] } = runEntered(parseWat(compile(nest, { optimize, wat: true })), [['f', [5, 1000]]])
     const rounds = [...loops.values()].reduce((a, k) => a + k, 0)
