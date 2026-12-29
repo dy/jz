@@ -1048,8 +1048,6 @@ median of the paired rounds' ratios, JZ's time over the rival's (below 1, JZ lea
 
 | case | JZ | FTLC wasm | BloodJS wasm | JZ ÷ FTLC | exact ÷ FTLC | JZ ÷ BloodJS | exact ÷ BloodJS |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `dotprod` | 0.152 ms | 0.005 ms | 1.04 ms | 30.4 | 203 | 0.15 | 0.98 |
-| `poly` | 0.134 ms | 0.005 ms | 0.78 ms | 26.8 | 91 | 0.17 | 0.59 |
 | `mapobj` | 0.61 ms | 0.37 ms | | 1.69 | 1.83 | | |
 | `polytri` | 0.61 ms | 0.43 ms | | 1.43 | 1.43 | | |
 | `worley` | 0.52 ms | 0.42 ms | | 1.25 | 1.24 | | |
@@ -1059,11 +1057,14 @@ median of the paired rounds' ratios, JZ's time over the rival's (below 1, JZ lea
 | `nqueens` | 2.79 ms | 2.85 ms | | 1.00 | 1.00 | | |
 | `bitwise` | 0.94 ms | 3.99 ms | 0.99 ms | 0.24 | 0.24 | 1.00 | 1.00 |
 
-FTLC takes `dotprod` and `poly` by not repeating them. Each calls a pure reduction 200 times
-over arrays the loop does not write; FTLC makes the call once and runs only the hash over
-its value 200 times. It does so before it inlines, while the call is still one: a call in a
-loop moves out of it where the callee writes nothing, holds a loop of its own and reads only
-memory the loop does not store to. The reduction itself is scalar, in the source's order.
+`dotprod` and `poly` led that table until 2026-12-28, by passes not made: each called a pure
+reduction over arrays its loop never wrote, 200 times and 80, and FTLC, then JZ, made the
+call once. Each pass now writes a value of the running hash into the first element, so every
+lane does them all. On an EPYC 9V74 (node 24.24, five paired rounds, bench-probe run
+52424174941) `dotprod` takes JZ 0.30 ms and FTLC's wasm, BloodJS's, clang's and native clang
+1.73 ms each; `poly` takes JZ 0.14 ms and them 0.83, 1.39, 0.75 and 0.72. What JZ leads by is
+the sum split into lanes: `jz-exact`, which adds in the source's order, takes 1.73 and 0.75 ms.
+
 clang's wasm leads JZ by as much as FTLC's on `polytri`, `worley` and `fabrik`. On `mapobj`
 the C port's allocator is the difference between the two C compilers: `calloc` and
 `realloc` take a third of `c-wasm`'s time and a twentieth of FTLC's. On `hashjoin` LLVM cuts
