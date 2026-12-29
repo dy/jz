@@ -339,8 +339,8 @@ export function toNumF64(node, v, word = false) {
   // (a fused update's old value is its read's, compile/slot-update.js)
   const read = typeof node === 'string' ? ctx.func.slotReads?.get(node) ?? node : node
   const readKind = ctx.summary?.at(ctx.func.current).kindOfExpr(read) ?? K.NONE
-  if ((readKind & TAGS) === (bitOf(K.NUMBER) | bitOf(K.ABSENT)) ||
-      Array.isArray(node) && node[0] === '[]' && typeof node[1] === 'string' && repOf(node[1])?.arrayHoles) {
+  const holey = Array.isArray(node) && node[0] === '[]' && typeof node[1] === 'string' ? repOf(node[1]) : null
+  if ((readKind & TAGS) === (bitOf(K.NUMBER) | bitOf(K.ABSENT)) || holey?.arrayHoles && holey.arrayElemValType === VAL.NUMBER) {
     if (v.presentNumRead || !mayMissValue(node, v)) return asF64(v)
     if (word && (readKind & TAGS) === (bitOf(K.NUMBER) | bitOf(K.ABSENT))) return asF64(asStored(v))
     // An element whose cell holds a Number or a hole (storedElement) with no

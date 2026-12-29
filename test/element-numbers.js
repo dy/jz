@@ -15,7 +15,7 @@ import test from 'tst'
 import { is, ok } from 'tst/assert.js'
 import { ctx } from '../src/ctx.js'
 import { belowOpt, levels, ownedLevels } from './_matrix.js'
-import { agree, wat, funcWat, compileInProcess as compile, oracle, run } from './util.js'
+import { jz, agree, wat, funcWat, compileInProcess as compile, oracle, run } from './util.js'
 
 // The summary's numbers of the array an expression holds (module scope), as `[lo, hi, int, nz]`.
 const nums = (src, e) => {
@@ -314,5 +314,21 @@ test('element numbers: an array a counter from 0 fills reads with no hole test',
   for (const optimize of ownedLevels(2, 3)) {
     const s = fnText(wat(filled, { optimize }), 'sum')
     ok(s && !HOLE.test(s), `sum at ${optimize}: no hole's test`)
+  }
+})
+
+// An array that may hold a hole (`xs.map(f)`, `new Array(n)`) reads an element of it as a Number or nothing only where
+// Numbers are what it holds: any other element converts (ECMA-262 7.1.4), and read NaN.
+test('element numbers: an element of an array that may have holes converts as what it is', () => {
+  const made = {
+    'a map': (e) => `[x, 1].map((v) => ${e})`, 'a map of a typed array': (e) => `[...new Float64Array([x, 1])].map((v) => ${e})`, 'Array.from': (e) => `Array.from({ length: 2 }, (_, v) => ${e})`,
+    'a filled array': (e) => `(() => { const a = new Array(2); for (let v = 0; v < 2; v++) a[v] = ${e}; return a })()`,
+  }
+  const elements = ['v > 0', '!v', 'String(v + 1)', "v + ''", 'v > 0 ? null : 2', 'v * 2', 'v > 0 ? true : 7', '({ valueOf() { return v + 1 } })', 'new Date(v)', 'v > 0 ? undefined : 3']
+  const reads = ['+l[0]', '+l[1]', '+l[5]', 'l[0] * 2', 'l[1] - 1', 'l[1] > 0 ? 1 : 0', 'l[0] / 2', '-l[1]', 'Math.abs(l[0])', 'l[0] | 0', 'Number(l[1])', 's']
+  for (const [name, make] of Object.entries(made)) for (const element of elements) {
+    const src = `export let f = (x) => { const l = ${make(element)}; let s = 0; for (let i = 0; i < l.length; i++) s += +l[i]; return [${reads.join(', ')}] }`
+    const want = oracle(src).f(3)
+    for (const optimize of levels(0, 2, 3)) is(jz(src, { optimize }).exports.f(3), want, `${name} of ${element} at ${optimize}`)
   }
 })
