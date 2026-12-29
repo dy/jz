@@ -1,8 +1,9 @@
-import { ctx, warn, err } from '../../ctx.js'
+import { ctx, warn, err, brought, locate } from '../../ctx.js'
 import { walkAst, refsName, REFS_IN_EXPR, callArgs } from '../../ast.js'
 import { intLiteralValue } from '../../static.js'
 import { VAL } from '../../reps.js'
 import { adviseJsstringCarrier } from '../narrow.js'
+import { DYNAMIC_HELPER } from '../../runtime-names.js'
 
 /** Compile-time advisories: heap growth, generic dispatch; the SIMD hints after the lift. */
 const HEAP_LOOP_OPS = new Set(['for', 'while'])
@@ -194,11 +195,6 @@ export function adviseSimdLoops(verdicts) {
   }
 }
 
-// The helpers that ask at run time what a value is: reads, writes and tests of a property by
-// a key or off a shape the compiler does not know; an element of a value of no known kind, or
-// of a typed array of no known width; a conversion, a comparison or a truth test of a value of
-// no known kind; an operation on what may be the host's object.
-export const DYNAMIC_HELPER = /^\$__(?:dyn_|ext_|typed_idx|typed_get_idx|typed_set_idx|to_num|to_str|cmp$|eq$|is_truthy|is_str_key|key_eq|arr_prop)/
 // What a loop asks by one, in the program's terms: the helper's name past `$__` starts with the first.
 const ASKED = [
   ['dyn_set', 'a property stored by a key or on a shape that did not resolve'],
@@ -215,47 +211,74 @@ const ASKED = [
   ['arr_prop', 'a named property of an array'],
 ]
 
-/** A function's calls of the dynamic helpers inside its loops, `{ helper: calls }`, the
- *  helper's name past `$__`: a call an arm of a test stands before, inside its loop, written
- *  with a `?` (the other side of a path written inline ahead of it), one no test stands
- *  before as it is (it runs each round). */
-export function dynamicLoopCalls(fn) {
-  const calls = {}
-  // (`arm`: an arm of a test stands between the innermost loop and the node)
-  const walk = (n, inLoop, arm) => {
+/** A function's calls of the dynamic helpers inside its loops: `visit(call, helper, arm, loop)`, the
+ *  helper's name past `$__`, `loop` the innermost. `arm`: whether the call is the other side of a path
+ *  written inline ahead of it, an arm of a test the compiler wrote for the very expression the call is
+ *  of (a pass's own test stands nowhere). A condition of the program's own stands elsewhere: a call
+ *  under one runs each round it holds. */
+const eachDynamicLoopCall = (fn, visit) => {
+  // `tests`: the places of the tests an arm of which the node stands in, up to its loop
+  const walk = (n, loop, tests) => {
     if (!Array.isArray(n)) return
-    if (inLoop && (n[0] === 'call' || n[0] === 'return_call') && typeof n[1] === 'string' && DYNAMIC_HELPER.test(n[1])) {
-      const helper = n[1].slice(3) + (arm ? '?' : '')
-      calls[helper] = (calls[helper] || 0) + 1
-    }
-    const loop = n[0] === 'loop'
-    for (let i = 1; i < n.length; i++) walk(n[i], inLoop || loop, !loop && (arm || inLoop && (n[0] === 'then' || n[0] === 'else')))
+    if (loop && (n[0] === 'call' || n[0] === 'return_call') && typeof n[1] === 'string' && DYNAMIC_HELPER.test(n[1])) visit(n, n[1].slice(3), beside(tests, n.sourceLoc ?? null), loop)
+    const inner = n[0] === 'loop' ? n : loop, under = n[0] === 'if' ? { at: n.sourceLoc ?? null, up: tests } : tests
+    for (let i = 1; i < n.length; i++) walk(n[i], inner, inner !== loop ? null : n[i]?.[0] === 'then' || n[i]?.[0] === 'else' ? under : tests)
   }
-  walk(fn, false, false)
-  return calls
+  walk(fn, null, null)
 }
+const beside = (tests, at) => { for (let t = tests; t; t = t.up) if (at === null || t.at === null || t.at === at) return true; return false }
 
-/** The silent cliff's advisory, over the module as it ships: a function a loop of which calls
- *  a dynamic helper each round (under no test's arm) says so, with what the loop asks
- *  (`deopt-loop`, at the function: the module keeps no position of a call). A call under an
- *  arm is the slow side of a path the loop takes inline, and is no cliff of its own. */
+/** The silent cliff's advisory (`deopt-loop`), over the module as it ships: what a loop asks the runtime.
+ *  A call of a dynamic helper made each round is told where it is written, unless the emitter's own
+ *  advisory stands there; one a pass wrote anew, its position gone, is told of its function. Those on
+ *  the other side of an inline path are told once a loop, with their lines. The compiler's own modules
+ *  are no code of the program's. `ctx.inspect.asked` lists every call, `told` one an advisory stands at
+ *  (test/silent-cliffs.js). */
 export function adviseDynamicLoops(module) {
   if (!ctx.warnings) return
+  const { deopts } = ctx.warnings, calls = []
   for (const fn of module) {
     if (!Array.isArray(fn) || fn[0] !== 'func' || typeof fn[1] !== 'string' || fn[1].startsWith('$__')) continue
-    const asked = new Map()
-    const calls = dynamicLoopCalls(fn)
-    for (const helper in calls) {
-      if (helper.endsWith('?')) continue
-      const what = ASKED.find(row => helper.startsWith(row[0]))?.[1] ?? `\`__${helper}\``
-      asked.set(what, (asked.get(what) || 0) + calls[helper])
-    }
-    if (!asked.size) continue
     // (an export's wrapper is its function's)
     const name = fn[1].replace(/\$exp$/, '').slice(1)
-    warn('deopt-loop', `a loop asks the runtime each round what a value is: ${[...asked].map(([what, n]) => n > 1 ? `${what} (${n} places)` : what).join('; ')}. ` +
-      'Each such call costs about ten loads: where the loop is hot, give the value one provable kind (a literal or a constructor it is always made by, a `typeof` or an `instanceof` test ahead of the loop).', { fn: name })
+    let own = null
+    eachDynamicLoopCall(fn, (call, helper, arm, loop) => {
+      const at = call.sourceLoc ?? null
+      if (at === null) own ??= brought(name)
+      calls.push({ fn: name, helper, arm, at, own: at === null && own, loop: loop.sourceLoc ?? null })
+    })
   }
+  // (a loop a pass wrote anew stands where another copy of a call in it says)
+  const loopOf = new Map(calls.filter(c => c.loop !== null).map(c => [c.at, c.loop]))
+  for (const c of calls) c.loop ??= loopOf.get(c.at) ?? null
+  const KIND = 'where the loop is hot, give the value one provable kind (a literal or a constructor it is always made by, a `typeof` or an `instanceof` test ahead of the loop).'
+  tell(calls.filter(c => !c.arm && !c.own && !deopts.has(c.at)), 'at', (at, asks) =>
+    `${at === null ? 'a loop of this function' : 'the loop around it'} asks the runtime each round what a value is: ` +
+    `${asks.map(([what, cs]) => cs.length > 1 ? `${what} (${cs.length} places)` : what).join('; ')}. Each such call costs about ten loads: ${KIND}`)
+  tell(calls.filter(c => c.arm && !c.own && !deopts.has(c.at)), 'loop', (at, asks) =>
+    `${at === null ? 'a loop of this function' : 'this loop'} tests each round what a value is, and asks the runtime where it is not the kind tested for: ` +
+    `${asks.map(([what, cs]) => what + linesOf(cs, at)).join('; ')}. A test costs a load or two, the runtime's answer about ten: ${KIND}`)
+  if (ctx.inspect) ctx.inspect.asked = calls.map(call => ({ ...call, told: deopts.has(call.at) }))
+}
+/** One `deopt-loop` for the calls of a function that share a place (`by`: `at` or `loop`): `say(place, [[what is asked, calls]])`. */
+const tell = (calls, by, say) => {
+  const places = new Map()
+  for (const c of calls) {
+    const key = `${c.fn} ${c[by]}`, asks = places.get(key) ?? places.set(key, new Map()).get(key)
+    const what = ASKED.find(row => c.helper.startsWith(row[0]))?.[1] ?? `\`__${c.helper}\``
+    if (!asks.has(what)) asks.set(what, [])
+    asks.get(what).push(c)
+  }
+  for (const asks of places.values()) {
+    const { fn, [by]: at } = [...asks.values()][0][0]
+    warn('deopt-loop', say(at, [...asks]), { fn }, at)
+  }
+}
+/** The lines of `calls`, those of another source than the loop's with its name. */
+const linesOf = (calls, loop) => {
+  const home = locate(loop)?.file
+  const lines = new Set(calls.map(c => locate(c.at)).filter(at => at).sort((a, b) => a.line - b.line).map(at => at.file && at.file !== home ? `${at.file}:${at.line}` : at.line))
+  return lines.size ? ` (line${lines.size > 1 ? 's' : ''} ${[...lines].join(', ')})` : ''
 }
 
 /** Compile-time advisories at end of plan — extensible home for soft warnings. */

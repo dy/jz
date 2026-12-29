@@ -37,6 +37,7 @@
  * @module optimize/typed-decode
  */
 import { findBodyStart, nextLocalId, cloneIR, localsWritten } from '../ir.js'
+import { carry } from './address.js'
 import { stripDeadCanons } from './nan-canon.js'
 import { PTR, encodePtrHi, TYPED_ELEM_CODE, TYPED_ELEM_VIEW_FLAG } from '../../layout.js'
 
@@ -157,14 +158,14 @@ export function hoistTypedDecode(fn) {
       if (simple(n[3])) { const node = n[3]; ix = () => cloneIR(node) }
       else { const t = fresh('i32'); pre.push(['local.set', t, n[3]]); ix = () => get(t) }
       if (kind === 'read') {
-        const call = ['call', n[1], n[2], ix()]
+        const call = carry(n, ['call', n[1], n[2], ix()])
         kept.add(call)
         const read = ['if', ['result', 'f64'], d.within(ix()), ['then', canon(d.load(ix))], ['else', call]]
         return pre.length ? ['block', ['result', 'f64'], ...pre, read] : read
       }
       const v = fresh('f64'), open = domainOf(n[5]) === DOMAIN_OPEN
       const value = () => open ? get(v) : ['select', get(v), ['f64.const', 'nan'], ['f64.eq', get(v), get(v)]]
-      const helper = ['call', n[1], n[2], ix(), get(v), n[5]]
+      const helper = carry(n, ['call', n[1], n[2], ix(), get(v), n[5]])
       kept.add(helper)
       const call = ['drop', helper]
       const direct = open ? ['i32.and', d.within(ix()), ['f64.eq', get(v), get(v)]] : d.within(ix())

@@ -209,7 +209,8 @@ export function analyzeClosureBodyForEmit(cb) {
  */
 export function emitClosureBody(cb, functionPlan) {
   normalizeClosureBody(cb)
-  const previousFrame = enterPreparedFunction(ctx, functionPlan)
+  const previousFrame = enterPreparedFunction(ctx, functionPlan), prevEmitting = ctx.closure.emitting
+  ctx.closure.emitting = cb.name
   try {
   ctx.func.boxedResult = true
 
@@ -360,6 +361,7 @@ export function emitClosureBody(cb, functionPlan) {
   publishLoopRewinds(ctx, cb.name, () => localsInBits(fn))
   return fn
   } finally {
+    ctx.closure.emitting = prevEmitting
     // typedElem/typedLen are members of previousFrame, so restoring the one
     // record restores the complete function-local authority.
     restoreActiveFunction(ctx, previousFrame)

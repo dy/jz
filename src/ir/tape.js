@@ -144,11 +144,14 @@ export function replace(parent, old, id) {
   T.next[c] = id
 }
 
+/** `to`, a node made in place of `from`, at its source position; returns `to`. */
+export const carry = (from, to) => { if (T.locations?.has(from)) T.locations.set(to, T.locations.get(from)); return to }
+
 /** A deep copy of the subtree at `id` (a sibling-less root). */
 export function clone(id) {
   const c = node(T.op[id])
   T.ty[c] = T.ty[id]; T.imm[c] = T.imm[id]; T.sym[c] = T.sym[id]; T.sid[c] = T.sid[id]
-  if (T.locations?.has(id)) T.locations.set(c, T.locations.get(id))
+  carry(id, c)
   if (T.calls?.has(id)) T.calls.set(c, T.calls.get(id))
   let prev = NONE
   for (let k = T.a[id]; k !== NONE; k = T.next[k]) { const kc = clone(k); if (prev === NONE) T.a[c] = kc; else T.next[prev] = kc; prev = kc }

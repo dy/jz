@@ -174,7 +174,7 @@ export function devirtSchemaReads(fn, { schemas = null, schemasByProp = null, fi
     for (const op of operands) if (!readsOnly(op)) { if (DBG_DSR) console.error('[dsr-bail]', prop, 'impure operand:', JSON.stringify(op).slice(0, 200)); return }
     for (const h of teeHoists) if (!readsOnly(h[2])) { if (DBG_DSR) console.error('[dsr-bail]', prop, 'impure tee:', JSON.stringify(h).slice(0, 200)); return }
     // the dispatch's generic arm — the original call over the tee-free operands
-    const genericCall = [node[0], node[1], ...operands]
+    const genericCall = carry(node, [node[0], node[1], ...operands])
     if (uid === null) uid = nextLocalId(fn, '$__dsr')
     const stable = stableRecv(genericCall[2])
     const id = uid++
@@ -234,7 +234,7 @@ export function devirtSchemaReads(fn, { schemas = null, schemasByProp = null, fi
     // past every arm below: such a read keeps a cache of its own there.
     const runtimeLayouts = includes.has('__jp_obj')
     if (useCache) {
-      const fallback = [...genericCall]
+      const fallback = carry(genericCall, [...genericCall])
       if (!stable) fallback[2] = ['local.get', rT]
       parent[i] = ['block', out, ['result', 'i64'], ...teeHoists,
         ...(stable ? [] : [['local.set', rT, genericCall[2]]]), cached(fallback)]
@@ -261,7 +261,7 @@ export function devirtSchemaReads(fn, { schemas = null, schemasByProp = null, fi
       return
     }
     if (sparse) {
-      const fallback = [...genericCall]
+      const fallback = carry(genericCall, [...genericCall])
       if (!stable) fallback[2] = ['local.get', rT]
       let choice = runtimeLayouts ? cached(fallback) : fallback
       for (let k = withProp.length - 1; k >= 0; k--) {
@@ -302,7 +302,7 @@ export function devirtSchemaReads(fn, { schemas = null, schemasByProp = null, fi
       const nextLabel = k + 1 < slots.length ? `$__dsr${id}_${slots[k + 1]}` : dflt
       inner = ['block', nextLabel, inner, arm]
     }
-    const dfltCall = [...genericCall]
+    const dfltCall = carry(genericCall, [...genericCall])
     if (!stable) dfltCall[2] = ['local.get', rT]
     parent[i] = ['block', out, ['result', 'i64'],
       ...teeHoists,

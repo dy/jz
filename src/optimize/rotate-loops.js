@@ -31,7 +31,7 @@
  *
  * @module optimize/rotate-loops
  */
-import { T, NONE, OP_STR, node, sym, push, clone, replace, intern } from '../ir/tape.js'
+import { T, NONE, OP_STR, node, sym, push, clone, carry, replace, intern } from '../ir/tape.js'
 import { ops, bodyOf, hasV128 } from './fn.js'
 
 // i32 comparison negations: a break condition flipped into the loop-continue
@@ -190,7 +190,7 @@ export function rotateLoops(f) {
     const cond = hk[1]
     return mk(O.BLOCK, sym(blockLabel), ...preamble,
       mk(O.BR_IF, sym(blockLabel), clone(cond)),
-      mk(O.LOOP, sym(loopLabel), ...header, ...inner, mk(O.BR_IF, sym(loopLabel), negate(detach(cond)))))
+      carry(loop, mk(O.LOOP, sym(loopLabel), ...header, ...inner, mk(O.BR_IF, sym(loopLabel), negate(detach(cond))))))
   }
   const walk = (n) => {
     for (let c = T.a[n]; c !== NONE; c = T.next[c]) {

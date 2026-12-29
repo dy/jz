@@ -16,7 +16,7 @@ import { DBG_INVARIANTS, assertNamed, assertTold } from '../../debug.js'
 import print from 'watr/print'
 import { STR_HCACHE_BIT, HEAP, ARRAY_RAW } from '../../../layout.js'
 import { ASSIGN_OPS, COMPOUND_OPS, JOIN_OPS, MUTATE_OPS, REFS_THROUGH_ARROWS, T, collectAssignedNames, commaList, firstRefKind, isBlockBody, isNullishLit, isReassigned, lazyWrite, onEveryPath, projectedElementInit, refsName, some, walkAst } from '../../ast.js'
-import { PTR, ctx, err, inc, emitArity, setLinkDemand, here } from '../../ctx.js'
+import { PTR, ctx, err, inc, emitArity, setLinkDemand, here, firstLoc, placeCalls } from '../../ctx.js'
 import {
   keyIndex, callWithArgs, bindingCarrierIR, FALSE_NAN, MAX_CLOSURE_ARITY, NULL_NAN, TRUE_NAN, UNDEF_NAN, WASM_OPS, bitsOf, boundValue, holdsBits, taggedBigint, asF64, asI32, asI64, asParamType, asPtrOffset, behind, block64, boolBoxIR, carrierF64, numberCarrierIR, emitNum, extractF64Bits, flat, isBoundName, isGlobal, boxedAddr, boxedPtrTypeEq, isLit, isNullish, isPresentBigint, litVal, factsOf, forkBigint, passedOn, rawBigInt, returnsBits, sameFacts, mayYieldUndefOf, mkPtrIR, nullExpr, nullableBoolBoxIR, ptrOffsetIR, readI64, readVar, resolveValType, wideBig, wideLiteral, temp, tempI32, tempI64, toI32, toNumF64, toStrI64, truthyIR, typed, unboxBoolIR, undefExpr, valKindToPtr,
 } from '../../ir.js'
@@ -1724,6 +1724,11 @@ export function emit(node, expect) {
   const ir = emitSite(node, expect)
   at.node = outerNode
   at.loc = outerLoc
+  if (ctx.warnings !== null) {
+    // (a statement the compiler wrote stands at its first written part)
+    const loc = node.loc ?? (expect === 'void' ? firstLoc(node) : null)
+    if (loc != null && Array.isArray(ir)) { placeCalls(ir, loc); ctx.warnings.placed.add(ir) }
+  }
   if (!ctx.transform.sourceMap || node.sourceLoc == null || !Array.isArray(ir)) return ir
   return Object.assign(ir.slice(), ir, { sourceLoc: node.sourceLoc })
 }

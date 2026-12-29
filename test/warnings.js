@@ -220,23 +220,57 @@ test('warnings: deopt-dyn-read on a dynamic bracket read', () => {
   is(ws.filter(e => e.code === 'deopt-dyn-read').length, 1)
 })
 
-// A loop that calls the runtime each round to ask what a value is says so, by its function,
-// whether or not another advisory stands in it (src/compile/plan/advise.js adviseDynamicLoops,
-// over the module as it ships; test/silent-cliffs.js holds the rule over the bench corpus).
-test('warnings: deopt-loop where a loop asks the runtime each round what a value is', () => {
+// What a loop asks the runtime (src/compile/plan/advise.js adviseDynamicLoops, over the module as it ships;
+// test/silent-cliffs.js lists the bench corpus by it): a call made each round is told at its own line, one a
+// condition of the program's stands before too; those behind a test of the compiler's own, once a loop.
+test('warnings: deopt-loop where a loop asks the runtime what a value is', () => {
   const loop = (src, optimize) => warningsFor(src, { optimize }).filter(w => w.code === 'deopt-loop')
-  const keyed = loop('export let f = (ks, n) => { const o = JSON.parse(\'{"a":1}\'); let s = 0; for (let i = 0; i < n; i++) s += o[ks[i]]; return s }', 0)
-  is(keyed.length, 1, 'a property by a key of no known kind, read each round')
-  is(keyed[0]?.fn, 'f', 'by the function the loop is in')
-  ok(/a property read by a key/.test(keyed[0]?.message ?? ''), keyed[0]?.message)
-  const store = 'export let f = (o, ks, n) => { for (let i = 0; i < n; i++) o[ks[i]] = i; return n }'
-  for (const optimize of [0, 'speed']) ok(/a property stored by a key/.test(loop(store, optimize)[0]?.message ?? ''), `a store by a key, at ${optimize}`)
+  const each = (src, optimize) => loop(src, optimize).filter(w => /asks the runtime each round/.test(w.message)).map(w => [w.fn, w.line, w.column])
+  const tests = (src, optimize) => loop(src, optimize).filter(w => /tests each round/.test(w.message))
+  const keyed = `export let f = (o, ks, n) => {
+  let s = 0
+  for (let i = 0; i < n; i++) s += o[ks[i]]
+  return s
+}`
+  is(each(keyed, 0), [['f', 3, 37]], 'a key of no known kind, read each round, at the read')
+  ok(/a key of no known kind/.test(loop(keyed, 0)[0]?.message ?? ''), loop(keyed, 0)[0]?.message)
+  for (const optimize of [0, 2, 'speed']) {
+    const [w, more] = tests(keyed, optimize)
+    is([w?.fn, w?.line, w?.column, more], ['f', 3, 3, undefined], `the loop's tests are told once, at the loop, at ${optimize}`)
+    ok(/an element of a value of no known kind or width \(line 3\)/.test(w?.message ?? ''), w?.message)
+  }
+  const chosen = `export let f = (o, ks, on, n) => {
+  let s = 0
+  for (let i = 0; i < n; i++)
+    if (on[i])
+      s += o[ks[i]]
+  return s
+}`
+  ok(each(chosen, 0).some(([, line]) => line === 5), 'a call under a condition of the program runs each round it holds')
+  const closed = `export let f = (o, ks, n) => {
+  const all = [1, 2].map((d) => {
+    let t = 0
+    for (let i = 0; i < n; i++) t += o[ks[i]] * d
+    return t
+  })
+  return all[0] + all[1]
+}`
+  for (const optimize of [0, 2, 'speed']) is(tests(closed, optimize).map(w => w.line), [4], `a loop in a closure stands at its own line, at ${optimize}`)
   const quiet = {
     'a typed array the function makes': 'export let f = (n) => { const a = new Float64Array(8); let s = 0; for (let i = 0; i < n; i++) { a[i & 7] = i; s += a[(i + 3) & 7] } return s }',
     'a dynamic read ahead of the loop': 'export let f = (o, k, n) => { const v = o[k]; let s = 0; for (let i = 0; i < n; i++) s += i; return s + v }',
     'a sum of counters': 'export let f = (n) => { let s = 0; for (let i = 0; i < n; i++) s += i * i; return s }',
+    'the loops of the compiler\'s own modules': 'export let f = async (a, b) => { const r = await Promise.all([a, b]); return r[0] + r[1] }',
   }
   for (const [what, src] of Object.entries(quiet)) for (const optimize of [0, 'speed']) is(loop(src, optimize).length, 0, `${what}, at ${optimize}: none`)
+})
+
+// An advisory names code of the program: what the compiler brings (a promise's functions, a collection's methods
+// asked of a value of no known kind) no program can change.
+test('warnings: no advisory stands in the compiler\'s own modules', () => {
+  for (const optimize of [0, 2, 'speed'])
+    for (const src of ['export let f = async (a, b) => { const r = await Promise.all([a, b]); return r[0] + r[1] }', 'export let f = (o, ks, n) => { let s = 0; for (let i = 0; i < n; i++) s += o[ks[i]]; return s }'])
+      is(warningsFor(src, { optimize }).filter(w => w.line == null || w.fn !== 'f').map(w => `${w.code} ${w.fn}`), [], `each stands in the program, at ${optimize}`)
 })
 
 test('warnings: deopt-dyn-write on a dynamic bracket write', () => {

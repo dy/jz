@@ -18,6 +18,7 @@ import { DBG_INVARIANTS, resetInvariants, assertFeatureWrite, assertLinkDemandWr
 import { HOT_PASSES } from './passes.js'
 import { INTRINSIC_ARITY } from './builtin-signatures.js'
 import { followForwardingWat as hopWat } from '../layout.js'
+import { DYNAMIC_HELPER } from './runtime-names.js'
 export { HEAP, LAYOUT, PTR, FORWARDING_MASK, ssoBitI64Hex } from '../layout.js'
 
 // === Carrier layout ===
@@ -861,7 +862,8 @@ export function reset(proto, globals, bridge) {
   }
 
   // Inspection sink. Populated by compile() only when transform.inspect is true.
-  // Shape: { abi, functions: { [name]: { exported, params, results, ptrKind?, locals, callerReps } }, schemas }.
+  // Shape: { abi, functions: { [name]: { exported, params, results, ptrKind?, locals, callerReps } }, schemas,
+  // asked: [{ fn, helper, arm, own, told }] (compile/plan/advise.js adviseDynamicLoops, where a warnings sink is wired) }.
   ctx.inspect = null
 
   // Advisory sink. Populated when compile() receives opts.warnings.
@@ -1043,7 +1045,7 @@ export function initWarnings(sink) {
     return
   }
   sink.entries ||= []
-  ctx.warnings = { sink, seen: new Set(), pending: [] }
+  ctx.warnings = { sink, seen: new Set(), pending: [], deopts: new Set(), placed: new WeakSet() }
 }
 
 /** Deliver the advisories recorded since the sink was wired to its callback,
@@ -1070,7 +1072,8 @@ const advised = (fn) => {
  *  line/column — it is never persisted on the entry. No-op unless
  *  `initWarnings` wired a sink. The entry speaks the program's names (the
  *  message's, and `fn` where the function has one); an advisory in a function
- *  with no position of its own stands at the function's. */
+ *  with no position of its own stands at the function's. One in a function the
+ *  compiler brought is of code no program can change. */
 export function warn(code, message, meta = {}, loc = null) {
   if (!ctx.warnings) return
   // A kind variant of an export (narrow/param-abi.js) is its origin's body
@@ -1082,10 +1085,12 @@ export function warn(code, message, meta = {}, loc = null) {
   // (the copies inlining, a typed clone or a devirtualized helper make of it are
   // one), else the function and the message (a prepared node's rewrite drops `loc`).
   const fn = meta.fn != null ? String(meta.fn) : null, name = fn != null ? userName(fn) : null
-  const site = loc ?? (fn != null ? funcLoc(fn) : null), text = userText(message)
+  const site = loc ?? (fn != null ? firstLoc(bodyOf(fn)) : null), text = userText(message)
+  if (site === null && fn != null && brought(fn)) return
   const key = site != null ? `${code}:${site}:${text}` : `${code}:${name ?? fn ?? ''}:${meta.line ?? ''}:${text}`
   if (ctx.warnings.seen.has(key)) return
   ctx.warnings.seen.add(key)
+  if (loc != null && code.startsWith('deopt-')) ctx.warnings.deopts.add(loc)
   const entry = { code, message: text, ...meta }
   if (name) entry.fn = name
   const at = locate(site)
@@ -1094,16 +1099,29 @@ export function warn(code, message, meta = {}, loc = null) {
   ctx.warnings.pending.push(entry)
 }
 
-/** The source position of a function an advisory names (`f`, `$f`, a loop's `f#2`,
- *  a clone's `f$spec`): its body's, else its first statement's (a lowered method's
- *  body is a node the compiler wrote). */
-const funcLoc = (fn) => {
+/** Every call of a helper that asks what a value is, every test and every loop stands at the position of
+ *  the innermost written node it was emitted for (`sourceLoc`, which the tape and a pass that keeps the
+ *  node keep): what an advisory over the finished module names it by. `ir` is what the node at `loc`
+ *  emitted; a part an inner written node emitted was walked with it. Asked only where a sink is wired. */
+export const placeCalls = (ir, loc) => {
+  if (!Array.isArray(ir) || ctx.warnings.placed.has(ir)) return
+  if (ir.sourceLoc == null && (ir[0] === 'if' || ir[0] === 'loop' || ir[0] === 'call' && typeof ir[1] === 'string' && DYNAMIC_HELPER.test(ir[1]))) ir.sourceLoc = loc
+  for (let i = 0; i < ir.length; i++) placeCalls(ir[i], loc)   // (a statement may be a list of them)
+}
+
+/** The body of a function an advisory names (`f`, `$f`, a loop's `f#2`, a clone's `f$spec`, a closure). */
+const bodyOf = (fn) => {
   let name = fn[0] === '$' ? fn.slice(1) : fn
   const hash = name.lastIndexOf('#')
   if (hash > 0) name = name.slice(0, hash)
-  return firstLoc((ctx.funcs.map?.get(name) ?? ctx.funcs.map?.get(origin(name)))?.body)
+  return (ctx.funcs.map?.get(name) ?? ctx.funcs.map?.get(origin(name)) ?? ctx.closure.bodies?.find(cb => cb.name === name))?.body
 }
-const firstLoc = (n) => {
+/** Whether a function is none of the program's: a body the compiler brought (its own modules,
+ *  a dispatcher) has no source position anywhere in it. */
+export const brought = (fn) => { const body = bodyOf(fn); return body != null && firstLoc(body) === null && !!ctx.error.src }
+/** A position in a tree: its root's, else its first written part's (a lowered method's body
+ *  is a node the compiler wrote). */
+export const firstLoc = (n) => {
   if (!Array.isArray(n)) return null
   if (n.loc != null) return n.loc
   for (let i = 1; i < n.length; i++) { const at = firstLoc(n[i]); if (at != null) return at }
@@ -1121,7 +1139,7 @@ export function warnDeopt(code, message, meta = {}) {
   const cur = ctx.func.current
   // (a function every site of an operation calls says it at each of them: compile/emit/apart.js)
   if (cur?.apart) { cur.apart.said.push([code, message, meta]); return }
-  const fn = typeof cur === 'string' ? cur : cur?.name ?? ctx.funcs.list.find(f => f.sig === cur)?.name
+  const fn = typeof cur === 'string' ? cur : cur?.name ?? ctx.funcs.list.find(f => f.sig === cur)?.name ?? ctx.closure.emitting
   warn(code, message, { fn, ...meta }, here())
 }
 

@@ -18,7 +18,7 @@
 // export; a cell is one kernel of one form at level 2 or at 'speed'.
 //  (a) Every call answers what Node answers. A difference is a miscompile,
 //      never listed. And no loop of a form calls a dynamic helper each round
-//      with no advisory on its function (test/silent-cliffs.js, `deopt-loop`).
+//      with no advisory at the call (test/silent-cliffs.js, `deopt-loop`).
 //  (b) Per kernel the best form sets the bar. Three counts over the loops the
 //      kernel's call enters (test/_loop-ops.js), read off the code and the
 //      rounds a run takes, so the same on every machine: whether the program's
@@ -63,7 +63,7 @@ import parseWat from 'watr/parse'
 import { onWasi } from './_matrix.js'
 import { compile, oracle } from './util.js'
 import { loopBodyOps, runEntered, isSite } from './_loop-ops.js'
-import { silentRows, eachRound } from './_silent.js'
+import { silentRows } from './_silent.js'
 
 const LEVELS = [2, 'speed']
 const KNOWN = join(import.meta.dirname, 'data-forms.json')
@@ -334,10 +334,10 @@ const show = v => Object.is(v, -0) ? '-0' : String(v)
 // test before it counts as ops, the call not at all.
 const DECL = new Set(['param', 'result', 'local', 'export', 'type'])
 const measure = (p, level) => {
-  const sink = { entries: [] }
-  const tree = parseWat(compile(p.src, { optimize: level, wat: true, warnings: sink }))
-  // (a loop that calls a dynamic helper each round with no advisory on its function: test/silent-cliffs.js)
-  const silent = eachRound(silentRows(tree, sink.entries).rows)
+  const { wat, inspect } = compile(p.src, { optimize: level, wat: true, inspect: true, warnings: { entries: [] } })
+  const tree = parseWat(wat)
+  // (a dynamic helper a loop calls each round, told of its function alone: test/silent-cliffs.js)
+  const silent = Object.entries(silentRows(inspect.asked)).filter(([, calls]) => Object.keys(calls).some(h => h.endsWith('@'))).map(([fn, calls]) => `${fn}: ${Object.keys(calls).join(', ')}`)
   const { runs, kept } = runEntered(tree, p.calls.map(c => [c, []]), true, p.kernels)
   const funcs = new Map(tree.filter(n => Array.isArray(n) && n[0] === 'func' && !String(n[1]).startsWith('$__')).map(f => [f[1], f]))
   const own = ['module', ...funcs.values()]
@@ -502,7 +502,7 @@ if (update || shown) {
       if (onWasi()) return
       const { bad, silent, gaps } = sweep(group, level)
       ok(!bad.length, bad.length ? `answers differ from Node, a miscompile:\n${bad.join('\n')}` : 'every form answers what Node answers')
-      ok(!silent.length, silent.length ? `a loop calls a dynamic helper each round with no advisory on its function:\n${silent.slice(0, 12).join('\n')}` : 'no loop calls a dynamic helper each round in silence')
+      ok(!silent.length, silent.length ? `a loop calls a dynamic helper each round with no advisory at the call:\n${silent.slice(0, 12).join('\n')}` : 'no loop calls a dynamic helper each round in silence')
       const keys = cells().filter(k => k.startsWith(`${group}/`) && k.endsWith(`/${level}`))
       const off = keys.flatMap(k => verdict(k, gaps[k], known[k]))
       ok(!off.length, off.length ? `${off.join('\n')}\nIf a gap closed or moved, rewrite the table: node test/data-forms.js --update` : 'gaps as listed')

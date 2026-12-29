@@ -414,7 +414,12 @@ export const markCount = (fn) => {
   return { accesses, marked }
 }
 /** `to`, a load or a store a pass made in place of `from`, with `from`'s mark; returns `to`. */
-export const carry = (from, to) => { if (isArr(from) && isArr(to) && from.mem != null) to.mem = from.mem; return to }
+export const carry = (from, to) => {
+  if (!isArr(from) || !isArr(to)) return to
+  if (from.mem != null) to.mem = from.mem
+  if (from.sourceLoc != null) to.sourceLoc = from.sourceLoc
+  return to
+}
 
 const layoutsOf = (m) => m.slice(m.indexOf(':') + 1).split(',')
 /** Whether two marks (a node's `mem`) may name the same bytes: never two of two kinds, no two of which are one allocation's. */

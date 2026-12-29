@@ -68,11 +68,13 @@ export function objectToPrimitive(v, hint) {
  *  `.ptrKind` (a plain array map): every consumer of a cloned node already re-derives
  *  those from context (`node?.type ? node : typed(node, 'f64')`). Schema liveness
  *  is different: the linker needs the producer's tag after emission, so each
- *  cloned occurrence retains it even when its original becomes unreachable. */
+ *  cloned occurrence retains it even when its original becomes unreachable; and a copy
+ *  stands where its original was written (`sourceLoc`). */
 export const cloneIR = (n) => {
   if (!Array.isArray(n)) return n
   const copy = n.map(cloneIR)
   if (n.schemaSid != null) copy.schemaSid = n.schemaSid
+  if (n.sourceLoc != null) copy.sourceLoc = n.sourceLoc
   return copy
 }
 

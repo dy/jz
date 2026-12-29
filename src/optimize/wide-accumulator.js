@@ -51,6 +51,7 @@
  */
 import { findBodyStart, cloneIR } from '../ir.js'
 import { walkAst } from '../ast.js'
+import { carry } from './address.js'
 import { int32Operand, guardedInt32Operand } from '../ir/numeric.js'
 import { intRanges, loopTrips } from './int-range.js'
 import { IR_FULL, irSize, kernelLoopIR } from '../growth.js'
@@ -251,9 +252,7 @@ export function wideAccumulator(fn) {
           return mk32(v)
         }
       }
-      const out = [n[0]]
-      for (let i = 1; i < n.length; i++) out.push(rw(n[i]))
-      return out
+      return carry(n, n.map(rw))
     }
     let clone
     for (;;) {
@@ -302,7 +301,7 @@ export function wideAccumulator(fn) {
       if (!isArr(n)) return n
       if ((n[0] === 'br' || n[0] === 'br_if') && n[1] === brk) return [n[0], exit, ...n.slice(2).map(relabel)]
       if (n[0] === 'br_table') return n.map((x, i) => i > 0 && x === brk ? exit : relabel(x))
-      return n.map(relabel)
+      return carry(n, n.map(relabel))
     }
     const restore = () => names.map(name => ['local.set', name, ['f64.convert_i64_s', ['local.get', wide.get(name)]]])
     const header = names.map(name => ['if',
