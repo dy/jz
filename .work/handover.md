@@ -3916,3 +3916,14 @@ Every unmerged head of the lane is in tools/own/branches-2026-12-23.bundle (15 h
           watr     vacuum-flat-drop is main there. The flt block says "Removed": it was not, and goes now.
           an2, lens, dx, bh, pb, subscript's heads   open, as the fd landing left them.
 ```
+
+## Branches of the dead landing (2026-12-29)
+
+```
+          order, dead   the thirteen commits and the record. Go when main's battery on them has ended.
+          fields   open, on dead: one stack in place of nx3, r1 and bl. The loop work (phases 1 and 2), settled tests in the one numbering (S4f), the recursion rules and a recursion's words, object reads, frames that give nothing back. Next to land, after a full battery and its x64 figures.
+          loops    the stack before the object rules, contained in fields. Can be removed.
+          hd, hd-keep, hdm-*   landed with hd. Can be removed.
+          sod      open: libsodium. Read as far as the 64-bit halves; rebased on fields once that is checked.
+          an2, lens, dx, bh, pb   open, as the pin landing left them. subscript's heads: landed as 10.8.10.
+```

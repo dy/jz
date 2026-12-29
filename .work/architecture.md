@@ -12472,6 +12472,73 @@ Two commits, the integrator's, on `50a954fbb` (the hd landing's head): `e17fe67e
 
 As after the hd landing: no row of the plan closes with a pin.
 
+## The dead landing: a round of the summary walks callers ahead of callees, what nothing runs has no body, and the armed checks speak of class programs again (2026-12-29)
+
+Thirteen commits, the integrator's, on `19c26cb7c`, `5f2abe99d` the last (branches `order`, its first commit, and `dead`). `src/`, `module/`, `jzify/`, `interop.js`, `index.js`: 30 files, 646 lines in, 316 out. Tests: 22 files, 459 in, 77 out.
+
+### What landed
+
+- **A round of the summary takes the scopes in the order of the calls it has met** (src/summary/index.js `orderCalls`): the module's statements, then each function after those that call it, its arguments settled as it is come to. An argument crossed one call a round before. A name's hull no longer hangs on the order its assignments are met in.
+- **What nothing runs has no body** (src/compile/plan/unreached.js, the plan's first step): a function or a closure no walk of the summary reached is one trap, and what it alone asked of the runtime goes with it. The value of such a closure is still one the program holds, compares and takes as a key. `x instanceof C` of a class of the program's is decided by the classes made and the layouts `x` holds.
+- **The summary sees what it answered past**: the accessors of a class held under another name, the getters a builtin reads through, a member given to an instance beside its class's, a conversion's function stored on a function.
+- **The summary reads the test the collections' readers make** (`__ptr_is` of a Map or a Set): a Map read by a computed key asked every class of the program with a member of the name.
+- **The host asks the module for the layouts `JSON.parse` met at run time** (`__jz_parsed_keys`, interop.js `keysOf`), and the first id such a layout takes stands past every layout the module names.
+- **A lost shape is told where the program hands the object over**, not at whatever statement the walk had read last.
+- **An export that only hands an array on takes no copy for a typed array's kind** (`x => x` was three functions, 362 bytes for 89).
+- **A read of an array that may have holes converts to a number as what it holds** (src/ir/coerce.js `toNumF64`).
+- **Only what `err` refused is compiled again in the open model** (src/compiler.js `reopens`). Any Error thrown over a program that names a class was taken for a refusal, so since the bundle landed a check that failed in an armed run was compiled again and never seen.
+- **Armed, what the plan emptied no later summary reaches** (src/debug.js `assertEmptied`).
+
+### Wrong answers of main that it closes
+
+Each against Node. "Releases": 1.0.3 and 1.0.4.
+
+- **A Map given an iterator of its own and spread** read past the module's memory ("memory access out of bounds" at level 0 and 'size') and answered NaN at the default level; a Set answered wrongly. The releases answer a wrong list for the Map.
+- **An object `JSON.parse` makes of a text known at run time** arrived at the host as a BigInt, releases too; beside a Map it arrived as a TypeError, main alone.
+- **An element of `xs.map(f)`, `Array.from` or a filled `new Array(n)` read as a number** gave NaN where the array holds texts, Booleans, dates or objects with a `valueOf`. Releases too.
+- **A parameter no call passes, its default `null` or `null` given it in the body**, was tested as undefined: `(node, parent = null) => parent === null` was false. Releases too.
+- **An accessor of a class declared in a function over a base** read as missing. Releases too.
+- **A function of the program named `Array`, `Number` or `String`** was read as the builtin. Releases too.
+- **An accessor in an options literal** (`new ArrayBuffer(2, { get maxByteLength() { … } })`) was not run, and **`({}) instanceof (a => a)`** answered false where Node throws. Releases too.
+
+### What it costs and what it buys
+
+- The corpus of 115 cases against `19c26cb7c`: 26 move; size 2,612,006 to 2,409,046 bytes (202,960 fewer), speed 5,891,864 to 5,203,610 (688,254 fewer), every answer as before. Most of it is `webaudio`: 166,606 bytes fewer at size, 575,742 at speed, 0.9977 of its operators.
+- The compile, in instructions retired at level 2 against the text before each step: the order of the rounds 0.972 (watr), 0.983 (jessie), 0.959 (threescene), 0.999 (three), 1.001 (webaudio), 1.024 (richards); the emptied bodies 0.497 (webaudio), 0.812 (threescene), 1.007 (watr), 1.006 (jessie).
+- jz's own compile: 23 rounds a solve before, 11 to 12 after; 362 s before, 296 s after (M4, one run each).
+- The hosted compiler: 38,966,473 bytes, for 38,902,073 on main (0.17% more).
+- Silent sites of the corpus: 443 under a test's arm in 87 functions, for 449 in 90.
+
+### The held-out set after the hd landing
+
+Contact 52427862510 at `50a954fbb` (Xeon 6975P-C, paired medians of jz over V8, every oracle right), the contact before it in brackets. Past 1.5: 9 of 29 (13): richards 3.54 (3.58), havlak 3.43 (3.77), towers 2.55 (2.54), fannkuchredux-node-4 2.46 (2.44), queens 2.03 (1.81), fannkuchredux 1.98 (1.97), cd 1.92 (1.95), permute 1.58 (1.53), sieve 1.54 (1.53). Under it now: deltablue 1.47 (1.57), bounce 1.42 (1.53), fastaredux-node-2 1.39 (21.63), fasta-node-3 1.03 (15.67). Geomean 1.059 (1.312).
+
+### Regressions of mine, found before the landing
+
+- **`new a.constructor()` ran into a trap**, at every level but 0: a read of `constructor` answers the class, where a method's bound form calls the method, so nothing told the member runs and the plan's own call of it met an empty body. 11 of 16 forms of it trapped. The battery was green on that text; the other session found it over its copies of classes. `assertEmptied` names every one of its class.
+- A ring's index lost its bound, and a solve never settled, under the first order of the rounds.
+- An emptied closure gave an array a hole for a value, two closures of one bare name were one body, and `x => x` was made three times over.
+- **My first cure of a computed key read of a Map passed over a class's getter** (`class M extends Map { get get() { … } }`, `m[key]`): I had the reader call the collection's own method, having written that no class of the program's could be asked there. The landing check's touched leg found it, on both hosts. The summary's reading of the test replaced it.
+
+### Checks
+
+On `5f2abe99d`, pushed as `probe/land/dead`:
+
+- The landing check 52467403559: its six jobs green, the touched files' sweeps on both hosts among them. The runs of `51e0acb72` before it (52460983693) were red in those two legs by the regression above.
+- The battery: test 52467403622, 35 of its 36 jobs green, `claims` red as on main (the committed reference evidence predates the sources, and Porffor's is of alpha 13 for alpha 25: row 11's); self-compile 52467403632, 13 of 13; test262 52467403776; examples-perf 52467403565; bench 52467403551, red in `gate rest` alone, by the same Porffor evidence.
+- By hand: every bench case compiled at size and speed with the compiler's own checks on. Three refusals, main's own (`$unbase64` in decode-qoa, decode-alac and decode-tta: a pass drops the marks of one access), cured on `fields`.
+
+### Found and not fixed
+
+- A setter alone in a class of a function over a base that has the getter: `typeof t.v` is 'string' for 'undefined' where that export stands alone.
+- `{ get toJSON() { return () => 'j' } }` is written `{}`; `'ab'.replace({ [Symbol.replace](s, r) { … } }, 'c')` gives 'ab'; `g[Symbol.iterator]().next().value` of a function's own generator is undefined; `for (async of => {}; false;)` is refused.
+- A class's method read by a key only the run knows (`o[k]`, `o` an instance or a Map) throws a TypeError, on main too.
+- An element first read behind a `break` of its label is read past the label from a temporary nothing filled, and `xs[i] = c; y = xs[(k = i)]` leaves `k` unwritten: main and the releases, silent. Both cured on the stack that lands next (`fields`).
+
+### Open after it
+
+No row of the plan closes with this landing. Row 15's "no advisory for a function no call reaches" is met: such a function has no body to advise of.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
