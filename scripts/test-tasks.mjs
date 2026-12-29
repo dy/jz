@@ -133,8 +133,8 @@ export const legOf = (env = process.env) => [
   env.JZ_TEST_SWEEP === '1' && 'sweep', env.JZ_DEBUG_INVARIANTS === '1' && 'invariants',
   Number(env.JZ_TEST_SAMPLE) > 1 && `sample${Number(env.JZ_TEST_SAMPLE)}`,
 ].filter(Boolean).join('-') || 'default'
-// Level 3 runs plain, the path users ship (CI's matrix, test:matrix), or `armed` with the
-// invariant checks (the landing battery). The two compile the same bytes; the armed one
+// Level 3 runs plain, the path users ship (test:matrix), or `armed` with the invariant
+// checks (CI's matrix, the battery). The two compile the same bytes; the armed one
 // also fails a pass that breaks a contract the bytes do not show, as in 16 tests the
 // plain leg passed (650e3f5b9).
 export const matrixTasks = (suite = 'core', { armed = false } = {}) => [

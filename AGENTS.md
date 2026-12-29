@@ -80,8 +80,9 @@ What this implies for HOW we optimize:
   process); inspect ownership with `node test/index.js --suite=all --list`.
   `--slice=<i>/<n>` runs arc i of n of the leg's files by their recorded seconds, as each of CI's core and generated jobs does.
 - `npm run test:matrix` — the core's matrix (the default, level 0, level 3, WASI), a leg at a time, each
-  split the same way, level 3 plain as CI runs it; the battery runs level 3 armed
-  (`JZ_DEBUG_INVARIANTS=1`) in its place. Do not launch overlapping batteries.
+  split the same way, level 3 plain; CI, on every branch, and the battery run level 3 armed
+  (`JZ_DEBUG_INVARIANTS=1`) in its place: the same bytes, the compiler's own checks besides.
+  Do not launch overlapping batteries.
 - `npm run test:extended` — integration matrix plus generated correctness/WAT/
   codegen populations on native and WASI. These checks moved out of core, not out
   of CI. `test:integration` / `test:generated` run just the current leg.

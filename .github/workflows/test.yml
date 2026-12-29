@@ -82,10 +82,11 @@ jobs:
           - { variant: default, slice: 4, slices: 5 }
           - { variant: default, slice: 5, slices: 5 }
           - { variant: opt0, slice: 1, slices: 1 }
-          - { variant: opt3, slice: 1, slices: 4 }
-          - { variant: opt3, slice: 2, slices: 4 }
-          - { variant: opt3, slice: 3, slices: 4 }
-          - { variant: opt3, slice: 4, slices: 4 }
+          - { variant: opt3, slice: 1, slices: 5 }
+          - { variant: opt3, slice: 2, slices: 5 }
+          - { variant: opt3, slice: 3, slices: 5 }
+          - { variant: opt3, slice: 4, slices: 5 }
+          - { variant: opt3, slice: 5, slices: 5 }
           - { variant: wasi, slice: 1, slices: 4 }
           - { variant: wasi, slice: 2, slices: 4 }
           - { variant: wasi, slice: 3, slices: 4 }
@@ -110,9 +111,13 @@ jobs:
       - name: core (${{ matrix.variant }}), slice ${{ matrix.slice }} of ${{ matrix.slices }}
         run: |
           # The whole suite in one process runs weekly (one-process.yml).
+          # Level 3 runs armed (JZ_DEBUG_INVARIANTS=1), on every branch: the bytes the plain leg
+          # compiles, and the compiler's own checks besides, which a change that answers right by
+          # luck still fails. Over the whole core it took 8,721 s of machine time to the plain
+          # leg's 8,144 (runs 52541581847, 52536101686).
           case "${{ matrix.variant }}" in
             opt0) export JZ_TEST_OPTIMIZE=0 ;;
-            opt3) export JZ_TEST_OPTIMIZE=3 ;;
+            opt3) export JZ_TEST_OPTIMIZE=3 JZ_DEBUG_INVARIANTS=1 ;;
             wasi) export JZ_TEST_HOST=wasi ;;
           esac
           npm test -- --slice=${{ matrix.slice }}/${{ matrix.slices }}

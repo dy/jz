@@ -35,7 +35,7 @@ if (mode === 'landing') await landing()
 else await battery()
 
 async function battery() {
-  // Level 3 armed in place of plain (scripts/test-tasks.mjs matrixTasks): CI runs the plain.
+  // Level 3 armed in place of plain (scripts/test-tasks.mjs matrixTasks), as CI runs it.
   const tasks = matrixTasks('core', { armed: true })
   if (mode !== 'fast') tasks.push(...extendedTasks({ armed: true }),
     { name: 'fuzz-extended', args: ['test/fuzz.js'], env: legEnv({ JZ_DEBUG_INVARIANTS: '1' }) },

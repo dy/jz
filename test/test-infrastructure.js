@@ -66,7 +66,7 @@ test('test suites: explicit files and full sweeps remain available; invalid opti
   for (const env of [{ JZ_TEST_HOST: 'wasi' }, { JZ_TEST_TARGET: 'jz.wasm' }, { JZ_TEST_SWEEP: '1' }])
     is(values(env), [0, 2, 'speed', 'size'], 'explicit sweeps retain all host/profile combinations')
   is(matrixTasks().length, 4)
-  is(matrixTasks()[2].env.JZ_DEBUG_INVARIANTS, undefined, 'test:matrix runs level 3 plain, as CI does')
+  is(matrixTasks()[2].env.JZ_DEBUG_INVARIANTS, undefined, 'test:matrix runs level 3 plain')
   is(matrixTasks('core', { armed: true })[2], invariantTask(), 'armed, the matrix runs the invariant leg in its place')
   is(extendedTasks().filter(t => t.name.startsWith('generated')).length, 2)
   // The battery runs level 3 armed and never plain: the two compile the same bytes. The landing
@@ -391,7 +391,7 @@ test('suite slices: arcs of the ring over machines, none far over its share, and
       out[m[1] ?? m[3]] = Object.fromEntries((m[2] ?? m[4]).trim().split(/\s+/).map(kv => kv.split('=')))
     return variant => out[variant] ?? {}
   }
-  is(envOf(job('integration'))('opt3'), { JZ_TEST_OPTIMIZE: '3', JZ_DEBUG_INVARIANTS: '1' }, 'integration runs level 3 armed: its one armed run')
+  for (const name of ['test', 'integration']) is(envOf(job(name))('opt3'), { JZ_TEST_OPTIMIZE: '3', JZ_DEBUG_INVARIANTS: '1' }, `${name} runs level 3 armed`)
   // the generated files that divide their levels run at the levels the default leg leaves
   const levelsJob = job('generated-levels'), levelsEnv = envOf(levelsJob)
   ok(/variant: \[opt0, opt3\]/.test(levelsJob) && levelsJob.includes('npm run test:generated -- --leg-levels'), 'generated-levels: at level 0 and 3, the files that divide their levels')
