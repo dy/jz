@@ -784,14 +784,17 @@ function census(scopeView, roots, declRoots, params, typedParams = NO_NAMES, con
   // it is made (link reads it off the runtime's text), so a frame waits for the flag; a loop's rounds
   // cannot be given back without a look at the table, which a compaction takes.
   const filed = (why) => { if (!conditional) return verdict(why); out.flagged = true; out.siteWhy ??= why }
-  // Whether the member `key` of storage made here, a name or (`computed`) an expression, stands in that table. Under what is
-  // no Number (`undefined` spells one too) it does, and an array's under a Number that is no index (`index`: the store writes
-  // an element, by the summary or by the loop). Older storage that takes one grows (`store`), but a typed array does not.
+  // A key that may be no Number (`undefined` spells one too) may name a member.
+  const mayNameMember = (key) => tagsOf(view?.kindOfExpr(key) ?? -1) !== bitOf(K.NUMBER)
+  // Whether the member `key` of storage made here, a name or (`computed`) an expression, stands in that table. Under what may
+  // be no Number it does, and an array's under a Number that is no index (`index`: the store writes an element, by the summary
+  // or by the loop). Older storage that takes one grows (`store`).
   const beside = (recv, key, computed, index = false) => {
     recv = receiverOf(recv)
+    if (!madeNow(recv)) return false
     const k = recvKind(recv), t = k == null ? K.ANY : tagOf(core(k))
-    if (t === K.HASH || !madeNow(recv) && !(computed && t === K.TYPED)) return false
-    if (computed && t !== K.OBJECT) return tagsOf(view?.kindOfExpr(key) ?? -1) !== bitOf(K.NUMBER) || t !== K.TYPED && !index
+    if (t === K.HASH) return false
+    if (computed && t !== K.OBJECT) return mayNameMember(key) || t !== K.TYPED && !(index && t === K.ARRAY)
     return computed || key !== 'length' && !fixedSlot(view, recv, key)
   }
   const anyHeap = (list) => list.some(v => mayCarryFreshHeap(view, v))
@@ -1049,8 +1052,10 @@ function census(scopeView, roots, declRoots, params, typedParams = NO_NAMES, con
         if (scratch && isName(target[1]) && decl.has(target[1])) outer()
         else store(target[1], stored && !(plain && heldBy(target[1], val, n)), !fixedSlot(view, target[1], target[2]), false, false, asked)
       } else if (isArr(target) && target[0] === '[]') {
-        // Element store: a plain array may grow past its length; a typed
-        // array and a fixed-shape object slot do not.
+        // Element store: a plain array may grow past its length; a typed array under a
+        // Number and a fixed-shape object slot do not. Under a key that may name a member a
+        // typed array files it as any receiver does, in a table of its own that grows; a
+        // buffer has no elements, and files one under any key.
         const recv = target[1]
         const lit = isArr(target[2]) && target[2][0] == null && typeof target[2][1] === 'string'
         const fns = lit ? accessorFunctions(target[2][1], recv, target[2][1] + ACCESSOR_SET) : NO_FUNCTIONS
@@ -1060,14 +1065,15 @@ function census(scopeView, roots, declRoots, params, typedParams = NO_NAMES, con
         // so does an index a canonical loop holds below the length (`inBounds`: the
         // emitter's in-place store, emit-assign.js storeArrayPayload), and one the summary
         // found a span of integers the fixed length holds (presentArrayStore).
-        const grows = !typedRecv(recv) && !(lit && fixedSlot(view, recv, target[2][1])) && !withinKeptLen(view, recv, target[2]) && !inBounds.has(target) && !view?.presentArrayStore?.(target)
+        const member = lit || mayNameMember(target[2]) || tagOf(core(recvKind(recv) ?? -1)) === K.BUFFER
+        const grows = (member || !typedRecv(recv)) && !(lit && fixedSlot(view, recv, target[2][1])) && !withinKeptLen(view, recv, target[2]) && !inBounds.has(target) && !view?.presentArrayStore?.(target)
         // A key that is no number names a property, and a property new to the receiver
         // keeps the key's string itself: one a running call made is held as a value it
         // stored is, whatever the value, and a table with room for the entry allocates
         // nothing to tell the growth by (`keyed`: its check asks the key the store inserted).
         const keyed = !lit && mayCarryFreshHeap(view, target[2])
         if (beside(recv, lit ? target[2][1] : target[2], !lit, !grows || view?.indexKey?.(target) > 0)) filed('a member beside the elements of ' + spell(recv))
-        store(recv, stored && !(plain && heldBy(recv, val, n)), grows, !lit, false, asked, keyed)
+        store(recv, stored && !(plain && heldBy(recv, val, n)), grows, !member, false, asked, keyed)
         if (plain && mayBeTyped(view, recv)) convert(val)   // a typed element store converts its value
       } else if (isArr(target) && target[0] === '{}') {
         escape('destructuring assignment')   // targets may be member paths

@@ -738,8 +738,8 @@ export default (ctx) => {
   // takes the address. `__esc_val` takes the value written into: the address
   // its pointer names where it is a heap value, zero where it is the host's
   // (the host keeps what it is handed), nothing where it holds none (a number,
-  // a string, null). `__esc_elem` is the same for a store a typed array or a
-  // buffer turns into numbers: they hold none either. The pointer's own
+  // a string, null). `__esc_elem` is the same for a store a typed array turns
+  // into a number: it holds none either. The pointer's own
   // address, not the one a relocation forwards it to: storage is never older
   // than the pointer that first named it, and the forwarding word a growth
   // writes lands in the block the pointer names.
@@ -763,7 +763,7 @@ export default (ctx) => {
         (then (if (i32.ne (global.get $__base) (i32.const -1)) (then (call $__root (local.get $b))))))))` : ''})`
   const HOLDS_NONE = (1 << PTR.ATOM) | (1 << PTR.STRING) | (1 << PTR.BIGINT)
   ctx.core.stdlib['__esc_val'] = escOf('__esc_val', HOLDS_NONE)
-  ctx.core.stdlib['__esc_elem'] = escOf('__esc_elem', HOLDS_NONE | (1 << PTR.TYPED) | (1 << PTR.BUFFER))
+  ctx.core.stdlib['__esc_elem'] = escOf('__esc_elem', HOLDS_NONE | (1 << PTR.TYPED))
   // A store of the value `v` into the receiver `r`, in one call (emit/dispatch.js whereNew): the
   // flag goes down to the receiver where a running call made the value (`__esc_new`). Two
   // answers come first, each a test or two, after the one the store asks itself (a number names

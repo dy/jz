@@ -422,6 +422,7 @@ const TESTS = [
   'own-members-population',
   'constructions-population',
   'short-fills-population',
+  'filed-members-population',
   'kept-values-population',
   'callback-rounds-population',
   'read-ways-population',
