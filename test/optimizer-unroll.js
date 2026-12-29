@@ -634,12 +634,10 @@ test('small strided outer control loop specializes nested typed kernels', () => 
   is(run(src, { optimize: 'speed' }).f(), 0x12, 'last specialized pass stays exact')
 })
 
-test('serial-chain unroll: crc-class loop pairs iterations, values exact', () => {
-  // Address-carried scalar chain (`crc = table[(crc ^ buf[i]) & 255] ^ ...`)
-  // is non-vectorizable, so the speed tier pairs iterations (×2 + tail) to
-  // halve loop overhead. Values must be exact for even AND odd trip counts
-  // (the tail iteration), and the paired body shows two chained lookups per
-  // backedge.
+test('serial chains: a byte-wise CRC runs in rounds, values exact', () => {
+  // The next address waits on the word just read (`crc = table[(crc ^ buf[i]) & 255] ^ ...`): no lanes take it,
+  // and its rounds (optimize/unroll-rounds.js) spare the counter and the test. Values must be exact for trip
+  // counts a round divides and for the ones it does not, and a round shows chained lookups under one test.
   const src = `
 const mkTable = () => {
   const t = new Int32Array(256)
@@ -661,9 +659,7 @@ export let crc = (len) => {
   const jsExports = oracle(src)
   for (const optimize of levels(0, 2, 'speed'))
     for (const n of [0, 1, 63, 64])
-      is(run(src, { optimize }).crc(n), jsExports.crc(n), `O${optimize} n=${n}: crc exact (tail + pair arms)`)
-  // Structural: at speed, the paired main loop carries TWO chained table
-  // lookups between backedges (the ×2 unroll fired).
+      is(run(src, { optimize }).crc(n), jsExports.crc(n), `O${optimize} n=${n}: crc exact`)
   const wat = compile(src, { wat: true, optimize: 'speed' })
   const hot = wat.split('(func ').sort((a, b) =>
     (b.match(/i32\.xor/g) || []).length - (a.match(/i32\.xor/g) || []).length)[0] || ''
@@ -672,14 +668,13 @@ export let crc = (len) => {
     const seg = l.split('(loop')[0]
     return (seg.match(/i32\.load\b/g) || []).length >= 2 && (seg.match(/i32\.xor/g) || []).length >= 4
   })
-  ok(paired, 'a loop body carries two chained table lookups (×2 unroll engaged)')
+  ok(paired, 'a loop body carries chained table lookups')
 })
 
-// The second copy of a paired body names its declarations anew, and a name made after the summary has no record,
-// array or closure there: a body that declares anything but Numbers, or calls, stays one loop. A walk over records
-// through an index read its second node as any value (a dynamic read of each field, an addition that may join
-// strings); a task drawn by a generator and called through its field ran its second call unresolved.
-test('serial-chain unroll: a body that binds a record or calls is not paired', () => {
+// A loop whose next address waits on the element it just read is written out in rounds with every other counted
+// loop, of its code (optimize/unroll-rounds.js), where no name is made after the summary: a rule that paired such a
+// body in the source named its second copy's record, string and closure anew, and read them as any value.
+test('serial chains: a loop that walks by what it reads runs in rounds, its records and calls as in one trip', () => {
   const src = `class Nd { constructor(next, v) { this.next = next; this.v = v } }
     class Task { constructor(fn, v) { this.fn = fn; this.v = v } }
     const N = 64, nodes = [], tasks = [], names = []
@@ -703,10 +698,9 @@ test('serial-chain unroll: a body that binds a record or calls is not paired', (
   }
   if (belowOpt(2)) return
   const body = (wat, name) => { const at = wat.indexOf(`(func $${name}`), end = wat.indexOf('\n  (func ', at + 5); return wat.slice(at, end < 0 ? undefined : end) }
-  const on = String(compile(src, { wat: true, optimize: 'speed' })), off = String(compile(src, { wat: true, optimize: { level: 'speed', unrollScalarChain: false } }))
+  const on = String(compile(src, { wat: true, optimize: 'speed' })), off = String(compile(src, { wat: true, optimize: { level: 'speed', unrollRounds: false } }))
   const loops = (text) => text.split('(loop ').length - 1
-  for (const name of ['walk', 'drawn', 'named']) is(loops(body(on, name)), loops(body(off, name)), `${name}: as many loops as with the pass off`)
-  ok(loops(body(on, 'hash')) > loops(body(off, 'hash')), 'hash, its body declaring a Number alone, is paired')
+  ok(loops(body(on, 'hash')) > loops(body(off, 'hash')), 'hash runs in rounds')
   for (const name of ['walk', 'drawn']) ok(!/__add_slow|__str_concat|__dyn_get|__ext_call/.test(body(on, name)), `${name}: no dynamic read, call or addition`)
 })
 
@@ -824,6 +818,12 @@ test('unrollRounds: a loop in rounds answers as the loop written', () => {
     'down to zero': [fn(['loop', '$l', sum(byte(masked('$k'))), step('$p', 1), tee('i32.ge_s', -1, c(0))]), -1, 'i32.ge_s', 0],
     'down with a pointer beside it': [fn(set('$p', c(40000)), ['loop', '$l', sum(byte(g('$p'))), ['i32.store8', 'offset=1', g('$q'), g('$k')], step('$p', -2), step('$q', -1), tee('i32.gt_s', -1)]), -1, 'i32.gt_s', null],
     'a block in the body': [fn(['loop', '$l', ['block', '$x', sum(byte(g('$p')))], step('$p', 3), tee('i32.lt_s', 1)]), 1, 'i32.lt_s', null],
+    // a counter that stops where it meets the bound: up, by four, down, by a statement, tested at the top
+    'up to the bound it meets': [fn(['loop', '$l', sum(['i32.xor', g('$k'), byte(masked('$k'))]), step('$p', 3), tee('i32.ne', 1)]), 1, 'i32.ne', null],
+    'by four to the bound it meets': [fn(['loop', '$l', sum(byte(masked('$k'))), tee('i32.ne', 4)]), 4, 'i32.ne', null],
+    'down to the bound it meets': [fn(['loop', '$l', sum(byte(masked('$k'))), step('$p', 1), tee('i32.ne', -1)]), -1, 'i32.ne', null],
+    'by a statement to a literal it meets': [fn(['loop', '$l', sum(byte(masked('$k'))), step('$k', 1), ['br_if', '$l', ['i32.ne', g('$k'), c(100)]]]), 1, 'i32.ne', 100],
+    'a top test of the bound it meets': [fn(['block', '$b', ['loop', '$l', ['br_if', '$b', ['i32.eq', g('$k'), g('$n')]], sum(byte(masked('$k'))), step('$k', 1), ['br', '$l']]]), 1, 'i32.ne', null],
     'a pointer stepped twice': [fn(['loop', '$l', sum(byte(g('$p'))), step('$p', 1), step('$p', 2), tee('i32.lt_s', 1)]), 1, 'i32.lt_s', null],
     'two pointers and a store': [fn(['loop', '$l', ['i32.store8', g('$q'), ['i32.add', byte(g('$p')), g('$k')]], sum(byte(['i32.add', g('$q'), c(0)])), step('$p', 5), step('$q', 1), tee('i32.lt_u', 2)]), 2, 'i32.lt_u', null],
     // the step in a copy the trip took, the test teeing the counter back from it: read past the loop, by the test alone, down
@@ -834,7 +834,7 @@ test('unrollRounds: a loop in rounds answers as the loop written', () => {
   const WORDS = [0, 1, 2, 3, 4, 5, 7, 8, 9, 100, 1000, -1, -2, -5, -1000, 2147483647, 2147483646, 2147483640, -2147483648, -2147483647, -2147483640]
   // the trips the loop as written makes, as the words wrap (null past 3,000)
   const HOLDS = { 'i32.lt_s': (k, n) => k < n, 'i32.lt_u': (k, n) => (k >>> 0) < (n >>> 0), 'i32.gt_s': (k, n) => k > n, 'i32.gt_u': (k, n) => (k >>> 0) > (n >>> 0),
-    'i32.ge_s': (k, n) => k >= n, 'i32.ge_u': (k, n) => (k >>> 0) >= (n >>> 0) }
+    'i32.ge_s': (k, n) => k >= n, 'i32.ge_u': (k, n) => (k >>> 0) >= (n >>> 0), 'i32.ne': (k, n) => k !== n }
   const trips = (k, n, s, rel) => { for (let t = 1; t <= 3000; t++) { k = (k + s) | 0; if (!HOLDS[rel](k, n)) return t } return null }
   const inst = (m) => { const e = new WebAssembly.Instance(new WebAssembly.Module(encodeWat(m))).exports; const f = (k, n) => { const bytes = new Uint8Array(e.m.buffer); for (let i = 0; i < 65536; i++) bytes[i] = (i * 37 + 11) & 255; e.hit.value = 0; return e.f(k, n) }; f.entered = () => e.hit.value === 1; return f }
   // (a round raises the flag: the test sees the rounds entered, not only that their answer is the loop's)
@@ -960,7 +960,8 @@ test('unrollRounds: which loops it leaves', () => {
   const mapped = ['i32.store8', g('$p'), ['i32.add', ['i32.load8_u', g('$p')], g('$k')]]
   is(rounds(topped(['i32.ge_s', g('$k'), g('$n')], mapped, step('$k', 1))), true, 'a loop tested at its top, as a strip of lanes is')
   is(rounds(topped(['i32.ge_s', g('$k'), g('$n')], work, step('$k', 1))), true, 'a strip that hands a sum from trip to trip')
-  is(rounds(topped(['i32.eq', g('$k'), g('$n')], mapped, step('$k', 1))), false, 'a top test of difference')
+  is(rounds(topped(['i32.eq', g('$k'), g('$n')], mapped, step('$k', 1))), true, 'a loop that leaves where its counter meets the bound')
+  is(rounds(topped(['i32.ne', g('$k'), g('$n')], mapped, step('$k', 1))), false, 'one that leaves where it does not')
   is(rounds(topped(['i32.ge_s', g('$k'), g('$n')], mapped)), false, 'a top-test loop that steps no counter')
   is(rounds(topped(['i32.ge_s', g('$k'), g('$n')], mapped, step('$k', 1), ['br_if', '$l', g('$s')])), false, 'a second way round')
   is(rounds(topped(['i32.ge_s', ['local.tee', '$k', ['i32.add', g('$k'), c(1)]], g('$n')], mapped)), false, 'a top test that steps its counter: the first test is of the counter stepped')
@@ -974,7 +975,8 @@ test('unrollRounds: which loops it leaves', () => {
   is(rounds(fn(['loop', '$l', ...Array(3).fill(indexed), ['br_if', '$l', ['i32.lt_s', ['local.tee', '$k', ['i32.add', g('$k'), c(1)]], g('$n')]]])), true, 'three of them, 42 as written')
   is(rounds(topped(['i32.ge_s', g('$k'), g('$n')], ...Array(9).fill(indexed), step('$k', 1))), false, 'a top-test body of 54 off pointers')
   is(rounds(fn(['loop', '$l', work, tee('i32.le_s')])), false, 'a test that admits its bound')
-  is(rounds(fn(['loop', '$l', work, tee('i32.ne')])), false, 'a test of difference')
+  is(rounds(fn(['loop', '$l', work, tee('i32.ne')])), true, 'a counter that has not met its bound')
+  is(rounds(fn(['loop', '$l', work, tee('i32.eq')])), false, 'and one that goes round where it has')
   is(rounds(fn(['loop', '$l', work, tee('i32.lt_s', -1)])), false, 'a counter stepped away from its bound')
   is(rounds(fn(['loop', '$l', work, tee('i32.gt_s', 1)])), false, 'and one stepped up under a test from above')
   is(rounds(fn(['loop', '$l', work, tee('i32.gt_s', -1)])), true, 'a counter stepped down to a bound')

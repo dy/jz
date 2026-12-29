@@ -19,7 +19,7 @@
  *
  * The arm's index bindings carry the guard's proof to the summary as a versioned
  * cursor's do (`lo`, `hi`, `bound`: summary/index.js noteHull; the emitter reads the
- * pair inside the length, type/canonical-bounds.js inBoundsArrIdx). The proof holds
+ * pair inside the length, type/canonical-bounds.js arrIdxInBounds). The proof holds
  * while nothing in the run shrinks the array, binds its name or an index again, or
  * runs code: a run is declarations and assignments of pure expressions alone (no call
  * but `Math`'s, no closure, no control flow), and the canonical loop's own question
@@ -39,17 +39,20 @@
  * @module compile/plan/element-runs
  */
 import { ctx } from '../../ctx.js'
-import { T, ASSIGN_OPS, copyNode, noted, nodeKey, callNode } from '../../ast.js'
+import { T, ASSIGN_OPS, TRY, TYPEOF, copyNode, noted, nodeKey, callNode, walkAst } from '../../ast.js'
 import { freshId } from '../../ir.js'
+import { copyLoop, versionLoops } from './versions.js'
 import { K, tagOf, core, isNullable } from '../../summary/kind.js'
+import { viewThrough } from '../../summary/query.js'
 import { nodeSize } from '../../growth.js'
-import { preservesLoopBounds, scanBoundedArrIdx, isUnitIncrement } from '../../type/canonical-bounds.js'
+import { preservesLoopBounds, scanBoundedArrIdx, isUnitIncrement, isUnitDecrement } from '../../type/canonical-bounds.js'
 import { invalidateBodies } from '../analyze.js'
 import { invalidateProgramFactsCache } from '../program-facts.js'
 import { NUMBER_OPERATORS, pureMath } from '../../evaluation-effects.js'
 
 const isArr = Array.isArray
 const MAX_RUN_NODES = 160   // the nodes a run copies at most
+const MAX_LOOP_NODES = 250   // and a loop
 const ARRAY_TOP = 0x1ffffffe   // the count an array holds at most
 // The operators of a run's expressions: a Number's, a member's and an element's read (what they may
 // run implicitly, the canonical loop's question asks: preservesLoopBounds).
@@ -88,7 +91,8 @@ const declaredBy = (s, out) => { if (isArr(s) && (s[0] === 'let' || s[0] === 'co
 // An index that computes: arithmetic over names and numbers (`a[k - i]`, `a[2 * i + 1]`), which reads the
 // same wherever the run reads it while the run writes none of its names. The run names it once ahead of
 // its guard, and from there it is an index held in a binding.
-const ARITH = new Set(['+', '-', '*', '%', 'u-', '&', '|', '^', '<<', '>>', '>>>'])
+const WORDS = new Set(['&', '|', '^', '<<', '>>', '>>>'])
+const ARITH = new Set(['+', '-', '*', '%', 'u-', ...WORDS])
 const computed = (e) => isArr(e) && ARITH.has(e[0]) && e.length > 1 && e.slice(1).every(c => typeof c === 'string' || isArr(c) && (c[0] == null ? typeof c[1] === 'number' : computed(c)))
 const namesOf = (e, out) => { if (typeof e === 'string') out.add(e); else if (isArr(e) && e[0] != null) for (let i = 1; i < e.length; i++) namesOf(e[i], out); return out }
 // The names a `for` loop's step writes: its counters.
@@ -108,14 +112,16 @@ const accesses = (s, out) => {
 }
 
 /** The run of `list` starting at or after `from` inside the plain statements `[from, to]`, or null: its bounds, receiver, indexes and access nodes.
- *  `held`: the accesses a proof already holds inside the length, which pay for no guard. */
-const runIn = (list, from, to, view, held, counted) => {
+ *  `held`: the accesses a proof already holds inside the length, which pay for no guard. `ahead`: the list is a round
+ *  of a loop its guard is to stand ahead of, which holds what the indexes read to integers and asks of the whole round
+ *  what a run asks of its own statements (`lift`). */
+const runIn = (list, from, to, view, held, counted, ahead = false) => {
   const per = []   // per statement: its accesses
   const spans = new Map()   // receiver key → { recv, first, last, count }
   // an access at a name that no loop and no cursor's guard holds inside the length
   // (a computed index made of the counters of the loops around alone is the affine index the counters' own
   // proof holds whole, compile/analyze-scans.js: it stays as written, and the loop stays the one that proof reads)
-  const open = (node) => (typeof node[2] === 'string' ? view.indexBoundOf(node[2]) !== node[1] : computed(node[2]) && [...namesOf(node[2], new Set())].some(n => !counted(n))) && path(node[1]) && !held.has(node)
+  const open = (node) => (typeof node[2] === 'string' ? view.indexBoundOf(node[2]) !== node[1] : computed(node[2]) && (ahead || [...namesOf(node[2], new Set())].some(n => !counted(n)))) && path(node[1]) && !held.has(node)
   for (let i = from; i <= to; i++) {
     const acc = accesses(list[i], [])
     per.push(acc)
@@ -148,17 +154,17 @@ const runIn = (list, from, to, view, held, counted) => {
     // each arm is a block: what the run declares is read inside it alone
     if (declared.size && list.slice(last + 1).some(s => mentions(s, declared))) continue
     const number = (k) => { const kind = view.kindOfExpr(k); return !!kind && tagOf(core(kind)) === K.NUMBER && !isNullable(kind) }
-    if (![...keys.values()].every(number)) continue
+    if (!ahead && ![...keys.values()].every(number)) continue
     // (the names the indexes read: a computed index is read once ahead of the run, which binds none of them again)
     const read = new Set()
     for (const k of keys.values()) namesOf(k, read)
     const kind = view.kindOfExpr(recv)
-    // (an array of a length that never changes pays a length test alone at each access)
-    if (!kind || tagOf(core(kind)) !== K.ARRAY || view.keptLenOf(recv) != null) continue
+    // (an array of a length that never changes pays a length test alone at each access: worth a guard ahead of a loop)
+    if (!kind || tagOf(core(kind)) !== K.ARRAY || !ahead && view.keptLenOf(recv) != null) continue
     // a path is read ahead of the run: every object on it is one the summary holds present
     let present = true
     for (let e = recv; isArr(e); e = e[1]) if (view.mayBeNullishExpr(e[1]) !== false) present = false
-    if (!present || !preservesLoopBounds([';', ...span], view, [root, ...read])) continue
+    if (!present || !ahead && !preservesLoopBounds([';', ...span], view, [root, ...read])) continue
     return { first, last, recv, keys: [...keys.values()], nodes, array: !isNullable(kind) }
   }
   return null
@@ -196,13 +202,13 @@ const guarded = (list, run) => {
   return run.array ? [...names, noted(at, ['const', held, noted(at, ['=', length, ['.', array, 'length']])]), out] : [...names, out]
 }
 
-// A run in a counted loop, `for (let i = c; i < B; i++)` over plain statements, whose indexes are sums of
-// the counter and of names the body leaves alone (`a[i]`, `a[k - i]`, a literal multiple of either): each
-// index moves one way as the counter steps, so it is inside the length on every round where it is at the
-// counter's two ends. The guard stands once ahead of the loop, the array and its length read once, and the
-// arm's loop holds the run's cells in place with no growth arm in it, so nothing in it can move the array
-// (the forwarding test and the length leave the loop, optimize/licm.js). Where the guard fails, an index
-// past the end among the reasons, the loop runs as written, its runs under their own guards a round.
+// A run in a counted loop over plain statements, whose indexes are sums of the loop's counters and of names
+// the body leaves alone (`a[i]`, `a[k - i]`, a literal multiple of either): each index moves one way as the
+// rounds go, so it is inside the length on every round where it is at the first and at the last. The guard
+// stands once ahead of the loop, the array and its length read once, and the arm's loop holds the run's
+// cells in place with no growth arm in it, so nothing in it can move the array (the forwarding test and the
+// length leave the loop, optimize/licm.js). Where the guard fails, an index past the end among the reasons,
+// the loop runs as written, its runs under their own guards a round.
 //
 //   for (let i = 0; i < h; i++) { const t = a[i]; a[i] = a[k - i]; a[k - i] = t }
 //   →
@@ -211,6 +217,11 @@ const guarded = (list, run) => {
 //     let k1 = k | 0, h1 = h | 0
 //     for (let i = 0; i < h1; i++) { let i2 = i | 0, j2 = (k1 - i) | 0; const t = a1[i2]; a1[i2] = a1[j2]; a1[j2] = t }
 //   } else for (…) { … }
+//
+// The loop's counters are the names stepped by one a round, up or down, in its head or by the last statements of
+// its body, and its test holds one of them to an end (`i < B`, `i >= 0`) or two that meet apart (`i < j`, `i++,
+// j--`: the same swap, the way a reversal is most often written). Their values at the last round are the guard's.
+// One declared outside the loop enters at what it holds there, a word of the arm's own handed back after it.
 const literal = (e) => isArr(e) && e[0] == null && Number.isInteger(e[1]) && Math.abs(e[1]) <= 0x7fffffff
 // (linear in each name: sums and differences of names and integers, a product by a literal small
 // enough that every partial sum of words is an exact Number)
@@ -218,19 +229,71 @@ const factor = (e) => literal(e) && Math.abs(e[1]) <= 0x100000
 const linear = (e) => typeof e === 'string' || literal(e) || isArr(e) && (
   (e[0] === '+' || e[0] === '-') && e.length === 3 && linear(e[1]) && linear(e[2]) ||
   e[0] === '*' && e.length === 3 && (factor(e[1]) && linear(e[2]) || linear(e[1]) && factor(e[2])))
-// The counter's multiple in a linear index: which way the index moves as the counter steps.
+// A name's multiple in a linear index: how far the index moves as the name steps.
 const slope = (e, i) => e === i ? 1 : typeof e === 'string' || literal(e) ? 0
   : e[0] === '+' ? slope(e[1], i) + slope(e[2], i) : e[0] === '-' ? slope(e[1], i) - slope(e[2], i)
   : literal(e[1]) ? e[1][1] * slope(e[2], i) : slope(e[1], i) * e[2][1]
 const subst = (e, map) => typeof e === 'string' ? map.get(e) ?? e : isArr(e) && e[0] != null ? e.map((c, i) => i ? subst(c, map) : c) : e
-const lifted = (loop, view, held, counted) => {
-  const [, init, test, step, body] = loop
-  if (!isArr(init) || init[0] !== 'let' || init.length !== 2 || !isArr(init[1]) || init[1][0] !== '=' || typeof init[1][1] !== 'string') return null
+const FLIPPED = { '<': '>', '<=': '>=', '>': '<', '>=': '<=' }
+/** How far `s` moves a name, where it moves one by one: 1, -1, or 0. */
+const unit = (s) => !isArr(s) || typeof s[1] !== 'string' ? 0 : isUnitIncrement(s, s[1]) ? 1 : isUnitDecrement(s, s[1]) ? -1 : 0
+/** The counters of a loop of `steps`, or null: `way`, how each steps a round (1, -1, or 0 for a name its head
+ *  only declares); `first` and `last`, what each holds at the first round and at the last (past the first where no
+ *  round runs), of integers and names from outside the loop; `outer`, those declared outside, each its own first
+ *  value; `apart`, the two its test keeps apart, the lesser first. A last value may be half a round on, which
+ *  leaves an index of one step a round where it was. */
+const countersOf = (init, test, steps) => {
+  if (init != null && (!isArr(init) || init[0] !== 'let') || !isArr(test) || !FLIPPED[test[0]]) return null
+  const first = new Map(), way = new Map(), outer = []
+  for (let k = 1; init != null && k < init.length; k++) { const d = init[k]; if (!isArr(d) || d[0] !== '=' || typeof d[1] !== 'string') return null; first.set(d[1], d[2]); way.set(d[1], 0) }
+  for (const s of steps) {
+    const by = unit(s), n = s[1]
+    if (!by || way.get(n)) return null
+    if (!way.has(n)) { first.set(n, n); outer.push(n) }
+    way.set(n, by)
+  }
   // (an end: a name, an integer, or what computes of such, `h >> 1`, read in the guard and where the loop starts)
-  const i = init[1][1], from = init[1][2], end = (e) => typeof e === 'string' ? e !== i : literal(e) || computed(e) && !namesOf(e, new Set()).has(i)
-  if (!end(from) || !isArr(test) || (test[0] !== '<' && test[0] !== '<=') || test[1] !== i || !end(test[2]) || !isUnitIncrement(step, i)) return null
+  const outside = (e) => typeof e === 'string' ? !way.has(e) : literal(e) || computed(e) && ![...namesOf(e, new Set())].some(n => way.has(n))
+  for (const [n, e] of first) if (e !== n && !outside(e)) return null
+  // the counter the test holds below its end, or above it, and that end's own value
+  let [op, x, y] = test
+  if (!way.get(x)) { [x, y] = [y, x]; op = FLIPPED[op] }
+  if (!way.get(x) || way.get(x) > 0 !== (op[0] === '<')) return null
+  const strict = op.length === 1, ahead = way.get(x), less = (e, by) => by === 0 ? e : [by < 0 ? '+' : '-', e, [null, Math.abs(by)]]
+  const last = new Map(), meets = typeof y === 'string' && way.get(y) === -ahead
+  // the rounds after the first: a name's value at the last is its first moved by them
+  let after = null
+  if (meets) after = ['*', less(ahead > 0 ? ['-', first.get(y), first.get(x)] : ['-', first.get(x), first.get(y)], strict ? 1 : 0), [null, 0.5]]
+  else {
+    const end = typeof y === 'string' && way.get(y) === 0 ? first.get(y) : y
+    if (!outside(end)) return null
+    last.set(x, less(end, strict ? ahead : 0))
+  }
+  for (const [n, w] of way) if (!last.has(n)) {
+    if (w === 0) { last.set(n, first.get(n)); continue }
+    after ??= ahead > 0 ? ['-', last.get(x), first.get(x)] : ['-', first.get(x), last.get(x)]
+    last.set(n, [w > 0 ? '+' : '-', first.get(n), after])
+  }
+  return { first, last, way, outer, apart: meets ? ahead > 0 ? [x, y] : [y, x] : null }
+}
+/** The guard ahead of `loop` and the copy it holds for (a provider of the plan's one driver of loop versions,
+ *  plan/versions.js), or null. */
+const lift = (loop, at) => {
+  const [, init, test, step, body] = loop[0] === 'while' ? ['while', null, loop[1], null, loop[2]] : loop
+  const view = loop[0] === 'while' || loop.length === 5 ? ctx.summary?.at(at.func.sig) : null
+  if (!view) return null
   const block = isArr(body) && body[0] === '{}' ? body[1] : body, written_ = isArr(block) && block[0] === ';' ? block.slice(1) : [block]
+  const steps = step == null ? [] : isArr(step) && step[0] === ',' ? step.slice(1) : [step]
+  while (unit(written_[written_.length - 1])) steps.push(written_.pop())
   if (!written_.length || !written_.every(plain)) return null
+  const counters = countersOf(init, test, steps)
+  if (!counters) return null
+  const { first, last, way, outer, apart } = counters
+  const memo = at.memo ??= { held: null, tried: null }
+  // (a counter from outside steps in a word of the arm's own, handed back at the loop's end: a local no closure
+  // names, and no handler a throw in the loop would reach)
+  if (outer.some(n => !at.locals.has(n) || at.captured.has(n)) || outer.length && (memo.tried ??= triedLoops(at.body)).has(loop)) return null
+  if (memo.held === null) scanBoundedArrIdx(at.body, null, null, memo.held = new Set(), view)
   // An index held in a name the round declares once (`const j = k - i`) is what the name computes: the
   // accesses are read at the sum itself, over the counter and the names the body leaves alone.
   const consts = new Map()
@@ -246,32 +309,38 @@ const lifted = (loop, view, held, counted) => {
   }
   const stmts = consts.size ? written_.map(atSums) : written_
   const list = [';', ...stmts]
-  const run = runIn(list, 1, stmts.length, view, held, (n) => n === i || counted(n))
+  const run = runIn(list, 1, stmts.length, view, memo.held, null, true)
   if (!run || !run.array) return null
   // what the body writes: no index reads it, nor do the loop's ends
-  const written = new Set([i])
+  const written = new Set()
   for (const st of stmts) { declaredBy(st, written); if (ASSIGN_OPS.has(st[0]) && typeof st[1] === 'string') written.add(st[1]) }
-  const bound = test[2], stable = new Set()
-  for (const e of [from, bound]) for (const n of namesOf(e, new Set())) { if (written.has(n)) return null; stable.add(n) }
-  const keys = run.keys
-  for (const k of keys) {
-    if (!linear(k)) return null
-    for (const n of namesOf(k, new Set())) if (n !== i) { if (written.has(n)) return null; stable.add(n) }
-  }
-  // (a number or nothing, `k = a[0]` of an array that may be empty: the guard's `k === (k | 0)` runs no code on either, and fails on nothing)
-  const number = (n) => { const kind = view.kindOfExpr(n); return !!kind && tagOf(core(kind)) === K.NUMBER }
-  if (![...stable].every(number) || !preservesLoopBounds(list, view, [rootOf(run.recv), ...stable, i])) return null
+  const stable = new Set(), keys = run.keys
+  // (what the loop as written names of its own the guard reads by its value: the ends are names from outside)
+  for (const e of [...first.values(), ...last.values(), ...keys]) for (const n of namesOf(e, new Set())) { if (written.has(n)) return null; if (!way.has(n) || outer.includes(n)) stable.add(n) }
+  if (!keys.every(linear) || [...way.keys()].some(n => written.has(n))) return null
+  // (rounds between constants over an array whose length is told: each access has its range, inside the length or out of it)
+  if ((view.keptLenOf(run.recv) ?? view.steadyLenOf(run.recv)) != null && [...stable].every(n => ctx.scope.constInts?.has(n))) return null
+  // (the round runs no code of its own where what the indexes read are Numbers, as the guard holds them)
+  const numeric = (e) => typeof e === 'string' ? stable.has(e) || way.has(e) : literal(e) || isArr(e) && ARITH.has(e[0]) && e.every((c, j) => j === 0 || numeric(c))
+  if (!preservesLoopBounds(list, viewThrough(view, e => e, numeric), [rootOf(run.recv), ...stable, ...way.keys()])) return null
   const { recv, nodes } = run
   const fresh = (name, tag) => `${name}${T}${tag}${freshId(ctx)}`, base = rootOf(recv)
   const array = fresh(base, 'ra'), length = fresh(base, 'rn')
   // the names the guard holds to int32s, under words of the arm
   const words = new Map([...stable].map(n => [n, fresh(n, 'rw')]))
-  const last = test[0] === '<' ? ['-', bound, [null, 1]] : bound
-  const terms = [...stable].map(n => ['===', n, ['|', n, [null, 0]]])
-  // (an index that rises with the counter is least where the counter starts and most at its last value; one that falls, the reverse)
+  // (of a number or nothing, `k = a[0]` of an array that may be empty, `k | 0` runs no code and equals neither
+  // nothing nor a fraction; of any other kind it is asked behind the name's own)
+  const number = (n) => { const kind = view.kindOfExpr(n); return !!kind && tagOf(core(kind)) === K.NUMBER }
+  const terms = [...stable].flatMap(n => [...(number(n) ? [] : [['===', ['typeof', n], [null, TYPEOF.number]]]), ['===', n, ['|', n, [null, 0]]]])
+  // (an index that rises as the rounds go is least at the first and most at the last; one that falls, the reverse.
+  // Of two counters that meet, both indexes of the run, the one below is under the other, and the other over it.)
+  const both = apart?.every(n => keys.includes(n))
   for (const k of keys) {
-    const up = slope(k, i) >= 0, at = (v) => copyNode(subst(k, new Map([[i, v]])))
-    terms.push(['>=', at(up ? from : last), [null, 0]], ['<', at(up ? last : from), length])
+    let moves = 0
+    for (const [n, w] of way) moves += w * slope(k, n)
+    const up = moves >= 0, at = (values) => copyNode(subst(k, values))
+    if (!(both && k === apart[1])) terms.push(['>=', at(up ? first : last), [null, 0]])
+    if (!(both && k === apart[0])) terms.push(['<', at(up ? last : first), length])
   }
   const twins = new Map(keys.map(k => [indexKey(k), fresh(typeof k === 'string' ? k : base, 'rk')]))
   const cells = keys.map(k => { const d = noted(loop, ['=', twins.get(indexKey(k)), ['|', subst(k, words), [null, 0]]]); d.lo = 0; d.hi = ARRAY_TOP; d.bound = array; return d })
@@ -282,19 +351,30 @@ const lifted = (loop, view, held, counted) => {
     for (let j = 1; j < (n[0] === '.' ? 2 : n.length); j++) c[j] = copy(n[j])
     return c
   }
-  const round = noted(loop, ['{}', noted(loop, [';', noted(loop, ['let', ...cells]), ...stmts.map(copy)])])
-  const inner = noted(loop, ['for', noted(init, ['let', noted(init[1], ['=', i, subst(from, words)])]), noted(test, [test[0], i, subst(bound, words)]), copyNode(step), round])
-  const fast = noted(loop, ['{}', noted(loop, [';', ...(words.size ? [noted(loop, ['let', ...[...words].map(([n, w]) => noted(loop, ['=', w, ['|', n, [null, 0]]]))])] : []), inner])])
-  fast.elementRun = true   // (its cells are held: no run of it is read again)
-  const slow = noted(loop, ['{}', noted(loop, [';', loop])])
-  slow.asWritten = true
-  const guard = noted(loop, ['if', and(terms), fast, slow])
-  const out = noted(loop, ['{}', noted(loop, [';', noted(loop, ['const', noted(loop, ['=', array, copyPath(recv)]), noted(loop, ['=', length, ['.', array, 'length']])]), guard])])
-  // (the loop as written is the other arm whole: its run takes no guard of its own a round, which would fail
-  // where this one did, and a third copy of the body is what a large function has no room for. Marked last:
-  // a node made from it takes its marks.)
-  loop.elementRun = true
-  return out
+  const moved = stmts.map(copy)
+  // (a counter the round reads as a value, or the loop hands back, starts at its word: a start of -0, the one
+  // integer no word is, is the loop's as written)
+  for (const [n, e] of first) if (!literal(e) && !(isArr(e) && WORDS.has(e[0])) && (outer.includes(n) || moved.some(s => mentions(s, new Set([n])))))
+    terms.push(['||', ['!==', copyNode(e), [null, 0]], ['>', ['/', [null, 1], copyNode(e)], [null, 0]]])
+  const starts = init == null ? null : noted(init, ['let', ...init.slice(1).map(d => noted(d, ['=', d[1], subst(d[2], words)]))])
+  const round = noted(loop, ['{}', noted(loop, [';', noted(loop, ['let', ...cells]), ...moved])])
+  const inner = copyLoop(noted(loop, ['for', starts, noted(test, [test[0], subst(test[1], words), subst(test[2], words)]), steps.length > 1 ? noted(step ?? loop, [',', ...steps]) : steps[0], round]),
+    'rl', at.inner, new Map(outer.map(n => [n, words.get(n)])))
+  // (its cells are held, and the loop as written, the other arm whole, takes no guard of its own a round, which would
+  // fail where this one did, and a third copy of the body is what a large function has no room for)
+  inner.elementRun = loop.elementRun = true
+  const entry = words.size ? [noted(loop, ['let', ...[...words].map(([n, w]) => noted(loop, ['=', w, ['|', n, [null, 0]]]))])] : []
+  return {
+    before: [noted(loop, ['const', noted(loop, ['=', array, copyPath(recv)]), noted(loop, ['=', length, ['.', array, 'length']])])],
+    arms: [[and(terms), [...entry, inner, ...outer.map(n => noted(loop, ['=', n, words.get(n)]))]]],
+  }
+}
+/** The loops of `body` a `try` holds. */
+const triedLoops = (body) => {
+  const loops = new Set()
+  let depth = 0
+  walkAst(body, { enter: n => { if (TRY.has(n[0])) depth++; else if (depth && n[0] === 'for') loops.add(n) }, exit: n => { if (TRY.has(n[0])) depth-- } })
+  return loops
 }
 
 /** Whether some statement list of the program holds two accesses of one array at names in one stretch of plain statements: the summary is taken again only then. */
@@ -303,15 +383,16 @@ export function elementRunCandidates() {
   let found = false
   const lists = (node) => {
     if (found || !isArr(node) || node[0] == null || node[0] === 'str') return
-    if (node[0] === ';') {
-      let seen = null
-      for (let i = 1; i < node.length && !found; i++) {
-        if (!plain(node[i])) { seen = null; continue }
-        for (const { node: n } of accesses(node[i], [])) {
-          if (!(typeof n[2] === 'string' || computed(n[2])) || !path(n[1])) continue
-          const key = nodeKey(n[1])
-          if ((seen ??= new Set()).has(key)) found = true; else seen.add(key)
-        }
+    // (a loop's body of one statement is a stretch of one)
+    const from = node[0] === ';' ? 1 : node[0] === 'for' && node.length === 5 ? 4 : 0
+    let seen = null
+    for (let i = from; from && i < node.length && !found; i++) {
+      const s = from === 4 && isArr(node[i]) && node[i][0] === '{}' ? node[i][1] : node[i]
+      if (!plain(s)) { seen = null; continue }
+      for (const { node: n } of accesses(s, [])) {
+        if (!(typeof n[2] === 'string' || computed(n[2])) || !path(n[1])) continue
+        const key = nodeKey(n[1])
+        if ((seen ??= new Set()).has(key)) found = true; else seen.add(key)
       }
     }
     for (let i = 1; i < node.length; i++) lists(node[i])
@@ -320,17 +401,16 @@ export function elementRunCandidates() {
   return found
 }
 
-/** Write every run of element accesses under its guard; whether any was. */
+/** Write every run of element accesses under its guard, a counted loop's ahead of the loop; whether any was. */
 export function guardElementRuns() {
   if (ctx.transform.optimize?.elementRuns === false) return false
-  let changed = false
+  let changed = versionLoops(lift, MAX_LOOP_NODES)
   for (const func of ctx.funcs.list) {
     if (func.raw || !func.body) continue
     const view = ctx.summary?.at(func.sig)
     if (!view) continue
     let made = 0, held = null
     const steps = []   // the counters of each `for` loop around the list being read
-    const asked = new Set()   // the loops asked for a lift: one lifted stands again in its other arm
     const counted = (name) => steps.some(s => s.has(name))
     const lists = (node) => {
       if (!isArr(node) || node[0] == null || node[0] === 'str' || node[0] === '=>' || node.elementRun || node.cold) return
@@ -351,17 +431,7 @@ export function guardElementRuns() {
           i = run.first + put.length - 1   // the statements after the run, in turn
         }
       }
-      for (let i = 1; i < node.length; i++) {
-        const c = node[i]
-        // (a counted loop's run under one guard ahead of the loop; the loop as written, its other arm, is read after)
-        if (isArr(c) && c[0] === 'for' && c.length === 5 && !c.cold && !asked.has(c)) {
-          asked.add(c)
-          if (held === null) { held = new Set(); scanBoundedArrIdx(func.body, null, null, held, view) }
-          const put = lifted(c, view, held, counted)
-          if (put) { node[i] = put; made++ }
-        }
-        lists(node[i])
-      }
+      for (let i = 1; i < node.length; i++) lists(node[i])
       if (loop) steps.pop()
     }
     lists(func.body)

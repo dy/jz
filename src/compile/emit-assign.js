@@ -36,7 +36,7 @@ import {
 } from '../ir.js'
 import { emit, idx as emitIndex, storedValue, storedValueNarrow, storedFieldValue, flatStoredValue } from '../bridge.js'
 import { plannedTypedStorageInfo, plannedTypedPayloadInfo } from './typed-storage-plan.js'
-import { typedIdxProven, inBoundsArrIdx, kindInBounds, wholeKey, idxKey } from '../type.js'
+import { typedIdxProven, arrIdxInBounds, kindInBounds, wholeKey } from '../type.js'
 import { trySlotUpdate } from './slot-update.js'
 import { heldStore } from './emit/open-objects.js'
 import { durableArrSnapNode, durableObjSnapNode, hasDurableReset, madeByCall } from '../../module/collection/durable.js'
@@ -192,7 +192,7 @@ function storeArrayPayload(arrExpr, idxNode, valueExpr, persist, inBounds = fals
     const recv = typed(direct ? arrExpr : arrG, 'f64')
     const at = lean ? ptrOffsetIR(recv, VAL.ARRAY) : fwdOffsetIR(recv)
     // An index proven inside the length (type/canonical-bounds.js
-    // inBoundsArrIdx) stores in place alone: the header stays, nothing grows,
+    // arrIdxInBounds) stores in place alone: the header stays, nothing grows,
     // and the element's address reads the hop (a hoist lifts it out of a loop whole).
     if (inBounds && !saved.length) body.push(ctx.abi.array.ops.store(at, idxG, valG))
     else body.push(['local.set', `$${base}`, at])
@@ -417,7 +417,7 @@ function tryInplaceReplaceStore(arr, idx, val) {
     // in-place stores run only behind a non-null test, and a miss takes the
     // generic store (fresh object, array-extend) — the same JS result at every
     // tier. A proven read needs no test.
-    const provenRead = (typeof idx === 'string' && inBoundsArrIdx(ctx).has(arr + '\x00' + idx))
+    const provenRead = arrIdxInBounds(ctx, arr, idx)
       || (repOf(arr)?.arrayLen != null && typedIdxProven(arr, idx))
     const spill = parsed.values.map((v, i) => ['local.set', `$${vTs[i]}`, storedValue(v)])
     const stores = slots.map((slot, i) => ops.store(['local.get', `$${entry.alias}`], slot, ['local.get', `$${vTs[i]}`]))
@@ -616,12 +616,12 @@ function emitElementStore(arr, idx, val, node) {
   const indexRange = intExprRange(idx)
   // Canonical array loops prove an element key even on tiers that skip the
   // interval solve. An ordinary array's wasm32 cells also bound it below i32.
-  // (a key of the counter, `out[o + 2]` under `const o = i * 6`, by its node: idxKey)
+  // (a key of the counter, `out[o + 2]` under `const o = i * 6`, by what it computes)
   // (or one whose range is inside the length the array was built to, summary/query.js storeLenOf: nothing grows it
   // there, and the block, which may have moved while it was built, is where the store's hop finds it)
   // (but for the store that fills the array, which makes that length)
   const view = ctx.summary?.at(ctx.func.current), built = typeof arr === 'string' ? view?.storeLenOf(arr, node) : null
-  const boundedArray = typeof arr === 'string' && valTypeOf(arr) === VAL.ARRAY && (inBoundsArrIdx(ctx).has(idxKey(arr, idx)) ||
+  const boundedArray = typeof arr === 'string' && valTypeOf(arr) === VAL.ARRAY && (arrIdxInBounds(ctx, arr, idx) ||
     built != null && indexRange != null && indexRange[0] >= 0 && indexRange[1] < built)
   const whole = isPresentNumber(ctx, idx) && wholeKey(idx)
   const indexOnly = whole && (boundedArray || indexRange != null && indexRange[0] >= 0 && indexRange[1] <= 0x7fffffff)

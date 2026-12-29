@@ -1,8 +1,8 @@
-// A loop takes the counter that lives outside it: one its init assigns and nothing outside the loop reads is declared by
-// the loop's own head (src/compile/plan/counted-loops.js adoptCounter). A start read off the name itself
-// (`for (i = i - 1; …)`), a loop run again from where it stopped, and a name read past the loop or by a closure keep
-// their meaning. Two counters that meet, over each way of giving them their starts, each form of loop, and each place
-// the loop stands in.
+// A loop takes the counters that live outside it: one its init assigns, or its step moves, that nothing outside the loop
+// reads is declared by the loop's own head, starting where the name stood when the loop was reached
+// (src/compile/plan/counted-loops.js settleCounters), so a start read off the name itself (`for (i = i - 1; …)`), a loop
+// run again from where it stopped, and a name read past the loop or by a closure keep their meaning. Two counters that
+// meet, over each way of giving them their starts, each form of loop, and each place the loop stands in.
 import test from 'tst'
 import { population, sampled } from './_population.js'
 
@@ -43,5 +43,5 @@ const programs = Object.entries(PLACES).flatMap(([place, at]) => Object.entries(
   Object.entries(LOOPS).map(([form, l]) => ({ name: `${form}, ${start}, ${place}`, args: [[0], [1], [6], [11], [7.5]],
     src: `export let f = (n) => { let s = 0; ${at(s, l.replace('B', 's = s * 3 % 1000003 + lo * 10 + hi'))}; return s }` }))))
 
-test(sampled('a loop whose counters live outside it answers as the host'), () =>
+test(sampled('a loop takes the counters that live outside it'), () =>
   population('outer counters', programs, { configs: [0, 2, 'size', 'speed'], chunk: 13 }))

@@ -59,8 +59,7 @@ const left = {
   // (a computed index is read once ahead of the run: a run that writes a name it reads would read it stale)
   'a computed index whose name the run assigns': [`const f = (a, i, j, k) => { for (let r = 0; r < 2; r++) { const t = a[k - i]; i = j; a[k - i] = t + 1; a[i] = 3 } }`, `f(a, X[p] * 1, Y[p] * 1, 4); f(b, Y[p] * 1, X[p] * 1, 6)`],
   'a computed index whose name the run declares': [`const f = (a, i, j) => { const t = a[i]; const k = j + 1; a[k - i] = t; a[i] = k }`, `f(a, X[p] * 1, Y[p] * 1); f(b, Y[p] * 1, X[p] * 1)`],
-  // (an index made of a loop's counters alone is the affine index the counters' proof holds whole: the loop
-  // stays as that proof reads it, test/index-store.js)
+  // (indexes made of a loop's counters alone take no guard a round: the loop's own stands ahead of it, below)
   'indexes made of a loop\'s counters alone': [`const rev = (out, v, n) => { for (let lo = 0, hi = n - 1; lo < hi; lo++, hi--) { const x = v[lo * 2]; out[lo * 2] = v[hi * 2]; out[hi * 2] = x } }`, `rev(a, a, 3); rev(b, a, Y[p] * 1)`],
   // (an index that is itself an element computes nothing a name holds: it is no index of a run)
   'an index read off the array': [`const f = (a, i, j) => { const t = a[a[i]]; a[a[i]] = a[j]; a[j] = t }`, `f(a, X[p] * 1, Y[p] * 1); f(b, Y[p] * 1, X[p] * 1)`],
@@ -142,7 +141,7 @@ test('element runs: a run that may shrink, bind again or run code stays as writt
   }
   // (a run no guard pays for or holds: counted, where an earlier pass leaves the statements as they are)
   if (!belowOpt(2)) for (const name of ['a typed array', 'a key that may be a string', 'a length stored', 'a name of the run read after it', 'reads alone', 'a run past the size a guard copies',
-    'a run a canonical loop holds inside the length', 'an array of a length that never changes', 'a computed index whose name the run assigns', 'a computed index whose name the run declares', 'indexes made of a loop\'s counters alone'])
+    'a run a canonical loop holds inside the length', 'an array of a length that never changes', 'a computed index whose name the run assigns', 'a computed index whose name the run declares'])
     is(guards(HEAD + left[name][0] + '\n' + OVER(left[name][1])), 0, `${name}: no guard`)
   const want = oracle(HEAD + conditional).go()
   for (const optimize of levels(0, 2, 3, 'size', 'speed')) is(run(HEAD + conditional, { optimize }).go(), want, `an access under a condition, its object missing, at ${optimize}`)
@@ -151,7 +150,8 @@ test('element runs: a run that may shrink, bind again or run code stays as writt
 // A run in a counted loop whose indexes are sums of the counter and of names the body leaves alone
 // (`a[i]`, `a[k - i]`: a reversal's two ends, fannkuch's flip) is inside the length on every round where
 // it is at the counter's two ends: the guard stands once ahead of the loop, and the arm's loop holds
-// the cells in place with no growth arm in it. Where an end is outside, the loop runs as written.
+// the cells in place with no growth arm in it. Where an end is outside, the loop runs as written. The
+// counters are every name the loop declares and steps by one, up or down (`i++, j--` until they meet).
 const TAIL = `\n  let s = ''\n  for (let i = 0; i < a.length; i++) s += (i in a ? a[i] : '_') + ','\n  return s + a.length`
 const counted = (body, pre = '') => `export let go = (n, k, h) => {
   const a = []
@@ -167,6 +167,28 @@ const LIFTED = {
   'an index in a name of the round': counted(`for (let i = 0; i < h; i++) { const j = k - i, t = a[i]; a[i] = a[j]; a[j] = t }`),
   'a second name of the array': counted(`for (let i = 0; i < h; i++) { const t = b[i]; a[i] = a[k - i]; a[k - i] = t }`, `const b = a`),
   'holes in it': counted(`for (let i = 0; i < h; i++) { const t = a[i]; a[i] = a[k - i]; a[k - i] = t }`, `a[n + 2] = 7`),
+  // (two counters that meet, each way of testing them; one beside the tested one; one that only holds a value)
+  'two that meet': counted(`for (let i = k, j = h; i < j; i++, j--) { const t = a[i]; a[i] = a[j]; a[j] = t }`),
+  'two that meet or cross on one': counted(`for (let i = k, j = h; i <= j; i++, j--) { const t = a[i]; a[i] = a[j]; a[j] = t + 1 }`),
+  'two that meet, the far one first': counted(`for (let j = h, i = k; j > i; --j, ++i) { const t = a[i]; a[i] = a[j]; a[j] = t }`),
+  'two that meet, the far one tested at or past': counted(`for (let i = k, j = h; j >= i; i++, j--) { const t = a[i]; a[i] = a[j]; a[j] = t - 1 }`),
+  'two that meet, declared outside a while': counted(`let i = k, j = h\n  while (i < j) { const t = a[i]; a[i] = a[j]; a[j] = t; i++; j-- }`),
+  'two that meet, one index at twice its cursor': counted(`for (let i = k, j = h; i < j; i++, j--) { const t = a[2 * i + 1]; a[2 * i + 1] = a[j]; a[j] = t }`),
+  'two that meet, neither an index alone': counted(`for (let i = k, j = h; i < j; i++, j--) { const t = a[i + 1]; a[i + 1] = a[j - 1]; a[j - 1] = t }`),
+  'one that falls beside the counter': counted(`for (let i = 0, j = k; i < h; i++, j--) { const t = a[i]; a[i] = a[j]; a[j] = t }`),
+  'one that rises beside the counter': counted(`for (let i = k, m = 0; m < h; i++, m++) { a[i] = a[i] + a[m] }`),
+  'one that holds a value': counted(`for (let i = 0, m = k; i < h; i++) { const t = a[i]; a[i] = a[m - i]; a[m - i] = t }`),
+  'a loop that falls': counted(`for (let i = h; i > k; i--) { const t = a[i]; a[i] = a[i - 1]; a[i - 1] = t }`),
+  'a loop that falls to its end': counted(`for (let i = h; i >= k; i--) { const t = a[i]; a[i] = a[i + 1]; a[i + 1] = t }`),
+  'an end shifted to the right': counted(`for (let i = 0; i < h; i++) a[i] = a[i + 1]`),
+  'one shifted to the left, by an offset given': counted(`for (let i = h; i < n; i++) a[i] = a[i - k]`),
+  // (a start of -0 is no word: what the round stores of the counter tells it from 0)
+  'a cursor read as a value': counted(`for (let i = k, j = h; i < j; i++, j--) { const t = a[i]; a[i] = 1 / i; a[j] = t + j }`),
+  // (one declared outside the loop: its word is handed back at the loop's end, but where a closure reads it or a handler may)
+  'two read after the loop': counted(`let i = k, j = h\n  while (i < j) { const t = a[i]; a[i] = a[j]; a[j] = t; i++; j-- }\n  a.push(1 / i, 1 / j)`),
+  'one stepped last in the body and read after': counted(`let j = k\n  for (let i = 0; i < h; i++) { const t = a[i]; a[i] = a[j] + j; a[j] = t; j-- }\n  a.push(1 / j)`),
+  'one a closure reads': counted(`let j = k\n  const at = [() => j, () => j + 1]\n  for (let i = 0; i < h; i++) { const t = a[i]; a[i] = a[j]; a[j] = t; j-- }\n  a.push(at[n & 1]())`),
+  'one a handler reads': counted(`let j = k\n  try { for (let i = 0; i < h; i++) { const t = a[i]; a[i] = a[j]; a[j] = t; j-- } if (j < 0) throw 1 } catch (e) { a.push(j) }`),
   'under a loop that moves the offset': counted(`for (let r = 0; r < 3; r++) { for (let i = 0; i < h; i++) { const t = a[i]; a[i] = a[k - i]; a[k - i] = t } k = a[0] }`),
 }
 
@@ -184,19 +206,22 @@ test('element runs: a run in a counted loop answers as the host wherever its end
   }
 })
 
-// (the arms the lift made: a block holding the loop, marked as held, where a run's own guard is an `if`)
+// (the copies the lift made: each a loop whose round first reads its cells' indexes, held below the array's length)
 const lifts = (src) => {
   compileInProcess(src, { optimize: 'speed' })
   let n = 0
-  const holdsLoop = (node) => Array.isArray(node) && (node[0] === 'for' || node.some(holdsLoop))
-  const walk = (node) => { if (!Array.isArray(node)) return; if (node.elementRun && node[0] === '{}' && holdsLoop(node)) n++; for (const c of node) walk(c) }
+  const walk = (node) => { if (!Array.isArray(node)) return; if (node.elementRun && node[0] === 'for' && node[4][1][1][1]?.bound != null) n++; for (const c of node) walk(c) }
   for (const f of ctx.funcs.list) if (!f.raw && f.body != null) walk(f.body)
   return n
 }
 
 test('element runs: a run in a counted loop is guarded once ahead of it; one whose index the body computes stays guarded a round', () => {
   if (belowOpt(2)) return
-  for (const name of ['a flip', 'a flip to an inclusive bound', 'a second name of the array']) is(lifts(LIFTED[name]), 1, `${name}: one guard ahead of the loop`)
+  for (const name of ['a flip', 'a flip to an inclusive bound', 'a second name of the array', 'two that meet', 'two that meet or cross on one', 'two that meet, the far one first',
+    'two that meet, the far one tested at or past', 'two that meet, declared outside a while', 'one that falls beside the counter', 'one that holds a value', 'a loop that falls', 'a loop that falls to its end',
+    'one shifted to the left, by an offset given', 'a cursor read as a value', 'two read after the loop', 'one stepped last in the body and read after']) is(lifts(LIFTED[name]), 1, `${name}: one guard ahead of the loop`)
+  is(lifts(HEAD + left['indexes made of a loop\'s counters alone'][0] + '\n' + OVER('rev(a, a, 3); rev(b, a, Y[p] * 1)')), 1, 'indexes made of a loop\'s counters alone: one guard ahead of the loop')
+  for (const name of ['one a closure reads', 'one a handler reads']) is(lifts(LIFTED[name]), 0, `${name}: no lift`)
   // an index held in a name the round declares once is what the name computes
   is(lifts(LIFTED['an index in a name of the round']), 1, 'an index in a name of the round: one guard ahead of the loop')
   // one the body writes moves as the body says, not as the counter does

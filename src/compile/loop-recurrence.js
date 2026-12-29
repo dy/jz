@@ -45,10 +45,10 @@ import { setFuncBody } from './analyze.js'
 import { frameNode } from '../function.js'
 import { cloneIR } from '../ir.js'
 import { walkAst, some, isBlockBody, MUTATE_OPS, T, callNode } from '../ast.js'
-import { K, ANY, core, hasTag, isNullable, tagOf } from '../summary/kind.js'
+import { K, core, hasTag, isNullable, tagOf } from '../summary/kind.js'
 import { runsCode } from '../evaluation-effects.js'
 import { SOURCE_FULL, nodeSize } from '../growth.js'
-import { counterInit, typedValueLiteral } from '../static.js'
+import { typedValueLiteral } from '../static.js'
 import { coldLoops, copyLoop } from './plan/versions.js'
 
 const isArr = (n) => Array.isArray(n)   // wrap (not alias): the self-compile kernel rejects a builtin used as a first-class value
@@ -58,7 +58,6 @@ const isIvMinus1 = (n, iv) => isArr(n) && n[0] === '-' && n[1] === iv && litN(n[
 // (a `break` leaves the pair loop as it leaves the loop: no cell after it runs either way)
 const REJECT = new Set(['for', 'while', 'continue', 'return',
   'throw', 'catch', 'finally', '=>', 'label'])
-const hasUnsafe = (n) => some(n, node => REJECT.has(node[0]) || node[0] === '()' || node[0] === 'new')   // a call of any form: `f(a)`, `o.m(a)`, `new C(a)`
 const leavesCell = (n) => some(n, node => REJECT.has(node[0]), { skipArrow: false })
 
 /** Whether a store into `t` may write an element of the array `arr` holds: an element of a receiver
@@ -280,129 +279,6 @@ const sweepFuncs = (rewrite) => {
 export const carryRecurrences = () => sweepFuncs(carryRecurrence)
 /** Plan sweep, after it: the loops carrying a cell so, two cells a pass. */
 export const unrollRecurrences = () => sweepFuncs(pairRecurrence)
-
-// ── Serial-chain ×2 unroll (speed tier) ──────────────────────────────────────
-//
-// The crc/hash class: a countable unit-stride loop whose body carries a SCALAR
-// through an element-read whose ADDRESS depends on that scalar
-// (`crc = table[(crc ^ buf[i]) & 255] ^ (crc >>> 8)`). The address-carried
-// dependency makes the loop provably non-vectorizable (no SIMD recognizer can
-// ever take it — the next address needs this iteration's value), so unrolling
-// ×2 costs nothing downstream and halves the loop overhead (IV update + bound
-// compare + branch per TWO elements — LLVM does exactly this; measured ~13 vs
-// ~8.5 ops/byte against clang's wasm on the crc32 kernel).
-//
-// Recognized: `for (let i = LO; i </<= HI; i++)` (LO literal ≥ 0, HI invariant
-// name/literal), body a plain statement list with NO element stores, no calls /
-// control / closures / nested loops (hasUnsafe), iv written only by the step,
-// and ≥1 element read whose index mentions a body-ASSIGNED outer scalar (the
-// carried chain). The transform emits pair + tail, the loop's head kept whole:
-//   let i = LO, …; while (i < HI-1) { body; body[i+1]; i += 2 } ; if (i </<= HI) body
-// Each copy is a verbatim iteration (checked reads and all), so values are
-// exact for every input incl. OOB — only the iteration grouping changes.
-// The second copy names the body's declarations anew, and a name made here has
-// no place in the summary, where a binding's record, array, string or closure is
-// kept: the body declares Numbers and booleans alone. A walk over records through an index (`const
-// nd = nodes[cur]; cur = nd.next; acc += nd.v`) read its second node as any
-// value, a dynamic read of each field and an addition that may join strings; a
-// task drawn by a generator and called through its field (`t.fn(t)`, a call of
-// a form `hasUnsafe` did not hold) ran 1.5 times Node's time on an Apple M4 and
-// 2.5 to 2.8 times V8's on an EPYC 9V45, 0.68 as one loop (bench/_loops/family.mjs).
-// (the chain's tail copy of the body stands after the loop: a `break` there has no loop to leave)
-const hasBreak = (n) => some(n, node => node[0] === 'break')
-function tryUnrollScalarChain(stmt, cm, view) {
-  const DBG = typeof process !== 'undefined' && process.env?.JZ_DBG_USC
-  // (a loop a version left as written runs cold: no pair of it)
-  if (!isArr(stmt) || stmt.cold) return null
-  const L = normalizeLoop(stmt)
-  if (!L || L.kind !== 'for') { if (DBG && isArr(stmt) && (stmt[0] === 'for' || stmt[0] === 'while')) console.error('[usc] not-for', stmt[0]); return null }
-  // a single-statement body arrives bare (`for (…) c = …`) — normalize to a list
-  const body = isArr(L.body) && L.body[0] === ';' ? L.body
-    : isArr(L.body) ? [';', L.body] : null
-  if (!body) { if (DBG) console.error('[usc] body-shape'); return null }
-  const iv = unitIncVar(L.step)
-  if (!iv) { if (DBG) console.error('[usc] no-unit-iv'); return null }
-  // the head declares the counter, which starts at what the head gives it (counterInit:
-  // no other declaration of the head writes it); the pair keeps the head whole
-  if (!(isArr(L.init) && L.init[0] === 'let')) { if (DBG) console.error('[usc] init-shape'); return null }
-  const LO = counterInit(L.init, iv), loVal = LO == null ? null : loopLitVal(LO)
-  if (loVal == null || loVal < 0) { if (DBG) console.error('[usc] lo', JSON.stringify(LO)); return null }
-  if (!(isArr(L.cond) && (L.cond[0] === '<=' || L.cond[0] === '<') && L.cond[1] === iv)) { if (DBG) console.error('[usc] cond-shape'); return null }
-  const cmpOp = L.cond[0], HI = L.cond[2]
-  if (!(typeof HI === 'string' || loopLitVal(HI) != null)) { if (DBG) console.error('[usc] hi', JSON.stringify(HI)); return null }
-  // (and no code a getter or a conversion runs, which may move the bound between the two cells)
-  if (hasUnsafe(body) || hasBreak(body) || runsCode(view, stmt)) { if (DBG) console.error('[usc] unsafe'); return null }
-  const stmts = body.slice(1)
-
-  // no element/property stores anywhere — the class is a pure scan
-  const hasStore = some(body, (n) => (n[0] === '=' || (typeof n[0] === 'string' && n[0].endsWith('=') && n[0] !== '==' && n[0] !== '<=' && n[0] !== '>=' && n[0] !== '!=' && n[0] !== '===' && n[0] !== '!=='))
-      && isArr(n[1]) && (n[1][0] === '[]' || n[1][0] === '.'), { skipArrow: false })
-  if (hasStore) return null
-
-  // carried scalars: outer names assigned at body top level (not declared here)
-  const declared = new Set()
-  for (const s of stmts) if (isArr(s) && (s[0] === 'let' || s[0] === 'const'))
-    for (let k = 1; k < s.length; k++) if (isArr(s[k]) && s[k][0] === '=' && typeof s[k][1] === 'string') declared.add(s[k][1])
-  // (what the summary holds of a name the second copy names anew is lost with the name: it holds nothing, of a
-  // name a rewrite made after it, or a Number or a boolean, which the declaration's own operators say again)
-  const kept = (name) => { const k = view?.kindOfExpr(name), t = k == null || k === ANY ? K.NUMBER : tagOf(core(k)); return t === K.NUMBER || t === K.BOOL }
-  if (some(body, n => (n[0] === 'let' || n[0] === 'const') && n.slice(1).some(d => !(isArr(d) && d[0] === '=' && typeof d[1] === 'string' && kept(d[1]))), { skipArrow: false })) return null
-  const carried = new Set()
-  walkAst(body, { enter: n => {
-    if (typeof n[1] === 'string' && n[1] !== iv && !declared.has(n[1])
-        && (n[0] === '=' || n[0] === '+=' || n[0] === '-=' || n[0] === '^=' || n[0] === '|=' || n[0] === '&=' || n[0] === '*=' || n[0] === '>>=' || n[0] === '>>>=' || n[0] === '<<='))
-      carried.add(n[1])
-  } })
-  if (!carried.size) return null
-
-  // A scalar the body only steps by a constant (`ix += 1`, the strided kernels'
-  // cursor; `++k`, every unit step as src/normalize.js writes it; `k = (k + 1) | 0`,
-  // the step of a word an integer copy made, plan/integral-loops.js) is a counter
-  // beside the loop's own, an affine address the lane vectorizer rewrites over the
-  // counter (optimize/vectorize/counter-run.js): no chain runs through it.
-  const sum = (v, name) => isArr(v) && (v[0] === '+' || v[0] === '-') && v[1] === name && loopLitVal(v[2]) != null
-  const stepOf = (n, name) => n[1] === name && ((n[0] === '++' || n[0] === '--') ? n.length === 2
-    : (n[0] === '+=' || n[0] === '-=') ? loopLitVal(n[2]) != null
-    : n[0] === '=' ? sum(n[2], name) || isArr(n[2]) && n[2][0] === '|' && litN(n[2][2], 0) && sum(n[2][1], name) : false)
-  const stepped = new Set()
-  for (const s of carried) {
-    let steps = 0, writes = 0
-    walkAst(body, { enter: n => { if (n[1] === s && (n[0] === '=' || (typeof n[0] === 'string' && n[0].endsWith('=') && n[0].length > 1 && !['==', '!=', '<=', '>=', '===', '!=='].includes(n[0])) || n[0] === '++' || n[0] === '--')) { writes++; if (stepOf(n, s)) steps++ } } })
-    if (writes && writes === steps) stepped.add(s)
-  }
-
-  // the chain proof: some element read's INDEX mentions a carried scalar
-  const mentions = (n, name) => n === name || (isArr(n) && n.some(c => mentions(c, name)))
-  const chained = some(body, (n) => {
-    if (n[0] !== '[]' || n.length !== 3) return false
-    for (const s of carried) if (!stepped.has(s) && mentions(n[2], s)) return true
-    return false
-  }, { skipArrow: false })
-  if (!chained) { if (DBG) console.error('[usc] no-chain, carried:', [...carried]); return null }
-
-  // stability: iv written only by the step; carried names + HI not closure-mutated
-  const hz = loopHazards(cm, body)
-  if (hz.mutated(iv)) return null
-  for (const s of carried) if (cm.has(s)) return null
-  if (typeof HI === 'string' && hz.mutated(HI)) return null
-
-  // --- transform: pair + tail ---
-  const id = freshLoopId()
-  const cell = () => stmts.map(cloneIR)
-  const cell1 = renameDecls(stmts.map(s => subIv(cloneIR(s), iv, ['+', iv, [null, 1]])), `$c${id}`)
-  const letIv = cloneIR(L.init)
-  const twoFit = cmpOp === '<=' ? ['<', iv, cloneIR(HI)] : ['<', iv, ['-', cloneIR(HI), 1]]
-  const main = ['while', twoFit,
-    [';', ['{}', [';', ...cell()]], ['{}', [';', ...cell1]], ['=', iv, ['+', iv, 2]]]]
-  const tail = ['if', [cmpOp, iv, cloneIR(HI)],
-    ['{}', [';', ...cell(), ['=', iv, ['+', iv, 1]]]]]
-  return [['{}', [';', letIv, main, tail]]]
-}
-
-/** Speed-tier pass: ×2-unroll every serial-chain scan loop in `body`. */
-export function unrollScalarChains(body, cm, view) {
-  return rewriteBlocks(body, stmt => tryUnrollScalarChain(stmt, cm, view))
-}
 
 // ── Keyed recurrence: the next key mixes off the chain (speed tier) ─────────
 //

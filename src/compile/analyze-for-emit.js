@@ -24,7 +24,7 @@ import { closureMutatedVars } from './loop-model.js'
 import { settleBigintParams, takesBigint } from './bigint-params.js'
 import { mintTypedStoragePlan } from './typed-storage-plan.js'
 import { narrowBoundedSquare } from './loop-square.js'
-import { unrollScalarChains, selectArmUpdatesIn, carryKeys } from './loop-recurrence.js'
+import { selectArmUpdatesIn, carryKeys } from './loop-recurrence.js'
 import { cseLoads, hoistLoopFields, UNTYPED, ARRAY, TYPED_ANY } from './cse-load.js'
 import { guardSentinels } from './sentinel-guard.js'
 import { splitTwins } from './twin-locals.js'
@@ -34,7 +34,7 @@ import { withBodyTypedFacts } from './flow-state.js'
 import { typedIdxProven, receiverMayBeAbsent } from '../type/loop-versioning.js'
 import { invalidateIntervalProof, bindingFlows, flowNumbers, WORD_VALUE, WHOLE_VALUE } from '../type/interval-proof.js'
 import { arraySliceViews } from './array-view.js'
-import { invalidateLocalsCache, invalidateRewrittenBody } from './analyze/body-facts.js'
+import { invalidateLocalsCache } from './analyze/body-facts.js'
 import { runsImplicitly } from '../evaluation-effects.js'
 import { frameNode } from '../function.js'
 import { viewsOn } from '../../module/schema.js'
@@ -114,7 +114,6 @@ export function analyzeFuncForEmit(func, programFacts) {
     const cm = closureMutatedVars(frameNode(func)), view = ctx.summary?.at(func.sig)
     if (_o.loopSquare !== false) func.body = narrowBoundedSquare(func.body, cm)
     if (_o.carryKeys === true) func.body = carryKeys(func.body, cm, view, numberArrays(func, paramReps), new Set(sigParamNames(func)))
-    if (_o.unrollScalarChain === true) func.body = unrollScalarChains(func.body, cm, view)
     if (_o.selectArmUpdates === true) func.body = selectArmUpdatesIn(func.body, cm)
   }
 
@@ -328,8 +327,7 @@ export function analyzeFuncForEmit(func, programFacts) {
   // when globalTypedElem exists (the clone-elimination fix above) — see its own doc.
   // The pass mutates the body in place; a shared load binds a new local, so a
   // body-facts entry cached before it (a plan-time walk) no longer lists the
-  // body's locals, nor the census of its uses what a binding is given (a
-  // second read is a copy of the first's temp): drop them. A body
+  // body's locals: drop it (the seam doc above invalidateLocalsCache). A body
   // that may run an accessor an object holds keeps its loads: the accessor may
   // store the element (analyze/frame-effects.js runsAccessor; a closure has no
   // census of its own).
@@ -419,10 +417,8 @@ export function analyzeFuncForEmit(func, programFacts) {
       n => summary.shapesOfExpr(n[1])?.length === 1) : 0
   if ((loadsCached && (typedLoads || fieldRead)
       && cseLoads(body, loadStorage, cacheName, n => valTypeOf(n) === VAL.NUMBER, readonlyCall, userCode, fieldRead, fieldStore,
-        disjointArrays, summary?.objectsDisjoint) > 0) || hoistedFields > 0) {
-    invalidateRewrittenBody(body)
+        disjointArrays, summary?.objectsDisjoint) > 0) || hoistedFields > 0)
     invalidateLocalsCache(body)
-  }
 
   if (block) {
     seedLocalIntConsts(body)

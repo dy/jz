@@ -15,7 +15,7 @@ import { VAL, repOfGlobal, updateRep } from '../../reps.js'
 import { typedStorageCtorFromContext } from '../../typed-context.js'
 import { typedElemAux } from '../../../layout.js'
 import { valOf as summaryVal, K, hasTag } from '../../summary/index.js'
-import { inBoundsArrIdx } from '../../type/canonical-bounds.js'
+import { arrIdxInBounds } from '../../type/canonical-bounds.js'
 import { scanBindingUses, USE, BINDING_USE_INIT, BINDING_USE_USES, BINDING_USE_KIND, BINDING_USE_NULL_CMP } from '../analyze-scans.js'
 
 // A directly-uint32 expression: `x >>> 0` (zero-fill shift) or a call to a function
@@ -88,7 +88,7 @@ function unboxablePtrs(body) {
     const k = summary?.kindOfExpr(expr)
     if (k == null || hasTag(k, K.NULLISH)) return false
     if (!hasTag(k, K.ABSENT)) return true
-    return !r.arrayHoles && typeof expr[2] === 'string' && inBoundsArrIdx(ctx).has(expr[1] + '\x00' + expr[2])
+    return !r.arrayHoles && arrIdxInBounds(ctx, expr[1], expr[2])
   }
   const isFreshInit = (expr, kind, unionCursor = false) => {
     if (!Array.isArray(expr)) return false

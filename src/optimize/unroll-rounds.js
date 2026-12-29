@@ -20,7 +20,9 @@
  *     the lane vectorizer's strips keep (optimize/rotate-loops.js leaves a loop of vectors), K a
  *     read of the counter a statement of the body steps. Or the same counting down: the
  *     counter stepped down by a constant (an add of one below zero, a subtraction) to a bound
- *     it stays above (`gt`) or may reach (`ge`), `for (let i = n - 1; i >= 0; i--)`;
+ *     it stays above (`gt`) or may reach (`ge`), `for (let i = n - 1; i >= 0; i--)`; or a counter
+ *     that stops where it meets the bound (`ne`), the test a pointer takes that tells its loop when
+ *     to stop (optimize/pointer-exits.js), stepped either way;
  *   - its body is straight-line work with no call: no loop, no branch, no `if`, no handler, no
  *     result (as optimize/unroll-trips.js asks), of at most MAX_BODY instructions. A strip of
  *     lanes is counted as a round holds a trip of it, an access off a round's pointer its
@@ -44,6 +46,10 @@
  * each later round asks `k < lim`, and no sum of the round passes E. Past the rounds the loop as
  * written runs where its own test still passes, and from the start where no round fits (its first
  * iteration is then its own, as written).
+ *
+ * Where the test is that the counter has not met the bound, the rounds are entered and go on by the
+ * order the steps give the two, read unsigned: short of the bound in every trip of a round, it has met
+ * it in none, and past the rounds the loop as written asks its own test.
  *
  * Counting down it is the same turned over: by steps of d the rounds are entered where `k > E`
  * (or `>=`) and `k - E > (ROUND - 1)*d` signed, one less where the counter may reach its bound
@@ -83,7 +89,7 @@ const STRAIGHT_OUT = new Set(['loop', 'if', 'br', 'br_if', 'br_table', 'return',
 const MEMOP = /^(?:i32|i64|f32|f64|v128)\.(?:load|store)/
 // the test a loop leaves by, for the one it goes round by, and back
 const LEAVES = { 'i32.lt_s': 'i32.ge_s', 'i32.ge_s': 'i32.lt_s', 'i32.gt_s': 'i32.le_s', 'i32.le_s': 'i32.gt_s',
-  'i32.lt_u': 'i32.ge_u', 'i32.ge_u': 'i32.lt_u', 'i32.gt_u': 'i32.le_u', 'i32.le_u': 'i32.gt_u' }
+  'i32.lt_u': 'i32.ge_u', 'i32.ge_u': 'i32.lt_u', 'i32.gt_u': 'i32.le_u', 'i32.le_u': 'i32.gt_u', 'i32.eq': 'i32.ne', 'i32.ne': 'i32.eq' }
 
 // `(i32.add (local.get $k) (i32.const s))`: s, and `(i32.sub (local.get $k) (i32.const d))`: -d; else null (stepOf's i32 forms, the local first)
 const stepBy = (k, v) => { const s = stepOf(k, v); return s && s.type === 'i32' && !s.swapped && s.by != null ? s.by : null }
@@ -377,13 +383,13 @@ function roundsOf(loop, lim, done, round, taken, local, outside, ran) {
   if (!body.length || body.some(s => !isArr(s) || some(s, m => STRAIGHT_OUT.has(m[0])))) return null
   // (a strip of lanes is counted below, as a round holds it)
   if (body.reduce((s, x) => s + size(x), 0) > (top ? 4 * MAX_BODY : MAX_BODY)) return null
-  // the counter below a bound the loop leaves alone, or above one (`down`), which it may reach (`ge`) where it
-  // counts down: `for (let i = n - 1; i >= 0; i--)`
+  // the counter below a bound the loop leaves alone, or above one, which it may reach (`ge`) where it
+  // counts down: `for (let i = n - 1; i >= 0; i--)`; or on its way to one it meets
   // (the forms of readTest's this pass takes: no `i32.eqz`, no shift, a tee at the bottom alone)
   if (t.flips || t.shift || t.tee && top) return null
-  const rel = top ? LEAVES[t.op] : t.op
-  if (rel !== 'i32.lt_s' && rel !== 'i32.lt_u' && rel !== 'i32.gt_s' && rel !== 'i32.gt_u' && rel !== 'i32.ge_s' && rel !== 'i32.ge_u') return null
-  const down = rel[4] === 'g', reach = rel[5] === 'e'
+  const rel = top ? LEAVES[t.op] : t.op, meets = rel === 'i32.ne'
+  if (!meets && rel !== 'i32.lt_s' && rel !== 'i32.lt_u' && rel !== 'i32.gt_s' && rel !== 'i32.gt_u' && rel !== 'i32.ge_s' && rel !== 'i32.ge_u') return null
+  const reach = !meets && rel[5] === 'e'
   const k = t.counter, E = t.bound
   if (wordOf(E) == null && !(isArr(E) && E[0] === 'local.get' && E.length === 2 && typeof E[1] === 'string' && E[1] !== k && !writes(loop, E[1]))) return null
   // the locals the body steps once by a constant, each in a statement nothing after reads it past
@@ -410,8 +416,8 @@ function roundsOf(loop, lim, done, round, taken, local, outside, ran) {
     s = steps.get(k)[0]
   }
   // (a counter that steps the way its test looks)
-  const d = Math.abs(s)
-  if (s === 0 || (s < 0) !== down || (ROUND - 1) * d > 0x3fffffff) return null
+  const d = Math.abs(s), down = s < 0, short = !meets ? rel : down ? 'i32.gt_u' : 'i32.lt_u'
+  if (s === 0 || down !== (short[4] === 'g') || (ROUND - 1) * d > 0x3fffffff) return null
   // (what is left of a strip of lanes)
   if (ran.get(k) > d && ran.get(k) <= ROUND * d) return null
   // a trip's statements but its steps, and its accesses off pointers
@@ -465,12 +471,12 @@ function roundsOf(loop, lim, done, round, taken, local, outside, ran) {
   // (the tests a round skips: the bound moved that far toward the counter is the rounds' limit)
   const lit = wordOf(E), skipped = (ROUND - 1) * d, toward = down ? skipped : -skipped
   const limit = () => lit != null ? ['i32.const', (lit + toward) | 0] : ['local.get', lim]
-  const rounds = ['loop', round, ...copies, ...stepped, ...bumps, ['br_if', round, [rel, next, limit()]]]
+  const rounds = ['loop', round, ...copies, ...stepped, ...bumps, ['br_if', round, [short, next, limit()]]]
   const apart = stores.tests.reduce((a, b) => a ? ['i32.and', a, b] : b, null)
   return [['block', done,
     // (short of the bound, the distance is the trips left: read signed, so one past the word's half reads as none;
     // a counter that may reach its bound has a trip more at each distance)
-    ['if', ['i32.and', [rel, ['local.get', k], bound()], ['i32.gt_s', span(), ['i32.const', skipped - (reach ? 1 : 0)]]],
+    ['if', ['i32.and', [short, ['local.get', k], bound()], ['i32.gt_s', span(), ['i32.const', skipped - (reach ? 1 : 0)]]],
       ['then',
         ...(lit != null ? [] : [['local.set', lim, [down ? 'i32.add' : 'i32.sub', bound(), ['i32.const', skipped]]]]),
         ...inits,

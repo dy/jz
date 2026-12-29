@@ -230,7 +230,7 @@
 import { ctx } from '../../ctx.js'
 import { frameNode } from '../../function.js'
 import { includeModule } from '../../autoload.js'
-import { T, I32_MIN, I32_MAX, MUTATE_OPS, TYPEOF, REFS_THROUGH_ARROWS, numberGuard, some, walkAst, cloneNode, extractParams, collectParamName, isReassigned, callArgs, refsName, nodeKey, nodeEqual, callNode, alwaysLeaves } from '../../ast.js'
+import { T, I32_MIN, I32_MAX, MUTATE_OPS, TRY, TYPEOF, REFS_THROUGH_ARROWS, numberGuard, some, walkAst, cloneNode, extractParams, collectParamName, isReassigned, callArgs, refsName, nodeKey, nodeEqual, callNode, alwaysLeaves } from '../../ast.js'
 import { freshId } from '../../ir.js'
 import { cloneWithSubst } from '../../type.js'
 import { collectBindings, nodeSize, landing } from './common.js'
@@ -252,7 +252,6 @@ import { invalidateBodies } from '../analyze.js'
 import { invalidateProgramFactsCache } from '../program-facts.js'
 
 const LOOPS = new Set(['for', 'while'])
-const TRY = new Set(['try', 'catch', 'finally'])   // the protected body is the first operand
 const CLOSED = new Set(['+', '-', '*', '%', 'u-'])
 const BITWISE = new Set(['|', '&', '^', '<<', '>>', '>>>', '~'])
 const STEPS = new Set(['+=', '-=', '*=', '%='])

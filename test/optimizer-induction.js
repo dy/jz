@@ -576,7 +576,7 @@ test('loop-SR: a loop of at most w passes reads its ring in two runs, no divisio
 // in the body leaves the pair loop as it leaves the loop.
 const recOn = (src) => run(src, { optimize: 'speed' }).f
 // A counter declared outside the `for` and assigned by its init, read nowhere else, is the
-// loop's own (plan/counted-loops.js adoptLoopCounters): the same loop as `for (let i …)`.
+// loop's own (plan/counted-loops.js settleCounters): the same loop as `for (let i …)`.
 test('counted loops: a counter declared outside the for is the loop\'s own', () => {
   const inside = 'export let f = (n) => { let a = new Float64Array(n); for (let i = 0; i < n; i++) a[i] = a[i] * 2 + 1; return a[n - 1] }'
   const outside = 'export let f = (n) => { let a = new Float64Array(n); let i = 0; for (i = 0; i < n; i++) a[i] = a[i] * 2 + 1; return a[n - 1] }'
@@ -675,9 +675,9 @@ test('rec-unroll: bails (ON==OFF) on non-unit step / aliasing index / call in bo
   ]) for (const n of [0, 1, 2, 3, 8, 13, 40]) is(recOn(src)(n), recOff(src)(n), `n=${n}`)
 })
 
-// The recurrence pair and the serial-chain pair start the counter where the loop's
-// head does: another declaration of the head may move it or name what the body reads.
-test('rec-unroll and chain unroll: the counter starts where the whole head leaves it', () => {
+// The recurrence pair starts the counter where the loop's head does: another declaration
+// of the head may move it or name what the body reads.
+test('rec-unroll: the counter starts where the whole head leaves it', () => {
   for (const src of [
     `export let f=(n)=>{ const a=new Float64Array(n); a[0]=100; a[1]=7; for(let j=1,c=(j=2);j<n;j++){ const v=a[j-1]+1; a[j]=v } return a[n-1] }`,
     `export let f=(n)=>{ const b=new Uint8Array(n); for(let k=0;k<n;k++)b[k]=k+1; const t=new Int32Array(256); for(let k=0;k<256;k++)t[k]=k*3+1; let crc=0; for(let i=3,c=(i=0);i<n;i++){ crc=t[(crc^b[i])&255]^(crc>>>8) } return crc }`,

@@ -458,6 +458,14 @@ export function inBoundsArrIdx(ctx) {
   return set
 }
 
+/** Whether the loop around it, or the guard of a versioned index, holds `recv[idx]` inside the length:
+ *  an index that computes (`a[i + 1]`, `a[2 * i]`) as one held in a name. */
+export const arrIdxInBounds = (ctx, recv, idx) => {
+  if (typeof recv !== 'string') return false
+  const held = inBoundsArrIdx(ctx)
+  return held.size > 0 && held.has(idxKey(recv, idx))
+}
+
 /** The kind of what `recv[idx]` reads where the loop around it holds the index inside the
  *  array's length (inBoundsArrIdx): the kind of the array's cells. Inside the length is no
  *  promise of a value: a cell may be a hole (a literal's elision, a count left unfilled, a
@@ -465,8 +473,7 @@ export function inBoundsArrIdx(ctx) {
  *  no such loop bounds, and for an array whose cells the summary does not hold. Every site
  *  that takes an in-bounds read for a present one asks here. */
 export function inBoundsElemKind(ctx, node) {
-  if (!Array.isArray(node) || node[0] !== '[]' || node.length !== 3 || typeof node[1] !== 'string' || typeof node[2] !== 'string') return null
-  if (!inBoundsArrIdx(ctx).has(node[1] + '\x00' + node[2])) return null
+  if (!Array.isArray(node) || node[0] !== '[]' || node.length !== 3 || !arrIdxInBounds(ctx, node[1], node[2])) return null
   return ctx.summary?.at(ctx.func.current).elemKindOf(node[1]) ?? null
 }
 /** The summary's kind `k` of a read, less the absence its place rules out: none where the loop
@@ -806,7 +813,7 @@ export function typedIndexKnown(ctx, recv, idx) {
   if (typeof recv !== 'string') return false
   if (activeBoundsAssumption(ctx, recv, idx)) return true
   if (ctx.facts.ipProven.get(ctx.func.body)?.has(idxKey(recv, idx))) return true
-  if (typeof idx === 'string' && inBoundsArrIdx(ctx).has(recv + '\x00' + idx)) return true
+  if (arrIdxInBounds(ctx, recv, idx)) return true
   const len = ctx.func.typedLen?.get(recv) ?? ctx.scope?.globalTypedLen?.get(recv)
     ?? ctx.func.localReps?.get(recv)?.arrayLen
   if (len == null) return false

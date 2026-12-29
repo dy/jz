@@ -82,7 +82,7 @@ import { inlineHotInternalCalls, inlineLocalLambdas, specializeFixedRestCalls } 
 import { callNamedCallbacks, plainCallbacks } from './callbacks.js'
 import { laneRecordParams } from './lanes.js'
 import { splitCharScanLoops, splitArrayScanLoops } from './loops.js'
-import { guardConstants, canonicalizeCountedLoops, adoptLoopCounters, unitWalks, wordStarts } from './counted-loops.js'
+import { guardConstants, canonicalizeCountedLoops, settleLoopCounters, unitWalks, wordStarts } from './counted-loops.js'
 import { scalarizeModuleScratch } from './scratch.js'
 import { hoistLoopInvariants } from './loop-invariants.js'
 import { resolveAliases, splitSplicedBindings } from './alias.js'
@@ -178,7 +178,7 @@ export default function plan(ast, profiler, summarize) {
     // A name that holds a method of `Object.prototype` is the method where it is called.
     () => sweep('resolveHeldMethods', () => resolveHeldMethods(ast)),
     // A loop's counter declared outside it and read nowhere else: the loop's own, from here on.
-    () => sweep('adoptLoopCounters', () => adoptLoopCounters(ast)),
+    () => sweep('settleLoopCounters', () => settleLoopCounters(ast)),
     // A key stored on objects nothing asks for their keys becomes a declared
     // slot of their literals too, the literals their values join sharing one layout.
     look,

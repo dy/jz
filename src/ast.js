@@ -347,6 +347,8 @@ export const EXACT_MATH = new Map([['math.floor', Math.floor], ['math.ceil', Mat
 
 /** Every op that writes its first operand: assignments plus ++/--. */
 export const MUTATE_OPS = new Set([...ASSIGN_OPS, '++', '--'])
+// A `try` and its handlers, the protected body the first operand: what a throw inside leaves, a handler reads.
+export const TRY = new Set(['try', 'catch', 'finally'])
 
 /** The operators whose value is one of their sides'. */
 export const JOIN_OPS = new Set(['?:', '&&', '||', '??'])

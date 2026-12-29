@@ -3,7 +3,7 @@
  * @module analyze-scans
  */
 
-import { ASSIGN_OPS, COMPARE_OPS, MUTATE_OPS, commaList, effectiveWriteValue, ACCESSOR_GET, ACCESSOR_SET, collectAssignedNames, collectParamName, collectParamNames, extractParams, classifyParam, PARAM_DEFAULT, isBlockBody, REFS_IN_EXPR, refsName, some, T, isLiteralStr, walkAst, isReassigned, takeScratchMap, releaseScratchMap, I32_MIN, I32_MAX } from '../ast.js'
+import { ASSIGN_OPS, COMPARE_OPS, MUTATE_OPS, TRY, commaList, effectiveWriteValue, ACCESSOR_GET, ACCESSOR_SET, collectAssignedNames, collectParamName, collectParamNames, extractParams, classifyParam, PARAM_DEFAULT, isBlockBody, REFS_IN_EXPR, refsName, some, T, isLiteralStr, walkAst, isReassigned, takeScratchMap, releaseScratchMap, I32_MIN, I32_MAX } from '../ast.js'
 import { ctx, getFactStore } from '../ctx.js'
 import {
   staticObjectProps, staticArrayElems, staticIndexKey, staticValue, intExprRange, NO_VALUE,
@@ -1582,7 +1582,7 @@ function stampStoreCursors(body) {
     }
     if (MUTATE_OPS.has(op) && typeof n[1] === 'string' && !steps.has(n)) { if (n.landing) landings.push(n); else bad.add(n[1]) }
     if (op === 'for' || op === 'while') loops.add(n)
-    const tried = op === 'try' || op === 'catch' || op === 'finally'
+    const tried = TRY.has(op)
     if (tried) guarded++
     for (let i = 1; i < n.length; i++) visit(n[i])
     if (tried) guarded--

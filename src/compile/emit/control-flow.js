@@ -22,7 +22,7 @@ import { VAL, lookupValType, repOf, repOfGlobal, keptLen } from '../../reps.js'
 import { constIntExpr, constNumExpr, intExprRange, intLiteralValue, counterInit, mulRangesKeepZeroSign, nameShift, typedElemWidth } from '../../static.js'
 import { loopFacts, counterRefinements, testRefinements } from '../loop-model.js'
 import {
-  MAX_NESTED_FOR_UNROLL, MAX_SMALL_FOR_UNROLL, SLOT_OPS, cloneWithSubst, containsDeclOf, containsKnownTypedArrayIndex, sumsTypedElements, laneKernel, containsNestedClosure, containsNestedLoop, exprType, idxKey, nestedSmallLoopBudget, smallConstForTripCount, versionableTypedNest, inBoundsArrIdx } from '../../type.js'
+  MAX_NESTED_FOR_UNROLL, MAX_SMALL_FOR_UNROLL, SLOT_OPS, cloneWithSubst, containsDeclOf, containsKnownTypedArrayIndex, sumsTypedElements, laneKernel, containsNestedClosure, containsNestedLoop, exprType, idxKey, nestedSmallLoopBudget, smallConstForTripCount, versionableTypedNest, arrIdxInBounds } from '../../type.js'
 import { withControlFrame, withFinallyStack, withPendingLabel, withSchemaSpeculation } from '../flow-state.js'
 import { assignedOver, extractRefinements, inferSchemaBranch, mergeRefinement, withRefinements } from '../flow-types.js'
 import { plannedTypedStorageCtor, plannedTypedStorageInfo } from '../typed-storage-plan.js'
@@ -599,11 +599,11 @@ function durableLoopArrays(init, cond, step, body) {
   }
   walk(body)
   // An array of no fixed length whose every store in the body is at an index
-  // proven inside its length (type/canonical-bounds.js inBoundsArrIdx), or
+  // proven inside its length (type/canonical-bounds.js arrIdxInBounds), or
   // inside the length it was built to (summary/query.js builtArrayStore), the
   // body reaching it no other way: nothing in the loop grows or relocates it.
   const view = ctx.summary?.at(ctx.func.current)
-  const inBounds = (name) => !touched.has(name) && stores.get(name).every(t => typeof t[2] === 'string' && inBoundsArrIdx(ctx).has(name + '\x00' + t[2]) || view?.builtArrayStore(t) === true)
+  const inBounds = (name) => !touched.has(name) && stores.get(name).every(t => arrIdxInBounds(ctx, name, t[2]) || view?.builtArrayStore(t) === true)
   const out = []
   for (const name of names) {
     // A binding the body or the head declares does not exist before the loop,

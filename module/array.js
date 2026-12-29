@@ -20,7 +20,7 @@
 
 import { persistBindingPtr } from '../src/compile/emit-assign.js'
 import { throwCodeIR, flatSlotRead, numberCarrierIR, canonicalNumberIR, isNumberIR, typed, asF64, asI64, asI32, keyIndex, exactWord, UNDEF_NAN, TOMB_NAN, temp, tempI32, tempI64, allocPtr, staticArrayPtr, walk, arrayLoop, arrayValue, behind, elemStore, throwTypeErrorIR, extractF64Bits, slotAddr, isLiteralStr, resolveValType, isGlobal, undefExpr, ptrTypeEq, boxedPtrTypeEq, isPureIR, freshId, isNullish, isUndef, toStrI64, fwdOffsetIR, ptrOffsetIR, cloneIR, lenWord, capWord, storeLen } from '../src/ir.js'
-import { inBoundsArrIdx, typedIdxProven, wholeKey, idxKey } from '../src/type.js'
+import { arrIdxInBounds, typedIdxProven, wholeKey } from '../src/type.js'
 import { emit, spread, deps, idx as emitIndex, storedValue, storedFieldValue, storedValueNarrow, positionArgs } from '../src/bridge.js'
 import { numericArrayExpr, numericArraysOn, builtCount } from '../src/compile/numeric-arrays.js'
 import { arrCellWat, arrCellHelper, HEAP_EXHAUSTED_THROW } from './core.js'
@@ -1365,10 +1365,10 @@ export default (ctx) => {
     // or not yet): a nullish one throws as the read would, a present one
     // reads as a proven array.
     const presentArray = vt == null && rep?.presentVal === VAL.ARRAY && numericKey && !ctx.func.boxed?.has(arr) && !ctx.transform.optimize?.leanRuntime
-    // an index proven inside the length (type/canonical-bounds.js inBoundsArrIdx) reads the cell alone
+    // an index proven inside the length (type/canonical-bounds.js arrIdxInBounds) reads the cell alone
     // (or one the summary holds inside the length, summary/query.js presentArrayRead)
     const summaryPresent = node != null && ctx.summary?.at(ctx.func.current)?.presentArrayRead?.(node) === true
-    const inBounds = summaryPresent || typeof arr === 'string' && inBoundsArrIdx(ctx).has(idxKey(arr, idx))
+    const inBounds = summaryPresent || arrIdxInBounds(ctx, arr, idx)
     // a cell the summary holds free of holes (no construction of a count left unfilled, no store past the count) reads without the tomb test
     const elemKind = typeof arr === 'string' ? ctx.summary?.at(ctx.func.current)?.elemKindOf(arr) : null
     const holeFree = elemKind != null && elemKind !== 0 && !hasTag(elemKind, K.ABSENT)
@@ -1551,8 +1551,7 @@ export default (ctx) => {
       // write, so a read ahead of a step the body ends in is under the test, as a `for`'s is)
       const fixedProven = keyIsNum && fixedLen != null
         && (range => range != null && range[0] >= 0 && range[1] < fixedLen)(rangeHere(idx))
-      const idxProvenInBounds = fixedProven || keyIsNum && typeof arr === 'string' && (staticProven || summaryPresent ||
-        (typeof idx === 'string' && inBoundsArrIdx(ctx).has(arr + '\x00' + idx)) ||
+      const idxProvenInBounds = fixedProven || keyIsNum && typeof arr === 'string' && (staticProven || summaryPresent || arrIdxInBounds(ctx, arr, idx) ||
         ((fixedLen ?? rep?.arrayLen) != null && typedIdxProven(arr, idx)))
       // structInline Array<S>: element i is K consecutive inline f64 schema
       // cells — no per-row heap object, no stored element pointer. `arr[i]` is

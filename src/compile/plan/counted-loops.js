@@ -41,7 +41,7 @@
  */
 
 import { ctx } from '../../ctx.js'
-import { T, MUTATE_OPS, numberGuard, some, walkAst, stmtList, cloneNode, noted, extractParams, collectParamName, collectParamNames, nodeEqual, callNode } from '../../ast.js'
+import { T, MUTATE_OPS, COMPARE_OPS, TRY, numberGuard, hasOwnContinue, some, walkAst, stmtList, cloneNode, noted, extractParams, collectParamName, collectParamNames, nodeEqual, callNode } from '../../ast.js'
 import { frameNode, frameRoots } from '../../function.js'
 import { closureCensus } from '../loop-model.js'
 import { freshId } from '../../ir.js'
@@ -55,7 +55,6 @@ import { K, NUMBER, core, tagOf } from '../../summary/kind.js'
 import { NUMBER_ARITH, opsBut } from '../../evaluation-effects.js'
 
 const lit = (v) => [null, v]
-const TRY = new Set(['try', 'catch', 'finally'])
 const MAX_WALK = 800   // a walk copied for each way its step points: as large as a loop the copies take
 const isInt = (n) => Array.isArray(n) && n[0] == null && typeof n[1] === 'number' && Number.isInteger(n[1]) && Math.abs(n[1]) <= 0x7fffffff
 /** The integer `n` is: a literal, or a module constant by name (`var M = 5`). Null otherwise. */
@@ -63,8 +62,6 @@ const intOf = (n) => isInt(n) ? n[1] : typeof n === 'string' && ctx.scope.constI
 const fresh = (tag) => `${T}${tag}${freshId(ctx)}`
 const add = (a, k) => k === 0 ? a : ['+', a, lit(k)]
 const scale = (k, e) => k === 1 ? e : ['*', lit(k), e]
-/** `out` carrying what `node` carries beside its elements (positions, marks). */
-const like = (node, out) => { for (const key in node) if (!(key in out)) out[key] = node[key]; return out }
 
 /** `name` is written somewhere in `node`. */
 const writes = (node, name) => some(node, n => MUTATE_OPS.has(n[0]) && n[1] === name)
@@ -412,8 +409,8 @@ function reroll(stmts, k, q) {
   const same = (a, j, b) => nodeEqual(norm(a, j), norm(b, 0))
   const rolled = (n) => {
     if (!Array.isArray(n) || n[0] == null || n[0] === 'str') return n
-    if (isIndexOf(n, k)) { const a = affineIn(n[2], k); return like(n, ['[]', rolled(n[1]), ['+', a.inv == null ? lit(a.off) : add(a.inv, a.off), q]]) }
-    return like(n, n.map((c, at) => at ? rolled(c) : c))
+    if (isIndexOf(n, k)) { const a = affineIn(n[2], k); return noted(n, ['[]', rolled(n[1]), ['+', a.inv == null ? lit(a.off) : add(a.inv, a.off), q]]) }
+    return noted(n, n.map((c, at) => at ? rolled(c) : c))
   }
   if (stmts.length % M === 0 && stmts.length >= M) {
     const g = stmts.length / M
@@ -426,7 +423,7 @@ function reroll(stmts, k, q) {
     const flat = (e) => { if (Array.isArray(e) && e[0] === '+' && e.length === 3) { flat(e[1]); terms.push(e[2]) } else terms.push(e) }
     flat(stmts[0][2])
     if (terms.length === M && !terms.some(t => mentions(t, stmts[0][1])) && terms.every((t, j) => same(t, j, terms[0])))
-      return { M, stmts: [like(stmts[0], ['+=', stmts[0][1], rolled(terms[0])])] }
+      return { M, stmts: [noted(stmts[0], ['+=', stmts[0][1], rolled(terms[0])])] }
   }
   return null
 }
@@ -477,8 +474,8 @@ function canonicalize(node, parent, idx, live, captured, view) {
       return add(['+', c.entry, scale(c.K, k)], at > c.at ? c.K : 0)
     }
     if (!Array.isArray(n) || n[0] == null || n[0] === 'str') return n
-    if (n[0] === '.') return like(n, [n[0], overTrips(n[1], at), ...n.slice(2)])
-    return like(n, [n[0], ...n.slice(1).map(c => overTrips(c, at))])
+    if (n[0] === '.') return noted(n, [n[0], overTrips(n[1], at), ...n.slice(2)])
+    return noted(n, [n[0], ...n.slice(1).map(c => overTrips(c, at))])
   }
   const kept = []
   stmts.forEach((st, at) => { if (!entries.has(st[1]) || entries.get(st[1]).at !== at) kept.push(overTrips(st, at)) })
@@ -525,7 +522,7 @@ function canonicalize(node, parent, idx, live, captured, view) {
       if (n === k) return null
       if (!Array.isArray(n) || n[0] == null || n[0] === 'str') return n
       if (n[0] === '*' && n.length === 3 && isInt(n[1]) && n[2] === k) return add(scale(n[1][1] / s, i), -(n[1][1] / s) * startAt)
-      return like(n, n.map((c, at) => at ? (c === k ? (s === 1 ? add(i, -startAt) : ['/', add(i, -startAt), lit(s)]) : back(c)) : c))
+      return noted(n, n.map((c, at) => at ? (c === k ? (s === 1 ? add(i, -startAt) : ['/', add(i, -startAt), lit(s)]) : back(c)) : c))
     }
     const ownBody = kept.map(back)
     out = [...pre, ...setup, ['for', init, test, step, ['{}', [';', ...ownBody]]], ...post]
@@ -685,7 +682,7 @@ function wordStart(node, parent, idx, live, captured, view, numberOf) {
     // words as written: the loop is its own copy, a `while` in the `for`'s form
     const list = stmtList(body)
     if (!ends(list, i)) return false
-    parent[idx] = like(node, ['for', null, node[1], list[list.length - 1], ['{}', [';', ...list.slice(0, -1)]]])
+    parent[idx] = noted(node, ['for', null, node[1], list[list.length - 1], ['{}', [';', ...list.slice(0, -1)]]])
     return true
   }
   // the bound: a constant, or what the loop leaves alone (a local no closure names and nothing in the loop writes)
@@ -699,7 +696,7 @@ function wordStart(node, parent, idx, live, captured, view, numberOf) {
   const ahead = [], tests = []
   // (a start the loop computes is computed once, for both arms)
   const s = own ? fresh('cls') : i
-  if (own) { ahead.push(['const', ['=', s, start]]); node[1] = like(init, ['let', ['=', i, s]]) }
+  if (own) { ahead.push(['const', ['=', s, start]]); node[1] = noted(init, ['let', ['=', i, s]]) }
   const v = stepped ? fresh('clv') : s
   if (stepped) ahead.push(['const', ['=', v, first(s)]])
   // (a step below a Number is no minus zero)
@@ -774,37 +771,102 @@ const leaves = (n) => {
   return false
 }
 
-// A counter declared outside the loop and assigned by its init (`let i; for (i = 0; …)`),
-// read nowhere outside the loop and never captured: the loop declares a counter of its
-// own, starting where the init starts it, the form every later reading takes; the outer
-// name stays as it was, unread. An init that starts the counter from its own value
-// (`for (i = i - 1; …)`) reads the outer name, which the loop goes on writing.
-function adoptCounter(node, parent, idx, root, captured, local) {
-  const init = node[1]
-  if (!Array.isArray(init) || init[0] !== '=' || typeof init[1] !== 'string') return false
-  const name = init[1]
-  if (mentions(init[2], name) || captured.has(name) || !local(name) || occursOutside(root, node, name)) return false
-  const own = fresh(name)
-  const copy = cloneWithSubst(node, new Map(), new Map([[name, own]]))
-  copy[1] = ['let', ['=', own, copy[1][2]]]
+// ── one form for a loop that steps a name ───────────────────────────────────
+
+const STEPS = new Set(['++', '--', '+=', '-='])
+const isNum = (n) => Array.isArray(n) && n[0] == null && typeof n[1] === 'number'
+/** The name the statement `s` steps, or null. */
+const stepped = (s) => Array.isArray(s) && STEPS.has(s[0]) && typeof s[1] === 'string' ? s[1] : null
+/** Whether a comparison of the test `t` has `name` for a side. */
+const compares = (t, name) => some(t, n => n.length === 3 && COMPARE_OPS.has(n[0]) && (n[1] === name || n[2] === name))
+/** The steps a round ends with, of names the test reads: by a number, or, as its very last, by a value where the test
+ *  compares the name. A step by a number moves past another's. */
+const lastSteps = (test, stmts) => {
+  const out = []
+  let passed = false
+  for (let k = stmts.length - 1; k > 0 && stepped(stmts[k]) != null; k--) {
+    const s = stmts[k], byNumber = s.length === 2 || isNum(s[2])
+    if ((byNumber ? mentions(test, s[1]) : !passed && compares(test, s[1])) && !out.some(o => o[1] === s[1])) out.unshift(s)
+    else if (byNumber) passed = true
+    else break
+  }
+  return out
+}
+/** What an init of assignments alone gives, in its order: `i = 0, j = n`. Null for another. */
+const givenBy = (init) => {
+  const list = Array.isArray(init) && init[0] === ',' ? init.slice(1) : [init]
+  return list.every((d, k) => Array.isArray(d) && d[0] === '=' && typeof d[1] === 'string' && !list.some((e, j) => j < k && e[1] === d[1])) ? list : null
+}
+
+/**
+ * A loop that steps a name takes one of two forms, the ones every later reading knows. Where nothing reads the name
+ * past the loop, no closure holds it and a statement of the loop's own list gave it its value, the loop is a `for` that
+ * declares a counter of its own; else it is a `while` over the outer name, its steps the round's last:
+ *
+ *   while (i < n) { B; i++ }   →   for (let j = i; j < n; ++j) B      i read nowhere past the loop
+ *   for (; i < n; i++) B       →   while (i < n) { B; ++i }           i read past it
+ *
+ * The outer name of the first stays as it was, unread but for the start, which is the number the list gave it where it
+ * gave one. A `continue` passes a `while`'s last steps by and not a `for`'s, so a loop with one keeps the form it has;
+ * a name its loop may start from an earlier run's value is read past the loop, by that run.
+ */
+function settleCounters(node, parent, idx, root, captured, local) {
+  const isFor = node[0] === 'for', test = node[isFor ? 2 : 1], body = node[isFor ? 4 : 2], init = isFor ? node[1] : null
+  const declares = Array.isArray(init) && (init[0] === 'let' || init[0] === 'const'), given = init == null || declares ? [] : givenBy(init)
+  if (test == null || given == null || init?.[0] === 'const') return false
+  const passedBy = () => hasOwnContinue(body) || parent[0] === 'label' && some(body, n => n[0] === 'continue' && typeof n[1] === 'string')
+  const stmts = body == null ? [] : stmtList(body) ?? [body]
+  const steps = !isFor ? passedBy() ? [] : lastSteps(test, stmts) : node[3] == null ? [] : Array.isArray(node[3]) && node[3][0] === ',' ? node[3].slice(1) : [node[3]]
+  const free = (name) => !captured.has(name) && local(name) && !occursOutside(root, node, name)
+  // what the loop's own list left in the name: the number it gave last, the name itself, or null where no statement of it did
+  const start = (name) => {
+    if (parent[0] !== ';') return null
+    for (let k = idx - 1, last = true; k > 0; k--) {
+      const s = parent[k], decl = Array.isArray(s) && (s[0] === 'let' || s[0] === 'const')
+      const d = Array.isArray(s) && s[0] === '=' && s[1] === name ? s : decl ? s.find((d, j) => j > 0 && (Array.isArray(d) && d[0] === '=' ? d[1] : d) === name) : undefined
+      if (d !== undefined) return last && Array.isArray(d) && isNum(d[2]) ? cloneNode(d[2]) : name
+      if (last && writes(s, name)) last = false
+    }
+    return null
+  }
+  // (an init that starts a counter from its own value, or from one it gives later, reads what the outer name holds)
+  const owns = given.length > 0 && given.every(([, name], k) => free(name) && given.every((d, j) => j > k || !mentions(d[2], name)))
+  const own = new Map()
+  if (owns || !given.length) for (const s of steps) {
+    const name = stepped(s), from = name == null || own.has(name) || given.some(d => d[1] === name) || mentions(init, name) || !free(name) ? null : start(name)
+    if (from != null) own.set(name, from)
+  }
+  if (!isFor && own.size < steps.length) for (const s of steps) if (s.length > 2 && !isNum(s[2])) own.delete(s[1])
+  if (!own.size && !owns) {
+    if (!isFor || declares || passedBy()) return false
+    const loop = noted(node, ['while', test, noted(body ?? [], [';', ...stmts, ...steps])])
+    if (parent[0] === ';') parent.splice(idx, 1, ...given, loop)
+    else parent[idx] = given.length ? ['{}', [';', ...given, loop]] : loop
+    return true
+  }
+  const names = new Map([...given.map(d => d[1]), ...own.keys()].map(name => [name, fresh(name)])), under = (n) => cloneWithSubst(n, new Map(), names)
+  const heads = isFor ? steps : steps.filter(s => own.has(s[1]))
+  const loop = isFor ? node : noted(node, ['for', null, test, heads.length > 1 ? [',', ...heads] : heads[0], noted(body, [';', ...stmts.filter(s => !heads.includes(s))])])
+  const copy = under(loop)
+  copy[1] = ['let', ...(declares ? copy[1].slice(1) : given.map(under)), ...[...own].map(([name, from]) => ['=', names.get(name), from])]
   parent[idx] = copy
   return true
 }
 
-/** Every `for` of one body adopting the counter it may (closures inside it are bodies of their own;
+/** Every loop of one body in its form (closures inside it are bodies of their own;
  *  `frame`, the body beside the parameter defaults that run before it). */
-const adoptIn = (body, local, frame) => {
+const settleIn = (body, local, frame) => {
   const captured = closureCensus(frame).mentioned
-  // (innermost first: an outer loop's copy then carries its inner loop as adopted)
-  const fors = []
+  // (innermost first: an outer loop's copy then carries its inner loops as they settled)
+  const loops = []
   walkAst(body, { enter: (node, parent, idx) => {
     if (node[0] === '=>') return false
-    if (node[0] === 'for' && node.length === 5 && parent) fors.push([node, parent, idx])
+    if ((node[0] === 'for' && node.length === 5 || node[0] === 'while' && node.length === 3) && parent) loops.push([node, parent, idx])
   } })
   let changed = false
-  for (let n = fors.length - 1; n >= 0; n--) {
-    const [node, parent, idx] = fors[n]
-    if (parent[idx] === node && adoptCounter(node, parent, idx, body, captured, local)) changed = true
+  for (let n = loops.length - 1; n >= 0; n--) {
+    const [node, parent, idx] = loops[n]
+    if (parent[idx] === node && settleCounters(node, parent, idx, body, captured, local)) changed = true
   }
   return changed
 }
@@ -821,24 +883,24 @@ const closureNames = (arrow) => {
   return names
 }
 
-/** Plan sweep, before the summary: every `for` adopts a counter declared outside it,
- *  in a function and in every closure, wherever the closure is written (a parameter's
- *  default among them). A closure's counter may be a parameter of its own: a call's
+/** Plan sweep, before the summary: every loop that steps a name in the one form or the other
+ *  (settleCounters), in a function and in every closure, wherever the closure is written (a
+ *  parameter's default among them). A closure's counter may be a parameter of its own: a call's
  *  argument there is never read where the loop's start is written first. */
-export const adoptLoopCounters = (ast) => {
+export const settleLoopCounters = (ast) => {
   let changed = false
   const arrows = new Set()
   const closures = (root) => walkAst(root, { enter: n => { if (n[0] === '=>') arrows.add(n) } })
   for (const func of ctx.funcs.list) {
     if (func.raw || !func.body) continue
-    if (adoptIn(func.body, name => !ctx.scope.globals.has(name), frameNode(func))) changed = true
+    if (settleIn(func.body, name => !ctx.scope.globals.has(name), frameNode(func))) changed = true
     for (const root of frameRoots(func)) closures(root)
   }
   for (const root of [...(ctx.module.moduleInits || []), ast]) if (root) closures(root)
   for (const arrow of arrows) {
     if (!Array.isArray(arrow[2]) || arrow[2][0] !== '{}') continue
     const own = closureNames(arrow)
-    if (adoptIn(arrow[2], name => own.has(name), [';', arrow[1], arrow[2]])) changed = true
+    if (settleIn(arrow[2], name => own.has(name), [';', arrow[1], arrow[2]])) changed = true
   }
   return changed
 }
@@ -991,8 +1053,8 @@ function offsetTest(node, func, levels, closureAssigned) {
     if (defs === 0 || defs !== lengths) return false
   }
   const lim = fresh('clb')
-  node[1] = like(init, [...init, ['=', lim, ['-', cloneNode(n), cloneNode(c)]]])
-  node[2] = like(test, [test[0], i, lim])
+  node[1] = noted(init, [...init, ['=', lim, ['-', cloneNode(n), cloneNode(c)]]])
+  node[2] = noted(test, [test[0], i, lim])
   return true
 }
 
