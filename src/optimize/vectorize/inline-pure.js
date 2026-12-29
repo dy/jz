@@ -1,18 +1,9 @@
 import { findBodyStart } from '../../ir.js'
 import { walkAst } from '../../ast.js'
+import { readsBeforeWrite } from './addr-model.js'
 import { isArr } from './node-utils.js'
 import { writesName } from './outer-scaffold.js'
 
-// Inline a PURE user function call `(call $f ARG…)` into a single scalar value-BLOCK, feeding
-// the result back through the caller's lift so the callee's ternaries/compares/transcendentals lift via
-// the SAME machinery (no separate restricted inliner). Bails (null) on any non-value statement
-// (store/loop/impure) — only straight-line pure helpers (spow, a signed-power, …) inline.
-//
-// Every argument AND every callee local is bound ONCE to a fresh block-local; param/local reads
-// substitute to `(local.get bind)`. This is critical for NESTED calls (spow whose ratio arg is
-// used 3× and itself nests spow): naive expr substitution would duplicate each arg per use and
-// blow up exponentially (there is no CSE pass after the 'post' vectorizer). Binding keeps the
-// SIMD body the same size as the scalar call graph.
 // Infer the wasm type of a value node — from its `.type` expando (jz stamps every instruction) or
 // the op prefix (`f64.add`→f64, `i32.mul`→i32, v128 ops→v128). Used to declare inline temps.
 function nodeWasmType(n) {
@@ -30,13 +21,17 @@ function nodeWasmType(n) {
   return null
 }
 
-// Inline a pure function call into an expression, returning a `(block (result T) …binds… value)`
-// (or the bare value if no binding was needed) — or null if the callee isn't straight-line pure.
-// `resultType` is the callee's result type ('f64' by default, the vectorizer's only use). When a
-// `localSink` array is passed, the fresh `$__ia` binding temps are declared into it (`['local', n, T]`)
-// so a general caller can hoist them into the enclosing function; the vectorizer omits it (its lane
-// lift re-types the block). Params must be read-only (else the substitution model breaks).
-export function inlinePureCallExpr(callNode, pureFuncMap, freshIdRef, localSink = null, resultType = 'f64', tempPrefix = '$__ia') {
+/**
+ * The pure function call `callNode` as an expression: `(block (result T) …binds… value)`, or the bare
+ * value where nothing is bound; null where the callee is no straight line of pure statements, or
+ * writes a parameter. `resultType`: the callee's. The locals the result reads are fresh ones
+ * (`tempPrefix`), declared into `localSink` (`['local', n, T]`) for the caller to place.
+ *
+ * Each argument and each callee local is bound once, its reads the bound local's: a nested call (a signed
+ * power whose ratio reads its argument three times and calls another) put in by its expression would repeat
+ * an argument at every read of it, and those of it in turn.
+ */
+export function inlinePureCallExpr(callNode, pureFuncMap, freshIdRef, localSink, resultType = 'f64', tempPrefix = '$__ia') {
   const callee = pureFuncMap && pureFuncMap.get(callNode[1])
   if (!callee) return null
   const bodyStart = findBodyStart(callee)
@@ -52,77 +47,59 @@ export function inlinePureCallExpr(callNode, pureFuncMap, freshIdRef, localSink 
   const body = callee.slice(bodyStart)
   for (const p of params) if (writesName(body, p)) return null   // params must be read-only
   const subst = new Map()
-  // Callee-local RENAMING (general-inliner path, localSink passed): a callee local
-  // reached via `local.tee` / control-flow `local.set` isn't captured by bindOnce,
-  // so its NAME would collide with same-named caller locals (the canonical trap:
-  // arrow `(x,k)=>…` inlined into a caller whose variable is also `x`). Rename at
-  // substitution time — sub() returns substituted caller-arg nodes WHOLE without
-  // descending, so a rename can never touch a caller node. A tee/set of a name
-  // bindOnce already substituted means reads and writes diverged — bail (broken).
+  // A callee local set by a tee or inside control flow is not one value (bindOnce): it is renamed where
+  // it is read and written, so its name meets none of the caller's. `sub` returns a caller's argument
+  // whole, so a rename touches no caller's node. A set of a name already one value means its reads and
+  // writes diverged: declined (`broken`).
   let broken = false
-  // Caller-origin subtrees injected by substitution, tracked by node IDENTITY: the
-  // leak backstop must skip them — a caller local legitimately named like a callee
-  // local (`x`/`k` args into an `(x,k)=>…` arrow) is not a leak.
+  // The caller's own nodes, by identity: one named as a callee's local is (`x` into `(x, k) => …`) is no leak.
   const injected = new Set()
-  const renames = localSink ? new Map() : null
+  const renames = new Map()
   const renameOf = (name) => {
     let r = renames.get(name)
     if (!r) {
       r = `${tempPrefix}${freshIdRef.next++}`
       renames.set(name, r)
-      localSink.push(['local', r, localType.get(name) || 'f64'])
+      localSink.push(['local', r, localType.get(name)])
     }
     return r
   }
+  // A call finds its locals zero, which the emitter counts on (`let h = 0` writes nothing): a read ahead of
+  // every write is that zero, and a local some path reads unwritten is set to it ahead (a loop's next
+  // round would find what the last left).
+  const wrote = new Set(), zero = (name) => [localType.get(name) + '.const', 0]
   const sub = (n) => {
     if (!isArr(n)) return n
+    if (n[0] === 'loop') walkAst(n, { enter: c => { if (c[0] === 'local.set' || c[0] === 'local.tee') wrote.add(c[1]) } })
     if (n[0] === 'local.get' && typeof n[1] === 'string') {
       if (subst.has(n[1])) { const v = subst.get(n[1]); injected.add(v); return v }
-      if (renames && localType.has(n[1])) return ['local.get', renameOf(n[1])]
+      if (localType.has(n[1])) return wrote.has(n[1]) ? ['local.get', renameOf(n[1])] : zero(n[1])
     }
     if ((n[0] === 'local.set' || n[0] === 'local.tee') && typeof n[1] === 'string') {
       if (subst.has(n[1])) { broken = true; return n }
-      if (renames && localType.has(n[1])) return [n[0], renameOf(n[1]), ...n.slice(2).map(sub)]
+      if (localType.has(n[1])) { const v = n.slice(2).map(sub); wrote.add(n[1]); return [n[0], renameOf(n[1]), ...v] }
     }
     return n.map((c, i) => i === 0 ? c : sub(c))
   }
-  // A constant / bare local read is free to duplicate — substitute it directly (no binding),
-  // which also keeps a constant exponent literal at the `pow` node so it can lower to 2-wide exp∘log.
-  // convert-of-local too: one op over a register read, and keeping the convert SYNTACTIC at
-  // every use is what lets the trunc∘convert / guard-vs-impossible-const identities fire
-  // (the devirt arm-inline spills i32 args in that exact shape).
+  // A constant or a bare local read is free to repeat: put in place with no binding, which keeps a constant
+  // exponent literal at its `pow`. A convert of a local too: one op over a register, and kept in sight at
+  // every use it lets the identities over it fire (the devirt arms spill i32 arguments in that shape).
   const isTrivial = (n) => isArr(n) && (n[0] === 'f64.const' || n[0] === 'i32.const' ||
     (n[0] === 'local.get' && typeof n[1] === 'string') || (n[0] === 'global.get' && typeof n[1] === 'string') ||
     (n[0] === 'f64.convert_i32_s' && isArr(n[1]) && n[1][0] === 'local.get'))
   const pre = []
   const bindOnce = (name, valueExpr, declType, alreadySubbed) => {
     const v = alreadySubbed ? valueExpr : sub(valueExpr)
-    if (isTrivial(v)) { subst.set(name, v); return }   // cheap → substitute directly, no temp
+    if (isTrivial(v)) { subst.set(name, v); return }
     const bn = `${tempPrefix}${freshIdRef.next++}`
-    const t = declType || nodeWasmType(v) || 'f64'
-    if (localSink) localSink.push(['local', bn, t])
+    localSink.push(['local', bn, declType || nodeWasmType(v) || 'f64'])
     pre.push(['local.set', bn, v])
     subst.set(name, ['local.get', bn])
   }
-  params.forEach((p, i) => bindOnce(p, args[i], paramType.get(p), true))   // args live in the OUTER scope — do NOT sub
-  // Leak guard: a callee local reached only via `local.tee` (a CSE'd subexpression) or set inside
-  // control flow is NOT captured by the top-level bindOnce, so its name would survive into the caller
-  // where it isn't declared ("$x not in scope"). For the general inliner (localSink passed): RENAME
-  // any surviving TRUE-local name to a fresh caller-scope local declared into the sink — sound,
-  // locals are function-scoped names (a tee'd NaN-guard local `(x,k)=>(x??0)|0` is the canonical
-  // shape). Params are read-only and fully substituted by bindOnce, so a surviving PARAM name means
-  // the model broke — bail (keep the call) as the backstop. The VECTORIZER path (localSink == null)
-  // re-processes the returned expression in its lane context — a tee'd callee local becomes a lane
-  // local there — so it must NOT bail or rename, or pure helpers with a CSE'd tee (spow's `av`)
-  // stop vectorizing.
+  params.forEach((p, i) => bindOnce(p, args[i], paramType.get(p), true))   // args live in the caller's scope: not subbed
+  // A name of the callee's left in the result means the model broke (a parameter in a write's place, a bound
+  // local teed after): declined, the call kept.
   const calleeLocals = new Set([...paramType.keys(), ...localType.keys()])
-  // Backstop: with renaming inlined into sub(), the only way a callee name survives
-  // into a sink-spliced result is a broken substitution model (e.g. a param name in
-  // write position, or a bindOnce'd local later tee'd). Bail — keep the call. The
-  // VECTORIZER path (localSink == null) neither renames nor bails: it re-processes
-  // the expression in its lane context, where a tee'd callee local becomes a lane
-  // local — bailing there would stop pure helpers with a CSE'd tee (spow's `av`)
-  // from vectorizing.
   const leaks = (root) => {
     let found = false
     walkAst(root, { enter: n => {
@@ -132,8 +109,9 @@ export function inlinePureCallExpr(callNode, pureFuncMap, freshIdRef, localSink 
     return found
   }
   const wrap = (val) => {
-    const r = pre.length ? ['block', ['result', resultType], ...pre, val] : val
-    return (localSink && (broken || leaks(r))) ? null : r
+    const unset = [...renames].filter(([name]) => readsBeforeWrite(body, name)).map(([name, r]) => ['local.set', r, zero(name)])
+    const all = [...unset, ...pre], r = all.length ? ['block', ['result', resultType], ...all, val] : val
+    return broken || leaks(r) ? null : r
   }
   for (let k = 0; k < body.length; k++) {
     const stmt = body[k]
