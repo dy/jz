@@ -125,7 +125,7 @@ export const MODULE = [
     facts.effects = ms.effects()
     for (const s of ms.funcs()) { const st = {}; for (let i = 0; i < GLOBAL_PTR_STEPS.length; i++) if (on(GLOBAL_PTR_STEPS[i], cfg)) GLOBAL_PTR[i][1](s, cfg, facts, st) }
   })],
-  // The pure-function map for tryPerPixelColor's Phase-2 lane inline, before the
+  // The pure-function map for the calls the lanes read through (vectorize/flat.js), before the
   // per-function vectorizer runs — the vectorizer is jz lowering (pre-watr), so it needs
   // its inline candidates now, not after watr. Bodies are still clean scalar here.
   ['pureFuncMap', (sec, cfg, facts, ms) => { const map = buildPureFuncMap(ms.funcs()); if (map.size) facts.pureFuncMap = map }],

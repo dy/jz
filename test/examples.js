@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { FLOATBEATS, moduleSrc } from '../examples/jukebox/floatbeats.js';
 import { OPT, buildExample, buildKernel } from '../examples/build.mjs';
 import { onWasi } from './_matrix.js';
-import { funcWat, hasFunc, jz, compile } from './util.js'
+import { funcWat, hasFunc, jz, compile, orbits, stripsOf } from './util.js'
 
 let mandelbrotSrc = fs.readFileSync(new URL('../examples/mandelbrot/mandelbrot.js', import.meta.url), 'utf8');
 
@@ -106,36 +106,23 @@ test('example: build options keep kernels vectorized (SIMD)', () => {
     ok(/f64x2\./.test(wat), `burningship must vectorize under the examples build options (OPT=${JSON.stringify(OPT)})`);
 });
 
-// The old masked SIMD froze every escaped lane each step, which nearly cancelled the 2× and left jz
-// ~0.9× V8 (slower). Wall-clock is machine-dependent (see the jukebox ratchet above), so pin the
-// DETERMINISTIC CAUSE: each fractal must (1) vectorize, (2) carry no freeze, (3) emit the scalar
-// tail. A regression to the masked path (re-adds bitselect) or to scalar (drops f64x2) trips this.
-test('example: escape-time fractals take the break-on-first FAST path (beats V8)', () => {
+// Pixels side by side whose orbits end apart: a lane that is through keeps its outcome in the arm it leaves by, and
+// no step of the others selects for it (frozen a step at a time, the lanes were as slow as V8's loop).
+test('example: escape-time fractals run their orbits in lanes, none frozen a step at a time', () => {
     for (const name of ['burningship', 'julia', 'mandelbrot']) {
-        let wat = compile(fs.readFileSync(new URL(`../examples/${name}/${name}.js`, import.meta.url), 'utf8'), { ...OPT, wat: true });
-        ok(/f64x2\./.test(wat), `${name}: must vectorize (f64x2) under the examples build options`);
-        ok(!/v128\.bitselect/.test(wat), `${name}: must take the FAST path — no per-iteration freeze (v128.bitselect)`);
-        ok(/\$__esc\d+_tb\d+/.test(wat), `${name}: must emit the break-on-first scalar tail`);
+        const wat = compile(fs.readFileSync(new URL(`../examples/${name}/${name}.js`, import.meta.url), 'utf8'), { ...OPT, wat: true });
+        ok(orbits(wat), `${name}: orbits in lanes`);
     }
 });
 
-// Achievement ratchet: the per-pixel-color vectorizer (tryPerPixelColor) lifts pixel kernels that
-// compute an f64 value from the index (cos/sin/sqrt…) and pack it to a u32 colour into f64x2 lanes —
-// two adjacent pixels at once, transcendentals via the bit-exact $math.*2 mirrors, the pack scalar per
-// lane. chladni hits 2.28× V8 (the two per-row + per-pixel Math.cos → $math.cos2). interference's sRGB
-// `a**γ` (constant γ) lowers at emit-time to exp(γ·log a) (module/math.js emitPow), so the pixel is
-// sin+sqrt — TRUE 2-wide ($math.sin2 / f64x2.sqrt), not a per-lane-scalar mirror. The bit-exactness
-// gate lives in test/simd.js.
-test('example: per-pixel-color kernels vectorize (chladni cos, interference sin/sqrt)', () => {
-    const w = (name) => compile(fs.readFileSync(new URL(`../examples/${name}/${name}.js`, import.meta.url), 'utf8'), { ...OPT, wat: true });
-    const ch = w('chladni');
-    ok(/\$__ppc\d+/.test(ch), 'chladni must take the per-pixel-color path');
-    ok(/call \$math\.cos2/.test(ch), 'chladni per-pixel Math.cos → f64x2 $math.cos2');
+// Pixels that compute a double from their place (cos, sin, sqrt, exp) and pack it to a colour: side by side in lanes,
+// a library call by the one that answers for two. Bit-exactness: test/simd.js.
+test('example: pixels of library calls run in lanes (chladni cos, interference sin/sqrt)', () => {
+    const w = (name) => stripsOf(compile(fs.readFileSync(new URL(`../examples/${name}/${name}.js`, import.meta.url), 'utf8'), { ...OPT, wat: true })).join('\n');
+    ok(/call \$math\.cos2/.test(w('chladni')), 'chladni: the cosines of two pixels by one call');
     const it = w('interference');
-    ok(/\$__os\d+/.test(it), 'interference (N-source grating) must take the outer-strip path');
-    ok(/call \$math\.sin2/.test(it) && /f64x2\.sqrt/.test(it),
-      'interference: per-source reduction lifts to f64x2 — sin → $math.sin2, sqrt → native f64x2.sqrt');
-    ok(!/call \$math\.pow2/.test(it), 'interference never needs the per-lane-scalar $math.pow2 mirror');
+    ok(/call \$math\.sin2/.test(it) && /f64x2\.sqrt/.test(it), 'interference: the sines by one call and the roots by one operator, a sum a pixel');
+    ok(!/call \$math\.(?:sin|pow) /.test(it), 'no pixel of a strip calls by itself');
 });
 
 // It must be BIT-EXACT to the scalar pipeline end-to-end — a lane-parallel stencil reorders nothing
@@ -205,16 +192,11 @@ test('example: waves wave-equation stencil vectorizes f64x2 and stays bit-exact'
     is(simd.filter((v, i) => v !== scal[i]).length, 0, 'waves SIMD stencil bit-exact vs scalar (12288 px, 60 frames)');
 });
 
-// Outer-loop strip-mine (experimental): metaballs sums an inverse-square field over every blob per
-// pixel — the outer W×H pixel loops are independent, the inner blob loop is a reduction. BIT-EXACT:
-// each lane accumulates in the same scalar order (a per-lane reduction reorders nothing).
-test('example: metaballs inner reduction outer-strips to f64x2 and stays bit-exact', () => {
+// metaballs sums an inverse-square field over every blob a pixel: pixels side by side, each lane's sum in the
+// loop's own order, so bit for bit the loop as written.
+test('example: metaballs sums a field a pixel in lanes and stays bit-exact', () => {
     const src = fs.readFileSync(new URL('../examples/metaballs/metaballs.js', import.meta.url), 'utf8');
-    // outerStrip is now default-on at speed; SCALAR baseline turns it explicitly off.
-    const base = (compile(src, { optimize: { level: OPT.optimize, vectorizeLaneLocal: false }, wat: true }).match(/f64x2\./g) || []).length;
-    const os = (compile(src, { ...OPT, wat: true }).match(/f64x2\./g) || []).length;
-    // The field loop runs in lanes with the strip pass and without it.
-    ok(base >= 21 && os >= 21, `metaballs field loop stays laned (${base} without the strip, ${os} with it, f64x2)`);
+    ok(/f64x2\.div/.test(stripsOf(compile(src, { ...OPT, wat: true })).join()), 'the field in lanes');
     const run = (opts) => {
         const { exports } = jz(src, opts);
         const px = exports.resize(48, 32);
@@ -224,14 +206,13 @@ test('example: metaballs inner reduction outer-strips to f64x2 and stays bit-exa
     };
     const simd = run({ ...OPT }), scal = run({ optimize: { level: OPT.optimize, vectorizeLaneLocal: false } });
     is(simd.length, scal.length);
-    is(simd.filter((v, i) => v !== scal[i]).length, 0, 'metaballs outer-strip bit-exact vs scalar (1536 px, 15 frames)');
+    is(simd.filter((v, i) => v !== scal[i]).length, 0, 'metaballs in lanes bit-exact vs scalar (1536 px, 15 frames)');
 });
 
-// Iterated-map reduction (tryIteratedReduce): lyapunov runs a per-pixel logistic recurrence over two
-// inner loops (warmup + accumulate), gathers a forcing sequence seq[si] (scalar index), selects the
-// rate r = seq[si]<1 ? a : b, and accumulates λ += log|r·(1−2x)| under a per-lane guard. BIT-EXACT —
-// per-lane IEEE arithmetic + the log_v mirror reorder nothing.
-test('example: lyapunov iterated-map reduction vectorizes to f64x2 and stays bit-exact', () => {
+// lyapunov runs a logistic recurrence a pixel over two inner loops (warmup, then a sum), reads a forcing sequence
+// seq[si] by a scalar index, selects the rate r = seq[si]<1 ? a : b, and adds λ += log|r·(1−2x)| under a test a lane.
+// Bit for bit: arithmetic a lane, and the log that answers for two.
+test('example: lyapunov runs its recurrence a pixel in lanes and stays bit-exact', () => {
     const src = fs.readFileSync(new URL('../examples/lyapunov/lyapunov.js', import.meta.url), 'utf8');
     const base = (compile(src, { optimize: { level: OPT.optimize, vectorizeLaneLocal: false }, wat: true }).match(/f64x2\./g) || []).length;
     const wat = compile(src, { ...OPT, wat: true });
@@ -380,7 +361,7 @@ test('example: toroidal-wrap stencils (diffusion, slime) vectorize and stay bit-
 // real number, so "declared f64" alone never proves the guard dead for $fbm's own ordinary callers).
 // It may legitimately still contain `__is_str_key` — that's not tested here; what matters is the
 // lift itself (asserted above) and bit-exactness against the scalar path (below).
-test('example: plasma fbm inlines into the per-pixel-color lift (sin → sin2)', () => {
+test('example: plasma fbm inlines into the lanes of its pixels (sin → sin2)', () => {
     const src = fs.readFileSync(new URL('../examples/plasma/plasma.js', import.meta.url), 'utf8');
     const wat = compile(src, { ...OPT, wat: true });
     ok((wat.match(/f64x2\./g) || []).length > 80, `plasma vectorizes (${(wat.match(/f64x2\./g) || []).length} f64x2)`);
@@ -410,9 +391,7 @@ test('example: newton divergent-escape tracks per-lane outcomes (f64x2) bit-exac
 // lorenz renders an f32 energy field then composites it paper→ink. The standalone
 // conditional-store→bitselect lift it used to exercise is now unit-covered in test/simd.js
 // ("conditional STORE form"); here we pin the refactored example's correctness + scalar/SIMD
-// agreement. NOTE: the unconditional composite (clamp f32 energy → lerp → pack ARGB → store) does
-// NOT vectorize yet — the per-pixel-color pass only lifts the u32-density tonemap shape — so this is
-// also the regression guard for vectorizing it (it must stay bit-exact).
+// agreement, the composite (clamp f32 energy → lerp → pack ARGB → store) included.
 test('example: lorenz energy composite renders + stays bit-exact scalar↔SIMD', () => {
     const src = fs.readFileSync(new URL('../examples/lorenz/lorenz.js', import.meta.url), 'utf8');
     const run = (opts) => { const { exports } = jz(src, { ...opts, randomSeed: 5 }); const px = exports.resize(80, 60); if (exports.init) exports.init(); for (let f = 0; f < 30; f++) exports.frame(f * 0.05, 0.3); return [...px]; };
@@ -643,12 +622,12 @@ test('example: game-of-life output natively matches WASM', () => {
 
 // Transcendental mirror + convert-splat perf wins. domain-color's per-pixel field is atan2/hypot/sin
 // of a complex map; the 2-wide $math.atan2_2 + $math.hypot_2 mirrors (extract-repack, bit-exact like
-// pow2) let tryPerPixelColor lift it to f64x2. rfft's cepstrum `cep[i]=x[i]/N` (N an i32 global) maps
+// pow2) lift it to f64x2. rfft's cepstrum `cep[i]=x[i]/N` (N an i32 global) maps
 // once f64.convert_i32_s(invariant) splats. Both are bit-exact by construction.
 test('example: domain-color atan2/hypot mirrors vectorize and stay bit-exact', () => {
     const src = fs.readFileSync(new URL('../examples/domain-color/domain-color.js', import.meta.url), 'utf8');
     const wat = compile(src, { ...OPT, wat: true });
-    ok((wat.match(/f64x2\./g) || []).length > 20, `domain-color vectorizes via the per-pixel-color pass (${(wat.match(/f64x2\./g) || []).length} f64x2)`);
+    ok((wat.match(/f64x2\./g) || []).length > 20, `domain-color's pixels in lanes (${(wat.match(/f64x2\./g) || []).length} f64x2)`);
     ok(/\$math\.atan2_2/.test(wat) && /\$math\.hypot_2/.test(wat), 'atan2 → $math.atan2_2, hypot → $math.hypot_2');
     // Pass a REAL constant c (cx,cy ≠ 0) AND a finite scale — frame(0) alone left every pixel 0
     // (cx=cy=0 is a degenerate field), so a SIMD-all-zero miscompile read "bit-exact" against

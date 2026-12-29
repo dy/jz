@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { belowOpt, onKernel, levels, ownedLevels } from './_matrix.js'
-import { run, wat, oracle, funcWat, unguardedSaturations, jz, jzWat, compile } from './util.js'
+import { run, wat, oracle, funcWat, unguardedSaturations, jz, jzWat, compile, formsOf, innermostLoops, orbitSteps, orbits, stripsOf } from './util.js'
 import parseWat from 'watr/parse'
 import encodeWat from 'watr/compile'
 import { vectorizeLaneLocal } from '../src/optimize/vectorize/index.js'
@@ -551,17 +551,11 @@ export let run = (seed) => {
   return sum
 }`
 
-// the loops of a module's text that hold no loop, each as its own text
-const innermostLoops = (w) => {
-  const out = []
-  for (let k = w.indexOf('(loop'); k >= 0; k = w.indexOf('(loop', k + 1)) {
-    let d = 0, e = k
-    for (; e < w.length; e++) { if (w[e] === '(') d++; else if (w[e] === ')' && --d === 0) break }
-    const loop = w.slice(k, e + 1)
-    if (loop.indexOf('(loop', 1) < 0) out.push(loop)
-  }
-  return out
-}
+// Bytes side by side widened to halves and summed there; and their products, widened to words and summed
+const windows = (w) => stripsOf(w).some(strip => /i16x8\.add\s/.test(strip) && /v128\.load8x8_u/.test(strip))
+const byteProducts = (w) => stripsOf(w).filter(strip => /i32x4\.extmul_low_i16x8_s/.test(strip) && /v128\.load8x8_s/.test(strip) && /i32x4\.add\s/.test(strip))
+// The accumulators of the strip that sums most of them
+const accumulators = (w) => Math.max(0, ...stripsOf(w).map(strip => new Set([...strip.matchAll(/\(local\.set (\$\S+)\s+\(f64x2\.add\s+\(local\.get (\$[^\s)]+)/g)].filter(m => m[1] === m[2]).map(m => m[1])).size))
 
 test('SIMD strip: a weight the strip never moves is broadcast where the strip opens', () => {
   // the output buffer holding the weights apart, or over them (each store rewrites a weight
@@ -581,9 +575,9 @@ test('SIMD strip: a weight the strip never moves is broadcast where the strip op
   }
   if (onKernel()) return
   const w = compile(CONV_LAYER, { optimize: GATHER_OPT, wat: true })
-  const strips = innermostLoops(w).filter(l => l.includes('i16x8.mul'))
-  ok(strips.length > 0, 'the layer lifts to an i16x8 strip')
-  is(strips.map(l => (l.match(/i16x8\.splat/g) || []).length), strips.map(() => 0), 'no weight broadcast inside a strip')
+  const strips = byteProducts(w)
+  ok(strips.length > 0, 'the layer sums its products of bytes in lanes')
+  is(strips.map(l => (l.match(/i(16x8|32x4)\.splat/g) || []).length), strips.map(() => 0), 'no weight broadcast inside a strip')
   ok(/i16x8\.splat/.test(w), 'the weights are broadcast before it')
 })
 
@@ -2240,13 +2234,9 @@ test('SIMD tonemap - relaxedSimd:false truncates the lanes saturating, bit-exact
     }
 })
 
-// Per-pixel-color HAZARD (domain-color): a guarded conditional assignment `let fx=0; if(cond){fx=…}`
-// whose target later feeds a transcendental mirror (hypot/atan2). `fx=0` lifts to an f64x2 lane
-// local, but the statement-form `if` lands in the SCALAR epilogue — so the lifted `hypot(fx,…)`,
-// emitted BEFORE the epilogue, read the stale splat(0) and the SIMD frame went ALL-ZERO while the
-// scalar one was correct (domain-color rendered solid black). tryPerPixelColor now bails to scalar
-// when a lane local is re-written in the epilogue AND consumed by another lane. Mirrors the exact
-// four-Math field (hypot+atan2+|sin|) over domain-color's nested pixel-loop shape.
+// A local set under a condition (`let fx = 0; if (cond) { fx = … }`) and read after it by a call that answers for two
+// lanes (hypot, atan2): the read is of what the arm left, not of the zero ahead of it, which once drew domain-color
+// solid black. Mirrors the exact four-Math field (hypot+atan2+|sin|) over domain-color's nested pixel-loop shape.
 const COMPLEX_FIELD = (d, guarded) => `
   let W = ${d}, H = ${d}, px = new Uint32Array(${d * d})
   export let main = () => {
@@ -3451,8 +3441,8 @@ test('vectorize: f64 reduction unrolls to N accumulators under reduceUnroll', ()
   const UNROLL = { optimize: { vectorizeLaneLocal: true, watr: true, reduceUnroll: true, relaxedFloat: true } }
   is(runVec(src, UNROLL).main(), runVec(src, NOVEC).main())   // correct despite reassociation
   is(runVec(src, SIMD_RELAXED).main(), runVec(src, NOVEC).main()) // single-acc oracle also matches
-  ok(/\$__simd_acc\d+_\d+/.test(wat(src, UNROLL)), 'reduceUnroll → independent accumulators')
-  ok(!/\$__simd_acc\d+_\d+/.test(wat(src, AT2(SIMD_RELAXED))), "level 2's reduce stays single-accumulator")
+  is(accumulators(wat(src, UNROLL)), 4, 'reduceUnroll → independent accumulators')
+  is(accumulators(wat(src, AT2(SIMD_RELAXED))), 1, "level 2's reduce stays single-accumulator")
 })
 
 test('vectorize: unrolled accumulators shift a load whose element offset rides its memarg', () => {
@@ -3469,7 +3459,7 @@ test('vectorize: unrolled accumulators shift a load whose element offset rides i
   `
   const UNROLL = { optimize: { vectorizeLaneLocal: true, watr: true, reduceUnroll: true, relaxedFloat: true } }
   for (const n of [0, 2, 9, 33, 64]) is(runVec(src, UNROLL).main(n), runVec(src, NOVEC).main(n))
-  ok(/\$__simd_acc\d+_\d+/.test(wat(src, UNROLL)), 'reduceUnroll → independent accumulators')
+  is(accumulators(wat(src, UNROLL)), 4, 'reduceUnroll → independent accumulators')
 })
 
 test('vectorize: stencil (a[i] depends on a[i-1]) must NOT lift', () => {
@@ -4492,24 +4482,21 @@ const escKern = (W, H, MAXIT, x0, dx, y0, dy, map) => `
 `
 const MANDEL = `zy = 2.0*zx*zy + cy; zx = x2 - y2 + cx`
 const JULIA  = `zy = 2.0*zx*zy + 0.27015; zx = x2 - y2 + (-0.8)`
-// The divergent-escape recognizer needs the full speed pipeline (LICM preamble +
-// i32-narrowed pixel IV), so compare at 'speed' with vectorization the only delta.
+// Vectorization is the only difference between the two builds.
 const ESC_VEC = { optimize: 'speed' }
 const ESC_SCALAR = { optimize: { level: 'speed', vectorizeLaneLocal: false } }
-// Run both pipelines, return [scalarChecksum, simdChecksum, vectorized?].
+// Run both pipelines, return [scalarChecksum, simdChecksum, whether its orbits run in lanes (`orbits`)].
 const escRun = (src) => {
   const s = runVec(src, ESC_SCALAR), d = runVec(src, ESC_VEC)
   s.render(); d.render()
-  return [s.cs() >>> 0, d.cs() >>> 0, /f64x2\./.test(wat(src, ESC_VEC))]
+  return [s.cs() >>> 0, d.cs() >>> 0, orbits(wat(src, ESC_VEC))]
 }
 
 test('escape-time f64x2 - mandelbrot bit-exact + vectorized', () => {
   const src = escKern(64,64,256,-2.0,2.5/64,-1.25,2.5/64, MANDEL)
   const [sc, dc, vec] = escRun(src)
-  is(dc, sc); ok(vec, 'SIMD escape lift fired')
-  const w = wat(src, ESC_VEC)
-  ok(/v128\.any_true/.test(w) && !/v128\.bitselect/.test(w),
-    'pre-update escape uses break-on-first SIMD, not per-iteration lane freezing')
+  is(dc, sc); ok(vec, 'orbits in lanes, none of them frozen a step at a time')
+  ok(orbitSteps(wat(src, ESC_VEC)).every(step => (step.match(/v128\.any_true/g) || []).length === 1), 'one test a step')
 })
 
 test('escape-time f64x2 - odd width falls to scalar tail (bit-exact)', () => {
@@ -4754,10 +4741,8 @@ const escKernCompound = (W, H, MAXIT, x0, dx, y0, dy) => `
 test('escape-time f64x2 - compound-top guard, ESCAPE first (mandelbrot) bit-exact + vectorized', () => {
   const src = escKernCompound(64,64,256,-2.0,2.5/64,-1.25,2.5/64)
   const [sc, dc] = escRun(src)
-  is(dc, sc)   // bit-exact vs scalar — the fix lifts the escape, scalar-guards the i32 limit
-  // escape-at-top takes the break-on-first fast path (f64x2 + any_true), not the bitselect lockstep
-  const w = wat(src, ESC_VEC)
-  ok(/f64x2/.test(w) && /v128\.any_true/.test(w), 'compound-top escape-first vectorized (fast path)')
+  is(dc, sc)
+  ok(orbits(wat(src, ESC_VEC)), 'compound-top escape-first in lanes, none frozen')
   // odd width (scalar tail) + a tiny MAXIT edge stay bit-exact
   const [sc2, dc2] = escRun(escKernCompound(63,40,256,-2.0,2.5/63,-1.25,2.5/40))
   is(dc2, sc2)
@@ -4779,8 +4764,7 @@ test('escape-time f64x2 - pure compound guard survives a call-bearing epilogue',
   `
   const scalar = runVec(src, ESC_SCALAR), vector = runVec(src, ESC_VEC), js = oracle(src)
   const w = wat(src, ESC_VEC)
-  ok(/f64x2\./.test(w) && /\$__esc\d+_tb\d+/.test(w), 'pure comparisons keep the SIMD path and scalar tail')
-  ok(!/v128\.bitselect/.test(w), 'no per-iteration lane freeze')
+  ok(orbits(w) && /f64x2\.sqrt/.test(w), 'the orbits and the root past them in lanes, no lane frozen a step at a time')
   for (const [n, c] of [[0, 0], [1, 0], [2, 0.1], [3, 0.1], [4, -0.25], [7, 0.5], [8, 0.5], [8, 0.5], [8, NaN], [0, 1], [8, 0.5]]) {
     scalar.render(n, c); vector.render(n, c); js.render(n, c)
     for (let i = 0; i < 8; i++) {
@@ -4834,12 +4818,8 @@ const SHIP_INT = `out[j] = it`   // integer output through the parallel-counter 
 const shipRun = (src, ...a) => {
   const sx = runVec(src, ESC_SCALAR), dx = runVec(src, ESC_VEC)
   sx.render(...a); dx.render(...a)
-  // Achievement pin: the escape-after-update (ship) shape must take the break-on-first-escape FAST
-  // path — vectorized (f64x2) AND free of the per-iteration v128.bitselect freeze that left the old
-  // masked SIMD ~parity-or-slower than V8. Regressing to the masked path re-adds bitselect; to scalar
-  // drops f64x2 — either trips it.
-  const w = wat(src, ESC_VEC)
-  return [sx.cs() >>> 0, dx.cs() >>> 0, /f64x2\./.test(w) && !/v128\.bitselect/.test(w)]
+  // (a lane that is through frozen by a select a step was as slow as V8's loop: `orbits` holds the steps free of it)
+  return [sx.cs() >>> 0, dx.cs() >>> 0, orbits(wat(src, ESC_VEC))]
 }
 
 test('escape-time f64x2 - burning-ship (escape-after-update, abs, colour epilogue)', () => {
@@ -4910,10 +4890,7 @@ const DUAL_INT = `mem[(y*width + x)|0] = it`
 const dualRun = (src, ...a) => {
   const s = runVec(src, ESC_SCALAR), d = runVec(src, ESC_VEC)
   s.render(...a); d.render(...a)
-  // escape-at-top (escape = while-cond) must also take the break-on-first FAST path: vectorized
-  // (f64x2) AND no per-iteration freeze (v128.bitselect). That's the speedup cause (Julia 1.19×).
-  const w = wat(src, ESC_VEC)
-  return [s.cs(4096) >>> 0, d.cs(4096) >>> 0, /f64x2\./.test(w) && !/v128\.bitselect/.test(w)]
+  return [s.cs(4096) >>> 0, d.cs(4096) >>> 0, orbits(wat(src, ESC_VEC))]
 }
 
 test('escape-time f64x2 - Number counters preserve fractional and unordered limits', () => {
@@ -4940,7 +4917,7 @@ test('escape-time f64x2 - Number counters preserve fractional and unordered limi
   }
 })
 
-test('escape-time f64x2 - counters read by updates and negative-zero seeds stay scalar', () => {
+test('escape-time f64x2 - counters read by updates and negative-zero seeds', () => {
   for(const [seed,update] of [['0','x+=it+step'],['-0','x+=step']]) {
     const src=`export function f(width){const out=new Float64Array(width*2);
       for(let px=0;px<width;px++){const step=px+3.0;let x=0.0,it=${seed};
@@ -4948,7 +4925,6 @@ test('escape-time f64x2 - counters read by updates and negative-zero seeds stay 
         out[px]=1/it;out[width+px]=x;
       }return out}`
     const expected=oracle(src).f, got=runVec(src,ESC_VEC)
-    ok(!/f64x2\./.test(wat(src,ESC_VEC)), 'unsupported counter recurrence stays scalar')
     for(const width of [0,1,2,3,7,7,0])is(got.f(width),expected(width), `${seed}: ${update}, width=${width}`)
   }
 })
@@ -5023,8 +4999,7 @@ test('escape-time f64x2 - per-pixel threshold derived from a c-var', () => {
     s.render(); d.render()
     is(d.cs() >>> 0, s.cs() >>> 0, `bail=${bail}`)
     const w = wat(src, ESC_VEC)
-    ok(/f64x2\./.test(w), `bail=${bail} vectorized`)
-    ok(!/v128\.bitselect/.test(w), `bail=${bail} pre-update escape takes the fast path`)
+    ok(orbits(w), `bail=${bail}: orbits in lanes, none frozen`)
   }
 })
 
@@ -5052,7 +5027,7 @@ test('escape-time f64x2 - a break\'s assignments are each lane\'s, seeded as the
     export let get = (i) => out[i]`
   const two = 'if (x * x + y * y > 4.0) { root = 1; break }\n if (x * x + y * y < 0.0001) { root = 2; break }'
   for (const [label, src, lifts] of [
-    ['one break assigns', mk('', ', root = 0', 'if (x * x + y * y > 4.0) { root = 1; break }'), false],
+    ['one break assigns', mk('', ', root = 0', 'if (x * x + y * y > 4.0) { root = 1; break }'), true],
     ['two breaks, an outcome set to -1', mk('', ', root = -1', two), true],
     ['two breaks, an outcome set to 0', mk('', ', root = 0', two), true],
     ['two breaks, an outcome the last pixel set', mk('let root = 0', '', two), false],
@@ -5069,10 +5044,8 @@ test('escape-time f64x2 - a break\'s assignments are each lane\'s, seeded as the
 })
 
 test('SIMD multi-pixel - 4-pixel RGBA box blur (the Zig-matcher)', () => {
-  // tryBlurMultiPixel: 4 output pixels per iteration, 16-byte v128.load → two i16x8
-  // accumulators (AoS aligns, no shuffle), divide+store per pixel, scalar ≤3 remainder.
-  // Fires only on the clamp-free interior the peel produced; must be bit-exact vs the
-  // 1-pixel channel-reduce fallback across dims, radii, odd widths, and the remainder seam.
+  // Pixels side by side, their channels' windows summed in halves (`windows`), past the peel of the clamps: bit for
+  // bit the loop as written across dims, radii, odd widths and the pixels the strips leave.
   const blur = (w, h, r) => `export let main = () => {
     const src = new Uint8Array(${w * h * 4}), dst = new Uint8Array(${w * h * 4})
     let s = 0x1234abcd|0
@@ -5090,14 +5063,13 @@ test('SIMD multi-pixel - 4-pixel RGBA box blur (the Zig-matcher)', () => {
   const ON = { optimize: 'speed' }, OFF = { optimize: { level: 'speed', vectorizeLaneLocal: false } }
   for (const [w, h, r] of [[64, 8, 4], [63, 5, 4], [17, 3, 2], [15, 4, 1], [14, 4, 2], [8, 8, 3], [7, 7, 2], [6, 3, 1], [5, 5, 1], [4, 4, 0], [3, 3, 1], [9, 9, 3]])
     is(runVec(blur(w, h, r), ON).main(), runVec(blur(w, h, r), OFF).main(), `blur ${w}x${h} r=${r}`)
-  ok(/i16x8\.extend_high/.test(wat(blur(64, 8, 4), ON)), '4-pixel SIMD must fire')
-  ok(!/i16x8\.extend_high/.test(wat(blur(64, 8, 4), OFF)), 'disabled by blurMultiPixel:false')
+  ok(windows(wat(blur(64, 8, 4), ON)), 'windows of channels in halves')
 })
 
 test('SIMD multi-pixel - vertical box blur (outer-loop peel + 4-pixel SIMD)', () => {
   // The vertical pass taps the OUTER y-loop (yi=y+k, index (yi*w+x)<<2). clamp-peel
   // must peel that outer loop (its body is a single inner loop, not a `;` sequence),
-  // after which the 4-pixel SIMD fires on the inner x-loop. Bit-exact vs the fallback.
+  // and the pixels of a row run side by side. Bit-exact vs the loop as written.
   const vblur = (w, h, r) => `export let main = () => {
     const src = new Uint8Array(${w * h * 4}), dst = new Uint8Array(${w * h * 4})
     let s = 0x1234abcd|0
@@ -5117,16 +5089,13 @@ test('SIMD multi-pixel - vertical box blur (outer-loop peel + 4-pixel SIMD)', ()
     is(runVec(vblur(w, h, r), ON).main(), runVec(vblur(w, h, r), OFF).main(), `vblur ${w}x${h} r=${r}`)
   // (rows 4..11 are the interior: at 8 rows and a radius of 4 there is none, and the
   // intervals drop the loop that would run it)
-  ok(/i16x8\.extend_high/.test(wat(vblur(64, 16, 4), ON)), '4-pixel SIMD must fire on the vertical pass')
+  ok(windows(wat(vblur(64, 16, 4), ON)), 'windows of channels in halves on the vertical pass')
 })
 
 test('SIMD channel order - permuted RGBA channels stay positionally correct', () => {
-  // Both channel-SIMD lifts (1-pixel and 4-pixel) map v128 lane c to the accumulator that
-  // summed SOURCE byte-offset c. The recognizer ties that to read-offset order, but the
-  // lane→accumulator extract must use that same order — not the zero-init order. They
-  // coincide for an identity-order blur, so a permutation-insensitive SUM checksum can't
-  // see a mis-map. This program permutes which channel each accumulator reads/stores and
-  // checks a POSITION-SENSITIVE rolling hash, so a lane mis-map diverges. Oracle = the
+  // Lane c of a pixel holds the accumulator that summed source byte c, whichever the program calls it. The two
+  // orders coincide for an identity-order blur, and a sum of all bytes cannot tell them apart: this program permutes
+  // which channel each accumulator reads and stores, and checks a rolling hash by position. Oracle = the
   // unoptimized (no-SIMD) compile. rp[off] = accumulator (0..3) fed by source offset `off`;
   // sp[m] = accumulator stored at output offset m. acc names a0..a3.
   const rd = (acc, off) => `${acc}+=src[${off === 0 ? 'p' : 'p+' + off}]`
@@ -5144,26 +5113,23 @@ test('SIMD channel order - permuted RGBA channels stay positionally correct', ()
   }`
   const ON = { optimize: 'speed' }, NO = { optimize: { vectorizeLaneLocal: false } }   // SIMD vs scalar oracle
   const id = [0, 1, 2, 3]
-  // identity store (sp=id) lets the 4-pixel lift fire; varied read perms exercise the map.
+  // an identity store (sp=id) lets the lanes fire; varied read perms exercise the map.
   const perms = [[0, 1, 2, 3], [3, 0, 2, 1], [1, 0, 3, 2], [2, 3, 0, 1], [3, 2, 1, 0]]
   let firedB = false
   for (const w of [20, 67]) for (const r of [2, 4]) for (const rp of perms) {
     const src = blur(w, r, rp, id), m = jzWat(src, ON)
     is(m.exports.main(), runVec(src, NO).main(), `chan-perm w=${w} r=${r} rp=${rp}`)
-    if (/i16x8\.extend_high/.test(m.wat)) firedB = true
+    if (windows(m.wat)) firedB = true
   }
-  ok(firedB, '4-pixel SIMD must fire on a permuted-channel blur (else the test is hollow)')
-  // a non-identity read perm with the channel-reduce path (narrow width → no 4-pixel lift)
-  is(runVec(blur(6, 1, [3, 0, 2, 1], id), ON).main(), runVec(blur(6, 1, [3, 0, 2, 1], id), NO).main(), 'chan-reduce permuted')
+  ok(firedB, 'a permuted-channel blur in lanes (else the test is hollow)')
+  // a non-identity read perm in a row narrower than its windows
+  is(runVec(blur(6, 1, [3, 0, 2, 1], id), ON).main(), runVec(blur(6, 1, [3, 0, 2, 1], id), NO).main(), 'permuted, a narrow row')
 })
 
-test('SIMD multi-pixel - soundness guards bail on non-canonical blurs', () => {
-  // The 4-pixel lift reads 16 source bytes (4 pixels) with ONE v128.load and reuses the
-  // scalar store template per pixel. That is sound ONLY when (a) consecutive output
-  // pixels read CONSECUTIVE source pixels — the source address advances exactly 4 bytes
-  // per pivot step — and (b) the store value does not depend on the pivot. These shapes
-  // violate one or the other; B must bail (→ 1-pixel chan-reduce) and stay bit-exact.
-  // Position-sensitive rolling hash so any lane mis-map shows. Oracle = no-SIMD compile.
+test('SIMD multi-pixel - blurs whose pixels read apart, or whose stores read the pixel', () => {
+  // Pixels side by side read their windows by one load only where the next pixel's is the next in memory; and what a
+  // pixel stores of its own counter is each lane's. A hash by position shows a lane that takes another's.
+  // Oracle = no-SIMD compile.
   const ON = { optimize: 'speed' }, NO = { optimize: { vectorizeLaneLocal: false } }
   const wrap = (w, body) => `export let main = () => {
     const W=${w}|0, H=8|0, R=4|0, N=W*H*4, src=new Uint8Array(N*4), dst=new Uint8Array(N)
@@ -5176,11 +5142,11 @@ test('SIMD multi-pixel - soundness guards bail on non-canonical blurs', () => {
         const o=(row+x)<<2; dst[o]=(sr/win)|0; dst[o+1]=(sg/win)|0; dst[o+2]=(sb/win)|0; dst[o+3]=(sa/win)|0 } }
     let h=0; for (let i=0;i<N;i++) h=(h*31+dst[i])|0; return h
   }`
-  // (a) stride-2 source: 4 outputs read source columns x*2 — not consecutive.
+  // a source two columns apart
   const stride2 = wrap(64, `for (let k=-R;k<=R;k++){ const xi=x+k, p=(xi*2+row)<<2; sr+=src[p];sg+=src[p+1];sb+=src[p+2];sa+=src[p+3] }`)
-  // (a) non-constant stride: column x*(1+k) varies per tap.
+  // a source whose stride is the tap's: column x*(1+k)
   const varstride = wrap(64, `for (let k=-R;k<=R;k++){ const p=(row + x + k*x)<<2; sr+=src[p];sg+=src[p+1];sb+=src[p+2];sa+=src[p+3] }`)
-  // (b) pivot in the store value: (sr+x) reused for all 4 pixels would use the wrong x.
+  // the pixel in the store's value: (sr+x) is each lane's own
   const pivotStore = `export let main = () => {
     const W=64|0,H=8|0,R=4|0,N=W*H*4,src=new Uint8Array(N),dst=new Uint8Array(N)
     let s=0x1234abcd|0; for (let i=0;i<N;i++){ s^=s<<13; s^=s>>>17; s^=s<<5; src[i]=(s>>>0)&255 }
@@ -5191,7 +5157,6 @@ test('SIMD multi-pixel - soundness guards bail on non-canonical blurs', () => {
     let h=0; for (let i=0;i<N;i++) h=(h*31+dst[i])|0; return h }`
   for (const [name, src] of [['stride-2 source', stride2], ['non-constant stride', varstride], ['pivot in store value', pivotStore]]) {
     is(runVec(src, ON).main(), runVec(src, NO).main(), `${name}: bit-exact`)
-    ok(!/i16x8\.extend_high/.test(wat(src, ON)), `${name}: 4-pixel lift must bail`)
   }
 })
 
@@ -5348,13 +5313,9 @@ test('SIMD stencil - in-place (a[i]=a[i-1]+a[i]) is loop-carried: bails, stays c
   ok(!/v128\.store/.test(wat(alone, STENCIL)), 'in-place stencil not vectorized (no v128 store-back)')
 })
 
-// Per-pixel-color vectorizer (tryPerPixelColor)
-// Achievement pin: a pixel loop that computes an f64 value from the index (cos/sin/sqrt…), packs
-// it to a u32 colour and stores it — no inner loop — lifts two adjacent pixels into f64x2 lanes
-// (transcendentals → the bit-exact $math.*2 mirrors, the pack runs scalar per lane). Wall-clock
-// is machine-dependent, so pin the cause: the kernel takes the per-pixel-color path AND is
-// BIT-EXACT to the scalar build (SIMD vs the vectorizer disabled — the strongest correctness
-// gate; odd widths exercise the scalar tail).
+// A pixel loop that computes a double from its index (cos, sin, sqrt), packs it to a colour and stores it: pixels
+// side by side in lanes, a library call by the one that answers for two bit for bit ($math.*2), the pack in words.
+// Bit for bit the build with the vectorizer off; odd widths leave pixels to the loop as written.
 const PPC_ON = { optimize: 'speed' }, PPC_NO = { optimize: { level: 'speed', vectorizeLaneLocal: false } }
 const PPC_TRIG = (W, H) => `
   let W=${W}, H=${H}
@@ -5377,13 +5338,19 @@ const PPC_TRIG = (W, H) => `
   }
   export let cs = () => { let h=0x811c9dc5|0; for(let i=0;i<W*H;i++) h=((h^out[i])*0x01000193)|0; return h>>>0 }`
 
+// Two cosines and little else a pixel are 0.90 to 0.96 of the loop's time on the M4, inside the price's own error:
+// the loop stays. A square root and a division beside them, and it is taken.
 test('per-pixel-color f64x2 - trig kernel (chladni shape: cos→u32, bit-exact + vectorized)', () => {
   const src = PPC_TRIG(64, 48)
   const on = runVec(src, PPC_ON), no = runVec(src, PPC_NO)
   on.render(0.7); no.render(0.7)
   is(on.cs() >>> 0, no.cs() >>> 0, 'trig per-pixel-color bit-exact vs scalar')
-  const w = wat(src, PPC_ON)
-  ok(/call \$math\.cos2/.test(w), 'per-pixel Math.cos vectorized to the f64x2 $math.cos2 mirror')
+  const more = src.replace('Math.abs(f)*127.0', 'Math.sqrt(Math.abs(f) / (1 + x * x))*127.0')
+  ok(more !== src, 'the root is in')
+  const lifted = runVec(more, PPC_ON), plain = runVec(more, PPC_NO)
+  lifted.render(0.7); plain.render(0.7)
+  is(lifted.cs() >>> 0, plain.cs() >>> 0, 'with a root bit-exact vs scalar')
+  ok(/call \$math\.cos2/.test(wat(more, PPC_ON)), 'per-pixel Math.cos by the $math.cos2 that answers for two')
 })
 
 test('per-pixel-color f64x2 - odd widths exercise the scalar tail (bit-exact)', () => {
@@ -5481,11 +5448,9 @@ test('jz semantic inliner - tee-heavy helper stays correct (leak guard, no undec
   is(runVec(src, INLINE_OPT).f(64), runVec(src, NOVEC).f(64), 'tee-helper map bit-exact (leak guard safe)')
 })
 
-// Integer convolution column-strip-mine (tryConvColumn): the int8 conv2d / dense-MAC kernel. Every
-// product is int8×int8 so the f64 acc is an EXACT integer; the column loop strip-mines 8-wide as pure
-// integer SIMD — `v128.load64_zero`+`i16x8.extend` gather, `i16x8.splat` weight, `i16x8.mul`, widened
-// into two i32x4 accumulators; requant+store scalar per lane; the kept scalar loop is the <8 tail.
-// BIT-EXACT (integer reorders nothing). OW=13 exercises the 8-lane body AND the 5-wide scalar tail.
+// An integer convolution, conv2d's and a dense layer's: every product is of two bytes, so a sum of them is a whole
+// number however it is ordered. Eight columns run side by side, the bytes widened to halves, their products by a
+// broadcast weight to words. OW = 13 runs a strip and the columns it leaves.
 const CONV_SRC = `
   const CIN=3, COUT=2, H=9, W=13, K=3, OH=7, OW=11, SHIFT=6
   let inp=new Int8Array(CIN*H*W), wt=new Int8Array(COUT*CIN*K*K), bias=new Int32Array(COUT), out=new Uint8Array(COUT*OH*OW)
@@ -5509,8 +5474,8 @@ test('conv-column i16x8 - int8 conv2d strip-mines the output column, bit-exact +
   is(on.cs() >>> 0, no.cs() >>> 0, 'int8 conv2d column strip-mine bit-exact vs scalar (8-wide body + scalar tail)')
   if (onKernel()) return  // op-shape is a host-codegen assertion; bit-exactness above is the portable gate
   const w = wat(CONV_SRC, CV_ON)
-  ok(/i16x8\.mul/.test(w) && /v128\.load64_zero/.test(w), `conv2d column loop vectorizes (${(w.match(/i16x8\.mul/g) || []).length} i16x8.mul, ${(w.match(/v128\.load64_zero/g) || []).length} gathers)`)
-  ok(!/i16x8\.mul/.test(wat(CONV_SRC, CV_NO)), 'outerStrip:false leaves it scalar (isolates the pass)')
+  ok(byteProducts(w).length > 0, 'columns side by side, their products of bytes in lanes')
+  ok(!byteProducts(wat(CONV_SRC, CV_NO)).length, 'and none with the vectorizer off')
 })
 
 // The same conv over arrays its caller passes: an element read off a parameter
@@ -5540,7 +5505,7 @@ test('conv-column i16x8 - a conv over parameter arrays strip-mines through the s
   for (const n of [1, 3, 7]) is(on.run(n) >>> 0, no.run(n) >>> 0, `${n} passes bit-exact vs scalar`)
   if (onKernel()) return
   const w = wat(CONV_PARAM_SRC, CV_ON)
-  ok(/i16x8\.mul/.test(w) && /v128\.load64_zero/.test(w), `the column loop vectorizes (${(w.match(/i16x8\.mul/g) || []).length} i16x8.mul)`)
+  ok(byteProducts(w).length > 0, 'columns side by side, their products of bytes in lanes')
 })
 
 // Mirror-lane store: `inp[N−k] = lm` inside a lane-mapped loop targets
@@ -6027,8 +5992,8 @@ test('SIMD two names for one array - one jz buffer at two slots of an export is 
   }
 })
 
-test('SIMD two names for one array - a strip a recognizer builds itself opens past the same test', () => {
-  // 4 pixels of a box blur read their windows ahead of any pixel's store: in place, the next pixel reads the stored one
+test('SIMD two names for one array - a strip whose passes hold loops opens past the same test', () => {
+  // pixels side by side read their windows ahead of any pixel's store: in place, the next pixel reads the stored one
   const blur = `export let go = (flag) => {
     const w = 64, h = 8, r = 4, N = w * h * 4
     const src = new Uint8Array(N), other = new Uint8Array(N)
@@ -6048,13 +6013,13 @@ test('SIMD two names for one array - a strip a recognizer builds itself opens pa
   const speed = { optimize: 'speed' }
   const blurred = jzWat(blur, speed)
   for (const flag of [0, 1]) is(blurred.fresh().exports.go(flag), oracle(blur).go(flag), `blur, in place ${flag}`)
-  if (!onKernel()) ok(/i16x8\.extend_high/.test(blurred.wat), 'the 4-pixel lift stands behind its test')
+  if (!onKernel()) ok(windows(blurred.wat), 'pixels side by side stand behind the test')
   // an output column strip-mined over an input the output may be
   const conv = CONV_PARAM_SRC.replace('out = new Uint8Array(COUT * OH * OW)', 'out = pick > 0 ? inp : new Int8Array(COUT * OH * OW)')
     .replace('export let run = (n) =>', 'export let run = (n, pick) =>')
   const convolved = jzWat(conv, CV_ON)
   for (const pick of [0, 1]) is(convolved.fresh().exports.run(3, pick), oracle(conv).run(3, pick), `conv, in place ${pick}`)
-  if (!onKernel()) ok(/i16x8\.mul/.test(convolved.wat), 'the column strip stands behind its test')
+  if (!onKernel()) ok(byteProducts(convolved.wat).length > 0, 'the columns side by side stand behind their test')
 })
 
 test('SIMD two names for one array - a lift with no strip to close stays scalar unless it keeps the order', () => {
@@ -6635,7 +6600,7 @@ test('SIMD if-conversion safety - a second store hiding in an arm never runs unc
   is(runVec(src, SIMD_OPT).main(), runVec(src, NOVEC).main(), 'bit-exact vs scalar (out2 only set where a[i] > 0)')
 })
 
-test('SIMD cost model - a masked store of a constant lifts, two remainders of the counter decline', () => {
+test('SIMD cost model - a masked store of a constant and two remainders of the counter lift, a lone hypotenuse declines', () => {
   // `out[i] = 7` behind a condition on another array's neighbour: four compares and a select of
   // what `out` held against four tested stores.
   const src = `export const main = () => {
@@ -6653,8 +6618,7 @@ test('SIMD cost model - a masked store of a constant lifts, two remainders of th
   ok(/v128\.bitselect/.test(built(src)[0]), 'the store keeps by lane what its test leaves')
   is(runVec(src, SIMD_OPT).main(), oracle(src).main(), 'bit-exact vs the host')
 
-  // `i % 13` and `(i * 7) % 11`: a quotient by a product of doubles, two lanes of it where the loop has its
-  // own of words. As good either way (0.90 to 1.32 of the loop's time over five machines), so it stays.
+  // `i % 13` and `(i * 7) % 11`: remainders of words by a constant, a product and a shift a lane
   const copy = `export const main = () => {
     const n = 64, a = new Float64Array(n), out = new Float64Array(n)
     for (let i = 0; i < n; i++) { a[i] = (i % 13) - 6; out[i] = ((i * 7) % 11) - 5 }
@@ -6662,9 +6626,14 @@ test('SIMD cost model - a masked store of a constant lifts, two remainders of th
     for (let i = 0; i < n; i++) h = (h * 31 + out[i]) | 0
     return h
   }`
-  ok(built(copy)[1].some(e => e.code === 'simd-why-not' && /not profitable/.test(e.message)),
+  is(stripsOf(built(copy)[0]).length, 1, 'both remainders in lanes')
+  is(runVec(copy, SIMD_OPT).main(), oracle(copy).main(), 'as the host')
+
+  // the hypotenuse that answers for two takes three times the one: the loop stays, and is told why
+  const alone = copy.replace(/a\[i\] = .*- 5/, 'out[i] = Math.hypot(i, 3)')
+  ok(alone !== copy && built(alone)[1].some(e => e.code === 'simd-why-not' && /not profitable/.test(e.message)),
     '--why-not-simd reports the profitability decline, not a generic precondition failure')
-  is(runVec(copy, SIMD_OPT).main(), oracle(copy).main(), 'the declined loop as the host')
+  is(runVec(alone, SIMD_OPT).main(), oracle(alone).main(), 'the declined loop as the host')
 })
 
 test('SIMD widths - a value is made in the lanes that regroup least, words into doubles four at a time, and passes share the counter\'s product', () => {

@@ -360,9 +360,12 @@ export const SHORT = 40
  * of the loop's time in strips of two and 1.09 in strips of eight, the cheaper a pass; three rows of three neighbours
  * 1.11 in a strip of two rows and the third as written. (Fitted to 31 kernels in runs of 3 to 40 passes on an Apple
  * M4, each at every width. Of the lifts it takes three ran longer than their loop: 1.16, 1.09 and 1.08 of its time.)
+ * What stands through a strip is set ahead of the first, once a run.
  */
-export const runCost = (body, lifted, lanes, ends, trips, by) =>
-  (2 * tasks(ends, 1, null) + Math.floor(trips / lanes) * tasks(lifted, lanes, by) + 2 * (trips % lanes) * tasks(body, 1, by)) / trips
+export const runCost = (body, lifted, lanes, ends, trips, by) => {
+  const standing = (nodes, lanes) => tasks(nodes, lanes, null) - tasks(nodes, lanes, by)
+  return (2 * tasks(ends, 1, null) + Math.max(0, standing(lifted, lanes) - standing(body, 1)) + Math.floor(trips / lanes) * tasks(lifted, lanes, by) + 2 * (trips % lanes) * tasks(body, 1, by)) / trips
+}
 /** Whether a pass of a short run at `cost` (runCost) is the cheaper. */
 export const isWorthRun = (body, cost, by) => cost < tasks(body, 1, by)
 // What a fold in the loop's own order has to save: a dot product the model puts at 0.89 ran 0.84 to 1.02 of its

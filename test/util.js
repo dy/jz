@@ -351,3 +351,26 @@ export function unguardedSaturations(text) {
   walk(tree, false)
   return count
 }
+
+// ---- The lanes of a module's text ----
+
+/** The form that opens at `k` in a module's text. */
+const formAt = (w, k) => {
+  let d = 0, e = k
+  for (; e < w.length; e++) { if (w[e] === '(') d++; else if (w[e] === ')' && --d === 0) break }
+  return w.slice(k, e + 1)
+}
+/** The forms that open where `opens` matches. */
+export const formsOf = (w, opens) => [...w.matchAll(opens)].map(m => formAt(w, m.index))
+/** The loops that hold no loop, each as its own text. */
+export const innermostLoops = (w) => formsOf(w, /\(loop/g).filter(loop => loop.indexOf('(loop', 1) < 0)
+/** The loops that run several passes a round, in lanes. */
+export const stripsOf = (w) => formsOf(w, /\(loop \$\S*__simd_loop/g)
+/** The loops a strip's passes run side by side, each till its last lane is through: what a step of them does whatever
+ *  its lanes take, their arms left out. */
+export const orbitSteps = (w) => stripsOf(w).flatMap(strip => formsOf(strip, /\(loop \$\S*__nest/g)).map(loop => {
+  for (let k; (k = loop.indexOf('(then')) >= 0;) loop = loop.replace(formAt(loop, k), '')
+  return loop
+})
+/** Orbits in lanes: a lane that is through keeps its outcome in the arm it leaves by, and no step selects for it. */
+export const orbits = (w) => { const steps = orbitSteps(w); return steps.length > 0 && steps.every(step => !/v128\.bitselect/.test(step)) }
