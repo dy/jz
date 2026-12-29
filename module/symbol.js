@@ -137,7 +137,7 @@ export default (ctx) => {
     ctx.runtime.throws = true
     return ctx.core.throwCode(ERR.SYMBOL_EXHAUSTED)
   }
-  deps({ __sym_interned: ['__str_eq'], __sym_make: () => [exhausted()], __sym_string: ['__sym_described', '__str_concat'],
+  deps({ __sym_interned: ['__str_eq'], __sym_make: () => [exhausted()], __sym_string: ['__sym_described', '__str_concat_raw_fresh'],
     __sym_described: () => hostValueIngress() ? ['__ext_sym_desc'] : [] })
   wat('__sym_make', () => {
     const k = symbolSlotBits(ctx.runtime.atom.slots.size)
@@ -191,8 +191,8 @@ export default (ctx) => {
     (local.set $d (call $__sym_described (local.get $s)))
     (if (result i64) (i64.eq (local.get $d) (i64.const ${UNDEF_NAN}))
       (then ${none})
-      (else (i64.reinterpret_f64 (call $__str_concat
-        (i64.reinterpret_f64 (call $__str_concat ${open} (local.get $d))) ${close})))))`
+      (else (i64.reinterpret_f64 (call $__str_concat_raw_fresh
+        (i64.reinterpret_f64 (call $__str_concat_raw_fresh ${open} (local.get $d))) ${close})))))`
   })
 
   // The number a Symbol's identity reads as (its aux and offset, under 2^47 so

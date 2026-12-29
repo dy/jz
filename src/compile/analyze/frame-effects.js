@@ -124,6 +124,7 @@ import { K, tagOf, hasTag, tagsOf, valOf, core, kindOfVal, bitOf, NULL_BITS, NUM
 import { TO_PRIMITIVE, accessorName, holdsAccessors, runsImplicitly, runsHeldAccessor, runsConversion, runsNothing, primitiveKind, primitiveElements, mayBeTyped } from '../../evaluation-effects.js'
 import { ctx } from '../../ctx.js'
 import { frameRoots } from '../../function.js'
+import { TO_PRIMITIVE_METHODS } from '../../member-uses.js'
 import { viewsOn } from '../../../module/schema.js'
 import { TO_JSON } from '../emit/to-json.js'
 import { reachOn } from '../../../module/core/reach.js'
@@ -196,7 +197,7 @@ function rebinds(n, name) {
 // plus the numeric/string globals whose results are fresh values or scalars,
 // and the lane operations (module/simd.js), which compute on values wasm
 // holds outside the heap. `math.` is the prepared spelling of `Math.`.
-const PURE_CALLEES = /^(\uE000key|__to_property_key|__object_rest|Function|readStdin|process\.exit|(f32x4|f64x2|i32x4|v128)\.\w+|crypto\.(getRandomValues|randomUUID)|fs\.(readSync|writeSync)|Object\.(keys|values|entries|isFrozen|isSealed|isExtensible|freeze|seal|preventExtensions|create|getOwnPropertyDescriptor|getOwnPropertyNames|getPrototypeOf|hasOwn|is|fromEntries|groupBy)|Map\.groupBy|JSON\.(stringify|parse)|Array\.(isArray|of|from)|ArrayBuffer\.isView|((Int|Uint|Float|BigInt|BigUint)(8|16|32|64)(Clamped)?Array|Float16Array)\.(from|fromBase64|fromHex)|console\.\w+|[Mm]ath\.\w+|Number(\.\w+)?|String(\.\w+)?|Boolean|BigInt(\.\w+)?|Symbol(\.\w+)?|__sym_key|__sym_interned|__keys_own|__o_own|__o_linked|__opaque|__is_host|__re_make|__re_unit|__gen_mark|__tdz|__p_is|__p_cast|__p_plain|__escaping|__typed_apart|Atomics\.\w+|RegExp\.escape|Date\.now|performance\.now|isNaN|isFinite|parseInt|parseFloat|structuredClone|Date\.UTC|Date\.parse|atob|btoa|(en|de)codeURI(Component)?)$/
+const PURE_CALLEES = /^(\uE000key|__to_property_key|__object_rest|Function|readStdin|process\.exit|(f32x4|f64x2|i32x4|v128)\.\w+|crypto\.(getRandomValues|randomUUID)|fs\.(readSync|writeSync)|Object\.(keys|values|entries|isFrozen|isSealed|isExtensible|freeze|seal|preventExtensions|create|getOwnPropertyDescriptor|getOwnPropertyNames|getPrototypeOf|hasOwn|is|fromEntries|groupBy)|Map\.groupBy|JSON\.(stringify|parse)|Array\.(isArray|of|from)|ArrayBuffer\.isView|((Int|Uint|Float|BigInt|BigUint)(8|16|32|64)(Clamped)?Array|Float16Array)\.(from|fromBase64|fromHex)|console\.\w+|[Mm]ath\.\w+|Number(\.\w+)?|String(\.\w+)?|Boolean|BigInt(\.\w+)?|Symbol(\.\w+)?|__sym_key|__sym_interned|__keys_own|__o_own|__o_linked|__opaque|__is_host|__re_make|__re_unit|__gen_mark|__tdz|__p_is|__p_cast|__p_plain|__escaping|__typed_apart|__tp_date_value|__tp_(date|regex|error|typed)_string|Atomics\.\w+|RegExp\.escape|Date\.now|performance\.now|isNaN|isFinite|parseInt|parseFloat|structuredClone|Date\.UTC|Date\.parse|atob|btoa|(en|de)codeURI(Component)?)$/
 // Pure callees that read a literal's getters (module/schema.js viewsOn) while
 // they list its properties; JSON.stringify also calls toJSON (emit/to-json.js).
 const ENUMERATING = /^(__object_rest|Object\.(values|entries)|JSON\.stringify|structuredClone)$/
@@ -208,7 +209,7 @@ const runsGetters = (name) => (viewsOn() || holdsAccessors()) && ENUMERATING.tes
 const COLL_CURSOR = /^__(coll_(start|next|key|val)|slot_(open|get|new|val))$/
 
 // Callees whose result is a scalar: no allocation. A predicate's is a boolean.
-const SCALAR_CALLEES = /^((f32x4|f64x2|i32x4|v128)\.\w+|crypto\.getRandomValues|fs\.readSync|[Mm]ath\.\w+|Number(\.\w+)?|Boolean|isNaN|isFinite|parseInt|parseFloat|Date\.now|performance\.now|Array\.isArray|ArrayBuffer\.isView|Object\.(is|hasOwn|isFrozen|isSealed|isExtensible))$/
+const SCALAR_CALLEES = /^((f32x4|f64x2|i32x4|v128)\.\w+|crypto\.getRandomValues|fs\.readSync|[Mm]ath\.\w+|Number(\.\w+)?|Boolean|isNaN|isFinite|parseInt|parseFloat|Date\.now|performance\.now|__tp_date_value|Array\.isArray|ArrayBuffer\.isView|Object\.(is|hasOwn|isFrozen|isSealed|isExtensible))$/
 
 // Constructors whose instances are fresh storage with no user code run.
 const FRESH_CTORS = /^(Array|Object|Map|Set|WeakMap|WeakSet|Date|RegExp|Error|TypeError|RangeError|SyntaxError|ReferenceError|URIError|EvalError|TextEncoder|TextDecoder|String|Number|Boolean|ArrayBuffer|DataView|(Int|Uint|Float|BigInt|BigUint)(8|16|32|64)(Clamped)?Array|Float16Array)$/
@@ -246,8 +247,12 @@ const CALLBACK_METHODS = new Set(['forEach', 'map', 'filter', 'reduce', 'reduceR
 const callbackArg = (name) => name === 'Array.from' || name === 'Object.groupBy' || name === 'Map.groupBy' || TYPED_FROM.test(name) ? 1 : undefined
 const TYPED_FROM = /^((Int|Uint|Float|BigInt|BigUint)(8|16|32|64)(Clamped)?Array|Float16Array)\.from$/
 
+/** Whether some value may hold a conversion's method of its own, or answer one by a getter: a
+ *  converter calls what it reads there (emit/to-primitive.js), and nothing where none may. */
+const convertsByHeld = () => TO_PRIMITIVE_METHODS.some(m => ctx.summary?.mayOwn?.(m, K.ANY) !== false || ctx.transform.accessorNames?.has(m))
+
 // Pure callees that convert no argument.
-const NON_CONVERTING = /^(__object_rest|__keys_own|__o_own|__o_linked|__opaque|__is_host|__re_make|__re_unit|Array\.(isArray|of|from)|Object\.(is|getPrototypeOf|isFrozen|keys|values|entries|getOwnPropertyNames)|Boolean|Date\.now|performance\.now)$/
+const NON_CONVERTING = /^(__object_rest|__tp_date_value|__tp_(date|regex|typed)_string|__keys_own|__o_own|__o_linked|__opaque|__is_host|__re_make|__re_unit|Array\.(isArray|of|from)|Object\.(is|getPrototypeOf|isFrozen|keys|values|entries|getOwnPropertyNames)|Boolean|Date\.now|performance\.now)$/
 // Constructors that convert their arguments (a typed array each element of an array source).
 const CONVERTING_CTORS = /^(Date|String|Number|BigInt|(Int|Uint|Float|BigInt|BigUint)(8|16|32|64)(Clamped)?Array|Float16Array)$/
 const TYPED_CTORS = /^((Int|Uint|Float|BigInt|BigUint)(8|16|32|64)(Clamped)?Array|Float16Array)$/
@@ -979,7 +984,7 @@ function census(scopeView, roots, declRoots, params, typedParams = NO_NAMES, con
     if (isObjectLiteral(n) || op === '[' || op === 'strcat' || op === '__throw_method_receiver') allocates()
     if (op === '+' && !scalarKind(view, n)) allocates()   // a concatenation
     if (op === 'yield' || op === 'await') escape(op, SITE.ZERO, { suspends: true })   // the frame is suspended: what runs meanwhile allocates too
-    if (op === '__tp_call') unknownCall('conversion method')   // an own toString/valueOf closure (emit/to-primitive.js)
+    if (op === '__tp_call' && convertsByHeld()) unknownCall('conversion method')   // an own toString/valueOf closure (emit/to-primitive.js)
     if (runsConversion(view, n)) conversion()
     if (ASSIGN_OPS.has(op) || op === '++' || op === '--') {
       const target = n[1], val = n[2], plain = op === '='

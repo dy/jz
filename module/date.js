@@ -61,7 +61,7 @@ export default (ctx) => {
     __date_invalid_string: ['__alloc', '__mkstr'],
     __date_to_date_string: ['__mkstr', '__alloc', '__itoa', '__date_invalid_string', '__date_wd_name', '__date_mon_name', '__date_weekday', '__date_month_from_time', '__date_date_from_time', '__date_year_from_time', '__date_write2', '__date_write4'],
     __date_to_time_string: ['__mkstr', '__alloc', '__date_invalid_string', '__date_hour_from_time', '__date_min_from_time', '__date_sec_from_time', '__date_write2'],
-    __date_to_string: ['__date_to_date_string', '__date_to_time_string', '__date_invalid_string', '__str_concat', '__mkptr'],
+    __date_to_string: ['__date_to_date_string', '__date_to_time_string', '__date_invalid_string', '__str_concat_raw_fresh', '__mkptr'],
     __date_to_json: ['__date_to_iso_string'],
   })
 
@@ -485,11 +485,12 @@ export default (ctx) => {
 
   // ── toString ──────────────────────────────────────────────────────────────
   // Date.prototype.toString (21.4.4.41): DateString, a space, TimeString with
-  // the UTC zone jz dates live in.
+  // the UTC zone jz dates live in. (Joined by copies: a join in place is a store into what may
+  // be older, and every frame and loop around a conversion would keep its memory for it.)
   ctx.core.stdlib['__date_to_string'] = `(func $__date_to_string (param $t f64) (result f64)
     (if (f64.ne (local.get $t) (local.get $t)) (then (return (call $__date_invalid_string))))
-    (call $__str_concat
-      (i64.reinterpret_f64 (call $__str_concat
+    (call $__str_concat_raw_fresh
+      (i64.reinterpret_f64 (call $__str_concat_raw_fresh
         (i64.reinterpret_f64 (call $__date_to_date_string (local.get $t)))
         (i64.reinterpret_f64 (call $__mkptr (i32.const ${PTR.STRING}) (i32.const ${ssoAux(1)}) (i32.const 32)))))
       (i64.reinterpret_f64 (call $__date_to_time_string (local.get $t)))))`

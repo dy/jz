@@ -2582,6 +2582,25 @@ test('frame effects: a frame that could give nothing back is none, and memory st
   is([method('put'), method('read'), 'strict', 'more'].map(n => /esc_save|heap_save/.test(funcWat(text, n))), [false, false, false, false], 'no frame')
 })
 
+// A converter calls the method its value holds, a class's, and the builtins of the kinds beside them: where no value of the
+// program may hold one of its own, nothing it runs is unknown to the census; and the text of a date is joined by copies.
+test('frame effects: a loop over what the runtime converts gives back what the conversions made', () => {
+  const TEXT = `class Text { constructor(v) { this.v = v } valueOf() { const parts = [this.v, 'of', this.v + 1]; return parts.length + this.v } toString() { return ['t', this.v].join('-') } }`
+  for (const [what, kinds, body] of [
+    ['a text', `[new Text(1), new Date(7), new Text(5)]`, `String(l[i % 3]).length`],
+    ['a number', `[new Text(1), new Date(7), new Text(5), 3, '12']`, `l[i % 5] * 2`],
+    ['a comparison', `[new Text(1), new Date(7), new Text(5), 3, '12']`, `(l[i % 5] > l[(i + 1) % 5] ? 1 : 2)`],
+    ['a text of an error', `[new Text(1), new Error('a message'), new Text(5)]`, `('' + l[i % 3]).length`],
+  ]) {
+    const src = `${TEXT} const l = ${kinds}; export const f = (n) => { let s = 0; for (let i = 0; i < n; i++) s += ${body}; return s }`
+    for (const optimize of levels(2, 3, 'size', 'speed')) {
+      const { exports: m, memory } = jz(src, { optimize })
+      m.f(100000)
+      if (!belowOpt(2)) ok(memory.buffer.byteLength <= 2 << 20, `${what}: ${memory.buffer.byteLength} bytes, O${optimize}`)
+    }
+  }
+})
+
 // Results a function found and functions that make nothing of their own. Each helper makes storage in its frame
 // (`mk`, whose result is its own making) beside what it returns, so a frame that gives back what its caller
 // goes on to read is read after it.

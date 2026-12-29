@@ -1469,7 +1469,7 @@ export default (ctx) => {
   const hasMade = () => [...ctx.schema.regexSids.values()].some(([pattern]) => pattern === null)
   const stringWat = value => print(asI64(emit(['str', value])))
   const sidTest = sid => `(i64.eq (i64.and (local.get $obj) (i64.const ${OBJECT_SCHEMA_HI_MASK})) (i64.const ${objectSchemaGuardHex(sid)}))`
-  deps({ __regex_prop: () => ['__is_regexp', '__str_eq', '__is_str_key', ...(hasMade() ? ['__str_indexof'] : [])], __regex_string: () => hasMade() ? ['__str_concat'] : [], __throw_regex_readonly: ['__alloc_hdr', '__mkptr'] })
+  deps({ __regex_prop: () => ['__is_regexp', '__str_eq', '__is_str_key', ...(hasMade() ? ['__str_indexof'] : [])], __regex_string: () => hasMade() ? ['__str_concat_raw_fresh'] : [], __throw_regex_readonly: ['__alloc_hdr', '__mkptr'] })
   ctx.core.stdlib.__throw_regex_readonly = () => throwErrorWat(ctx, '__throw_regex_readonly', 'TypeError', 'Cannot set a getter-only RegExp property')
   // Every dynamic store and missed read asks; a receiver of another layout
   // (the common one) answers by its tag and schema bits before the key is read.
@@ -1482,7 +1482,7 @@ export default (ctx) => {
         `(if (call $__str_eq (local.get $key) ${stringWat(key)}) (then (return ${value})))`).join('\n')}))`).join('\n')}
     (i64.const ${TOMB_NAN}))`
   ctx.core.stdlib.__regex_string = () => `(func $__regex_string (param $obj i64) (result i64)
-    ${[...ctx.schema.regexSids].map(([sid, [pattern, flags]]) => `(if ${sidTest(sid)} (then (return ${pattern === null ? [stringWat('/'), madeSlot(' source'), stringWat('/'), madeSlot(' flags')].reduce((a, b) => `(i64.reinterpret_f64 (call $__str_concat ${a} ${b}))`)
+    ${[...ctx.schema.regexSids].map(([sid, [pattern, flags]]) => `(if ${sidTest(sid)} (then (return ${pattern === null ? [stringWat('/'), madeSlot(' source'), stringWat('/'), madeSlot(' flags')].reduce((a, b) => `(i64.reinterpret_f64 (call $__str_concat_raw_fresh ${a} ${b}))`)
       : stringWat('/' + sourceString(pattern) + '/' + flagString(flags))})))`).join('\n')}
     (i64.const ${TOMB_NAN}))`
   ctx.core.emit['//'] = (pattern, flags) => {
