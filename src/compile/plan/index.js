@@ -142,13 +142,12 @@ export default function plan(ast, profiler, summarize) {
   const aliases = optimized && ctx.transform.optimize.aliases === true
   // Whether a call's body, or a lambda's, was spliced into its caller.
   let spliced = false, lambdas = false
-  // A spliced call's statements are statements of its caller's lists, and its seams
-  // are names for one value: the bindings split, then each alias reads what it stands for.
+  // A spliced call's seams are names for one value: each alias reads what it stands for.
   // A parameter the spliced body writes is bound to the literal the site passed:
   // read where it still holds it, the body's tests of it are decided.
   const joinSeams = () => {
     if (constants) sweep('propagateConstants', propagateConstants)
-    if (aliases) { sweep('splitSplicedBindings', splitSplicedBindings); sweep('resolveAliases', resolveAliases) }
+    if (aliases) sweep('resolveAliases', resolveAliases)
   }
   // The settled program's facts, and whether the plan is done with it.
   let programFacts = null, settled = false
@@ -265,6 +264,10 @@ export default function plan(ast, profiler, summarize) {
       // taken. (Left standing in a try statement's body, such an arm was emitted for a receiver carried as a pointer.)
       resweep('foldKindTests', foldKindTests)
     },
+    // Each list split over the bindings it declares, their kinds known by now: one that holds an array or
+    // something else takes a version for each (prepare/split-bindings.js `versionRest`). Ahead of the inliners,
+    // which rename what they splice: of the names of a spliced list the summary knows nothing.
+    () => { if (aliases) sweep('splitSplicedBindings', splitSplicedBindings) },
     () => sweep('inlineHotInternalCalls', () => (spliced = inlineHotInternalCalls(facts(), ast))),
     joinSeams,
     // A spliced lambda carries the seams of the calls spliced into its body while

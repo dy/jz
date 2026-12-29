@@ -525,6 +525,43 @@ test('split bindings: a versioned cursor is bounded by an array its arm cannot s
   }
 })
 
+// A filter's memory that is a count or an array takes a version of the loops over it for the array.
+// The lists are split ahead of the inliners: a list spliced into its caller names bindings of its
+// own, of whose kinds the summary knows nothing yet, so at the speed tier, where this function is
+// spliced into the loop that calls it, each of its elements asked the runtime.
+test('split bindings: a function spliced into its caller keeps the versions of its lists', () => {
+  const src = `const avg = (data, p) => {
+      let ptr = p.ptr, mem = p.memory
+      if (ptr == null) { if (!mem) mem = 8; if (typeof mem === 'number') mem = new Array(mem).fill(0); ptr = p.ptr = 0; p.memory = mem }
+      const m = mem.length
+      let s = 0
+      for (let i = 0; i < data.length; i++) { s += data[i] - mem[ptr]; mem[ptr] = data[i]; ptr = (ptr + 1) % m; data[i] = s / m }
+      p.ptr = ptr
+      return data[data.length - 1]
+    }
+    export let f = (n) => {
+      const p = { memory: 5 }, d = new Float64Array(64)
+      for (let i = 0; i < d.length; i++) d[i] = i & 7
+      let r = 0
+      for (let k = 0; k < n; k++) r += avg(d, p)
+      return r
+    }`
+  const js = oracle(src).f
+  for (const optimize of levels(0, 2, 'size', 'speed')) for (const n of [0, 1, 7]) is(run(src, { optimize }).f(n), js(n), `O${optimize}: ${n} rounds`)
+  if (belowOpt(2)) return
+  // (the size tier copies no loop)
+  for (const level of levels(2, 'speed')) {
+    let quiet = 0
+    probeWalk(probeParse(src, level), n => {
+      if (n[0] !== 'loop') return
+      const ops = {}
+      for (const c of n.slice(1)) probeWalk(c, m => { ops[m[0]] = (ops[m[0]] ?? 0) + 1 })
+      if (!ops.loop && !ops.call && ops['f64.div'] && ops['f64.store'] >= 2) quiet++
+    })
+    ok(quiet > 0, `O${level}: the loop over the samples reads and writes the memory with no call`)
+  }
+})
+
 // A list keeps an empty statement where an earlier pass folded one away: a
 // conditional whose test the argument's kind decides, in a function spliced into
 // its caller (`if (typeof v === 'object') v.x = 'str'` called with a closure).

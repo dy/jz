@@ -301,8 +301,7 @@ export const aliasesIn = (f) => {
   return substitute(body, to)
 }
 
-/** Each list of each body split over the bindings it declares (prepare/split-bindings.js): a spliced
- *  call's statements are statements of its caller's lists. */
+/** Each list of each body split over the bindings it declares (prepare/split-bindings.js), by the summary's kinds. */
 export const splitSplicedBindings = () => {
   if (ctx.transform.optimize?.splitBindings === false) return false
   let changed = false
