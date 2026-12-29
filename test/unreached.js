@@ -71,6 +71,25 @@ test('unreached: a closure that reads a static alone is known apart from another
   for (const optimize of LEVELS) { const { f } = jz(src, { optimize }).exports; for (let i = 0; i < 4; i++) is(f(i), want(i), `O${optimize}, ${i}`) }
 })
 
+// `o.constructor` is the class of its object (ECMA-262 15.7.14 step 14.d); the read is written back as the member's call where it is called.
+test('unreached: a class read off its instance makes another, whatever way it is held', () => {
+  const src = `class C { constructor(n = 4) { this.n = n } twin(k) { return new this.constructor(k) } } class D extends C { }
+    class W { constructor(a, b, c, d, e, g, h, i, j, k) { this.n = a + b + c + d + e + g + h + i + j + (k ?? 0) } }
+    const read = (x) => x.constructor, one = (k) => k > 1 ? new C(3) : new D(3)
+    export const called = (k) => new (one(k)).constructor(k).n
+    export const bare = () => { const a = new D(3), b = new a.constructor(); return b.n + (b instanceof D ? 10 : 0) }
+    export const listed = (k) => { const l = [one(k), one(1)]; return l.map((o) => new o.constructor(k).n + (new o.constructor() instanceof D ? 10 : 0)).join() }
+    export const passed = (k) => { const a = one(k), K = read(a); return new K(7).n + new (read(a))(8).n + (read(a) === C ? 100 : 0) }
+    export const spread = (k) => { const a = one(k), q = [k, 2]; return new a.constructor(...q).n }
+    export const inside = (k) => one(k).twin(k + 1).twin().n
+    export const wide = () => { const w = new W(1, 2, 3, 4, 5, 6, 7, 8, 9, 10), v = new w.constructor(1, 1, 1, 1, 1, 1, 1, 1, 1); return w.n * 100 + v.n }`
+  const want = oracle(src)
+  for (const optimize of LEVELS) {
+    const got = jz(src, { optimize }).exports
+    for (const name of Object.keys(want)) for (const k of [1, 5]) is(got[name](k), want[name](k), `${name}(${k}), O${optimize}`)
+  }
+})
+
 test('unreached: a test of a class nothing makes is false, and one of a class made anywhere is asked', () => {
   const src = `class A { constructor() { this.v = 1 } } class B extends A { constructor() { super(); this.w = 2 } } class C { constructor() { this.v = 3 } }
     class M extends Map { } class E extends Error { } class N { }

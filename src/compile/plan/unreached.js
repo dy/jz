@@ -9,19 +9,24 @@
  * function around it declares, each making of it is another value, and a method's bound form answers `instanceof` as the
  * method does (ast.js trapBody).
  *
+ * A read of `constructor` answers the class itself (jzify/classes.js), where a method's bound form calls the method: no
+ * call of the member shows until the plan writes one of a read that is called (`new a.constructor(…)`), so the member
+ * stands while a read of it runs.
+ *
  * The compiler's own modules (`jz:…`, sig.std) stand as they are: the summary follows some of them by what they answer
  * and walks no body of theirs (an iterator's record, summary/index.js `iterSite`).
  *
  * @module compile/plan/unreached
  */
 import { ctx } from '../../ctx.js'
-import { BIND, collectAllBoundNames, trapBody, trapValue } from '../../ast.js'
+import { BIND, CLASS_T, collectAllBoundNames, trapBody, trapValue } from '../../ast.js'
 import { findFreeVars } from '../analyze-scans.js'
 import { invalidateRewrittenBody, setFuncBody } from '../analyze/body-facts.js'
 
 const isArr = Array.isArray
 const isTrap = (body) => trapValue(body) !== undefined
 const UNDEF = () => [, undefined]
+const CONSTRUCTOR = CLASS_T + 'constructor'
 /** The trap in place of the body of a closure made in `f`. `declared` holds the names `f` and what it makes declare. */
 const trapOf = (arrow, f, declared) => {
   const read = []
@@ -59,7 +64,7 @@ export const dropUnreached = () => {
   const namesOf = (f) => named === f ? names : (named = f, names = collectAllBoundNames(f.body, new Set(f.sig?.params?.map(p => p.name))))
   for (const f of ctx.funcs.list) {
     if (!f.body || f.raw || isTrap(f.body)) continue
-    if (summary.unreached(f.name)) {
+    if (summary.unreached(f.name) && !(f.name.endsWith(CONSTRUCTOR) && summary.reaches(f.name + BIND))) {
       if (f.defaults) for (const p of Object.keys(f.defaults)) f.defaults[p] = UNDEF()
       setFuncBody(f, trapBody())
       changed = true
