@@ -72,7 +72,7 @@ import {
 } from '../wat/assemble.js'
 import { link } from '../link/index.js'
 import { summarize, K, hasTag, tagOf, tagsOf, paramOf, UNKNOWN } from '../summary/index.js'
-import { bitOf, NULL_BITS, ANY } from '../summary/kind.js'
+import { bitOf, holdsNoHeap, ANY } from '../summary/kind.js'
 import { unboundedPresent } from '../summary/contract.js'
 import { synthesizeClassDispatchers, synthesizeClassExports, hostClassTable } from './emit/class-dispatch.js'
 import { synthesizeToPrimitive } from './emit/to-primitive.js'
@@ -1153,11 +1153,6 @@ export function assemble(ast, profiler) {
   // allocation escape, so a caller cannot rewind over a call to it.
   // Threads sharing one heap pointer (sharedMemory) cannot rewind: one thread's
   // restore would discard every other thread's allocations.
-  // A kind that holds no heap value: numbers, booleans, null and undefined
-  // (the result of a function that returns nothing). An empty kind is no
-  // proof: the summary saw no value reach it (a function it only met as a value).
-  const SCALAR_TAGS = bitOf(K.NUMBER) | bitOf(K.BOOL) | NULL_BITS
-  const holdsNoHeap = (k) => k != null && tagsOf(k) !== 0 && (tagsOf(k) & ~SCALAR_TAGS) === 0
   // `unsafe`: the frames no call of which restores, nor a caller's that calls
   // them on every call; `keeps`: those whose own frame never restores, a
   // caller's may; `conditional`: those that run code lowering the escape flag,

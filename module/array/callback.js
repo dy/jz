@@ -23,11 +23,11 @@ import { withControlFrame } from '../../src/compile/flow-state.js'
 import { valTypeOf } from '../../src/kind.js'
 import { typedCtorElemValType } from '../../src/kind-traits.js'
 import { plannedTypedStorageCtor } from '../../src/compile/typed-storage-plan.js'
-import { extractParams, isReassigned, isUndefinedLiteral, refsName, REFS_IN_EXPR, T, walkAst } from '../../src/ast.js'
+import { extractParams, isReassigned, isUndefinedLiteral, refsName, REFS_IN_EXPR, some, T, walkAst } from '../../src/ast.js'
 import { VAL, lookupValType } from '../../src/reps.js'
 import { ctx, PTR } from '../../src/ctx.js'
 import { valOf as summaryValOf } from '../../src/summary/index.js'
-import { BIGINT, isNullable } from '../../src/summary/kind.js'
+import { BIGINT, holdsNoHeap, isNullable } from '../../src/summary/kind.js'
 import { typedStorageNameCtor } from '../../src/typed-context.js'
 import { heldThroughCalls } from '../../src/type/loop-versioning.js'
 import { idxKey, preservesLoopBounds } from '../../src/type/canonical-bounds.js'
@@ -209,13 +209,16 @@ export function makeCallback(fn, argReps, elem = null, thisArg, index = elem ? e
       // (nothing it runs makes an array shorter: the walk asks its length once)
       const kept = preservesLoopBounds(body, ctx.summary?.at(ctx.func.current), [])
       let inside = false
+      const round = roundFrame(fn)
       // `produce` makes of the body's value what the walk wants of it; null: its
-      // statements alone, the value dropped.
-      const inline = (argExprs, produce, sunk = false) => {
+      // statements alone, the value dropped. `put`: the statements the walk makes of
+      // it; `bare`: what `produce` makes names no heap storage, whatever the value.
+      const inline = (argExprs, produce, put = null, bare = false) => {
+          const gives = round !== null && (!produce || bare || round.value)
           const stmts = []
           const mapping = new Map()
           const freshNames = [], words = new Map()
-          const view = ctx.summary?.at(ctx.func.current), held = [], overlaid = []
+          const view = ctx.summary?.at(ctx.func.current), aliased = [], overlaid = []
           for (let i = 0; i < raw.length; i++) {
             if (!usedParams[i]) { freshNames.push(null); continue }  // skip dead local + arg evaluation
             // An argument a local already holds is the parameter: the body reads
@@ -226,7 +229,7 @@ export function makeCallback(fn, argReps, elem = null, thisArg, index = elem ? e
             if (local && view?.aliasParam(local, fn[1], raw[i])) {
               mapping.set(raw[i], local)
               freshNames.push(null)
-              held.push(local)
+              aliased.push(local)
               const val = argReps?.[i]?.val
               if (val) { overlaid.push([local, ctx.func.localValTypesOverlay.get(local)]); ctx.func.localValTypesOverlay.set(local, val) }
               continue
@@ -261,15 +264,15 @@ export function makeCallback(fn, argReps, elem = null, thisArg, index = elem ? e
           if (view) for (let i = 0; i < raw.length; i++) {
             const t = freshNames[i]
             if (!t) continue
-            if (view.aliasParam(t, fn[1], raw[i])) held.push(t)
-            else if (elem?.index === i) { view.alias(t, elem.expr, false); held.push(t) }
+            if (view.aliasParam(t, fn[1], raw[i])) aliased.push(t)
+            else if (elem?.index === i) { view.alias(t, elem.expr, false); aliased.push(t) }
           }
           for (const name of declared) {
             if (!ctx.func.locals.has(name)) ctx.func.locals.set(name, 'f64')
-            if (view?.aliasDeclared(name, fn[1] ?? fn[2])) held.push(name)
+            if (view?.aliasDeclared(name, fn[1] ?? fn[2])) aliased.push(name)
             if (ctx.plans.bigint) mintsBigint(name, own?.bindingKindOf(name) !== BIGINT)
           }
-          let effects = [], result
+          let effects = [], result, held = null
           const bounds = ctx.types.assumedBounds
           if (inside) {
             ctx.types.assumedBounds = new Map(bounds ?? [])
@@ -278,20 +281,38 @@ export function makeCallback(fn, argReps, elem = null, thisArg, index = elem ? e
           try {
             // (a frame on the control stack: the body, its value too, runs once a round, as a loop body's does)
             withControlFrame({ brk: null, repeats: true, bodyNode: fn }, () => withRefinements(words, null, () => {
-              const sink = v => { result = produce ? produce(v) : value == null ? [] : emitVoid(v); return [] }
+              const sink = v => {
+                let got = produce ? produce(v) : value == null ? [] : emitVoid(v)
+                if (gives && produce) {
+                  const ty = got.type ?? 'f64', name = ty === 'i32' ? tempI32('cbv') : temp('cbv')
+                  held = ['local.set', `$${name}`, got]
+                  got = passedOn(got, () => typed(['local.get', `$${name}`], ty), true)
+                }
+                result = put ? put(v, got) : got
+                return []
+              }
               const v = value == null ? [null, undefined] : substExpr(value, mapping)
               if (run.length) effects = emitVoid(['{}', [';', ...run.map(s => substExpr(s, mapping))]], v, sink)
               else sink(v)
             }))
           } finally {
             ctx.types.assumedBounds = bounds
-            for (const t of held.reverse()) view.unalias(t)
+            for (const t of aliased.reverse()) view.unalias(t)
             for (const [t, was] of overlaid.reverse()) { if (was === undefined) ctx.func.localValTypesOverlay.delete(t); else ctx.func.localValTypesOverlay.set(t, was) }
           }
-          if (!produce || sunk) return [...stmts, ...effects, ...result]
+          let steps = [...stmts, ...effects, ...(held ? [held] : []), ...(produce ? [] : result)]
+          // (a round that gives back what it made is a block, its value in a local past the block's end:
+          // optimize/loop-rewind.js saves the heap's top as it is entered and restores it there)
+          if (gives && steps.some(calls)) {
+            const label = `$cbr${ctx.func.uniq++}`
+            ;(ctx.func.loopRewinds ??= new Set()).add(label)
+            steps = [['block', label, ...steps]]
+          }
+          if (!produce) return steps
+          if (put) return [...steps, ...result]
           // Preserve i32 result type so callers (truthyIR, etc.) can skip f64↔i32 round-trips.
           // (with every fact of it: a bare pointer's kind and class, a word's sign, a BigInt's carrier)
-          return passedOn(result, v => { const ty = v.type ?? 'f64'; return typed(['block', ['result', ty], ...stmts, ...effects, v], ty) }, true)
+          return passedOn(result, v => { const ty = v.type ?? 'f64'; return typed(['block', ['result', ty], ...steps, v], ty) }, true)
       }
       return {
         setup: thisArg === undefined ? ['nop'] : ['drop', asF64(storedValue(thisArg))],
@@ -301,10 +322,10 @@ export function makeCallback(fn, argReps, elem = null, thisArg, index = elem ? e
         kept,
         inside: rounds => { inside = true; try { return rounds() } finally { inside = false } },
         stored: (argExprs) => inline(argExprs, storedValue),
-        test: (argExprs) => inline(argExprs, toBool),
-        num: (argExprs) => inline(argExprs, node => numberOf(node, emit(node))),
+        test: (argExprs) => inline(argExprs, toBool, null, true),
+        num: (argExprs) => inline(argExprs, node => numberOf(node, emit(node)), null, true),
         run: (argExprs) => inline(argExprs, null),
-        into: (argExprs, put) => inline(argExprs, node => put(node, emit(node)), true),
+        into: (argExprs, put) => inline(argExprs, node => emit(node), put),
       }
     }
   }
@@ -312,6 +333,18 @@ export function makeCallback(fn, argReps, elem = null, thisArg, index = elem ? e
   // result already crosses its ABI in the store's form.
   return captureCallback(fn, undefined, thisArg)
 }
+
+/** Whether a round of the arrow gives back what it makes: its own census (compile/analyze/frame-effects.js)
+ *  finds that it allocates and lets nothing escape. A call of it would be a frame that restores
+ *  (optimize/arena-rewind.js); run in the walk its round is one. `value`: its value, which outlives the
+ *  round, names no heap storage. */
+const roundFrame = (fn) => {
+  const cfg = ctx.transform.optimize, id = ctx.summary?.closureIdOfBody(fn[2])
+  if (ctx.memory.atomic || !cfg || cfg.arenaRewind === false || id === undefined) return null
+  const f = ctx.plans.closureFrames?.get(id)
+  return f?.allocates && !f.flagged && !f.unsited && !f.arenaUnsafe && !f.keeps ? { value: holdsNoHeap(ctx.summary.closureResultOf(id)) } : null
+}
+const calls = (ir) => some(ir, n => n[0] === 'call' || n[0] === 'call_indirect')
 
 /** The element a callback's parameter `index` receives: a read of `arr` at a
  *  position the summary does not know, which is every element's kind. */

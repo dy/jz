@@ -16,6 +16,9 @@
  * loop the vectorizer lifted keeps its label with a numeric body, where
  * the link pass drops the marker for want of an allocation.
  *
+ * A callback run in the walk that calls it (module/array/callback.js) is a round of its own: a
+ * labelled block, whatever else the walk's loop does, saved as it is entered and restored at its end.
+ *
  * @module optimize/loop-rewind
  */
 import { HEAP } from '../../layout.js'
@@ -28,7 +31,8 @@ const written = (label) => typeof label === 'string' ? label.replace(/(?:\.f\d+)
 
 /**
  * @param funcs    emitted function arrays
- * @param owners   Map of function name (`$name`) → Set of its loop labels (`['loop', label, ...body]`) to rewind
+ * @param owners   Map of function name (`$name`) → Set of the labels to rewind: its loops' (`['loop', label, ...body]`)
+ *                 and its rounds' (`['block', label, ...body]`)
  * @param facts    whether the memory is shared, the module's globals, and the
  *                 loops that allocate nothing as optimized (quietOptimizedLoops)
  * A module with no allocator declares no heap pointer (the stdlib pull
@@ -58,6 +62,12 @@ export function insertLoopRewinds(funcs, owners, { shared, globals, quietLoops }
           loopNode.splice(2, 0, restore(name))
           list.splice(i, 0, save(name))
           i++
+        }
+        else if (loopNode === null && n[0] === 'block' && labels.has(written(n[1]))) {
+          const name = `$${MARK}lrw${id++}`
+          locals.push(['local', name, 'i32'])
+          n.splice(2, 0, save(name))
+          n.push(restore(name))
         }
         visit(n, 1)
       }

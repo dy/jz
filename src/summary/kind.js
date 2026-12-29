@@ -52,6 +52,9 @@ export const tagOf = k => { const m = k & TAGS_NOT_NULL; return m === 0 ? (k & b
 export const paramOf = k => k & UNKNOWN
 /** One non-nullish tag beside presence. ANY itself does not prove a payload. */
 export const isNullable = k => (k & NULL_BITS) !== 0 && (k & TAGS_NOT_NULL) !== 0 && tagOf(k) !== K.ANY
+/** Whether a value of this kind names no heap storage: a number, a Boolean, null or undefined. An empty
+ *  kind is no proof: the solve saw no value reach it (a function it only met as a value). */
+export const holdsNoHeap = k => k != null && (k & TAGS) !== 0 && (k & TAGS & ~(bitOf(K.NUMBER) | bitOf(K.BOOL) | NULL_BITS)) === 0
 /** No value at all: what the kind describes is missing wherever it is read (a position its
  *  literal left empty, an index past a fixed length, `undefined` itself). */
 export const onlyMissing = k => (k & NULL_BITS) !== 0 && (k & TAGS_NOT_NULL) === 0

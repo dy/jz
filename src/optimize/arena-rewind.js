@@ -872,8 +872,10 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
     const drop = (id) => { const p = parents.get(id); if (p !== undefined) remove(p, id); else if (bodyChildren.has(id)) remove(f, id) }
     const keepLocals = new Set()
     for (const r of restores) {
+      // (the loop it restores at each round, or the block of a callback's round, which holds the save too)
+      const saved = (id) => { for (let c = T.a[id]; c !== NONE; c = T.next[c]) if (opText(c) === 'local.set' && text(T.a[c]) === text(T.a[T.next[T.a[r]]])) return true; return false }
       let loopNode = parents.get(r)
-      while (loopNode !== undefined && opText(loopNode) !== 'loop') loopNode = parents.get(loopNode)
+      while (loopNode !== undefined && opText(loopNode) !== 'loop' && !saved(loopNode)) loopNode = parents.get(loopNode)
       const tape = rec == null || loopNode === undefined ? null : tapeUnsafeIn(rec, loopNode)
       const carried = rec != null && loopNode !== undefined && tape === null ? carriedIn(loopNode, types) : null
       const keep = rec != null && loopNode !== undefined && tape === null && carried !== null && allocatesIn(loopNode)
