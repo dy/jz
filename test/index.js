@@ -134,6 +134,7 @@ const TESTS = [
   'bigint-boundary',
   'reachability',
   'unreached',
+  'held-atoms',
   'reachability-mutants',
   'self-families',
   'interval-proof',

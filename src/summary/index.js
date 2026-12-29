@@ -5919,22 +5919,30 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
   // `{ k: v, … }` of plain keys: no spread, no computed key, no accessor.
   const objectLiteral = (n) => { for (let i = 1; i < n.length; i++) { const p = n[i]; if (typeof p !== 'string' && !(Array.isArray(p) && p[0] === ':' && typeof p[1] === 'string')) return false } return n.length > 1 }
   const fieldOf = (lit, prop) => { for (let i = 1; i < lit.length; i++) { const p = lit[i]; if (Array.isArray(p) && p[0] === ':' && p[1] === prop) return p[2]; if (p === prop) return p } return undefined }
-  const staticValue = (scope, node, seen = null) => {
+  // What `read(scope, expression, seen)` makes of the expression `node` stands for: through names of one definition
+  // and the fields of literals held for good; null where a name on the way has another.
+  const atDefinition = (scope, node, read, seen = null) => {
     if (typeof node === 'string') {
       const key = keyOf(node, scope), def = definitions[key]
       if (!def || seen?.has(key)) return null
       ;(seen ??= new Set()).add(key)
-      return staticValue(def[0], def[1], seen)
+      return atDefinition(def[0], def[1], read, seen)
     }
     // a field of a literal held for good is what the literal wrote there
     if (Array.isArray(node) && node[0] === '.' && typeof node[1] === 'string' && typeof node[2] === 'string') {
       const lit = heldLiteral(node[1]), field = lit === null ? undefined : fieldOf(lit, node[2])
-      return field === undefined ? null : staticValue(MODULE, field, seen)
+      return field === undefined ? null : atDefinition(MODULE, field, read, seen)
     }
+    return read(scope, node, seen)
+  }
+  const staticValue = (scope, node, seen = null) => atDefinition(scope, node, numberOf, seen)
+  const numberOf = (scope, node, seen) => {
     // an exact function of `Math` over numbers held for good (`PI32 = Math.fround(3.14…)`)
     if (Array.isArray(node) && node[0] === '()' && node.length === 3 && EXACT_MATH.has(node[1])) return staticMathValue(scope, node, seen)
     return Array.isArray(node) && node[0] == null ? node[1] : typeof node === 'number' ? node : null
   }
+  // (null, undefined or a truth value: the literal's node)
+  const atomOf = (_, node) => Array.isArray(node) && node.length === 2 && (node[0] === 'bool' || node[0] == null && (node[1] == null || typeof node[1] === 'boolean')) ? node : null
   // Only this branch needs an argument callback's captured scope and visited names.
   const staticMathValue = (scope, node, seen) => {
     const args = Array.isArray(node[2]) && node[2][0] === ',' ? node[2].slice(1) : [node[2]]
@@ -5946,10 +5954,13 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
   // own among them: a first round that cannot bound a loop, an index or a call's
   // argument by the name joins an absent that never leaves.
   // Any number a name holds for good is what a module name's reads fold to (compile/plan/scope.js).
-  const held = new Map()
+  // A name that holds null, undefined or a truth value for good is read as that literal (compile/plan/held-atoms.js).
+  const held = new Map(), heldAtoms = new Map()
   for (const [name, keys] of nameKeys) {
     const def = typeof keys === 'number' ? definitions[keys] : null
     if (!def) continue
+    const atom = atDefinition(def[0], def[1], atomOf)
+    if (atom !== null) { heldAtoms.set(name, atom); continue }
     const v = staticValue(def[0], def[1])
     if (Number.isInteger(v)) ints.set(name, v)
     if (typeof v === 'number') held.set(name, v)
@@ -7148,7 +7159,7 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
     hostClosures,
     loose: false, hostUnseen: false, // `hostUnseen`, at the freeze below
     mapKeys, heldKeys, absentStored,
-    held, recast,
+    held, heldAtoms, recast,
     boolKeys, storeBits, paramKeys, fnAssigned, dictGlobals,
     cellTags: 0,       // the tags of the containers the program makes, at the freeze below
     contracts: null,   // the result contracts, built at the freeze below

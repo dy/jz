@@ -1225,6 +1225,8 @@ export function summaryQueries(facts, internal = false) {
     holdsKind: tag => hasTag(kindUnion, tag),
     // The names that hold one number for good: name → the number.
     held: facts.held,
+    /** name → the literal it holds for good, null, undefined or a truth value (index.js `heldAtoms`). */
+    heldAtoms: facts.heldAtoms,
     // Whether dictionaries are all the module's binding `name` holds: each is allocated as one and read as one.
     dictGlobal: name => facts.dictGlobals.has(name),
     // The names a builtin stores into its target object (`Object.assign`).

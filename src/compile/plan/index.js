@@ -60,6 +60,7 @@ import { peelClampedStencil } from '../peel-stencil.js'
 import { carryRecurrences, unrollRecurrences } from '../loop-recurrence.js'
 import { versionIntegralLoops } from './integral-loops.js'
 import { promoteModuleScalars } from './module-scalars.js'
+import { holdAtoms } from './held-atoms.js'
 import { strengthReduceLoopDivMod } from '../loop-divmod.js'
 import { jamLoopItems } from '../loop-jam.js'
 import { forwardConditions } from './forward-conditions.js'
@@ -153,8 +154,12 @@ export default function plan(ast, profiler, summarize) {
   const typeExports = (open) => t('applyExportTypedArrayAbi', () => applyExportTypedArrayAbi(programFacts.paramReps, programFacts.callSites, programFacts.programIndex.addressTaken, open))
 
   const steps = [
-    // What nothing runs is no part of the program the steps below read.
-    () => resweep('dropUnreached', dropUnreached),
+    // What nothing runs is no part of the program the steps below read, and a name that
+    // holds null or a truth value for good is that literal where it is read.
+    () => {
+      const dropped = sweep('dropUnreached', dropUnreached)
+      if (sweep('holdAtoms', () => holdAtoms(ast)) || dropped) look()
+    },
     () => t('seedBigints', () => seedBigints(ast)),
     // The module globals' kinds are the summary's, whole-program from the start:
     // a NUMBER global reaches inferModuleIntGlobals's candidacy below.
