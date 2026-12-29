@@ -533,9 +533,11 @@ export const registerReach = () => {
 export const registerIterRelease = () => {
   const heap = ctx.memory.shared ? `(i32.load (i32.const ${HEAP.PTR_ADDR}))` : '(global.get $__heap)'
   const setHeap = (v) => ctx.memory.shared ? `(i32.store (i32.const ${HEAP.PTR_ADDR}) ${v})` : `(global.set $__heap ${v})`
+  // (what an enumeration cache names may go with the iteration: its epoch moves, as at a reset)
   ctx.core.stdlib['__iter_release'] = () => `(func $__iter_release (param $mark i32) (result i32)
     (local $top i32)
     (if (i32.eq (global.get $__base) (i32.const -1)) (then (return ${heap})))
+    ${ctx.runtime.enumcConsumed ? '(global.set $__enumc_epoch (i32.add (global.get $__enumc_epoch) (i32.const 1)))' : ''}
     (if (i32.ge_u (global.get $__esc) (local.get $mark))
       (then ${DBG_POISON ? `(memory.fill (local.get $mark) (i32.const 255) (i32.sub ${heap} (local.get $mark)))` : ''} ${setHeap('(local.get $mark)')} ${ctx.plans.logSites ? '(call $__root_drop (local.get $mark))' : ''} (return (local.get $mark))))
     (local.set $top (call $__survive (local.get $mark)))

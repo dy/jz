@@ -938,3 +938,21 @@ test('call release: a body two closures share keeps what either of them hands ou
     for (const optimize of levels(1, 2, 'size', 'speed')) { const { f } = jz(src, { optimize }).exports; for (const n of [2, 5]) is(f(n), js.f(n), `${name} by ${how}, ${first} first, O${optimize}: f(${n})`) }
   }
 })
+
+// `for (k in d)` reads the list of keys it made back by the table's address and size (module/core.js `__hash_keys_ro`): the
+// next call's table stands where the last one's did, and at levels 0 and 1, where no frame gives a call's memory back and the
+// host does, it was answered with the freed list. The module hands the host the caches' epoch to move (`__jz_enumc`).
+test('call release: a table listed in one call of the host and another in the next are each listed by their own keys', () => {
+  const own = "const d = {}; for (let i = 0; i < n; i++) d['k' + (at + i)] = at + i;"
+  const LISTED = {
+    'a number': `export const f = (n, at) => { ${own} let s = 0; for (const k in d) s += d[k]; return s }`, 'a text': `export const f = (n, at) => { ${own} let s = ''; for (const k in d) s += k + d[k]; return s }`,
+    'a Boolean': `export const f = (n, at) => { ${own} let ok = true; for (const k in d) if (d[k] < at) ok = false; for (const k in d) if (d[k] === undefined) ok = false; return ok }`,
+    'by a held function': `const H = [(d) => { let s = 0; for (const k in d) s += d[k]; return s }, (d) => 1]; export const f = (n, at) => { ${own} return H[n > 0 ? 0 : 1](d) }`,
+  }
+  for (const [name, src] of Object.entries(LISTED)) for (const optimize of levels(0, 1, 2, 'size', 'speed')) {
+    const js = oracle(src), { exports, memory } = jz(src, { optimize })
+    for (const [n, at] of [[3, 0], [3, 10], [3, 5], [40, 0], [40, 100]]) is(exports.f(n, at), js.f(n, at), `${name}, O${optimize}: f(${n}, ${at})`)
+    memory.reset()
+    is(exports.f(40, 300), js.f(40, 300), `${name}, O${optimize}: after a reset`)
+  }
+})

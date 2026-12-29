@@ -1171,7 +1171,7 @@ export const wrap = (src, state) => {
       if (typeof exports[name] === 'function') Object.defineProperty(exports, name, { get: exports[name], enumerable: true, configurable: false })
     return exports
   }
-  const esc = realInst.exports.__jz_esc, setBase = realInst.exports.__jz_base, survive = realInst.exports.__jz_survive
+  const esc = realInst.exports.__jz_esc, setBase = realInst.exports.__jz_base, survive = realInst.exports.__jz_survive, lists = realInst.exports.__jz_enumc
   const compact = realInst.exports.__jz_compact, pinGlobal = realInst.exports.__jz_pin, cost = realInst.exports.__jz_g_cost, viewed = realInst.exports.__jz_viewed
   const mem = state?.mem ?? bind(src)
   // The module's pin (module/core/compact.js `__jz_pin`): the heap below the
@@ -1679,14 +1679,16 @@ export const wrap = (src, state) => {
       return out
     } finally { mem.above = above; mem.held = held }
   }
+  // The heap back to `top`: a list of keys the module's caches name may lie in what goes, so their epoch moves.
+  const giveBack = (top) => { mem.setTop(top); if (lists) lists.value = lists.value + 1 | 0 }
   const leave = (mark, release, flag, returned) => {
     const escaped = flag && (!esc || (esc.value >>> 0) < mark.top || !returned), held = mark.held === true
     if (release && !mem.kept && !escaped && !held) {
       if (POISON && mem.top() > mark.top) new Uint8Array(mem.buffer, mark.top, mem.top() - mark.top).fill(255)
-      mem.setTop(mark.top)
+      giveBack(mark.top)
     }
     // a call that ran an escape keeps what the escape reaches: the module walks from what it wrote into
-    else if (release && !mem.kept && !held && returned && survive && mark.base === NO_MARK) mem.setTop(survive(mark.top) >>> 0)
+    else if (release && !mem.kept && !held && returned && survive && mark.base === NO_MARK) giveBack(survive(mark.top) >>> 0)
     mem.kept = mark.kept || !release || escaped || held || mem.kept
     if (flag && esc && mark.esc < (esc.value >>> 0)) esc.value = mark.esc | 0
     if (setBase && mark.base !== null) setBase(mark.base | 0)

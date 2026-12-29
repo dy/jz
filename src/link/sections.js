@@ -146,7 +146,10 @@ export function schemaSections(root, { schemas, fieldContracts, namedUses, error
  *  it stood before it copied their arguments in (interop.js); `flag` names
  *  those whose frames may run an escape, released only when the call left
  *  the escape flag at or above that mark: the module then exports the flag
- *  as `__esc`; `host` those that allocate and release nothing by themselves.
+ *  as `__esc`; `host` those that allocate and release nothing by themselves:
+ *  where one lists an object's keys the module exports the epoch of its caches
+ *  of them as `__enumc`, which the host moves as it releases (what a cache names
+ *  may lie in the heap given back, as with a frame of the module's own).
  *  A call of any other whose arguments are all numbers leaves the host
  *  nothing to release, and crosses as it is. A module that asks stored values whether a running call made
  *  them exports `__base`, which sets the outermost frame's mark: the host
@@ -245,7 +248,7 @@ function rawExports(root, { marshalled, userGlobals, heapAddr }) {
   return raw
 }
 
-export function releaseSection(root, { releasable, flagged: conditional, rewound, allocates }, exportInner, asked, numberResult, boundary) {
+export function releaseSection(root, { releasable, flagged: conditional, rewound, allocates, lists }, exportInner, asked, numberResult, boundary) {
   const GLOBAL = intern('global'), FUNC = intern('func'), GLOBAL_SET = intern('global.set'), declared = new Set()
   for (let c = T.a[root]; c !== NONE; c = T.next[c]) if (T.op[c] === GLOBAL || T.op[c] === FUNC) declared.add(text(T.a[c]))
   // The mark leaves all ones only where a frame of the module saves its own or
@@ -302,9 +305,7 @@ export function releaseSection(root, { releasable, flagged: conditional, rewound
   const c = push(root, node(intern('@custom')))
   push(c, str('"jz:release"'))
   push(c, bytes([...utf8.encode(JSON.stringify({ ...(release.length && { release }), ...(flag.length && { flag }), ...(host.length && { host }), ...(ask.length && { ask }), ...(number.length && { number }), ...(raw.length && { raw }) }))]))
-  if (flag.length && declared.has('$__esc')) {
-    const e = push(root, node(intern('export')))
-    push(e, str('"__jz_esc"'))
-    push(push(e, node(GLOBAL)), str('$__esc'))
-  }
+  const hand = (as, global) => { const e = push(root, node(intern('export'))); push(e, str(as)); push(push(e, node(GLOBAL)), str(global)) }
+  if (flag.length && declared.has('$__esc')) hand('"__jz_esc"', '$__esc')
+  if (declared.has('$__enumc_epoch') && host.some(name => lists(exportInner.get(name)))) hand('"__jz_enumc"', '$__enumc_epoch')
 }

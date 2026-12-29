@@ -98,6 +98,35 @@ test('round memory: what the runtime files beside a value made in the round goes
   for (const [name, b] of Object.entries(FILED)) still(name, `const K = ['zero', '1', 'two']\nexport const f = (n) => { ${rounds(b)} }`)
 })
 
+// `for (k in d)` reads the list of keys it made back by the table's address, while the caches' epoch stands: a round that
+// gives its memory back gives the list back, and moves the epoch, whichever way it gives it back (the whole population is
+// test/listed-tables-population.js).
+test('round memory: a table listed in one round and another in the next are each listed by their own keys', () => {
+  const MK = "const mk = (r, n) => { const d = {}; for (let i = 0; i < n; i++) d['k' + (i + r * n)] = i + 1; return d }\n", KEPT = 'const kept = []\n'
+  const own = "const d = {}; for (let i = 0; i < n; i++) d['k' + (i + r * n)] = i + 1;", list = 'for (const k in d) s += d[k];', hand = 'if (r % 4 === 3) kept.push({ r, n });'
+  const LISTED = {
+    'outright, a literal filled': `export const f = (n) => { let s = 0; for (let r = 0; r < 5; r++) { ${own} ${list} } return s }`,
+    'outright, a copy': `${MK}export const f = (n) => { let s = 0; for (let r = 0; r < 5; r++) { const d = { ...mk(r, n) }; ${list} } return s }`,
+    'outright, an older one': `${MK}export const f = (n) => { const d = mk(0, n); let s = 0; for (let r = 0; r < 6; r++) { const t = []; for (let i = 0; i < n * (r + 1); i++) t.push({ a: i, b: r }); ${list} s += t[n - 1].a } return s }`,
+    'a callback': `export const f = (n) => { let s = 0; const R = [0, 1, 2, 3, n]; R.forEach((r) => { ${own} ${list} }); return s }`,
+    'by the flag': `${KEPT}export const f = (n) => { let s = 0; for (let r = 0; r < 6; r++) { const t = []; for (let i = 0; i < 9000; i++) t.push({ a: i, b: r }); ${own} ${list} ${hand} s += t[r].a } return s + kept.length }`,
+    'by the flag, an older one': `${MK}${KEPT}export const f = (n) => { const d = mk(0, n); let s = 0; for (let r = 0; r < 6; r++) { const t = []; for (let i = 0; i < 3000 + 700 * r; i++) t.push({ a: i, b: r }); ${list} ${hand} s += t[r].a } return s + kept.length }`,
+  }
+  for (const [name, src] of Object.entries(LISTED)) for (const optimize of levels(0, 2, 'size', 'speed')) {
+    const js = oracle(src), { exports } = jz(src, { optimize })
+    for (const n of [3, 40]) is(exports.f(n), js.f(n), `${name}, O${optimize}: f(${n})`)
+  }
+  // An object given a member keeps the list at the loop itself, beside the epoch it was made in. Under WASI nothing the function calls
+  // moves that epoch, and optimize/globals.js read it once, at the function's entry: the moves come at link (effects.js FRAME_STATE).
+  const src = `const D = { a: 1, b: 2 }\nexport const put = (k, v) => { D[k] = v }
+    export const f = (n) => { let s = 0; for (let r = 0; r < 6; r++) { const t = new Float64Array(n * (r + 1)).fill(r + 0.5); for (const k in D) s += k.length * 10; s += t[n - 1] } return s }`
+  for (const optimize of levels(0, 2, 'size', 'speed')) {
+    const js = oracle(src), { exports } = jz(src, { optimize, host: 'wasi' })
+    for (const e of [js, exports]) { e.put('longer', 5); e.put('ab', 7) }
+    for (const n of [3, 40]) is(exports.f(n), js.f(n), `an object given members, O${optimize}: f(${n})`)
+  }
+})
+
 // An array filled by a count is given back with its round by the heap's top alone; one filled under a key that may be no
 // index, a member beside its elements, waits for the runtime's table (`$lrw…` marks the first, emitted where the census says so).
 test('round memory: an array filled at an index is given back outright, one under any key is not', () => {
@@ -109,7 +138,7 @@ test('round memory: an array filled at an index is given back outright, one unde
     'the outer count': 'a[r] = 1', 'a remainder': 'a[r % 12] = 1', 'a third, floored': 'a[Math.floor(r / 3)] = 1', 'a third by a word': 'a[(r / 3) | 0] = 1', 'a third unsigned': 'a[(r / 3) >>> 0] = 1',
     'its own length': 'for (let i = 0; i < 9; i++) a[a.length] = i * r', 'a second count': 'let d = 0; for (let i = 0; i < n; i++) if (i & 1) a[d++] = i * r', 'a copy of a count': 'let d = 0; for (let i = 0; i < n; i++) { const at = d; if (i & 1) { a[at] = i; d += 1 } }',
   }
-  const ANY = { 'a parameter': ['a[n] = 1'], 'a field': ['for (let i = 0; i < 40; i++) a[ps[i].d] = 1', 'const ps = []; for (let i = 0; i < 40; i++) ps.push({ d: i % 12 - 0.5, w: i })\n'], 'a count below 0': ['for (let i = -2; i < n; i++) a[i] = i * r'], 'a half': ['a[r / 2] = 1'] }
+  const ANY = { 'a parameter': ['a[n] = 1'], 'a field': ['for (let i = 0; i < 40; i++) a[ps[i].d] = 1', 'const ps = []; for (let i = 0; i < 40; i++) ps.push({ d: i % 12 - 0.5, w: i })\n'], 'a count below 0': ['for (let i = -2; i < n; i++) a[i] = i * r'], 'a half': ['a[r / 2] = 1'], 'no number': ['a[0 / 0] = 1; s += a[0 / 0]'], 'no number, made there': ['const z = r - r; a[z / z] = 1; s += a[z / z]'] }
   if (!onKernel()) {
     for (const [name, b] of Object.entries(INDEX)) ok(outright(fill(b)), `${name}: outright`)
     for (const [name, [b, pre]] of Object.entries(ANY)) ok(!outright(fill(b, pre)), `${name}: not outright`)

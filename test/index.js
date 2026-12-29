@@ -425,6 +425,7 @@ const TESTS = [
   'filed-members-population',
   'kept-values-population',
   'callback-rounds-population',
+  'listed-tables-population',
   'read-ways-population',
   'late-closures-population',
   'given-names-population',

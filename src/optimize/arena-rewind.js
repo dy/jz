@@ -126,11 +126,9 @@ const DECLS = ['export', 'import', 'type', 'param', 'result', 'local']
 // (the last header-less receiver's address and its properties in the global
 // table) is kept coherent by every writer of that table, which no rewound
 // frame reaches (a store through a global is vetoed below), so an address a
-// rewind reuses reads what the table holds for it. The for-in key cache
-// (`__enumc_arr` and the offset, length and epoch it was made for) holds a key
-// array a rewind may free: it stays vetoed. Its epoch counter
-// (`__enumc_epoch`, bumped by a dynamic property write) only makes the cache
-// miss, which strands nothing. The count a collection's ordering leaves for
+// rewind reuses reads what the table holds for it. The epoch counter of the
+// for-in key caches (`__enumc_epoch`, ENUMC below) only makes a cache miss,
+// which strands nothing. The count a collection's ordering leaves for
 // its caller (`__coll_order_n`, module/core.js) is a number read at once, as
 // are the bucket and the hash a table's probe leaves for the insert after it
 // (`__find_b`, `__find_h`, collection/ordered.js genOrdFind) and the index a
@@ -155,8 +153,9 @@ const IC_SITE = /^\$__ic_(hi|slot)\d+$/, REGEX_STATE = /^\$__re_(lastIndex_\d+|g
 // The compaction's own state and the host's pin (module/core/compact.js): no value of the program's.
 const GC_STATE = /^\$__(g_\w+|pin|gc_tbl|stubs|stubn|stub_lost)$/
 // The for-in enumeration caches (module/object.js, core.js `__hash_keys_ro`):
-// every read of one asks the epoch first, and a frame that filled one moves
-// the epoch as it restores (`bump`), as `__clear` and a phase's rewind do.
+// every read of one asks the epoch first, and a frame or a round that filled
+// one moves the epoch as it restores (`epochBump`), as a loop's release by the
+// flag, a compaction, `__clear` and a phase's rewind do.
 const ENUMC = /^\$__enumc_(off|len|ep|arr)\d*$/
 const heapScratch = (name) => HEAP_GLOBALS.has(name) || IC_SITE.test(name) || REGEX_STATE.test(name) || ENUMC.test(name) || GC_STATE.test(name)
 const NO_NAMES = new Set()
@@ -832,7 +831,43 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
     })
     return why
   }
-  const poisoned = []
+  const inMemory = heapAddr != null
+  const heapGet = () => { const g = node(intern(inMemory ? 'i32.load' : 'global.get')); if (inMemory) push(push(g, node(intern('i32.const'))), num(heapAddr)); else push(g, str('$__heap')); return g }
+  const heapSet = (value) => {
+    const s = node(intern(inMemory ? 'i32.store' : 'global.set'))
+    if (inMemory) push(push(s, node(intern('i32.const'))), num(heapAddr)); else push(s, str('$__heap'))
+    push(s, value)
+    return s
+  }
+  const local = (name, ty) => { const l = node(LOCAL); push(l, str(name)); push(l, str(ty)); return l }
+  const escGet = () => { const g = node(intern('global.get')); push(g, str('$__esc')); return g }
+  const escSet = (value) => { const s = node(GLOBAL_SET); push(s, str('$__esc')); push(s, value); return s }
+  const localGet = (name) => { const g = node(LOCAL_GET); push(g, str(name)); return g }
+  const i32c = (v) => { const c = node(intern('i32.const')); push(c, num(v)); return c }
+  // What a restore frees, overwritten first (JZ_DEBUG_POISON): a pointer kept
+  // into it reads all ones, no value a program made.
+  const poison = (save) => {
+    const fill = node(intern('memory.fill')), len = node(intern('i32.sub'))
+    push(len, heapGet()); push(len, localGet(save))
+    push(fill, localGet(save)); push(fill, i32c(255)); push(fill, len)
+    return fill
+  }
+  const back = (save) => DBG_POISON ? [poison(save), heapSet(localGet(save))] : [heapSet(localGet(save))]
+  // A frame or a round that filled an enumeration cache moves the epoch: what the cache names may lie in the
+  // memory it gives back. The next round's table stands where the last one's did, and was answered with its keys.
+  const epochBump = () => {
+    const s = node(GLOBAL_SET); push(s, str('$__enumc_epoch'))
+    const add = push(s, node(intern('i32.add'))); const g = push(add, node(intern('global.get'))); push(g, str('$__enumc_epoch')); push(add, i32c(1))
+    return s
+  }
+  // `nodes` where memory was made above the mark `save`.
+  const whereMade = (save, nodes) => {
+    const above = node(intern('i32.gt_u')); push(above, heapGet()); push(above, localGet(save))
+    const iff = node(intern('if')); push(iff, above)
+    const then = push(iff, node(intern('then'))); for (const n of nodes) push(then, n)
+    return iff
+  }
+  const ahead = []   // [an iteration's restore, its parent, what goes ahead of it]
   // A dictionary literal reuses the table its binding held (module/object.js
   // `__hash_reuse_eph`): in a loop, the one the iteration before made, which a
   // restore frees. The locals such a call reads, each with its type, to start
@@ -853,9 +888,18 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
     })
     return plain ? out : null
   }
-  // Whether what a loop runs allocates, a call by the table any function it may reach.
-  const allocated = (t) => info.get(t)?.allocs === true, tableAllocates = [...table].some(allocated)
-  const allocatesIn = (rec, id) => { let hit = false; walk(id, (n) => { if (hit) return false; if (callsTable(T.op[n])) hit = rec.resolved ? rec.targets.some(allocated) : tableAllocates; else if (T.op[n] === CALL) { const c = text(T.a[n]); if (c === '$__alloc' || c === '$__alloc_hdr' || c === '$__alloc_hdr_n' || info.get(c)?.allocs) hit = true } }); return hit }
+  // Whether what a loop runs does what `does` says of a function (a call by the table: of any function it may
+  // reach) or `own` of an instruction: whether it allocates, whether it fills an enumeration cache.
+  const runs = (rec, id, does, own) => {
+    let hit = false
+    walk(id, (n) => {
+      if (hit) return false
+      hit = callsTable(T.op[n]) ? (rec.resolved ? rec.targets : [...table]).some(does) : T.op[n] === CALL ? does(text(T.a[n])) : own(n)
+    })
+    return hit
+  }
+  const allocates = (c) => c === '$__alloc' || c === '$__alloc_hdr' || c === '$__alloc_hdr_n' || info.get(c)?.allocs === true
+  const lists = (c) => info.get(c)?.enumc === true, fillsList = (n) => T.op[n] === GLOBAL_SET && ENUMC.test(text(T.a[n]))
   phase(() => { if (rewrite) for (let f = T.a[root]; f !== NONE; f = T.next[f]) {
     if (T.op[f] !== FUNC) continue
     const name = text(T.a[f])
@@ -883,60 +927,28 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
       while (loopNode !== undefined && opText(loopNode) !== 'loop' && !saved(loopNode)) loopNode = parents.get(loopNode)
       const tape = rec == null || loopNode === undefined ? null : tapeUnsafeIn(rec, loopNode)
       const carried = rec != null && loopNode !== undefined && tape === null ? carriedIn(loopNode, types) : null
-      const keep = rec != null && loopNode !== undefined && tape === null && carried !== null && allocatesIn(rec, loopNode)
+      const keep = rec != null && loopNode !== undefined && tape === null && carried !== null && runs(rec, loopNode, allocates, () => false)
       if (keep) {
         const mark = text(T.a[T.next[T.a[r]]])
         keepLocals.add(mark)
         // a table the iteration before left in a local is freed with it: the local starts empty
         let at = r
         for (const [name, ty] of carried) { const z = node(intern(ty + '.const')); push(z, num(0)); const set = node(LOCAL_SET); push(set, str(name)); push(set, z); insertAfter(parents.get(r) ?? f, at, set); at = set }
-        if (DBG_POISON) poisoned.push([r, parents.get(r) ?? f, mark])
+        // and the list an enumeration cache names: the epoch moves
+        if (globals.has('$__enumc_epoch') && runs(rec, loopNode, lists, fillsList)) ahead.push([r, parents.get(r) ?? f, optimize?.rewindGuard === false ? epochBump() : whereMade(mark, [epochBump()])])
+        if (DBG_POISON) ahead.push([r, parents.get(r) ?? f, poison(mark)])
       }
       else { if (DBG_INVARIANTS && tape !== null) assertReleased(name, tape); drop(r); report?.(name, 'loop: ' + (rec == null ? 'no record' : loopNode === undefined ? 'no loop' : tape !== null ? 'tape: ' + tape : carried === null ? 'a table kept from the iteration before' : 'no allocation')) }
     }
     for (const s of saves) if (!keepLocals.has(text(T.a[s]))) drop(s)
   }
-  // What an iteration's restore frees, overwritten first (JZ_DEBUG_POISON).
-  for (const [r, parent, mark] of poisoned) {
+  // What goes ahead of an iteration's restore, once every loop's tape is read.
+  for (const [r, parent, n] of ahead) {
     let prev = NONE
     for (let c = T.a[parent]; c !== r && c !== NONE; c = T.next[c]) prev = c
-    const fill = node(intern('memory.fill')), len = node(intern('i32.sub'))
-    const top = () => { const g = node(intern(heapAddr != null ? 'i32.load' : 'global.get')); if (heapAddr != null) push(push(g, node(intern('i32.const'))), num(heapAddr)); else push(g, str('$__heap')); return g }
-    const get = () => { const g = node(LOCAL_GET); push(g, str(mark)); return g }
-    const byte = node(intern('i32.const')); push(byte, num(255))
-    push(len, top()); push(len, get())
-    push(fill, get()); push(fill, byte); push(fill, len)
-    insertAfter(parent, prev, fill)
+    insertAfter(parent, prev, n)
   } })
 
-  const inMemory = heapAddr != null
-  const heapGet = () => { const g = node(intern(inMemory ? 'i32.load' : 'global.get')); if (inMemory) push(push(g, node(intern('i32.const'))), num(heapAddr)); else push(g, str('$__heap')); return g }
-  const heapSet = (value) => {
-    const s = node(intern(inMemory ? 'i32.store' : 'global.set'))
-    if (inMemory) push(push(s, node(intern('i32.const'))), num(heapAddr)); else push(s, str('$__heap'))
-    push(s, value)
-    return s
-  }
-  const local = (name, ty) => { const l = node(LOCAL); push(l, str(name)); push(l, str(ty)); return l }
-  const escGet = () => { const g = node(intern('global.get')); push(g, str('$__esc')); return g }
-  const escSet = (value) => { const s = node(GLOBAL_SET); push(s, str('$__esc')); push(s, value); return s }
-  const i32c = (v) => { const c = node(intern('i32.const')); push(c, num(v)); return c }
-  // What a restore frees, overwritten first (JZ_DEBUG_POISON): a pointer kept
-  // into it reads all ones, no value a program made.
-  const poison = (save) => {
-    const fill = node(intern('memory.fill')), len = node(intern('i32.sub'))
-    push(len, heapGet()); push(len, localGet(save))
-    push(fill, localGet(save)); push(fill, i32c(255)); push(fill, len)
-    return fill
-  }
-  const back = (save) => DBG_POISON ? [poison(save), heapSet(localGet(save))] : [heapSet(localGet(save))]
-  // A frame that filled an enumeration cache moves the epoch: what the cache
-  // names may lie in the memory the frame gives back.
-  const epochBump = () => {
-    const s = node(GLOBAL_SET); push(s, str('$__enumc_epoch'))
-    const add = push(s, node(intern('i32.add'))); const g = push(add, node(intern('global.get'))); push(g, str('$__enumc_epoch')); push(add, i32c(1))
-    return s
-  }
   // The return of a rewound frame: the heap back, or for a conditional frame
   // back only when no escape wrote below the frame's mark, the lower of the
   // flag and the saved one then standing for the caller.
@@ -1029,12 +1041,7 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
     }
     const bumped = bump ? [epochBump()] : []
     // a plain restore is one store: no comparison saves anything; the size tier pays none
-    if (optimize?.rewindGuard !== false && (esave != null || ask != null || bump)) {
-      const above = node(intern('i32.gt_u')); push(above, heapGet()); push(above, localGet(save))
-      const iff = node(intern('if')); push(iff, above)
-      const then = push(iff, node(intern('then'))); for (const n of [...bumped, ...gives]) push(then, n)
-      gives = [iff]
-    } else gives = [...gives, ...bumped]
+    gives = optimize?.rewindGuard !== false && (esave != null || ask != null || bump) ? [whereMade(save, [...bumped, ...gives])] : [...gives, ...bumped]
     if (esave == null) return gives
     const lower = node(intern('i32.lt_u')); push(lower, localGet(esave)); push(lower, escGet())
     const join = node(intern('if')); push(join, lower)
@@ -1070,7 +1077,6 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
     push(then, baseSet(localGet(save)))
     return iff
   }
-  const localGet = (name) => { const g = node(LOCAL_GET); push(g, str(name)); return g }
   const localSet = (name, value) => { const s = node(LOCAL_SET); push(s, str(name)); push(s, value); return s }
   const localTee = (name, value) => { const s = node(LOCAL_TEE); push(s, str(name)); push(s, value); return s }
 
@@ -1707,5 +1713,5 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
     walk(f, (id, parent) => { if (parent !== NONE && T.op[id] === GLOBAL_SET && text(T.a[id]) === ROOTS) { remove(parent, id); return false } })
   }
   for (const k of kernels) push(root, fromWat(k))
-  return { releasable, rewound, flagged, allocates: (name) => info.get(name)?.allocs ?? false, why: (name) => info.get(name)?.why ?? null }
+  return { releasable, rewound, flagged, allocates: (name) => info.get(name)?.allocs ?? false, lists, why: (name) => info.get(name)?.why ?? null }
 }

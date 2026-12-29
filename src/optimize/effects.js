@@ -113,11 +113,12 @@ export const SHIMS = new Map([
 // at all, a fresh block's and the runtime's records among them, or an answer of the host's)
 const MEM = 1, HDR = 2, THROW = 4, HOST = 8, MARK = 16, VARIES = 32, FLAGS = 6
 const QUIET = new Set(['pure', 'header'])
-/** What the frames of the link write (optimize/arena-rewind.js): the escape flag, the lowest it stood
- *  at, the outermost frame's mark. No body shows it here, so every call may set them: a handler that
- *  read the lowest flag as its function was entered missed what the calls it guards handed over, and
- *  the frame around it gave back what an escape had kept. */
-const FRAME_STATE = new Set(['$__esc', '$__esc_low', '$__base'])
+/** What the frames and the rounds of the link write (optimize/arena-rewind.js): the escape flag, the
+ *  lowest it stood at, the outermost frame's mark, the epoch of the enumeration caches. No body shows
+ *  it here, so every call may set them: a handler that read the lowest flag as its function was
+ *  entered missed what the calls it guards handed over, and the frame around it gave back what an
+ *  escape had kept. */
+const FRAME_STATE = new Set(['$__esc', '$__esc_low', '$__base', '$__enumc_epoch'])
 
 /**
  * Solve the effects of `funcs` (func nodes; one with an `import` child is an import).
