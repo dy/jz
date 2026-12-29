@@ -5,11 +5,12 @@
 // take lanes. An inner loop is left alike where its test reads only such values: one branch. Where a pass has a test
 // of its own (`if (x * x + y * y > 4) break`) the passes leave apart: the loop runs on while one of them is in it,
 // under a mask of those that are, and what a pass takes out of it is kept as it stood when that pass left. An `if` that
-// holds a loop is a branch of the strip's, where its test is one value for every pass.
+// holds a loop, or an element's place, a call or a long arm, is a branch of the strip's, where its test is one value for every pass.
 //
 //   Outer-loop vectorization: Nuzman and Zaks, "Outer-loop vectorization: revisited for short SIMD architectures",
 //   PACT 2008. What passes share and where they part: Karrenberg and Hack, "Whole-function vectorization", CGO 2011.
 import { walkAst } from '../../ast.js'
+import { isLong } from './cost-model.js'
 import { LOAD_OPS, STORE_OPS } from './lane-tables.js'
 import { isArr } from './node-utils.js'
 
@@ -21,6 +22,10 @@ export const hasLoop = (list) => list.some(s => isLoop(s) || isArr(s) && s[0] ==
 const some = (n, f) => { let hit = false; walkAst(n, { enter: c => { if (hit) return false; if (f(c)) hit = true } }); return hit }
 const reads = (n, name) => some(n, c => c[0] === 'local.get' && c[1] === name)
 const sets = (n, name) => some(n, c => c[0] === 'local.set' && c[1] === name)
+const held = (n) => n[0] === 'loop' || n[0] === 'call' || !!LOAD_OPS[n[0]] || !!STORE_OPS[n[0]]
+const isHeavy = (s) => armsOf(s).some(a => some(a, held) || isLong(a.slice(1)))
+/** Whether a strip of the flat list may branch: it holds a loop, or an `if` worth one. */
+export const branches = (list) => list.some(s => isLoop(s) || isArr(s) && s[0] === 'if' && (isHeavy(s) || armsOf(s).some(branches)))
 /** The locals `n` sets. */
 export const setsIn = (n) => { const out = new Set(); walkAst(n, { enter: c => { if (c[0] === 'local.set') out.add(c[1]) } }); return out }
 
@@ -28,7 +33,7 @@ export const setsIn = (n) => { const out = new Set(); walkAst(n, { enter: c => {
  * The nest of the flat pass `list` of a loop whose counters `moves` tells, or null where it holds a loop lanes
  * do not run: one that some passes do not come to, or one that stores. `{ shared, loops, forks }`: `shared`, the locals one
  * register holds for the strip; `loops`, each loop of the list → `{ parts, carried, after }`, whether the passes leave it
- * apart, the locals in lanes a later trip reads, and those read past it; `forks`, each `if` that holds a loop → the locals
+ * apart, the locals in lanes a later trip reads, and those read past it; `forks`, each `if` of one test for the strip → the locals
  * in lanes read past it. A shared local read past a loop the passes leave apart has a
  * local of its own there, set ahead of each way out (in place; `types` and `fresh` take it).
  */
@@ -43,7 +48,7 @@ export function nestOf(list, moves, types, fresh) {
       if (!isArr(s)) continue
       if (s[0] === 'local.set') { if (arm || varies(s[2])) add(s[1]) }
       else if (s[0] === 'if') {
-        const fork = !arm && armsOf(s).some(hasLoop) && !varies(s[1])
+        const fork = !arm && !varies(s[1])
         if (fork) forks.set(s, new Set()); else forks.delete(s)
         for (const a of armsOf(s)) spread(a, !fork, about)
       }

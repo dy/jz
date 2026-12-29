@@ -27,7 +27,7 @@ import { f32Const, scaled } from '../float32.js'
 import { constNum, hasSideEffect, isI32Const, isLocalGet, laneAccess } from './addr-model.js'
 import { PACK, SHORT, UNZIP, farArm, isLighter, isLong, isWorthRun, saving, isProfitable, isZero, rare, runCost, stripCost } from './cost-model.js'
 import { flatten } from './flat.js'
-import { hasLoop, nestOf, setsIn, strays } from './nest.js'
+import { branches, hasLoop, nestOf, setsIn, strays } from './nest.js'
 import { NEUTRAL, foldsOf, neutral } from './folds.js'
 import { matchCanonSelect, matchMagnitude } from './idioms.js'
 import { LOAD_OPS, PPC_CALL2, STORE_OPS } from './lane-tables.js'
@@ -1902,11 +1902,8 @@ function flagOf(list, name) {
   for (const s of list) visit(s, false)
   return ok ? c : null
 }
-const everyPass = (list, name) => {
-  let top = 0, any = 0
-  for (const s of list) { if (s[0] === 'local.set' && s[1] === name) top++; walkAst(s, { enter: n => { if (n[0] === 'local.set' && n[1] === name) any++ } }) }
-  return top > 0 && top === any
-}
+/** Whether every way through `list` sets `name`. */
+const everyPass = (list, name) => list.some(s => isArr(s) && (s[0] === 'local.set' ? s[1] === name : s[0] === 'if' && [2, 3].every(k => isArr(s[k]) && everyPass(s[k], name))))
 const steady = (n, writes) => isI32Const(n) || (isLocalGet(n) && !writes.has(n[1])) || (isArr(n) && n[0] === 'global.get')
   || (isArr(n) && n.length === 3 && (n[0] === 'i32.add' || n[0] === 'i32.sub' || n[0] === 'i32.mul') && steady(n[1], writes) && steady(n[2], writes))
 
@@ -1951,8 +1948,13 @@ export function tryMap(loop, fnLocals, fresh, { pure = null, consts = null, sing
   const types = new Map(fnLocals), from = new Map(), flat = flatten(bl.body.map(asCells), types, fresh, pure, from)
   if (!flat?.length) return null
   const list = settled(flat, facts(localsOf(flat, bl), types, consts, count), from, bl.outsideReads)
-  const nest = hasLoop(list) ? nestOf(list, (name) => name === bl.incVar || !!bl.ivs?.some(k => k.name === name), types, fresh) : null
-  if (!nest && hasLoop(list)) return refusedFor('nest')
+  const own = { loop, bl, ahead, list, types, from, fresh, fnLocals, consts, singles, count, wide, trips, starts }
+  const nest = branches(list) ? nestOf(list, (name) => name === bl.incVar || !!bl.ivs?.some(k => k.name === name), types, fresh) : null
+  if (hasLoop(list)) return nest ? lifted(own, nest) : refusedFor('nest')
+  return (nest?.forks.size ? lifted(own, nest) : null) ?? lifted(own, null)
+}
+/** The lift tryMap returns of its flat pass `list`, what its passes share told by `nest`. */
+function lifted({ loop, bl, ahead, list, types, from, fresh, fnLocals, consts, singles, count, wide, trips, starts }, nest) {
   const shared = nest?.shared ?? NONE, at = placesOf(list, localsOf(list, bl, shared), bl, nest)
   if (!at || nest && strays(nest, at.places)) return null
   const flags = new Map(), tails = new Set(), carried = new Set()
@@ -2028,10 +2030,10 @@ export function tryMap(loop, fnLocals, fresh, { pure = null, consts = null, sing
   const fixed = (n) => ['i32.and', ['f64.eq', n, ['f64.trunc', cloneNode(n)]], ['f64.le', ['f64.abs', cloneNode(n)], ['f64.const', 2 ** 52]]]
   // Memory holds a place at every pass left, a pass's step to either side of it
   const held = ({ at, off, c, lane }) => {
-    const by = c * bl.dir, room = Math.max(Math.abs(c), BYTES[lane]), long = (n) => ['i64.const', n]
-    const first = ['i64.extend_i32_u', atEntry(at)], last = !by ? first
-      : ['i64.add', first, ['i64.mul', ['i64.sub', ['i64.sub', ['i64.extend_i32_s', cap], ['i64.extend_i32_s', get(iv)]], long(bl.dir < 0 ? 0 : 1)], long(c)]]
-    const [low, high] = by < 0 ? [last, first] : [first, last]
+    const down = bl.dir === -1, room = Math.max(Math.abs(c), BYTES[lane]), long = (n) => ['i64.const', n]
+    const first = ['i64.extend_i32_u', atEntry(at)], last = !c ? first
+      : ['i64.add', first, ['i64.mul', ['i64.sub', ['i64.sub', ['i64.extend_i32_s', cap], ['i64.extend_i32_s', get(iv)]], long(down ? 0 : 1)], long(c)]]
+    const [low, high] = c < 0 !== down ? [last, first] : [first, last]
     return ['i32.and', ['i64.ge_s', cloneNode(low), long(room)], ['i64.le_s', cloneNode(high), ['i64.sub', ['i64.shl', ['i64.extend_i32_u', ['memory.size']], long(16)], long(off + room)]]]
   }
   const decls = []
@@ -2055,7 +2057,7 @@ export function tryMap(loop, fnLocals, fresh, { pure = null, consts = null, sing
   const strips = [...run(best), ...rest && paysOff(rest) && (best.N - rest.N) / 2 * saving(list, rest.s.body, rest.N) > APART ? run(rest) : []]
   // (the pass at the row's near end, whose own neighbour is the far one, runs as written)
   const first = peel.left ? [['if', ['i32.lt_s', get(iv), cloneNode(bl.bound)], ['then', ...loop.body.map(cloneNode), ...bl.loopNode.slice(bl.incIdx, bl.endIdx).map(cloneNode)]]] : []
-  if (serial) for (const name of serial.names) if (!fnLocals.has(name)) decls.push(['local', name, types.get(name)])
+  for (const name of new Set([...serial?.names ?? NONE, ...shared])) if (!fnLocals.has(name)) decls.push(['local', name, types.get(name)])
   const wrapper = ['block', ...bl.preamble.map(cloneNode), ...first, ...strips, bl.blockNode]
   const sites = new Map()
   for (const [n, p] of at.places) for (const own of from.get(n)) sites.set(own, p.site)
