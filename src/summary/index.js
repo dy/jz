@@ -1400,7 +1400,7 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
   // the hull bounds would land past the count the other channel's arguments reach.
   const noteArgs = (name, names, args, n, base) => {
     const f = funcByName.get(name)
-    if (!f || openCaller(name, f) || !runs(current)) return
+    if (!f || openCaller(name, f) || !runs(current) || tested.has(RULED_OUT)) return
     let entry = roundArgs.get(name)
     if (!entry) {
       entry = { name, ranges: names.map(() => undefined), ints: names.map(() => 2), shapes: names.map(() => undefined), round: argumentRound }
@@ -1441,19 +1441,18 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
       else if (argRanges.delete(entry.name)) changed = intervalsMoved = true
     }
     argumentRound++
-    if (changed) return
-    // Nothing moved: a hull wider than what its calls hand it goes back to that, for they hand on no more from less.
-    // One round more reads the narrower ones; what that one narrows in its turn holds without another.
-    let back = false
+    if (changed || wentBack) return
+    // Nothing moved: a hull wider than what its calls hand it goes back to that, all of them once, and the rounds go on
+    // until nothing moves again. (What those would narrow in their turn stays: a narrower hull may hand on a wider one,
+    // `f(1 - x)` under an `x < 0` it rules out, so only a round that moved nothing says that a hull holds.)
     for (const [name, own] of moving) {
       const at = argRanges.get(name)
       if (at) for (let i = 0; i < own.length; i++) {
         const m = own[i]
         if (!m?.given || !at.ranges[i] || sameHull(m.given, at.ranges[i]) && m.ints === at.ints[i]) continue
-        at.ranges[i] = m.given; at.ints[i] = m.ints; back = true
+        at.ranges[i] = m.given; at.ints[i] = m.ints; wentBack = changed = intervalsMoved = true
       }
     }
-    if (back && !wentBack) wentBack = changed = intervalsMoved = true
   }
   const settleEntry = (entry) => {
     const name = entry.name, n = entry.ranges.length
@@ -6534,6 +6533,8 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
   // `c < 6`: 5 down; `c < n` with n of 0 to 6 the same), by binding: `{ span, nums }`, their hull and all that is
   // known of them.
   const tested = new Map()
+  // (its key on a path no value of a name takes, `x < 0` of 2 to 9: what stands there does not run, noteArgs)
+  const RULED_OUT = -1
   // The tests of its tag an object passed on the path, by the binding that holds it: the last one's place on the
   // stack (`~place` where the test failed), the one before it there as what the map held.
   const tagged = new Map()
@@ -6635,7 +6636,8 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
     else if (at[0] !== at[1]) return
     else if (lo === at[0]) lo++
     else if (hi === at[0]) hi--
-    if (lo > hi || lo === nums.lo && hi === nums.hi) return
+    if (lo > hi) { pushProof(tested, RULED_OUT, true, null); return }
+    if (lo === nums.lo && hi === nums.hi) return
     pushProof(tested, key, { span: [lo, hi], nums: nrValue(lo, hi, true, nums.nz, false) }, null)
   }
   // (each side by the other's hull)
@@ -8082,7 +8084,7 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
   if (opens) opens.length = 0
   hostUnseen = false
   kinds.length = 0; incoming.length = 0; internalIncoming.length = 0; fields.length = 0; slotLits.length = 0; objectKinds.clear(); decisions.clear(); opaqueSchemas.clear(); hostSchemas.clear(); retainedSchemas.clear(); hostArrays.clear(); absentStored.clear(); retainedArrays.clear(); hostClosures.clear(); results.clear(); escaped.clear(); loose = false; certainKeys.clear(); boolKeys.clear(); for (let i = 0; i < elems.length; i++) { elems[i] = K.NONE; ownElems[i] = K.NONE; cellUp[i] = i }
-  tuples.clear(); lens.length = 0; stores.clear(); elemNums.length = 0; elemShapes.length = 0; elemNumRaises.clear(); paramNums.clear(); paramNumRaises.clear(); built.length = 0; grown.clear(); unknown.clear(); resizedElsewhere.clear(); shortened.clear(); wildCells.clear(); lostCells.length = 0; initStored.clear(); multiSite.clear(); lengthsRead.clear(); presentReads.clear(); builtReads.clear(); presentStores.clear(); readsRefused.clear(); builtRefused.clear(); storesRefused.clear(); siteResults.clear(); sitesAnswered.clear(); madeAt.clear(); madeAnswered.clear(); steadyStores.clear(); missingReads.clear(); throwing.clear(); spreadSources.clear(); argRanges.clear(); roundArgs.clear(); argumentEntries.length = 0; moving.clear(); shapeMoves.clear(); moduleConstRanges.clear(); numsStrict = false
+  tuples.clear(); lens.length = 0; stores.clear(); elemNums.length = 0; elemShapes.length = 0; elemNumRaises.clear(); paramNums.clear(); paramNumRaises.clear(); built.length = 0; grown.clear(); unknown.clear(); resizedElsewhere.clear(); shortened.clear(); wildCells.clear(); lostCells.length = 0; initStored.clear(); multiSite.clear(); lengthsRead.clear(); presentReads.clear(); builtReads.clear(); presentStores.clear(); readsRefused.clear(); builtRefused.clear(); storesRefused.clear(); siteResults.clear(); sitesAnswered.clear(); madeAt.clear(); madeAnswered.clear(); steadyStores.clear(); missingReads.clear(); throwing.clear(); spreadSources.clear(); argRanges.clear(); roundArgs.clear(); argumentEntries.length = 0; moving.clear(); wentBack = false; shapeMoves.clear(); moduleConstRanges.clear(); numsStrict = false
   wildStore.all = false; pendingIndexed = false; wildStore.values = wildStore.indexed = wildStore.any = wildStore.beside = K.NONE; wildProps.clear(); sideProps.clear(); sideWild.clear(); closureProps.clear(); closureWild.clear(); sideByProp.clear();
   // (what a cell holds beside its elements, under a Number that may name none, a name, a key of no known
   // kind, and a Map's keys: joins of this solve's kinds, as the elements above are. Kept, what was stored

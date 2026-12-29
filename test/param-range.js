@@ -105,6 +105,13 @@ test('parameter hull: a recursion to a bound that is any word, and one tested a 
       export const f = (k) => { let i = 0, s = 0; while (i < 8) { s += sum(8 - 1 - i) * (k & 3); i++ } return s }`, { sum: ['[[0,7]]', 'i32'] }, [[1], [3]]],
     [`const a = (n) => b(n - 1), b = (n) => c(n), c = (n) => { if (n <= 0) return 0; return 1 + a(n) }
       export const f = () => a(7)`, { a: ['[[1,7]]', 'i32'], b: ['[[0,6]]', 'i32'], c: ['[[0,6]]', 'i32'] }, [[]]],
+    // (a hull that went on to a constant past the last call goes back to what the calls hand it, where the summary solves
+    // the program again for an exported parameter read as a Number too)
+    ...['', ' * x'].map(by => [`const a = (n) => n === 100 ? 0 : 1 + b(n), b = (n) => n < 9 ? a(n + 1) : 0
+      export const f = (x) => a(0)${by}`, { a: ['[[0,9]]', 'i32'], b: ['[[0,99]]', 'i32'] }, [[2], [-1]]]),
+    // (a hull whose own test rules the recursion out hands on a wider one than it took)
+    [`const g = (x) => { if (x < 0) return g(1 - x) + 1; return x > 9 ? x : g(x + 4) }
+      export const f = (k) => g(2 + (k & 3))`, { g: ['[[2,13]]', 'i32'] }, [[0], [3]]],
     [`const gcd = (a, b) => b === 0 ? a : gcd(b, a % b)
       export const f = (x, y) => gcd(x & 1023, y & 1023)`, { gcd: ['[[0,1023],[0,1023]]', 'i32 i32'] }, [[12, 18], [1023, 0], [0, 0]]],
     [`const make = (d) => { if (!d) return null; return { l: make(d - 1), r: make(d - 1) } }
