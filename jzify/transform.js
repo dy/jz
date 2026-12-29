@@ -209,11 +209,12 @@ export function createTransform(opts) {
   // makes keeps that (compile/emit/class-dispatch.js valueInstanceof). A
   // factory of a function that has one (an async generator's) says `proto`.
   // A list that is no node (a method's none, an arrow's one bare name, whose
-  // shape later passes read) leaves the mark to the body.
+  // shape later passes read) leaves the mark to the body, and where that is a
+  // bare name too (`x => x`), the list is written out.
   const prototypeless = (arrow, src) => {
     if (Array.isArray(src) && src.proto) return arrow
-    if (Array.isArray(arrow[1])) arrow[1].noProto = true
-    else if (Array.isArray(arrow[2])) arrow[2].noProto = true
+    if (!Array.isArray(arrow[1]) && !Array.isArray(arrow[2])) arrow[1] = ['()', arrow[1]]
+    ;(Array.isArray(arrow[1]) ? arrow[1] : arrow[2]).noProto = true
     return arrow
   }
   // A function body stands where its source did: the position a fault in the function falls back to (ctx.js here).

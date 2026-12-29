@@ -7,7 +7,7 @@
  * @module jzify/classes
  */
 
-import { BUILTIN_MEMBER, CLASS_OF, extractParams, objectLiteralEntries, blockStmts, stmtList, refsName, REFS_IN_EXPR, ACCESSOR_GET, ACCESSOR_SET, MUTATE_OPS, BRAND, CLASS_T, STATIC_BASE, T, withLoc, cloneNode, collectParamNames, collectAllBoundNames } from '../src/ast.js'
+import { BUILTIN_MEMBER, CLASS_OF, extractParams, objectLiteralEntries, blockStmts, stmtList, refsName, REFS_IN_EXPR, ACCESSOR_GET, ACCESSOR_SET, BIND, MUTATE_OPS, BRAND, CLASS_T, STATIC_BASE, T, withLoc, cloneNode, collectParamNames, collectAllBoundNames } from '../src/ast.js'
 import { keyName } from '../src/function.js'
 import { ctx, err, here, warn } from '../src/ctx.js'
 import { usesArguments } from './arguments.js'
@@ -562,7 +562,7 @@ const receiverFn = (self, kind, params, body) => {
   return transform(kind === 'gen' ? ['function*', null, sl, body] : kind === 'asyncgen' ? ['async', ['function*', null, sl, body]]
     : kind === 'async' ? ['async', ['=>', ['()', sl], body]] : ['=>', ['()', sl], body])
 }
-const INIT = CLASS_T + 'init', BIND = CLASS_T + 'bind'
+const INIT = CLASS_T + 'init'
 // === a method read off its class's prototype ===
 //
 // `C.prototype.m` is the method as a function of the receiver it is called

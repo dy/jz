@@ -57,7 +57,7 @@ import { K, tagOf, hasTag, bitOf, paramOf, TAGS, UNKNOWN } from '../summary/kind
 import { typed } from '../ir/tag.js'
 import { mkPtrIR } from '../ir/pointers.js'
 import { frameRoots } from '../function.js'
-import { CLASS_T, eachAnswer, returnExprs } from '../ast.js'
+import { BIND, eachAnswer, returnExprs } from '../ast.js'
 
 // The operators an array can be the value of: a name, a member, a call, a
 // choice, an assignment, a sequence, a construction. Any other answers a primitive.
@@ -85,7 +85,6 @@ const BUILTINS_SERVED = new Set(['Array.isArray', 'new.Array', '__present'])
 const args = (a) => a == null ? [] : Array.isArray(a) && a[0] === ',' ? a.slice(1) : [a]
 const member = (n) => Array.isArray(n) && n[0] === '.'
 const NUMBER_TAG = bitOf(K.NUMBER)
-const BIND = CLASS_T + 'bind'
 // The literals a function returns as lanes: each answer of each return, or of an expression body; a closure's returns are its own.
 const laneLiterals = (body) => {
   const out = []

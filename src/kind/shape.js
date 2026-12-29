@@ -5,7 +5,7 @@
  */
 
 import { ctx } from '../ctx.js'
-import { commaList, literalProps, spreadExclusions } from '../ast.js'
+import { commaList, isAccessorSlot, literalProps, spreadExclusions } from '../ast.js'
 import { ERR_CLASS_NAMES, ERR_SCHEMA_PROPS, CAUSED_ERR_PROPS } from '../../err-codes.js'
 
 /** The `cause` property's value in the options `Error(message, options)` writes out as a literal: its node, undefined
@@ -16,7 +16,7 @@ export function causeOf(options) {
   if (options[0] === 'str' || options[0] == null) return undefined
   if (options[0] !== '{}') return null
   const props = literalProps(options)
-  if (!props.every(p => p == null || Array.isArray(p) && p[0] === ':' && typeof p[1] === 'string')) return null
+  if (!props.every(p => p == null || Array.isArray(p) && p[0] === ':' && typeof p[1] === 'string' && !isAccessorSlot(p[1]))) return null
   return props.findLast(p => p?.[1] === 'cause')?.[2]
 }
 /** Whether the Error a call makes has a cause: null where only the run knows. */

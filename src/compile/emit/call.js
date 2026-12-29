@@ -9,7 +9,7 @@ import { storedValue } from '../../bridge.js'
 import { primitiveKind } from '../../evaluation-effects.js'
 import { encodePtrHi, i64Hex } from '../../../layout.js'
 import {
-  PARAM_DEFAULT, PARAM_KIND, PARAM_NAME, PARAM_PATTERN, T, classifyParam, commaList, extractParams, isReassigned, walkAst, callNode,
+  PARAM_DEFAULT, PARAM_KIND, PARAM_NAME, PARAM_PATTERN, T, classifyParam, commaList, extractParams, isReassigned, walkAst, callNode, trapValue,
 } from '../../ast.js'
 import { includeForArrayAccess } from '../../autoload.js'
 import { LAYOUT, OPTF, PTR, ctx, err, inc, emitArity, setLinkDemand } from '../../ctx.js'
@@ -543,7 +543,7 @@ export const callOps = {
     // Pass closure info including rest param and defaults.
     // self: the capture that is the closure itself, a binding no cell holds
     const self = binding != null && captures.includes(binding) && !ctx.func.boxed?.has(binding) ? binding : null
-    const closureInfo = { params, body, captures, restParam, scope, noProto, self }
+    const closureInfo = { params, body, captures, restParam, scope, noProto, self, fresh: trapValue(body) != null }
     if (Object.keys(defaults).length) closureInfo.defaults = defaults
     return ctx.closure.make(closureInfo)
   },

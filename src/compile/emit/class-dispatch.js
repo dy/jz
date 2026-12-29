@@ -18,7 +18,7 @@ import { DBG_INVARIANTS } from '../../debug.js'
 import { TYPED_CTORS } from '../../std/typed.js'
 import { createFunction, keyName } from '../../function.js'
 import { argCount, memberUses } from '../../member-uses.js'
-import { CLASS_T, ACCESSOR_GET, ACCESSOR_SET, T, isAccessorSlot, callNode } from '../../ast.js'
+import { BIND, CLASS_T, ACCESSOR_GET, ACCESSOR_SET, T, isAccessorSlot, callNode, trapValue } from '../../ast.js'
 import { asF64, asI64, boolBoxIR, boxedPtrTypeEq, isBits, isNullish, isUndef, passedOn, ptrOffsetIR, rawBigInt, taggedBigint, temp, tempI32, throwCodeIR, throwTypeErrorIR, typed } from '../../ir.js'
 import { hasDurableReset } from '../../../module/collection/durable.js'
 import { valTypeOf } from '../../kind.js'
@@ -31,7 +31,6 @@ import print from 'watr/print'
 import { isPresentArrayElement } from './shared.js'
 import { ERR } from '../../../err-codes.js'
 
-const BIND = CLASS_T + 'bind'
 
 const classes = () => ctx.transform.classes
 /** The class registered under a schema id, or null. */
@@ -406,6 +405,8 @@ const genMarkOf = (body) => {
 // any other body. The method is the value (ECMA-262 7.3.22 follows a bound
 // function to its target): one with no `prototype`, or a generator's.
 const boundMethod = (body) => {
+  const value = trapValue(body)
+  if (value !== undefined) return value?.[0] === 'str' ? ctx.funcs.map.get(value[1]) ?? null : null
   if (Array.isArray(body) && body[0] === '{}' && Array.isArray(body[1]) && body[1][0] === ';' && body[1].length === 2 && Array.isArray(body[1][1]) && body[1][1][0] === 'return') body = body[1][1][1]
   if (!Array.isArray(body) || body[0] !== '()' || typeof body[1] !== 'string') return null
   for (const e of classes()?.values() ?? []) for (const fn of e.methods.values()) if (fn === body[1]) return ctx.funcs.map.get(fn) ?? null

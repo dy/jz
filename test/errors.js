@@ -542,10 +542,11 @@ test('throw inside an unused arrow does not break codegen', () => {
   ok(wasm instanceof Uint8Array)
 })
 
-test('throw declares + exports __jz_last_err_bits even when carrier is dead', () => {
-  const wat = compile(`const err = () => { throw 1 }; export let f = () => 1`, { wat: true })
+test('throw declares + exports __jz_last_err_bits, and one nothing runs declares nothing', () => {
+  const wat = compile(`const err = () => { throw 1 }; export let f = (x) => { if (x) err(); return 1 }`, { wat: true })
   ok(wat.includes('(global $__jz_last_err_bits'), 'last-err global declared')
   ok(wat.includes('(export "__jz_last_err_bits"'), 'last-err global exported')
+  ok(!compile(`const err = () => { throw 1 }; export let f = () => 1`, { wat: true }).includes('__jz_last_err_bits'), 'no throw runs: no cell for it')
 })
 
 // A throw with no `try`/`catch` anywhere is uncatchable IN WASM (semantically a

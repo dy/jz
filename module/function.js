@@ -275,7 +275,7 @@ export default (ctx) => {
    * @param {{ params: string[], body, captures: string[], restParam: string|null }} info
    * @returns {WasmNode} NaN-boxed closure pointer
    */
-  ctx.closure.make = ({ params, body, captures, restParam, defaults, scope, noProto, self }) => {
+  ctx.closure.make = ({ params, body, captures, restParam, defaults, scope, noProto, self, fresh = false }) => {
     // the closure signature is as wide as every closure the program holds (plan/scope.js resolveClosureWidth)
     const fixedN = params.length - (restParam ? 1 : 0), W = ctx.closure.width ?? MAX_CLOSURE_ARITY
     if (fixedN + (restParam ? 1 : 0) > W) err(`Closure with ${fixedN} fixed params${restParam ? ' and a rest' : ''} exceeds the closure signature's ${W} slots`)
@@ -386,7 +386,7 @@ export default (ctx) => {
     // Tag IR with .closureBodyName so emitDecl can register the binding for direct dispatch
     // (skip call_indirect on a const-bound, non-escaping closure local). See emit.js '()' handler.
     setLinkDemand('closure')
-    if (envCaptures.length === 0) {
+    if (envCaptures.length === 0 && !fresh) {
       // No captures — just a function reference
       const ir = mkPtrIR(PTR.CLOSURE, tableIdx, 0)
       ir.closureBodyName = fnName
@@ -401,10 +401,11 @@ export default (ctx) => {
     // reads there how many slots a closure it met holds, and a cell's address
     // fills its slot whole, the high word zero, so what the memory held
     // before reads as no value.
-    const walked = (!!ctx.plans.hasSites && reachOn()) || compactOn()
+    // One that nothing runs holds no value: its block is what tells it from the others (`fresh`, ast.js trapBody).
+    const walked = (!!ctx.plans.hasSites && reachOn()) || compactOn(), room = Math.max(1, envCaptures.length)
     const env = walked
-      ? (inc('__alloc_hdr'), ['call', '$__alloc_hdr', ['i32.const', envCaptures.length], ['i32.const', envCaptures.length]])
-      : ['call', '$__alloc', ['i32.const', envCaptures.length * 8]]
+      ? (inc('__alloc_hdr'), ['call', '$__alloc_hdr', ['i32.const', envCaptures.length], ['i32.const', room]])
+      : ['call', '$__alloc', ['i32.const', room * 8]]
     const block = [['local.set', `$${t}`, env]]
     // Store captured values in env: boxed cells as raw i32 in low 4 bytes, others as f64.
     // Avoids i32↔f64 roundtrip; body loads via i32.load/f64.load using the same branch.

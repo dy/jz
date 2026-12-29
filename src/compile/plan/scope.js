@@ -21,7 +21,7 @@
 
 import { ctx, declGlobal } from '../../ctx.js'
 import { createFunction, frameRoots } from '../../function.js'
-import { ASSIGN_OPS, MUTATE_OPS, STATIC_BASE, T, copyNode, withLoc, I32_MIN, I32_MAX, ACCESSOR_GET, ACCESSOR_SET, CLASS_T, extractParams, classifyParam, PARAM_KIND, PARAM_NAME, collectParamNames, walkAst, isBlockBody, argList, lazyWrite, callNode, siteArgs, isSpread, some } from '../../ast.js'
+import { ASSIGN_OPS, MUTATE_OPS, STATIC_BASE, T, copyNode, withLoc, I32_MIN, I32_MAX, ACCESSOR_GET, ACCESSOR_SET, BIND, extractParams, classifyParam, PARAM_KIND, PARAM_NAME, collectParamNames, walkAst, isBlockBody, argList, lazyWrite, callNode, siteArgs, isSpread, some } from '../../ast.js'
 import { VAL, updateGlobalRep, repOfGlobal } from '../../reps.js'
 import { constNumExpr } from '../../static.js'
 import { CONVERTS_NOTHING, NUMBER_OPERATORS, convertsNothing, opsBut, runsImplicitly } from '../../evaluation-effects.js'
@@ -653,7 +653,7 @@ export const devirtClassCalls = (ast = null, facts = null) => {
       const loop = n[0] === 'for' || n[0] === 'while' || n[0] === 'do' ? 1 : 0
       for (let i = 1; i < n.length; i++) mark(n[i], n[0] === '=>' ? 0 : depth + loop, top)
     }
-    ctx.funcs.list.forEach((f, i) => { if (bodies[i] && !f.raw && f.sig?.dispatcher !== true && !f.name.endsWith(CLASS_T + 'bind') && (!live || live.has(f.name))) mark(bodies[i], 0, false) })
+    ctx.funcs.list.forEach((f, i) => { if (bodies[i] && !f.raw && f.sig?.dispatcher !== true && !f.name.endsWith(BIND) && (!live || live.has(f.name))) mark(bodies[i], 0, false) })
     if (ast) mark(ast, 0, true)
     for (const mi of ctx.module.moduleInits || []) mark(mi, 0, true)
     allow = new Set([...tested].filter(fn => !hot.has(fn)))

@@ -18,12 +18,12 @@
  *
  * @module compile/typed-classes
  */
-import { ACCESSOR_GET, ACCESSOR_SET, BUILTIN_MEMBER, CLASS_T, COMPOUND_OPS, MUTATE_OPS, T, callNode, cloneNode, commaList, isAccessorSlot, isBlockBody, isBrand, some } from '../ast.js'
+import { ACCESSOR_GET, ACCESSOR_SET, BIND, BUILTIN_MEMBER, COMPOUND_OPS, MUTATE_OPS, T, callNode, cloneNode, commaList, isAccessorSlot, isBlockBody, isBrand, some } from '../ast.js'
 import { ctx } from '../ctx.js'
 import { freshId } from '../ir.js'
 import { NODE_BUFFER } from '../std/index.js'
 
-const BIND = CLASS_T + 'bind', CTOR_OF = '__ctor'
+const CTOR_OF = '__ctor'
 const isArr = Array.isArray
 /** The classes over a typed array, the most derived first. */
 const typedClasses = () => {

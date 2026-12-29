@@ -53,6 +53,7 @@ import {
 } from './scope.js'
 import { declareWrittenKeys } from './declare-written-keys.js'
 import { indexArrayPatterns, splitMapPairs } from './index-array-patterns.js'
+import { dropUnreached } from './unreached.js'
 import { resetBindingUsesCache, resetMutationNamesCache } from '../analyze-scans.js'
 import { declareUnseenKeys } from './declare-unseen-keys.js'
 import { peelClampedStencil } from '../peel-stencil.js'
@@ -152,6 +153,8 @@ export default function plan(ast, profiler, summarize) {
   const typeExports = (open) => t('applyExportTypedArrayAbi', () => applyExportTypedArrayAbi(programFacts.paramReps, programFacts.callSites, programFacts.programIndex.addressTaken, open))
 
   const steps = [
+    // What nothing runs is no part of the program the steps below read.
+    () => resweep('dropUnreached', dropUnreached),
     () => t('seedBigints', () => seedBigints(ast)),
     // The module globals' kinds are the summary's, whole-program from the start:
     // a NUMBER global reaches inferModuleIntGlobals's candidacy below.

@@ -242,6 +242,8 @@ export const statementOps = {
     return emitVoid(['{}', args.length === 1 ? blockList(args[0]) : [';', ...args]])
   },
 
+  'unreachable': () => typed(['unreachable'], 'void'),
+
   'throw': expr => {
     ctx.runtime.throws = ctx.runtime.userThrows = ctx.runtime.thrown = true
     const thrown = temp()

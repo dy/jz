@@ -1098,8 +1098,10 @@ const handlers = {
       preparedBody = ['{}', [';', ['return', ['{}']]]]
     // An expression body that declares (a destructuring assignment's temporary, in
     // `(x) => ([a, b] = r).length`) is a block that returns it: a declaration stands
-    // among a body's locals, and an expression body has none of its own.
-    if (!block && !isBlockBody(preparedBody) && declares(preparedBody)) preparedBody = ['{}', [';', ['return', preparedBody]]]
+    // among a body's locals, and an expression body has none of its own. So is a bare
+    // name (`x => x`): a body is a node, by which the summary knows the closure and
+    // which holds its position and its having no `prototype`.
+    if (!block && !isBlockBody(preparedBody) && (!Array.isArray(preparedBody) || declares(preparedBody))) preparedBody = ['{}', [';', ['return', preparedBody]]]
     if (bodyPrefix.length) {
       const prefix = bodyPrefix.filter(x => x != null)
       preparedBody = isBlockBody(preparedBody) ? ['{}', [';', ...prefix, ...(preparedBody[1]?.slice(1) ?? [])]]
@@ -1903,7 +1905,7 @@ function mayNameMaxByteLength(opts) {
   for (const e of literalEntries(opts)) {
     if (!Array.isArray(e) || e[0] !== ':') return true
     const k = typeof e[1] === 'string' ? e[1] : Array.isArray(e[1]) && e[1][0] === 'str' ? e[1][1] : null
-    if (k == null) return true
+    if (k == null || isAccessorSlot(k)) return true
     if (k === 'maxByteLength' && !(e[2] === 'undefined' || Array.isArray(e[2]) && e[2][0] == null && e[2][1] === undefined && e[2].length === 2)) return true
   }
   return false

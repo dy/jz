@@ -46,7 +46,7 @@ import { ctx, holds } from '../../ctx.js'
 import { runsImplicitly, convertsNothing, NUMBER_ARITH, NUMBER_OPERATORS, opsBut, pureMath } from '../../evaluation-effects.js'
 import { mixesNumericKinds } from '../numeric-mix.js'
 import {
-  callArgs, setCallArgs, some, walkAst, blockStmts, stmtList, T, CLASS_T, refsName, refsAny, REFS_IN_EXPR, MUTATE_OPS,
+  callArgs, setCallArgs, some, walkAst, blockStmts, stmtList, T, BIND, refsName, refsAny, REFS_IN_EXPR, MUTATE_OPS,
   extractParams, isBlockBody, REFS_THROUGH_ARROWS, withLoc, blockList, COMPARE_OPS,
 } from '../../ast.js'
 import { freshId } from '../../ir.js'
@@ -115,7 +115,6 @@ const dispatchParams = (func) => {
   })
   return out.size ? [...out] : null
 }
-const BIND = CLASS_T + 'bind'
 
 /** Candidates spliced at their sites in loops only; a straight-line site keeps
  *  the call (`inlineHotInternalCalls` fills it, `isCandidateCall` consults it). */

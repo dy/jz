@@ -1049,7 +1049,7 @@ test('frame effects: a builtin called by name is listed by what it keeps', () =>
   compileInProcess('export let f = () => 1')
   includeAllMods()
   // what the emitter dispatches by these names is syntax, no callee
-  const SYNTAX = new Set(['let', 'const', 'export', 'block', 'throw', 'catch', 'finally', 'return', 'u+', 'u-', 'postfix', 'instanceof', 'void', 'if', 'for', 'while', 'label',
+  const SYNTAX = new Set(['let', 'const', 'export', 'block', 'throw', 'catch', 'finally', 'return', 'u+', 'u-', 'postfix', 'instanceof', 'void', 'if', 'for', 'while', 'label', 'unreachable',
     'break', 'continue', 'this', 'typeof', 'str', 'strcat', 'delete', 'in', '__key', 'navigator.hardwareConcurrency'])
   // the host keeps the callback it schedules and what a request or a file is handed; the rest the emitter alone calls
   const KEEPS = new Set(['setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'requestAnimationFrame', 'cancelAnimationFrame', 'fetch', 'fs.read', 'fs.write',
@@ -1214,15 +1214,14 @@ test('frame effects: an element store writes no binding, and a runtime import ke
   ok(rewinds(log) && !flagged(log), 'console.log decodes its arguments: a plain rewind')
 })
 
-test('frame effects: a result the summary saw no value of proves no scalar', () => {
-  // `clone` is never called, only named by its own `node.map(clone)`: the
-  // summary's kind of its result is empty, which is no proof it holds no heap
-  // value. Its frame asks the result as it returns.
+test('frame effects: a function only its own body names has no frame, and no body', () => {
+  // `clone` is never called, only named by its own `node.map(clone)`: nothing
+  // runs it (compile/plan/unreached.js), so no frame asks its result, of
+  // which the summary saw no value.
   const wat = compile(`import { twice } from './util.js'
     export let f = (x) => { const t = [x, x]; return twice(t[0] + t[1]) }`, { ...TAPE, wat: true, modules: {
     './util.js': 'export const clone = (node) => Array.isArray(node) ? node.map(clone) : node; export const twice = (x) => x * 2' } })
-  const clone = funcWat(wat, '__util_js$clone')
-  ok(/heap_save/.test(clone) && /call \$__made/.test(clone), 'the frame restores unless the result is of its making')
+  ok(!wat.includes('clone'), 'it left nothing')
 })
 
 test('frame effects: arrays a parameter default pushes into the caller keep their values', () => {

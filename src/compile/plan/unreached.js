@@ -1,0 +1,75 @@
+/**
+ * What no walk of the summary reached never runs: a function or a closure no call it followed, no escape and no
+ * export names (summary/index.js `reached`). Its body is one trap, so what it alone called goes with it: the runtime
+ * parts it asked for, the closures it made, the functions a class never made still names in its dispatch. Left
+ * standing, such a body is compiled as code of no known kind, the largest form there is; kept as a trap, a call the
+ * summary had missed stops the program where it is made.
+ *
+ * The value of a closure nothing runs is still one the program holds, compares and takes as a key: where it read what a
+ * function around it declares, each making of it is another value, and a method's bound form answers `instanceof` as the
+ * method does (ast.js trapBody).
+ *
+ * The compiler's own modules (`jz:…`, sig.std) stand as they are: the summary follows some of them by what they answer
+ * and walks no body of theirs (an iterator's record, summary/index.js `iterSite`).
+ *
+ * @module compile/plan/unreached
+ */
+import { ctx } from '../../ctx.js'
+import { BIND, collectAllBoundNames, trapBody, trapValue } from '../../ast.js'
+import { findFreeVars } from '../analyze-scans.js'
+import { invalidateRewrittenBody, setFuncBody } from '../analyze/body-facts.js'
+
+const isArr = Array.isArray
+const isTrap = (body) => trapValue(body) !== undefined
+const UNDEF = () => [, undefined]
+/** The trap in place of the body of a closure made in `f`. `declared` holds the names `f` and what it makes declare. */
+const trapOf = (arrow, f, declared) => {
+  const read = []
+  findFreeVars(arrow, new Set(), read, declared)
+  const trap = trapBody(f.name.endsWith(BIND) ? ['str', f.name.slice(0, -BIND.length)] : read.length ? [, 1] : null)
+  if (arrow[2].noProto) trap.noProto = true
+  return trap
+}
+
+/** Empty every function and closure the summary never reached. Returns whether any was. */
+export const dropUnreached = () => {
+  const { summary } = ctx
+  if (!summary?.unreached) return false
+  let changed = false
+  // a parameter's default runs in the body that is gone (its place in the list stays: a function's `length` counts to it)
+  const undefault = (params) => {
+    if (!isArr(params)) return
+    if (params[0] === '=' && typeof params[1] === 'string') { params[2] = UNDEF(); return }
+    for (let i = 1; i < params.length; i++) undefault(params[i])
+  }
+  const walk = (n, f) => {
+    let any = false
+    for (let i = 1; i < n.length; i++) {
+      const c = n[i]
+      if (!isArr(c) || c[0] === 'str') continue
+      if (c[0] === '=>') {
+        const id = isTrap(c[2]) ? undefined : summary.closureIdOfBody(c[2])
+        if (id !== undefined && summary.unreached(id)) { c[2] = trapOf(c, f, namesOf(f)); undefault(c[1]); any = true; continue }
+      }
+      if (walk(c, f)) any = true
+    }
+    return any
+  }
+  let named = null, names = null
+  const namesOf = (f) => named === f ? names : (named = f, names = collectAllBoundNames(f.body, new Set(f.sig?.params?.map(p => p.name))))
+  for (const f of ctx.funcs.list) {
+    if (!f.body || f.raw || isTrap(f.body)) continue
+    if (summary.unreached(f.name)) {
+      if (f.defaults) for (const p of Object.keys(f.defaults)) f.defaults[p] = UNDEF()
+      setFuncBody(f, trapBody())
+      changed = true
+      continue
+    }
+    const held = [null, f.body]
+    if (!walk(held, f)) continue
+    changed = true
+    if (held[1] !== f.body) setFuncBody(f, held[1])
+    else invalidateRewrittenBody(f.body)
+  }
+  return changed
+}

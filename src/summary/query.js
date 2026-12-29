@@ -3,7 +3,7 @@
  * A parameter assigned anywhere, including by a closure, cannot supply its incoming hull to another
  * call.
  */
-import { ACCESSOR_GET, ACCESSOR_SET, COMPOUND_OPS, EXACT_MATH, CLASS_T, STATIC_BASE, isBrand, schemaKey, isArrayIndexKey, spreadExclusions } from '../ast.js'
+import { ACCESSOR_GET, ACCESSOR_SET, BIND, COMPOUND_OPS, EXACT_MATH, STATIC_BASE, isBrand, schemaKey, isArrayIndexKey, spreadExclusions } from '../ast.js'
 import { ctorFromElemAux, intElemSpan, TYPED_ELEM_VIEW_FLAG, TYPED_ELEM_ANY_VIEW_FLAG } from '../../layout.js'
 import { ATOMICS_VALUE_OPS, builtinCalleeVal, methodValType } from '../kind-traits.js'
 import { VAL } from '../reps.js'
@@ -230,7 +230,7 @@ export function summaryQueries(facts, internal = false) {
   // A property's accessor and binder names, built once per property.
   const getterNames = new Map(), binderNames = new Map()
   const named = (m, name, suffix) => { let s = m.get(name); if (s === undefined) m.set(name, s = name + suffix); return s }
-  const getterOf = prop => named(getterNames, prop, ACCESSOR_GET), binderOf = fn => named(binderNames, fn, CLASS_T + 'bind')
+  const getterOf = prop => named(getterNames, prop, ACCESSOR_GET), binderOf = fn => named(binderNames, fn, BIND)
   const memberMayBeOwn = prop => ((ownNames.get(prop) ?? 0) & bitOf(K.OBJECT)) !== 0
   const holds = prop => byProp.has(prop) || membersByName.has(prop), objectHolds = prop => holds(prop) || holds(getterOf(prop))
   const lostSchema = sid => facts.opaqueSchemas.has(sid) || facts.hostSchemas.has(sid)
@@ -822,6 +822,14 @@ export function summaryQueries(facts, internal = false) {
       // guarded slot access; null when the shape is unknown or not an object.
       /** A function or closure a walk reached: the program runs it; the rest keep no kind. */
       reaches: id => reached?.has(id) === true,
+      /** A function or closure of the program's that no walk reached: it never runs. False of one the summary does not
+       *  know (a copy made after it), and of the compiler's own modules, whose calls it may answer without a walk. */
+      unreached: id => {
+        if (reached === undefined || reached.has(id) || typeof id === 'string' && !funcNames.has(id)) return false
+        let owner = id
+        while (typeof owner === 'number') owner = parent.get(owner)
+        return owner !== undefined && !facts.stdNames.has(owner)
+      },
       shapesOfExpr: e => { const k = kindOfExpr(e); return tagOf(core(k)) === K.OBJECT && paramOf(k) !== UNKNOWN ? [...new Set(shapesOf(paramOf(k)).map(sid => layouts[sid]))] : null },
       // Construction identities stay private to the summary. Distinct layouts
       // are not needed: two literals with the same fields can be disjoint.

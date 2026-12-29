@@ -1,0 +1,75 @@
+// What nothing runs has no body (compile/plan/unreached.js): a function or a closure the summary
+// never reached (summary/index.js `reached`) is left a trap, and what it alone called or held goes
+// with it. test/run-ways-population.js asks the other side: a function the program does run keeps
+// its body, whatever way it is run.
+import test from 'tst'
+import { is, ok } from 'tst/assert.js'
+import { jz, compile, oracle } from './util.js'
+import { levels, onKernel } from './_matrix.js'
+
+const LEVELS = levels(0, 1, 2, 3, 'speed', 'size')
+
+test('unreached: a function nothing runs leaves nothing of its text', () => {
+  const rows = {
+    'a closure in a record, never called': `const api = { used: (x) => x + 1, other: (s) => s.split('-').map((t) => t + 'only-here').join('/') }
+      export const f = (x) => api.used(x)`,
+    'a method of a class never made, in the dispatch of its name': `class A { constructor() { this.v = 1 } say(x) { return this.v + x } }
+      class B { constructor() { this.v = 'only-here' } say(x) { return this.v + x + ['only-here'].join('-') } }
+      const made = (k) => k > 1e9 ? null : new A()
+      export const f = (x) => { const a = [made(x), made(x + 1)]; let s = 0; for (const o of a) if (!(o instanceof B)) s += o.say(x); return s }`,
+    'a closure\'s default': `const g = { a: (x) => x * 2, b: (x, y = ['only-here'].concat(x)) => y.length }
+      export const f = (x) => g.a(x)`,
+    'a closure inside one never called': `const t = { on: (x) => x, off: (x) => { const inner = (y) => y + 'only-here'; return [x].map(inner) } }
+      export const f = (x) => t.on(x)`,
+  }
+  for (const [name, src] of Object.entries(rows)) for (const optimize of LEVELS) {
+    is(jz(src, { optimize }).exports.f(3), oracle(src).f(3), `${name}, O${optimize}`)
+    if (!onKernel()) ok(!compile(src, { optimize, wat: true }).includes('only-here'), `${name}, O${optimize}: none of its text`)
+  }
+})
+
+test('unreached: a function\'s length counts the parameters of a body that is gone', () => {
+  const src = `const t = { a: (x) => x, b: (x, y, z = [1].concat(2)) => x + y + z.length, c: (...r) => r.length }
+    export const f = () => [t.a.length, t.b.length, t.c.length, t.a(4)].join()`
+  for (const optimize of LEVELS) is(jz(src, { optimize }).exports.f(), oracle(src).f(), `O${optimize}`)
+})
+
+// The value of a closure is the program's to hold, compare and take as a key, run or not (ECMA-262 15.3.4: each evaluation
+// makes a function); a method read as a value has no `prototype` (15.4.4), so `instanceof` it throws (7.3.22).
+test('unreached: a closure nothing runs is another value each time it is made, and a method\'s bound form is the method', () => {
+  const src = `const mk = (x) => () => x
+    class E { constructor() { this.l = [] } on(g) { this.l.push(g); return () => { this.l = this.l.filter((h) => h !== g) } } }
+    class K { m() { return 1 } *g() { yield 1 } static s() { return 2 } async a() { return 3 } }
+    const asked = (v, g) => { try { return v instanceof g } catch (e) { return e.name } }
+    export const kept = () => { const a = mk(1), b = mk(2), l = [a, b]; return [a === b, l.filter((g) => g !== a).length, l.indexOf(b), l.includes(mk(1))].join() }
+    export const keys = () => { const a = mk({ a: 1 }), b = mk({ a: 2 }), m = new Map([[a, 1], [b, 2]]), s = new Set(); for (let i = 0; i < 5; i++) s.add(() => i); return [m.get(a), m.get(b), m.size, s.size].join() }
+    export const removed = () => { const e = new E(), off = e.on(mk(1)); e.on(mk(2)); off(); return e.l.length }
+    export const tagged = () => { const t = (x) => { const g = () => x; g.tag = x; return g }, a = t(1), b = t(2); return a.tag + '/' + b.tag }
+    export const method = () => { const k = new K(), it = k.g(); return [asked({}, k.m), asked(it, k.g), asked({}, k.g), asked({}, K.s), asked({}, k.a), asked(1, k.m)].join() }
+    export const arrows = () => [asked({}, mk(1)), asked({}, (a) => a), asked({}, a => a), asked({}, function () { return 1 }), asked({}, async a => a), asked({}, { m() { return 1 } }.m)].join()`
+  const want = oracle(src)
+  for (const optimize of LEVELS) {
+    const got = jz(src, { optimize }).exports
+    for (const name of Object.keys(want)) is(got[name](), want[name](), `${name}, O${optimize}`)
+  }
+})
+
+// Two closures that return one name were one body to the summary, and the later one's answer was the first's.
+test('unreached: a closure whose body is a bare name is known apart from another of that name', () => {
+  const src = `const kept = []
+    export const f = (i) => { if (i % 2 === 0) { const g = () => i; kept.push(g) } const h = () => i; let s = h.tag === undefined ? 1 : 0; for (const k of kept) s = s * 10 + k(); return s }`
+  const want = oracle(src).f
+  for (const optimize of LEVELS) { const { f } = jz(src, { optimize }).exports, w = oracle(src).f; for (let i = 0; i < 4; i++) is(f(i), w(i), `O${optimize}, ${i}`) }
+})
+
+test('unreached: a test of a class nothing makes is false, and one of a class made anywhere is asked', () => {
+  const src = `class A { constructor() { this.v = 1 } } class B extends A { constructor() { super(); this.w = 2 } } class C { constructor() { this.v = 3 } }
+    class M extends Map { } class E extends Error { } class N { }
+    const pick = (i) => [new A(), new B(), { v: 5 }, 4, null, new Map(), new Error('x'), 'text', new E('y')][i]
+    export const f = (i) => { const o = pick(i); return [o instanceof A, o instanceof B, o instanceof C, o instanceof M, o instanceof E, o instanceof N, o instanceof Object].join() }`
+  const want = oracle(src).f
+  for (const optimize of LEVELS) {
+    const { f } = jz(src, { optimize }).exports
+    for (let i = 0; i < 9; i++) is(f(i), want(i), `O${optimize}, ${i}`)
+  }
+})

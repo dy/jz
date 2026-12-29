@@ -61,14 +61,14 @@
 import { SPAN_BINARY, spanBinary } from './span.js'
 import { NR_NONE, nrPoint, nrInts, nrReals, nrValue, nrJoin, nrEqual, nrBinary, nrUnary, nrMath, nrReal, nrHull } from './num-range.js'
 import { powRuntime } from '../prepare/math-kernel.js'
-import { MUTATE_OPS, EXACT_MATH, extractParams, isBrand, returnExprs, isBlockBody, lazyWrite, ACCESSOR_GET, ACCESSOR_SET, CLASS_T, TYPEOF, isNumberGuard, typeofPredicate, canonicalKeyOrder, schemaKey, isArrayIndexKey, layoutView, ENUM_DATA, isTdzDecl, spreadExclusions, some, onEveryPath, REFS_THROUGH_ARROWS, STATIC_BASE, T as SEP, nodeEqual, hasOwnContinue, isSpread, siteArgs, regexGroups } from '../ast.js'
+import { MUTATE_OPS, EXACT_MATH, extractParams, isBrand, returnExprs, isBlockBody, lazyWrite, ACCESSOR_GET, ACCESSOR_SET, BIND, CLASS_T, TYPEOF, isNumberGuard, typeofPredicate, canonicalKeyOrder, schemaKey, isArrayIndexKey, layoutView, ENUM_DATA, isTdzDecl, spreadExclusions, some, onEveryPath, REFS_THROUGH_ARROWS, STATIC_BASE, T as SEP, nodeEqual, hasOwnContinue, isSpread, siteArgs, regexGroups } from '../ast.js'
 import { encodeTypedElemAux, TYPED_ELEM_CODE, TYPED_ELEM_VIEW_FLAG, TYPED_ELEM_ANY_VIEW_FLAG, ctorFromElemAux, intElemSpan, TYPED_ELEM_BIGINT_FLAG, DATA_VIEW_FLAG, PTR } from '../../layout.js'
 import { ITER_RECORD_KEYS } from '../std/iter-helpers.js'
 import { PROMISE_KEYS } from '../std/async.js'
 import { VAL } from '../reps.js'
 import { typedElementKey, typedCtorName, keepsTypedLength, RECEIVER_TYPED_RESULT_METHODS } from '../typed-provenance.js'
 import { ATOMICS_VALUE_OPS, builtinCalleeVal, methodValType } from '../kind-traits.js'
-import { DBG_INVARIANTS } from '../debug.js'
+import { DBG_INVARIANTS, assertOwnBody } from '../debug.js'
 import { assertAnswers, assertSettled, noteKind } from './invariants.js'
 import { literalNullish, literalTruthiness } from '../kind/lattice.js'
 import { summaryQueries } from './query.js'
@@ -116,7 +116,6 @@ const KEY_TARGETS = new Set(['Object.assign', 'Object.defineProperty', 'Object.d
 const DEEP_READERS = new Set(['JSON.stringify', 'structuredClone'])
 const deepReader = (callee) => DEEP_READERS.has(callee) || callee.startsWith('console.')
 
-const BIND = CLASS_T + 'bind'
 const STRING_METHODS = new Set(['slice', 'substring', 'substr', 'trim', 'trimStart', 'trimEnd', 'toUpperCase', 'toLowerCase', 'padStart', 'padEnd', 'repeat', 'replace', 'replaceAll', 'concat', 'normalize', 'at', 'charAt'])
 const STRING_NUMBER_METHODS = new Set(['charCodeAt', 'codePointAt', 'indexOf', 'lastIndexOf', 'search', 'localeCompare'])
 const STRING_BOOL_METHODS = new Set(['includes', 'startsWith', 'endsWith'])
@@ -199,7 +198,7 @@ const ONE_OF = new Set(['||', '&&', '??', '?', '?:', ','])
 // The operators besides `=` and `,` whose value is one of two operands' (a choice's two arms).
 const OPERAND_VALUE = new Set(['||', '&&', '??', '?:'])
 
-function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null, funcs, schemas, brandOf, boundSchema = () => undefined, classes, accessors = null, hidden = null, exported, answers = exported, imports, hostGlobals = [], moduleGlobals = new Map(), constString = () => null, constStrings = () => null, onLose = null, onOpen = null, discover = false, liftedProp = () => null, guardedClone = () => null, isConst = () => true, hasMethod = () => false, conversions = true, patternGroups = false, resizable = false, byCalls = true }) {
+function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null, funcs, schemas, brandOf, boundSchema = () => undefined, classes, accessorNames = null, accessors = null, hidden = null, exported, answers = exported, imports, hostGlobals = [], moduleGlobals = new Map(), constString = () => null, constStrings = () => null, onLose = null, onOpen = null, discover = false, liftedProp = () => null, guardedClone = () => null, isConst = () => true, hasMethod = () => false, conversions = true, patternGroups = false, resizable = false, byCalls = true }) {
   // Numeric entry contracts restart the kind solve. Report its final losses,
   // not the discarded unknown-parameter solve's intermediate escapes, and the
   // arrays its final lengths open.
@@ -778,7 +777,7 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
   const closuresByBody = new Map()   // body node → closure id
   const closureId = (node) => {
     let id = closures.get(node)
-    if (id === undefined) { id = closureParams.length; closures.set(node, id); closuresByBody.set(node[2], id); closureParams.push(paramNames(node[1])); closureDefaults.push(defaultsOf(node[1])); closureBodies.push(node[2]) }
+    if (id === undefined) { id = closureParams.length; closures.set(node, id); if (DBG_INVARIANTS) assertOwnBody(node, closuresByBody); closuresByBody.set(node[2], id); closureParams.push(paramNames(node[1])); closureDefaults.push(defaultsOf(node[1])); closureBodies.push(node[2]) }
     return id
   }
   // An array's element kind, and a map's value kind, lives in a cell its
@@ -2072,7 +2071,7 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
   /** Whether `k` is a function that holds no property: a copy of it (`Object.assign(o, f)`) copies nothing. */
   const bareFunction = (k) => closureOwn(k) && membersOf(paramOf(k)).every(id => !closureProps.get(id)?.size && !closureWild.has(id))
   const raiseClosureProp = (id, prop, k) => {
-    if (escaped.has(id)) escape(k)
+    if (escaped.has(id) || LANGUAGE_CALLS.has(prop) && hasTag(k, K.CLOSURE)) escape(k)   // (run where no call names it, as `raiseSlot`'s)
     let m = closureProps.get(id); if (!m) closureProps.set(id, m = new Map())
     const old = m.get(prop) ?? K.NONE, nk = merge(old, k)
     if (nk !== old) { m.set(prop, nk); changed = true }
@@ -2224,7 +2223,7 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
   // through a receiver of lost shape runs it where no call names it.
   const accessorName = (prop) => typeof prop === 'string' && (prop.endsWith(ACCESSOR_GET) || prop.endsWith(ACCESSOR_SET))
   const lostReadPrecise = (prop) => !(!isPrivate(prop) && (foreignObjects || foreignProps.has(prop) || memberMayBeOwn(prop)) || membersByName.has(prop) || membersByName.has(getterOf(prop)) ||
-    accessorName(prop) || hasGetter(prop) || hasSetter(prop))
+    accessorName(prop) || accessorAt(prop))
   const loseShape = (sid) => {
     if (opaqueSchemas.has(sid)) return
     if (onLose) onLose(layouts[sid], losing ?? 'escaped', current, site)
@@ -3017,14 +3016,15 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
           const id = numRangeOf(argAt(node?.[2], 3))
           return id === NR_NONE ? K.NONE : kind(K.TYPED, ofClass(typedAux(made), id && id.lo === id.hi ? id.lo : null))
         }
-        if (made !== null) return made
+        if (made !== null) { if (n === 1) readLike(ks[base]); return made }
         if (callee === 'new.RegExp') return kind(K.REGEX)
-        if (callee === 'new.ArrayBuffer' || callee === 'new.SharedArrayBuffer') return kind(K.BUFFER)
+        if (callee === 'new.ArrayBuffer' || callee === 'new.SharedArrayBuffer') { if (n > 1) readBy(ks[base + 1], 'maxByteLength'); return kind(K.BUFFER) }
       }
       // A fresh typed array of the constructor's kind, holding converted copies
       // of its source; a map callback runs over the source.
       const tm = TYPED_STATIC.exec(callee)
       if (tm) {
+        if (n > 0) readLike(ks[base])
         if (n > 1) escapeArgs(base, n)
         const aux = encodeTypedElemAux(tm[1], false)
         return kind(K.TYPED, aux == null ? UNKNOWN : aux)
@@ -3601,6 +3601,35 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
     else return undefined
     return op === '===' || op === '==' ? eq : !eq
   }
+  // The classes the program makes an instance of: those whose literal (the one their constructor
+  // returns, jzify/classes.js) a walk reached.
+  const madeClasses = new Set()
+  const makesClass = (brand) => { if (!madeClasses.has(brand)) { madeClasses.add(brand); changed = true } }
+  // `x instanceof C` of a class the program declares, of a value x of kind `k`: false where x holds no object, or
+  // where nothing makes an instance of C or of a class deriving from it; and by the classes of x's own objects, where
+  // the summary names each. (A class over a collection marks its instances by a property: nothing is decided of it.)
+  const families = new Map()
+  const familyClasses = (entry) => {
+    let f = families.get(entry.brand)
+    if (f === undefined) {
+      f = new Set()
+      for (const e of classes.values()) for (let c = e; c; c = c.base ? classes.get(c.base) : null) if (c === entry) { if (f !== null) { if (e.nominal || e.typed) f = null; else f.add(e.brand) } break }
+      families.set(entry.brand, f)
+    }
+    return f
+  }
+  const classTest = (k, entry) => {
+    const family = familyClasses(entry)
+    if (family === null) return undefined
+    if (!hasTag(k, K.OBJECT)) return false
+    let any = false
+    for (const brand of family) if (madeClasses.has(brand)) any = true
+    if (!any) return false
+    if (tagOf(core(k)) !== K.OBJECT || paramOf(k) === UNKNOWN) return undefined
+    let all = !isNullable(k), none = true
+    for (const sid of shapesOf(paramOf(k))) { const e = classOfSid(sid); if (e !== null && family.has(e.brand)) none = false; else all = false }
+    return none ? false : all ? true : undefined
+  }
   // `x instanceof C` of a built-in class C, `Array.isArray(x)`: false where no
   // value of x has C's tag, true where every value is one (a typed array of C's
   // element kind, owned or a view). BigInt64Array and BigUint64Array share an aux.
@@ -3608,13 +3637,15 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
     ...['Int8Array', 'Uint8Array', 'Uint8ClampedArray', 'Int16Array', 'Uint16Array', 'Int32Array', 'Uint32Array',
       'Float16Array', 'Float32Array', 'Float64Array', 'BigInt64Array', 'BigUint64Array'].map(c => [c, K.TYPED])])
   const instanceTest = (name, cls) => {
-    const over = isBrand(cls) ? classes?.get(cls)?.typed : null, tag = over ? K.TYPED : INSTANCE_TAGS.get(cls)
+    const entry = isBrand(cls) ? classes?.get(cls) : null, over = entry?.typed, tag = over ? K.TYPED : entry ? K.OBJECT : INSTANCE_TAGS.get(cls)
     if (tag == null) return undefined
     const key = keyOf(name)
     if (key === null) return undefined
-    const k = kinds[key]
+    // (a dispatcher is handed any value, by code no walk sees)
+    const k = (kinds[key] ?? K.NONE) === K.NONE && inDispatcher() ? ANY : kinds[key]
     if (k == null || tagOf(k) === K.NONE) return paramKeys.has(key) ? 'pending' : undefined
-    if (over) return typedInstance(k, over, instanceIds(classes, classes.get(cls)))   // a class over a typed array
+    if (over) return typedInstance(k, over, instanceIds(classes, entry))   // a class over a typed array
+    if (entry) return classTest(k, entry)
     if (!hasTag(k, tag)) return false
     if (isNullable(k) || tagOf(core(k)) !== tag) return undefined
     if (tag !== K.TYPED) return true
@@ -3678,7 +3709,7 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
   // writes may stand on what any object inherits from, a builtin's own method of that name behind it.
   if (openMembers) for (const name of openMembers) { noteOwn(ownNames, OWNERS, name); noteOwn(ownCalled, OWNERS, name) }
   /** The class member's result, or ANY when an own property may shadow it. */
-  const memberResult = (recv, name, r) => memberMayBeOwn(name) ? orAny(r) : r
+  const memberResult = (recv, name, r) => memberMayBeOwn(name) ? orAny(merge(r, besideSlots(paramOf(recv), name))) : r
   // A member read through a shape with a slot of its name: the slot's value
   // where one was stored (a closure of its own, a null), the bound member where none.
   const shadowedBy = (own, bound) => { const k = merge(own, bound); return tagOf(core(own)) === K.NONE || knownClosure(core(own)) ? k : orAny(k) }
@@ -3689,7 +3720,7 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
   // A field under a member's name (`this.m = f` in a class with a method `m`)
   // holds the own property that shadows the member.
   if (classes) for (const e of classes.values()) for (const f of e.fields ?? []) if (e.methods.has(f)) ownStored(f, ANY)
-  const dataProperty = prop => typeof prop === 'string' && !hasGetter(prop)
+  const dataProperty = prop => typeof prop === 'string' && !accessorAt(prop)
   // The half of an accessor (`x__get`, `x__set`) a derived class of a function installs on its base's instance, beside
   // the slots (`ownStored`): the closure it holds there, NONE where none is.
   const halfBeside = (site, half) => sideProps.get(site)?.get(half) ?? K.NONE
@@ -3896,8 +3927,8 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
   // A holder that names one place each time it is read: a name, a member of one under a name no accessor
   // has, or an element of one at a literal index or a name's.
   const onePlace = (e) => typeof e === 'string' || Array.isArray(e) && e.length === 3 && onePlace(e[1]) &&
-    (e[0] === '.' ? typeof e[2] === 'string' && !hasGetter(e[2]) && !hasSetter(e[2])
-      : e[0] === '[]' && (typeof e[2] === 'string' || Array.isArray(e[2]) && e[2][0] == null && typeof e[2][1] === 'number') && !getterAnywhere() && !setterAnywhere())
+    (e[0] === '.' ? typeof e[2] === 'string' && !accessorAt(e[2])
+      : e[0] === '[]' && (typeof e[2] === 'string' || Array.isArray(e[2]) && e[2][0] == null && typeof e[2][1] === 'number') && !accessorAnywhere())
   const fillsIn = (n, r) => some(n, m => fillsAll(m, r))
   // a list's statement before it is walked: a construction it fills, or what follows does
   const markFilled = (list, i) => {
@@ -3941,8 +3972,13 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
     return arr
   }
   const arrayOfArgs = (node, base, n) => { const arr = arrayOf(node, K.NONE); for (let i = 0; i < n; i++) raiseElem(arr, ks[base + i]); return arr }
+  /** The getters a builtin runs as it reads `name` of its argument of kind `k`. */
+  const readBy = (k, name) => { if (accessorAt(name)) member(k, name) }
+  let likeNames = null   // the accessors an array-like is read through: `length`, the indices
+  const readLike = (k) => { for (const name of likeNames ??= [...accessorNames ?? [], ...accessors ?? []].filter(name => name === 'length' || canonicalNumeric(name))) member(k, name) }
   /** What an array-like of kind `src` answers under an index: an object's fields the indices name, its getters among them, or nothing. */
   const indexedOf = (src) => {
+    readLike(src)
     if (tagOf(src) !== K.OBJECT || paramOf(src) === UNKNOWN) return takenFrom(src)
     let k = ABSENT
     for (const sid of shapesOf(paramOf(src))) {
@@ -4201,6 +4237,7 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
     }
     if (t === K.TYPED) {
       if (node && name !== 'flatMap' && ARRAY_CALLBACKS.has(name)) return arrayCallback(node, recv, name, base, n)
+      if (name === 'set' && n > 0) readLike(ks[base])
       const same = typedMethodKind(name, recv)
       if (same !== null) { if (name === 'sort' || name === 'toSorted') runComparator(recv, base, n); else if (name === 'map' || name === 'filter') escapeArgs(base, n); return same }
       if (name === 'at') return orAbsent(typedElemKind(recv))
@@ -4492,7 +4529,7 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
     for (let i = 1; i < n.length; i++) {
       const p = n[i]
       if (Array.isArray(p) && p[0] === ':' && typeof p[1] === 'string') {
-        if (isBrand(p[1])) brand = p[1]
+        if (isBrand(p[1])) makesClass(brand = p[1])
         else add(p[1], init?.has(p[1]) && isNullishLit(p[2]) ? K.NONE : expr(p[2]))
       } else if (typeof p === 'string') add(p, expr(p))
       else if (Array.isArray(p) && p[0] === '...') {
@@ -4609,7 +4646,7 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
       const p = n[i]
       let name, value
       if (typeof p === 'string') { name = p; value = expr(p) }
-      else { if (isBrand(p[1])) continue; name = p[1]; value = init?.has(p[1]) && isNullishLit(p[2]) ? K.NONE : expr(p[2]) }
+      else { if (isBrand(p[1])) { makesClass(p[1]); continue } name = p[1]; value = init?.has(p[1]) && isNullishLit(p[2]) ? K.NONE : expr(p[2]) }
       if (sid === NO_SID) { foreignProps.add(name); escape(value) } else raiseSlot(sid, schemas[sid].indexOf(name), value, hasTag(value, K.TYPED) ? typedShapeOf(current ?? MODULE, typeof p === 'string' ? p : p[2]) : null, typeof p !== 'string' ? storedLiteral(p[2]) : null)
     }
     // A static literal has its own shape even when the registry has not named it.
@@ -5103,7 +5140,8 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
     // A spread of nothing, or of a nullish value (a TypeError), contributes no element.
     if (op === '...') return iterated(n, expr(n[1]))
     // The conversion method ToPrimitive looked up, called with its receiver (compile/emit/to-primitive.js).
-    if (op === '__tp_call') { escape(expr(n[1])); for (let i = 2; i < n.length; i++) expr(n[i]); return ANY }
+    if (op === '__tp_call' || op === '__own_call') { escape(expr(n[1])); for (let i = 2; i < n.length; i++) expr(n[i]); return ANY }
+    if (op === '__ctor_value') return expr(n[1])   // (the right of an `instanceof` the run answers: a method read as a value there is its bound form)
     for (let i = 1; i < n.length; i++) stmt(n[i])
     return ANY
   }
@@ -5952,7 +5990,7 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
   // walk saw every store into (no host, lost or folded layout, no accessor): one size for all.
   const slotShapeOf = (scope, obj, prop) => {
     const key = keyOf(obj, scope), k = key === null ? K.NONE : kinds[key] ?? K.NONE
-    if (tagOf(core(k)) !== K.OBJECT || paramOf(k) === UNKNOWN || hasGetter(prop)) return null
+    if (tagOf(core(k)) !== K.OBJECT || paramOf(k) === UNKNOWN || accessorAt(prop)) return null
     let shape = null
     for (const sid of shapesOf(paramOf(k))) {
       if (lostSchema(sid) || openSchemas.has(sid) || foldedLayouts.has(layouts[sid])) return null
@@ -6025,13 +6063,10 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
   const primitiveKinds = (k) => k != null && (k & TAGS) !== 0 && (k & TAGS & ~PRIMITIVE_BITS) === 0
   const nameKind = (e) => { const key = typeof e === 'string' ? keyOf(e) : null; return key === null ? null : kinds[key] ?? K.NONE }
   const sequenceTag = (t) => t === K.ARRAY || t === K.TYPED || t === K.STRING
-  let anyGetter = null   // whether the program defines a getter at all (a computed key may read it)
-  const hasGetter = (prop) => membersByName.has(getterOf(prop)) || byProp.has(getterOf(prop)) || sideByProp.has(getterOf(prop))
-  const getterAnywhere = () => accessorsBeside || (anyGetter ??= [...membersByName.keys(), ...byProp.keys()].some(name => typeof name === 'string' && name.endsWith(ACCESSOR_GET)))
-  // (a store runs a setter as a read runs a getter)
-  let anySetter = null
-  const hasSetter = (prop) => membersByName.has(setterOf(prop)) || byProp.has(setterOf(prop)) || sideByProp.has(setterOf(prop))
-  const setterAnywhere = () => accessorsBeside || (anySetter ??= [...membersByName.keys(), ...byProp.keys()].some(name => typeof name === 'string' && name.endsWith(ACCESSOR_SET)))
+  // The names the program defines an accessor for, wherever it does: a class, its statics, a literal, a module's
+  // live binding (a store runs a setter as a read runs a getter; a computed key may be any of them).
+  const accessorAt = (prop) => accessorNames?.has(prop) === true || accessors?.has(prop) === true
+  const accessorAnywhere = () => accessorNames?.size > 0 || accessors?.size > 0
   const mathCall = (m) => m[0] === '()' && typeof m[1] === 'string' && m[1].startsWith('math.') && argList(m[2]).every(pureOperand)
   const pureOperand = (e) => {
     if (typeof e === 'number' || e == null) return true
@@ -6043,10 +6078,10 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
       if (!pureOperand(e[2])) return false
       if (t === K.TYPED || t === K.STRING) return true
       if (t === K.ARRAY) return !conversions || paramOf(r) !== UNKNOWN && primitiveKinds(elems[cell(paramOf(r))])
-      return !getterAnywhere() && !conversions && (typeof e[1] === 'string' || pureOperand(e[1]))
+      return !accessorAnywhere() && !conversions && (typeof e[1] === 'string' || pureOperand(e[1]))
     }
     if (e[0] === '.' && e.length === 3) {
-      if (typeof e[2] !== 'string' || hasGetter(e[2]) || !(typeof e[1] === 'string' || pureOperand(e[1]))) return false
+      if (typeof e[2] !== 'string' || accessorAt(e[2]) || !(typeof e[1] === 'string' || pureOperand(e[1]))) return false
       const r = nameKind(e[1]), t = r === null ? K.NONE : tagOf(core(r))
       if (e[2] === 'length' && sequenceTag(t)) return true
       if (!conversions) return true
@@ -6073,7 +6108,7 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
     // A typed array made of a count: its cells, zeroed.
     if (typeof f === 'string' && f.startsWith('new.') && TYPED_CTOR.test(f)) return args.length === 0 || (args.length === 1 && plainOperand(args[0]))
     // `Object.assign` among objects, where the program defines no accessor: it stores slots.
-    if (f === 'Object.assign') return !getterAnywhere() && !setterAnywhere() && args.length > 0 && args.every(a => Array.isArray(a) ? a[0] === '{}' : walksBuiltin(a, PLAIN_OBJECTS))
+    if (f === 'Object.assign') return !accessorAnywhere() && args.length > 0 && args.every(a => Array.isArray(a) ? a[0] === '{}' : walksBuiltin(a, PLAIN_OBJECTS))
     if (!Array.isArray(f) || f[0] !== '.' || typeof f[1] !== 'string' || typeof f[2] !== 'string' || memberMayBeOwn(f[2])) return false
     const k = nameKind(f[1]), t = k === null ? K.NONE : tagOf(core(k))
     return k !== null && (k === K.NONE || TABLE_METHODS[t]?.has(f[2]) === true && !builtinReceiverMayHaveOwn(t, f[2]))
@@ -6089,8 +6124,8 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
         return
       }
       if (CONVERTING_RESULTS.has(m[0]) && conversions) { for (let i = 1; i < m.length; i++) if (!pureOperand(m[i])) { runs = true; return } }
-      if (m[0] === '.' && m.length === 3 && (typeof m[2] !== 'string' || hasGetter(m[2]) || hasSetter(m[2]))) { runs = true; return }
-      if (m[0] === '[]' && m.length === 3 && (getterAnywhere() || setterAnywhere())) { const r = nameKind(m[1]); if (r === null || !sequenceTag(tagOf(core(r)))) { runs = true; return } }
+      if (m[0] === '.' && m.length === 3 && (typeof m[2] !== 'string' || accessorAt(m[2]))) { runs = true; return }
+      if (m[0] === '[]' && m.length === 3 && accessorAnywhere()) { const r = nameKind(m[1]); if (r === null || !sequenceTag(tagOf(core(r)))) { runs = true; return } }
       for (let i = 1; i < m.length; i++) walk(m[i])
     }
     walk(body)
@@ -6148,7 +6183,7 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
     // an object literal of plain names (a block holds statements)
     if (op === '{}') { const ps = propsOf(m); return ps.length > 0 && ps.every(q => Array.isArray(q) && q[0] === ':') ? ps.every(q => typeof q[1] === 'string' && staysIn(q[2], name)) : rest(1) }
     if (op === '[]') return m.length === 3 && sequenceTag(thereKind(m[1])) && plainOperand(m[2])
-    if (op === '.') { const t = thereKind(m[1]); return m.length === 3 && typeof m[2] === 'string' && (m[2] === 'length' && sequenceTag(t) || t === K.OBJECT && !hasGetter(m[2])) }
+    if (op === '.') { const t = thereKind(m[1]); return m.length === 3 && typeof m[2] === 'string' && (m[2] === 'length' && sequenceTag(t) || t === K.OBJECT && !accessorAt(m[2])) }
     if (op === '()') return Array.isArray(m[1]) && m[1][0] === '.' && m[1][1] === name && m[1][2] === 'push' ? argList(m[2]).every(a => staysIn(a, name)) : plainOperand(m)
     if (ARITHMETIC.has(op)) return plainOperand(m)
     return (CHOICES.has(op) || STATEMENTS.has(op)) && rest(1)
@@ -7052,7 +7087,7 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
     kinds, incoming, internalIncoming, fields, slotLits, results, closures, declared, parent, nameKeys, forwards, siteResults, madeAt, receivers,
     scopeOfSig, scopeOfBody, scopeOfParams, cellUp, elems, ownElems, elemNums, elemShapes, tuples, lens, stores, built, grown, short, unknown, lengthsRead, presentReads, builtReads, presentStores, steadyStores, spreadSources, paramRanges: argRanges, cellProps, cellWild, cellNumeric, hostArrays, retainedArrays, closureSets, closureSetIds, cells, jsonKinds, closuresByBody, unions, shapeUnions,
     schemas, layouts, layoutCount, sitesByLayout, untracked, foldedLayouts, objectKinds, methods, sidByKey,
-    funcNames: new Set(funcByName.keys()), imports: new Map(imports), mixed, exitJoins, hulls, indexBounds,
+    funcNames: new Set(funcByName.keys()), stdNames: new Set(funcs.filter(f => f.sig.std).map(f => f.name)), imports: new Map(imports), mixed, exitJoins, hulls, indexBounds,
     numeric, strung, computed, asked, elemsOf, ownNames, ownCalled, wildCells, lostCells, causedErrors, strayProps, propArrays, escaped, typedReadPresent, typedProps, typedPropsByAux, openSchemas, indexedSchemas, hostSchemas, opaqueSchemas, copiedSchemas, deletable, deleteReach, assignedProps, keysSeen, deepRead,
     sideProps, sideWild, wildStore, keyedCells, cellShapes, cellLostObject, shapeCells, closureProps, closureWild, iterSites, reached, defaultRuns, decisions,
     hostClosures,

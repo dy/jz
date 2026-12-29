@@ -66,6 +66,8 @@ export const copyNode = (n) => noted(n, n.slice())
 // (`P\uE003len`, the receiver `\uE003self0`) take a private-use character of
 // their own, apart from T's names and, like them, from any source name.
 export const CLASS_T = '\uE003'
+// What a method read as a value is made by: `m\uE003bind(self)` answers the closure `(…a) => m(self, …a)` (jzify/classes.js).
+export const BIND = CLASS_T + 'bind'
 // A class instance's literal carries its class as a property named with the
 // class namespace (`{ x, y, [BRAND + id]: undefined }`): every pass sees one
 // more static property, and the schema registry takes it as the salt that
@@ -170,6 +172,16 @@ export const isI32 = (v) => Number.isInteger(v) && v >= I32_MIN && v <= I32_MAX 
  *  a block: an arrow's `({})` comes out of prepare as a return of it. */
 export const isBlockBody = (body) =>
   Array.isArray(body) && body[0] === '{}' && (body.length === 1 || body[1] == null || Array.isArray(body[1]) && body[1][0] === ';')
+
+/** The body of what nothing runs (compile/plan/unreached.js): one trap, with what the closure's value still answers: for a
+ *  method's bound form the method's name (`['str', m]`), for any other that held what varies that each making of it is
+ *  another value (`[, 1]`), null where every making is one value. */
+export const trapBody = (value = null) => ['{}', [';', value === null ? ['unreachable'] : ['unreachable', value]]]
+/** What the trap in a body's place says of the closure's value, undefined where the body is its own. */
+export const trapValue = (body) => {
+  const s = Array.isArray(body) && body[0] === '{}' && Array.isArray(body[1]) && body[1].length === 2 ? body[1][1] : null
+  return Array.isArray(s) && s[0] === 'unreachable' ? s.length > 1 ? s[1] : null : undefined
+}
 
 /** `stmts`, a list, a statement or null, as the `;` list a block holds (isBlockBody). */
 export const blockList = (stmts) => stmts == null ? [';'] : Array.isArray(stmts) && stmts[0] === ';' ? stmts : [';', stmts]

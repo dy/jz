@@ -149,7 +149,7 @@ test('promoteGlobals: a runtime shim ends no copy of a global, a function the us
 test('ablation: promoteCells holds in a local a cell no closure took', () => {
   // An arrow writes `s`, so it is a cell to every analysis.
   const src = `export let f = (n) => { const a = new Float64Array(n); let s = 0; a.forEach((x, i) => { s += x * i }); return s }
-  let sink; export let g = (n) => { const a = new Float64Array(n); let s = 0; sink = () => s; a.forEach((x, i) => { s += x * i }); return s }`
+  let sink; export let g = (n) => { const a = new Float64Array(n); let s = 0; sink = () => s; a.forEach((x, i) => { s += x * i }); return s }; export let h = () => sink()`
   const cell = (n) => n[0] === 'call' && n[1] === '$__alloc' && n[2]?.[0] === 'i32.const' && Number(n[2][1]) === 8
   const cells = (opts) => count(parse(src, { watr: false, coalesceLocals: false, ...opts }), cell)
   is(cells({ promoteCells: false }), 2, 'control: both sums are cells with pass OFF')

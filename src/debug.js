@@ -31,6 +31,12 @@ export function assertTree(module) {
   for (const n of module) if (Array.isArray(n) && n[0] === 'func') walk(n, n[1])
 }
 
+/** A closure is known by its body: a node, and no other closure's. */
+export function assertOwnBody(arrow, byBody) {
+  if (!Array.isArray(arrow[2])) throw new Error(`[summary verify] a closure's body is no node: ${nodeKey(arrow).slice(0, 200)}`)
+  if (byBody.has(arrow[2])) throw new Error(`[summary verify] two closures share one body: ${nodeKey(arrow).slice(0, 200)}`)
+}
+
 /** The host's global `name`, which emission imports, is one `named`, prepare's census, holds. */
 export function assertNamed(name, named) {
   if (!named.has(name)) throw new Error(`[host verify] ${name} is read of the host, and no census of the program names it`)
