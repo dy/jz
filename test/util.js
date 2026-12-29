@@ -293,7 +293,7 @@ export function funcWat(text, ...names) {
  *  relaxed `i32x4.*trunc*` is the exact integer conversion only of a lane strictly inside
  *  ±2³¹ (a NaN's is 0 or the lowest word). The vectorizer asks one of two ways, and converts
  *  the others lane by lane: the values ahead of the truncation, `if (all_true(abs(x) < bound))`
- *  with the truncation its `then` (vectorize/lift.js narrowStore), or the words after it,
+ *  with the truncation its `then`, or the words after it,
  *  `if (any_true(word is one of the ends))` over the local that holds them, set anew in the
  *  arm (vectorize/superword.js guarded). Any other occurrence saturates a value the scalar
  *  program wraps. */

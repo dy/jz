@@ -606,7 +606,7 @@ export const fuzzTypedInt = (opts) => {
 }
 
 // Integer min/max reductions over Int32Array — the peak-find idiom in all branch ×
-// comparison orderings. Each reduces to i32x4.max_s/min_s (matchIntMinMaxReduce);
+// comparison orderings. Each reduces to i32x4.max_s/min_s (vectorize/folds.js extreme);
 // min/max reassociate value-exactly (selection picks an operand, no arithmetic), so
 // JS and jz agree step-for-step and `|0` is identity on the already-i32 accumulator.
 const MINMAX_FORMS = [

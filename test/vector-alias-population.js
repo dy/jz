@@ -42,7 +42,8 @@ for (const off of OFFS) for (const n of NS) args.push([off, n])
 const progs = []
 for (const [t, [T, seed]] of Object.entries(TYPES)) {
   for (const [k, kern] of Object.entries(KERN)) for (const [v, view] of Object.entries(VIEW))
-    progs.push({ name: `${t} ${k} ${v}`, src: program(T, seed, kern, view), args })
+    // (words' products: README, Float results at `'speed'`, over 24 of them, the sum times 7)
+    progs.push({ name: `${t} ${k} ${v}`, src: program(T, seed, kern, view), args, within: t === 'i32' && k === 'dot' ? 24 * 24 * 2 ** 10 * 7 : 0 })
   for (const [k, kern] of Object.entries(ONE))
     progs.push({ name: `${t} ${k} one`, src: progOne(`const b = new ${T}(N); for (let i = 0; i < N; i++) b[i] = ${seed}; return b`, seed, kern), args })
 }

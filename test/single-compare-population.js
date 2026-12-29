@@ -1,6 +1,6 @@
 // A population of comparisons of Float32Array data with doubles, against Node bit for bit at
 // optimize false, true, size, `{ level: 'speed', relaxedFloat: false }` and speed: a comparison
-// never changes its truth at any level (optimize/vectorize/lift.js laneTestOf; the rule and its
+// never changes its truth at any level (optimize/vectorize/superword.js; the rule and its
 // references, IEEE 754-2019 §5.11 and §4.3.1, in test/single-compare.js). Six operators, the
 // double on either side; constants that round up (0.1, 1/3) and down (0.7) to a single, a single
 // (0.5, MAX_FLOAT, the least subnormal, the least normal), a tie to even (16777217), between

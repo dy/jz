@@ -1,6 +1,6 @@
 import { walkAst, cloneNode } from '../../ast.js'
 import { collectWrites, hasSideEffect, isI32Const, isLocalGet, matchIncN } from './addr-model.js'
-import { LANE_PURE, LOAD_OPS, PPC_CALL2, STORE_OPS } from './lane-tables.js'
+import { F64_LANES, LOAD_OPS, PPC_CALL2, STORE_OPS } from './lane-tables.js'
 import { isArr } from './node-utils.js'
 import { CMP_LANE, buildPivotCoeff, bumpPixelIV, epilogueIsSafe, pixelShared, rampPixelIV, readsVar, writesName } from './outer-scaffold.js'
 import { matchBlockLoop, stripBlock } from './scaffold.js'
@@ -48,7 +48,7 @@ export function tryOuterStrip(blockNode, fnLocals, freshIdRef, enabled, outer) {
   const laneMap = new Map()   // f64 lane-local (per-pixel-varying) name → its v128 shadow
   // Lift a scalar f64 expr to f64x2 (null = not liftable). pxVar → ramp; lane local → shadow;
   // pixel-invariant local/global → splat; pixel-invariant f64.load → splat(scalar load);
-  // $math.*2 transcendental; cond → bitselect; LANE_PURE.f64 op → recurse.
+  // $math.*2 transcendental; cond → bitselect; F64_LANES op → recurse.
   const liftOS = (n) => {
     if (!isArr(n)) return null
     const op = n[0]
@@ -88,9 +88,9 @@ export function tryOuterStrip(blockNode, fnLocals, freshIdRef, enabled, outer) {
       if (!ca || !cb || !x || !y) return null
       return ['v128.bitselect', x, y, [cmp, ca, cb]]
     }
-    if (LANE_PURE.f64.has(op)) {
+    if (F64_LANES.has(op)) {
       const ks = n.slice(1).map(liftOS)
-      return ks.some(k => k === null) ? null : [LANE_PURE.f64.get(op).simd, ...ks]
+      return ks.some(k => k === null) ? null : [F64_LANES.get(op), ...ks]
     }
     return null
   }
@@ -311,9 +311,9 @@ export function tryIteratedReduce(blockNode, fnLocals, freshIdRef, enabled, oute
     // jz lowers `cond ? A : B` to a `select` (A if cond else B). Same two cases as the `if` form:
     // lane-invariant cond → a scalar v128-typed branch; per-lane f64 compare → bitselect.
     if (op === 'select' && n.length === 4) return liftSelect(lift(n[1]), lift(n[2]), n[3])
-    if (LANE_PURE.f64.has(op)) {
+    if (F64_LANES.has(op)) {
       const ks = n.slice(1).map(lift)
-      return ks.some(k => k === null) ? null : [LANE_PURE.f64.get(op).simd, ...ks]
+      return ks.some(k => k === null) ? null : [F64_LANES.get(op), ...ks]
     }
     return null
   }

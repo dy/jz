@@ -345,9 +345,11 @@ test('offset bound: a transform\'s stages take their fast arm over tables of the
   const mk = (n, k) => Float64Array.from({ length: n }, (_, i) => ((i * k) % 101) / 8 - 6.3), host = oracle(stages)
   const args = (tw) => [mk(256, 37), mk(256, 11), mk(tw, 7), mk(tw, 5)]
   for (const level of [2, 'speed']) {
-    ok(Object.is(run(stages, { optimize: { level, checkedTrap: true } }).fft(...args(128)), host.fft(...args(128))), `at ${level}, every stage`)
+    // (`h` may add in lanes at 'speed', in another order: README, "Float results at 'speed'")
+    const same = level === 'speed' ? (a, b) => Object.is(a, b) || Math.abs(a - b) <= 1e-12 * Math.max(1, Math.abs(b)) : Object.is
+    ok(same(run(stages, { optimize: { level, checkedTrap: true } }).fft(...args(128)), host.fft(...args(128))), `at ${level}, every stage`)
     // (a table a cell short: a stage reads past it, and answers NaN as the host does)
-    for (const tw of [128, 127, 64, 0]) ok(Object.is(run(stages, { optimize: level }).fft(...args(tw)), host.fft(...args(tw))), `at ${level}, a table of ${tw}`)
+    for (const tw of [128, 127, 64, 0]) ok(same(run(stages, { optimize: level }).fft(...args(tw)), host.fft(...args(tw))), `at ${level}, a table of ${tw}`)
   }
 })
 

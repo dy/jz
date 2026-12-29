@@ -182,7 +182,7 @@ export function gateStrips(r, node, fnLocals, distinct, pointerOf, globals, fres
     return n[0] === 'i64.trunc_sat_f64_s' ? motion(n[1]) && 2 : null
   }
   // A site's base as the recognizers read one: of its address `B + offset`, the operand that
-  // does not move while the other does (matchStrideAddr), here with temporaries resolved by
+  // does not move while the other does, here with temporaries resolved by
   // `by`. A local or a global; null where neither operand is one.
   const leaf = n => (isLocalGet(n) && !written.has(n[1])) || (isArr(n) && n[0] === 'global.get')
   const baseOf = (addr, by) => {

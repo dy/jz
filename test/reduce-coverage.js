@@ -17,8 +17,8 @@
 // loop's order, and its `.` is the tier's (README, "Float sums in lanes").
 // A V says the kernel is in lanes, not that the lanes win, and one `.` is a choice: an
 // Int32Array's sum into a Number, two elements a round in the loop's order, ran at 93 ns over 256
-// elements where the loop as written runs at 72, so the lift is declined (reduce.js
-// tryReduceBitExact). Its lanes are a form not yet written: 64-bit lanes by extension.
+// elements where the loop as written runs at 72, so the lift is declined
+// (cost-model.js). Its lanes are a form not yet written: 64-bit lanes by extension.
 // The table is the JS host's: under wasi the tests return.
 import test from 'tst'
 import { ok, is } from 'tst/assert.js'

@@ -1,7 +1,7 @@
 import { findBodyStart } from '../../ir.js'
 import { walkAst, nodeEqual } from '../../ast.js'
 import { isI32Const } from './addr-model.js'
-import { LANE_PURE, PPC_CALL2, STORE_OPS } from './lane-tables.js'
+import { F64_LANES, PPC_CALL2, STORE_OPS } from './lane-tables.js'
 import { forEachLocalDef, isArr } from './node-utils.js'
 import { stripBlock } from './scaffold.js'
 import { CMP_LANE, bumpPixelIV, epilogueIsSafe, rampPixelIV, readsVar, writesName } from './outer-scaffold.js'
@@ -98,7 +98,7 @@ export function tryPerPixelColor(blockNode, fnLocals, freshIdRef, pureFuncMap, o
     }
 
     // liftInline: lift a callee-body expression using substMap (params + inlined locals).
-    // Handles f64.const, local.get from substMap, LANE_PURE.f64 ops, and PPC_CALL2 calls.
+    // Handles f64.const, local.get from substMap, F64_LANES ops, and PPC_CALL2 calls.
     // Returns null on any unsupported node.
     const liftInline = (n) => {
       if (!isArr(n)) return null
@@ -113,9 +113,9 @@ export function tryPerPixelColor(blockNode, fnLocals, freshIdRef, pureFuncMap, o
         const args = n.slice(2).map(a => liftInline(a))
         return args.every(Boolean) ? ['call', v2, ...args] : null
       }
-      if (LANE_PURE.f64.has(op)) {
+      if (F64_LANES.has(op)) {
         const ks = n.slice(1).map(liftInline)
-        return ks.some(k => k === null) ? null : [LANE_PURE.f64.get(op).simd, ...ks]
+        return ks.some(k => k === null) ? null : [F64_LANES.get(op), ...ks]
       }
       return null
     }
@@ -141,7 +141,7 @@ export function tryPerPixelColor(blockNode, fnLocals, freshIdRef, pureFuncMap, o
 
   // Lift a scalar f64 expression to f64x2: pixel IV → ramp [v, v+1]; an earlier lane local → its
   // shadow; an invariant (local/global the loop never writes) → splat; transcendental call → the
-  // *2 helper; conditional → bitselect; LANE_PURE.f64 op → recurse. null = not liftable (the lift
+  // *2 helper; conditional → bitselect; F64_LANES op → recurse. null = not liftable (the lift
   // stops here and the rest becomes the scalar epilogue).
   const liftPPC = (n) => {
     if (!isArr(n)) return null
@@ -184,9 +184,9 @@ export function tryPerPixelColor(blockNode, fnLocals, freshIdRef, pureFuncMap, o
       if (!ca || !cb || !x || !y) return null
       return ['v128.bitselect', x, y, [cmp, ca, cb]]
     }
-    if (LANE_PURE.f64.has(op)) {
+    if (F64_LANES.has(op)) {
       const ks = n.slice(1).map(liftPPC)
-      return ks.some(k => k === null) ? null : [LANE_PURE.f64.get(op).simd, ...ks]
+      return ks.some(k => k === null) ? null : [F64_LANES.get(op), ...ks]
     }
     return null
   }

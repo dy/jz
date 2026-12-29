@@ -3,7 +3,7 @@
  * The SIMD-128 vectorizer: loops over typed arrays taken several passes at a time.
  *
  * A loop is described once (scaffold.js), and every lowering is asked of it: the map, any loop whose
- * passes are independent (superword.js); the reductions (reduce.js, dot-slp.js); a bulk copy or fill
+ * passes are independent but for the folds they feed (superword.js, folds.js); a bulk copy or fill
  * (memcpy.js); a box filter's channels (blur-channel.js); and those of a loop about another, whose
  * passes hold the inner loop side by side (outer-strip.js, per-pixel-color.js, divergent-escape.js).
  * A lift each makes passes one legality (legality.js, alias.js) and one cost (cost-model.js), and the
@@ -26,7 +26,6 @@ import { channelScan, tryBlurMultiPixel, tryChannelReduce1px } from './blur-chan
 import { canonicalizeCounters } from './counter-run.js'
 import { tryDivergentEscapeVectorize } from './divergent-escape.js'
 import { hoistReductionInvariantsIn, slpPairsIn } from './dot-slp.js'
-import { vecState } from './lift.js'
 import { hoistStripSplats } from './hoist-splats.js'
 import { tryMemCopyFill } from './memcpy.js'
 import { forEachLocalDef, isArr } from './node-utils.js'
@@ -35,7 +34,6 @@ import { tryPairIterations } from './pair-iterations.js'
 import { tryConvColumn, tryIteratedReduce, tryOuterStrip } from './outer-strip.js'
 import { tryPerPixelColor } from './per-pixel-color.js'
 import { tryPrefilter } from './prefilter.js'
-import { tryGeneralReduce, tryReduceBitExact, tryReduceReassoc } from './reduce.js'
 import { roots } from '../address.js'
 import { countsSigned, legal, localsHold } from './legality.js'
 import { constNum, isI32Const } from './addr-model.js'
@@ -43,6 +41,7 @@ import { gateWaits, widenWaits, writesUnder } from './alias.js'
 import { canonicalizeIfBr, describeLoop, foldVecIdentities, matchBlockLoop, normalizeTransparentBlocks, stripScaffold, strips } from './scaffold.js'
 import { passCost } from './cost-model.js'
 import { STORE_OPS } from './lane-tables.js'
+import { armVectorizer, disarmVectorizer, vecState } from './state.js'
 import { tryMap } from './superword.js'
 import { singleLocals } from '../float32.js'
 import { irSize } from '../../growth.js'
@@ -307,7 +306,6 @@ export function vectorizeLaneLocal(fn, opts = {}) {
       if (DBG_INVARIANTS && canonical && desc.own != null && desc.own !== canonical.incVar)
         throw new Error(`loop ${node[1]} counter diverges from WAT: link ${desc.own}, WAT ${canonical.incVar}`)
       const bl = canonical ?? stripScaffold(desc, { allowPreamble: true, allowInlinedLi: true }, freshIdRef)
-      const down = bl?.dir === -1
       // A lane-local the function reads outside this loop (`last = a[i]`
       // returned after it) is live out: the lift's v128 shadow never lands in
       // the scalar local, and the scalar tail runs only past the lanes. Every
@@ -336,21 +334,15 @@ export function vectorizeLaneLocal(fn, opts = {}) {
         if (run) run.outsideReads = outsideReads
         return run ?? bl
       }
-      // A loop counting down reaches only the recognizers whose strips run it with the shared
-      // control (scaffold.js simdLoop, simdBound: the strip lifted at its lowest iteration),
-      // the map, the reductions and the general map, and the bulk copy, whose overlap test
-      // answers for either order. The others build their own strip control or run an epilogue
-      // in the loop's order, and are offered `up`, null for it. A lift made of the strips'
-      // own scaffold takes its setup with it (below).
-      const up = down ? null : bl
+      // A lift made of the strips' own scaffold takes its setup with it (below).
       const of = (x) => { if (x && bl && !canonical) x.scaffold = bl; return x }
       // The one chooser. Every lowering is asked of the loop; each lift it makes passes the one
       // legality (legality.js: what it leaves in the locals the loop writes, the order of the
       // bytes its strips touch; bases nothing proves apart may be one array, and the strip
       // opens past a test of it) and is costed by one measure read off its own code
       // (cost-model.js passCost: the weighted ops of a pass of the loop). The cheapest is
-      // emitted; of two that cost the same, the smaller, and of two the same size the first
-      // asked: such lifts are one code under two names. An output cursor beside the counter
+      // emitted; of two that cost the same, the one with less to do in it, then the smaller, and
+      // of two the same size the first asked: such lifts are one code under two names. An output cursor beside the counter
       // (`op += 2`) reads as a recurrence to every lowering; rewritten over the exit counter
       // (counter-run.js) the loop is offered to them again, its rewrite kept with a lift of it.
       // A strip wider than every entry's trips (the emitter's `trips`, loop-model.js) never
@@ -365,15 +357,16 @@ export function vectorizeLaneLocal(fn, opts = {}) {
         y.lowering = name
         y.over = over
         // (a float sum in another order than the loop's is worth its rounding where it saves a quarter)
-        y.cost = passCost(y, over.find(c => isArr(c) && c[0] === 'loop')) * (x.reordered ? 4 / 3 : 1)
+        const { cost, work } = passCost(y, over.find(c => isArr(c) && c[0] === 'loop'))
+        y.cost = cost * (x.reordered ? 4 / 3 : 1)
+        y.work = work
         y.size = irSize(y.wrapper)
         lifts.push(y)
       }
       take('tryDivergentEscapeVectorize', tryDivergentEscapeVectorize(node, fnLocals, freshIdRef, op))
       take('tryMemCopyFill', of(tryMemCopyFill(bl, fnLocals, freshIdRef)))
-      take('tryMap', of(tryMap(getBlRun(), fnLocals, freshIdRef, { pure: pureFuncMap, consts: constLocals, singles: () => singles ??= singleLocals(fn), count: () => countOf(desc, bl, here) })))
-      take('tryReduceReassoc', of(tryReduceReassoc(bl, fnLocals, freshIdRef, multiAcc)))
-      take('tryReduceBitExact', of(tryReduceBitExact(bl, fnLocals, freshIdRef)))
+      const map = (over) => tryMap(over, fnLocals, freshIdRef, { pure: pureFuncMap, consts: constLocals, singles: () => singles ??= singleLocals(fn), count: () => countOf(desc, bl, here), wide: multiAcc, trips })
+      take('tryMap', of(map(getBlRun())))
       const loose = getBlLoose(), channels = channelScan(loose)
       if (channels && blurMP) take('tryBlurMultiPixel', tryBlurMultiPixel(node, fnLocals, freshIdRef, loose, channels))
       if (channels) take('tryChannelReduce1px', tryChannelReduce1px(node, fnLocals, freshIdRef, loose, channels))
@@ -381,7 +374,6 @@ export function vectorizeLaneLocal(fn, opts = {}) {
       take('tryOuterStrip', tryOuterStrip(node, fnLocals, freshIdRef, outerStrip, op))
       take('tryIteratedReduce', tryIteratedReduce(node, fnLocals, freshIdRef, outerStrip, op))
       take('tryConvColumn', tryConvColumn(node, fnLocals, freshIdRef, outerStrip, op))
-      take('tryGeneralReduce', of(tryGeneralReduce(bl, fnLocals, freshIdRef, multiAcc)))
       const canon = canonicalizeCounters(node, fnLocals, freshIdRef, desc)
       const cbl = canon && matchBlockLoop(canon.node, { allowPreamble: true, allowInlinedLi: true })
       if (cbl) {
@@ -389,12 +381,10 @@ export function vectorizeLaneLocal(fn, opts = {}) {
         cbl.outsideReads = outsideReads
         const rewritten = (x) => x && { ...x, wrapper: ['block', ...canon.setup, x.wrapper, ...canon.landing], newLocalDecls: [...canon.decls, ...x.newLocalDecls] }
         take('retry:tryMemCopyFill', rewritten(tryMemCopyFill(cbl, fnLocals, freshIdRef)), canon.node)
-        // a cursor beside a reduction (`s += x[ix]; ix += 1`, dasum's shape)
-        take('retry:tryReduceReassoc', rewritten(tryReduceReassoc(cbl, fnLocals, freshIdRef, multiAcc)), canon.node)
-        take('retry:tryReduceBitExact', rewritten(tryReduceBitExact(cbl, fnLocals, freshIdRef)), canon.node)
+        take('retry:tryMap', rewritten(map(cbl)), canon.node)
       }
       let r = null
-      for (const y of lifts) if (!r || y.cost < r.cost || (y.cost === r.cost && y.size < r.size)) r = y
+      for (const y of lifts) if (!r || y.cost < r.cost || y.cost === r.cost && (y.work < r.work || y.work === r.work && y.size < r.size)) r = y
       // Strips in an arm of a round, which would wait for what the rounds store, run at the trips that pay the wait.
       const round = r ? armOf(here) : null
       if (round) r = gateWaits(r, r.over, round, env.writes(), trips)
@@ -429,7 +419,7 @@ export function vectorizeLaneLocal(fn, opts = {}) {
       if (site != null) {
         if (r) liftedIn(node)
         else if (!verdicts.has(site)) {
-          const reorder = !relaxedFloat && !!bl && reorders(bl, node, liveAfter, runs, of)
+          const reorder = !relaxedFloat && !!bl && reorders(() => of(map(getBlRun())), node, liveAfter, runs)
           verdicts.set(site, verdictOf(vecState.reasons, refused, reorder, node, bl?.incVar))
         }
         vecState.reasons = null
@@ -453,25 +443,18 @@ export function vectorizeLaneLocal(fn, opts = {}) {
   const liftedIn = (node) => walkAst(node, { enter: n => { if (n[0] === 'block') { const at = links.get(n)?.loc; if (at != null) verdicts.set(at, LIFTED) } } })
   // Whether a reduction refused only for the order its lanes would combine in lifts with relaxed
   // floats: asked again so, the ids it takes given back, so the output is the same.
-  const reorders = (bl, node, liveAfter, runs, of) => {
-    const ids = freshIdRef.next
+  const reorders = (lift, node, liveAfter, runs) => {
+    const ids = freshIdRef.next, { reasons } = vecState
+    vecState.reasons = null
     vecState.relaxF32 = true
-    let yes = false
-    for (const x of [tryReduceReassoc(bl, fnLocals, freshIdRef, multiAcc), tryGeneralReduce(bl, fnLocals, freshIdRef, multiAcc)])
-      if (x && runs(x) && legal(of(x), node, liveAfter, env)) yes = true
+    const x = lift(), yes = !!x && runs(x) && !!legal(x, node, liveAfter, env)
     vecState.relaxF32 = false
+    vecState.reasons = reasons
     freshIdRef.next = ids
     return yes
   }
   const NONE = [], deferredSR = [], srConsumed = new Set()
-  vecState.whyNotActive = whyNot
-  vecState.fn = fn
-  vecState.onceRead = null
-  vecState.reads = null
-  vecState.words = null
-  vecState.relaxF32 = relaxedFloat
-  vecState.relaxedSimd = relaxedSimd
-  vecState.crPow = crPow
+  armVectorizer(fn, whyNot, relaxedFloat, relaxedSimd, crPow)
   const taken = []
   for (let i = bodyStart; i < fn.length; i++) for (const t of walk(fn, i)) taken.push(t)
   for (const [parent, idx, node, r] of taken) {
@@ -483,14 +466,7 @@ export function vectorizeLaneLocal(fn, opts = {}) {
     if (r.widen) for (const edit of r.widen) edit()
     newLocalDeclsAll.push(...r.newLocalDecls)
   }
-  vecState.whyNotActive = false
-  vecState.fn = null
-  vecState.onceRead = null
-  vecState.reads = null
-  vecState.words = null
-  vecState.relaxF32 = false
-  vecState.relaxedSimd = false
-  vecState.crPow = false
+  disarmVectorizer()
   // Apply the deferred scalar fallback innermost-first (push order), skipping candidates
   // inside any SIMD-consumed subtree (see the mark above), plus a same-slot check for
   // wrappers that replaced the candidate node itself.

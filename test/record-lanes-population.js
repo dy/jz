@@ -1,6 +1,6 @@
 // A population of reductions over the fields of records held k elements to a record in one array,
 // against Node bit for bit at optimize false, true, size, `{ level: 'speed', relaxedFloat: false }`
-// and speed (optimize/vectorize/reduce.js tryReduceBitExact: a field's two lanes the reads of two
+// and speed (optimize/vectorize/superword.js: a field's two lanes the reads of two
 // passes, the block of a record of two, three or four where every field is read, a gather of
 // each other; the accumulators' lanes added in the loop's order). The rows: strides 2, 3, 4, 5
 // and 8; every field, every field out of order, two of three, one; the array ending exactly after

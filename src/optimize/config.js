@@ -203,12 +203,12 @@ const LEVEL_PRESETS = Object.freeze({
     watrIfset: true,          // one-armed if→select IS a size win (~2 B/site — the block framing); wasm-opt -Oz does it too. Speed keeps it via boolConvertToSelect.
   }),
   // 'speed' === level 3: full watr (inlining on) + L3 cap/hash tuning, pool off.
-  // reduceUnroll: vectorize reductions with N independent accumulators (ILP/latency
+  // reduceUnroll: a fold in lanes with up to eight independent accumulators (ILP/latency
   // hiding, ~3x on dot/FIR sums) — a size↔speed trade like the pool-off above, so
   // speed-only; level 2 / balanced / size keep the single-accumulator reduce.
   // relaxedFloat (public, `optimize: { relaxedFloat }`): every rewrite whose float answer
   // may differ from JavaScript's in its last bits: a sum or product reduced in lanes
-  // (vectorize/reduce.js, and with reduceUnroll in four accumulators), f32 lanes for f64
+  // (vectorize/folds.js, and with reduceUnroll in several accumulators), f32 lanes for f64
   // math over f32 data, pmax/pmin's sign of a zero, hoisted invariant terms of a dot, a
   // fused multiply-add, and constant chains carried as rationals (prepare/pre-eval.js:
   // `rationalConst` defaults to it). On at 'speed' only; off, a level keeps JavaScript's

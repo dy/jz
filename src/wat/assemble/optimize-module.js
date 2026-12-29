@@ -33,13 +33,13 @@ import { quietOptimizedLoops } from '../../optimize/quiet-loops.js'
 import { stageMemo } from '../../optimize/stage-memo.js'
 import { outlineToInt32 } from '../../optimize/to-int32.js'
 import { hoistForwardHops } from '../../optimize/forward-hops.js'
-import { resetVectorizeState } from '../../optimize/vectorize/lift.js'
+import { disarmVectorizer } from '../../optimize/vectorize/state.js'
 import { adviseSimdLoops } from '../../compile/plan/advise.js'
 import { compactSlack } from '../../../module/core/stub-log.js'
 const COMPACT_KERNELS = ['$__gc_begin', '$__gc_walk', '$__gc_move', '$__gc_thresh']
 
-// The vectorizer's module state starts each compile disarmed (optimize/vectorize/lift.js).
-registerResetHook(resetVectorizeState)
+// The vectorizer's module state starts each compile disarmed (optimize/vectorize/state.js).
+registerResetHook(disarmVectorizer)
 
 /**
  * What the optimizer's passes read of the compile: one value a compile, read

@@ -1,5 +1,5 @@
 // A comparison of Float32Array data with a double in an f32 lane answers as JavaScript's at
-// every level (optimize/vectorize/lift.js laneTestOf). JavaScript compares the element promoted
+// every level (optimize/vectorize/superword.js). JavaScript compares the element promoted
 // to a double, exactly (IEEE 754-2019 §5.11: an ordered comparison of the values, NaN unordered,
 // -0 equal to +0); the lane compares singles. For x a single and a double d, f = RN32(d) (§4.3.1,
 // round to nearest, ties to even, as Math.fround): a single other than f lies on the same side

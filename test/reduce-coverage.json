@@ -4,7 +4,7 @@
   "sum taken from": {"2":".V.VV","speed":"VVVVV"},
   "sum under its own length": {"2":"...VV","speed":"VVVVV"},
   "sum counting down": {"2":".V.VV","speed":"VVVVV"},
-  "sum of the cell before": {"2":".V.VV","speed":"VVVVV"},
+  "sum of the cell before": {"2":"VVVVV","speed":"VVVVV"},
   "sum of the cell after": {"2":".V.VV","speed":"VVVVV"},
   "sum of every other cell": {"2":".....","speed":"....."},
   "sum by while": {"2":".V.VV","speed":"VVVVV"},
@@ -13,13 +13,13 @@
   "sum by forEach": {"2":"...VV","speed":"VVVVV"},
   "sum by reduce": {"2":"...VV","speed":"VVVVV"},
   "sum of squares": {"2":"VVVVV","speed":"VVVVV"},
-  "sum of magnitudes": {"2":"VVVV.","speed":"VVVV."},
-  "sum and sum of squares": {"2":".....","speed":"VVV.."},
-  "sum where": {"2":"....V","speed":"VVV.V"},
+  "sum of magnitudes": {"2":"VVVV.","speed":"VVVVV"},
+  "sum and sum of squares": {"2":".V.VV","speed":"VVVVV"},
+  "sum where": {"2":"V.VVV","speed":"VVVVV"},
   "count where": {"2":"VVVVV","speed":"VVVVV"},
   "max": {"2":"VVVVV","speed":"VVVVV"},
   "min": {"2":"VVVVV","speed":"VVVVV"},
   "max by a test": {"2":"...VV","speed":"VVVVV"},
-  "max and min": {"2":".....","speed":"VVVVV"},
-  "xor": {"2":"VV.VV","speed":"VV.VV"}
+  "max and min": {"2":"...VV","speed":"VVVVV"},
+  "xor": {"2":"VV.VV","speed":"VVVVV"}
 }

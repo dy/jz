@@ -1,6 +1,6 @@
 // A reduction over the fields of records held k elements to a record in one array (`pts[2 * o + 2 * i]`,
 // `pts[2 * o + 2 * i + 1]`: points, colors, complex numbers) lifts in the exact reduction tier
-// (optimize/vectorize/reduce.js tryReduceBitExact): a field's two lanes are the reads of two
+// (optimize/vectorize/superword.js `inOrder`): a field's two lanes are the reads of two
 // passes, 8k bytes apart, each its own load (the address once), the work of each element in
 // lanes and each accumulator's lanes added in the loop's order, so the answer is JavaScript's at
 // every level. So does a reduction whose body holds an inlined helper's value block. A pass
@@ -72,18 +72,18 @@ ${fit(2, 2, `const a = b1(t) * pts[(o + i) * 2], c = b2(t) * pts[(o + i) * 2 + 1
 // pass, ahead of the reads, outside a conditional (addr-model.js affineAddr's tees, indexDefs); a
 // value block lifts only as sets of f64 locals then its value, nothing that branches out of it
 // (a helper's early return) or writes anything else (a global).
-test('record lanes: what an index local or a value block may not do keeps the loop as written', () => {
+test('record lanes: what an index local or a value block may not do keeps the loop as written; a field a condition chooses lifts, and a global left as the last pass did', () => {
   const rows = [
     ['an index written twice in a pass', `let j = o + i; const x = pts[j * 2]; j = j + 1; const y = pts[j * 2 - 1]
       s0 += t * x; s1 += t * y; s2 += x * y`],
     ['an index read ahead of its write', `const x = pts[j * 2], y = pts[j * 2 + 1]; j = o + i + 1
       s0 += t * x; s1 += t * y; s2 += x * y`],
     ['a field chosen by a condition', `const x = t > 0.5 ? pts[(o + i) * 2] : pts[(o + i) * 2 + 1]
-      s0 += t * x; s1 += x * x; s2 += x`],
+      s0 += t * x; s1 += x * x; s2 += x`, true],
     ['a helper returning early', `const x = early(t) * pts[(o + i) * 2], y = early(1 - t) * pts[(o + i) * 2 + 1]
       s0 += x * x; s1 += x * y; s2 += y * y`],
     ['a helper writing a global', `const x = noted(t) * pts[(o + i) * 2], y = noted(1 - t) * pts[(o + i) * 2 + 1]
-      s0 += x * x; s1 += x * y; s2 += y * y`],
+      s0 += x * x; s1 += x * y; s2 += y * y`, true],
   ]
   const program = (body) => `const early = (t) => { if (t > 0.5) return 1.0 - t; return t * t }
 let seen = 0
@@ -91,16 +91,16 @@ const noted = (t) => { seen = t; return t * 3.0 }
 ${fit(2, 2, body).replace('let s0 = 0, s1 = 0, s2 = 0', 'let s0 = 0, s1 = 0, s2 = 0, j = o')}`
   // (the lanes of the loops around the kernel, which fill its arrays: a kernel of none leaves those alone)
   const lanes = (body, optimize) => { const src = program(body); return shuffles(src, optimize) + gathers(src, optimize) }
-  for (const [label, body] of rows) {
+  for (const [label, body, lifts] of rows) {
     const src = program(body), want = oracle(src).main()
     // (where a float sum may add in another order, an index of the counter alone is a sum's
-    // gathered lanes, reduce.js gatherOf: the loop's answer but for the order)
+    // gathered lanes, superword.js gathered: the loop's answer but for the order)
     for (const optimize of LEVELS) {
       const got = run(src, { optimize }).main()
       if (optimize === 'speed') ok(Math.abs(got - want) <= 1e-12 * Math.abs(want), `${label}, ${name(optimize)}: as Node but for a sum's order`)
       else is(got, want, `${label}, ${name(optimize)}: as Node`)
     }
-    for (const optimize of ownedLevels(true, 'speed')) is(lanes(body, optimize), lanes('', optimize), `${label}, ${name(optimize)}: no record lanes`)
+    for (const optimize of ownedLevels(true, 'speed')) is(lanes(body, optimize) > lanes('', optimize), !!lifts, `${label}, ${name(optimize)}: ${lifts ? 'record lanes' : 'none'}`)
   }
 })
 

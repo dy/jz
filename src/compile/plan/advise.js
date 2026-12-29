@@ -186,7 +186,7 @@ export function adviseSimdLoops(verdicts) {
       const { indexed, carried, maxStride } = simdLoopIssues(body, iv)
       if (indexed && carried)
         warn('simd-loop-carried',
-          `'${fn}' loop carries a scalar updated each iteration and is not vectorized: ${simdCause(v)}${v.cause === 'mixed' ? '; split the reduction into a loop of its own' : ''}`,
+          `'${fn}' loop carries a scalar updated each iteration and is not vectorized: ${simdCause(v)}${v.cause === 'mixed' ? '; split the recurrence into a loop of its own' : ''}`,
           { fn }, node.loc)
       if (indexed && maxStride > 1)
         warn('simd-aos-stride',

@@ -1,5 +1,5 @@
 // Sums and products taken in the loop's own order, two passes' work at a time and each lane carried in turn
-// (src/optimize/vectorize/reduce.js, what the default does with a sum of floats), over rows of 16, 256 and
+// (src/optimize/vectorize/superword.js, what the default does with a sum of floats), over rows of 16, 256 and
 // 4,096: a row's adds wait for one another either way, and what the lanes save shows where the next row starts
 // while they come in. 4,096 elements a call.
 const rows = (len, body, end = 's') => `let q = 0

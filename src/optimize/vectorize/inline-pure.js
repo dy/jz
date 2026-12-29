@@ -4,7 +4,7 @@ import { isArr } from './node-utils.js'
 import { writesName } from './outer-scaffold.js'
 
 // Inline a PURE user function call `(call $f ARG…)` into a single scalar value-BLOCK, feeding
-// the result back through liftExprV so the callee's ternaries/compares/transcendentals lift via
+// the result back through the caller's lift so the callee's ternaries/compares/transcendentals lift via
 // the SAME machinery (no separate restricted inliner). Bails (null) on any non-value statement
 // (store/loop/impure) — only straight-line pure helpers (spow, a signed-power, …) inline.
 //

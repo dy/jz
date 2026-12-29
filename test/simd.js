@@ -15,7 +15,7 @@ import { solveEffects } from '../src/optimize/effects.js'
 import { settledGlobal } from '../src/optimize/globals.js'
 import { matchOuterPixelLoop } from '../src/optimize/vectorize/outer-scaffold.js'
 import { tryMap } from '../src/optimize/vectorize/superword.js'
-import { matchIntMinMaxReduce } from '../src/optimize/vectorize/idioms.js'
+import { foldsOf } from '../src/optimize/vectorize/folds.js'
 import { ATOM, atomNanHex } from '../layout.js'
 import { GATHER_MAP_KERNEL as GATHER_MAP, BOUNDED_GATHER_KERNEL } from './_optimizer-kernels.js'
 
@@ -1439,7 +1439,7 @@ test('SIMD - a reduction over elements at an offset from the counter', () => {
 
 // A read one element back a trip (`x[i - k]`, an FIR's or an LPC predictor's signal under taps
 // read forward) is one vector load of the pass's lowest address and its lanes reversed by one
-// shuffle (lift.js steppedRead), in a reduction and in a map; a term all of whose reads step back
+// shuffle (superword.js), in a reduction and in a map; a term all of whose reads step back
 // keeps its lanes as loaded, a reduction folding them in any order. A narrower integer read into
 // an i32 lane (Int16Array or Int8Array taps) widens as the scalar load extends it, and a word an
 // f64 local holds, taken from a converted read (`out[pb - k] - top`), is the words' wrapping
@@ -1507,9 +1507,9 @@ test('SIMD - a read stepping back a trip is one load, its lanes reversed', () =>
 
 // A float sum whose term reads at an index the data gives (`val[k] * x[col[k]]`, a sparse row's
 // dot product) runs in lanes where a float sum may add in another order: each gathered element
-// loads into its lane, the rest of the term lifts as it does (reduce.js gatherOf). A read whose
+// loads into its lane, the rest of the term lifts as it does (superword.js). A read whose
 // index may miss is the emitter's checked read: a pass tests every lane's index before it adds,
-// and where one misses, the loop as written runs from that pass's first trip (checkedOf).
+// and where one misses, the loop as written runs from that pass's first trip (`checked`).
 test('SIMD - a float sum of reads at an index the data gives runs in lanes', () => {
   // (the row bounds and the columns lie in their arrays: every read is proved)
   const proved = `const dot = (ptr, col, val, x, y, rows) => { for (let r = 0; r < rows; r++) { let s = 0; const end = ptr[r + 1]; for (let k = ptr[r]; k < end; k++) s += val[k] * x[col[k]]; y[r] = s } }
@@ -1542,12 +1542,14 @@ test('SIMD - a float sum of reads at an index the data gives runs in lanes', () 
       is(c(n, m, miss), want[1](n, m, miss), `checked, run(${n}, ${m}, ${miss}) at ${JSON.stringify(optimize)}`)
   }
   if (onKernel()) return
+  // (two sums, of the products' lanes: a sum of products in the loop's order may take its products in lanes, not its adds)
+  const summed = (src, optimize) => /\(f64x2\.add\s*\(local\.get \$\S*__simd_acc/.test(compile(src, { optimize, wat: true }))
   for (const [name, src] of [['proved', proved], ['checked', checked]]) {
-    ok(compile(src, { optimize: 'speed', wat: true }).includes('v128.load64_lane'), `${name}: the gathered elements load into their lanes at speed`)
-    ok(!compile(src, { optimize: { level: 'speed', relaxedFloat: false }, wat: true }).includes('v128.load64_lane'), `${name}: not where a float result is JavaScript's`)
-    ok(!compile(src, { optimize: 2, wat: true }).includes('v128.load64_lane'), `${name}: not at the default level`)
+    ok(summed(src, 'speed'), `${name}: the gathered elements add up in lanes at speed`)
+    ok(!summed(src, { level: 'speed', relaxedFloat: false }), `${name}: not where a float result is JavaScript's`)
+    ok(!summed(src, 2), `${name}: not at the default level`)
   }
-  ok(compile(wide, { optimize: 'speed', wat: true }).includes('v128.load32_lane'), `a Float32Array's elements load a lane each at speed`)
+  ok(summed(wide, 'speed'), `a Float32Array's elements add up in lanes at speed`)
 })
 
 // ECMAScript ToInt32 has no SIMD-lane form (WASM SIMD's only float→int lanes —
@@ -2707,8 +2709,7 @@ test('vectorize: i32 sum reduction lifts to i32x4.add', () => {
 
 // A plain array is read through its NaN-boxed pointer: the loop's block stages the decode of its
 // base, and at a parameter its forward and its length, ahead of the loop, as it stages a typed
-// array's held by `this` or a closure. The reductions run that preamble cloned ahead of their
-// strips, as the maps do (vectorize/reduce.js); before, they declined any loop that had one.
+// array's held by `this` or a closure. The strips run that preamble cloned ahead of them.
 test('vectorize: a reduction lifts past the bases its block stages', () => {
   const lifted = (src, optimize, op) => (wat(src, { optimize }).match(new RegExp(op.replace('.', '\\.'), 'g')) || []).length
   const pushed = (n, v) => `const ${n} = []; for (let i = 0; i < N; i++) ${n}.push(${v})`
@@ -2751,9 +2752,10 @@ test('vectorize: an integer sum of converted f64 lanes takes four accumulators a
   const program = (n, op) => `const c = [${cells(n).join(', ')}]
 export let isum = () => { let s = 0; for (let i = 0; i < ${n}; i++) s ${op} c[i]; return s }`
   // (the xor: an accumulator that must be a word. The sum's is a float at this tier, the test below)
-  const unrolled = (text) => /i32x4\.trunc_sat_f64x2_s_zero/.test(text) && /\$__simd_acc\d+_3/.test(text)
-  ok(unrolled(wat(program(64, '^='), { optimize: 'speed' })), 'four accumulators at speed')
-  if (ownedLevels(2).length) ok(!/\$__simd_acc\d+_1/.test(wat(program(64, '^='), { optimize: 2 })), 'one at level 2, which unrolls no reduction')
+  // (each a local xored with a pair of cells the conversion made words)
+  const accumulators = (text) => new Set([...text.matchAll(/\(local\.set (\S+)\s*\(v128\.xor\s*\(local\.get (\S+)\)\s*\(i32x4\.trunc_sat_f64x2_s_zero/g)].map(m => m[1] === m[2] ? m[1] : null)).size
+  is(accumulators(wat(program(64, '^='), { optimize: 'speed' })), 4, 'four accumulators at speed')
+  for (const optimize of ownedLevels(2)) is(accumulators(wat(program(64, '^='), { optimize })), 1, 'one at level 2, which unrolls no reduction')
   for (const op of ['+=', '^='])
     for (const n of [1, 2, 7, 8, 9, 15, 16, 17, 31, 32, 33, 64, 67]) {
       const src = program(n, op)
@@ -2819,8 +2821,8 @@ test('vectorize: a sum of a plain array\'s words is a float sum at the speed tie
 
 // An extreme of integer elements kept in a word, from the first element: `let m = t[0]; … if (t[i]
 // > m) m = t[i]`. The emitter compares the element and the word as floats, and the integer pass
-// makes it the words' order after the lanes have run: the reductions' recognizer reads it so
-// already (reduce.js wordOrders), where an unsigned word, which may pass 2^31, keeps its floats.
+// makes it the words' order after the lanes have run: the folds' reader takes it so
+// already (folds.js `word`), where an unsigned word, which may pass 2^31, keeps its floats.
 test('vectorize: an order between two words compared as floats is the words\' own to the lanes', () => {
   const head = `const N = 67
 const ua = new Uint8Array(N), sa = new Int16Array(N), ia = new Int32Array(N), wa = new Uint32Array(N)
@@ -2879,8 +2881,8 @@ for (let i = 0; i < N; i++) { a[i] = ((i * 37 + 11) % 64) * 0.25 - 3; b[i] = ((i
 // An extreme of a plain array of integers. Its cells are floats, each a word exactly, and the
 // emitter reads them as words: kept in a word (`let m = a[0]; … if (a[i] > m) m = a[i]`) the
 // extreme had word lanes to ask for and float cells to load, and kept in a float from an infinity
-// each read went to a word and back. The reductions' recognizer reads the cell for the word
-// (reduce.js exactOf, readAs): the float extreme of the cells is the words', taken back to a word
+// each read went to a word and back. The lanes read the cell for the word
+// (values.js asCells): the float extreme of the cells is the words', taken back to a word
 // at the merge where a word keeps it. With four accumulators, so at the speed tier alone.
 test('vectorize: an extreme of integer cells is the float extreme of the cells', () => {
   const head = (n) => `const N = ${n}
@@ -2933,7 +2935,7 @@ const ex = []; for (let i = 0; i < N; i++) ex.push(i === 3 ? 2147483647 : i === 
 
 // An integer element's sum into a Number, `s += t[i]` over an Int32Array or a narrower integer
 // array where no range holds `s` a word: kept in 64-bit lanes, where no sum of elements overflows,
-// and merged into the float once (reduce.js wideSum, reduceWrapper `exactly`). Four accumulators
+// and merged into the float once (superword.js, `exactly`). Four accumulators
 // at the speed tier. The merge is the loop's sum only where each of the loop's adds is exact: from
 // a fraction, a NaN, or a start near 2^53 the loop runs as written and rounds where it rounds.
 test('vectorize: an integer element\'s sum into a Number is kept in 64-bit lanes and merged once', () => {
@@ -2977,7 +2979,7 @@ for (let i = 0; i < N; i++) { ia[i] = (i * 2654435761) | 0; wa[i] = (i * 2654435
 })
 
 // `Math.max(m, t[i])` over an integer typed array keeps its extreme in a float and folds at the
-// elements' own width (reduce.js, MINMAX_WIDEN): sixteen bytes or eight shorts a vector, and four
+// elements' own width (superword.js furthest): sixteen bytes or eight shorts a vector, and four
 // whole signed words, each exact in an f64. With its NaN canon and bare, where only arithmetic
 // reads the extreme and the canon is gone (optimize/nan-canon.js): bare, the lift had no lanes.
 test('vectorize: a float extreme of integer elements folds at their width, with its canon or bare', () => {
@@ -3009,7 +3011,7 @@ for (let i = 0; i < N; i++) { ia[i] = (i * 2654435761) | 0; ua[i] = (i * 53 + 7)
 })
 
 // A reduction under a condition, `if (c) acc = acc OP x`, is the reduction of `c ? x : N`, N the
-// op's neutral (reduce.js plainReduce): the lanes blend the operand with it by the test's mask.
+// op's neutral (folds.js taken, NEUTRAL): the lanes blend the operand with it by the test's mask.
 // A count under a test of f64 elements (`if (a[i] > t) n++`) has an integer accumulator and a
 // test in f64 lanes: its choice of two small integers is kept as floats, the count their float
 // sum, exact in any order, and taken back to a word at the merge, at any level.
@@ -3023,7 +3025,7 @@ for (let i = 0; i < N; i++) { pa.push(((i * 37 + 11) % 64) * 0.25 - 3); wd.push(
   const rows = [
     ['a sum where', `let s = 0.5; ${LOOP} if (pa[i] > 1) s += pa[i]; return s`, true, null],
     // (a plain array of integers: its cells are floats read as words, and a word order between them is the
-    // cells' float order to the lanes, reduce.js readAs)
+    // cells' float order to the lanes, values.js asCells)
     ['a sum where over integer cells', `let s = 0; ${LOOP} if (wd[i] > 1) s += wd[i]; return s`, true, null],
     ['a count where over integer cells', `let n = 0; ${LOOP} if (wd[i] >= 3) n++; return n`, true, true],
     ['a count where two integer cells order', `let n = 0; for (let i = 0; i < N - 1; i++) if (wd[i] < wd[i + 1]) n++; return n`, null, null],
@@ -3054,7 +3056,7 @@ for (let i = 0; i < N; i++) { pa.push(((i * 37 + 11) % 64) * 0.25 - 3); wd.push(
 })
 
 // Several reductions in one loop lift side by side, each with its accumulators, a round of each
-// a pass (reduce.js tryReduceReassoc, reduceWrapper): a sum beside a sum of squares, a minimum
+// a pass (superword.js gather): a sum beside a sum of squares, a minimum
 // beside a maximum. An element the statements share arrives as a temp (`const x = a[i]`, or the
 // load cache's: the first read tees it, the statements after read the local), which is the load
 // where each reads it. They lift together or not at all: not where one reads another's
@@ -3097,8 +3099,39 @@ const bump = (v) => { calls++; return v }
   }
 })
 
+// A row the pass around the loop reads, its block found behind its forward word in every pass of the loop
+// (`rows.forEach(r => r.forEach(…))`): the loop stores nothing, so the block is one, found once ahead of the
+// strips and where a pass is known to run. Rows empty, short, and moved by their growth after they were put
+// into `rows`.
+test('vectorize: a fold over a row whose block each pass finds again lifts', () => {
+  const head = `const rows = []
+export let init = () => {
+  for (let j = 0; j < 9; j++) { const r = []; rows.push(r); for (let i = 0; i < j * 5; i++) r.push(((i * 37 + j) % 64) * 0.25 - 3) }
+}
+`
+  // [name, body, in lanes at level 2 (null: either)]
+  const rows = [
+    ['a sum', 'let s = 0; rows.forEach(r => { r.forEach(x => { s += x }) }); return s', null],
+    ['a sum by reduce', 'return rows.reduce((s, r) => r.reduce((t, x) => t + x, s), 0)', null],
+    ['a maximum', 'let m = -100; rows.forEach(r => { r.forEach(x => { if (x > m) m = x }) }); return m', null],
+    ['a count', 'let n = 0; rows.forEach(r => { r.forEach(x => { if (x > 7) n++ }) }); return n', true],
+    ['a sum and the last element', 'let s = 0, l = 0; rows.forEach(r => { r.forEach(x => { s += x; l = x }) }); return s * 100 + l', null],
+    ['a sum by the counter', 'let s = 0; rows.forEach(r => { r.forEach((x, i) => { s += x * i }) }); return s', null],
+  ]
+  for (const [name, body, lanes] of rows) {
+    const src = head + `export let f = () => { ${body} }`, want = oracle(src)
+    want.init()
+    for (const optimize of ownedLevels(2, 'speed')) {
+      const got = jz(src, { optimize }).exports
+      got.init()
+      is(got.f(), want.f(), `${name} at ${optimize}`)
+      if (lanes != null || optimize === 'speed') is(/\$__simd_loop/.test(funcWat(wat(src, { optimize }), 'f')), true, `${name}: in lanes at ${optimize}`)
+    }
+  }
+})
+
 // A float extreme kept by a test (`if (a[i] > m) m = a[i]`, its ternary, the element read once
-// into a temp) is the pseudo-maximum of its lanes (f64x2.pmax, reduce.js): four accumulators to
+// into a temp) is the pseudo-maximum of its lanes (f64x2.pmax, superword.js furthest): four accumulators to
 // the round at the speed tier, since one carries a compare and a select from round to round where
 // the loop as written carries a branch that predicts (79 ns over 256 elements with one, the loop
 // 73, four 25). Over a plain array as over a typed one: a plain array's read stages its base in
@@ -3130,7 +3163,7 @@ for (let i = 0; i < N; i++) { pa.push(((i * 37 + 11) % 64) * 0.25 - 3); ta[i] = 
 // An integer element's sum into a Number is left as written: the tier that keeps the loop's order
 // would convert two elements a round and still add them in order, and the loop as written carries
 // its accumulator as an integer (optimize/wide-accumulator.js). Over an Int32Array of 256 the lift
-// ran at 93 ns where the loop runs at 72 (reduce.js tryReduceBitExact). The lanes keep what they
+// ran at 93 ns where the loop runs at 72 (cost-model.js weighs both). The lanes keep what they
 // do work for: a product of two elements, and an f32 element's promotion.
 test('vectorize: an integer element\'s sum into a Number is left to the loop as written', () => {
   const head = `const N = 67
@@ -3156,10 +3189,10 @@ for (let i = 0; i < N; i++) { ia[i] = (i * 37 + 11) % 64 - 20; ib[i] = (i * 29 +
 
 // A reduction read whichever side holds its accumulator, and a sum taken from it: `s = a[i] + s`
 // is `s += a[i]`, every op of the table commuting, and `s -= a[i]` is the sum of the cells taken
-// from `s` once, so the lanes add and the merge subtracts (optimize/vectorize/reduce.js
-// plainReduce). `s = a[i] - s` is neither: each round negates what the rounds before it made.
+// from `s` once, so the lanes subtract from zero and the merge adds (optimize/vectorize/folds.js
+// taken). `s = a[i] - s` is neither: each round negates what the rounds before it made.
 // And over a plain array the general address proof reads through the temp a read stages its base
-// in (addr-model.js isInvariantBase): the cell before the counter lifts as over a typed array.
+// in: the cell before the counter lifts as over a typed array.
 // The floats are quarters, whose sums are exact in any order.
 test('vectorize: a reduction lifts with its accumulator on either side, and as a sum taken from it', () => {
   const head = `const N = 67
@@ -3503,7 +3536,8 @@ test('vectorize: reduction recognition only removes the missing-element sentinel
   for (const bits of [hole, '0x3FF0000000000000', '0x7FF0000000000000', '0']) {
     const value = ['select', ['f64.const', 'nan'], x, ['i64.eq', ['i64.reinterpret_f64', x], ['i64.const', bits]]]
     const reduction = ['select', value, acc, ['f64.gt', x, acc]]
-    is(matchIntMinMaxReduce(reduction, '$m') !== null, bits === hole, `${bits}: only a missing slot is normalization`)
+    const { folds } = foldsOf([['local.set', '$m', reduction]], ['$m'], new Map([['$x', 'f64'], ['$m', 'f64']]))
+    is(folds.get('$m')?.op === 'max', bits === hole, `${bits}: only a missing slot is normalization`)
   }
 })
 
@@ -3621,21 +3655,23 @@ test('vectorize: s16 sum reduction widens sign-extended', () => {
   ok(/i32x4\.extadd_pairwise_i16x8_s/.test(wat(src, SIMD_OPT)), 'expected signed i16x8→i32x4 extadd')
 })
 
-test('vectorize: narrow sum with lane arithmetic must NOT widen (i8 wrap ≠ i32 widen-then-add)', () => {
-  // `(a[i] ^ 3)` on i8 lanes would wrap at lane width before widening, while
-  // the scalar code zero-extends FIRST — only the bare load is liftable.
-  const src = `
+test('vectorize: a narrow sum with lane arithmetic widens at the width its values fit', () => {
+  // (`a[i] ^ 3` is a byte and adds up from byte lanes; `a[i] + 3` passes a byte and `a[i] * 300` a short, which
+  // lanes of their width would wrap)
+  for (const [term, lanes] of [['a[i] ^ 3', /i16x8\.extadd_pairwise_i8x16_u/], ['a[i] + 3', /i32x4\.extadd_pairwise_i16x8/], ['a[i] * 300', /i32x4\.add/]]) {
+    const src = `
     export const main = () => {
       const N = 256
       const a = new Uint8Array(N)
       for (let i = 0; i < N; i++) a[i] = (i * 37) & 0xff
       let s = 0
-      for (let i = 0; i < N; i++) s = (s + (a[i] ^ 3)) | 0
+      for (let i = 0; i < N; i++) s = (s + (${term})) | 0
       return s | 0
     }
   `
-  is(runVec(src, SIMD_OPT).main(), runVec(src, NOVEC).main())
-  ok(!/extadd_pairwise/.test(wat(src, SIMD_OPT)), 'expected no extadd lift on lane arithmetic')
+    is(runVec(src, SIMD_OPT).main(), oracle(src).main(), term)
+    ok(lanes.test(wat(src, SIMD_OPT)), `${term}: in lanes its value fits`)
+  }
 })
 
 test('vectorize: multi-stmt reduction body must NOT lift', () => {
@@ -3652,7 +3688,7 @@ test('vectorize: multi-stmt reduction body must NOT lift', () => {
 })
 
 // WASM has no scalar i32.min/max, so the peak-find idiom arrives as a select/if
-// (after the ToInt32-through-`?:` fold) — matchIntMinMaxReduce lifts it. Selection
+// (after the ToInt32-through-`?:` fold) — a fold of the loop's (folds.js extreme). Selection
 // is value-exact (no arithmetic), so vectorized == scalar bit-for-bit. All four
 // comparison directions × two branch orderings reduce to the same max/min.
 // (Generative coverage: `node test/fuzz.js --typed-int-minmax`.)
@@ -3888,9 +3924,9 @@ test('vectorize: Math.min / Math.max map with a scalar bound lift', () => {
 })
 
 // A minimum against a literal that is no NaN is the pseudo-minimum, the literal second
-// (vectorize/lift.js pseudoOperand): Math.min's NaN and -0 rules hold lane for lane,
+// (vectorize/superword.js): Math.min's NaN and -0 rules hold lane for lane,
 // except against the literal -0, which keeps the full operator. The maximum against +0 (a
-// rectifier's `Math.max(x, 0)`) is the pseudo-maximum's magnitude (zeroMaxOperand): of a -0
+// rectifier's `Math.max(x, 0)`) is the pseudo-maximum's magnitude: of a -0
 // the pseudo-maximum keeps the -0, and every other lane of it has no sign to lose.
 test('vectorize: a lane min/max against a literal is the pseudo-operator, exact at NaN, ±0 and ±Infinity', () => {
   const xs = [NaN, -0, 0, 1, -1, 0.5, 6, -6, Infinity, -Infinity, 1e-320, -1e-320, 2, 3]
@@ -5020,10 +5056,8 @@ test('SIMD map-reduce - bit-exact f64 reduction (the n-body force loop)', () => 
 })
 
 test('SIMD reduce - offset-indexed dot (matmul A[off+i]*B[off+i]) folds the invariant into the base', () => {
-  // The index `off+i` lowers to (i32.shl (i32.add off i) 3), which matchLaneAddr rejects
-  // (the IV isn't the bare shift operand). tryReduce folds the loop-invariant `off` into
-  // the base — (base + (off+i)<<3) → ((base + off<<3) + i<<3) — so the offset is the bare
-  // IV the matcher/lifter accept; the byte address is unchanged ⇒ bit-exact. Small-int
+  // The index `off+i` lowers to (i32.shl (i32.add off i) 3): the address is read as a sum
+  // (optimize/address.js), the loop-invariant `off` a part of its base ⇒ bit-exact. Small-int
   // data keeps the product-sum exact in f64.
   const mm = (N) => `export let main = () => {
     const N=${N}, A=new Float64Array(N*N), B=new Float64Array(N*N), C=new Float64Array(N*N)
@@ -5366,7 +5400,7 @@ test('SIMD mirror store - symmetric log fill vectorizes with swapped lanes, bit-
         k++
       }
       let h = 0.0, i = 0
-      while (i < N) { h += inp[i] * (i + 1); i++ }
+      while (i < N) { h = h * 0.75 + inp[i] * (i + 1); i++ }  // (no sum, which 'speed' adds in lanes)
       return h
     }`
   const w = wat(src, { optimize: 'speed' })
@@ -5917,9 +5951,6 @@ test('SIMD map over a plain array of Numbers - the hop hoisted ahead of the loop
   ok(/f64x2\.add/.test(funcWat(wat(src, SIMD_OPT), 'bump') ?? ''), 'the map lifts to f64x2.add')
 })
 
-// Runs LAST in the dispatch chain (after the map), only when the shape-specific `tryReduce`
-// (tryReduceReassoc/tryReduceBitExact) above it already declined.
-//
 // Each case sums/xors/maxes over a RUNTIME-offset window (`off = (offIn|0) & 7`, masked so the
 // compiler's own range analysis proves the whole affine access range in-bounds WITHOUT a runtime
 // guard — an unmasked/unbounded runtime offset instead triggers jz's bounds-check-safety pass,
@@ -6018,9 +6049,8 @@ test('SIMD general-reduce f64 - dot-style two-array combine, one array at a runt
   }
 })
 
-// A subtraction accumulate is no op of REDUCE_OP_LOOKUP, and lanes that subtracted would fold
-// to another value: it lifts as the sum of its operands, taken from the accumulator once
-// (reduce.js plainReduce), exact for a wrapping integer. The lanes add, the merge subtracts.
+// A difference is the sum of what it takes away (folds.js FOLD), exact for a wrapping integer: the
+// accumulator's lanes start at zero and are added to the running value past the strips.
 // A second accumulator in the same body lifts beside the first where it is a reduction over
 // elements too (the test of several reductions below); one fed the counter is none, and the
 // loop declines whole. Both are compared against the same source compiled without the
@@ -6040,10 +6070,10 @@ test('SIMD general-reduce - a sum taken from its accumulator (s -= a[i+off+5]) l
     is(laned.fresh().exports.main(off), unlaned.fresh().exports.main(off), `off=${off} bit-exact vs scalar`)
   }
   const w = laned.wat
-  ok(/i32x4\.add/.test(w) && !/i32x4\.sub/.test(w), 'the lanes add and none subtracts (the fill loop is a non-ramp multiply-hash, no incidental SIMD)')
+  ok(/\(i32x4\.sub\s*\(local\.get \$__simd_acc/.test(w), 'each lane takes its elements from an accumulator of its own, which the sum adds once')
 })
 
-test('SIMD general-reduce safety - a second accumulator fed the counter keeps the loop from the reductions\' lanes', () => {
+test('SIMD general-reduce safety - a second accumulator fed the counter lifts beside the first, the passes its lanes', () => {
   const src = `export let main = (offIn) => {
     const off = (offIn | 0) & 7, n = 40
     const a = new Int32Array(56)
@@ -6057,11 +6087,10 @@ test('SIMD general-reduce safety - a second accumulator fed the counter keeps th
   }`
   const laned = jzWat(src, SIMD_OPT), unlaned = jzWat(src, NOVEC)
   for (let off = 0; off < 16; off++) {
-    is(laned.fresh().exports.main(off), unlaned.fresh().exports.main(off), `off=${off} result unaffected by vectorizer (declines cleanly)`)
+    is(laned.fresh().exports.main(off), unlaned.fresh().exports.main(off), `off=${off} as the loop written`)
   }
   const w = laned.wat
-  // (the array's own values are made in lanes: a sum's lanes are the ones added up past them)
-  ok(!/i32x4\.extract_lane|v128\.xor/.test(w), 'no lanes of a sum: the second accumulator is fed the counter, no element, so its reduction has none and the loop, whose reductions lift together or not at all, declines')
+  ok(/\(i32x4\.add\s*\(local\.get \$__simd_acc/.test(w) && /\(v128\.xor\s*\(local\.get \$__simd_acc/.test(w), 'the sum of the elements and the xor of the passes, each in lanes')
 })
 
 // Every positive case below uses `^` (XOR) rather than `+` for the neighbour combine: jz's own
@@ -6734,9 +6763,8 @@ test('an element stored ahead of strips every round enters is stored as the vect
   const whole = (w) => /v128\.store/.test(w)
   ok(whole(body('a ring of doubles')) && /f64x2\.replace_lane/.test(body('a ring of doubles')), 'a double is put in its lane of two and the vector stored')
   ok(whole(body('a ring of words')) && /v128\.bitselect/.test(body('a ring of words')) && /i32x4\.eq/.test(body('a ring of words')), 'a word is put in its lane of four by a mask and the vector stored')
-  const word = (why, T) => { const w = body(why); return w.includes(`${T}.rotl`) && w.includes(`${T}.store`) && !whole(w) }
-  ok(word('a ring of floats', 'i64') && word('a ring of shorts', 'i64'), 'a float or a short is put in its place among the 8 bytes its lanes load, and the 8 stored')
-  ok(word('a ring of bytes stepped back', 'i32'), 'a byte is put in its place among the 4 its lanes load, and the 4 stored')
+  // (lanes of singles made doubles, of shorts and of bytes made words, a whole vector of the elements loaded)
+  for (const why of ['a ring of floats', 'a ring of shorts', 'a ring of bytes stepped back']) ok(whole(body(why)) && /v128\.bitselect/.test(body(why)), `${why}: an element is put in its lane by a mask and the vector stored`)
   for (const why of ['a ring stepped down', 'scattered stores', 'stores past the ends', 'a store in an arm']) ok(whole(body(why)), `${why}: stored as vectors`)
   ok(/i32\.gt_s\s*\(local\.get [^)]+\)\s*\(i32\.const 16\)/.test(body('taps from the sixteenth double')), 'taps that start sixteen in: a vector is stored only where the limit is past sixteen')
   ok(!whole(body('taps from the third word')), 'lanes that start two words in stand at no multiple of a vector: the store is as written')

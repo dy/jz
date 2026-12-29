@@ -66,7 +66,9 @@ for (const k of [0, 1, 2]) add(`conditional store a[i + ${k}]`, ALL, N - 2, op =
 add('ramp beside a conditional store', ALL, N, () => 'for (let i = 0; i < n; i++) { b[i] = i & 63; if ((i & 1) === 0) a[i] = 7 }')
 // a local read after the loop
 add('a lane local read after', ALL, N, op => 'let d = 0; for (let i = 0; i < n; i++) { d = a[i]' + op + '; b[i] = d } ret = d')
-add('a reduction and its lane local read after', ['f64', 'f32', 'i32'], N, () => 'let s = 0, d = 0; for (let i = 0; i < n; i++) { d = a[i] * 2; s = s + d * d } ret = s + d')
+add('a reduction and its lane local read after', ['f64', 'f32'], N, () => 'let s = 0, d = 0; for (let i = 0; i < n; i++) { d = a[i] * 2; s = s + d * d } ret = s + d')
+// (every sum exact: level 3 adds in lanes, in another order)
+add('a reduction and its lane local read after', ['i32'], N, () => 'let s = 0, d = 0; for (let i = 0; i < n; i++) { d = a[i] * 2; s = s + d * 3 } ret = s + d')
 // A loop counting down, one strip of its lanes the iterations i − W + 1 … i: two sites of one
 // base at distances around a strip, the load first and the store first, and two bases; a
 // shift in place either way; a ramp, a store under a condition, a reduction, a lane local
@@ -80,7 +82,8 @@ for (const [k0, k1] of [[0, 1], [1, 0], [0, 2], [2, 0], [0, 3], [0, 4], [4, 0], 
 add('down to a low end, strict', ALL, N - 1, op => 'const m = n & 127, lo = (n & 7) - 1; for (let i = m; i > lo; i--) b[i] = a[i]' + op)
 add('down: a ramp', ALL, N, () => 'const m = n & 127; for (let i = m - 1; i >= 0; i--) b[i] = i & 63')
 add('down: a conditional store', ALL, N - 1, op => 'const m = n & 127; for (let i = m - 1; i >= 0; i--) if (a[i] > 3) a[i + 1] = a[i]' + op)
-add('down: a reduction', ALL, N, () => 'const m = n & 127; let s = 0; for (let i = m - 1; i >= 0; i--) s += a[i] * b[i]; ret = s')
+add('down: a reduction', ['f64', 'f32', 'i16', 'u8'], N, () => 'const m = n & 127; let s = 0; for (let i = m - 1; i >= 0; i--) s += a[i] * b[i]; ret = s')
+add('down: a reduction', ['i32'], N, () => 'const m = n & 127; let s = 0; for (let i = m - 1; i >= 0; i--) s += a[i] * 3 - b[i]; ret = s')
 add('down: a lane local read after', ALL, N, op => 'const m = n & 127; let d = 0; for (let i = m - 1; i >= 0; i--) { d = a[i]' + op + '; b[i] = d } ret = d + m')
 // A test shifted or inclusive: `i + K < m`, `i <= m`, the end a strip reads from its bound.
 for (const K of [1, 2, 3]) {

@@ -2,7 +2,7 @@
 import { DBG_INVARIANTS } from '../../debug.js'
 import { cloneNode, walkAst } from '../../ast.js'
 import { dollar } from '../../ir.js'
-import { assertBodyModelSound, buildBodyModel, collectReferencedNames, collectWrites, constNum, hasGlobalSet, hasImpureCall, hasSideEffect, isI32Const, isLocalGet, readExit, readStep, stepsByOneVia } from './addr-model.js'
+import { collectWrites, constNum, hasGlobalSet, hasImpureCall, hasSideEffect, isI32Const, isLocalGet, readExit, readStep, stepsByOneVia } from './addr-model.js'
 import { isArr } from './node-utils.js'
 import { helperKind } from '../effects.js'
 
@@ -199,30 +199,13 @@ function matchLoopBrEnd(loopNode) {
   return { loopLabel, endIdx }
 }
 
-// Per-loop-body facts every "classify each referenced local" recognizer re-derived
-// from `body` before doing its own recognizer-specific classification: `writes` (names
-// written anywhere in the body — loop-invariance/lane tests key off this),
-// `referenced` (all names touched, get or set/tee — the classification domain),
-// `hasGlobalSet` (a global write breaks the "global.get is invariant" splat, checked
-// by the map and the reductions), `hasImpureCall` (a non-pure
-// call breaks per-lane epilogue re-evaluation — see hasImpureCall's own doc). Computed once
-// here per LoopPlan; consumers read bl.writes/bl.referenced/bl.hasGlobalSet instead of
-// re-walking.
-//
-// Also computes BodyModel (.work/evidence.md §BodyModel; consumed by tryReduceBitExact):
-// `addrTable`/`offsetTees`/`siteAccess`/`aliasClass`, spread in below. `offsetTees`
-// is ONE construction — `buildBodyModel` derives it FROM `addrTable`, so it rides in with
-// `...bm` instead of its own separate `deriveOffsetTees` call. JZ_DEBUG_INVARIANTS
-// shadow-asserts the generalization against the private predicates it will eventually let
-// recognizers retire.
-function bodyFacts(body, ind) {
+// What a pass of the body may do beside its lanes, read once for every recognizer: `writes`, the locals it
+// writes; `hasGlobalSet`, where a global read is no invariant; `hasImpureCall`, a call that cannot run again
+// (addr-model.js).
+const bodyFacts = (body) => {
   const writes = new Set()
   for (const s of body) collectWrites(s, writes)
-  const referenced = new Set()
-  for (const s of body) collectReferencedNames(s, referenced)
-  const bm = buildBodyModel(body, ind)
-  if (DBG_INVARIANTS) assertBodyModelSound(body, ind, bm)
-  return { writes, referenced, hasGlobalSet: body.some(hasGlobalSet), hasImpureCall: body.some(hasImpureCall), ...bm }
+  return { writes, hasGlobalSet: body.some(hasGlobalSet), hasImpureCall: body.some(hasImpureCall) }
 }
 
 // ---- The one description of a counted loop ---------------------------------------
@@ -299,7 +282,7 @@ function linkHolds(desc, { plan, lowering }) {
 
 // A call a preamble may hold, cloned ahead of the strips and run again by the loop as written:
 // one the effects summary's table calls pure or a reader of header words (optimize/effects.js).
-const READS = { has: (name) => { const k = helperKind(name); return k === 'pure' || k === 'header' } }
+export const READS = { has: (name) => { const k = helperKind(name); return k === 'pure' || k === 'header' } }
 
 // The statements a block holds ahead of its one loop, as the default envelope admits them:
 // pure `local.set`s (an invariant LICM or a peephole hoisted, `$__li*`, or any local under
@@ -388,7 +371,7 @@ export function matchBlockLoop(blockNode, opts = {}, desc = describeLoop(blockNo
     const exitSteps = run.filter(x => x.name === incVar)
     if (exitSteps.length !== 1 || exitSteps[0].by !== 1 || new Set(run.map(x => x.name)).size !== run.length) return null
     const body = loopNode.slice(3, runStart)
-    const facts = bodyFacts(body, incVar)
+    const facts = bodyFacts(body)
     const ivs = run.filter(x => x.name !== incVar).map(x => ({ name: x.name, step: x.amount }))
     for (const { name, step } of ivs) {
       if (isLocalGet(step) && (facts.writes.has(step[1]) || run.some(x => x.name === step[1]))) return null
@@ -414,7 +397,7 @@ export function matchBlockLoop(blockNode, opts = {}, desc = describeLoop(blockNo
   const bound = exitInfo.bound
   const boundLocal = isLocalGet(bound) && typeof bound[1] === 'string' ? bound[1] : null
   const body = loopNode.slice(3, incIdx)
-  return { blockNode, blockLabel, loopNode, loopLabel, endIdx, incIdx, incVar, exit, exitInfo, bound, boundLocal, body, preamble, ...bodyFacts(body, incVar) }
+  return { blockNode, blockLabel, loopNode, loopLabel, endIdx, incIdx, incVar, exit, exitInfo, bound, boundLocal, body, preamble, ...bodyFacts(body) }
 }
 
 // ---- The strips of a counted loop the canonical scaffold refuses -----------------
@@ -481,5 +464,5 @@ export function stripScaffold(desc, opts, freshIdRef) {
   const body = loopNode.slice(3, incIdx)
   const staged = preamble.length > 0
   return { blockNode, blockLabel, loopNode, loopLabel, endIdx, incIdx, incVar: counter, exit, exitInfo: { ind: counter, bound: end },
-    bound: end, boundLocal, body, preamble: staged ? [...preamble, ...setup] : preamble, dir, setup: staged ? [] : setup, decls, exact, fits, ...bodyFacts(body, counter) }
+    bound: end, boundLocal, body, preamble: staged ? [...preamble, ...setup] : preamble, dir, setup: staged ? [] : setup, decls, exact, fits, ...bodyFacts(body) }
 }

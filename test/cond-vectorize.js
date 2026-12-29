@@ -2,7 +2,7 @@
 // not round-trip through f64. Two paths:
 //   • `?:` lowered to (if result f64): toI32 distributes ToInt32 through it,
 //     recursively for nested chains (src/optimize/index.js).
-//   • `?:` lowered to a branchless `select` with two distinct arms: liftExprV lifts
+//   • `?:` lowered to a branchless `select` with two distinct arms: the lanes take
 //     the general select → v128.bitselect for EVERY lane type, not just float
 //     (src/optimize/vectorize/). (Clamp/abs shapes fold to specialized i32x4 ops.) The
 //     pin is bit-exactness across opt0 / noSimd / speed AND that the speed build

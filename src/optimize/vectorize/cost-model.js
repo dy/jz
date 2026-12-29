@@ -75,7 +75,18 @@ export const farArm = (c) => {
   if (c[0] === 'i32.eqz') { const arm = farArm(c[1]); return arm && (arm === 'then' ? 'else' : 'then') }
   return c[0] === 'f64.lt' && c[1][0] === 'f64.abs' && c[2][0] === 'f64.const' && Number(c[2][1]) >= 2 ** 53 ? 'else' : null
 }
+/** The arm of the choice `n` that answers for an index past its array, or null: a constant where the other arm
+ *  reads by an index the condition bounds (`tests`: the locals that hold such a condition). An index past the
+ *  end is the program's fault or its last pass. */
+const missArm = (n, tests) => {
+  const [, , c, a, b] = n
+  if (n.length !== 5 || !isArr(n[1]) || n[1][0] !== 'result' || !bounds(c, tests)) return null
+  const constant = (arm) => arm.length === 2 && isArr(arm[1]) && (arm[1][0].endsWith('.const') || arm[1][0] === 'global.get')
+  return constant(b) && !constant(a) ? 'else' : constant(a) && !constant(b) ? 'then' : null
+}
+const bounds = (c, tests) => isArr(c) && (c[0] === 'i32.lt_u' || c[0] === 'i32.ge_u' || c[0] === 'local.get' && tests.has(c[1]) || c[0] === 'i32.eqz' && bounds(c[1], tests))
 const scales = (n) => isArr(n) && n[0] === 'i32.shl' && isArr(n[2]) && n[2][0] === 'i32.const' && Number(n[2][1]) <= 3
+const isFloat = (op) => /^f(32|64)\./.test(op)
 const isLanes = (op) => /^(v128|[if]\d+x\d+)\./.test(op)
 const own = (table, key) => Object.hasOwn(table, key) ? table[key] : undefined
 // The data the branches of a pass see, by how often the dearer arm is the one taken: never, by one pass
@@ -97,7 +108,7 @@ function cycles(nodes, often) {
   const known = (key) => values.get(key) ?? (values.set(key, next), next++)
   // The doubles that hold a single, each with the conversions made for it: read as a single it is that one, and
   // neither conversion is made (float32.js)
-  const singles = new Map()
+  const singles = new Map(), tests = new Set()
   // An address as `[text, bytes]`, a constant away from the others of its text, which are its offsets
   const place = (n) => {
     if (n[0] === 'i32.const') return ['', Number(n[1])]
@@ -114,13 +125,14 @@ function cycles(nodes, often) {
     if (op === 'local.get') return held.get(n[1]) ?? known(n[1])
     if (op === 'local.set' || op === 'local.tee') {
       const v = visit(n[2]) ?? next++
+      if (bounds(n[2], tests)) tests.add(n[1])
       held.set(n[1], arms ? next++ : v)
       return v
     }
     if (op === 'if') {
       onInt(1)
-      let far = null
-      for (const c of n) if (isArr(c) && c[0] !== 'then' && c[0] !== 'else') { visit(c); far = farArm(c) }
+      let far = missArm(n, tests)
+      for (const c of n) if (isArr(c) && c[0] !== 'then' && c[0] !== 'else') { visit(c); far ??= farArm(c) }
       const every = n.filter(c => isArr(c) && (c[0] === 'then' || c[0] === 'else')), sides = every.filter(c => !rare.has(c) && c[0] !== far)
       // (a branch every pass takes alike)
       if (sides.length < every.length) {
@@ -173,7 +185,9 @@ function cycles(nodes, often) {
     else if (op === 'f64.const' ? f32Const(n[1]) : op === 'select' && singles.has(of[1]) && singles.has(of[2])) singles.set(next, op === 'select' ? singles.get(of[1]) + singles.get(of[2]) : 0)
     // (one value for every pass is set ahead of the strips: hoist-splats.js)
     if (name === 'const' || op === 'global.get' || name === 'splat' && isArr(n[1]) && n[1][0].endsWith('.const')) return known(key)
-    if (op === 'i8x16.shuffle') onLane(shuffleCost(n))
+    // (a float's choice is a unit of the floats': `fcsel`, a branch over a move on x64)
+    if (op === 'select' && isArr(n[1]) && isArr(n[2]) && (isFloat(n[1][0]) || isFloat(n[2][0]))) onLane(1)
+    else if (op === 'i8x16.shuffle') onLane(shuffleCost(n))
     else if (isLanes(op) && name.startsWith('narrow')) onLane(PACK)
     else if (isLanes(op)) onLane(name === 'splat' && op[0] === 'f' ? 0 : name === 'extract_lane' && Number(n[1]) === 0 ? (own(FLOAT_LANE, op) ?? 2) - 1 : own(FLOAT_LANE, op) ?? own(LANE_COST, name) ?? 1)
     else if (op[0] === 'f' || name.startsWith('trunc')) onLane(own(LANE_COST, name) ?? 1)
@@ -189,7 +203,7 @@ function cycles(nodes, often) {
  * not counted), the one running the most passes at a time, its body's time over those
  * passes. A loop runs as many passes at a time as a strip's counter steps there
  * (scaffold.js `strips`), one where it steps none (a pixel's channels as its lanes). A lift
- * with no loop of its own (a bulk copy) costs nothing a pass.
+ * with no loop of its own (a bulk copy) costs nothing a pass. `work`: of that, what a core has to do.
  */
 export function passCost(r, scalarLoop) {
   const ivs = new Set()
@@ -200,14 +214,14 @@ export function passCost(r, scalarLoop) {
     if (n[0] === 'loop') {
       let w = 1
       for (let i = 2; i < n.length; i++) { const st = readStep(n[i]); if (st && st.by && ivs.has(st.name)) w = Math.max(w, Math.abs(st.by)) }
-      const c = time(n.slice(2)) / w
-      if (!best || w > best.w || (w === best.w && c < best.c)) best = { w, c }
+      const cost = time(n.slice(2)) / w, work = tasks(n.slice(2)) / w
+      if (!best || w > best.w || (w === best.w && cost < best.cost)) best = { w, cost, work }
       return
     }
     for (let i = 1; i < n.length; i++) visit(n[i])
   }
   visit(r.wrapper)
-  return best ? best.c : 0
+  return best ?? { cost: 0, work: 0 }
 }
 
 // The cycles an op keeps its reader waiting: 3 for a float's or a load, more for a division, 1 for an integer's.
@@ -255,10 +269,13 @@ function chain(nodes) {
  *  the three kinds of data: lanes run both arms of a choice, whichever a pass takes, and what a lift may
  *  lose on the one it has to make up on the others. */
 const between = (f) => { const a = f(NEVER), b = f(SOME), c = f(ANY); return a === b && b === c ? a : Math.cbrt(a * b * c) }
+const tasks = (nodes) => between(often => cycles(nodes, often) + LOOP)
 const time = (nodes) => { const wait = chain(nodes); return between(often => Math.max(cycles(nodes, often) + LOOP, wait)) }
 
 /** What a pass costs where a strip of `lanes` passes runs `lifted`. */
 export const stripCost = (lifted, lanes) => time(lifted) / lanes
+/** The cycles a pass of `body` saves in a strip of `lanes`. */
+export const saving = (body, lifted, lanes) => time(body) - stripCost(lifted, lanes)
 // What a lift has to save: less is inside the measure's own error, and buys a second loop's bytes. (Of what the
 // model puts between 0.9 and this: a copy through a computed index took 0.83 of the loop's time on an Apple M4,
 // 0.90 on an EPYC 9V45 and 1.03 on a Xeon 8370C; a log curve of three exponentials and six divisions a pixel 0.91
@@ -273,4 +290,4 @@ const LIGHTER = 0.94
  *  loop's own order waits for its adds either way, and what it saves goes to the loops around it, whose
  *  next row a core starts while this one's adds are still coming in (over 50 such folds: 0.56 to 0.98 of
  *  the time in rows of 256 and under, 0.95 in one row of 4096). */
-export const isLighter = (body, lifted, lanes) => stripCost(lifted, lanes) <= time(body) && between(often => cycles(lifted, often) + LOOP) < between(often => cycles(body, often) + LOOP) * lanes * LIGHTER
+export const isLighter = (body, lifted, lanes) => stripCost(lifted, lanes) <= time(body) && tasks(lifted) < tasks(body) * lanes * LIGHTER

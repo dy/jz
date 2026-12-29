@@ -181,7 +181,7 @@ export let f = () => {
 })
 
 // A comparison in a byte or 16-bit lane sees the lane's bits, the scalar the whole word: they
-// agree where both operands fit the lane under one reading (lift.js laneCompare).
+// agree where both operands fit the lane under one reading (superword.js).
 test('vector legality: narrow comparisons', () => {
   const clamped = (name, e) => agree(`u8c ${name}`, `const a = new Uint8ClampedArray(64), b = new Uint8ClampedArray(64), c = new Uint8ClampedArray(64)
 export let f = () => { for (let k = 0; k < 64; k++) { a[k] = k * 37 % 251; c[k] = (k + 7) * 37 % 251 }

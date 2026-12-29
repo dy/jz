@@ -3,7 +3,7 @@
 
 import { walkAst } from '../../ast.js'
 import { hasSideEffect, isLocalGet } from './addr-model.js'
-import { LANE_PURE } from './lane-tables.js'
+import { F64_LANES } from './lane-tables.js'
 import { isArr } from './node-utils.js'
 import { stripBlock } from './scaffold.js'
 import { CMP_LANE, bumpPixelIV, readsVar, unitStep, writesName } from './outer-scaffold.js'
@@ -193,7 +193,7 @@ export function tryDivergentEscapeVectorize(blockNode, fnLocals, freshIdRef, out
       }
       if (n[0] === 'f64.const') return false
       if (n[0] === 'global.get') { if (writesName(loopNode, n[1])) bad = true; return false }   // loop-invariant global → splat
-      if (!LANE_PURE.f64.has(n[0])) { bad = true; return false }
+      if (!F64_LANES.has(n[0])) { bad = true; return false }
     } })
     return isArr(root) && !bad
   }
@@ -296,7 +296,7 @@ export function tryDivergentEscapeVectorize(blockNode, fnLocals, freshIdRef, out
     if (n[0] === 'local.get') return ['local.get', shadow.has(n[1]) ? shadow.get(n[1]) : cLane.get(n[1])]
     if (n[0] === 'f64.const') return ['f64x2.splat', n]
     if (n[0] === 'global.get') return ['f64x2.splat', n]   // loop-invariant module global (e.g. R3)
-    return [LANE_PURE.f64.get(n[0]).simd, ...n.slice(1).map(lift)]
+    return [F64_LANES.get(n[0]), ...n.slice(1).map(lift)]
   }
 
   // Build a per-pixel c-var's two lanes by lifting its init to f64x2: the pixel IV becomes the
@@ -321,7 +321,7 @@ export function tryDivergentEscapeVectorize(blockNode, fnLocals, freshIdRef, out
       const piv = n[1]
       return ['f64x2.replace_lane', 1, ['f64x2.splat', ['f64.convert_i32_s', piv]], ['f64.convert_i32_s', ['i32.add', piv, ['i32.const', 1]]]]
     }
-    if (LANE_PURE.f64.has(n[0])) { const ks = n.slice(1).map(liftCLane); return ks.some(k => k === null) ? null : [LANE_PURE.f64.get(n[0]).simd, ...ks] }
+    if (F64_LANES.has(n[0])) { const ks = n.slice(1).map(liftCLane); return ks.some(k => k === null) ? null : [F64_LANES.get(n[0]), ...ks] }
     return null
   }
   // c-lanes in dependency order: invariants splat first, then per-pixel inits in source (obody) order
@@ -343,7 +343,7 @@ export function tryDivergentEscapeVectorize(blockNode, fnLocals, freshIdRef, out
   const depLiftable = (n) => !isArr(n) ? false
     : n[0] === 'local.get' ? shadow.has(n[1])
     : n[0] === 'f64.const' ? true
-    : (LANE_PURE.f64.has(n[0]) && n.slice(1).every(depLiftable))
+    : (F64_LANES.has(n[0]) && n.slice(1).every(depLiftable))
   for (const v of carried) if (!seedDeps(carriedInit.get(v))) {
     const lane = liftCLane(carriedInit.get(v))
     if (!lane) return null

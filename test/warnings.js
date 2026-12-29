@@ -370,12 +370,12 @@ test('warnings: jsstring-declined when param is reassigned', () => {
 const simdFor = (src, optimize) => warningsFor(src, { optimize }).filter(w => w.code.startsWith('simd-'))
 const SUM = 'const a = new Float64Array(1024); export let f = () => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i]; return s }'
 
-test('warnings: simd-loop-carried on reduction-style loop', () => {
+test('warnings: simd-loop-carried on a recurrence', () => {
   if (belowOpt(2)) return  // advisory only emitted when vectorizeLaneLocal runs (optimize >= 2)
   const ws = warningsFor(`
     export let f = (xs) => {
       let s = 0
-      for (let i = 0; i < xs.length; i++) s ^= xs[i]
+      for (let i = 0; i < xs.length; i++) s = Math.imul(s, 31) + xs[i] | 0
       return s
     }
   `)
@@ -388,12 +388,12 @@ test('warnings: simd-loop-carried names the cause the lift refused the loop for'
     const sum = simdFor(SUM, optimize)
     if (optimize === 'speed') is(sum, [], 'speed: lifted, no advisory')
     else ok(sum.length === 1 && sum[0].code === 'simd-loop-carried' && /another order/.test(sum[0].message) && /relaxed floats/.test(sum[0].message), sum[0]?.message)
-    // a store and a carried scalar in one loop: the split lifts both
-    const mixed = simdFor(`const a = new Int32Array(1024), b = new Int32Array(1024)
-export let f = () => { let s = 0; for (let i = 0; i < a.length; i++) { b[i] = a[i] * 2; s = (s + a[i]) | 0 } return s + b[3] }`, optimize)
-    ok(mixed.length === 1 && /split the reduction into a loop of its own$/.test(mixed[0].message), mixed[0]?.message)
-    is(simdFor(`const a = new Int32Array(1024), b = new Int32Array(1024)
-export let f = () => { let s = 0; for (let i = 0; i < a.length; i++) b[i] = a[i] * 2; for (let i = 0; i < a.length; i++) s = (s + a[i]) | 0; return s + b[3] }`, optimize), [], 'split: both lift')
+    // a store beside a sum, one loop of lanes; beside a recurrence, which the split leaves alone to the loop as written
+    const beside = (next) => simdFor(`const a = new Int32Array(1024), b = new Int32Array(1024)
+export let f = () => { let s = 0; for (let i = 0; i < a.length; i++) { b[i] = a[i] * 2; ${next} } return s + b[3] }`, optimize)
+    is(beside('s = (s + a[i]) | 0'), [], 'a store beside a sum: lifted together')
+    const mixed = beside('s = Math.imul(s, 31) + a[i] | 0')
+    ok(mixed.length === 1 && /split the recurrence into a loop of its own$/.test(mixed[0].message), mixed[0]?.message)
     // a recurrence, and one a store reads: no split advice
     const rec = simdFor('const a = new Float64Array(1024); export let f = () => { let s = 0; for (let i = 0; i < a.length; i++) s = s * 0.5 + a[i]; return s }', optimize)
     ok(rec.length === 1 && !/split/.test(rec[0].message), rec[0]?.message)
@@ -412,7 +412,7 @@ test('warnings: no SIMD advisory on a loop the lift took', () => {
 
 test('warnings: simd-aos-stride names its cause; a float sum over records wider than a gather takes lanes at the speed tier', () => {
   for (const optimize of levels(true, 'speed')) {
-    // (the sum reads its records at the indices the counter gives, two at a time: vectorize/reduce.js gatheredLanes)
+    // (the sum reads its records at the indices the counter gives, two at a time: vectorize/superword.js gathered)
     const wide = simdFor('const a = new Float64Array(1200); export let f = () => { let s = 0; for (let i = 0; i < 100; i++) s += a[i * 12] * a[i * 12 + 5]; return s }', optimize)
       .find(w => w.code === 'simd-aos-stride')
     if (optimize === 'speed') ok(!wide, wide?.message)
@@ -425,13 +425,13 @@ test('warnings: simd-aos-stride names its cause; a float sum over records wider 
 // One source loop, several emitted copies (a kind clone per caller's array kind here): the
 // advisory speaks once, and only where no copy lifted.
 test('warnings: a SIMD advisory speaks for every copy of its loop', () => {
-  const two = (k1, k2) => `const A = new ${k1}(37 * 8), B = new ${k2}(37 * 8)
-const rowx = (m, o) => { let s = 0; for (let i = 0; i < 37; i++) s ^= m[o + i]; return s }
+  const two = (k1, k2, next = 's ^= m[o + i]') => `const A = new ${k1}(37 * 8), B = new ${k2}(37 * 8)
+const rowx = (m, o) => { let s = 0; for (let i = 0; i < 37; i++) ${next}; return s }
 export let f = () => { let t = 0; for (let r = 0; r < 8; r++) t += rowx(A, r * 37); return t }
 export let g = () => { let t = 0; for (let r = 0; r < 8; r++) t += rowx(B, r * 37); return t }`
   for (const optimize of levels(true, 'speed')) {
     is(simdFor(two('Int32Array', 'Float64Array'), optimize), [], 'the Int32Array copy lifted')
-    const none = simdFor(two('Float64Array', 'Float32Array'), optimize)
+    const none = simdFor(two('Float64Array', 'Float32Array', 's = Math.imul(s, 31) + m[o + i] | 0'), optimize)
     ok(none.length === 1 && none[0].code === 'simd-loop-carried' && none[0].fn === 'rowx' && none[0].line === 2, JSON.stringify(none))
   }
 })

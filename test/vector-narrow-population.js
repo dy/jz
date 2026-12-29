@@ -69,6 +69,8 @@ const RED = {
 }
 for (const [name, k] of Object.entries(RED)) for (const t of [...SAME, 'f32']) progs.push({ name: `${t} reduce ${name}`, src: program(t, t, t, k) })
 for (const p of progs) p.args = TRIPS.map(n => [n])
+// (n products of two words: n · 2^-52 of their total magnitude, which n · 2^62 bounds, 2^64 where they have no sign)
+for (const p of progs) if (/^[iu]32 reduce sum of products$/.test(p.name)) p.within = Math.max(...TRIPS) ** 2 * 2 ** (p.name[0] === 'i' ? 10 : 12)
 // (the README's reading of a shift's operand past 2^63, for the two programs that reach it)
 const R63 = '((v) => v >= 2 ** 63 ? -1 : v <= -(2 ** 63) ? 0 : v)'
 for (const p of progs) if (p.name === 'u32 fixed mul' || p.name === 'u32 fixed mul 15') p.node = p.src.replace('b[i] = (a[i] * c[i]) >>', `b[i] = ${R63}(a[i] * c[i]) >>`)

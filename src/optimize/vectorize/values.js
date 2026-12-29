@@ -10,12 +10,11 @@ import { guardedInt32Operand } from '../../ir/numeric.js'
 import { immediate } from '../rules.js'
 import { constNum, isI32Const, isLocalGet, laneAccess } from './addr-model.js'
 import { PURE } from './hoist-splats.js'
-import { wordsOf } from './lift.js'
+import { wordsOf } from './state.js'
 import { f64PosInf, isArr } from './node-utils.js'
 
 export const COMPARE = /^([if](?:32|64))\.(eq|ne|[lg][te])(_[su])?$/
 export const FLIP = { eq: 'eq', ne: 'ne', lt: 'gt', le: 'ge', gt: 'lt', ge: 'le' }
-const NOT = { lt: 'ge', le: 'gt', gt: 'le', ge: 'lt', eq: 'ne', ne: 'eq' }
 /** The operators whose low bits are those of their operands' low bits. */
 export const SUM = { add: 'add', sub: 'sub', mul: 'mul' }
 
@@ -76,6 +75,21 @@ const dividesOut = (e) => {
 /** The whole number an f64 rounding makes of `x`; `nearest`, of either side, the one above or the one below. */
 const roundedBy = (f, x, up) => f === 'floor' ? Math.floor(x) : f === 'ceil' ? Math.ceil(x) : f === 'trunc' ? Math.trunc(x) : up ? Math.ceil(x) : Math.floor(x)
 
+// A plain array's cell read as a word holds that word exactly, as a Number (the emitter's mark `wordOf`,
+// ir/numeric.js exactWord), and its lanes are the Number's.
+const cellOf = (x) => isArr(x) && x[0] === 'i32.trunc_sat_f64_s' && x.length === 2 && x.wordOf != null && x.wordOf === x[1] ? x[1] : null
+const numberOf = (x) => cellOf(x) ?? (isI32Const(x) ? ['f64.const', constNum(x)] : null)
+const CELL_ORDER = { 'i32.gt_s': 'f64.gt', 'i32.lt_s': 'f64.lt', 'i32.ge_s': 'f64.ge', 'i32.le_s': 'f64.le', 'i32.eq': 'f64.eq', 'i32.ne': 'f64.ne' }
+/** `n` with two such cells, or one and a constant, compared as the Numbers they are, and one read as a word and made
+ *  a Number again as the cell. What holds none is the node itself. */
+export const asCells = (n) => {
+  if (!isArr(n)) return n
+  if (n[0] === 'f64.convert_i32_s' && cellOf(n[1])) return asCells(cellOf(n[1]))
+  const order = n.length === 3 && (cellOf(n[1]) || cellOf(n[2])) ? CELL_ORDER[n[0]] : null, a = order && numberOf(n[1]), b = a && numberOf(n[2])
+  if (b) return [order, asCells(a), asCells(b)]
+  const out = n.map(asCells)
+  return out.some((c, i) => c !== n[i]) ? out : n
+}
 /** A choice as `[then, else, condition]`, a `select` or an `if` of values, or null. */
 export const choiceOf = (e) => !isArr(e) ? null : e[0] === 'select' && e.length === 4 ? [e[1], e[2], e[3]]
   : e[0] === 'if' && e.length === 5 && e[3][0] === 'then' && e[3].length === 2 ? [e[3][1], e[4][1], e[2]] : null

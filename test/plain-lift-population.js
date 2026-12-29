@@ -1,7 +1,7 @@
 // A population of reductions over plain arrays and of in-place updates of records, each
 // answering what Node answers: what a lift over a plain array or a record's fields may not
 // assume beyond the scalar loop it runs beside. A reduction's strips read bases and a bound
-// its block stages ahead of the loop (vectorize/reduce.js, the preamble cloned ahead of them
+// its block stages ahead of the loop (vectorize/superword.js, the preamble cloned ahead of them
 // and run again by the loop as written); a pair of field stores packs where the two spellings
 // of a record's address are one base (optimize/address.js, read through vectorize/access.js windowLook). The rows: every form a
 // plain array is made in, at every holder, its loops to a trip count given at run time and to
