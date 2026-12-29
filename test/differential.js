@@ -11,7 +11,7 @@ import test from 'tst'
 import { ok, is } from 'tst/assert.js'
 import { scalarCase } from './_scalar-core-cases.js'
 import { levels } from './_matrix.js'
-import { oracle, jz } from './util.js'
+import { oracle, jz, sums } from './util.js'
 
 // Deterministic PRNG so failures reproduce.
 const rng = (seed => () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296)(0xC0FFEE)
@@ -30,7 +30,8 @@ const PROGRAMS = [
   // half-integers stress Math.round's ties-toward-+∞ (vs wasm f64.nearest's ties-to-even).
   { name: 'round half-integers', src: `export let f = (a) => { let n = (a|0) % 64; return Math.round(n * 0.5) + Math.round(-n * 0.5) + Math.round(n * 0.5 + 0.5) }`, args: () => [num()] },
   { name: 'min/max/sqrt', src: `export let f = (a, b, c) => Math.max(a, b, c) - Math.min(a, b, c) + Math.sqrt(Math.abs(a*b))`, args: () => [num(), num(), num()] },
-  { name: 'loop accumulate', src: scalarCase('differential-loop-accumulate').source, args: () => [num(), num()] },
+  // (128 terms, a * i and b: how far their sum may stand at 'speed', util.js sums)
+  { name: 'loop accumulate', src: scalarCase('differential-loop-accumulate').source, args: () => [num(), num()], total: (a, b) => 128 * (2016 * Math.abs(a) + 64 * Math.abs(b)) },
   { name: 'newton sqrt', src: scalarCase('differential-newton-sqrt').source, args: () => [Math.abs(num()) + rng()] },
   { name: 'fib-ish', src: scalarCase('differential-fib-i32').source, args: () => [num()] },
   { name: 'branchy', src: `export let f = (a, b) => { let r = 0; if (a > b) r = a - b; else if (a < b) r = b - a; else r = 0; return a > 0 ? (r % 7) : -(r % 13) }`, args: () => [num(), num()] },
@@ -50,7 +51,7 @@ const PROGRAMS = [
 const jsRef = src => oracle(src).f
 const RUNS = 400
 
-for (const { name, src, args } of PROGRAMS) {
+for (const { name, src, args, total } of PROGRAMS) {
   test(`differential: ${name}`, () => {
     const { exports: { f } } = jz(src)
     const ref = jsRef(src)
@@ -58,7 +59,7 @@ for (const { name, src, args } of PROGRAMS) {
       const a = args()
       const got = f(...a)
       const want = ref(...a)
-      const same = Object.is(got, want) || (got === want) || (Number.isNaN(got) && Number.isNaN(want))
+      const same = Object.is(got, want) || (got === want) || (Number.isNaN(got) && Number.isNaN(want)) || total && sums(got, want, undefined, total(...a))
       ok(same, `${name}(${a.map(String).join(', ')}) → jz ${got} ≠ js ${want}`)
     }
   })

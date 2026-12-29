@@ -187,7 +187,9 @@ prog('far: counting down', '', `let sum = 0, i = s\n  while (i > b) { if (++c > 
 prog('far: a side counter from the start', '', `let k = s, sum = 0\n  for (let i = 0; i < 40; i++) { k++; sum += k }\n  return [k, sum]`, farArgs)
 prog('far: a side counter stepped by a name', '', `let k = s, sum = 0\n  for (let i = 0; i < 40; i++) { k += t; sum += k; if (x8[k] === undefined) u++ }\n  return [k, sum, u]`, farArgs)
 prog('far: a product counter', '', `let k = 1, sum = 0\n  for (let i = 0; i < 70; i++) { k *= 3; sum += k % 1000 }\n  return [k, sum]`, [[0, 0, 1]])
-prog('far: an integer sum past 2^53', '', `let sum = s\n  for (let i = 0; i < 50; i++) sum += i * t + 1\n  return [sum, sum % 1024]`, farArgs)
+prog('far: an integer sum past 2^53', '', `let sum = s\n  for (let i = 0; i < 50; i++) sum += i * t + 1\n  return sum`, farArgs)
+// (README, Float results at `'speed'`: 51 terms, within 51 * 2 ** -52 of their total magnitude)
+P[P.length - 1].within = (b, s, t) => 51 * 2 ** -52 * (Math.abs(s) + 50 * (49 * t + 1))
 
 // G. the ways out of a loop and around it
 prog('label: continue an outer loop from an inner', '', `let sum = 0\n  outer: for (let i = s; i < b; i += t) { if (++c > 12) break; for (let j = i; j < i + 6; j++) { if (j % 4 === 3) continue outer; sum += j; if (x8[j] === undefined) u++ } sum += 1000 }\n  return [c, sum, u]`, capped)

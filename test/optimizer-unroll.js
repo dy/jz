@@ -552,8 +552,8 @@ test('unrollTrips: the copies read and leave what the trips did', () => {
   const src = `const W = new Int32Array(256), B = new Uint8Array(256), D = new Float64Array(256), E = new Float32Array(256)
     for (let i = 0; i < 256; i++) { W[i] = Math.imul(i, 0x9E3779B1); B[i] = i * 41; D[i] = i * 0.25; E[i] = i * 0.75 - 9 }
     export let f = (q) => { let h = 7; ${loops.join('\n')} ; let t = 0; for (let i = 0; i < 256; i++) t += D[i] * (i + 1); return h + t }`
-  const host = oracle(src).f
-  for (const optimize of ownedLevels('speed', 2)) { const f = run(src, { optimize }).f; for (const q of [0, 1, 5, 13]) is(f(q), host(q), `O${optimize} q=${q}`) }
+  // (a call leaves its sums in the module's arrays: a host of its own for each build)
+  for (const optimize of ownedLevels('speed', 2)) { const f = run(src, { optimize }).f, host = oracle(src).f; for (const q of [0, 1, 5, 13]) is(f(q), host(q), `O${optimize} q=${q}`) }
 })
 
 test('unrollTrips: which loops it writes out', () => {
@@ -638,8 +638,8 @@ test('small strided outer control loop specializes nested typed kernels', () => 
   const wat = compile(src, { wat: true, optimize: { level: 'speed', watr: false, staticLocals: false } })
   const pw = wat.split('(func $pass')[1]?.split('(func ')[0] || ''
   ok(!/local\.get \$shift/.test(pw), 'outer induction is fully specialized')
-  // each variant fixes its byte: a constant shift, or the byte's own load (narrowByteLoads)
-  ok((pw.match(/i32\.shr_u|i32\.load8_u offset=[123]\b/g) || []).length >= 3, 'four radix/lane variants remain as constant shifts')
+  // each variant fixes its byte: a constant shift, of a word or in lanes, or the byte's own load (narrowByteLoads)
+  ok((pw.match(/i32(?:x4)?\.shr_u|i32\.load8_u offset=[123]\b/g) || []).length >= 3, 'four radix/lane variants remain as constant shifts')
   is(run(src, { optimize: 'speed' }).f(), 0x12, 'last specialized pass stays exact')
 })
 

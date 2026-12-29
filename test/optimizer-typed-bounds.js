@@ -3,7 +3,7 @@
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
 import { onKernel, levels } from './_matrix.js'
-import { run, oracle, jz, compile, funcWat } from './util.js'
+import { run, oracle, isSum, jz, compile, funcWat } from './util.js'
 import { parse, loopCount } from '../scripts/wat-probe.mjs'
 import { findFunc, preWatr } from './_optimizer.js'
 
@@ -403,15 +403,17 @@ export let count = (a, b) => { let c = 0; for (let i = a, j = b; i < j; j--, i++
 test('typed bounds: two counters that meet agree with the host on either side of the guard', () => {
   const P = [[0, 7], [0, 8], [0, 63], [0, 64], [0, 99], [3, 60], [-2, 9], [2.5, 9], [0, 9.5], [-0, 5], [NaN, 5], [0, NaN], [0, -Infinity],
     [1, 62], [2 ** 31 - 5, 2 ** 31 + 3], [-(2 ** 31), -(2 ** 31) + 6], [2 ** 53, 2 ** 53 + 2], [10, 3], [0, 0]]
+  // (64 terms, an element of 6.3 at most by its place: how far a sum may stand at 'speed', util.js sums)
+  const SUM = 64 * 6.3 * 64 * 65 / 2
   for (const K of ['Float64Array', 'Int32Array']) {
     const host = oracle(meeting(K))
     for (const optimize of levels(0, 2, 3, 'speed')) {
       const m = run(meeting(K), { optimize })
       for (const len of [64, 9, 1, 0]) {
-        is(m.rev(len), host.rev(len), `${K} rev(${len}) at ${optimize}`)
+        isSum(m.rev(len), host.rev(len), optimize, `${K} rev(${len}) at ${optimize}`, SUM)
         for (const [a, b] of P) {
-          is(m.swap(len, a, b), host.swap(len, a, b), `${K} swap(${len}, ${a}, ${b}) at ${optimize}`)
-          is(m.ends(len, a, b), host.ends(len, a, b), `${K} ends(${len}, ${a}, ${b}) at ${optimize}`)
+          isSum(m.swap(len, a, b), host.swap(len, a, b), optimize, `${K} swap(${len}, ${a}, ${b}) at ${optimize}`, SUM)
+          isSum(m.ends(len, a, b), host.ends(len, a, b), optimize, `${K} ends(${len}, ${a}, ${b}) at ${optimize}`, SUM)
           // (an empty array reads undefined at both ends, so the test runs to the middle: b / 2 trips,
           // 2^52 of them at 2^53, in the host as well)
           if (len || !(b > 1024)) is(m.palin(len, a, b), host.palin(len, a, b), `${K} palin(${len}, ${a}, ${b}) at ${optimize}`)

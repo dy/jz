@@ -8,7 +8,7 @@
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
 import { belowOpt, levels } from './_matrix.js'
-import { funcWat, oracle, run, wat } from './util.js'
+import { funcWat, isSum, oracle, run, wat } from './util.js'
 
 const VALUES = [0, -0, 1, -1, 2.5, -2.5, 3, -3, 5, 6, 7, 10, 0.1, 0.3, 4.999999999999999, 9.999999999999998, 2 ** 31, -(2 ** 31), 2 ** 53, 1e300, -1e300,
   5e-324, Number.MAX_VALUE, -Number.MAX_VALUE, Infinity, -Infinity, NaN]
@@ -478,7 +478,7 @@ test('remainder: a remainder written back to a name its dividend adds is two com
     const m = run(src, { optimize })
     for (const name of Object.keys(bodies)) for (const [ph, inc] of cases) for (const n of [1, 2, 3, 700]) {
       const got = m[name](ph, inc, n), want = host[name](ph, inc, n)
-      ok(Object.is(got, want), `${name}(${Object.is(ph, -0) ? '-0' : ph}, ${Object.is(inc, -0) ? '-0' : inc}, ${n}) at ${optimize}: ${Object.is(got, -0) ? '-0' : got}, the host ${Object.is(want, -0) ? '-0' : want}`)
+      isSum(got, want, optimize, `${name}(${Object.is(ph, -0) ? '-0' : ph}, ${Object.is(inc, -0) ? '-0' : inc}, ${n}) at ${optimize}`)
     }
   }
   if (belowOpt(2)) return

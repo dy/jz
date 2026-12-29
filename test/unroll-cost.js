@@ -4,7 +4,7 @@
 import test from 'tst'
 import { ok } from 'tst/assert.js'
 import { levels } from './_matrix.js'
-import { agree, funcWat, wat } from './util.js'
+import { agree, funcWat, isSum, oracle, run, wat } from './util.js'
 import parseWat from 'watr/parse'
 
 // How many times a literal only the loop body holds is emitted: copies × loop versions.
@@ -60,7 +60,7 @@ const heavy = `export let f = (n) => {
 
 test('unroll cost: a stage loop of counter addressing unrolls', () => {
   ok(copies(cascade, 'f', '1.5e-300') >= 8, 'eight copies of the stage body')
-  for (const optimize of levels(0, 2, 3, 'size')) agree(cascade, 'f', [64], { optimize }, `cascade at ${optimize}`)
+  for (const optimize of levels(0, 2, 3, 'size')) isSum(run(cascade, { optimize }).f(64), oracle(cascade).f(64), optimize, `cascade at ${optimize}`)
 })
 
 test('unroll cost: a large body the counter barely touches stays rolled', () => {
@@ -75,7 +75,7 @@ test('unroll cost: a large body the counter barely touches stays rolled', () => 
   }
   visit(parseWat(funcWat(wat(heavy, LITERAL_O3), 'f')))
   ok(depths.length > 0 && depths.every(depth => depth >= 2), 'every stage body stays in its inner loop')
-  for (const optimize of levels(0, 2, 3, 'size')) agree(heavy, 'f', [16], { optimize }, `heavy at ${optimize}`)
+  for (const optimize of levels(0, 2, 3, 'size')) isSum(run(heavy, { optimize }).f(16), oracle(heavy).f(16), optimize, `heavy at ${optimize}`)
 })
 
 // A copy substitutes the counter where it is read, not a string's text, a

@@ -11,15 +11,15 @@
 // splice takes neither.)
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
-import { oracle, jz, compile } from './util.js'
+import { oracle, jz, compile, sums } from './util.js'
 import { liftCalled } from '../src/prepare/lift-called.js'
 
-// (`within`: the relative error of a float sum's lanes at speed, README "Float results at 'speed'")
-const same = (src, calls, name = 'f', within = 0) => {
-  const want = oracle(src)[name], alike = (x, y, optimize) => Object.is(x, y) || optimize === 'speed' && Math.abs(x - y) <= within * Math.abs(y)
+// (`total`: of a float sum the answer carries, util.js sums)
+const same = (src, calls, name = 'f', total = 0) => {
+  const want = oracle(src)[name]
   for (const optimize of [undefined, false, 'speed', 'size']) {
     const got = jz(src, optimize === undefined ? {} : { optimize }).exports[name]
-    for (const a of calls) ok(alike(got(...a), want(...a), optimize), `${JSON.stringify(optimize) ?? 'the leg'}: ${name}(${a.join(', ')}) is ${want(...a)}, got ${got(...a)}`)
+    for (const a of calls) ok(sums(got(...a), want(...a), optimize, total), `${JSON.stringify(optimize) ?? 'the leg'}: ${name}(${a.join(', ')}) is ${want(...a)}, got ${got(...a)}`)
   }
 }
 const text = (src, optimize = false) => compile(src, { optimize, wat: true })
@@ -46,7 +46,7 @@ test('a function only called is a module function: its captures arrive as argume
     for (let i = 0; i < n; i++) { vBv += u[i] * v[i]; vv += v[i] * v[i] }
     return Math.sqrt(vBv / vv)
   }`
-  same(spectral, [[1], [7], [40]], 'f', 1e-14)
+  same(spectral, [[1], [7], [40]], 'f', 60)
   is(lifted(spectral), 'A,Atu,Au', 'each function another function calls is a module function')
   // (`AtAu`, called where it is declared: the splice's, a closure where no level splices)
   is(closures(spectral), 1, 'the one called where it is declared is left')

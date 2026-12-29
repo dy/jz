@@ -13,7 +13,7 @@
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
 import { belowOpt, levels } from './_matrix.js'
-import { funcWat, oracle, run, wat } from './util.js'
+import { funcWat, isSum, oracle, run, wat } from './util.js'
 
 const DRIVER = 'const X = new Float64Array(64), OUT = new Float64Array(64)\nexport let xs = () => X\nexport let outs = () => OUT\n'
 const INPUTS = Float64Array.from({ length: 64 }, (_, i) => i === 0 ? 0 : i === 1 ? -0 : i === 2 ? NaN : i === 3 ? Infinity : i === 4 ? -Infinity : i === 5 ? 3e-310 : (i - 32) / 5)
@@ -129,7 +129,7 @@ test('splice: a body past the loop budget is spliced at its one site in a loop',
   const host = oracle(src)
   for (const optimize of levels(0, 2, 3)) {
     const m = run(src, { jzify: true, optimize })
-    for (const [n, k] of [[0, 1], [10, 0.3], [400, 0.02], [64, 1e-9], [33, 0.5]]) is(m.f(n, k), host.f(n, k), `at ${optimize}: f(${n}, ${k})`)
+    for (const [n, k] of [[0, 1], [10, 0.3], [400, 0.02], [64, 1e-9], [33, 0.5]]) isSum(m.f(n, k), host.f(n, k), optimize, `at ${optimize}: f(${n}, ${k})`)
   }
   if (belowOpt(3)) return
   // the engine inlines no body of its size, and the splice copies nothing: the loop calls the recursion alone

@@ -3177,6 +3177,23 @@ export let less = (n, s) => { const m = Math.min(n | 0, 512); for (let i = 0; i 
   for (const name of ['around', 'less']) is(laned(2, name), true, `${name} in lanes at level 2`)
 })
 
+// Whole terms are a word's sum only where every sum of the loop's is exact: beside a term that rounds they take
+// their place in the loop's order, and several of a pass count together against 2^53.
+test('vectorize: a sum of whole terms and others is the loop\'s, bit for bit', () => {
+  const src = `const p = new Int32Array(64), q = new Uint8Array(64), a = new Float64Array(64)
+for (let i = 0; i < 64; i++) { p[i] = Math.imul(i + 1, 0x9e3779b1); q[i] = i * 57; a[i] = (i * 37 % 23 - 11) * 0.1 }
+export let after = (n, s) => { for (let i = 0; i < n; i++) { s += p[i]; s += a[i] } return s }
+export let ahead = (n, s) => { for (let i = 0; i < n; i++) { s += a[i]; s += p[i] >>> 0 } return s }
+export let under = (n, s) => { for (let i = 0; i < n; i++) { if (q[i] > 90) s += a[i]; s -= q[i] } return s }
+export let two = (n, s) => { for (let i = 0; i < n; i++) { s += p[i] >>> 0; s += p[63 - i] >>> 0; s += q[i] } return s }`
+  const want = oracle(src)
+  for (const optimize of ownedLevels(0, 2, true, { level: 'speed', relaxedFloat: false })) {
+    const got = jz(src, { optimize }).exports
+    for (const name of ['after', 'ahead', 'under', 'two']) for (const n of [0, 1, 7, 8, 40, 64]) for (const s of [0, -0, 0.3, 1e15 + 0.5, 2 ** 53 - 2 ** 32 * n, 2 ** 53 - 2 ** 32 * n * 1.6, -(2 ** 53)])
+      is(got[name](n, s), want[name](n, s), `${name}(${n}, ${s}) at ${JSON.stringify(optimize)}`)
+  }
+})
+
 // A run known to be short is weighed whole (cost-model.js runCost): what is set ahead of its strips and landed past
 // them, and the passes they leave. Three rows of three neighbours stay as written, where one strip of two rows and the
 // third alone took 1.11 of the time; a sum of eleven is taken two at a time, 0.64 of it where eight took 1.09.

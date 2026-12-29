@@ -12,7 +12,7 @@ import { is } from 'tst/assert.js'
 import parseWat from 'watr/parse'
 import printWat from 'watr/print'
 import watrCompile from 'watr/compile'
-import { onKernel } from './_matrix.js'
+import { onKernel, relaxes } from './_matrix.js'
 
 /** The compiler as the tests drive it: the public options beside the internal
  *  flags (numeric levels, pass toggles, `strict`, `inspect`, `host: 'native'` …,
@@ -163,6 +163,14 @@ export const agree = (src, name, args = [], opts, label) => {
   is(got, want, label || `${name}(${args.map(String).join(', ')}): ${code.replace(/\s+/g, ' ').trim().slice(0, 72)}`)
   return got
 }
+
+/** Whether `got`, an answer a float sum carries, is the host's `want` at `optimize`: its bits, or at a level whose
+ *  floats are relaxed within what README's "Float results at `'speed'`" gives a sum, n·2^-52 of its terms' total
+ *  magnitude for n terms. `total`: n times that magnitude, at most. */
+export const sums = (got, want, optimize, total = 2048 * Math.abs(want)) =>
+  Object.is(got, want) || typeof got === 'number' && relaxes(optimize) && Math.abs(got - want) <= total * 2 ** -52
+/** Assert it. */
+export const isSum = (got, want, optimize, label, total) => is(sums(got, want, optimize, total) ? want : got, want, label)
 
 /** One module for several single-function programs — each an arrow source, or a
  *  whole `export let f = <arrow>` program with nothing else in it — returning their

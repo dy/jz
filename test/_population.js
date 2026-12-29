@@ -12,6 +12,7 @@
 // A sweep that does not go through population() takes the same switch through sample().
 import { is } from 'tst/assert.js'
 import { jz, oracle } from './util.js'
+import { relaxes } from './_matrix.js'
 
 const SEED = 1
 const SAMPLE = (v => {
@@ -78,9 +79,9 @@ const call = (m, k, a) => {
  *  lists at each of `configs`, against Node: one assertion a differing call, and one a
  *  population saying what it ran. The sample is taken before the programs are joined, so a
  *  population joined in chunks compiles fewer of them. A program's `within`: how far its float sums
- *  may fall from Node's where relaxedFloat adds them in lanes (README, Float results at `'speed'`).
+ *  may fall from Node's where relaxedFloat adds them in lanes (README, Float results at `'speed'`), a number or
+ *  its function of the arguments.
  */
-const relaxed = (o) => o === 3 || o === 'speed' || o?.relaxedFloat === true || (o?.level === 3 || o?.level === 'speed') && o.relaxedFloat !== false
 export function population(label, all, { configs, own = [], chunk = Infinity, opts = {} }) {
   const progs = sample(all, label)
   const names = new RegExp(`\\b(${['f', 'pre', 'g', ...own].join('|')})\\b`, 'g')
@@ -95,7 +96,7 @@ export function population(label, all, { configs, own = [], chunk = Infinity, op
       part.forEach((p, j) => p.args.forEach((a, i) => {
         const r = call(got, j, a)
         checks++
-        if (r !== expected[j][i] && !(p.within && relaxed(optimize) && Math.abs(r - expected[j][i]) <= p.within)) is(r, expected[j][i], `${p.name} (${a.map(norm).join(', ')}) at ${JSON.stringify(optimize)}`)
+        if (r !== expected[j][i] && !(p.within && relaxes(optimize) && Math.abs(r - expected[j][i]) <= (typeof p.within === 'function' ? p.within(...a) : p.within))) is(r, expected[j][i], `${p.name} (${a.map(norm).join(', ')}) at ${JSON.stringify(optimize)}`)
       }))
     }
   }

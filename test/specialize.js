@@ -7,7 +7,7 @@
 // arguments that leave them; the WAT shows the copy.
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
-import { agree, compile, oracle, run, jzWat, unpooled } from './util.js'
+import { agree, compile, isSum, oracle, run, jzWat, unpooled } from './util.js'
 import { belowOpt, onWasi } from './_matrix.js'
 import { runEntered } from './_loop-ops.js'
 import parseWat from 'watr/parse'
@@ -1165,7 +1165,7 @@ test('specialize: a product is tested where the copy asks an integer of it, and 
       const got = built.fresh().exports, want = oracle(built.src)
       got.resize(w, h, n); want.resize(w, h, n)
       got.frame(...args); want.frame(...args)
-      is(got.sum(), want.sum(), `${name}: ${w}×${h}, ${n}`)
+      isSum(got.sum(), want.sum(), undefined, `${name}: ${w}×${h}, ${n}`)
     }
   }
 })

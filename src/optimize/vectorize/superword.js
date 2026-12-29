@@ -311,7 +311,7 @@ function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial,
   // ---- memory ----
   // An address a strip reads more than once, or at more than one distance, is computed once, at the
   // lowest of them.
-  const groups = new Map(), back = (p) => p.kind === 'back' ? (N - 1) * BYTES[p.lane] : 0
+  const groups = new Map(), back = (p) => p.c < 0 ? -p.c * (N - 1) : 0
   for (const p of places.values()) if (p.key != null) {
     const key = p.c + '|' + p.key, g = groups.get(key), lo = p.k - back(p)
     if (!g) groups.set(key, { lo, p, name: '$at:' + groups.size, refs: [], each: null, slot: null, first: p.armed ? null : p.of })
@@ -1186,7 +1186,9 @@ function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial,
   // Each lane folds the passes it runs into an accumulator of its own (folds.js), a vector of terms a strip each into one.
   const accs = new Map(), ordered = []
   let opened = false
-  const exactly = [], again = []
+  const exactly = new Map(), again = []
+  /** Every sum of `fold`'s is to be exact, the most a pass adds past what its other terms do `r`'s. */
+  const within53 = (fold, r) => exactly.set(fold, (exactly.get(fold) ?? 0) + Math.max(1, Math.abs(r.lo), Math.abs(r.hi)))
   /** The accumulator the next vector of terms goes into, of those of `key`: `start` in every lane ahead of the strips. */
   const accumulator = (fold, key, start, rest) => {
     let own = accs.get(fold)
@@ -1308,14 +1310,14 @@ function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial,
       return !!v && gather(fold, type, none, op === 'add' || op === 'mul' ? `${SHAPE[type]}.${minus ? 'sub' : op}` : 'v128.' + op, v, { L: type })
     }
     // A Number's sum of words is a word's, in lanes no sum of them overflows: the same where every sum of the loop's is
-    // exact, as none is from a fraction.
-    const sums = type === 'f64' && op === 'add' && (fold.start == null || Number.isInteger(fold.start))
+    // exact, as none is from a fraction, or beside a term that rounds it.
+    const sums = type === 'f64' && op === 'add' && !(inOrder && fold.rounds) && (fold.start == null || Number.isInteger(fold.start))
     const sign = sums && filled('i32') ? wordly(x) : null
     if (sign) {
       const s = sign === 's' ? summed(x, guard) : lanesUp(masked(value(x, 'i32'), guard, 'i32', zero()))
       if (!s) return false
       const r = wide(x, range(x, env)), S = sign
-      exactly.push({ fold, most: Math.max(1, Math.abs(r.lo), Math.abs(r.hi)) })
+      within53(fold, r)
       return gather(fold, 'i64', zero(), `i64x2.${s.minus !== minus ? 'sub' : 'add'}`, s.lanes === 'i64' ? s.parts
         : hold(s.parts).map(p => ['i64x2.add', [`i64x2.extend_low_i32x4_${S}`, p], [`i64x2.extend_high_i32x4_${S}`, cloneNode(p)]]), { L: 'i64', of: 's' })
     }
@@ -1325,7 +1327,7 @@ function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial,
     if (whole53(whole)) {
       const none = ['f64x2.splat', ['f64.const', '-0']], v = masked(value(x, type), guard, type, none)
       if (!v) return false
-      exactly.push({ fold, most: Math.max(1, Math.abs(whole.lo), Math.abs(whole.hi)) })
+      within53(fold, whole)
       return gather(fold, type, none, `f64x2.${minus ? 'sub' : 'add'}`, v, { L: type })
     }
     const none = [`${SHAPE[type]}.splat`, op === 'add' ? [type + '.const', '-0'] : neutral(type, op)], v = masked(value(x, type), guard, type, inOrder ? none : op === 'add' ? zero() : none)
@@ -1460,6 +1462,12 @@ function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial,
     if (cond.e && farArm(bare(cond.e)) === (i ? 'else' : 'then')) rare.add(arm)
     own.splice(0, own.length, 'if', i ? ['i32.eqz', ['i8x16.all_true', any]] : ['v128.any_true', any], arm)
   })
+  // (a sum with a term that rounds takes its whole ones in their place too)
+  const mixed = ordered.map(o => o.fold).filter(f => exactly.has(f))
+  if (mixed.length) {
+    for (const f of mixed) f.rounds = true
+    return strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial, folding, inOrder, { apart, stop, mirrored })
+  }
   // (a fold in the loop's own order: a lane's terms after those of the lane before)
   for (let k = 0; k < N && ordered.length; k++) {
     const L = bl.dir === -1 ? N - 1 - k : k
@@ -1772,7 +1780,7 @@ export function tryMap(loop, fnLocals, fresh, { pure = null, consts = null, sing
       const how = inOrder ? { ...own, mirrored: false } : own
       const s = strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial, folds.size ? folding : null, inOrder, how)
       if (!s) continue
-      const cost = stripCost(s.body, N) * (rounds && !inOrder && !s.exactly.length ? 4 / 3 : 1) * (how.stop ? ONE_TEST : 1)
+      const cost = stripCost(s.body, N) * (rounds && !inOrder && !s.exactly.size ? 4 / 3 : 1) * (how.stop ? ONE_TEST : 1)
       if (!best || cost < best.cost) best = { N, s, cost }
     }
     if (best && short) best.cost = runCost(list, best.s.body, N, [...best.s.init, ...best.s.land], trips)
@@ -1797,7 +1805,7 @@ export function tryMap(loop, fnLocals, fresh, { pure = null, consts = null, sing
   const cap = peel.right.reduce((acc, b) => ['select', cloneNode(b), acc, ['i32.lt_s', cloneNode(b), cloneNode(acc)]], cloneNode(bl.bound))
   // A word's sum in a Number's place is the loop's where each of the loop's is exact: the Number whole, and within
   // 2^53 through the walk. Elsewhere, and where an accumulator starts at what no pass gave, the strips run only where they hold.
-  const exact = ({ fold: { name }, most }) => ['i32.and', ['f64.eq', get(name), ['f64.trunc', get(name)]],
+  const exact = ([{ name }, most]) => ['i32.and', ['f64.eq', get(name), ['f64.trunc', get(name)]],
     ['f64.le', ['f64.abs', get(name)], ['f64.sub', ['f64.const', 2 ** 53], ['f64.mul', ['f64.const', most],
       ['f64.add', ['f64.const', 1], ['f64.abs', ['f64.sub', ['f64.convert_i32_s', cloneNode(bl.bound)], ['f64.convert_i32_s', get(iv)]]]]]]]]
   const decls = []
@@ -1810,7 +1818,7 @@ export function tryMap(loop, fnLocals, fresh, { pure = null, consts = null, sing
     decls.push(['local', limit, 'i32'], ...s.decls)
     const strips = [...ahead.map(cloneNode), ...s.init, strip, ...s.land]
     return [['local.set', limit, simdBound(iv, cap, N, tails.size || s.over ? 1 : 0, bl.dir)],
-      ...ahead.length || s.opened || s.exactly.length || (wide && s.land.length) ? [['if', s.exactly.reduce((c, x) => ['i32.and', c, exact(x)], stripOpen(iv, limit, bl.dir, N)), ['then', ...strips]]] : strips]
+      ...ahead.length || s.opened || s.exactly.size || (wide && s.land.length) ? [['if', [...s.exactly].reduce((c, x) => ['i32.and', c, exact(x)], stripOpen(iv, limit, bl.dir, N)), ['then', ...strips]]] : strips]
   }
   // What a wide strip leaves of a row, and a short row whole, in strips a quarter as wide, where that is worth
   // accumulators of their own

@@ -5,7 +5,7 @@
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
 import { belowOpt, levels, ownedLevels } from './_matrix.js'
-import { oracle, wat, jz } from './util.js'
+import { isSum, oracle, wat, jz } from './util.js'
 
 // Passes over a scratch array of 24: the pass counter indexes nothing, and the
 // loops that do index run too long to copy.
@@ -47,7 +47,7 @@ const agrees = (src, label) => {
   const host = oracle(src).f
   for (const optimize of levels(0, 1, 2, 3, 'size')) {
     const f = jz(src, { optimize }).exports.f
-    for (const n of [0, 1, 2.5, -3]) ok(Object.is(f(n), host(n)), `${label}, f(${n}) at ${optimize}: ${f(n)} for ${host(n)}`)
+    for (const n of [0, 1, 2.5, -3]) isSum(f(n), host(n), optimize, `${label}, f(${n}) at ${optimize}`)
   }
 }
 // The emitter's own unroll of a small counted loop is off: the count is the plan's. So are the

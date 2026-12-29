@@ -6,7 +6,7 @@
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
 import { belowOpt, levels } from './_matrix.js'
-import { funcWat, oracle, run, wat } from './util.js'
+import { funcWat, isSum, oracle, run, wat } from './util.js'
 
 const SPEED = { level: 'speed' }
 const SPECIALS = [0, -0, 1, -1, 2.5, 100, 1e-9, -3.75, 1e300, NaN, Infinity, -Infinity]
@@ -25,7 +25,7 @@ const agrees = (src, name, argsOf) => {
   const host = oracle(src)
   for (const optimize of levels(false, 2, 3, SPEED)) {
     const fns = run(src, { optimize })
-    for (const args of argsOf) is(fns[name](...args), host[name](...args), `${name}(${args}) at ${JSON.stringify(optimize)}`)
+    for (const args of argsOf) isSum(fns[name](...args), host[name](...args), optimize, `${name}(${args}) at ${JSON.stringify(optimize)}`)
   }
 }
 /** Whether the first loop of `text` leaves `op` to the code ahead of it. */

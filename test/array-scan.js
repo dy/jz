@@ -10,7 +10,7 @@
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
 import { belowOpt, levels, ownedLevels } from './_matrix.js'
-import { funcWat, oracle, run, wat } from './util.js'
+import { funcWat, isSum, oracle, run, wat } from './util.js'
 
 const src = `
 const N = 2
@@ -79,7 +79,7 @@ test('array scan: split and constant-start loops answer what the host answers', 
   const host = oracle(src)
   for (const optimize of levels(0, 2, 3, 'size')) {
     const jz = run(src, { optimize })
-    for (const [name, ...args] of calls) is(jz[name](...args), host[name](...args), `${name}(${args.join(', ')}) at ${optimize}`)
+    for (const [name, ...args] of calls) isSum(jz[name](...args), host[name](...args), optimize, `${name}(${args.join(', ')}) at ${optimize}`)
   }
 })
 

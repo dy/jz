@@ -6,7 +6,7 @@ import test from 'tst'
 import parseWat from 'watr/parse'
 import { is, ok, throws } from 'tst/assert.js'
 import { belowOpt, levels, onWasi } from './_matrix.js'
-import { oracle, wat, funcWat, run, compileInProcess, jz, jzWat } from './util.js'
+import { oracle, wat, funcWat, run, compileInProcess, isSum, jz, jzWat } from './util.js'
 import { ctx } from '../src/ctx.js'
 import { T, TYPEOF, walkAst } from '../src/ast.js'
 import { createActiveFunction } from '../src/compile/active-function.js'
@@ -222,7 +222,7 @@ test('integral loops: every cursor and count agrees with JS, integral or not', (
       js.set(p, taps); m.set(p, taps)
       for (const n of [0, 1, 7]) {
         const a = js.run(n), b = m.run(n)
-        ok(Object.is(a, b), `run(${n}) with p=${p}, taps=${taps} at ${optimize}: ${b} for ${a}`)
+        isSum(b, a, optimize, `run(${n}) with p=${p}, taps=${taps} at ${optimize}`)
         ok(Object.is(js.cursor(), m.cursor()), `cursor after, p=${p}, taps=${taps} at ${optimize}: ${m.cursor()} for ${js.cursor()}`)
       }
     }
@@ -450,7 +450,7 @@ test('integral loops: a counter tested at an offset or stepped by more than one 
     const built = jzWat(src, { optimize }), m = built.exports
     if (optimize === 2) at2 = built
     for (const n of [0, 1, 2, 7, 7.5, 8, 9.25, 16, -0, -1, NaN, -Infinity, 63])
-      for (const name of ['pairs', 'quads', 'before']) is(m[name](n), js[name](n), `${name}(${n}) at ${optimize}`)
+      for (const name of ['pairs', 'quads', 'before']) (name === 'before' ? is(m[name](n), js[name](n), `${name}(${n}) at ${optimize}`) : isSum(m[name](n), js[name](n), optimize, `${name}(${n}) at ${optimize}`))
     for (const n of [2147483643, 2147483644, 2147483645.5, 2147483647, 2147483648, 2147483649, 2147483650, 4294967296, NaN, Infinity, 0])
       for (const name of ['lag', 'stride', 'upto']) is(m[name](n), js[name](n), `${name}(${n}) at ${optimize}`)
     for (const n of [-2147483643, -2147483644.5, -2147483646, -2147483648, -2147483649, -2147483652, -4294967296, NaN, -Infinity, 0])

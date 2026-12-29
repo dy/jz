@@ -12,7 +12,7 @@
 // The generators, oracles and shrinker live here; the seeded suite gate and the
 // exploratory CLI are test/fuzz.js, and test/wat-invariants.js sweeps the same
 // populations for absence-of-overhead.
-import { onKernel } from './_matrix.js'
+import { onKernel, relaxes } from './_matrix.js'
 import { oracle, jz } from './util.js'
 import { collect } from './_gc.js'
 
@@ -480,7 +480,8 @@ const checkTyped = (seed, opts) => {
       ret = inst.exports.f(p, n)
       jzArr = inst.memory.read(p)
     } catch (e) { return { kind: 'jz-compile', opt, err: String(e && e.message || e), src } }
-    if (!same(ret, jsRet)) return { kind: 'mismatch-ret', opt, got: ret, want: jsRet, src }
+    // (a sum's lanes at speed: README, "Float results at `'speed'`", n terms within n * 2 ** -52 of their total magnitude)
+    if (!same(ret, jsRet) && !(relaxes(opt) && Math.abs(ret - jsRet) <= n * 2 ** -52 * jsArr.reduce((t, x) => t + Math.abs(x), 0))) return { kind: 'mismatch-ret', opt, got: ret, want: jsRet, src }
     for (let i = 0; i < n; i++)
       if (!same(jzArr[i], jsArr[i])) return { kind: 'mismatch-elem', opt, idx: i, got: jzArr[i], want: jsArr[i], src }
   }
@@ -499,8 +500,8 @@ export const fuzzTyped = (opts) => {
 }
 
 // Pure-MAP mode (FUZZ-1) — the loop that ACTUALLY vectorizes.
-// `checkTyped` above mixes a store and a reduction in one loop, so `acc` is
-// loop-carried and the loop never lifts to SIMD. Such a map is bit-exact by
+// `checkTyped` above mixes a store and a reduction in one loop, whose sum lanes add in
+// another order at speed. A map alone is bit-exact by
 // construction: lane k computes exactly what scalar element k computes, with the
 // same ops in the same order (no reassociation), so jz == JS for ANY data including
 // NaN/±Inf/±0 — no contract caveat.

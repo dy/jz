@@ -115,6 +115,12 @@ export const OPT_LEVEL =
  *  can't hold, so the test should `return` early instead of asserting a false regression. */
 export const belowOpt = (min) => OPT_LEVEL < min
 
+/** Whether a build at `optimize` (the leg's level where undefined) may add floats in another order than JavaScript:
+ *  README, "Float results at `'speed'`". */
+export const relaxes = (optimize) => optimize === undefined ? env != null && OPT_LEVEL === 3
+  : optimize === 3 || optimize === 'speed' || optimize?.relaxedFloat === true
+  || (optimize?.level === 3 || optimize?.level === 'speed') && optimize.relaxedFloat !== false
+
 /** Resolved compile host for this run ('js' default; 'wasi' under test:wasi). */
 export const HOST = process.env.JZ_TEST_HOST || 'js'
 

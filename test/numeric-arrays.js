@@ -8,7 +8,7 @@
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
 import { levels, onWasi, belowOpt, OPT_LEVEL } from './_matrix.js'
-import { oracle, wat, funcWat, jz } from './util.js'
+import { isSum, oracle, wat, funcWat, jz } from './util.js'
 
 const tiers = () => levels(0, 1, 2, 3, 'size')
 // the levels that keep arrays raw (src/passes.js numericArrays): O0 and O1, the reference tiers, keep every array boxed
@@ -58,7 +58,7 @@ test('numeric arrays: a state pair stores what it is given, and reads the load',
   const want = oracle(src)
   for (const optimize of tiers()) {
     const got = jz(src, { optimize }).exports
-    for (const [len, k] of [[0, 1], [5, 0.3], [200, 0.07]]) is(got.f(len, k), want.f(len, k), `f(${len}, ${k}) O${optimize}`)
+    for (const [len, k] of [[0, 1], [5, 0.3], [200, 0.07]]) isSum(got.f(len, k), want.f(len, k), optimize, `f(${len}, ${k}) O${optimize}`)
   }
   if (belowOpt(2)) return
   const text = funcWat(wat(src, { optimize: UNOPT }), 'filter')

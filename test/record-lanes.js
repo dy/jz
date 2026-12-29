@@ -9,7 +9,7 @@
 // test/record-lanes-population.js.
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
-import { run, oracle, wat } from './util.js'
+import { isSum, run, oracle, wat } from './util.js'
 import { ownedLevels } from './_matrix.js'
 
 const LEVELS = ownedLevels(false, true, 'size', { level: 'speed', relaxedFloat: false }, 'speed')
@@ -44,7 +44,7 @@ test('record lanes: two fields of a record beside a stride-1 read lift, as Node 
   const src = fit(2, 2, `const b = 3 * t * (1 - t), x = pts[(o + i) * 2] * b * t, y = pts[(o + i) * 2 + 1] * b * (1 - t)
       s0 += t * x + y * y; s1 += t * y - x * x; s2 += x * y - b`)
   const want = oracle(src).main()
-  for (const optimize of LEVELS) is(run(src, { optimize }).main(), want, `${name(optimize)}: as Node`)
+  for (const optimize of LEVELS) isSum(run(src, { optimize }).main(), want, optimize, `${name(optimize)}: as Node`)
   for (const optimize of ownedLevels(true, 'speed')) ok(shuffles(src, optimize) >= 2, `${name(optimize)}: two fields, two shuffles`)
 })
 
@@ -53,7 +53,7 @@ test('record lanes: a field of records of three, four and eight', () => {
     const src = fit(k, 1, `const b = 3 * t * (1 - t), x = pts[(o + i) * ${k} + ${j}] * b * t
       s0 += t * x * b - (x - t) * (x + b); s1 += x * x * (1 - t) + b * t`)
     const want = oracle(src).main()
-    for (const optimize of LEVELS) is(run(src, { optimize }).main(), want, `k ${k}, field ${j}, ${name(optimize)}: as Node`)
+    for (const optimize of LEVELS) isSum(run(src, { optimize }).main(), want, optimize, `k ${k}, field ${j}, ${name(optimize)}: as Node`)
     for (const optimize of ownedLevels(true, 'speed')) ok(gathers(src, optimize) > 0, `k ${k}, ${name(optimize)}: the field gathered`)
   }
 })
@@ -64,7 +64,7 @@ const b2 = (t) => { const u = 1.0 - t; return 3.0 * t * t * u }
 ${fit(2, 2, `const a = b1(t) * pts[(o + i) * 2], c = b2(t) * pts[(o + i) * 2 + 1]
       s0 += a * a; s1 += a * c; s2 += c * c`)}`
   const want = oracle(src).main()
-  for (const optimize of LEVELS) is(run(src, { optimize }).main(), want, `${name(optimize)}: as Node`)
+  for (const optimize of LEVELS) isSum(run(src, { optimize }).main(), want, optimize, `${name(optimize)}: as Node`)
   for (const optimize of ownedLevels(true, 'speed')) ok(shuffles(src, optimize) >= 2, `${name(optimize)}: two fields, two shuffles`)
 })
 
@@ -79,7 +79,7 @@ test('record lanes: what an index local or a value block may not do keeps the lo
     ['an index read ahead of its write', `const x = pts[j * 2], y = pts[j * 2 + 1]; j = o + i + 1
       s0 += t * x; s1 += t * y; s2 += x * y`],
     ['a field chosen by a condition', `const x = t > 0.5 ? pts[(o + i) * 2] : pts[(o + i) * 2 + 1]
-      s0 += t * x; s1 += x * x; s2 += x`, true],
+      s0 += t * x; s1 += x * x; s2 += x`, 'speed'],
     ['a helper returning early', `const x = early(t) * pts[(o + i) * 2], y = early(1 - t) * pts[(o + i) * 2 + 1]
       s0 += x * x; s1 += x * y; s2 += y * y`],
     ['a helper writing a global', `const x = noted(t) * pts[(o + i) * 2], y = noted(1 - t) * pts[(o + i) * 2 + 1]
@@ -100,7 +100,8 @@ ${fit(2, 2, body).replace('let s0 = 0, s1 = 0, s2 = 0', 'let s0 = 0, s1 = 0, s2 
       if (optimize === 'speed') ok(Math.abs(got - want) <= 1e-12 * Math.abs(want), `${label}, ${name(optimize)}: as Node but for a sum's order`)
       else is(got, want, `${label}, ${name(optimize)}: as Node`)
     }
-    for (const optimize of ownedLevels(true, 'speed')) is(lanes(body, optimize) > lanes('', optimize), !!lifts, `${label}, ${name(optimize)}: ${lifts ? 'record lanes' : 'none'}`)
+    // ('speed': where three sums of a few operators each go in the loop's order, their lanes gain nothing)
+    for (const optimize of ownedLevels(true, 'speed')) if (lifts !== 'speed' || optimize === 'speed') is(lanes(body, optimize) > lanes('', optimize), !!lifts, `${label}, ${name(optimize)}: ${lifts ? 'record lanes' : 'none'}`)
   }
 })
 
@@ -135,7 +136,7 @@ test('record lanes: two arrays read at one runtime offset, and a map over record
   ]
   for (const [label, body, form] of rows) {
     const src = offsets(body), want = oracle(src).main()
-    for (const optimize of LEVELS) is(run(src, { optimize }).main(), want, `${label}, ${name(optimize)}: as Node`)
+    for (const optimize of LEVELS) isSum(run(src, { optimize }).main(), want, optimize, `${label}, ${name(optimize)}: as Node`)
     for (const optimize of ownedLevels(true, 'speed')) ok((form ? shuffles(src, optimize) : vectors(src, optimize)) > 0, `${label}, ${name(optimize)}: lanes`)
   }
 })

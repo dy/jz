@@ -4,7 +4,7 @@
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
 import { belowOpt, levels } from './_matrix.js'
-import { oracle, wat, jz } from './util.js'
+import { isSum, oracle, wat, jz } from './util.js'
 import { population, sampled } from './_population.js'
 import { FP_REGISTERS, FP_RESERVE } from '../src/compile/fp-registers.js'
 
@@ -23,7 +23,8 @@ const agrees = (src, calls) => {
     const js = oracle(src), m = jz(src, { optimize }).exports
     for (const [name, ...args] of calls) {
       const a = res(() => js[name](...args)), b = res(() => m[name](...args))
-      ok(Object.is(a, b) || a === b, `${name}(${args.join(', ')}) at ${optimize}: ${b} for ${a}`)
+      if (a !== b) isSum(b, a, optimize, `${name}(${args.join(', ')}) at ${optimize}`)
+      else ok(true, `${name}(${args.join(', ')}) at ${optimize}`)
     }
   }
 }

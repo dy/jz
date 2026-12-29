@@ -29,6 +29,9 @@ const READS = { returned: 'return r + s * 3 + k + j * 7', 'read by a closure': '
 const ARGS = [[0, 0], [1, 0], [7, 2], [16, 3], [16.5, 3], [7, 2.5], [-4, 1], [0 / 0, 1], [-0, -0], [40, -2], [5, 9]]
 const TALLIES = Object.entries(LOOPS).flatMap(([loop, l]) => Object.entries(ROUNDS).flatMap(([round, b]) => Object.entries(STARTS).flatMap(([start, s]) => Object.entries(READS).map(([read, u]) => ({
   name: `${loop}, a count ${start}, ${round}, ${read}`, sides: [loop, round, start, read], args: ARGS,
+  // (README, Float results at `'speed'`: a sum of n terms within n * 2 ** -52 of their total magnitude. A count about
+  // 2 ** 53 that takes 130 steps, read three times, and one about 2 ** 52 that takes 43, read seven times.)
+  within: start === 'where integers end' ? 3 * 130 * 2 + 7 * 43 : 0,
   src: `const a = new Float64Array(16), b = new Float64Array(16)
 export let f = (n, d) => { for (let q = 0; q < 16; q++) { a[q] = q % 7; b[q] = 0 } let s = 0, r = 0; ${s}; ${l(b)}; s += b[1] + b[2] * 5; ${u} }` })))))
 

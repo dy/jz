@@ -270,8 +270,8 @@ test('example: regressed kernels keep their vectorization (byte-fade / pmax / na
 // (lorenz RK4: x/y/z carried across samples, never re-seeded per sample) is NOT a per-pixel
 // reduction — its "accumulators" are loop-carried across the outer loop, so strip-mining two
 // adjacent samples into f64x2 lanes runs both lanes from the SAME seed and halves the real work,
-// producing a WRONG (and bogus-fast) result. Bit-exact speed-vs-scalar is the guard; the chaotic
-// recurrence amplifies any 1-ulp divergence into a visible delta.
+// producing a WRONG (and bogus-fast) result. Bit-exact speed-vs-scalar samples are the guard; the chaotic
+// recurrence amplifies any 1-ulp divergence into a visible delta. (Their sum alone may add in lanes at speed.)
 test('outer-strip rejects loop-carried recurrences (lorenz) — speed ≡ scalar', () => {
     const src = `
 const xs = new Float64Array(4096)
@@ -294,10 +294,14 @@ export let run = () => {
   let h = 0.0, j = 0
   while (j < 4096) { h = h + xs[j] * (j + 1); j++ }
   return h
-}`;
-    const speed = jz(src, { ...OPT }).exports.run();
-    const scalar = jz(src, { optimize: 0 }).exports.run();
-    is(speed, scalar, 'lorenz recurrence: speed result bit-identical to scalar (no illegal outer-strip)');
+}
+export let at = (i) => xs[i]`;
+    const speed = jz(src, { ...OPT }).exports, scalar = jz(src, { optimize: 0 }).exports;
+    const got = speed.run(), want = scalar.run();
+    let differ = 0, total = 0;
+    for (let i = 0; i < 4096; i++) { if (!Object.is(speed.at(i), scalar.at(i))) differ++; total += Math.abs(scalar.at(i)) * (i + 1) }
+    is(differ, 0, 'lorenz recurrence: speed samples bit-identical to scalar (no illegal outer-strip)');
+    ok(Math.abs(got - want) <= 4096 * 2 ** -52 * total, `their sum ${got} for ${want}`);
 });
 
 // Stencil with float-derived index + f32 widening: schrodinger's stepR/stepI are 2-D 5-point

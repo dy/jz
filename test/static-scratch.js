@@ -8,7 +8,7 @@
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
 import { belowOpt, levels, onWasi } from './_matrix.js'
-import { funcWat, hasFunc, oracle, run, wat } from './util.js'
+import { funcWat, hasFunc, isSum, oracle, run, wat } from './util.js'
 
 const V = 'const F = new Float64Array(1)\nconst U = new Uint32Array(F.buffer)\n'
 const FLOATS = [1.5, -0, 3.141592653589793, 1e308, -2.5e-310, NaN, -Infinity, 4503599627370497]
@@ -40,7 +40,7 @@ const agreeAll = (programs) => {
     const host = oracle(src)
     for (const optimize of levels(0, 2, 3)) {
       const m = run(src, { optimize })
-      for (const args of rows) is(m.f(...args), host.f(...args), `${name} at ${optimize}: f(${args.join(', ')})`)
+      for (const args of rows) isSum(m.f(...args), host.f(...args), optimize, `${name} at ${optimize}: f(${args.join(', ')})`)
     }
   }
 }

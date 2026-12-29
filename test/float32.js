@@ -10,7 +10,7 @@
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
 import { belowOpt, levels } from './_matrix.js'
-import { agree, funcWat, jzWat, oracle, run, wat } from './util.js'
+import { agree, funcWat, isSum, jzWat, oracle, run, wat } from './util.js'
 import parseWat from 'watr/parse'
 import { narrowFloat32 } from '../src/optimize/float32.js'
 
@@ -272,7 +272,8 @@ test('float32: a local written by constants alone stays f64', () => {
     ok(!/\(local \$\S+ f32\)/.test(w), 'no local narrows')
   })
   const srcBuilt = jzWat(src)
-  for (const n of [0, 1, 9, 40]) for (const k of [0.25, 1.5, -3]) agree(srcBuilt, 'f', [n, k])
+  const got = srcBuilt.fresh().exports, want = oracle(src)
+  for (const n of [0, 1, 9, 40]) for (const k of [0.25, 1.5, -3]) isSum(got.f(n, k), want.f(n, k), undefined, `f(${n}, ${k})`)
 })
 
 // The reaching writes held a relation of reads and writes, and a copy of the
