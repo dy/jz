@@ -288,12 +288,12 @@ test('unit codes: a loop reading a name that may hold a string is copied for whe
   const loops = (src, optimize) => (funcWat(wat(src, { optimize }), 'f').match(/\(loop /g) || []).length
   const body = `let t = 0; const n = s.length; for (let i = 0; i < n; i++) { if (s[i] === ' ') t++ } return t`
   const open = `export let f = (s) => { ${body} }`, guarded = `export let f = (s) => { if (typeof s !== 'string') return -1; ${body} }`
-  const alone = { level: 2, splitCharScan: false, specializeLoops: false, unswitchStringRepLoop: false, versionIntegralLoops: false, countedLoops: false, wideAccumulator: false }
-  is(loops(open, alone), 2, 'the loop and its copy over a string')
-  is(loops(open, { ...alone, splitLoopKinds: false }), 1, 'the loop alone with the copies off')
-  is(loops(guarded, alone), 1, 'the copy alone behind the function\'s own test')
+  const alone = { level: 2, splitCharScan: false, specializeLoops: false, unswitchStringRepLoop: false, versionIntegralLoops: false, countedLoops: false, wideAccumulator: false }, scalar = { ...alone, vectorizeLaneLocal: false }
+  is(loops(open, scalar), 2, 'the loop and its copy over a string')
+  is(loops(open, { ...scalar, splitLoopKinds: false }), 1, 'the loop alone with the copies off')
+  is(loops(guarded, scalar), 1, 'the copy alone behind the function\'s own test')
   const walk = `export let f = (s) => { let t = 0; for (const ch of s) { if (ch === ' ') t++ } return t }`
-  ok(loops(walk, alone) > loops(walk, { ...alone, splitLoopKinds: false }), 'a for…of over the name: the walk of a string beside the loop as written')
+  ok(loops(walk, scalar) > loops(walk, { ...scalar, splitLoopKinds: false }), 'a for…of over the name: the walk of a string beside the loop as written')
   // the length read before the loop is the string's in the copy: its counter and bound are words
   const text = funcWat(wat(open, { optimize: alone }), 'f')
   ok(/\(loop \$\S+ \(br_if \$\S+ \(i32\.ge_s \(local\.get \$\S*i\S*k\d+\) \(local\.get /.test(text.replace(/\s+/g, ' ')), 'the copy counts to the string\'s length, a word')

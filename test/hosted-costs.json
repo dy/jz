@@ -65,7 +65,7 @@
   "unit-codes": 108.7,
   "box-tier-population": 106.4,
   "property-order": 104.4,
-  "prefilter": 103.9,
+  "idle-passes": 103.9,
   "allocation": 102.3,
   "declare-unseen-keys": 99.8,
   "nullable-arrays": 98,

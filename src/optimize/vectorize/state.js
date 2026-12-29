@@ -27,10 +27,10 @@ export const armVectorizer = (fn, whyNot, relaxedFloat, relaxedSimd, crPow) => {
 /** Disarms it: ahead of every compile too (wat/assemble/optimize-module.js), for a lift that threw. */
 export const disarmVectorizer = () => armVectorizer(null, false, false, false, false)
 
-/** A lowering's refusal of the loop, recorded. */
-export const refusedFor = (kind) => {
+/** A lowering's refusal of the loop, recorded: `cost` where its lift was made and priced. */
+export const refusedFor = (kind, cost = kind === 'cost') => {
   vecState.reasons?.push([kind, null])
-  if (kind === 'cost' && vecState.whyNotActive) vecState.whyNotReason ??= 'not profitable: vector cost/lane ≥ scalar cost'
+  if (cost && vecState.whyNotActive) vecState.whyNotReason ??= 'not profitable: vector cost/lane ≥ scalar cost'
   return null
 }
 

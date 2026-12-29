@@ -70,8 +70,9 @@ test('loop forms: a loop counting down (row 3)', () => {
     lifts(`${T} b[i] = a[i + 1] - a[i] down`, prog(T, 'for (let i = n - 1; i >= 0; i--) b[i] = a[i + 1] - a[i]; return 0'))
   }
   // a recurrence in place, the value read stored a strip or more before (two lanes of f64,
-  // four of i32), and one a strip of four lanes would read before its store: scalar
-  lifts('Float64Array a[i] = a[i + 2] * 2 down', prog('Float64Array', 'for (let i = n - 3; i >= 0; i--) a[i] = a[i + 2] * 2; return 0'))
+  // four of i32), and one a strip of four lanes would read before its store: scalar. (The doubles beside work of
+  // their own: alone they wait for the store in lanes as they do in the loop, in the same time.)
+  lifts('Float64Array a[i] = a[i + 2] / 2 + … down', prog('Float64Array', 'for (let i = n - 3; i >= 0; i--) a[i] = a[i + 2] * 0.5 + Math.sqrt(b[i] * b[i] + 1) / (c[i] * c[i] + 2); return 0'))
   lifts('Int32Array a[i] = a[i + 4] * 2 down', prog('Int32Array', 'for (let i = n - 5; i >= 0; i--) a[i] = a[i + 4] * 2; return 0'))
   stays('Int32Array a[i] = a[i + 2] * 2 down', prog('Int32Array', 'for (let i = n - 3; i >= 0; i--) a[i] = a[i + 2] * 2; return 0'))
   // (a float sum adds in lanes where the floats are relaxed: at 'speed', or by the option)

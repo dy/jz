@@ -402,6 +402,8 @@ function chain(nodes, often, lanes, by) {
     for (const [name, step] of by) words.set(name, step == null ? [0, ++fresh, 1] : summed(words.get(name) ?? [0, name, 1], [step * lanes], 1))
     return new Map(depth)
   }
+  // (from the third round, when what one takes from the second before it has come)
+  round()
   round()
   const from = round()
   round()
@@ -443,6 +445,27 @@ export const isWorthTail = (body, lifted, lanes, by) => {
   const own = over(body, 1, by), strip = over(lifted, lanes, by)
   return [NEVER, SOME, ANY].every(often => strip(often) <= own(often) * lanes) && between(strip) / lanes < between(own) * APART_GAIN
 }
+// What the strips take to be left and opened again: a branch no core foretold, their splats and the pass they start at.
+const AGAIN = 2 * MISS + 4
+/**
+ * What a pass costs where strips of `lanes` passes run `lifted`, which asks whether one of them acts, and the loop as
+ * written, `body`, the passes from the first that does: `{ mean, pays }`, against a pass of that loop. `works`: some act
+ * does not leave the loop: weighed over passes that never act, one in four, and all; else over passes that do not.
+ */
+export const idleCost = (body, lifted, lanes, by, works) => {
+  const own = over(body, 1, by), none = own(NEVER), asked = over(lifted, lanes, by)(NEVER)
+  const strip = (often) => {
+    const acts = 1 - (1 - often) ** lanes, first = often ? (1 - often) / often - lanes * (1 - often) ** lanes / acts : 0
+    return (asked + acts * (AGAIN + (lanes - first) * none)) / lanes + own(often) - none
+  }
+  const kinds = works ? [NEVER, SOME, ANY] : [NEVER], ratio = kinds.map(often => strip(often) / own(often))
+  const mean = ratio.reduce((a, b) => a * b, 1) ** (1 / kinds.length)
+  return { mean, pays: mean < APART_GAIN && ratio.every(r => r <= WORST) }
+}
+// What it may lose where passes act as they please: with a walk of five elements for an act the strips ran 0.08 of the
+// loop's time over bytes that never act, 0.94 where one in 16 does, and at worst 1.21 where every one does (Apple M4,
+// by the model 1.12); with an act of one sum, which the loop as written does without a branch, 1.55 (1.22).
+const WORST = 1.15
 /** Whether a lift of the whole of `loop` at `cost` a pass is cheaper than its pass with the loops inside it lifted, each
  *  at its own. */
 export const beatsInner = (loop, cost) => cost < time(loop.slice(2), 1, NONE) * GAIN

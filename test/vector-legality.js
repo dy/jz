@@ -83,7 +83,7 @@ test('vector legality: locals', () => {
 
 // A loop that leaves on `x >= 0 && x < n` (one unsigned compare) entered below zero runs
 // not once; a strip, counting signed, opens only where both ends are non-negative (memcpy, the
-// map, the ramp, the tone map, the prefilter, the pixel pair).
+// map, the ramp, the tone map, the passes asked, the pixel pair).
 test('vector legality: unsigned', () => {
   agree("U-copy memcpy", `const a = new Int32Array(256), b = new Int32Array(256)
 export let f = () => { for (let k = 0; k < 256; k++) { a[k] = k + 1; b[k] = 0 }

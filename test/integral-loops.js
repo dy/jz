@@ -6,7 +6,7 @@ import test from 'tst'
 import parseWat from 'watr/parse'
 import { is, ok, throws } from 'tst/assert.js'
 import { belowOpt, levels, onWasi } from './_matrix.js'
-import { oracle, wat, funcWat, run, compileInProcess, isSum, jz, jzWat } from './util.js'
+import { oracle, wat, funcWat, run, compileInProcess, isSum, jz, jzWat, stripsOf } from './util.js'
 import { ctx } from '../src/ctx.js'
 import { T, TYPEOF, walkAst } from '../src/ast.js'
 import { createActiveFunction } from '../src/compile/active-function.js'
@@ -1514,8 +1514,8 @@ test('integral loops: a loop over integer parameters and a peel\'s integer segme
   const counterOf = (n) => n[0] === 'for' && Array.isArray(n[1]) && n[1][0] === 'let' && Array.isArray(n[1][1]) ? n[1][1][1] : null
   is(countNodes(body, n => Array.isArray(n) && counterOf(n) === 'y' && n.cold === true), 0, 'the nest over the dimensions runs as written')
   is(countNodes(body, n => Array.isArray(n) && n[0] === 'while' && n.cold === true && n[1][1].startsWith(`x${T}`)), 1, 'one segment, under a difference, takes a copy')
-  // (the kernel is spliced into its one caller: the lift's loop is in the module)
-  ok(/__bmpx\d/.test(wat(src, { optimize: 'speed' })), 'the channel lift takes the interior segment')
+  // (the interior reads its window clamped nowhere: the strip that holds the window and no choice)
+  ok(stripsOf(wat(src, { optimize: 'speed' })).some(x => /\$\S*__nest/.test(x) && !/\((?:if|select)\b/.test(x)), 'the interior segment runs in lanes')
 })
 
 test('integral loops: a bound the function declares once, of names with hulls, takes no copy where its counter stays a word', () => {
@@ -2159,7 +2159,7 @@ test('integral loops: a walk entering from the counters of the loops around it s
     counts.push(innermost(text))
     if (start === 'x') is(loopFloats(text), 0, 'no Number arithmetic in main\'s loops')
   }
-  // (the scan's first test runs on lanes, optimize/vectorize/prefilter.js, so the walk stands at each of the
+  // (the lanes ask the scan's passes, optimize/vectorize/idle.js, so the walk stands at each of the
   // scan's sites, one copy a site here and a loop as written beside each there: fewer of the walk's loops
   // here, and no Number arithmetic above, is the statement)
   if (!belowOpt(2)) ok(counts[0] < counts[1], `the walk from the scan's counters has no loop as written beside its copy (${counts[0]} loops against ${counts[1]})`)
@@ -2556,8 +2556,9 @@ test('integral loops: a closure bounded by a capture nothing writes', () => {
   if (belowOpt(2)) return
   // (watr off: the closure, called directly now, would join its one caller, the copy's names shared with its locals)
   const w = wat(src, { optimize: { level: 2, watr: false } })
-  // (a closure is named `$` + T + `closure<n>`, the copy's counter `i` + T + `int<n>`: prepare's binding mark)
-  ok(w.split(/\n(?=  \(func )/).some(f => f.startsWith(`  (func $${T}closure`) && f.includes(`(local $i${T}int`)), 'the closure counts an int32 copy')
+  // (a closure is named `$` + T + `closure<n>`, the copy's word of the capture `C` + T + `bound<n>`: prepare's binding
+  // mark; its counter shares the register of a word the lanes are done with)
+  ok(w.split(/\n(?=  \(func )/).some(f => f.startsWith(`  (func $${T}closure`) && f.includes(`(local $C${T}bound`)), 'the closure counts to an int32 copy')
 })
 
 // A counter entering from a name (`for (let j = lim; j < num; j++)`, a

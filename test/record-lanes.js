@@ -68,20 +68,19 @@ ${fit(2, 2, `const a = b1(t) * pts[(o + i) * 2], c = b2(t) * pts[(o + i) * 2 + 1
   for (const optimize of ownedLevels(true, 'speed')) ok(shuffles(src, optimize) >= 2, `${name(optimize)}: two fields, two shuffles`)
 })
 
-// What stays as written: an index local is an address's value only where it is written once in a
-// pass, ahead of the reads, outside a conditional (addr-model.js affineAddr's tees, indexDefs); a
-// value block lifts only as sets of f64 locals then its value, nothing that branches out of it
-// (a helper's early return) or writes anything else (a global).
-test('record lanes: what an index local or a value block may not do keeps the loop as written; a field a condition chooses lifts, and a global left as the last pass did', () => {
+// An index local written twice in a pass is each write's own value, one read ahead of its write the pass before's. A
+// helper of several statements is what its pass answers: by a condition, by an early return, a global of its left as
+// the last pass did.
+test('record lanes: an index written twice in a pass or read from the pass before, a field a condition chooses, a helper that returns early or writes a global', () => {
   const rows = [
     ['an index written twice in a pass', `let j = o + i; const x = pts[j * 2]; j = j + 1; const y = pts[j * 2 - 1]
-      s0 += t * x; s1 += t * y; s2 += x * y`],
+      s0 += t * x; s1 += t * y; s2 += x * y`, 'speed'],
     ['an index read ahead of its write', `const x = pts[j * 2], y = pts[j * 2 + 1]; j = o + i + 1
-      s0 += t * x; s1 += t * y; s2 += x * y`],
+      s0 += t * x; s1 += t * y; s2 += x * y`, true],
     ['a field chosen by a condition', `const x = t > 0.5 ? pts[(o + i) * 2] : pts[(o + i) * 2 + 1]
       s0 += t * x; s1 += x * x; s2 += x`, 'speed'],
     ['a helper returning early', `const x = early(t) * pts[(o + i) * 2], y = early(1 - t) * pts[(o + i) * 2 + 1]
-      s0 += x * x; s1 += x * y; s2 += y * y`],
+      s0 += x * x; s1 += x * y; s2 += y * y`, true],
     ['a helper writing a global', `const x = noted(t) * pts[(o + i) * 2], y = noted(1 - t) * pts[(o + i) * 2 + 1]
       s0 += x * x; s1 += x * y; s2 += y * y`, 'speed'],
   ]

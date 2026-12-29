@@ -26,7 +26,6 @@ import { hoistStripSplats } from './hoist-splats.js'
 import { tryMemCopyFill } from './memcpy.js'
 import { forEachLocalDef, isArr } from './node-utils.js'
 import { itemsOf, tryPairIterations } from './pair-iterations.js'
-import { tryPrefilter } from './prefilter.js'
 import { roots } from '../address.js'
 import { countsSigned, legal, localsHold } from './legality.js'
 import { constNum, isI32Const } from './addr-model.js'
@@ -35,7 +34,7 @@ import { canonicalizeIfBr, describeLoop, foldVecIdentities, matchBlockLoop, norm
 import { beatsInner, passCost, takes } from './cost-model.js'
 import { STORE_OPS } from './lane-tables.js'
 import { armVectorizer, disarmVectorizer, vecState } from './state.js'
-import { tryMap } from './superword.js'
+import { tryIdle, tryMap } from './superword.js'
 import { constValue } from './values.js'
 import { singleLocals } from '../float32.js'
 import { irSize } from '../../growth.js'
@@ -373,23 +372,24 @@ export function vectorizeLaneLocal(fn, opts = {}) {
       }
       let r = null
       for (const y of lifts) if (!r || y.cost < r.cost || y.cost === r.cost && (y.work < r.work || y.work === r.work && y.size < r.size)) r = y
+      // Strips that ask which passes act, the loop as written beside them (idle.js): they lift no pass's work, so they
+      // are asked where no lowering lifts the loop. They keep the order of every access.
+      if (!r) {
+        r = of(tryIdle(getBlRun(), fnLocals, freshIdRef, { pure: pureFuncMap, consts: constLocals, singles: () => singles ??= singleLocals(fn), count: () => countOf(desc, bl, here), trips, outside: liveAfter }))
+        if (r && !(localsHold(r, node, liveAfter) && countsSigned(r, node))) r = null
+      }
+      const idle = !!r?.idle
       // Strips in an arm of a round, which would wait for what the rounds store, run at the trips that pay the wait.
-      const round = r ? armOf(here) : null
+      const round = r && !idle ? armOf(here) : null
       if (round) r = gateWaits(r, r.over, round, env.writes(), trips)
       // Strips every round enters have what they would wait for stored as their own vectors.
       else if (r && r.over === node && here.some(c => c[0][0] === 'loop')) r.widen = widenWaits(r, node, parent, idx, fnLocals, freshIdRef)
       // Past that test, a splat no pass of a strip changes is computed where the strip opens.
       if (r) r.newLocalDecls = [...r.newLocalDecls, ...hoistStripSplats(r.wrapper, freshIdRef, outsideReads)]
-      if (r && unrollTrips) r.newLocalDecls = [...r.newLocalDecls, ...writeOut(r.wrapper, r.over, starts, freshIdRef)]
+      if (r && unrollTrips && !idle) r.newLocalDecls = [...r.newLocalDecls, ...writeOut(r.wrapper, r.over, starts, freshIdRef)]
       // The strips' end, where their scaffold set one (stripScaffold), ahead of them: of a block
       // with a preamble, its last statement, cloned with it.
       if (r?.scaffold?.decls.length) r = { ...r, wrapper: r.scaffold.setup.length ? ['block', ...r.scaffold.setup, r.wrapper] : r.wrapper, newLocalDecls: [...r.scaffold.decls, ...r.newLocalDecls] }
-      // A guard whose first test the lanes can answer, over work too heavy to be common: it
-      // keeps the order of every access, and answers for its locals as a lift does. It and the
-      // pairing below lift no pass's work (the loop as written runs it): no cost of theirs
-      // compares with a lift's, and they are asked where no lowering lifts the loop or a
-      // loop inside it.
-      if (!r && !inner.length) { r = tryPrefilter(canonical, fnLocals, freshIdRef); if (r && !(localsHold(r, node, liveAfter) && countsSigned(r, node))) r = null }
       // Not a lane lift: two items' inner loops run side by side (pair-iterations.js). Which
       // locals are live past the loop it asks of the scan its legality reads: a local every
       // item sets on both arms of an `if` before reading it (an inlined helper's early return)
@@ -414,10 +414,11 @@ export function vectorizeLaneLocal(fn, opts = {}) {
       }
       // Strips of a loop that holds loops, against the lifts of those.
       if (r?.nest && inner.length && !beatsInner(node.find(c => isArr(c) && c[0] === 'loop'), r.cost)) return inner
-      if (r) takes(node.find(c => isArr(c) && c[0] === 'loop'), r)
+      if (r && !idle) takes(node.find(c => isArr(c) && c[0] === 'loop'), r)
       if (r) simdFired = true   // one of the real SIMD recognizers above matched
       if (paired) r = paired
-      if (r) return [[parent, idx, node, r]]
+      // (the acts of idle passes keep the lifts of their own loops)
+      if (r) return idle ? [...inner, [parent, idx, node, r]] : [[parent, idx, node, r]]
       if (canonical) {
         // Scalar IV strength-reduction is a non-SIMD fallback — DEFERRED to after the
         // whole walk. Applied eagerly here (post-order = innermost first) it rewrites an

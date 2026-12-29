@@ -29,9 +29,10 @@
 import { cloneNode, nodeEqual, nodeKey, walkAst } from '../../ast.js'
 import { byCounter, difference, index, termsKey } from '../address.js'
 import { f32Const, scaled } from '../float32.js'
-import { constNum, hasSideEffect, isI32Const, isLocalGet, laneAccess } from './addr-model.js'
-import { BITS, PACK, SHORT, UNZIP, bounds, farArm, isLighter, isLong, isWorthRun, isWorthTail, saving, isProfitable, isZero, rare, runCost, stripCost } from './cost-model.js'
+import { collectWrites, constNum, hasSideEffect, isI32Const, isLocalGet, laneAccess, readExit } from './addr-model.js'
+import { BITS, PACK, SHORT, UNZIP, bounds, farArm, isLighter, isLong, isWorthRun, idleCost, isWorthTail, saving, isProfitable, isZero, rare, runCost, stripCost } from './cost-model.js'
 import { flatten } from './flat.js'
+import { askingOf, partings } from './idle.js'
 import { branches, hasLoop, nestOf, setsIn, strays } from './nest.js'
 import { NEUTRAL, foldsOf, neutral } from './folds.js'
 import { matchCanonSelect, matchMagnitude } from './idioms.js'
@@ -39,7 +40,7 @@ import { LOAD_OPS, PPC_CALL2, STORE_OPS } from './lane-tables.js'
 import { rerolled } from './reroll.js'
 import { refusedFor, vecState } from './state.js'
 import { isArr } from './node-utils.js'
-import { READS, simdBound, simdLoop, stripOpen } from './scaffold.js'
+import { READS, shut, simdBound, simdLoop, stripOpen } from './scaffold.js'
 import { ANY, BYTES, COMPARE, FLIP, I32_MAX, I32_MIN, SUM, asCells, bare, choiceOf, constValue, conversion, facts, fits, hulled, localsOf, settled, span, union } from './values.js'
 
 // ---- Lanes ----
@@ -289,13 +290,15 @@ function placesOf(list, locals, bl, nest) {
  * computed pass by pass, not in lanes. `stop`: a strip one of whose passes reads past an array ends the
  * strips, and the loop runs on from there as written. `mirrored`: the lanes hold the passes last to first, as
  * elements read back to front load, which a fold in any order takes as they are. `skip`: the passes that run past the
- * lanes (`at.tail`) do nothing but where their conditions hold, and none runs where no lane's does.
+ * lanes (`at.tail`) do nothing but where their conditions hold, and none runs where no lane's does. `asks`: the flag of
+ * a pass that only asks whether it acts (idle.js): a strip one of whose passes sets it ends the strips, `acting` what
+ * makes `bits` of them, one a pass.
  */
-function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial, folding, inOrder, nest, spans, { apart, stop, mirrored, skip }) {
+function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial, folding, inOrder, nest, spans, { apart, stop, mirrored, skip, asks }) {
   const { sets, defs, moves, still, places, registers, tail = NONE } = at, iv = bl.incVar
   const { cell, guardOf, guarding, bind, typeOf, invariant, rangeOfCell, wide, range, truncated, under, whole53, truth } = F
   const find = (name, v = env) => F.find(name, v), exact = (e, v = env) => F.exact(e, v)
-  const decls = [], init = [], land = [], top = ['__seq__'], late = ['__seq__'], truncs = new Map(), arms = []
+  const decls = [], init = [], land = [], top = ['__seq__'], late = ['__seq__'], truncs = new Map(), arms = [], asked = []
   let out = top, env = null, over = false
   const no = (why) => { if (vecState.whyNotActive && vecState.whyNotReason == null) vecState.whyNotReason = why; vecState.reasons?.push(['shape', why]); return null }
   const count = (L) => Math.max(1, N * BYTES[L] >> 4)
@@ -1229,12 +1232,34 @@ function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial,
       const [x, y] = [a, b].map(e => { const c = constValue(e); return c == null ? e : i32(c | 0) })
       if (sign) return unequal(rel, x, y, W, false, rel === 'eq' || rel === 'ne' ? '' : sign)
     }
+    if (nearWord(a, b)) return asWord(rel, a, b, W)
+    if (nearWord(b, a)) return asWord(FLIP[rel], b, a, W)
     const sa = single(a), sb = single(b), other = (e) => constValue(e) != null || (invariant(e) && typeOf(e) === 'f64')
     if (sa && sb) { const v = values([a, b], 'f32'); return v && remask(each('f32', `f32x4.${rel}`, v), 'i32', W) }
     if (sb && other(a) && !sa) return against(FLIP[rel], b, a, W)
     if (sa && other(b)) return against(rel, a, b, W)
     const v = values([a, b], 'f64')
     return v && remask(each('f64', `f64x2.${rel}`, v), 'i64', W)
+  }
+  // A word against a Number every pass shares is the word against another, the nearest whole one to that side: `x < d` is
+  // `x <= ceil(d) - 1`, as near as the word can come (`k`), and none holds where that is past its every value (`on`).
+  const nearWord = (x, d) => { const r = isWord(x) && invariant(d) && typeOf(d) === 'f64' ? range(x, env) : null; return !!r && (r.hi <= I32_MAX || r.lo >= 0) }
+  const asWord = (rel, x, d, W) => {
+    const r = range(x, env), signed = r.hi <= I32_MAX, c = constValue(d), f = (op, ...of) => ['f64.' + op, ...of.map(cloneNode)], k = (c) => f('const', c)
+    const not = rel === 'ne', up = rel === 'gt' || rel === 'ge', even = not || rel === 'eq'
+    const q = even ? d : rel === 'le' ? f('floor', d) : rel === 'gt' ? f('add', f('floor', d), k(1)) : rel === 'ge' ? f('ceil', d) : f('sub', f('ceil', d), k(1))
+    const on = even ? ['i32.and', f('eq', d, f('trunc', d)), ['i32.and', f('ge', d, k(r.lo)), f('le', d, k(r.hi))]] : up ? f('le', q, k(r.hi)) : f('ge', q, k(r.lo))
+    const near = [`i32.trunc_sat_f64_${signed ? 's' : 'u'}`, even ? cloneNode(d) : up ? f('max', q, k(r.lo)) : f('min', q, k(r.hi))]
+    near.numHull = { lo: r.lo, hi: r.hi, int: true }
+    const [to, how] = [even ? 'eq' : up ? 'ge' : 'le', even ? '' : signed ? '_s' : '_u']
+    if (c != null) {
+      const w = even ? c : rel === 'le' ? Math.floor(c) : rel === 'lt' ? Math.ceil(c) - 1 : rel === 'gt' ? Math.floor(c) + 1 : Math.ceil(c)
+      if (even ? !(w >= r.lo && w <= r.hi && Number.isInteger(w)) : up ? !(w <= r.hi) : !(w >= r.lo)) return all(W, () => not ? ['v128.not', zero()] : zero())
+      return unequal(not ? 'ne' : to, x, i32((up ? Math.max(w, r.lo) : Math.min(w, r.hi)) | 0), W, false, how)
+    }
+    const m = unequal(to, x, near, W, false, how)
+    const held = m && m.map(p => ['v128.and', p, ['i32x4.splat', ['i32.sub', i32(0), cloneNode(on)]]])
+    return held && (not ? held.map(p => ['v128.not', p]) : held)
   }
   const STRICT = { lt: 'lt', le: 'lt', gt: 'gt', ge: 'gt' }, TIED = { lt: 'le', le: 'le', gt: 'ge', ge: 'ge' }
   const HOLDS = { lt: (x, y) => x < y, le: (x, y) => x <= y, gt: (x, y) => x > y, ge: (x, y) => x >= y }
@@ -1337,7 +1362,7 @@ function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial,
   /** A mask lanes narrower than a vector of the strip would leave part of it unset: the widths that fill one. */
   const filled = (T) => N * BYTES[T] >= 16
   const masked = (v, guard, L, none) => {
-    if (!guard) return v
+    if (!v || !guard) return v
     const m = inArm(guard, MASK[L])
     return m && blend(v, all(L, () => none), m)
   }
@@ -1349,6 +1374,8 @@ function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial,
     if (c[0] === 'local.get') { const x = find(c[1]); return !x ? W : x.masks.size ? widest(W, [...x.masks.keys()][0]) : x.e && truth(c, env) ? within(out, x.env, () => natural(x.e, W)) : widest(W, x.cond ? 'i32' : 'i8') }
     const m = COMPARE.exec(c[0])
     if (!m) return c[0] === 'i64.eqz' ? 'i64' : c.slice(1).reduce((w, x) => isArr(x) && x[0] !== 'result' ? natural(x[0] === 'then' || x[0] === 'else' ? x[1] : x, w) : w, W)
+    const word = m[1] !== 'f64' || isWord(c[1]) && isWord(c[2]) ? null : nearWord(c[1], c[2]) ? c[1] : nearWord(c[2], c[1]) ? c[2] : null
+    if (word) { const p = range(word, env); return widest(W, NARROWER.find(T => BYTES[T] >= readAs(word) && common(p, p, T)) ?? 'i32') }
     if (m[1] === 'f64' && !(isWord(c[1]) && isWord(c[2]))) return widest(W, single(c[1]) && (single(c[2]) || constValue(c[2]) != null) || single(c[2]) && constValue(c[1]) != null ? 'i32' : 'i64')
     if (m[1] !== 'i32' && m[1] !== 'f64') return widest(W, MASK[m[1]])
     const p = wide(c[1], range(c[1], env)) ?? ANY, q = wide(c[2], range(c[2], env)) ?? ANY, least = Math.max(readAs(c[1]), readAs(c[2]))
@@ -1542,6 +1569,12 @@ function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial,
       if (terms && s[0] === 'if') continue
       if (s[0] === 'local.set') {
         if (folding?.held.has(s[1])) continue
+        if (asks === s[1]) {
+          const w = armWidth(guard), W = MASKS.slice(MASKS.indexOf(w)).find(filled) ?? 'i64', m = inArm(guard, W)
+          if (!m) return false
+          asked.push({ W, own: m.map(p => { const t = temp('v128', 'ask'); emit(['local.set', t, p]); return t }) })
+          continue
+        }
         if (flags.has(s[1])) {
           const W = N >= 16 ? 'i8' : N >= 8 ? 'i16' : N >= 4 ? 'i32' : 'i64', m = inArm(guard, W)
           if (!m) return false
@@ -1827,6 +1860,15 @@ function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial,
   if (serial) for (const name of serial.carried) env = bind(name, carriedAt(null, name), env)
   if (!run(list, null) || later.length && !passesPast()) return null
   if (stop) emit(late)
+  let bits = null
+  const acting = ['__seq__'], asking = new Set(asked.flatMap(a => a.own))
+  if (asks) {
+    const F = MASKS.find(W => N * BYTES[W] === 16)
+    if (!F || !asked.length) return null
+    emit(['br_if', STOP, asked.map(a => some(a.own.map(get))).reduce((a, b) => ['i32.or', a, b])])
+    bits = temp('i32', 'bits')
+    within(acting, env, () => emit(['local.set', bits, [`${SHAPE[F]}.bitmask`, asked.map(a => remask(a.own.map(get), a.W, F)[0]).reduce((a, b) => ['v128.or', a, b])]]))
+  }
   // (an arm that calls, or is long, runs where some pass takes it: what it leaves is read under its mask)
   for (const { cond, sides } of arms) sides.forEach((own, i) => {
     if (!holdsCall(own) && !isLong(own.slice(1))) return
@@ -1841,7 +1883,7 @@ function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial,
   const mixed = ordered.map(o => o.fold).filter(f => exactly.has(f))
   if (mixed.length) {
     for (const f of mixed) f.rounds = true
-    return strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial, folding, inOrder, nest, spans, { apart, stop, mirrored, skip })
+    return strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial, folding, inOrder, nest, spans, { apart, stop, mirrored, skip, asks })
   }
   // (a fold in the loop's own order: a lane's terms after those of the lane before)
   for (let k = 0; k < N && ordered.length; k++) {
@@ -1854,6 +1896,9 @@ function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial,
     }
   }
   const body = batched(spliced([top, main]), truncs)
+  // (a truth told in an arm some strips jump over)
+  for (const s of body) if (isArr(s) && s[0] === 'local.set') asking.delete(s[1])
+  for (const t of asking) body.unshift(['local.set', t, zero()])
   if (serial) {
     const keep = (after, L) => keeps.filter(k => k.after === after && k.kept.length).map(k => ['local.set', k.kept[L], get(k.name)])
     const pass = (list, L) => list.flatMap(s => {
@@ -1889,7 +1934,7 @@ function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial,
     land.push(['if', again.map(name => [types.get(name) + '.eq', get(name), [types.get(name) + '.const', 0]]).reduce((a, b) => ['i32.or', a, b]),
       ['then', ...from.map(([name, t]) => ['local.set', name, get(t)])]])
   }
-  return { body: [...heads, ...body], decls, init, land, over, opened, exactly, swept: [...swept], ordered: ordered.length > 0 }
+  return { body: [...heads, ...body], decls, init, land, bits, acting: spliced([acting]), over, opened, exactly, swept: [...swept], ordered: ordered.length > 0 }
 }
 
 // what makes lanes, a splat aside (one value of a pass, hoisted past the strip: hoist-splats.js)
@@ -2235,6 +2280,22 @@ const atStart = (n, name) => {
   if (n[0] === 'i32x4.add') { const z = (c) => c[0] === 'v128.const' && nodeEqual(c, zero()); if (z(to[2])) return to[1]; if (z(to[1])) return to[2] }
   return as(n, hulled(n, to))
 }
+// A Number that a word holds whole
+const fixed = (n) => ['i32.and', ['f64.eq', n, ['f64.trunc', cloneNode(n)]], ['f64.le', ['f64.abs', cloneNode(n)], ['f64.const', 2 ** 52]]]
+/** What the strips `s` open by, added to `tests`: memory holds each place swept at every pass left to `cap`, a pass's
+ *  step to either side of it, and a Number an address adds is whole. `atEntry(n)`: `n` as it is there. */
+const opens = (s, at, bl, cap, atEntry, tests = []) => {
+  const test = (t) => { if (!tests.some(o => nodeEqual(o, t))) tests.push(t) }
+  for (const { at, off, c, lane } of s.swept) {
+    const down = bl.dir === -1, room = Math.max(Math.abs(c), BYTES[lane]), long = (n) => ['i64.const', n]
+    const first = ['i64.extend_i32_u', atEntry(at)], last = !c ? first
+      : ['i64.add', first, ['i64.mul', ['i64.sub', ['i64.sub', ['i64.extend_i32_s', cap], ['i64.extend_i32_s', get(bl.incVar)]], long(down ? 0 : 1)], long(c)]]
+    const [low, high] = c < 0 !== down ? [last, first] : [first, last]
+    test(['i32.and', ['i64.ge_s', cloneNode(low), long(room)], ['i64.le_s', cloneNode(high), ['i64.sub', ['i64.shl', ['i64.extend_i32_u', ['memory.size']], long(16)], long(off + room)]]])
+  }
+  for (const { whole } of at.places.values()) for (const n of whole ?? []) test(fixed(atEntry(n)))
+  return tests
+}
 /** The lift tryMap returns of its flat pass, what its passes share told by `nest`, `tail` run pass by pass past the lanes (tailOf). */
 function lifted(own, nest, tail = NONE) {
   const { loop, bl, ahead, list: pass, types, from, fresh, fnLocals, consts, singles, count, wide, trips, starts, moves } = own
@@ -2244,7 +2305,7 @@ function lifted(own, nest, tail = NONE) {
   const past = (more, names) => {
     if (nest || !more.size && ![...names].length) return null
     const locals = localsOf(pass, bl), to = tailOf(pass, [...tail, ...more], names, locals, types, facts(locals, types, consts, count).typeOf, fresh)
-    return to && to.tail.size > tail.size ? lifted({ ...own, list: to.list }, null, to.tail) : null
+    return to && to.tail.size > tail.size ? lifted({ ...own, list: to.list, chained: own.chained || [...names].length > 0 }, null, to.tail) : null
   }
   if (at.lost) return past(at.lost, NONE)
   if (nest && strays(nest, at.places)) return null
@@ -2284,7 +2345,7 @@ function lifted(own, nest, tail = NONE) {
   // doubles are made of (`(i * 37 + 11) % 256` into doubles: one vector of words, two of doubles), or fewer.
   // (Not where a call or an arm is run: the doubles held over it are twice as many.)
   const widths = [...at.places.values()].map(p => BYTES[p.lane]), most = 16 / Math.min(list.some(ofWords) && !list.some(leaves) ? 4 : 8, ...widths)
-  const ways = [{}], by = new Map([[bl.incVar, 1], ...(bl.ivs ?? []).map(k => [k.name, isI32Const(k.step) ? constNum(k.step) : null])])
+  const ways = [{}], by = countersOf(bl)
   if (tail.size) {
     ways.push({ apart: true })
     // (a condition the lanes hold: of no element read past them, nor of what the passes there set)
@@ -2338,7 +2399,8 @@ function lifted(own, nest, tail = NONE) {
   }
   if (bl.dir !== -1 && stores && !tail.size && !(!folds.size && !flags.size && !tails.size && !carried.size && beside(false))) beside(true)
   if (!best) return stuck ? past(NONE, carried) ?? refusedFor('carried') : null
-  if (!paysOff(best)) return refusedFor('cost')
+  // (a local carried from pass to pass past the lanes is what they gain too little over)
+  if (!paysOff(best)) return refusedFor(own.chained ? 'carried' : 'cost', true)
 
   const iv = bl.incVar, ivs = bl.ivs ?? [], { peel } = at
   const cap = peel.right.reduce((acc, b) => ['select', cloneNode(b), acc, ['i32.lt_s', cloneNode(b), cloneNode(acc)]], cloneNode(bl.bound))
@@ -2348,16 +2410,6 @@ function lifted(own, nest, tail = NONE) {
     ['f64.le', ['f64.abs', get(name)], ['f64.sub', ['f64.const', 2 ** 53], ['f64.mul', ['f64.const', most],
       ['f64.add', ['f64.const', 1], ['f64.abs', ['f64.sub', ['f64.convert_i32_s', cloneNode(bl.bound)], ['f64.convert_i32_s', get(iv)]]]]]]]]
   const atEntry = (n) => { const d = isLocalGet(n) && ahead.find(s => s[1] === n[1]); return d ? atEntry(d[2]) : isArr(n) ? n.map(atEntry) : n }
-  // A Number that a word holds whole
-  const fixed = (n) => ['i32.and', ['f64.eq', n, ['f64.trunc', cloneNode(n)]], ['f64.le', ['f64.abs', cloneNode(n)], ['f64.const', 2 ** 52]]]
-  // Memory holds a place at every pass left, a pass's step to either side of it
-  const held = ({ at, off, c, lane }) => {
-    const down = bl.dir === -1, room = Math.max(Math.abs(c), BYTES[lane]), long = (n) => ['i64.const', n]
-    const first = ['i64.extend_i32_u', atEntry(at)], last = !c ? first
-      : ['i64.add', first, ['i64.mul', ['i64.sub', ['i64.sub', ['i64.extend_i32_s', cap], ['i64.extend_i32_s', get(iv)]], long(down ? 0 : 1)], long(c)]]
-    const [low, high] = c < 0 !== down ? [last, first] : [first, last]
-    return ['i32.and', ['i64.ge_s', cloneNode(low), long(room)], ['i64.le_s', cloneNode(high), ['i64.sub', ['i64.shl', ['i64.extend_i32_u', ['memory.size']], long(16)], long(off + room)]]]
-  }
   const decls = []
   const run = ({ N, s }) => {
     const id = fresh.next++, limit = `$__simd_bound${id}`
@@ -2367,9 +2419,7 @@ function lifted(own, nest, tail = NONE) {
       ['local.set', iv, ['i32.add', get(iv), i32(N)]]], bl.dir)
     decls.push(['local', limit, 'i32'], ...s.decls)
     const strips = [...ahead.map(cloneNode), ...s.init, strip, ...s.land], tests = [...s.exactly].map(exact)
-    const test = (t) => { if (!tests.some(o => nodeEqual(o, t))) tests.push(t) }
-    for (const p of s.swept) test(held(p))
-    for (const { whole } of at.places.values()) for (const n of whole ?? []) test(fixed(atEntry(n)))
+    opens(s, at, bl, cap, atEntry, tests)
     return [['local.set', limit, simdBound(iv, cap, N, tails.size || s.over ? 1 : 0, bl.dir)],
       ...ahead.length || s.opened || tests.length || (wide && s.land.length) ? [['if', tests.reduce((a, b) => ['i32.and', a, b], stripOpen(iv, limit, bl.dir, N)), ['then', ...strips]]] : strips]
   }
@@ -2387,3 +2437,59 @@ function lifted(own, nest, tail = NONE) {
   for (const [n, p] of at.places) for (const own of from.get(n)) sites.set(own, p.site)
   return { sites, late, moving: at.moving, nest: !!nest, wrapper, newLocalDecls: decls, landed: new Set([...ahead.map(s => s[1]), ...gone, ...flags.keys(), ...tails, ...shared, ...best.shared ?? NONE, ...serial ? serial.names : NONE]), reductions: new Set(folds.keys()), reordered: rounds && !best.shared && !best.s.ordered && !best.s.exactly.size, inductions: ivs.map(k => k.name) }
 }
+
+/**
+ * The lift of a loop whose passes do nothing but where what they read says so (idle.js), or null: strips that ask, the
+ * loop as written from the first pass that acts to the end of its strip, and the strips again.
+ */
+export function tryIdle(loop, fnLocals, fresh, { pure = null, consts = null, singles = () => NONE, count = undefined, trips = null, outside = NONE } = {}) {
+  const global = (n) => isArr(n) && (n[0] === 'global.get' || n.some(global))
+  if (!loop || !steady(loop.bound, loop.writes) || global(loop.bound) || readExit(loop.loopNode[2], null)?.tee) return null
+  const hit = `$__hit${fresh.next++}`, types = new Map(fnLocals).set(hit, 'i32'), iv = loop.incVar, ivs = loop.ivs ?? [], down = loop.dir === -1, by = countersOf(loop)
+  let best = null, marked = false
+  const ask = (first) => {
+    const asking = askingOf(loop.body, hit, outside, pure, first)
+    if (!asking) return false
+    if (!marked) { marked = true; partings(loop.body) }
+    const writes = new Set(), from = new Map()
+    for (const s of asking.list) collectWrites(s, writes)
+    const bl = { ...loop, body: asking.list, writes, outsideReads: new Set([hit]) }, flat = flatten(bl.body.map(asCells), types, fresh, pure, from)
+    const list = flat?.length ? settled(flat, facts(localsOf(flat, bl), types, consts, count), from, bl.outsideReads) : null, at = list && placesOf(list, localsOf(list, bl), bl, null)
+    if (!at || at.lost || at.peel.left || at.peel.right.length || !flagOf(list, hit)) return asking.parts
+    for (const name of at.sets.keys()) if (name !== hit && laneAccess(list, name, null) === 'read') return asking.parts
+    const kinds = [...at.places.values()], most = 16 / Math.min(8, ...kinds.map(p => BYTES[p.lane]))
+    for (let N = 2; N <= Math.min(trips ?? 16, most); N *= 2) for (const apart of kinds.some(p => p.kind === 'each') ? [false, true] : [false]) {
+      const s = strip(N, list, at, facts(at, types, consts, count), bl, types, fresh, consts, singles, new Map([[hit, i32(1)]]), null, null, false, null, new Map(), { apart, asks: hit })
+      const cost = s && idleCost(loop.body, s.body, N, by, asking.works)
+      if (cost && (!best || cost.mean < best.cost.mean)) best = { N, s, cost, at, bl, last: asking.last }
+    }
+    return asking.parts
+  }
+  // (all of a condition, or its first part alone, where the rest costs more than what it tells apart)
+  if (ask(false)) ask(true)
+  if (!best) return null
+  if (!best.cost.pays) return refusedFor('cost')
+  const { N, s, at, bl, last } = best, id = fresh.next++, limit = `$__simd_bound${id}`, stop = `$__stop${id}`, brk = `$__simd_brk${id}`, again = `$__again${id}`
+  walkAst(['body', ...s.body], { enter: n => { if (n[0] === 'br_if' && n[1] === STOP) n[1] = brk } })
+  // (a strip ends at a pass of the loop or where they end, and the pass that acts is one of them: the counter stays in
+  // the loop's range, which none reads off a mask's bits)
+  const range = count?.(), counted = (n, past) => { if (range?.name === iv) n.numHull = { lo: range.lo - (past && down ? 1 : 0), hi: range.hi + (past && !down ? 1 : 0), int: true }; return n }
+  const strips = simdLoop(id, iv, limit, [...s.body,
+    ...ivs.map(({ name, step }) => ['local.set', name, ['i32.add', get(name), laneStep(step, N)]]),
+    ['local.set', iv, down ? ['i32.add', get(iv), i32(N)] : counted(['i32.add', get(iv), i32(N)], true)]], loop.dir)
+  const to = (k) => [down ? 'i32.sub' : 'i32.add', get(iv), k], ahead = () => down ? ['i32.add', ['i32.clz', get(s.bits)], i32(N - 32)] : ['i32.ctz', get(s.bits)]
+  const tests = opens(s, at, bl, cloneNode(loop.bound), n => n)
+  const round = ['loop', again, ...s.init, strips, ['local.set', stop, to(i32(-1))],
+    ['if', stripOpen(iv, limit, loop.dir, N), ['then', ...s.acting, ['local.set', stop, to(i32(N))],
+      ...ivs.map(({ name, step }) => ['local.set', name, ['i32.add', get(name), ['i32.mul', cloneNode(step), ahead()]]]), ['local.set', iv, counted(to(ahead()), false)]]],
+    loop.blockNode, ['br_if', again, ['i32.eq', get(iv), get(stop)]]]
+  const wrapper = ['block', ...loop.preamble.map(cloneNode), ['local.set', limit, simdBound(iv, cloneNode(loop.bound), N, last ? 1 : 0, loop.dir)],
+    ...tests.length ? [['if', ['i32.eqz', tests.reduce((a, b) => ['i32.and', a, b])], ['then', ['local.set', limit, shut({ dir: loop.dir ?? 1, iv })]]]] : [], round]
+  const all = new Set()
+  collectWrites(loop.loopNode, all)
+  // (run where the lift is taken: the loop as written leaves where its strip ends too)
+  const leave = () => { const out = loop.loopNode[2]; loop.loopNode[2] = ['br_if', out[1], ['i32.or', out[2], ['i32.eq', get(iv), get(stop)]]] }
+  return { wrapper, newLocalDecls: [['local', limit, 'i32'], ['local', stop, 'i32'], ...s.decls], landed: all, inductions: ivs.map(k => k.name), idle: true, widen: [leave] }
+}
+/** The counters of the loop `bl`, each to its step, null where only the run knows it. */
+const countersOf = (bl) => new Map([[bl.incVar, bl.dir ?? 1], ...(bl.ivs ?? []).map(k => [k.name, isI32Const(k.step) ? constNum(k.step) : null])])

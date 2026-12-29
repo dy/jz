@@ -916,14 +916,14 @@ const a = []
 for (let i = 0; i < N; i++) a.push(((i * 37 + 11) % 64) * 0.25 - 3)
 const bytes = new Uint8Array([3, 200, 5, 250, 1, 9, 100, 2])
 `
-  // [name, body, in lanes at 'speed' (null: either)]
+  // [name, body, in lanes at 'speed' (null: either: a read tested in lanes lifts too, vectorize/superword.js guarded)]
   const rows = [
     ['a while that ends in its step', `let s = 0, i = 0; while (i < N) { s += a[i]; i++ } return s`, true],
     ['a do-while that ends in its step', `let s = 0, i = 0; do { s += a[i]; i++ } while (i < N); return s`, true],
     ['from a start past zero, to a bound within', `let s = 0, i = 3; while (i <= N - 2) { s += a[i]; i += 1 } return s`, true],
-    ['the read past the end, one cell on', `let s = 0, i = 0; while (i < N) { s += u(a[i + 1]); i++ } return s`, false],
+    ['the read past the end, one cell on', `let s = 0, i = 0; while (i < N) { s += u(a[i + 1]); i++ } return s`, null],
     ['the read after the step', `let s = 0, i = 0; while (i < N) { i++; s += u(a[i]) } return s`, false],
-    ['from a start below zero', `let s = 0, i = -2; while (i < N) { s += u(a[i]); i++ } return s`, false],
+    ['from a start below zero', `let s = 0, i = -2; while (i < N) { s += u(a[i]); i++ } return s`, null],
     ['a counter a closure steps', `let s = 0, i = 0; const bump = () => { i++ }; while (i < N) { bump(); s += u(a[i]) } return s`, false],
     ['a name of a byte\'s range, written in an inner loop', `let s = 0, k = 0, b = bytes[k++]; while (b < N) { for (let j = 0; j < 2; j++) { s += u(a[b]); b = bytes[k++ & 7] } if (k > 40) break } return s`, null],
     ['a name of a byte\'s range, written by an inner loop\'s step', `let s = 0, k = 0, b = bytes[k++]; while (b < N) { for (let j = 0; j < 2; j++, b = bytes[k++ & 7]) s += u(a[b]); if (k > 40) break } return s`, null],

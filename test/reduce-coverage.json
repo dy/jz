@@ -15,7 +15,7 @@
   "sum of squares": {"2":".V.VV","speed":"VVVVV"},
   "sum of magnitudes": {"2":".V.VV","speed":"VVVVV"},
   "sum and sum of squares": {"2":".V.VV","speed":"VVVVV"},
-  "sum where": {"2":"V.VVV","speed":"VVVVV"},
+  "sum where": {"2":"...VV","speed":"VVVVV"},
   "count where": {"2":"VVVVV","speed":"VVVVV"},
   "max": {"2":"VVVVV","speed":"VVVVV"},
   "min": {"2":"VVVVV","speed":"VVVVV"},
