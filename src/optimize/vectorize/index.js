@@ -38,7 +38,7 @@ import { roots } from '../address.js'
 import { countsSigned, legal, localsHold } from './legality.js'
 import { constNum, isI32Const } from './addr-model.js'
 import { gateWaits, widenWaits, writesUnder } from './alias.js'
-import { canonicalizeIfBr, describeLoop, foldVecIdentities, matchBlockLoop, normalizeTransparentBlocks, stripScaffold, strips } from './scaffold.js'
+import { canonicalizeIfBr, describeLoop, foldVecIdentities, matchBlockLoop, normalizeTransparentBlocks, stripScaffold, strips, writeOut } from './scaffold.js'
 import { passCost } from './cost-model.js'
 import { STORE_OPS } from './lane-tables.js'
 import { armVectorizer, disarmVectorizer, vecState } from './state.js'
@@ -116,7 +116,7 @@ function storesApart(node, iv) {
 export function vectorizeLaneLocal(fn, opts = {}) {
   const { multiAcc = false, relaxedFloat = false, relaxedSimd = false, blurMP = true, whyNot = false,
     outerStrip = false, pureFuncMap = null, slp = false, crPow = false,
-    pairIterations = false, links = null, typedView = false, warn = null, settled = null, fresh = null, verdicts = null } = opts
+    pairIterations = false, unrollTrips = false, links = null, typedView = false, warn = null, settled = null, fresh = null, verdicts = null } = opts
   if (!isArr(fn) || fn[0] !== 'func') return
   const bodyStart = findBodyStart(fn)
   if (bodyStart < 0) return
@@ -408,6 +408,7 @@ export function vectorizeLaneLocal(fn, opts = {}) {
       else if (r && r.over === node && here.some(c => c[0][0] === 'loop')) r.widen = widenWaits(r, node, parent, idx, fnLocals, freshIdRef)
       // Past that test, a splat no pass of a strip changes is computed where the strip opens.
       if (r) r.newLocalDecls = [...r.newLocalDecls, ...hoistStripSplats(r.wrapper, freshIdRef, outsideReads)]
+      if (r && unrollTrips) writeOut(r.wrapper, starts)
       // The strips' end, where their scaffold set one (stripScaffold), ahead of them: of a block
       // with a preamble, its last statement, cloned with it.
       if (r?.scaffold?.decls.length) r = { ...r, wrapper: r.scaffold.setup.length ? ['block', ...r.scaffold.setup, r.wrapper] : r.wrapper, newLocalDecls: [...r.scaffold.decls, ...r.newLocalDecls] }

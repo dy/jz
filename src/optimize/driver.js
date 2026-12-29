@@ -90,6 +90,7 @@ export const RUN = [
       slp: cfg.slp !== false,  // SLP default-on
       crPow: cfg.crPow === true,
       pairIterations: cfg.pairIterations === true,
+      unrollTrips: cfg.unrollTrips === true,
       links: facts.loweringLinks, typedView: !!facts.typedView, warn: facts.warn, verdicts: facts.loopVerdicts,
       settled: (g) => settledGlobal(g, facts), fresh: facts.freshTypedGlobals ?? null,
     }) && typeof fn[1] === 'string') facts.vectorized?.add(fn[1])

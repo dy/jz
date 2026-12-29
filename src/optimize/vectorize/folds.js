@@ -42,7 +42,7 @@ const number = (n) => {
 
 /**
  * The folds of the flat pass `list` over the locals `carried` from pass to pass: `{ folds, terms, held }`.
- * `folds`, a local → `{ name, type, op, by, canon }`: its operator, `by` how an extreme is chosen ('call' as
+ * `folds`, a local → `{ name, type, op, by, canon, late }`: its operator, `by` how an extreme is chosen ('call' as
  * Math.max chooses, 'test' as a comparison does, which passes a NaN by), `canon` the NaN a result that is one
  * is written as. `terms`, a statement → the terms it takes in, `{ fold, x, minus }`. `held`: every local that
  * holds a running value in the pass, the folds' own among them. A local of `carried` that is no fold is in none.
@@ -61,7 +61,7 @@ export function foldsOf(list, carried, types, outside) {
 }
 
 function foldOf(list, name, types, outside) {
-  const type = types.get(name), fold = { name, type, op: null, by: null, canon: null }, terms = new Map(), held = new Set([name])
+  const type = types.get(name), fold = { name, type, op: null, by: null, canon: null, late: false }, terms = new Map(), held = new Set([name])
   if (!NEUTRAL[type]) return null
   const stores = list.some(function writes(n) { return isArr(n) && (!!STORE_OPS[n[0]] || n.some(writes)) })
   // (a local set once in the pass, to what no store of it may change, is that value where it is compared)
@@ -127,6 +127,7 @@ function foldOf(list, name, types, outside) {
     // (two words one of which is chosen: whichever is left is the other)
     if (type[0] === 'i' && is(x) && !running(m)) { [x, m] = [m, x]; rel = { lt: 'ge', le: 'gt', gt: 'le', ge: 'lt' }[rel] }
     if (!is(m) || running(x) || !same(a, number(x))) return null
+    if (rel[1] === 'e') fold.late = true
     return by(rel[0] === 'g' ? 'max' : 'min', 'test') ? { x: a, minus: false } : null
   }
   const note = (s, ts) => { if (ts.length) terms.set(s, [...terms.get(s) ?? [], ...ts.map(t => ({ fold, x: t.x, minus: t.minus }))]) }
@@ -143,13 +144,15 @@ function foldOf(list, name, types, outside) {
       } else if (s[0] === 'if') {
         const c = bare(s[1])
         if (running(c)) {
-          // `if (x > m) m = x`, `x` staged in the arm or not
-          const arm = (s[2] ?? []).slice(1), last = arm[arm.length - 1]
-          if ((s[3]?.length ?? 1) > 1 || !isArr(last) || last[0] !== 'local.set' || !now.has(last[1]) || now.size > 1) return false
-          for (const t of arm.slice(0, -1)) if (t[0] !== 'local.set' || running(t[2]) || held.has(t[1]) || outside?.has(t[1])) return false
-          const x = extreme(last[2], ['local.get', last[1]], c)
+          // `if (x > m) m = x`, or `m = x > m ? x : m`, an arm that sets one local whichever is taken; `x` staged in the arm or not
+          const arms = s.slice(2).map(a => a.slice(1)).filter(a => a.length), lasts = arms.map(a => a[a.length - 1]), [last] = lasts
+          if (s[2]?.length < 2 || lasts.some(l => !isArr(l) || l[0] !== 'local.set' || l[1] !== last[1])) return false
+          if (arms.length < 2 && !(now.has(last[1]) && now.size === 1)) return false
+          for (const a of arms) for (const t of a.slice(0, -1)) if (t[0] !== 'local.set' || running(t[2]) || held.has(t[1]) || outside?.has(t[1])) return false
+          const x = extreme(last[2], lasts[1]?.[2] ?? ['local.get', last[1]], c)
           if (!x) return false
           note(s, [x])
+          now = new Set([last[1]]); held.add(last[1])
           continue
         }
         const from = now, ends = []

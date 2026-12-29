@@ -5,6 +5,8 @@ import { dollar } from '../../ir.js'
 import { collectWrites, constNum, hasGlobalSet, hasImpureCall, hasSideEffect, isI32Const, isLocalGet, readExit, readStep, stepsByOneVia } from './addr-model.js'
 import { isArr } from './node-utils.js'
 import { helperKind } from '../effects.js'
+import { byCounter, memop } from '../address.js'
+import { MAX_SIZE, MAX_TRIPS, size } from '../unroll-trips.js'
 
 // ---- Recognize a (block (loop)) pair --------------------------------------
 
@@ -72,6 +74,44 @@ export const simdLoop = (id, iv, bound, body, dir = 1) => {
 // loop is skipped whole, alias.js gateStrips, rather than entered for no pass)
 export const stripLoops = new WeakMap()
 const stripLoop = (node, bound) => (stripLoops.set(node, bound), node)
+
+/** The strips of `wrapper`, a lift's, written out where their count is known: the counter starts at the word `from`
+ *  gives, the bound is a word, and they are few and small (optimize/unroll-trips.js, which leaves fewer than four to
+ *  the engine and comes after the passes that fold: here the counter is a word in each, and so in the loop past them). */
+export const writeOut = (wrapper, from) => {
+  const found = []
+  walkAst(wrapper, { enter: n => { if (stripLoops.has(n)) found.push(n) } })
+  if (found.length !== 1 || found[0][1][0] !== '$') return
+  const [strip] = found, [, , head, ...rest] = strip[2], body = rest.slice(0, -1), last = readStep(body[body.length - 1])
+  let at = null
+  walkAst(wrapper, { enter: n => { if (n[0] === 'local.set' && n[1] === stripLoops.get(strip)) at = strips.get(n[2]) } })
+  if (!at || at.dir < 0 || !isI32Const(at.bound) || last?.name !== at.iv || !(last.by > 0) || head[0] !== 'br_if') return
+  // (a pass run ahead of the strips moves the counter, and so may a branch out of a block of the body)
+  let ahead = false, named = false, past = false
+  walkAst(wrapper, { enter: n => {
+    if (n === strip) { past = true; return false }
+    if (!past && (n[0] === 'local.set' || n[0] === 'local.tee') && n[1] === at.iv) ahead = true
+  } })
+  walkAst(['body', ...body], { enter: n => { if ((n[0] === 'block' || n[0] === 'loop' || n[0] === 'if') && typeof n[1] === 'string') named = true } })
+  const start = from(at.iv)
+  if (ahead || named || start == null) return
+  const count = Math.floor((constNum(at.bound) - start - (at.lanes - last.by)) / last.by)
+  if (!(count > 0) || count > MAX_TRIPS || count * body.reduce((s, n) => s + size(n), 0) > MAX_SIZE) return
+  const word = (k) => ['i32.const', start + k * last.by], writes = new Set()
+  for (const s of body) collectWrites(s, writes)
+  // (an access every strip makes is the first one's, in memory, and a displacement from it)
+  const put = (n, k, always) => {
+    if (isLocalGet(n, at.iv)) return word(k)
+    const m = always && k ? memop(n) : null, far = m && byCounter(m.addr, at.iv, writes)
+    const off = far && far.c > 0 ? m.off + k * last.by * far.c : 0, moved = off > 0 && off < 2 ** 31
+    for (let i = 1; i < n.length; i++) if (isArr(n[i])) n[i] = put(n[i], moved && i === m.ai ? 0 : k, always && n[0] !== 'if')
+    if (moved) n.splice(1, m.ai - 1, `offset=${off}`, ...n.slice(1, m.ai).filter(x => !String(x).startsWith('offset=')))
+    return n
+  }
+  const out = []
+  for (let k = 0; k < count; k++) out.push(...body.slice(0, -1).map(n => put(cloneNode(n), k, true)), ['local.set', at.iv, word(k + 1)])
+  strip.splice(2, strip.length - 2, ...out)
+}
 
 /** Whether a strip of `w` iterations from `iv` toward the limit `bound` (simdBound) runs. */
 export const stripOpen = (iv, bound, dir = 1, w = 1) => dir > 0 ? ['i32.lt_s', ['local.get', iv], ['local.get', bound]]

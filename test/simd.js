@@ -2714,17 +2714,17 @@ test('vectorize: a reduction lifts past the bases its block stages', () => {
   const lifted = (src, optimize, op) => (wat(src, { optimize }).match(new RegExp(op.replace('.', '\\.'), 'g')) || []).length
   const pushed = (n, v) => `const ${n} = []; for (let i = 0; i < N; i++) ${n}.push(${v})`
   const module = `const N = 256\n${pushed('a', 'i * 0.5')}\n${pushed('b', 'i + 1')}
-export let dot = () => { let s = 0; for (let i = 0; i < N; i++) s += a[i] * b[i]; return s }`
+export let dot = () => { let s = 0; for (let i = 0; i < N; i++) s += (a[i] + 1) * (b[i] - 1); return s }`
   const param = `const N = 256\n${pushed('a', 'i * 0.5')}\n${pushed('b', 'i + 1')}
-const dotOf = (p, q) => { let s = 0; for (let i = 0; i < N; i++) s += p[i] * q[i]; return s }
+const dotOf = (p, q) => { let s = 0; for (let i = 0; i < N; i++) s += (p[i] + 1) * (q[i] - 1); return s }
 export let dot = () => dotOf(a, b)`
   const held = `const N = 256
 class K { constructor() { this.a = new Float64Array(N); this.b = new Float64Array(N); for (let i = 0; i < N; i++) { this.a[i] = i * 0.5; this.b[i] = i + 1 } }
-  dot() { let s = 0; for (let i = 0; i < N; i++) s += this.a[i] * this.b[i]; return s } }
+  dot() { let s = 0; for (let i = 0; i < N; i++) s += (this.a[i] + 1) * (this.b[i] - 1); return s } }
 const k = new K()
 export let dot = () => k.dot()`
   for (const [name, src] of [['a plain array at module level', module], ['plain arrays as parameters', param], ['typed arrays held by this', held]]) {
-    for (const optimize of ownedLevels(2, 'speed')) ok(lifted(src, optimize, 'f64x2.mul') >= 1, `${name} at ${optimize}: the dot's products in lanes`)
+    for (const optimize of ownedLevels(2, 'speed')) ok(lifted(src, optimize, 'f64x2.mul') >= 1, `${name} at ${optimize}: the products in lanes`)
     is(jz(src, { optimize: 2 }).exports.dot(), oracle(src).dot(), `${name}: the loop's sum`)
   }
 })
@@ -2844,11 +2844,10 @@ for (let i = 0; i < N; i++) { ua[i] = (i * 53 + 7) % 251; sa[i] = (i * 3737 + 11
   }
 })
 
-// A reduction over a Float32Array in f64 lanes reads half a vector a round and widens it. An
-// accumulator after the first would read those elements again, so such a reduction keeps one:
-// with four (the float extreme by a test had them for a day, 45369ce1f) a maximum of 67 elements
-// answered 11.75 for 12.75 at level 3 and at 'speed'.
-test('vectorize: a reduction over a Float32Array in f64 lanes keeps one accumulator', () => {
+// A reduction over a Float32Array: an extreme of singles in their own lanes, a sum in f64 lanes, which read half a
+// vector a round and widen it. (With four accumulators that each read the same half, a maximum of 67 elements
+// answered 11.75 for 12.75 at level 3 and at 'speed', for a day, 45369ce1f.)
+test('vectorize: a reduction over a Float32Array reads each element once', () => {
   const head = (n) => `const N = ${n}
 const a = new Float32Array(N), b = new Float32Array(N)
 for (let i = 0; i < N; i++) { a[i] = ((i * 37 + 11) % 64) * 0.25 - 3; b[i] = ((i * 29 + 5) % 64) * 0.5 - 7 }
@@ -2875,16 +2874,15 @@ for (let i = 0; i < N; i++) { a[i] = ((i * 37 + 11) % 64) * 0.25 - 3; b[i] = ((i
   }
   if (!ownedLevels('speed').length) return
   const text = funcWat(wat(head(67) + `export let f = () => { ${rows[0][1]} }`, { optimize: 'speed' }), 'f')
-  ok(/f64x2\.pmax/.test(text) && !/\$__simd_acc\d+_1/.test(text), 'the maximum in lanes at speed, one accumulator')
+  ok(/f32x4\.pmax/.test(text), 'the maximum in lanes at speed, of singles')
 })
 
 // An extreme of a plain array of integers. Its cells are floats, each a word exactly, and the
 // emitter reads them as words: kept in a word (`let m = a[0]; … if (a[i] > m) m = a[i]`) the
 // extreme had word lanes to ask for and float cells to load, and kept in a float from an infinity
 // each read went to a word and back. The lanes read the cell for the word
-// (values.js asCells): the float extreme of the cells is the words', taken back to a word
-// at the merge where a word keeps it. With four accumulators, so at the speed tier alone.
-test('vectorize: an extreme of integer cells is the float extreme of the cells', () => {
+// (values.js asCells): the extreme of the cells is the words', in a word's lanes or in the cells' own.
+test('vectorize: an extreme of integer cells is the extreme of the words they hold', () => {
   const head = (n) => `const N = ${n}
 const wd = []; for (let i = 0; i < N; i++) wd.push((i * 37 + 11) % 251 - 90)
 const ex = []; for (let i = 0; i < N; i++) ex.push(i === 3 ? 2147483647 : i === 40 ? -2147483648 : (i * 37 + 11) % 251 - 90)
@@ -2913,7 +2911,7 @@ const ex = []; for (let i = 0; i < N; i++) ex.push(i === 3 ? 2147483647 : i === 
     for (const optimize of ownedLevels(2, 'speed')) is(jz(src, { optimize }).exports.f(), oracle(src).f(), `${name} at ${optimize}`)
     if (!ownedLevels('speed').length) continue
     const text = funcWat(wat(src, { optimize: 'speed' }), 'f')
-    for (const op of ops) ok(text.includes(op), `${name}: ${op} at speed`)
+    for (const op of ops) ok(text.includes(op) || text.includes(op.replace('f64x2.p', 'i32x4.') + '_s'), `${name}: ${op}, or the words', at speed`)
   }
   // (every count of cells against the strips: none past the first, under one strip, one strip and a remainder)
   for (const n of [1, 2, 5, 8, 9, 17]) {
@@ -2924,18 +2922,72 @@ const ex = []; for (let i = 0; i < N; i++) ex.push(i === 3 ? 2147483647 : i === 
       is(got.g(), want.g(), `a minimum and a maximum of ${n} at ${optimize}`)
     }
   }
-  // (one accumulator lost to the loop as written: the word's extreme is left to it below the speed tier)
-  const src = head(67) + `export let f = () => { ${rows[0][1]} }`
-  if (ownedLevels(2).length) ok(!/f64x2\.pm/.test(funcWat(wat(src, { optimize: 2 }), 'f')), 'left to the loop as written at level 2')
-  if (ownedLevels('speed').length) {
-    const text = funcWat(wat(src, { optimize: 'speed' }), 'f')
-    ok(/\$__simd_acc\d+_3/.test(text) && /i32\.trunc_sat_f64_s\s*\(local\.(get|tee) \$__simd_h\d+/.test(text), 'four accumulators, and the folded extreme truncated at the merge')
+})
+
+// Strips of a count known here, sixteen at most, are written out at the speed tier (scaffold.js `writeOut`), each
+// access past the first strip's at a displacement from it: every start, length and step answers as the loop does.
+test('vectorize: a few strips are written out', () => {
+  const KINDS = {
+    sum: ['let s = 0', 's = (s + I[AT]) | 0', 's'],
+    map: ['', 'O[i + 8] = A[AT] * 0.5 + B[i + 8]', 'O[FROM + 8] + O[TO + 7] * 3 + O[FROM + 11]'],
+    gather: ['let m = -Infinity', 'if (A[I[AT] & 63] > m) m = A[I[AT] & 63]', 'm'],
+    bytes: ['', 'U[i + 8] = V[AT] + 3', 'U[FROM + 8] + U[TO + 7] * 256 + U[FROM + 9] * 65536'],
+    back: ['let s = 0', 's = (s ^ I[90 - i]) | 0', 's'],
   }
+  const fns = []
+  for (const k in KINDS) for (const [from, len] of [[0, 8], [0, 9], [-3, 16], [5, 31], [0, 64], [-8, 67]]) for (const at of ['i + 8', 'q + i + 8']) {
+    if (k === 'back' && at !== 'i + 8') continue
+    const [pre, body, out] = KINDS[k].map(t => t.replaceAll('AT', at).replaceAll('FROM', from).replaceAll('TO', from + len))
+    fns.push(`(q) => { ${pre}; for (let i = ${from}; i < ${from + len}; i++) ${body}; return ${out} }`)
+  }
+  const src = `const A = new Float64Array(128), B = new Float64Array(128), O = new Float64Array(128), I = new Int32Array(128), U = new Uint8Array(128), V = new Uint8Array(128)
+for (let i = 0; i < 128; i++) { A[i] = (i * 37 % 101) * 0.25 - 9; B[i] = i * 0.5; I[i] = i * 2654435761; V[i] = i * 53 }
+${fns.map((f, i) => `export let f${i} = ${f}`).join('\n')}`
+  const want = oracle(src)
+  for (const optimize of ownedLevels(2, 'speed')) { const got = jz(src, { optimize }).exports; fns.forEach((f, i) => { for (const q of [0, 1, 7]) is(got[`f${i}`](q), want[`f${i}`](q), `${f} of ${q} at ${optimize}`) }) }
+  if (!ownedLevels('speed').length || onKernel()) return
+  const text = (n) => funcWat(wat(`const I = new Int32Array(1024)\nfor (let i = 0; i < 1024; i++) I[i] = i\nexport let f = (q) => { let s = 0; for (let i = 0; i < ${n}; i++) s = (s + I[(q & 7) + i]) | 0; return s }`, { optimize: 'speed' }), 'f')
+  ok(!/\(loop/.test(text(32)) && /v128\.load offset=\d/.test(text(32)), 'thirty-two passes: no loop, one address')
+  ok(/\(loop/.test(text(1000)), 'a thousand: a loop')
+})
+
+// A comparison keeps the zero it met first and passes a NaN by. Lanes meet the elements in another order, which
+// shows in the sign of a zero alone: where the extreme comes out as one that may carry either, the loop runs
+// again as written (superword.js `again`), at the levels that keep every bit (README, "Float results at 'speed'").
+test('vectorize: a float extreme kept by a test answers bit for bit at the default level', () => {
+  const RISE = ['if (V > m) m = V', 'if (V >= m) m = V', 'm = V > m ? V : m', 'if (m < V) m = V'], FALL = ['if (V < m) m = V', 'm = m > V ? V : m']
+  const body = (n, from, step) => `let m = ${from}; for (let i = 0; i < ${n}; i++) { ${step.replaceAll('V', 'D[i]')} } return Object.is(m, -0) ? 'minus zero' : String(m)`
+  const D = [[-1, -0, 0, -2, 0, -0, -3, -0, 0], [-1, 0, -0, -2, -0, 0, -3, 0, -0], [1, 0, -0, 2, -0, 0, 3, 0, -0], [NaN, -0, 0, NaN, 1, -1, 0, NaN, -0],
+    [-5, -4, -3, -2, NaN, -7, -0, 0, -8], [5, 4, 3, 2, NaN, 7, 0, -0, 8], [-0, -0, -0, -0, 0, 0, 0, 0, 0], [NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN], [1, 2, 3, 4, 5, 6, 7, 8, 9]]
+  for (const T of ['Float64Array', 'Float32Array', 'plain']) for (const [k, cells] of D.entries()) {
+    const text = '[' + cells.map(x => Object.is(x, -0) ? '-0' : String(x)).join(', ') + ']'
+    const head = T === 'plain' ? `const D = ${text}; D.push(-0.5)\n` : `const D = new ${T}(${text})\n`, fns = []
+    for (const n of [1, 2, 3, 8, 9]) for (const [steps, starts] of [[RISE, ['-Infinity', '-0', '0', '-2', 'NaN', 'D[0]']], [FALL, ['Infinity', '-0', '0', '2', 'NaN', 'D[0]']]])
+      for (const step of steps) for (const from of starts) fns.push(body(n, from, step))
+    const src = head + fns.map((b, i) => `export let f${i} = () => { ${b} }`).join('\n'), want = oracle(src)
+    for (const optimize of ownedLevels(2)) { const got = jz(src, { optimize }).exports; for (let i = 0; i < fns.length; i++) if (got[`f${i}`]() !== want[`f${i}`]()) is(got[`f${i}`](), want[`f${i}`](), `${T} ${k}: ${fns[i]} at ${optimize}`) }
+  }
+  ok(true, 'every form over every row')
+  // (beside other folds, and a counter of its own: all go back to where the strips began)
+  const more = `const A = new Float64Array(67), B = new Float64Array(67)
+for (let i = 0; i < 67; i++) { A[i] = i % 7 ? -i : i % 2 ? 0 : -0; B[i] = i * 0.5 }
+export let f = (n) => { let m = -Infinity, s = 0, c = 0, j = 5; for (let i = 0; i < n; i++) { if (A[i] > m) m = A[i]; s += B[i]; if (B[i] > 3) c++; j += 3 } return [1 / m, s, c, j].join() }
+export let g = (n) => { let lo = Infinity, hi = -Infinity; for (let i = n; i-- > 0;) { const v = A[i]; if (v < lo) lo = v; if (v > hi) hi = v } return [1 / lo, 1 / hi].join() }`
+  const host = oracle(more)
+  for (const optimize of ownedLevels(2)) { const x = jz(more, { optimize }).exports; for (const n of [0, 1, 2, 6, 7, 8, 14, 15, 33, 67]) { is(x.f(n), host.f(n), `folds beside, ${n}`); is(x.g(n), host.g(n), `down, ${n}`) } }
+  if (!ownedLevels(2).length || onKernel()) return
+  const lifted = (b, pre = '') => funcWat(wat(`const D = new Float64Array(64)\nexport let set = (i, v) => { D[i] = v }\n${pre}export let f = () => { ${b} }`, { optimize: 2 }), 'f')
+  const loop = (from, step) => `let m = ${from}; for (let i = 0; i < 64; i++) { ${step} } return m`
+  ok(/f64x2\.pmax/.test(lifted(loop('-Infinity', RISE[0].replaceAll('V', 'D[i]')))), 'a maximum in lanes at the default level')
+  const again = (t) => /f64\.eq/.test(t)
+  is(again(lifted(loop('-Infinity', 'if (D[i] > m) m = D[i]'))), true, 'and a second run where it is a zero')
+  is(again(lifted(loop('0', 'if (D[i] > m) m = D[i]'))), false, 'none from zero up: no element that is one is taken')
+  is(again(lifted(loop('Infinity', '{ const d = D[i] - 1, q = d * d + 0.5; if (q < m) m = q }'))), false, 'none for a square: it is no minus zero')
 })
 
 // An integer element's sum into a Number, `s += t[i]` over an Int32Array or a narrower integer
 // array where no range holds `s` a word: kept in 64-bit lanes, where no sum of elements overflows,
-// and merged into the float once (superword.js, `exactly`). Four accumulators
+// and merged into the float once (superword.js, `exactly`). Several accumulators
 // at the speed tier. The merge is the loop's sum only where each of the loop's adds is exact: from
 // a fraction, a NaN, or a start near 2^53 the loop runs as written and rounds where it rounds.
 test('vectorize: an integer element\'s sum into a Number is kept in 64-bit lanes and merged once', () => {
@@ -2961,7 +3013,7 @@ for (let i = 0; i < N; i++) { ia[i] = (i * 2654435761) | 0; wa[i] = (i * 2654435
     // (each add of 1 to 2^53 rounds back to it; their sum added once would not)
     ['from 2^53, of ones', `let s = 9007199254740992; ${LOOP} s += ones[i]; return s`, null],
     // (2^52 - 0.5 plus 1 is a tie, and rounds to even at each add: added once, the ones' sum rounds once)
-    ['from a fraction under 2^52, of ones', `let s = 4503599627370495.5; ${LOOP} s += ones[i]; return s`, null],
+    ['from a fraction under 2^52, of ones', `let s = 4503599627370495.5; ${LOOP} s += ones[i]; return s`, 'near'],
     ['from minus zero, of zeros', `let s = -0; ${LOOP} s += zeros[i]; return 1 / s`, null],
     ['over a count the caller gives', `let s = 0.5; for (let i = 0; i < n; i++) s += ia[i]; return s`, null, [0], [3], [67]],
     // (two sums in one loop, the second's start the one that must refuse the merge)
@@ -2969,11 +3021,15 @@ for (let i = 0; i < N; i++) { ia[i] = (i * 2654435761) | 0; wa[i] = (i * 2654435
   ]
   for (const [name, body, lanes, ...calls] of rows) {
     const src = head + `export let f = (n) => { ${body} }`
-    for (const optimize of ownedLevels(2, 'speed')) for (const args of calls.length ? calls : [[]])
-      is(jz(src, { optimize }).exports.f(...args), oracle(src).f(...args), `${name} at ${optimize}${args.length ? ` over ${args[0]}` : ''}`)
-    if (lanes !== null && ownedLevels('speed').length) {
+    for (const optimize of ownedLevels(2, 'speed')) for (const args of calls.length ? calls : [[]]) {
+      const got = jz(src, { optimize }).exports.f(...args), want = oracle(src).f(...args), says = `${name} at ${optimize}${args.length ? ` over ${args[0]}` : ''}`
+      // (a sum of n terms at 'speed': README, "Float results at 'speed'")
+      if (lanes === 'near' && optimize === 'speed') ok(Math.abs(got - want) <= 67 * 2 ** -52 * want, `${says}: ${got} for ${want}`)
+      else is(got, want, says)
+    }
+    if (lanes === true && ownedLevels('speed').length) {
       const text = funcWat(wat(src, { optimize: 'speed' }), 'f')
-      ok(/i64x2\.add/.test(text) && /\$__simd_acc\d+_3/.test(text), `${name}: 64-bit lanes, four accumulators at speed`)
+      ok(/i64x2\.add/.test(text), `${name}: 64-bit lanes at speed`)
     }
   }
 })
@@ -3084,8 +3140,8 @@ const bump = (v) => { calls++; return v }
     // (the count is the module's, stepped by this function alone: its local while the loop runs,
     // plan/module-scalars.js, so the call spliced is a step of a local and the sums lift beside it)
     ['a temp made by a call that counts', `let s = 0, q = 0; ${LOOP} { const x = bump(pa[i]); s += x; q += x * x } return s * 3 + q + calls`, true],
-    ['a call that counts beside a sum, its value kept', `let s = 0, last = 0; ${LOOP} { last = bump(pa[i]); s += pa[i] } return s * 3 + calls + last`, false],
-    ['a float sum and a wrapping integer xor, eight elements a round and four', `let s = 0, x = 0; ${LOOP} { s += ta[i]; x ^= ia[i] } return s * 3 + x`, false],
+    ['a call that counts beside a sum, its value kept', `let s = 0, last = 0; ${LOOP} { last = bump(pa[i]); s += pa[i] } return s * 3 + calls + last`, true],
+    ['a float sum and a wrapping integer xor, eight elements a round and four', `let s = 0, x = 0; ${LOOP} { s += ta[i]; x ^= ia[i] } return s * 3 + x`, true],
     // (a maximum over short elements starts its lanes at the shorts' least: its prefix is skipped whole where no
     // strip runs, and the sum's with it, the two being one loop. Both take eight elements a round.)
     ['a short maximum from below its range beside a sum', `let m = -100000, s = 0; for (let i = 0; i < n; i++) { if (sa[i] > m) m = sa[i]; s += ta[i] } return m * 1000 + s`, true, [0], [5], [67]],
@@ -3225,27 +3281,28 @@ for (let i = 0; i < N; i++) { pa.push(((i * 37 + 11) % 64) * 0.25 - 3); ta[i] = 
 
 // An integer element's sum into a Number that starts at a fraction converts its elements in lanes and
 // adds them in the loop's order, beside whatever else the pass sums: no sum of it is a word's, as one
-// from a whole Number is (superword.js `exact`). Over an Int32Array in rows of 12, 67 and 256 it takes
-// 0.69, 0.80 and 0.88 of the time of the loop as written on an Apple M4.
+// from a whole Number is (superword.js `exact`). Below the speed tier it takes work the lanes share: a
+// conversion and its add alone run as long in lanes, and 1.08 to 1.26 of the time in rows of 16 to 40
+// on an Apple M4 (cost-model.js isLighter), so the loop is left as written.
 test('vectorize: an integer element\'s sum from a fraction converts in lanes', () => {
   const head = `const N = 67
 const ia = new Int32Array(N), ib = new Int32Array(N), ua = new Uint16Array(N), fa = new Float32Array(N)
 for (let i = 0; i < N; i++) { ia[i] = (i * 37 + 11) % 64 - 20; ib[i] = (i * 29 + 5) % 32 - 9; ua[i] = (i * 53 + 7) % 60000; fa[i] = ((i * 37 + 11) % 64) * 0.25 - 3 }
 `
   const LOOP = 'for (let i = 0; i < N; i++)'
-  // [name, body, in lanes at level 2 too (null: either, the two as long)]
+  // [name, body, in lanes at level 2 too]
   const rows = [
-    ['an Int32Array\'s sum', `let s = 0.5; ${LOOP} s += ia[i]; return s`],
-    ['a Uint16Array\'s sum into a fraction', `let s = 0.5; ${LOOP} s += ua[i]; return s`, null],
-    ['two sums of integer elements', `let s = 0.5, t = 0.25; ${LOOP} { s += ia[i]; t += ib[i] } return s * 3 + t`],
+    ['an Int32Array\'s sum', `let s = 0.5; ${LOOP} s += ia[i]; return s`, false],
+    ['a Uint16Array\'s sum into a fraction', `let s = 0.5; ${LOOP} s += ua[i]; return s`, false],
+    ['two sums of integer elements', `let s = 0.5, t = 0.25; ${LOOP} { s += ia[i]; t += ib[i] } return s * 3 + t`, false],
     ['a sum of products of integer elements', `let s = 0.5; ${LOOP} s += ia[i] * ib[i]; return s`],
     ['a sum of an integer element and a float', `let s = 0.5, t = 0.25; ${LOOP} { s += ia[i]; t += fa[i] * 0.5 } return s * 3 + t`],
-    ['an f32 element\'s sum', `let s = 0.5; ${LOOP} s += fa[i]; return s`],
+    ['an f32 element\'s sum', `let s = 0.5; ${LOOP} s += fa[i]; return s`, false],
   ]
   for (const [name, body, lanes = true] of rows) {
     const src = head + `export let f = () => { ${body} }`
     for (const optimize of ownedLevels(2, 'speed')) is(jz(src, { optimize }).exports.f(), oracle(src).f(), `${name} at ${optimize}`)
-    if (lanes && ownedLevels(2).length) is(/f64x2\.(convert_low|promote_low)/.test(funcWat(wat(src, { optimize: 2 }), 'f')), true, `${name}: converted in lanes at level 2`)
+    if (ownedLevels(2).length) is(/f64x2\.(convert_low|promote_low)/.test(funcWat(wat(src, { optimize: 2 }), 'f')), lanes, `${name}: ${lanes ? 'converted in lanes' : 'left as written'} at level 2`)
   }
 })
 
@@ -3587,7 +3644,9 @@ test('vectorize: a dot pair takes relaxed_madd only where the engine runs relaxe
 test('vectorize: relaxedSimd:false keeps the speed tier\'s pmax reduction', () => {
   if (onKernel()) return
   const peak = `export const main = () => { const a = new Float64Array(999); for (let i = 0; i < 999; i++) a[i] = Math.sin(i * 1.3) * 1000; let m = a[0]; for (let i = 1; i < 999; i++) m = a[i] > m ? a[i] : m; return m }`
-  ok(!/f64x2\.pmax/.test(wat(peak, { optimize: { level: 'speed', relaxedFloat: false } })), 'pmax is the precision trade (sanity: none without it)')
+  // (without the trade a maximum that comes out a zero is found again by the loop as written)
+  const twice = (o) => /f64\.eq/.test(funcWat(wat(peak, o), 'main'))
+  is([twice({ optimize: { level: 'speed', relaxedFloat: false } }), twice(SPEED)], [true, false], 'the sign of a zero is the precision trade')
   is(wat(peak, SPEED_STRICT), wat(peak, SPEED), 'the max reduction as at speed')
   ok(/f64x2\.pmax/.test(wat(peak, SPEED_STRICT)), 'f64x2.pmax')
   is(runVec(peak, SPEED_STRICT).main(), oracle(peak).main(), 'and answers as the host')
@@ -3634,7 +3693,8 @@ test('vectorize: f64 comparison min/max reduction lifts to f64x2.pmax/pmin (NaN-
   // `m = a[i] > m ? a[i] : m` and `if (a[i] > m) m = a[i]` are the same reduction. f64x2.pmax
   // replicates `(a>m)?a:m` EXACTLY per element — pmax(m,a)=(m<a)?a:m keeps the accumulator on a
   // NaN element (m<NaN is false), never NaN-poisoning the way f64x2.max would. The only theoretical
-  // divergence is the sign of a zero RESULT across lanes → relaxedFloat tier (speed), strict opts out.
+  // divergence is the sign of a zero RESULT across lanes → relaxedFloat tier (speed); strict finds a
+  // zero again by the loop as written.
   const maxTern = `export const main = () => {
     const N = 999, a = new Float64Array(N)
     for (let i = 0; i < N; i++) a[i] = Math.sin(i * 1.3) * 1000
@@ -3645,7 +3705,8 @@ test('vectorize: f64 comparison min/max reduction lifts to f64x2.pmax/pmin (NaN-
   }`
   is(runVec(maxTern, SPEED).main(), runVec(maxTern, SPEED_SCALAR).main(), 'max ternary bit-exact (NaN ignored)')
   ok(/f64x2\.pmax/.test(wat(maxTern, SPEED)), 'max reduction → f64x2.pmax under relaxedFloat')
-  ok(!/f64x2\.pmax/.test(wat(maxTern, SIMD_OPT)), 'gated: no pmax without relaxedFloat (bit-exact scalar)')
+  ok(/f64x2\.pmax/.test(wat(maxTern, SIMD_OPT)), 'and without it')
+  is(runVec(maxTern, SIMD_OPT).main(), runVec(maxTern, SPEED_SCALAR).main(), 'bit-exact without it')
 
   const minIf = `export const main = () => {
     const N = 777, a = new Float64Array(N)

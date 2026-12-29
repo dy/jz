@@ -201,7 +201,7 @@ test('known array spread skips string/typed item dispatch', () => {
 test('promoteIntArrayLiterals: int-only literal with read-only loop → TYPED + SIMD', () => {
   const src = `
     export const main = () => {
-      const xs = [1, 2, 3, 4, 5, 6, 7, 8]
+      const xs = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
       let s = 0
       for (let i = 0; i < xs.length; i++) s += xs[i]
       return s
@@ -212,7 +212,7 @@ test('promoteIntArrayLiterals: int-only literal with read-only loop → TYPED + 
   ok(!/\$__arr_idx_known\b/.test(body), 'promoted TYPED indexing should skip the ARRAY monomorphic helper')
   ok(/i32x4\./.test(body), 'reduction over promoted Int32Array should auto-vectorize via i32x4 SIMD')
   const { main } = run(src)
-  is(main(), 36)
+  is(main(), 136)
 })
 
 // Dynamic-index loop suppresses scalarizeFunctionArrayLiterals (which would

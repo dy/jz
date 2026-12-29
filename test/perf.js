@@ -590,8 +590,9 @@ test('codegen: numeric export parameters need no in-loop coercion', () => {
   const wat = compile(src, { wat: true })
   // Isolate calc's body; the hot loop must hold no per-iter __to_num.
   const calcBody = funcWat(wat, 'calc')
-  const loopMatch = calcBody.match(/\(loop[\s\S]*?\(br /)
-  ok(loopMatch && !/call \$__to_num/.test(loopMatch[0]), 'param coercion must not remain inside the loop')
+  // (at the speed tier the 32 passes are strips written out: no loop is left)
+  const hot = calcBody.match(/\(loop[\s\S]*?\(br /)?.[0] ?? calcBody
+  ok(/f64\.mul|f64x2\.(mul|relaxed_madd)/.test(hot) && !/call \$__to_num/.test(hot), 'param coercion must not remain inside the loop')
   // Correctness: identical to the same source as plain JS, across edge values.
   const { exports } = jz(src)
   exports.setup(32)

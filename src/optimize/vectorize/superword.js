@@ -701,6 +701,19 @@ function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial,
     return !!p && single(p[0], v) && single(p[1], v)
   }
   const singleCell = (c) => c.single ??= c.serial ? singles().has(c.serial.name) : c.of ? singleCell(c.of) : c.cond ? singleCell(c.a) && singleCell(c.b) : single(c.e, c.env)
+  // Whether a Number is never -0: a word's, a square, a sum with a side that never is.
+  const plain0 = (e, v = env) => {
+    const op = e[0], f = op.slice(4), r = op.startsWith('f') ? range(e, v) : null
+    if (r && (r.lo > 0 || r.hi < 0) || f === 'abs' || f.startsWith('convert_')) return true
+    if (f === 'const') return !Object.is(constValue(e), -0)
+    if (op === 'local.get') { const x = find(e[1], v); return !!x && plain0Cell(x) }
+    if (f === 'add' || f === 'max') return plain0(e[1], v) || plain0(e[2], v)
+    if (f === 'sub' || f === 'sqrt' || f === 'promote_f32') return plain0(e[1], v)
+    if (f === 'mul') return nodeEqual(e[1], e[2])
+    const p = f === 'min' ? [e[1], e[2]] : choiceOf(e)
+    return !!p && plain0(p[0], v) && plain0(p[1], v)
+  }
+  const plain0Cell = (c) => c.serial ? false : c.of ? plain0Cell(c.of) : c.cond ? plain0Cell(c.a) && plain0Cell(c.b) : plain0(c.e, c.env)
   // A Number read for its nearest single is computed in singles where that is one rounding step of
   // singles: a double's 53 bits are past the 2 * 24 + 2 with which the step rounded twice is the step
   // rounded once (Figueroa 1995; optimize/float32.js); a word over a power of two rounds as it converts.
@@ -1173,7 +1186,7 @@ function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial,
   // Each lane folds the passes it runs into an accumulator of its own (folds.js), a vector of terms a strip each into one.
   const accs = new Map(), ordered = []
   let opened = false
-  const exactly = []
+  const exactly = [], again = []
   /** The accumulator the next vector of terms goes into, of those of `key`: `start` in every lane ahead of the strips. */
   const accumulator = (fold, key, start, rest) => {
     let own = accs.get(fold)
@@ -1335,8 +1348,13 @@ function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial,
       return gather(fold, T, own ? ['i32x4.splat', get(fold.name)] : none, `${SHAPE[T]}.${op}_${sign}`, v, { L: T, sign, own })
     }
     if (type[0] === 'i') return false
-    // (a comparison keeps the zero it met first, which lanes may meet in another order)
-    if (by === 'test' && !vecState.relaxF32) return false
+    // (a comparison keeps the zero it met first, or last, and lanes meet them in another order: where an extreme that
+    // starts short of zero comes out as one, and it may be either, the loop runs again as written)
+    const past = fold.start == null ? NaN : op === 'max' ? fold.start : -fold.start
+    if (by === 'test' && !vecState.relaxF32 && !(fold.late ? past > 0 || plain0(x) && fold.start != null && !Object.is(fold.start, -0) : past >= 0 || plain0(x))) {
+      if (serial || [...at.places.values()].some(p => p.store)) return false
+      again.push(fold.name)
+    }
     const L = type === 'f64' && single(x) && filled('f32') ? 'f32' : type
     if (!filled(L)) return false
     const own = L === type, none = [`${SHAPE[L]}.splat`, neutral(L, op)], v = masked(value(x, L), guard, L, none)
@@ -1480,6 +1498,12 @@ function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial,
     land.push(['if', ['v128.any_true', get(t)], ['then', ['local.set', name, cloneNode(flags.get(name))]]])
   }
   for (const [fold, own] of accs) landed(fold, own)
+  if (again.length) {
+    const from = [bl.incVar, ...(bl.ivs ?? []).map(k => k.name), ...folding.folds.keys()].map(name => [name, temp(types.get(name), 'from')])
+    init.unshift(...from.map(([name, t]) => ['local.set', t, get(name)]))
+    land.push(['if', again.map(name => [types.get(name) + '.eq', get(name), [types.get(name) + '.const', 0]]).reduce((a, b) => ['i32.or', a, b]),
+      ['then', ...from.map(([name, t]) => ['local.set', name, get(t)])]])
+  }
   return { body: [...heads, ...body], decls, init, land, over, opened, exactly, ordered: ordered.length > 0 }
 }
 

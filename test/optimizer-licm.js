@@ -398,7 +398,7 @@ test('LICM: an invariant subexpression leaves every loop, at any position of a l
   const kernels = [
     ['a product in the middle and at the end of a sum', `export let f = (a, b, c, n) => { let s = 0; for (let i = 0; i < n; i++) s = s * 0.5 + a * b + i - b * c; return s }`,
       n => product('$a', '$b')(n) || product('$b', '$c')(n), [[1.5, 2.5, -3, 4], [-0, 3, 1e308, 2], [2, 3, 4, 0]]],
-    ['an integer product', `export let f = (a, b, n) => { const p = a | 0, q = b | 0; let t = 0; for (let i = 0; i < n; i++) t = (t ^ (Math.imul(p, q) + i)) | 0; return t }`,
+    ['an integer product', `export let f = (a, b, n) => { const p = a | 0, q = b | 0; let t = 0; for (let i = 0; i < n; i++) t = (t << 1) ^ (Math.imul(p, q) + i); return t }`,
       n => n[0] === 'i32.mul', [[65537, 65539, 5], [-7, 3, 2], [7, 3, 0]]],
     ['a product invariant to a nest', `export let f = (a, b, m, n) => { let s = 0; for (let j = 0; j < m; j++) for (let i = 0; i < n; i++) s = s * 0.5 + a * b + i * j; return s }`,
       product('$a', '$b'), [[1.5, 2.5, 3, 4], [1.5, 2.5, 0, 4], [-0, 1, 2, 2]]],

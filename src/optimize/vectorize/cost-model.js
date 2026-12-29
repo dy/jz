@@ -96,13 +96,14 @@ const NEVER = 0, SOME = 0.25, ANY = 1
 const asksAll = (n) => isArr(n) && (/_true$/.test(n[0]) || n[0] === 'i32.eqz' && asksAll(n[1]))
 /**
  * The cycles of the ops of `nodes`, an expression the pass has the value of counted once, over data
- * whose passes take the dearer arm of an `if` as `often` as that.
+ * whose passes take the dearer arm of an `if` as `often` as that. `bare`: but for the arithmetic of the
+ * addresses that step with the counter, and every start and every unit counted, not the busiest alone.
  */
-function cycles(nodes, often) {
+function cycles(nodes, often, bare = false) {
   // (`spent`: cycles nothing else starts in, a call's or a missed branch's)
   let int = 0, lane = 0, all = 0, spent = 0, next = 0, arms = 0
   const onInt = (k) => { int += k; all += k }, onLane = (k) => { lane += k; all += k }
-  const sum = () => Math.max(int / INT_UNITS, lane / LANE_UNITS, all / WIDTH) + spent
+  const sum = () => (bare ? int / INT_UNITS + lane / LANE_UNITS + all / WIDTH : Math.max(int / INT_UNITS, lane / LANE_UNITS, all / WIDTH)) + spent
   // The number of a value: an expression's by its text over its operands', a local's by what it was set to
   const values = new Map(), held = new Map()
   const known = (key) => values.get(key) ?? (values.set(key, next), next++)
@@ -162,7 +163,7 @@ function cycles(nodes, often) {
       let i = 1, off = 0
       for (; !isArr(n[i]); i++) if (n[i].startsWith?.('offset=')) off = Number(n[i].slice(7))
       const p = place(n[i]), at = p ? p[0] : 'v' + visit(n[i])
-      if (p && !values.has('@' + at)) { known('@' + at); visit(n[i]) }
+      if (p && !values.has('@' + at)) { known('@' + at); if (!bare) visit(n[i]) }
       let key = `${op} ${at} ${off + (p?.[1] ?? 0)}`
       for (i++; i < n.length; i++) key += ' ' + (isArr(n[i]) ? visit(n[i]) : n[i])
       if (name.startsWith('load') && values.has(key)) return values.get(key)
@@ -296,11 +297,14 @@ export const runCost = (body, lifted, lanes, ends, trips) =>
   (2 * tasks(ends) + Math.floor(trips / lanes) * tasks(lifted) + 2 * (trips % lanes) * tasks(body)) / trips
 /** Whether a pass of a short run at `cost` (runCost) is the cheaper. */
 export const isWorthRun = (body, cost) => cost < tasks(body)
-// What a fold in the loop's own order has to save: a product over bytes the model puts at 0.95 ran 1.3 of its
-// time in rows of 32.
-const LIGHTER = 0.94
+// What a fold in the loop's own order has to save: a dot product the model puts at 0.89 ran 0.84 to 1.02 of its
+// time, two products of one load at 0.91 ran 1.00 to 1.03, a product over bytes at 0.95 ran 1.3 in rows of 32.
+const LIGHTER = 0.9
+const bare = (nodes) => between(often => cycles(nodes, often, true))
 /** Whether `lifted` keeps the pass waiting no longer than `body` does and has less to do: a fold in the
  *  loop's own order waits for its adds either way, and what it saves goes to the loops around it, whose
- *  next row a core starts while this one's adds are still coming in (over 50 such folds: 0.56 to 0.98 of
- *  the time in rows of 256 and under, 0.95 in one row of 4096). */
-export const isLighter = (body, lifted, lanes) => stripCost(lifted, lanes) <= time(body) && tasks(lifted) < tasks(body) * lanes * LIGHTER
+ *  next row a core starts while this one's adds are still coming in. An address that steps with the counter
+ *  and the branch back are no saving: the loop as written sheds both, its passes run in rounds off a pointer
+ *  (a sum of loads 1.03 to 1.26 of that loop's time in lanes, of loads that convert 0.90 to 1.26, a complex
+ *  product 0.88 to 0.99, a product of sums 0.88 to 0.94, on an Apple M4). */
+export const isLighter = (body, lifted, lanes) => stripCost(lifted, lanes) <= time(body) && bare(lifted) < bare(body) * lanes * LIGHTER
