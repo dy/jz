@@ -1681,7 +1681,8 @@ test('compile profile reports timings without changing output bytes', () => {
 
 test('compile names emits wasm function name section', () => {
   if (onKernel()) return  // kernel: the host names option doesn't reach the single-source self-compile
-  const src = 'let helper = (x) => x <= 0 ? 1 : helper(x - 1) + 1; export let add = (a, b) => helper(a) + b'
+  // (a recursion of two calls: one of a single call is a loop at level 3, and has no function)
+  const src = 'let helper = (x) => x <= 1 ? 1 : helper(x - 1) + helper(x - 2); export let add = (a, b) => helper(a) + b'
   const plain = compile(src)
   is(WebAssembly.Module.customSections(new WebAssembly.Module(plain), 'name').length, 0)
 
