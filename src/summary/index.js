@@ -2534,21 +2534,23 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
   // source's element kind; the slots from it on have no position of their own.
   const kspread = []
   // A slot holding a value certainly undefined: the literal, or a parameter
-  // no call passes an argument for (`argBound`), forwarded as it is (a class
-  // factory hands its own to the initializer). To `x !== undefined` in the
-  // callee such an argument is no argument (`decided`).
+  // nothing gives a value (`neverGiven`), forwarded as it is (a class factory
+  // hands its own to the initializer). To `x !== undefined` in the callee such
+  // an argument is no argument (`decided`).
   const kundef = []
   // The numbers a slot holds (num-range.js), where the site that pushed it
   // bounds them: an array method's element and index for its callback. Unset
   // is unbounded: a closure parameter a number reaches through it has no range.
   const knums = []
-  const argBound = new Set()   // the parameters some call passes an argument for
+  const argBound = new Set()   // the parameters some call passes an argument for, or runs the default of
   const bindArg = (key) => { if (!argBound.has(key)) { argBound.add(key); changed = true } }
+  // A parameter no call passes an argument for, that no default fills and no statement writes, is undefined itself.
+  const neverGiven = (key) => paramKeys.has(key) && !argBound.has(key) && definitions[key] === undefined
   const certainlyUndefined = (a) => {
     if (isUndefinedLiteral(a)) return true
     if (typeof a !== 'string') return false
     const key = keyOf(a)
-    return key !== null && paramKeys.has(key) && !argBound.has(key) && tagOf(kinds[key] ?? K.NONE) === K.NULLISH
+    return key !== null && neverGiven(key) && tagOf(kinds[key] ?? K.NONE) === K.NULLISH
   }
   let sp = 0
   const pushK = (k, spread = false) => { ks[sp] = k; kspread[sp] = spread; kundef[sp] = false; knums[sp] = undefined; sp++ }
@@ -2740,7 +2742,7 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
       if (i < s) { bindParam(key, ks[base + i], quiet); if (closure && hasTag(ks[base + i], K.NUMBER)) raiseParamNums(key, knums[base + i]); if (!dflt || !mayBeMissing(ks[base + i])) continue }
       else if (s < n) { bindParam(key, dflt ? core(tail) : tail, quiet); if (closure) raiseParamNums(key); if (!dflt) continue }
       else if (!dflt) { bindParam(key, NULLISH, quiet); continue }
-      runDefault(key); runDefault(base_)
+      runDefault(key); runDefault(base_); bindArg(key); bindArg(base_)
       if (closure) raiseParamNums(key)
     }
     if (names.rest != null) {
@@ -3596,11 +3598,11 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
     if (!hasTag(k, K.NULLISH) && !hasTag(k, K.ABSENT)) eq = false
     else if ((t === K.NULLISH || t === K.ABSENT) && (op === '==' || op === '!=')) eq = true
     else if (t === K.ABSENT && at >= 0) eq = isUndefinedLiteral(isNullishLiteral(c[2]) ? c[2] : c[1])
-    // a named parameter no call passes an argument for is undefined itself:
-    // equal to undefined, unequal to null (`if (n11 !== undefined) this.set(n11, …)`
+    // a named parameter nothing gives a value is undefined itself: equal to
+    // undefined, unequal to null (`if (n11 !== undefined) this.set(n11, …)`
     // in Matrix4's constructor forwards nothing when every `new Matrix4()` gives none);
     // a position of packed arguments has its row above, `null` there as it is
-    else if ((t === K.NULLISH || t === K.ABSENT) && at < 0 && paramKeys.has(key) && !argBound.has(key)) eq = isUndefinedLiteral(isNullishLiteral(c[2]) ? c[2] : c[1])
+    else if ((t === K.NULLISH || t === K.ABSENT) && at < 0 && neverGiven(key)) eq = isUndefinedLiteral(isNullishLiteral(c[2]) ? c[2] : c[1])
     else return undefined
     return op === '===' || op === '==' ? eq : !eq
   }

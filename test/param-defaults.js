@@ -334,3 +334,32 @@ test('param defaults: a default holds what it tests in the frame it runs in', ()
     is(calls.map(([f, ...a]) => String(got[f](...a))), calls.map(([f, ...a]) => String(want[f](...a))), `${name} at ${optimize}`)
   }
 })
+
+// A parameter every call leaves out is undefined itself, equal to undefined and unequal to null (Matrix4's constructor,
+// test/kind-tests.js), only where no default fills it and no statement gives it a value: `parent = null` is null in
+// every call, and a test of it was decided as undefined's.
+test('param defaults: a parameter no call passes holds its default, or what the body gives it', () => {
+  const reads = (a) => `[${a} === null ? 1 : 0, null !== ${a} ? 1 : 0, ${a} === undefined ? 1 : 0, ${a} == null ? 1 : 0, typeof ${a}, ${a} ?? k]`
+  const programs = {
+    'a default of null': `const g = (k, a = null) => ${reads('a')}\nexport let value = (k) => g(k)`,
+    'undefined handed to it': `const g = (a = null, k) => ${reads('a')}\nexport let value = (k) => g(undefined, k)`,
+    'a default of undefined': `const g = (k, a = undefined) => ${reads('a')}\nexport let value = (k) => g(k)`,
+    'the default of a name': `const NONE = null\nfunction g(k, a = NONE) { return ${reads('a')} }\nexport let value = (k) => g(k)`,
+    'the default of a call': `const none = () => null\nfunction g(k, a = none()) { return ${reads('a')} }\nexport let value = (k) => g(k)`,
+    'the default of a parameter': `function g(k, b, a = b) { return ${reads('a')} }\nexport let value = (k) => g(k, null)`,
+    'handed on': `const h = (k, a) => ${reads('a')}\nconst g = (k, a = null) => h(k, a)\nexport let value = (k) => g(k)`,
+    'written, then handed on': `const h = (k, a) => ${reads('a')}\nfunction g(k, a) { if (k > 2) a = null; return h(k, a) }\nexport let value = (k) => g(k)`,
+    'written in a branch': `function g(k, a) { if (k > 2) a = null; return ${reads('a')} }\nexport let value = (k) => g(k)`,
+    'written by a closure': `function g(k, a) { const s = () => { a = null }; s(); return ${reads('a')} }\nexport let value = (k) => g(k)`,
+    'given where it is missing': `function g(k, a) { a ??= null; return ${reads('a')} }\nexport let value = (k) => g(k)`,
+    'written in a loop': `function g(k, a) { let c = 0; for (let i = 0; i < 3; i++) { if (a === undefined) c++; a = null } return [c, k] }\nexport let value = (k) => g(k)`,
+    'of a closure': `export let value = (k) => { const g = (k, a = null) => ${reads('a')}; return [g(k), g(k + 1)] }`,
+    'of a method': `class C { g(k, a = null) { return ${reads('a')} } }\nconst o = new C()\nexport let value = (k) => o.g(k)`,
+    'of a constructor': `class C { constructor(k, a = null) { this.r = ${reads('a')} } }\nexport let value = (k) => new C(k).r`,
+    'left out and written nowhere': `function g(k, a) { return ${reads('a')} }\nexport let value = (k) => g(k)`,
+  }
+  for (const [name, src] of Object.entries(programs)) for (const optimize of levels(0, 2, 3)) {
+    const want = oracle(src), got = jz(src, { optimize }).exports
+    is([1, 3].map(k => JSON.stringify(got.value(k))), [1, 3].map(k => JSON.stringify(want.value(k))), `${name} at ${optimize}`)
+  }
+})
