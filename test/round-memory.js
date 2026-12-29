@@ -15,9 +15,9 @@ const made = (i) => { const p = new P(i); return p.x + p.t.length }
 const FEW = 3000, MANY = 60000, SLACK = 1 << 20
 // The rounds of MANY take what those of FEW took, beside the `own` bytes a round of the list walked takes.
 const still = (name, src, own = 0) => {
-  const want = oracle(src)
   for (const optimize of levels(2, 3, 'speed')) {
-    const { exports, memory } = jz(src, { optimize })
+    // (a program may keep state between its calls: each level has an oracle of its own)
+    const want = oracle(src), { exports, memory } = jz(src, { optimize })
     is(exports.f(FEW), want.f(FEW), `${name}, O${optimize}: f(${FEW})`)
     const few = memory.buffer.byteLength
     is(exports.f(MANY), want.f(MANY), `${name}, O${optimize}: f(${MANY})`)
