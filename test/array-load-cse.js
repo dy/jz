@@ -1,9 +1,10 @@
 import test from 'tst'
-import { ok } from 'tst/assert.js'
+import { is, ok } from 'tst/assert.js'
 import { belowOpt, levels } from './_matrix.js'
 import { agree, funcWat, jzWat, wat } from './util.js'
 import parseWat from 'watr/parse'
 import { walk } from '../scripts/wat-probe.mjs'
+import { cseLoads } from '../src/compile/cse-load.js'
 
 const kernel = `const a = [1, 2, 3], out = new Float64Array(3)
 export const f = (n) => {
@@ -121,4 +122,24 @@ test('array load cse: a sum of a missing element is NaN in the loop\'s checked c
   const bodies = ['a = o[i]; d = o[i]; d -= 0; g = d + 1', 'a = o[i + k]; d = o[i + k]; d -= 1; g = d * 2', 'a = o[i]; d = o[i] - 0; g = +a']
   const src = `const o = new Int32Array(8); for (let q = 0; q < 8; q++) o[q] = q * 77 - 200\n${bodies.map((b, n) => `export const f${n} = (i) => { i = i | 0; let a, d, g; for (let k = 1; k < 3; k++) { ${b} } return [a, d, g].join() }`).join('\n')}`
   for (const optimize of levels(0, 2, 3, 'size')) for (let n = 0; n < bodies.length; n++) for (const x of [0, 5, 6, 8, 100, -1, -2]) agree(src, 'f' + n, [x], { optimize })
+})
+
+// What an arm that leaves for good did, nothing after it sees: a guard's `throw new Error(…)`, a call, does not end the
+// run. One that leaves a label comes to what stands past the label, with what it stored and without what it skipped.
+test('array load cse: a field read ahead of an arm that leaves is the one read after it', () => {
+  const field = () => ['.', 'o', 'v'], at = (i) => ['[]', field(), i], call = ['()', 'h', 't'], store = ['=', ['.', 'o', 'v'], 't']
+  const reads = (...list) => { const body = JSON.parse(JSON.stringify([';', ...list])); cseLoads(body, () => 'untyped', () => 'c', () => false, null, null, () => true); return JSON.stringify(body).split('[".","o","v"]').length - 1 }
+  const first = ['const', ['=', 't', at('a')]], again = () => ['=', ['[]', field(), 'b'], 't'], test = ['===', 't', [null, null]]
+  is(reads(first, again()), 1, 'one read of two')
+  for (const [arm, name] of [[['throw', call], 'a throw of what a call makes'], [['{}', [';', call, ['return', 't']]], 'a call, then a return'], [['{}', [';', store, ['continue']]], 'a store of the field, then a continue']])
+    is(reads(first, ['if', test, arm], again()), name.startsWith('a store') ? 2 : 1, name)
+  is(reads(first, ['if', test, call], again()), 2, 'an arm that comes back')
+  is(reads(first, ['if', test, ['return', 't'], call], again()), 2, 'the arm that comes back is the other')
+  is(reads(first, ['label', 'L', ['{}', [';', ['if', test, ['{}', [';', store, ['break', 'L']]]], ['=', 't', at('b')]]]], again()), 3, 'past a label its break stores ahead of')
+})
+
+test('array load cse: a read a break skipped is made past the label', () => {
+  const text = (made) => `const xs = ${made}; const g = (c) => { let s = 0, i = c & 3; L: { if (c > 2) break L; s = xs[i] } const y = xs[i]; return s * 10 + y }
+    export const f = (n) => { let r = ''; for (let c = 0; c < n; c++) r += g(c) + ','; return r }`
+  for (const optimize of levels(0, 2, 3, 'size')) for (const made of ['[3, 4, 5, 6]', 'new Float64Array([3, 4, 5, 6])', "['a', 'b', 'c', 'd']"]) agree(text(made), 'f', [9], { optimize })
 })

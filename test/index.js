@@ -422,6 +422,7 @@ const TESTS = [
   'constructions-population',
   'short-fills-population',
   'kept-values-population',
+  'read-ways-population',
   'late-closures-population',
   'given-names-population',
   'call-order-population',

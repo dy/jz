@@ -2306,7 +2306,6 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
       for (const t of extra) accept([t])
       absorbs.set(s, { subst, extra, rest })
     }
-    const leaves = (s) => Array.isArray(s) && (LEAVES.has(s[0]) || (s[0] === ';' || s[0] === '{}') && leaves(s[s.length - 1]))
     const forget = (s) => { for (const n of writesIn(s).keys()) if (env.has(n) || inner.has(n) || outerOk(n)) env.set(n, null) }
     const join = (a, b) => {
       if (!a) return b; if (!b) return a

@@ -22,7 +22,7 @@
  * @module compile/plan/kind-split
  */
 import { ctx } from '../../ctx.js'
-import { T, ASSIGN_OPS, TYPEOF, extractParams, isReassigned, some, typeofPredicate, walkAst } from '../../ast.js'
+import { T, ASSIGN_OPS, TYPEOF, extractParams, isReassigned, some, typeofPredicate, walkAst, alwaysLeaves } from '../../ast.js'
 import { freshId } from '../../ir.js'
 import { collectBindings } from './common.js'
 import { K, core, hasTag, isNullable, tagOf, typedAux, UNKNOWN } from '../../summary/kind.js'
@@ -91,9 +91,6 @@ const provesString = (cond, sense, name) => {
   const t = typeofPredicate(cond)
   return t != null && t.name === name && (t.code === TYPEOF.string || t.code === 'string') && t.eq === sense
 }
-/** Whether a statement always leaves the list it stands in. */
-const leaves = (n) => Array.isArray(n) && (n[0] === 'return' || n[0] === 'throw' || n[0] === 'break' || n[0] === 'continue' ||
-  ((n[0] === '{}' || n[0] === ';') && n.length > 1 && leaves(n[n.length - 1])))
 /** Whether `loop` is reached in `n` only where `name` (never written in the function) is a string:
  *  in the arm of a test that proves it, or past an `if` that leaves where it is none. Null where
  *  `n` does not hold the loop. */
@@ -105,7 +102,7 @@ const reachedAsString = (n, loop, name, proved) => {
       const r = reachedAsString(n[i], loop, name, proved)
       if (r != null) return r
       const st = n[i]
-      if (Array.isArray(st) && st[0] === 'if' && st.length === 3 && leaves(st[2]) && provesString(st[1], false, name)) proved = true
+      if (Array.isArray(st) && st[0] === 'if' && st.length === 3 && alwaysLeaves(st[2]) && provesString(st[1], false, name)) proved = true
     }
     return null
   }

@@ -41,7 +41,7 @@
  */
 
 import { ctx } from '../../ctx.js'
-import { T, MUTATE_OPS, COMPARE_OPS, RELATIONAL_OPS, FLIPPED, TRY, numberGuard, hasOwnContinue, some, walkAst, stmtList, cloneNode, noted, extractParams, collectParamName, collectParamNames, nodeEqual, callNode } from '../../ast.js'
+import { T, MUTATE_OPS, COMPARE_OPS, RELATIONAL_OPS, FLIPPED, TRY, numberGuard, hasOwnContinue, some, walkAst, stmtList, cloneNode, noted, extractParams, collectParamName, collectParamNames, nodeEqual, callNode, alwaysReturns } from '../../ast.js'
 import { frameNode, frameRoots } from '../../function.js'
 import { closureCensus } from '../loop-model.js'
 import { freshId } from '../../ir.js'
@@ -754,22 +754,13 @@ function versionUnitStride(node, parent, idx, captured) {
   const key = [...names].sort().join()
   if (Array.isArray(parent) && parent[0] === ';') for (let j = 1; j < idx; j++) {
     const st = parent[j]
-    if (Array.isArray(st) && st[0] === 'if' && [...guarded(st[1]).entries()].filter(([, v]) => v === 1).map(([n]) => n).sort().join() === key && leaves(st[2])) return false
+    if (Array.isArray(st) && st[0] === 'if' && [...guarded(st[1]).entries()].filter(([, v]) => v === 1).map(([n]) => n).sort().join() === key && alwaysReturns(st[2])) return false
   }
   const consts = new Map([...names].map(n => [n, 1]))
   const unit = substitute(cloneNode(node), consts)
   const test = [...names].map(n => ['===', n, lit(1)]).reduce((l, r) => ['&&', l, r])
   parent[idx] = ['if', test, ['{}', [';', unit]], ['{}', [';', node]]]
   return true
-}
-/** Every path through `n` leaves the function. */
-const leaves = (n) => {
-  if (!Array.isArray(n)) return false
-  if (n[0] === 'return' || n[0] === 'throw') return true
-  if (n[0] === '{}' && n.length === 2) return leaves(n[1])
-  if (n[0] === ';') return leaves(n[n.length - 1])
-  if (n[0] === 'if') return n.length > 3 && leaves(n[2]) && leaves(n[3])
-  return false
 }
 
 // ── one form for a loop that steps a name ───────────────────────────────────

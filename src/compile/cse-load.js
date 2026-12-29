@@ -43,7 +43,7 @@
  * Runs post-analyze (purity known) and pre-emit, mutating the body. Purely conservative.
  */
 
-import { ASSIGN_OPS, walkAst, isReassigned, nodeKey } from '../ast.js'
+import { ASSIGN_OPS, walkAst, isReassigned, nodeKey, alwaysLeaves, some } from '../ast.js'
 import { NUMERIC_BINARY_OPS, NUMERIC_UNARY_OPS } from '../kind-traits.js'
 import { scanBindingUses, USE, BINDING_USE_DECLS, BINDING_USE_INIT, BINDING_USE_USES, BINDING_USE_KIND } from './analyze-scans.js'
 import { unitIncVar } from './loop-model.js'
@@ -242,19 +242,6 @@ export function cseLoads(body, storageOf, freshName, isNumeric, isReadonlyCall =
   const typedCtor = (name, read) => { const s = storageOf(name, read); return s != null && s !== UNTYPED ? s : null }
   const survives = storeLeaves(storageOf, disjointArrays, F)
 
-  // A branch arm that leaves the sequence and stores nothing: the statements
-  // after an `if (C) break` run only when C ran and fell through.
-  const exitsOnly = (arm) => {
-    if (!isArr(arm)) return false
-    if (arm[0] === '{}') return arm.length === 2 && exitsOnly(arm[1])
-    if (arm[0] === ';') return arm.length === 2 && exitsOnly(arm[1])
-    if (arm[0] === 'break' || arm[0] === 'continue') return true
-    if (arm[0] !== 'return' && arm[0] !== 'throw') return false
-    let pure = true
-    walkAst(arm, { enter: n => { if (ASSIGN.has(n[0]) || n[0] === '()' || n[0] === 'call' || n[0] === 'new') pure = false } })
-    return pure
-  }
-
   // Process the statement list of a `[';', …]` node (children [1..]).
   const runSeq = (seq, closure) => {
     // key → { arr, ctor, idxNode, read (the first occurrence's node), idxVars, firstStmt, occ: [{ parent, idx, numeric }] }
@@ -270,7 +257,11 @@ export function cseLoads(body, storageOf, freshName, isNumeric, isReadonlyCall =
     let heads = null   // the field reads the statement being read evaluates before any operation
     let order = 0      // the order of the field reads that start a cache
     let skipTyped = false   // preserve typed reduction idioms across conditional statements
+    // The label around the read: what stood at each way out of it (none for a way the walk did not follow).
+    let exits = null
+    const breaks = (n) => some(n, c => c[0] === 'break' && c[1] != null)
     const flush = () => avail.clear()
+    const restore = (from) => { avail.clear(); for (const [k, e] of from) avail.set(k, e) }
     const invalidateVar = (name) => { for (const [k, e] of avail) if (e.arr === name || e.idxVars.has(name)) avail.delete(k) }
     // Equal field names may share storage unless the summary proves distinct
     // construction sites. A computed key can reach any field of that receiver.
@@ -296,13 +287,15 @@ export function cseLoads(body, storageOf, freshName, isNumeric, isReadonlyCall =
           const before = new Map(avail)
           reads(node[2], node, 2, si, noCseKey)
           const then = new Map(avail)
-          avail.clear()
-          for (const [k, e] of before) avail.set(k, e)
+          restore(before)
           if (node.length > 3) reads(node[3], node, 3, si, noCseKey)
           // Only the same dominating read surviving both arms is available
-          // afterwards. Branch-local first reads remain in their own arm.
-          for (const [k, e] of avail) if (then.get(k) !== e) avail.delete(k)
-        }
+          // afterwards, or the one arm that comes here. Branch-local first reads
+          // remain in their own arm.
+          if (node.length > 3 && alwaysLeaves(node[3])) restore(then)
+          else if (!alwaysLeaves(node[2])) for (const [k, e] of avail) if (then.get(k) !== e) avail.delete(k)
+          for (const [k, e] of avail) if (before.get(k) !== e) avail.delete(k)
+        } else if (exits !== null && breaks(node)) exits.push(new Map())
         skipTyped = outerSkipTyped
         return
       }
@@ -348,12 +341,27 @@ export function cseLoads(body, storageOf, freshName, isNumeric, isReadonlyCall =
         for (let i = 2; i < node.length; i++) {
           reads(node[i], node, i, si, noCseKey)
           for (const [k, e] of before) if (avail.get(k) !== e) before.delete(k)
-          avail.clear()
-          for (const [k, e] of before) avail.set(k, e)
+          restore(before)
         }
         return
       }
-      if (CONTROL.has(node[0])) { flush(); return }
+      // Past a label stands what each way out of it left: a read behind a `break` of its
+      // statement was not made on the way of that break, and what the break's arm wrote
+      // the statement does not say.
+      if (node[0] === 'label') {
+        const outer = exits
+        exits = []
+        reads(node[2], node, 2, si, noCseKey)
+        for (const [k, e] of avail) if (exits.some(way => way.get(k) !== e)) avail.delete(k)
+        if (outer !== null) for (const way of exits) outer.push(way)
+        exits = outer
+        return
+      }
+      if (CONTROL.has(node[0])) {
+        if (exits !== null && breaks(node)) exits.push(node[0] === 'break' ? new Map(avail) : new Map())
+        flush()
+        return
+      }
       // Element/member assignment targets must stay targets. Plain `=` does not
       // read the slot; compound/update ops do, but rewriting the LHS node itself
       // turns the eventual store into a temp assignment. Only inspect receiver /
@@ -447,10 +455,19 @@ export function cseLoads(body, storageOf, freshName, isNumeric, isReadonlyCall =
       if (!isArr(s)) continue
       heads = pureHeads(s)
       if (CONTROL.has(s[0])) {
-        // `if (C) break`: C runs on every path to the next statement and the
-        // arm stores nothing, so C's loads stay available (the sift loop's
+        // `if (C) break`: C runs on every path to the next statement, and what
+        // the arm runs none does, so C's loads stay available (the sift loop's
         // `if (a[i] >= a[child]) break` then swaps without reloading either).
-        if (s[0] === 'if' && s.length === 3 && exitsOnly(s[2])) { reads(s[1], s, 1, si); continue }
+        // The arm reads what stands before it, a typed element apart (as above).
+        if (s[0] === 'if' && s.length === 3 && alwaysLeaves(s[2])) {
+          reads(s[1], s, 1, si)
+          const before = new Map(avail)
+          skipTyped = true
+          reads(s[2], s, 2, si)
+          skipTyped = false
+          restore(before)
+          continue
+        }
         if (s[0] === 'if') { reads(s, seq, si, si); continue }
         flush(); continue   // nesting handled by the outer `descend`
       }
