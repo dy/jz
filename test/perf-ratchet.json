@@ -5,16 +5,16 @@
       "entered": 395
     },
     "float": {
-      "total": 1148,
-      "entered": 384
+      "total": 1258,
+      "entered": 494
     },
     "mixed": {
-      "total": 2194,
-      "entered": 948
+      "total": 2653,
+      "entered": 1408
     },
     "cond": {
-      "total": 1083,
-      "entered": 447
+      "total": 1263,
+      "entered": 571
     },
     "buf": {
       "total": 31099,
@@ -47,16 +47,16 @@
       "entered": 395
     },
     "float": {
-      "total": 1148,
-      "entered": 384
+      "total": 1258,
+      "entered": 494
     },
     "mixed": {
-      "total": 2194,
-      "entered": 948
+      "total": 2653,
+      "entered": 1408
     },
     "cond": {
-      "total": 1083,
-      "entered": 447
+      "total": 1263,
+      "entered": 571
     },
     "buf": {
       "total": 31099,

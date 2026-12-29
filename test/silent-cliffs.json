@@ -170,6 +170,7 @@
   "ext_invoke?": 4
  },
  "threeanim/jz:__it_from": {
+  "typed_get_idx": 1,
   "typed_idx_tagged?": 1
  },
  "threeanim/jz:~closure11": {
@@ -237,6 +238,7 @@
   "ext_invoke?": 4
  },
  "threescene/jz:__it_from": {
+  "typed_get_idx": 1,
   "typed_idx_tagged?": 1
  },
  "threescene/jz:~closure11": {
@@ -391,12 +393,12 @@
   "typed_idx_tagged?": 2
  },
  "watr/~closure11": {
-  "dyn_get_any?": 8,
+  "dyn_get_any?": 4,
   "dyn_has?": 1,
   "ext_has?": 1,
-  "is_str_key?": 9,
+  "is_str_key?": 5,
   "to_num?": 8,
-  "typed_idx_tagged?": 8
+  "typed_idx_tagged?": 4
  },
  "watr/~closure12": {
   "dyn_get_any?": 3,
@@ -415,15 +417,12 @@
   "ext_invoke?": 1,
   "is_truthy": 1
  },
- "webaudio/AudioParam._assertNotInCurve": {
-  "is_str_key?": 6,
-  "to_num?": 3
- },
  "webaudio/AudioInput._tick": {
   "is_str_key?": 2
  },
- "webaudio/jz:EventTarget.addEventListener": {
-  "dyn_get_expr?": 1
+ "webaudio/AudioParam._assertNotInCurve": {
+  "is_str_key?": 6,
+  "to_num?": 3
  },
  "webaudio/~closure86": {
   "typed_idx_tagged?": 5,
@@ -432,6 +431,9 @@
  "webaudio/~closure89": {
   "typed_idx_tagged?": 6,
   "typed_set_idx_tagged?": 3
+ },
+ "webaudio/jz:EventTarget.addEventListener": {
+  "dyn_get_expr?": 1
  },
  "webaudio/GainNode._dsp": {
   "typed_idx_tagged?": 5,
@@ -514,7 +516,7 @@
   "typed_idx_tagged?": 2
  },
  "webaudio/main": {
-  "dyn_set?": 8
+  "dyn_set?": 4
  },
  "webaudio/firwin.lanes": {
   "dyn_get_any?": 3,
