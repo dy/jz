@@ -66,9 +66,10 @@ test('unroll cost: a stage loop of counter addressing unrolls', () => {
 test('unroll cost: a large body the counter barely touches stays rolled', () => {
   // Source and IR specialization can each copy the outer loop. The costly
   // stage body must remain in its own loop in every copy, not just one.
+  // (Lanes of the constant, set ahead of the strips, are no body.)
   const depths = []
   const visit = (n, depth = 0) => {
-    if (!Array.isArray(n)) return
+    if (!Array.isArray(n) || n[0] === 'f64x2.splat') return
     if (n[0] === 'loop') depth++
     if (n[0] === 'f64.const' && Number(n[1]) === 0.015625) depths.push(depth)
     for (const child of n) visit(child, depth)

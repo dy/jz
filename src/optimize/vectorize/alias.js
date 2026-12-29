@@ -66,9 +66,10 @@ const distanceExpr = ({ k, terms }) => {
 // meet nowhere only if the bytes they touch over the loop left are disjoint. An address
 // monotone over the iterations touches bytes between where it starts and where it ends.
 
-const accessWidth = op => {
-  const m = /(?:load|store)(8|16|32)/.exec(op)
-  return m ? +m[1] / 8 : op.startsWith('v128') ? 16 : op.startsWith('i32') || op.startsWith('f32') ? 4 : 8
+/** The bytes an access reads or writes. */
+export const accessWidth = op => {
+  const m = /(?:load|store)(8|16|32|64)(x\d)?/.exec(op)
+  return m ? m[2] ? 8 : +m[1] / 8 : op.startsWith('v128') ? 16 : op.startsWith('i32') || op.startsWith('f32') ? 4 : 8
 }
 
 const isAccess = n => typeof n[0] === 'string' && /\.(load|store)/.test(n[0])
@@ -99,16 +100,18 @@ function memorySites(loop, at = null, wrote = new Map()) {
  *  base + (i << 3)`) is that value, as every recognizer reads it. `copies`: a preamble local
  *  computing what an earlier one does, which a recognizer reads as a base of its own. `pre`: a
  *  local the preamble writes once, by a statement of its own, to its value there; `preWritten`:
- *  every local the preamble writes. `steps`: a local written once, by a constant or an
- *  invariant, moves by it. `written`: every local the loop writes. */
+ *  every local the preamble writes. `steps`: a local every pass writes once, by a constant or an
+ *  invariant, moves by it (not one an arm steps, the place `n` of `if (c) a[n++] = x`). `written`: every local the loop writes. */
 function addressFacts(node, loop, fnLocals) {
   const defs = new Map(), body = loop.slice(2), count = new Map(), held = new Map(), steps = new Map()
+  const sure = new Set()
+  for (const s of body) if (isArr(s)) walkAst(s, { enter: n => { if (n[0] === 'then' || n[0] === 'else' || n[0] === 'loop') return false; sure.add(n) } })
   const isWrite = n => (n[0] === 'local.set' || n[0] === 'local.tee') && typeof n[1] === 'string' && n.length === 3
   walkAst(loop, { enter: n => { if (isWrite(n)) count.set(n[1], (count.get(n[1]) || 0) + 1) } })
   walkAst(loop, { enter: n => {
     if (!isWrite(n) || count.get(n[1]) !== 1 || fnLocals.get(n[1]) !== 'i32') return
     const st = readStep(['local.set', n[1], n[2]])
-    if (st && st.type === 'i32' && (st.by != null ? true : st.op === 'i32.add' && !count.has(st.amount[1]))) steps.set(n[1], st.by != null ? ['i32.const', st.by] : st.amount)
+    if (st && sure.has(n) && st.type === 'i32' && (st.by != null ? true : st.op === 'i32.add' && !count.has(st.amount[1]))) steps.set(n[1], st.by != null ? ['i32.const', st.by] : st.amount)
     else if (laneAccess(body, n[1]) === 'write') defs.set(n[1], n[2])
   } })
   const copies = new Map(defs), pre = new Map(), preCount = new Map()
@@ -146,7 +149,8 @@ const apart = (d, span) => {
 /** Close the strips of the lift `r` of `node` behind the test its stores need: the lift, or
  *  null when some pair cannot be tested and the loop stays scalar. `distinct`: the parameters
  *  proven separate allocations. `globals`: the copies of settled globals (optimize/address.js roots);
- *  `fresh`: the globals each of which holds a typed array of its own. */
+ *  `fresh`: the globals each of which holds a typed array of its own. The sites of `r.late` run pass by pass past every
+ *  strip's lanes, in the loop's order among themselves. */
 export function gateStrips(r, node, fnLocals, distinct, pointerOf, globals, fresh = null) {
   const { wrapper } = r
   const loop = node.find(c => isArr(c) && c[0] === 'loop')
@@ -248,12 +252,19 @@ export function gateStrips(r, node, fnLocals, distinct, pointerOf, globals, fres
     const bases = d.terms.filter(t => isLocalGet(t.node) ? distinct?.has(t.node[1]) : isArr(t.node) && t.node[0] === 'global.get' && fresh?.has(t.node[1]))
     return bases.some(t => t.coeff === 1) && bases.some(t => t.coeff === -1)
   }
-  const pairs = new Map(), unequal = new Map(), meets = []
+  const pairs = new Map(), unequal = new Map(), meets = [], late = (s) => !!r.late?.has(s.node)
   for (const st of sites) {
     if (!st.store) continue
     for (const s of sites) {
-      if (s === st) continue
+      if (s === st || late(s) && late(st)) continue
       const d = distance(s.addr, st.addr, byCopies)
+      // (a site of the lanes behind one past them in the pass goes ahead of it in a strip: no array of theirs is one)
+      if (late(s) ? s.order < st.order : late(st) && st.order < s.order) {
+        if (separate(d)) continue
+        if (!s.base || !st.base || s.base === st.base) return null
+        unequal.set([s.base, st.base].sort().join(), [s.base, st.base])
+        continue
+      }
       // One base as the recognizers read bases. A constant distance is the strip's order to
       // keep (`meets`, decided where the strip's lanes are known); any other distance is the
       // test below.
@@ -263,7 +274,8 @@ export function gateStrips(r, node, fnLocals, distinct, pointerOf, globals, fres
           continue
         }
       }
-      if (!d.terms.length && !d.k) continue
+      // (one address: one element a pass, in its order, where it steps; past the lanes a store may stay in one place)
+      if (!d.terms.length && !d.k) { if ((late(s) || late(st)) && !(Math.abs(s.step) >= Math.max(s.width, st.width))) return null; continue }
       if (separate(d)) continue
       if (s.same !== st.same && s.base && st.base && s.base !== st.base) {
         if (d.terms.length === 2 && !d.k) continue

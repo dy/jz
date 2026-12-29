@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { belowOpt, onKernel, levels, ownedLevels } from './_matrix.js'
-import { run, wat, oracle, funcWat, unguardedSaturations, jz, jzWat, compile, formsOf, innermostLoops, orbitSteps, orbits, stripsOf } from './util.js'
+import { run, wat, oracle, funcWat, unguardedSaturations, jz, jzWat, compile, formsOf, innermostLoops, isSum, orbitSteps, orbits, stripsOf } from './util.js'
 import parseWat from 'watr/parse'
 import encodeWat from 'watr/compile'
 import { vectorizeLaneLocal } from '../src/optimize/vectorize/index.js'
@@ -6928,4 +6928,77 @@ test('an element stored ahead of strips every round enters is stored as the vect
   ok(/i32\.gt_s\s*\(local\.get [^)]+\)\s*\(i32\.const 16\)/.test(body('taps from the sixteenth double')), 'taps that start sixteen in: a vector is stored only where the limit is past sixteen')
   ok(!whole(body('taps from the third word')), 'lanes that start two words in stand at no multiple of a vector: the store is as written')
   ok(!whole(body('a store behind the taps')), 'a store behind the taps is as written')
+})
+
+// ---- What a pass does in the loop's order, past its lanes ----
+// (superword.js tailOf: test/serial-ends-population.js holds the rule against JavaScript)
+
+const ENDS = `const a = new Float64Array(200), b = new Float64Array(200), k = new Int32Array(200), q = new Uint8Array(200), o = new Float64Array(200), bin = new Float64Array(16)
+export let init = () => { for (let i = 0; i < 200; i++) { a[i] = ((i * 37) % 23 - 11) * 0.375; b[i] = ((i * 29) % 19 - 9) * 0.5; k[i] = (i * 41) % 16; q[i] = i * 57; o[i] = 0 } bin.fill(0) }
+export let sum = () => { let r = 0; for (let i = 0; i < 200; i++) r = r * 1.0001 + o[i]; for (let i = 0; i < 16; i++) r = r * 1.5 + bin[i]; return r }`
+const ENDING = {
+  'a bin added to': ['for (let i = 0; i < n; i++) { const d = a[i] * a[i] + b[i] * b[i], w = 1 / (1 + d); bin[k[i]] += w * a[i] } return 0', /f64x2\.div/],
+  'a scattered store': ['for (let i = 0; i < n; i++) o[(i * 5) & 127] = Math.sqrt(Math.abs(a[i])) * b[i] + 1; return 0', /f64x2\.sqrt/],
+  'the last pass a test took': ['let l = -1; for (let i = 0; i < n; i++) { const d = Math.sqrt(a[i] * a[i] + b[i] * b[i]) + 1 / (1 + b[i] * b[i]); o[i] = d; if (d > 3) l = i } return l', /f64x2\.sqrt/],
+  'the elements a test took': ['let m = 0; for (let i = 0; i < n; i++) { const d = Math.sqrt(a[i] * a[i] + b[i] * b[i]) / (1 + Math.abs(a[i])); if (d > 0.7) { o[m] = d; m++ } } return m', /f64x2\.sqrt/],
+}
+test('vectorize: a store at a place of its own, a bin or a count of what a test took leaves the pass its lanes', () => {
+  for (const [name, [body, op]] of Object.entries(ENDING)) {
+    const src = `${ENDS}\nexport let f = (n) => { ${body} }`, js = oracle(src)
+    for (const optimize of levels(0, 2, 'speed')) {
+      const m = run(src, { optimize })
+      for (const n of [0, 1, 7, 64, 199, 200]) { js.init(); m.init(); is([m.f(n), m.sum()], [js.f(n), js.sum()], `${name}, ${n} passes at ${optimize}`) }
+    }
+    for (const optimize of ownedLevels(2)) ok(stripsOf(funcWat(wat(src, { optimize }), 'f')).some(strip => op.test(strip)), `${name}: the arithmetic in lanes`)
+  }
+})
+
+test('vectorize: a pass that does nothing but under a test of its elements runs where the test holds alone', () => {
+  const src = `${ENDS}\nexport let f = (n) => { let m = 0; for (let i = 0; i < n; i++) { if (q[i] === 7) { o[m] = i; m++ } } return m }`, js = oracle(src)
+  for (const optimize of levels(0, 2, 'speed')) {
+    const m = run(src, { optimize })
+    for (const n of [0, 1, 15, 16, 17, 199, 200]) { js.init(); m.init(); is([m.f(n), m.sum()], [js.f(n), js.sum()], `${n} passes at ${optimize}`) }
+  }
+  for (const optimize of ownedLevels(2)) {
+    const strips = stripsOf(funcWat(wat(src, { optimize }), 'f'))
+    is(strips.length, 1, 'one strip')
+    is([strips[0].match(/i8x16\.bitmask/g)?.length, formsOf(strips[0], /\(loop/g).length - 1, /i32\.load8_u/.test(strips[0])], [1, 1, false], 'sixteen passes asked at once, a round of one loop for each the test takes')
+  }
+})
+
+test('vectorize: a place an arm steps is no counter: elements gathered into a view of the array they are read from', () => {
+  // (the place, which steps where the test holds, once passed for one that moves with the passes: the stores of a strip
+  // were taken to lie as far ahead of its reads as they do where the loop opens)
+  const src = `${ENDS}
+const pick = (n, z) => { let m = 0; for (let i = 0; i < n; i++) { const u = a[i], d = Math.sqrt(Math.abs(u * b[i])); if (d > 1) { z[m] = u; m++ } } return m }
+export let f = (n, way) => way === 0 ? pick(n, o) : way === 1 ? pick(n, a) : way === 2 ? pick(n, a.subarray(1)) : pick(n, a.subarray(2))
+export let at = (i) => a[i]`, js = oracle(src)
+  for (const optimize of levels(0, 2, 'speed')) {
+    const m = run(src, { optimize })
+    for (const n of [1, 5, 60, 198]) for (const way of [0, 1, 2, 3]) {
+      js.init(); m.init()
+      is(m.f(n, way), js.f(n, way), `${n} passes, way ${way} at ${optimize}`)
+      is(Array.from({ length: 200 }, (_, i) => m.at(i)), Array.from({ length: 200 }, (_, i) => js.at(i)), 'the array they came from')
+    }
+  }
+})
+
+test('vectorize: an element every pass stores and one reads back wait for the pass before', () => {
+  // `one place`: a store that steps with no counter is no element of each pass's own: a strip that read it ahead of its
+  // stores took the place's first value for every pass. `just ahead`: the lanes read back two elements at a time what
+  // was stored one at a time, 13 times the loop's time on an Apple M4: priced, not refused (cost-model.js `chain`).
+  const kernels = {
+    'one place': ['let s = 0; for (let i = 0; i < n; i++) { s += k[3]; k[3] = i } return s'],
+    'one place of two': ['let s = 0; for (let i = 0; i < n; i++) { const d = Math.sqrt(Math.abs(a[i] * b[i])); s += o[5]; o[5] = d; o[4] = s } return s'],
+    'just ahead': ['for (let i = 0; i < n >> 2; i++) o[2 * i + 3] = o[2 * i] + a[i]; return 0', true],
+    'far ahead': ['for (let i = 0; i < n >> 2; i++) o[2 * i + 63] = o[2 * i] + a[i]; return 0', false],
+  }
+  for (const [name, [body, stays]] of Object.entries(kernels)) {
+    const src = `${ENDS}\nexport let f = (n) => { ${body} }`, js = oracle(src)
+    for (const optimize of levels(0, 2, 'speed')) {
+      const m = run(src, { optimize })
+      for (const n of [0, 1, 7, 64, 199]) { js.init(); m.init(); isSum(m.f(n), js.f(n), optimize, `${name}, ${n} passes at ${optimize}`); is(m.sum(), js.sum(), `${name}: memory`) }
+    }
+    if (stays != null) for (const optimize of ownedLevels(2)) is(stripsOf(funcWat(wat(src, { optimize }), 'f')).length === 0, stays, `${name}: ${stays ? 'the loop as written' : 'lanes'}`)
+  }
 })

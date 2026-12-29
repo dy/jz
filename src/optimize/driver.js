@@ -90,7 +90,8 @@ export const RUN = [
       pairIterations: cfg.pairIterations === true,
       unrollTrips: cfg.unrollTrips === true,
       links: facts.loweringLinks, typedView: !!facts.typedView, warn: facts.warn, verdicts: facts.loopVerdicts,
-      settled: (g) => settledGlobal(g, facts), fresh: facts.freshTypedGlobals ?? null,
+      // (or one this function sets nowhere, nor what it calls: a copy of it equals it throughout too)
+      settled: (g) => settledGlobal(g, facts) || typeof fn[1] === 'string' && facts.effects?.sets(fn[1], g) === false, fresh: facts.freshTypedGlobals ?? null,
     }) && typeof fn[1] === 'string') facts.vectorized?.add(fn[1])
   }],
   // The vectorizer emits `v128.load/store (i32.add base K)` for the unrolled

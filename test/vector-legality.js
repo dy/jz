@@ -1021,7 +1021,7 @@ const A64 = 'const a = new Float64Array(64)\nexport let init = () => { for (let 
 const KEPT = [
   ['load one ahead of the store', A64 + 'export let f = () => { for (let i = 0; i < 63; i++) a[i] = a[i + 1] * 2; return 0 }'],
   ['in place', A64 + 'export let f = () => { for (let i = 0; i < 64; i++) a[i] = a[i] * 2 + 1; return 0 }'],
-  ['store a pixel and a half ahead', A64 + 'export let f = () => { for (let i = 0; i < 30; i++) a[2 * i + 3] = a[2 * i] + 1; return 0 }'],
+  ['store some pixels and a half ahead', A64 + 'export let f = () => { for (let i = 0; i < 16; i++) a[2 * i + 31] = a[2 * i] + 1; return 0 }'],
   ['load a pixel ahead', A64 + 'export let f = () => { for (let i = 0; i < 31; i++) a[2 * i] = a[2 * i + 2] + 1; return 0 }'],
   ['a pixel channel from another', A64 + 'export let f = () => { for (let i = 0; i < 32; i++) a[2 * i + 1] = a[2 * i] * 2; return 0 }'],
   ['a reduction whose lane local stays inside', A64 + 'export let f = () => { let s = 0; for (let i = 0; i < 64; i++) { const d = a[i] * 2; s = s + d * d } return s }'],

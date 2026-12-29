@@ -367,6 +367,7 @@ const TESTS = [
   'lane-division-population',
   'nested-lanes-population',
   'guarded-lanes-population',
+  'serial-ends-population',
   'copies-population',
   'view-order-population',
   'handler-population',

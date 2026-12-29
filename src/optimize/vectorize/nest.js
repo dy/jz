@@ -32,8 +32,8 @@ export const setsIn = (n) => { const out = new Set(); walkAst(n, { enter: c => {
 
 /**
  * The nest of the flat pass `list` of a loop whose counters `moves` tells, or null where it holds a loop lanes
- * do not run: one that some passes do not come to, or one that stores. `{ shared, loops, forks }`: `shared`, the locals one
- * register holds for the strip; `loops`, each loop of the list → `{ parts, carried, after, most }`, whether the passes leave it
+ * do not run: one that some passes do not come to, or one that stores. `{ shared, stale, loops, forks }`: `shared`, the locals one
+ * register holds for the strip, `stale` those of them the passes leave a loop apart with, whose register is past it no pass's own; `loops`, each loop of the list → `{ parts, carried, after, most }`, whether the passes leave it
  * apart, the locals in lanes a later trip reads, those read past it, and the most trips it runs, or Infinity; `forks`, each `if` of one test for the strip → the locals
  * in lanes read past it. A shared local read past a loop the passes leave apart has a
  * local of its own there, set ahead of each way out (in place; `types` and `fresh` take it).
@@ -98,9 +98,10 @@ export function nestOf(list, moves, types, fresh) {
   const count = (own) => own.forEach((s, i) => { if (isLoop(s)) { loops.get(s).most = most(own, i); count(s) } else if (isArr(s) && s[0] === 'if') armsOf(s).forEach(count) })
   count(list)
   for (const [fork, after] of forks) for (const name of setsIn(fork)) if (varying.has(name) && past(fork, name)) after.add(name)
-  const shared = new Set()
+  const shared = new Set(), stale = new Set()
   for (const s of list) for (const name of setsIn(s)) if (!varying.has(name)) shared.add(name)
-  return { shared, loops, forks }
+  for (const [loop, { parts }] of loops) if (parts) for (const name of setsIn(loop)) if (shared.has(name)) stale.add(name)
+  return { shared, stale, loops, forks }
 }
 
 // (a loop counted past this many trips is one of any number)

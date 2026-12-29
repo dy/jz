@@ -1,6 +1,7 @@
 import { walkAst } from '../../ast.js'
 import { f32Const } from '../float32.js'
 import { readStep } from './addr-model.js'
+import { accessWidth } from './alias.js'
 import { PURE, SPLAT } from './hoist-splats.js'
 import { LOAD_OPS, STORE_OPS } from './lane-tables.js'
 import { isArr } from './node-utils.js'
@@ -31,7 +32,7 @@ const INT_UNITS = 5, LANE_UNITS = 2.5, WIDTH = 6
 const LOOP = 0.25
 // (ops that hold their unit longer than one; a lane's way to an integer register and back. A division every
 // cycle on the M4 is one in 4.0 on a Xeon 6975P-C and 4.5 on an EPYC 7763: between them)
-const LANE_COST = { div: 6, sqrt: 6, extract_lane: 2, extract_lane_s: 2, extract_lane_u: 2, replace_lane: 2, splat: 2, all_true: 2, any_true: 2, bitmask: 2 }
+const LANE_COST = { div: 6, sqrt: 6, extract_lane: 2, extract_lane_s: 2, extract_lane_u: 2, replace_lane: 2, splat: 2, all_true: 2, any_true: 2, bitmask: 3 }
 /** Lanes packed into half their width: by a pack that saturates, one instruction on x64 and two on arm64; by
  *  an unzip of their low bytes, five and one. A shuffle V8 has no such form for is two table lookups on either. */
 export const PACK = 1.5, UNZIP = 2.5
@@ -81,30 +82,38 @@ export const farArm = (c) => {
  *  end is the program's fault or its last pass. */
 const missArm = (n, tests) => {
   const [, , c, a, b] = n
+  // (an element stored where its index is one)
+  if (isArr(n[2]) && n[2][0] === 'then' && n[2].length === 2 && STORE_OPS[n[2][1]?.[0]] && !(n[3]?.length > 1) && bounds(n[1], tests)) return 'else'
   if (n.length !== 5 || !isArr(n[1]) || n[1][0] !== 'result' || !bounds(c, tests)) return null
   const constant = (arm) => arm.length === 2 && isArr(arm[1]) && (arm[1][0].endsWith('.const') || arm[1][0] === 'global.get')
   return constant(b) && !constant(a) ? 'else' : constant(a) && !constant(b) ? 'then' : null
 }
-const bounds = (c, tests) => isArr(c) && (c[0] === 'i32.lt_u' || c[0] === 'i32.ge_u' || c[0] === 'local.get' && tests.has(c[1]) || c[0] === 'i32.eqz' && bounds(c[1], tests))
+/** Whether `c` asks an index against a length (`tests`: the locals that hold such an answer). */
+export const bounds = (c, tests) => isArr(c) && (c[0] === 'i32.lt_u' || c[0] === 'i32.ge_u' || c[0] === 'local.get' && tests.has(c[1]) || c[0] === 'i32.eqz' && bounds(c[1], tests))
 const scales = (n) => isArr(n) && n[0] === 'i32.shl' && isArr(n[2]) && n[2][0] === 'i32.const' && Number(n[2][1]) <= 3
+const isLoad = (n) => typeof n[0] === 'string' && n[0].includes('.load'), isStore = (n) => typeof n[0] === 'string' && n[0].includes('.store')
 const isFloat = (op) => /^f(32|64)\./.test(op)
 const isLanes = (op) => /^(v128|[if]\d+x\d+)\./.test(op)
 const own = (table, key) => Object.hasOwn(table, key) ? table[key] : undefined
-const NONE = new Set()
+const NONE = new Map()
 // The data the branches of a pass see, by how often the dearer arm is the one taken: never, by one pass
 // in four, or by any pass, no core foretelling which.
 const NEVER = 0, SOME = 0.25, ANY = 1
 // What a value made of the counter by stays: like the pass before's, but for a few passes of a row. An element read
 // is any, and so is what a product of words or their bits mix.
 const CALM = /^(?:(?:f32|f64|f32x4|f64x2)\.(?!load|store)\w+|i(?:8|16|32|64)(?:x\d+)?\.(?:const|splat|add|sub|shl|neg|abs|eqz?|ne|[lg][te](?:_[su])?|(?:wrap|extend|narrow|trunc|relaxed_trunc|extract_lane|replace_lane)\w*|(?:min|max)_[su]|shuffle|(?:all|any)_true|and|or)|v128\.(?:const|and|or|not|andnot|bitselect|any_true)|select|if|then|else|result|local\.tee|global\.get|call)$/
+/** The label of a loop over the bits of a strip's condition, a round for each pass it holds in (superword.js). */
+export const BITS = '$__bits'
+/** That loop, where the arms of the `if` `n` are it alone. */
+const bitsIn = (n) => { const arm = n[2], loop = n.length === 3 && isArr(arm) && arm[0] === 'then' && arm.length === 2 ? arm[1] : null; return loop?.[0] === 'loop' && typeof loop[1] === 'string' && loop[1].startsWith(BITS) ? loop : null }
 /** Whether a branch asks for a strip's every pass at once: the arm runs where one of them takes it. */
 const asksAll = (n) => isArr(n) && (/_true$/.test(n[0]) || n[0] === 'i32.eqz' && asksAll(n[1]))
 /**
  * The cycles of the ops of `nodes`, an expression the pass has the value of counted once, over data
  * whose passes take the dearer arm of an `if` as `often` as that, `lanes` of them at a time (an arm of a strip
  * runs where one of its passes takes it). Where the condition stays from pass to pass (`CALM`) a core foretells
- * it, and the lanes of a strip take an arm together. `by`: the counters, which move though no node of these steps
- * them; what reads neither them nor anything set here is made once for every pass, ahead of them (null: no pass
+ * it, and the lanes of a strip take an arm together. `by`: the counters, each to its step (null: one only the run
+ * knows), which move though no node of these steps them; what reads neither them nor anything set here is made once for every pass, ahead of them (null: no pass
  * follows, and nothing is). `bare`: but for the arithmetic of the
  * addresses that step with the counter, and every start and every unit counted, not the busiest alone.
  */
@@ -170,12 +179,20 @@ function cycles(nodes, often, lanes, by, bare = false) {
     if (op === 'exit' || op === 'br_if') { onInt(1); visit(n[n.length - 1]); return next++ }
     if (op === 'if') {
       onInt(1)
+      const rounds = bitsIn(n)
+      if (rounds) {
+        // (how many rounds no core foretells, one branch a strip)
+        visit(n[1])
+        spent += often * lanes * tripOf(rounds, often, 1, bare) + 2 * MISS * Math.min(1, 2 * often)
+        walkAst(rounds, { enter: c => { if (c[0] === 'local.set' || c[0] === 'local.tee') held.set(c[1], next++) } })
+        return next++
+      }
       let far = missArm(n, tests)
       for (const c of n) if (isArr(c) && c[0] !== 'then' && c[0] !== 'else') { visit(c); far ??= farArm(c) }
       const foretold = n.every(c => !isArr(c) || c[0] === 'then' || c[0] === 'else' || stays(c))
-      const every = n.filter(c => isArr(c) && (c[0] === 'then' || c[0] === 'else')), sides = every.filter(c => !rare.has(c) && c[0] !== far && !c.some(x => x.cold === true))
+      const every = n.filter(c => isArr(c) && (c[0] === 'then' || c[0] === 'else' && c.length > 1)), sides = every.filter(c => !rare.has(c) && c[0] !== far && !c.some(x => x.cold === true))
       // (a branch every pass takes alike)
-      if (sides.length < every.length) {
+      if (sides.length < every.length || far === 'else' && every.length === 1) {
         arms++
         if (!foretold) erratic++
         for (const c of sides) for (let i = 1; i < c.length; i++) visit(c[i])
@@ -256,7 +273,7 @@ export const takes = (loop, { cost, lanes }) => {
 /** The cycles of a trip of the loop `n`: what it has to do, or what it waits for from the one before. */
 const tripOf = (n, often, lanes, bare) => {
   const body = n.slice(typeof n[1] === 'string' ? 2 : 1)
-  return tripCost.get(n) ?? (bare ? cycles(body, often, lanes, NONE, true) : Math.max(cycles(body, often, lanes, NONE) + LOOP, chain(body)))
+  return tripCost.get(n) ?? (bare ? cycles(body, often, lanes, NONE, true) : Math.max(cycles(body, often, lanes, NONE) + LOOP, chain(body, often, lanes, NONE)))
 }
 /**
  * What a lift costs one pass of the loop it lifts, the one measure the chooser compares
@@ -291,13 +308,57 @@ const latencyOf = (op) => {
   const name = op.slice(op.indexOf('.') + 1)
   return own(LATENCY, name) ?? (op[0] === 'f' || name.startsWith('load') ? 3 : 1)
 }
+// A load of bytes only some of which the newest store there wrote waits until that store has left the core. (An element
+// stored three ahead of a vector that reads it: 21 cycles a strip of two on an Apple M4, 13 times the loop's time.)
+const STALL = 12
 /**
  * The cycles a pass of `nodes` waits for the pass before it: the longest way from what one leaves in
- * the locals to what the next does, by how far each round of a few takes it.
+ * the locals and in the bytes it stores to what the next does, by how far each round of a few takes it. (An arm
+ * keeps it waiting as often as it runs.)
  */
-function chain(nodes) {
+function chain(nodes, often, lanes, by) {
   const depth = new Map(), none = -Infinity
-  for (const s of nodes) walkAst(s, { enter: n => { if ((n[0] === 'local.set' || n[0] === 'local.tee')) depth.set(n[1], 0) } })
+  let loads = false, writes = false
+  for (const s of nodes) walkAst(s, { enter: n => {
+    if (n[0] === 'local.set' || n[0] === 'local.tee') depth.set(n[1], 0)
+    else if (isLoad(n)) loads = true
+    else if (isStore(n)) writes = true
+  } })
+  // Memory a pass before may have written: a word as the sum of what stood in the locals ahead of the first round,
+  // `[bytes, name, factor, …]`, and each store by the sum it is at, the last first
+  const words = new Map(), stored = [], keeps = loads && writes
+  let fresh = 0, nth = 0
+  const word = (n) => {
+    if (n[0] === 'i32.const') return [Number(n[1])]
+    if (n[0] === 'local.get' || n[0] === 'local.tee') return words.get(n[1]) ?? [0, n[1], 1]
+    if (n[0] === 'global.get') return [0, n[1], 1]
+    const [a, b] = n[0] === 'i32.add' || n[0] === 'i32.sub' || n[0] === 'i32.shl' || n[0] === 'i32.mul' ? [word(n[1]), word(n[2])] : []
+    if (!a || !b) return null
+    if (n[0] === 'i32.add' || n[0] === 'i32.sub') return summed(a, b, n[0] === 'i32.add' ? 1 : -1)
+    return b.length === 1 ? summed([0], a, n[0] === 'i32.shl' ? 2 ** (b[0] & 31) : b[0]) : null
+  }
+  const summed = (a, b, k) => {
+    const out = [...a]
+    out[0] += b[0] * k
+    for (let i = 1; i < b.length; i += 2) {
+      const at = out.indexOf(b[i], 1)
+      if (at < 0) out.push(b[i], b[i + 1] * k)
+      else if (!(out[at + 1] += b[i + 1] * k)) out.splice(at, 2)
+    }
+    return out
+  }
+  const at0 = (n) => {
+    let i = 1, off = 0
+    for (; !isArr(n[i]); i++) if (n[i].startsWith?.('offset=')) off = Number(n[i].slice(7))
+    const w = word(n[i])
+    return w && summed(w, [off], 1)
+  }
+  const newest = (w, width) => stored.find(s => {
+    if (s.w.length !== w.length) return false
+    const d = summed(w, s.w, -1)
+    return d.length === 1 && d[0] < s.width && -d[0] < width
+  })
+  // (`armed`: how often the arm runs)
   const at = (n, armed) => {
     if (!isArr(n) || rare.has(n)) return none
     const op = n[0]
@@ -305,20 +366,42 @@ function chain(nodes) {
     if (op === 'loop') return none
     if (op === 'local.set' || op === 'local.tee') {
       const d = at(n[2], armed)
-      depth.set(n[1], armed ? Math.max(d, depth.get(n[1])) : d)
+      const from = depth.get(n[1])
+      depth.set(n[1], armed === 1 ? d : armed > 0 && d > from ? from + (d - from) * armed : from)
+      if (keeps) words.set(n[1], word(n[2]) ?? [0, ++fresh, 1])
       return d
+    }
+    if (keeps && isLoad(n)) {
+      const w = at0(n), width = accessWidth(op), from = w && newest(w, width), past = from ? summed(w, from.w, -1)[0] : 0
+      return Math.max(at(n.find(isArr), armed), from ? from.depth + (past < 0 || past + width > from.width ? STALL : 0) : 0) + latencyOf(op)
+    }
+    if (keeps && isStore(n)) {
+      const w = at0(n), width = accessWidth(op), d = Math.max(at(n.find(isArr), armed), at(n[n.length - 1], armed))
+      if (w && armed > 0) {
+        const from = newest(w, width)?.depth ?? 0
+        stored.unshift({ w, width, depth: armed === 1 ? d : from + Math.max(0, d - from) * armed })
+        // (a store by its place among the round's, beside the locals)
+        depth.set(++nth, stored[0].depth)
+      }
+      return none
     }
     // (a branch is foretold: what it tests keeps nothing waiting)
     if (op === 'if') {
       let d = none, far = null
-      for (let i = 1; i < n.length; i++) if (isArr(n[i]) && n[i][0] !== far) { const arm = n[i][0] === 'then' || n[i][0] === 'else', v = at(n[i], armed || arm); if (arm) d = Math.max(d, v); else far = farArm(n[i]) }
+      const share = armed * (missArm(n, NONE) === 'else' ? 1 : n.some(asksAll) ? 1 - (1 - often) ** lanes : often)
+      for (let i = 1; i < n.length; i++) if (isArr(n[i]) && n[i][0] !== far) { const arm = n[i][0] === 'then' || n[i][0] === 'else', v = at(n[i], arm ? share : armed); if (arm) d = Math.max(d, v); else far = farArm(n[i]) }
       return d
     }
     let last = none, d = none
     for (let i = 1; i < n.length; i++) { last = at(n[i], armed); d = Math.max(d, last) }
     return op === 'call' ? d + (own(CALLS, n[1]) ?? CALL) : op === 'select' ? d + 1 : typeof op !== 'string' || !op.includes('.') ? last : d + latencyOf(op)
   }
-  const round = () => { for (const s of nodes) at(s, false); return new Map(depth) }
+  const round = () => {
+    nth = 0
+    for (const s of nodes) at(s, 1)
+    for (const [name, step] of by) words.set(name, step == null ? [0, ++fresh, 1] : summed(words.get(name) ?? [0, name, 1], [step * lanes], 1))
+    return new Map(depth)
+  }
   round()
   const from = round()
   round()
@@ -332,7 +415,8 @@ function chain(nodes) {
  *  lose on the one it has to make up on the others. */
 const between = (f) => { const a = f(NEVER), b = f(SOME), c = f(ANY); return a === b && b === c ? a : Math.cbrt(a * b * c) }
 const tasks = (nodes, lanes, by) => between(often => cycles(nodes, often, lanes, by) + LOOP)
-const time = (nodes, lanes, by) => { const wait = chain(nodes); return between(often => Math.max(cycles(nodes, often, lanes, by) + LOOP, wait)) }
+const over = (nodes, lanes, by) => (often) => Math.max(cycles(nodes, often, lanes, by) + LOOP, chain(nodes, often, lanes, by))
+const time = (nodes, lanes, by) => between(over(nodes, lanes, by))
 
 /** What a pass costs where a strip of `lanes` passes runs `lifted`. (`by`, here and below: the counters.) */
 export const stripCost = (lifted, lanes, by) => time(lifted, lanes, by) / lanes
@@ -345,6 +429,20 @@ export const saving = (body, lifted, lanes, by) => time(body, 1, by) - stripCost
 const GAIN = 0.95
 /** Whether `lifted`, `lanes` passes of `body` at a time, is the cheaper: where not, its lowering declines. */
 export const isProfitable = (body, lifted, lanes, by) => stripCost(lifted, lanes, by) < time(body, 1, by) * GAIN
+// What a strip that ends in its passes one by one has to save: most of what it holds is the loop's own work over again,
+// for each pass, a run of a few passes has none of its strips, and what the lanes hand them goes through a register at a
+// time. (On an Apple M4, by what the model puts them at: a scattered store of a root at 0.55 ran 0.60 to 0.64 of the
+// loop's time, weights added to bins at 0.62 ran 0.73 to 0.80, two calls and a blend of one element at 0.86 ran 0.50, a
+// recurrence fed by a sine at 0.86 ran 1.0 to 1.09, the last index a test took at 0.87 ran 1.0, elements a test takes
+// gathered at 0.90 ran 0.83 to 1.11.) And it saves over no data what it loses over other: where the arms are most of a
+// pass and every pass takes them, the lanes hand them all they made and are only in their way (a hairline of 2 or 3
+// points inside its image 1.2, buddhabrot's orbits of a few points each 1.15).
+const APART_GAIN = 0.88
+/** Whether `lifted` is, its passes' own work past the lanes in it. */
+export const isWorthTail = (body, lifted, lanes, by) => {
+  const own = over(body, 1, by), strip = over(lifted, lanes, by)
+  return [NEVER, SOME, ANY].every(often => strip(often) <= own(often) * lanes) && between(strip) / lanes < between(own) * APART_GAIN
+}
 /** Whether a lift of the whole of `loop` at `cost` a pass is cheaper than its pass with the loops inside it lifted, each
  *  at its own. */
 export const beatsInner = (loop, cost) => cost < time(loop.slice(2), 1, NONE) * GAIN
