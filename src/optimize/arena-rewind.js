@@ -133,7 +133,8 @@ const DECLS = ['export', 'import', 'type', 'param', 'result', 'local']
 // miss, which strands nothing. The count a collection's ordering leaves for
 // its caller (`__coll_order_n`, module/core.js) is a number read at once, as
 // are the bucket and the hash a table's probe leaves for the insert after it
-// (`__find_b`, `__find_h`, collection/ordered.js genOrdFind): counted as
+// (`__find_b`, `__find_h`, collection/ordered.js genOrdFind) and the index a
+// cursor's step leaves for its walk (`__coll_i`, genCollStep): counted as
 // escapes, every lookup of a Map a flag's reader reached set the flag to zero.
 // Scratch of one call of the runtime, set anew before it is read: the JSON
 // writer's buffer, position and depth and the parser's input and cursor
@@ -142,7 +143,7 @@ const DECLS = ['export', 'import', 'type', 'param', 'result', 'local']
 // (`__closure_spill`, module/function.js). Numbers the runtime keeps: the
 // random generator's state, a regex's last index and its groups' bounds.
 const HEAP_GLOBALS = new Set(['$__heap', '$__heap_end', '$__heap_end64', '$__heap_start', '$__heap_reset', '$__jz_last_err_bits', '$__seq',
-  '$__ic_found_slot', '$__ic_found_hi', '$__dyn_get_cache_off', '$__dyn_get_cache_props', '$__enumc_epoch', '$__coll_order_n', '$__find_b', '$__find_h', '$__esc', '$__base', '$__esc_low',
+  '$__ic_found_slot', '$__ic_found_hi', '$__dyn_get_cache_off', '$__dyn_get_cache_props', '$__enumc_epoch', '$__coll_order_n', '$__find_b', '$__find_h', '$__coll_i', '$__esc', '$__base', '$__esc_low',
   '$__jbuf', '$__jstack', '$__jscap', '$__jpos', '$__jcap', '$__jgap', '$__jgaplen', '$__jdepth', '$__jsp', '$__jpstr', '$__jplen', '$__jppos', '$__jp_err',
   '$__closure_spill', '$math.rng_state', '$math.rng_seeded',
   '$__roots', '$__rootn', '$__root_hi', '$__root_lost', '$__root_held', '$__rootl', '$__ink', '$__r_mark', '$__r_top', '$__r_bits', '$__r_sp', '$__r_lim', '$__r_end', '$__ibase', '$__gc_epoch', '$__esc_held',
@@ -809,7 +810,7 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
   // the function around it may escape elsewhere (a dispatch through a table
   // before the loop) without touching what the iterations free. An iteration
   // restores outright: nothing it runs may lower the flag.
-  const tableFlags = foreign !== undefined || [...table].some(t => info.get(t)?.tapeFlag)
+  const tableFlags = foreign !== undefined || [...table].some(t => info.get(t)?.loopFlag)
   const tapeUnsafeIn = (rec, id) => {
     let why = null
     walk(id, (n) => {
@@ -817,7 +818,7 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
       const op = T.op[n]
       if (op === GLOBAL_SET) { const g = text(T.a[n]); if (g === '$__esc') { if (!clearsFlag(n) && !takesLow(n)) why = 'lowers the flag' } else if (!strandsNothing(g)) why = 'global.set ' + g }
       else if (callsRef(op)) why = opText(n)
-      else if (callsTable(op)) { if (rec.resolved ? rec.targets.some(t => info.get(t).tapeFlag) : tableFlags) why = opText(n) }
+      else if (callsTable(op)) { if (rec.resolved ? rec.targets.some(t => info.get(t).loopFlag) : tableFlags) why = opText(n) }
       else if (callsDirect(op)) {
         const callee = text(T.a[n])
         if (LOWERS.has(callee)) { why = 'lowers the flag'; return }

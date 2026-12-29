@@ -773,14 +773,14 @@ function census(scopeView, roots, declRoots, params, typedParams = NO_NAMES, con
   // it is made (link reads it off the runtime's text), so a frame waits for the flag; a loop's rounds
   // cannot be given back without a look at the table, which a compaction takes.
   const filed = (why) => { if (!conditional) return verdict(why); out.flagged = true; out.siteWhy ??= why }
-  // Whether the member `key` of storage made here, a name or (`computed`) an expression, stands in that table. An array's
-  // under a Number does where the number is no index (`index`: the store writes an element, by the summary or by the loop).
+  // Whether the member `key` of storage made here, a name or (`computed`) an expression, stands in that table. Under what is
+  // no Number (`undefined` spells one too) it does, and an array's under a Number that is no index (`index`: the store writes
+  // an element, by the summary or by the loop). Older storage that takes one grows (`store`), but a typed array does not.
   const beside = (recv, key, computed, index = false) => {
     recv = receiverOf(recv)
-    if (!madeNow(recv)) return false
     const k = recvKind(recv), t = k == null ? K.ANY : tagOf(core(k))
-    if (t === K.HASH) return false
-    if (computed && t !== K.OBJECT) { const k = view?.kindOfExpr(key) ?? -1; return mayName(k) || t !== K.TYPED && !index && hasTag(k, K.NUMBER) }
+    if (t === K.HASH || !madeNow(recv) && !(computed && t === K.TYPED)) return false
+    if (computed && t !== K.OBJECT) return tagsOf(view?.kindOfExpr(key) ?? -1) !== bitOf(K.NUMBER) || t !== K.TYPED && !index
     return computed || key !== 'length' && !fixedSlot(view, recv, key)
   }
   const anyHeap = (list) => list.some(v => mayCarryFreshHeap(view, v))
