@@ -247,8 +247,9 @@ test('branchWraps: a neighbourhood on a torus folds by branches at speed', () =>
   const body = (optimize, name) => { const s = String(compile(src, { wat: true, optimize })), at = s.indexOf(`(func $${name}`); return s.slice(at, s.indexOf('\n  (func ', at + 5)) }
   // (a select whose first operand adds or subtracts: the fold's, whatever the copies of the loop named its local)
   const folded = (text) => /\(select\s+\((?:i32|i64|f64)\.(?:add|sub)\s/.test(text)
-  ok(!folded(body('speed', 'torus')), 'the torus folds by branches at speed')
-  ok(folded(body({ level: 'speed', branchWraps: false }, 'torus')), 'branchWraps: false keeps the selects')
+  // (the loop as written: in lanes a wrap is a choice of theirs, at 0.63 to 0.94 of its time on an Apple M4)
+  ok(!folded(body({ level: 'speed', simd: false }, 'torus')), 'the torus folds by branches at speed')
+  ok(folded(body({ level: 'speed', simd: false, branchWraps: false }, 'torus')), 'branchWraps: false keeps the selects')
   ok(/\(select/.test(body('speed', 'border')), 'a border\'s clamp keeps its selects')
 })
 

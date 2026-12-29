@@ -40,6 +40,10 @@ const extremes = (a, b, f) => {
   return p.some(x => x !== x) ? null : [Math.min(...p), Math.max(...p)]
 }
 
+/** `to`, the load `from` written again: the numbers its element holds, where the summary bounds them
+ *  (module/array.js numHullOf), are still what it says. */
+export const hulled = (from, to) => { if (from.numHull) to.numHull = from.numHull; return to }
+
 export const constValue = (n) => {
   if (!isArr(n) || !(n[0] === 'f64.const' || n[0] === 'f32.const' || n[0] === 'i32.const')) return null
   return n[0] === 'i32.const' ? constNum(n) : immediate('f64.const', n[1])
@@ -88,7 +92,7 @@ export const asCells = (n) => {
   const order = n.length === 3 && (cellOf(n[1]) || cellOf(n[2])) ? CELL_ORDER[n[0]] : null, a = order && numberOf(n[1]), b = a && numberOf(n[2])
   if (b) return [order, asCells(a), asCells(b)]
   const out = n.map(asCells)
-  return out.some((c, i) => c !== n[i]) ? out : n
+  return out.some((c, i) => c !== n[i]) ? hulled(n, out) : n
 }
 /** A choice as `[then, else, condition]`, a `select` or an `if` of values, or null. */
 export const choiceOf = (e) => !isArr(e) ? null : e[0] === 'select' && e.length === 4 ? [e[1], e[2], e[3]]
@@ -174,6 +178,7 @@ export function facts({ defs, still }, types, consts, count = () => null) {
     if (c != null) return c === c ? span(c, c, Number.isInteger(c)) : null
     if (op.endsWith('.const')) return null
     if (LOADED[op]) return span(...LOADED[op])
+    if (e.numHull) return span(e.numHull.lo, e.numHull.hi, !!e.numHull.int, !!e.numHull.raw)
     if (op === 'local.get') {
       const x = find(e[1], v)
       if (x) return rangeOfCell(x)
@@ -358,7 +363,7 @@ export function settled(list, F, from, outside) {
     }
     let out = null
     for (let i = 1; i < e.length; i++) { const x = made(e[i], v); if (x !== e[i]) (out ??= e.slice())[i] = x }
-    if (out && from.has(e)) from.set(out, from.get(e))
+    if (out && from.has(e)) from.set(hulled(e, out), from.get(e))
     const n = out ?? e, op = n[0]
     if (COMPARE.test(op) || op === 'i32.eqz') { const d = decided(n, v); return d == null ? n : i32(d ? 1 : 0) }
     if (op === 'f64.copysign' && above(n[1], v) && above(n[2], v)) return n[1]

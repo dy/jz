@@ -25,7 +25,7 @@ import { cloneNode, nodeEqual, nodeKey, walkAst } from '../../ast.js'
 import { byCounter, difference, index, termsKey } from '../address.js'
 import { f32Const, scaled } from '../float32.js'
 import { constNum, hasSideEffect, isI32Const, isLocalGet, laneAccess } from './addr-model.js'
-import { PACK, UNZIP, farArm, isLighter, saving, isProfitable, isZero, rare, stripCost } from './cost-model.js'
+import { PACK, SHORT, UNZIP, farArm, isLighter, isWorthRun, saving, isProfitable, isZero, rare, runCost, stripCost } from './cost-model.js'
 import { flatten } from './flat.js'
 import { NEUTRAL, foldsOf, neutral } from './folds.js'
 import { matchCanonSelect, matchMagnitude } from './idioms.js'
@@ -33,7 +33,7 @@ import { LOAD_OPS, PPC_CALL2, STORE_OPS } from './lane-tables.js'
 import { refusedFor, vecState } from './state.js'
 import { isArr } from './node-utils.js'
 import { READS, simdBound, simdLoop, stripOpen } from './scaffold.js'
-import { ANY, COMPARE, FLIP, I32_MAX, I32_MIN, SUM, asCells, bare, choiceOf, constValue, conversion, facts, fits, localsOf, settled, span, union } from './values.js'
+import { ANY, COMPARE, FLIP, I32_MAX, I32_MIN, SUM, asCells, bare, choiceOf, constValue, conversion, facts, fits, hulled, localsOf, settled, span, union } from './values.js'
 
 // ---- Lanes ----
 
@@ -231,7 +231,7 @@ function placesOf(list, locals, bl) {
  */
 function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial, folding, inOrder, { apart, stop, mirrored }) {
   const { sets, defs, moves, still, places, registers } = at, iv = bl.incVar
-  const { cell, guardOf, guarding, bind, typeOf, invariant, rangeOfCell, wide, range, truncated, under, truth } = F
+  const { cell, guardOf, guarding, bind, typeOf, invariant, rangeOfCell, wide, range, truncated, under, whole53, truth } = F
   const find = (name, v = env) => F.find(name, v), exact = (e, v = env) => F.exact(e, v)
   const decls = [], init = [], land = [], top = ['__seq__'], late = ['__seq__'], truncs = new Map(), arms = []
   let out = top, env = null, over = false
@@ -329,7 +329,7 @@ function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial,
   }
   const passAt = (n, L) => !L || !isArr(n) ? n : n[0] !== 'local.get' || !moves(n[1]) ? n.map(c => passAt(c, L))
     : ['i32.add', n, n[1] === iv ? i32(L) : laneStep((bl.ivs ?? []).find(k => k.name === n[1]).step, L)]
-  const scalar = (p, L) => p.kind === 'each' ? [p.op, ...(p.off ? [`offset=${p.off}`] : []), cloneNode(passAt(p.at, L))] : [p.op, ...operands(p, p.c * L)]
+  const scalar = (p, L) => hulled(p.node, p.kind === 'each' ? [p.op, ...(p.off ? [`offset=${p.off}`] : []), cloneNode(passAt(p.at, L))] : [p.op, ...operands(p, p.c * L)])
   // By how much an address steps from a pass to the next, an invariant, or null (0 where it does not)
   const stepOf = (n) => {
     if (still(n)) return i32(0)
@@ -527,7 +527,7 @@ function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial,
     if (LOAD_OPS[op]) {
       // (an address of its own is a tree of its own: one read in it stands where `operands` will find it)
       const p = places.get(e), at = guardOf(env) ? null : p.kind === 'each' ? ofPass(p.at, k) : cloneNode(p.at)
-      return !at ? null : p.kind === 'each' || p.kind === 'still' ? [op, ...(p.off ? [`offset=${p.off}`] : []), at] : [op, ...operands(p, p.c * k)]
+      return !at ? null : hulled(e, p.kind === 'each' || p.kind === 'still' ? [op, ...(p.off ? [`offset=${p.off}`] : []), at] : [op, ...operands(p, p.c * k)])
     }
     // (an address its test keeps in the array, past the test)
     const past = op === 'select' ? met.find(t => nodeEqual(t.c, e[3])) : null
@@ -1294,8 +1294,10 @@ function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial,
       const none = [`${SHAPE[type]}.splat`, neutral(type, op)], v = masked(value(x, type), guard, type, none)
       return !!v && gather(fold, type, none, op === 'add' || op === 'mul' ? `${SHAPE[type]}.${minus ? 'sub' : op}` : 'v128.' + op, v, { L: type })
     }
-    // A Number's sum of words is a word's, in lanes no sum of them overflows: the same where every sum of the loop's is exact.
-    const sign = type === 'f64' && op === 'add' && filled('i32') ? wordly(x) : null
+    // A Number's sum of words is a word's, in lanes no sum of them overflows: the same where every sum of the loop's is
+    // exact, as none is from a fraction.
+    const sums = type === 'f64' && op === 'add' && (fold.start == null || Number.isInteger(fold.start))
+    const sign = sums && filled('i32') ? wordly(x) : null
     if (sign) {
       const s = sign === 's' ? summed(x, guard) : lanesUp(masked(value(x, 'i32'), guard, 'i32', zero()))
       if (!s) return false
@@ -1305,6 +1307,14 @@ function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial,
         : hold(s.parts).map(p => ['i64x2.add', [`i64x2.extend_low_i32x4_${S}`, p], [`i64x2.extend_high_i32x4_${S}`, cloneNode(p)]]), { L: 'i64', of: 's' })
     }
     if (!filled(type)) return false
+    // (whole Numbers in their own lanes: a sum of them rounds in no order)
+    const whole = sums && inOrder ? range(x, env) : null
+    if (whole53(whole)) {
+      const none = ['f64x2.splat', ['f64.const', '-0']], v = masked(value(x, type), guard, type, none)
+      if (!v) return false
+      exactly.push({ fold, most: Math.max(1, Math.abs(whole.lo), Math.abs(whole.hi)) })
+      return gather(fold, type, none, `f64x2.${minus ? 'sub' : 'add'}`, v, { L: type })
+    }
     const none = [`${SHAPE[type]}.splat`, op === 'add' ? [type + '.const', '-0'] : neutral(type, op)], v = masked(value(x, type), guard, type, inOrder ? none : op === 'add' ? zero() : none)
     if (!v) return false
     if (inOrder) { ordered.push({ fold, minus, v: hold(v) }); return true }
@@ -1689,9 +1699,9 @@ const standing = (bl) => {
  * The lift of a loop whose passes are independent, the scaffold `bl` (scaffold.js), or null. What a
  * pass leaves in a local is its own, but for a flag (`if (…) found = 1`, landed past the strips) and
  * a value every pass sets, which the loop as written lands, the last pass left to it. `trips`: the most
- * passes an entry runs, where that is known.
+ * passes an entry runs, where that is known. `starts(name)`: the constant a local holds as the loop is entered, or null.
  */
-export function tryMap(loop, fnLocals, fresh, { pure = null, consts = null, singles = () => NONE, count = undefined, wide = false, trips = null } = {}) {
+export function tryMap(loop, fnLocals, fresh, { pure = null, consts = null, singles = () => NONE, count = undefined, wide = false, trips = null, starts = () => null } = {}) {
   if (!loop || loop.hasGlobalSet || !steady(loop.bound, loop.writes)) return null
   const [ahead, bl] = standing(loop)
   const types = new Map(fnLocals), from = new Map(), flat = flatten(bl.body.map(asCells), types, fresh, pure, from)
@@ -1711,7 +1721,10 @@ export function tryMap(loop, fnLocals, fresh, { pure = null, consts = null, sing
     else return null
   }
   const folding = carried.size ? foldsOf(list, carried, types, bl.outsideReads) : null, { folds } = folding ?? { folds: new Map() }
-  for (const name of folds.keys()) carried.delete(name)
+  for (const [name, fold] of folds) {
+    carried.delete(name)
+    fold.start = starts(name)
+  }
   const serial = carried.size ? serialOf(list, carried, at) : null
   if (carried.size && !serial) return refusedFor('carried')
   const stores = [...at.places.values()].some(p => p.store)
@@ -1728,6 +1741,7 @@ export function tryMap(loop, fnLocals, fresh, { pure = null, consts = null, sing
   const ways = [{}]
   if ([...at.places.values()].some(p => p.kind === 'each')) { ways.push({ apart: true }); if (!stores && !flags.size && !serial) ways.push({ apart: true, stop: true }) }
   const F = facts(at, types, consts, count)
+  const short = trips != null && trips <= SHORT
   const stripsOf = (N) => {
     let best = null
     for (const inOrder of orders) for (const own of ways) {
@@ -1737,17 +1751,18 @@ export function tryMap(loop, fnLocals, fresh, { pure = null, consts = null, sing
       const cost = stripCost(s.body, N) * (rounds && !inOrder && !s.exactly.length ? 4 / 3 : 1) * (how.stop ? ONE_TEST : 1)
       if (!best || cost < best.cost) best = { N, s, cost }
     }
+    if (best && short) best.cost = runCost(list, best.s.body, N, [...best.s.init, ...best.s.land], trips)
     return best
   }
   // (every element read back to front, and nothing but folds that take them in any order)
   if (!stores && !serial && [...at.places.values()].every(p => p.kind === 'back' || p.kind === 'still') && [...at.places.values()].some(p => p.kind === 'back')) ways[0].mirrored = true
-  const paysOff = ({ N, s }) => (s.ordered ? isLighter : isProfitable)(list, s.body, N)
+  const paysOff = ({ N, s, cost }) => (s.ordered ? isLighter : isProfitable)(list, s.body, N) && (!short || isWorthRun(list, cost))
   let best = null
   const tried = new Map()
   for (let N = 2, last = Math.min(trips ?? 16, folds.size && wide ? Math.max(most, Math.min(16, 4 * most)) : most); N <= last; N *= 2) {
     const one = stripsOf(N)
     // (a core with more units than the model's waits for a float's own chain sooner: more accumulators at the same cost)
-    if (one && (!best || one.cost < best.cost * (!folds.size || !wide ? 0.9 : rounds ? 0.98 : 0.95))) best = one
+    if (one && (!best || one.cost < best.cost * (short ? 1 : !folds.size || !wide ? 0.9 : rounds ? 0.98 : 0.95))) best = one
     if (one) tried.set(N, one)
     if (!best && !folds.size) return null
   }
@@ -1775,7 +1790,7 @@ export function tryMap(loop, fnLocals, fresh, { pure = null, consts = null, sing
   }
   // What a wide strip leaves of a row, and a short row whole, in strips a quarter as wide, where that is worth
   // accumulators of their own
-  const rest = folds.size && wide && best.N > 4 ? tried.get(best.N / 4) : null
+  const rest = folds.size && wide && !short && best.N > 4 ? tried.get(best.N / 4) : null
   const strips = [...run(best), ...rest && paysOff(rest) && (best.N - rest.N) / 2 * saving(list, rest.s.body, rest.N) > APART ? run(rest) : []]
   // (the pass at the row's near end, whose own neighbour is the far one, runs as written)
   const first = peel.left ? [['if', ['i32.lt_s', get(iv), cloneNode(bl.bound)], ['then', ...loop.body.map(cloneNode), ...bl.loopNode.slice(bl.incIdx, bl.endIdx).map(cloneNode)]]] : []

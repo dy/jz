@@ -1134,7 +1134,10 @@ export const wholeSum = () => { let s = 0; for (let i = 0; i < N; i++) s += wf[i
   const THROW = '$__throw_property_nullish'
   ok(/v128\.load/.test(funcWat(text, 'sum')) && /v128\.load/.test(funcWat(text, 'sumNul')), 'the sum in lanes at speed, from a binding that starts undefined or null')
   is(inLoops('gather').join(' '), '', 'the gather calls nothing in its loop at speed')
-  ok(!/f64\.eq|f64\.trunc/.test(funcWat(text, 'gather')), 'and reads its index as the word it is')
+  // (in its loops: ahead of them a Number's sum is asked whether it is whole, its words' lanes add as words)
+  const gathers = []
+  walk(parseWat(funcWat(text, 'gather')), n => { if (n[0] === 'loop') gathers.push(JSON.stringify(n)) })
+  ok(gathers.length > 0 && !gathers.some(l => /f64\.eq|f64\.trunc/.test(l)), 'and reads its index as the word it is')
   ok(!inLoops('sum').includes(THROW) && !inLoops('rows').includes(THROW), 'the name is tested ahead of the loops')
   ok(inLoops('tried').includes(THROW) && inLoops('called').includes(THROW), 'and in the loop where a pass can be seen ahead of the test')
   // (the base a read follows, its array's forwarding word, is read ahead of the loop with the test: level 2 has no lanes to say so)

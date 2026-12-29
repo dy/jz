@@ -381,7 +381,7 @@ test('LICM (watr): speed tier hoists post-inline invariants via watr licm', () =
   is(loopCount(fn, n => n[0] === 'f64.max'), 0, 'its computation is outside every loop copy, regardless of local reuse')
   const probe = operationCounter(parse(src, 'speed'), 'f64.max', Math.max)
   for (const n of [4, 4, 0, 3.5, -Infinity, NaN, 4])
-    ok(probe('f', 9, n).calls <= 1, `only the selected path computes the invariant for n=${n}`)
+    ok(probe('f', 9, n).calls <= 3, `each loop run computes the invariant once, the strips, the short strips and the loop as written, for n=${n}`)
   // Bit-exact: licm on === off across invariant-max branches and the zero-trip loop.
   const on = jz(src, { optimize: 'speed' }).exports.f
   const off = jz(src, { optimize: { level: 'speed', watrLicm: false } }).exports.f
@@ -822,9 +822,13 @@ test('LICM: nested-loop invariant arithmetic is hoisted (V8 wasm under-hoists it
   const innermost = []
   walk(parseWat(wat), n => { if (n[0] === 'loop' && count(n, x => x[0] === 'loop') === 1) innermost.push(n) })
   ok(innermost.length > 0 && innermost.every(n => count(n, x => x[0] === 'f64.mul') === 0), '(a-b)*3.5 is outside every inner-loop copy')
-  const probe = operationCounter(parseWat(wat), 'f64.mul', (a, b) => a * b)
-  for (const [n, m] of [[4, 5], [4, 5], [0, 3], [2, 0], [3, 2.5], [2, -Infinity], [4, 5]])
-    ok(probe('f', 2, 0.5, n, m).calls <= Math.max(1, n), `at most one invariant computation per outer iteration (${n}, ${m})`)
+  // (a product by 3.5: the strips' own test multiplies by the counter's range)
+  let products = 0
+  const probe = operationCounter(parseWat(wat), 'f64.mul', (a, b) => { if (a === 3.5 || b === 3.5) products++; return a * b })
+  for (const [n, m] of [[4, 5], [4, 5], [0, 3], [2, 0], [3, 2.5], [2, -Infinity], [4, 5]]) {
+    products = 0; probe('f', 2, 0.5, n, m)
+    ok(products <= Math.max(1, n), `at most one invariant computation per outer iteration (${n}, ${m}): ${products}`)
+  }
   // Bit-exact: hoisting must not change the result.
   const { f } = run(`export let f = (a, b, n, m) => { let s = 0; for (let i=0;i<n;i++) for (let j=0;j<m;j++) s = s + (a-b)*3.5 + j; return s }`)
   const js = (a, b, n, mm) => { let s = 0; for (let i=0;i<n;i++) for (let j=0;j<mm;j++) s = s + (a-b)*3.5 + j; return s }

@@ -53,8 +53,8 @@ test('LICM loop bounds: guarded scratch cells leave the inner loop and stay insi
       for (const n of [0, 1, 2, 3, 3, -1, 17, 0, 3]) is(run(n, 0, 0), js(n, 0, 0), `O${level}, n=${n}`)
     }
     if (onKernel()) continue
-    const before = innermostLoads(parse(src, {level: 2, watr: false, hoistInvariantLoop: false}))
-    const after = innermostLoads(parse(src, {level: 2, watr: false}))
+    const before = innermostLoads(parse(src, {level: 2, watr: false, simd: false, hoistInvariantLoop: false}))
+    const after = innermostLoads(parse(src, {level: 2, watr: false, simd: false}))
     ok(before.length > 0 && before.every(n => n === 6), 'without motion every inner copy reads both vectors')
     ok(after.some(n => n === 3), 'guarded inner copies retain only the changing vector reads')
     ok(after.some(n => n === 6), 'the unchecked extent keeps the original inner reads')

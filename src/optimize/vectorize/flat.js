@@ -16,6 +16,7 @@ import { findBodyStart } from '../../ir.js'
 import { inlinePureCallExpr } from './inline-pure.js'
 import { LOAD_OPS, PPC_CALL2, STORE_OPS } from './lane-tables.js'
 import { isArr } from './node-utils.js'
+import { hulled } from './values.js'
 
 // operators a pass of independent iterations may hold: arithmetic, reads, choices
 const VALUE = /^(?:(?:i32|i64|f32|f64)\.(?!store|atomic)\w+|global\.get|local\.get|select|memory\.size)$/
@@ -59,7 +60,7 @@ export function flatten(body, types, fresh, pure = null, from = new Map()) {
       if (v == null) return null
       out.push(v)
     }
-    if (LOAD_OPS[op]) from.set(out, [e])
+    if (LOAD_OPS[op]) from.set(hulled(e, out), [e])
     return out
   }
   const read = (name, seen) => { seen.push(name); return ['local.get', name] }

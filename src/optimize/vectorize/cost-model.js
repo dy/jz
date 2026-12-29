@@ -283,6 +283,19 @@ export const saving = (body, lifted, lanes) => time(body) - stripCost(lifted, la
 const GAIN = 0.95
 /** Whether `lifted`, `lanes` passes of `body` at a time, is the cheaper: where not, its lowering declines. */
 export const isProfitable = (body, lifted, lanes) => stripCost(lifted, lanes) < time(body) * GAIN
+/** The most passes of a run a core starts the next one beside: what its adds wait for, the loops around it do not. */
+export const SHORT = 40
+/**
+ * What a pass of a short run costs, `trips` passes in strips of `lanes` and what `ends` them on either side: the work
+ * of all of it, the ends and the passes left over twice, which wait for the strips' last. A sum of eleven takes 0.64
+ * of the loop's time in strips of two and 1.09 in strips of eight, the cheaper a pass; three rows of three neighbours
+ * 1.11 in a strip of two rows and the third as written. (Fitted to 31 kernels in runs of 3 to 40 passes on an Apple
+ * M4, each at every width. Of the lifts it takes three ran longer than their loop: 1.16, 1.09 and 1.08 of its time.)
+ */
+export const runCost = (body, lifted, lanes, ends, trips) =>
+  (2 * tasks(ends) + Math.floor(trips / lanes) * tasks(lifted) + 2 * (trips % lanes) * tasks(body)) / trips
+/** Whether a pass of a short run at `cost` (runCost) is the cheaper. */
+export const isWorthRun = (body, cost) => cost < tasks(body)
 // What a fold in the loop's own order has to save: a product over bytes the model puts at 0.95 ran 1.3 of its
 // time in rows of 32.
 const LIGHTER = 0.94

@@ -186,7 +186,7 @@ test('audit: cursor guards join offsets and retain negative-offset checks', () =
     // Keep integral-loop specialization off; counted-loop canonicalization still
     // has a word cursor copy and its original Number loop as the fallback.
     // (the loops as written, not in rounds: a round reads a cursor's elements four times over)
-    const wat = funcWat(compile(src, { optimize: { level: 'speed', watr: false, versionIntegralLoops: false, unrollRounds: false }, wat: true }), 'scan')
+    const wat = funcWat(compile(src, { optimize: { level: 'speed', watr: false, simd: false, versionIntegralLoops: false, unrollRounds: false }, wat: true }), 'scan')
     ok(wat.length > 0, 'inspect cursor extents before backend inlining')
     // Number-bound rounding can precede the range guard. Inspect the guarded
     // loop's full extent test, wherever its word copy is nested.
@@ -387,7 +387,8 @@ test('audit: proven typed element bounds survive scalar locals and cached reads'
       is(wasm.run(n), js.run(n), `${optimize}: bounded elements, ${n} iterations`)
   }
   if (!onKernel()) {
-    const wat = compile(src, { optimize: 'speed', wat: true })
+    // (as written: in lanes the squares are a vector's products, and a sum of words asks whether it stays exact)
+    const wat = compile(src, { optimize: { level: 'speed', simd: false }, wat: true })
     ok(wat.includes('i32.mul') && !wat.includes('f64.mul'),
       'bounded squares use integer multiplication, including after helper inlining')
   }

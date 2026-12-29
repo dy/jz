@@ -797,13 +797,13 @@ test('recordGlobalRep: module-level Float64Array enables SIMD in consumers', () 
   // Module-level `const buf = new Float64Array(...)` is recorded by
   // recordGlobalRep into ctx.scope.globalTypedElem.
   const wat = compile(`
-    const buf = new Float64Array([1, 2, 3, 4])
+    const buf = new Float64Array(64)
     export const sum = () => {
       let s = 0
       for (let i = 0; i < buf.length; i++) s = s + buf[i]
       return s | 0
     }
-  `, { wat: true, optimize: { level: 2, relaxedFloat: true } })   // (the float sum's lane lift, relaxedFloat's, is the probe; at level 2: the default unrolls four trips)
+  `, { wat: true, optimize: { level: 2, relaxedFloat: true } })   // (the float sum's lane lift, relaxedFloat's, is the probe)
   ok(/v128\.load\b/.test(wat), 'expected SIMD over module-level typed buf')
   is(count(wat, /\$__length\b/g), 0, 'no poly length over typed global')
 })
@@ -1246,7 +1246,7 @@ test('addFitsI32 keeps the i32.add/i32.sub fast path when the sum is genuinely r
   // The guarded counter stays a word.
   const watLoop = compile(
     'export let f = (n) => { let i = 0, s = 0; while (i < n) { s = s + i; i = i + 1 } return s | 0 }',
-    { wat: true, optimize: 2 })
+    { wat: true, optimize: { level: 2, simd: false } })
   const fnL = funcWat(watLoop, 'f')
   let fastLoop
   walk(parseWat(watLoop), n => { if (!fastLoop && n[0] === 'loop') fastLoop = JSON.stringify(n) })

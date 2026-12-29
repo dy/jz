@@ -43,6 +43,7 @@ import { passCost } from './cost-model.js'
 import { STORE_OPS } from './lane-tables.js'
 import { armVectorizer, disarmVectorizer, vecState } from './state.js'
 import { tryMap } from './superword.js'
+import { constValue } from './values.js'
 import { singleLocals } from '../float32.js'
 import { irSize } from '../../growth.js'
 import { tryStrengthReduceIV } from './strength-reduce.js'
@@ -365,7 +366,22 @@ export function vectorizeLaneLocal(fn, opts = {}) {
       }
       take('tryDivergentEscapeVectorize', tryDivergentEscapeVectorize(node, fnLocals, freshIdRef, op))
       take('tryMemCopyFill', of(tryMemCopyFill(bl, fnLocals, freshIdRef)))
-      const map = (over) => tryMap(over, fnLocals, freshIdRef, { pure: pureFuncMap, consts: constLocals, singles: () => singles ??= singleLocals(fn), count: () => countOf(desc, bl, here), wide: multiAcc, trips })
+      // The constant a local holds as the loop is entered, or null: the last set of it on the way there, or the zero
+      // a local of the function starts at.
+      const starts = (name) => {
+        for (let d = here.length - 1; d >= 0; d--) {
+          const [list, at] = here[d]
+          for (let i = at - 1; i > 0; i--) {
+            const s = list[i]
+            if (!isArr(s)) continue
+            if (s[1] === name && (s[0] === 'local.set' || s[0] === 'local')) return s[0] === 'local' ? 0 : constValue(s[2])
+            if (writtenLocals(s).has(name)) return null
+          }
+          if (list[0] === 'loop') return null
+        }
+        return null
+      }
+      const map = (over) => tryMap(over, fnLocals, freshIdRef, { pure: pureFuncMap, consts: constLocals, singles: () => singles ??= singleLocals(fn), count: () => countOf(desc, bl, here), wide: multiAcc, trips, starts })
       take('tryMap', of(map(getBlRun())))
       const loose = getBlLoose(), channels = channelScan(loose)
       if (channels && blurMP) take('tryBlurMultiPixel', tryBlurMultiPixel(node, fnLocals, freshIdRef, loose, channels))

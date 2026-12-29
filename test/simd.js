@@ -1543,7 +1543,7 @@ test('SIMD - a float sum of reads at an index the data gives runs in lanes', () 
   }
   if (onKernel()) return
   // (two sums, of the products' lanes: a sum of products in the loop's order may take its products in lanes, not its adds)
-  const summed = (src, optimize) => /\(f64x2\.add\s*\(local\.get \$\S*__simd_acc/.test(compile(src, { optimize, wat: true }))
+  const summed = (src, optimize) => /\(local\.(?:set|tee) (\$\S+)\s*\(f64x2\.add\s*\(local\.get \1\)/.test(compile(src, { optimize, wat: true }))
   for (const [name, src] of [['proved', proved], ['checked', checked]]) {
     ok(summed(src, 'speed'), `${name}: the gathered elements add up in lanes at speed`)
     ok(!summed(src, { level: 'speed', relaxedFloat: false }), `${name}: not where a float result is JavaScript's`)
@@ -3099,6 +3099,69 @@ const bump = (v) => { calls++; return v }
   }
 })
 
+// A sum of whole Numbers rounds in no order while it stays within 2^53, so its lanes need no relaxed floats: elements
+// the summary bounds (an array one map fills), from a start that is whole, else the loop as written. And a function
+// inlined into a strip finds the locals it never sets at zero, as its call did.
+test('vectorize: a sum of whole Numbers runs in lanes at the levels of exact floats', () => {
+  const src = `const idx = Array.from({ length: 512 }, (_, i) => (i * 3 + 1) % 67)
+export let around = (n) => { let s = 0; for (let i = 0; i < n; i++) s += idx[i & 511]; return s }
+export let less = (n, s) => { const m = Math.min(n | 0, 512); for (let i = 0; i < m; i++) s -= idx[i]; return s }`
+  const want = oracle(src), laned = (optimize, name) => /f64x2\.(?:add|sub)/.test(funcWat(wat(src, { optimize }), name))
+  for (const optimize of ownedLevels(0, 2, 'speed')) {
+    const got = jz(src, { optimize }).exports
+    for (const n of [0, 1, 7, 64, 511]) {
+      is(got.around(n), want.around(n), `around(${n}) at ${optimize}`)
+      for (const s of [0, -0, 0.5, 1e15, 2 ** 53, NaN, -Infinity]) is(got.less(n, s), want.less(n, s), `less(${n}, ${s}) at ${optimize}`)
+    }
+  }
+  for (const name of ['around', 'less']) is(laned(2, name), true, `${name} in lanes at level 2`)
+})
+
+// A run known to be short is weighed whole (cost-model.js runCost): what is set ahead of its strips and landed past
+// them, and the passes they leave. Three rows of three neighbours stay as written, where one strip of two rows and the
+// third alone took 1.11 of the time; a sum of eleven is taken two at a time, 0.64 of it where eight took 1.09.
+test('vectorize: a short run is weighed with its ends and the passes its strips leave', () => {
+  const head = `const A = new Float64Array(256), I = new Int32Array(256), U = new Uint8Array(256)
+for (let i = 0; i < 256; i++) { A[i] = ((i * 37 + 11) % 64) * 0.25 - 3; I[i] = (i * 29 + 5) % 200; U[i] = i * 53 }
+`
+  const bodies = {
+    sum: (T) => `let s = 0; for (let i = 0; i < ${T}; i++) s += A[o + i]; return s`,
+    words: (T) => `let s = 0; for (let i = 0; i < ${T}; i++) s += I[o + i]; return s`,
+    bytes: (T) => `let s = 0.5; for (let i = 0; i < ${T}; i++) s += U[o + i]; return s`,
+    gathered: (T) => `let s = 0; for (let i = 0; i < ${T}; i++) s += A[I[o + i]] * 0.5; return s`,
+    most: (T) => `let m = -100; for (let i = 0; i < ${T}; i++) if (A[o + i] > m) m = A[o + i]; return m`,
+    near: (T) => `const x = o * 0.37, y = o * 0.73, ix = Math.floor(x), iy = Math.floor(y); let m = Infinity
+      for (let j = -1; j < ${T} - 1; j++) for (let i = -1; i <= 1; i++) {
+        const cx = ix + i, cy = iy + j, k = ((cx & 15) * 8 + (cy & 7)) * 2, d = cx + A[k] - x, e = cy + A[k + 1] - y, q = d * d + e * e; if (q < m) m = q } return m`,
+  }
+  const source = (name, T) => head + `export let f = (o) => { ${bodies[name](T)} }`
+  for (const optimize of ownedLevels(2, 'speed')) for (const name in bodies) for (const T of [1, 3, 5, 9, 11, 16, 23, 40, 41]) {
+    const src = source(name, T), got = jz(src, { optimize }).exports.f, want = oracle(src).f
+    for (const o of [0, 3, 77]) is(got(o), want(o), `${name} of ${T} from ${o} at ${optimize}`)
+  }
+  if (!ownedLevels('speed').length) return
+  const body = (name, T) => funcWat(wat(source(name, T), { optimize: 'speed' }), 'f')
+  is(/v128\.load/.test(body('near', 3)), false, 'three rows of three as written')
+  is(/v128\.load/.test(body('near', 24)), true, 'and in lanes where there are more of them')
+  is(/f64x2\.add/.test(body('sum', 11)), true, 'a sum of eleven in lanes')
+})
+
+test('vectorize: a function in a strip starts from locals at zero', () => {
+  const src = `const at = (a, x) => { let h = 0; for (let g = 0; g < 3; g++) h += a[(x + g) & 7] * (g + 1); return h }
+const pick = (x) => { let h = 0; return x > 3 ? (h = x * 2) + h : h - 1 }
+export let f = (n) => {
+  const a = new Uint8Array(8), out = new Float64Array(n)
+  for (let i = 0; i < 8; i++) a[i] = i * 31
+  let s = 0
+  for (let i = 0; i < n; i++) s += at(a, i * 5)
+  for (let i = 0; i < n; i++) out[i] = pick((i * 7) % 6)
+  for (let i = 0; i < n; i++) s = s * 3 % 1009 + out[i]
+  return s
+}`
+  const want = oracle(src).f
+  for (const optimize of ownedLevels(0, 2, 'speed', 'size')) for (const n of [0, 1, 5, 40]) is(jz(src, { optimize }).exports.f(n), want(n), `f(${n}) at ${optimize}`)
+})
+
 // A row the pass around the loop reads, its block found behind its forward word in every pass of the loop
 // (`rows.forEach(r => r.forEach(…))`): the loop stores nothing, so the block is one, found once ahead of the
 // strips and where a pass is known to run. Rows empty, short, and moved by their growth after they were put
@@ -3160,30 +3223,29 @@ for (let i = 0; i < N; i++) { pa.push(((i * 37 + 11) % 64) * 0.25 - 3); ta[i] = 
   }
 })
 
-// An integer element's sum into a Number is left as written: the tier that keeps the loop's order
-// would convert two elements a round and still add them in order, and the loop as written carries
-// its accumulator as an integer (optimize/wide-accumulator.js). Over an Int32Array of 256 the lift
-// ran at 93 ns where the loop runs at 72 (cost-model.js weighs both). The lanes keep what they
-// do work for: a product of two elements, and an f32 element's promotion.
-test('vectorize: an integer element\'s sum into a Number is left to the loop as written', () => {
+// An integer element's sum into a Number that starts at a fraction converts its elements in lanes and
+// adds them in the loop's order, beside whatever else the pass sums: no sum of it is a word's, as one
+// from a whole Number is (superword.js `exact`). Over an Int32Array in rows of 12, 67 and 256 it takes
+// 0.69, 0.80 and 0.88 of the time of the loop as written on an Apple M4.
+test('vectorize: an integer element\'s sum from a fraction converts in lanes', () => {
   const head = `const N = 67
 const ia = new Int32Array(N), ib = new Int32Array(N), ua = new Uint16Array(N), fa = new Float32Array(N)
 for (let i = 0; i < N; i++) { ia[i] = (i * 37 + 11) % 64 - 20; ib[i] = (i * 29 + 5) % 32 - 9; ua[i] = (i * 53 + 7) % 60000; fa[i] = ((i * 37 + 11) % 64) * 0.25 - 3 }
 `
   const LOOP = 'for (let i = 0; i < N; i++)'
-  // [name, body, converted in lanes at level 2]
+  // [name, body, in lanes at level 2 too (null: either, the two as long)]
   const rows = [
-    ['an Int32Array\'s sum', `let s = 0.5; ${LOOP} s += ia[i]; return s`, false],
-    ['a Uint16Array\'s sum into a fraction', `let s = 0.5; ${LOOP} s += ua[i]; return s`, false],
-    ['two sums of integer elements', `let s = 0.5, t = 0.25; ${LOOP} { s += ia[i]; t += ib[i] } return s * 3 + t`, false],
-    ['a sum of products of integer elements', `let s = 0.5; ${LOOP} s += ia[i] * ib[i]; return s`, true],
-    ['a sum of an integer element and a float', `let s = 0.5, t = 0.25; ${LOOP} { s += ia[i]; t += fa[i] * 0.5 } return s * 3 + t`, true],
-    ['an f32 element\'s sum', `let s = 0.5; ${LOOP} s += fa[i]; return s`, true],
+    ['an Int32Array\'s sum', `let s = 0.5; ${LOOP} s += ia[i]; return s`],
+    ['a Uint16Array\'s sum into a fraction', `let s = 0.5; ${LOOP} s += ua[i]; return s`, null],
+    ['two sums of integer elements', `let s = 0.5, t = 0.25; ${LOOP} { s += ia[i]; t += ib[i] } return s * 3 + t`],
+    ['a sum of products of integer elements', `let s = 0.5; ${LOOP} s += ia[i] * ib[i]; return s`],
+    ['a sum of an integer element and a float', `let s = 0.5, t = 0.25; ${LOOP} { s += ia[i]; t += fa[i] * 0.5 } return s * 3 + t`],
+    ['an f32 element\'s sum', `let s = 0.5; ${LOOP} s += fa[i]; return s`],
   ]
-  for (const [name, body, lanes] of rows) {
+  for (const [name, body, lanes = true] of rows) {
     const src = head + `export let f = () => { ${body} }`
     for (const optimize of ownedLevels(2, 'speed')) is(jz(src, { optimize }).exports.f(), oracle(src).f(), `${name} at ${optimize}`)
-    if (ownedLevels(2).length) is(/f64x2\.(convert_low|promote_low)/.test(funcWat(wat(src, { optimize: 2 }), 'f')), lanes, `${name}: ${lanes ? 'converted in lanes' : 'no conversion in lanes'} at level 2`)
+    if (lanes && ownedLevels(2).length) is(/f64x2\.(convert_low|promote_low)/.test(funcWat(wat(src, { optimize: 2 }), 'f')), true, `${name}: converted in lanes at level 2`)
   }
 })
 

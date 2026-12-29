@@ -317,7 +317,9 @@ test('lane choices: one between its test\'s operands is their pseudo-minimum or 
     for (const seed of [0x2545f491, 7, -99]) for (const n of [0, 1, 2, 9, 37, 64]) is(f(n, seed).map(String), host(n, seed).map(String), `${JSON.stringify(optimize)} seed=${seed} n=${n}`)
   }
   if (onKernel()) return
-  const body = funcWat(compile(src, { wat: true, optimize: 'speed' }), 'f')
+  // (the loops that choose alone: the last one's sums ask an order of their own)
+  const chosen = src.replace(/let acc = 0[\s\S]*return \[acc, nans, negs\]/, 'return lo[n & 63] + hi[n & 63] + a[n & 63]')
+  const body = funcWat(compile(chosen, { wat: true, optimize: 'speed' }), 'f')
   ok(/f64x2\.pmin/.test(body) && /f64x2\.pmax/.test(body), 'the loop\'s lanes take the pseudo-extremes')
   ok(!/v128\.bitselect|f64x2\.lt/.test(body), 'with no select, and no order test of their own')
   ok(/v128\.and\b/.test(body), 'the choice with a zero arm is its value under the mask')
