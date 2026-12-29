@@ -1282,6 +1282,7 @@ export function summaryQueries(facts, internal = false) {
     fieldSid: (sid, prop) => { const k = fieldKind(sid, prop); return tagOf(k) === K.OBJECT && paramOf(k) !== UNKNOWN && !isNullable(k) ? paramOf(k) : null },
     resultOf: name => pub(resultOfId(name)),
     resultVal: name => valOf(resultOfId(name)),
+    closureResultOf: id => pub(closureResult(id)),
     // the array cell, by root, every result of a function is an array of, or null
     resultCellOf: name => { const k = resultOfId(name); return tagOf(k) === K.ARRAY && paramOf(k) !== UNKNOWN ? cell(paramOf(k)) : null },
     // whether an array of cell `c` (by root) may hold a stored value that is missing, the

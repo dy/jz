@@ -1345,6 +1345,8 @@ function closureEffectsOf(id) {
   const view = ctx.summary.at(body)
   const loopTests = new Map(), inBounds = boundedElements(body, view)
   const out = census(view, frameRoots({ body, defaults }), [body], params, NO_NAMES, true, false, null, loopTests, NO_NAMES, inBounds)
+  out.madeResult = returnsMade(body)
+  out.foundResult = returnsFound(body, params, defaults, view)
   // its loops as a function's (frameEffectsOf): a compaction site in one
   // roots the closure's live locals as it would a function's
   out.loops = loopsOf(body).map(({ body: loopBody, roots }) => ({ body: loopBody, own: census(view, roots, [loopBody], NO_NAMES, NO_NAMES, false, false, loopTests.get(loopBody) ?? null, null, NO_NAMES, inBounds),
@@ -1390,6 +1392,8 @@ function arrowsIn(n, found) {
  * without them those resolved calls reach:
  * the map's `closureCalls` names, per closure, the closures its own calls
  * run, which link reads as the targets of the indirect calls they compile to;
+ * `closureFrames` its own facts, a frame's as a function's are, `lent` where its stores are
+ * the sites of the scope around it and no flag of its own names them;
  * `closureSites` its sites, none for a function literal a builtin calls in
  * place (the census of the scope around it walked it); `closureUnsited`
  * the closures with an escape at no node. `loops` requests per-iteration
@@ -1514,6 +1518,7 @@ export function transitiveFrameEffects(funcs, roots = null, loops = true) {
   for (const key of closureOwn.keys()) facts.delete(key)
   for (const [name, o] of own) { const f = facts.get(name); f.closures = o.closures; f.sites = o.sites; f.siteKinds = o.siteKinds; f.siteGrows = o.siteGrows; f.siteGrown = o.siteGrown; f.siteAsked = o.siteAsked; f.siteKeyed = o.siteKeyed; f.siteKept = o.siteKept; f.siteNames = o.siteNames; f.siteWhys = o.siteWhys }
   facts.closureCalls = new Map([...closureOwn].map(([id, o]) => [id, o.closures]))
+  facts.closureFrames = new Map([...closureOwn].map(([id, o]) => [id, { ...closureFacts.get(id), lent: called(id) && o.sites.size > 0 }]))
   facts.closureSites = new Map([...closureOwn].map(([id, o]) => [id, called(id) ? new Set() : o.sites]))
   // what a closure's sites write into, as a function's: `{ siteKinds, siteGrows, siteGrown, siteAsked, siteKept, siteNames }`
   facts.closureSiteFacts = new Map([...closureOwn].filter(([id]) => !called(id)).map(([id, o]) => [id, o]))

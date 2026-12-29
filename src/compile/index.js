@@ -428,6 +428,7 @@ export function assemble(ast, profiler) {
     ctx.plans.hasCompactLoops = false
     const facts = transitiveFrameEffects(ctx.funcs.list, [ast, ...(ctx.module.moduleInits ?? [])], iterations)
     ctx.plans.closureCalls = facts.closureCalls
+    ctx.plans.closureFrames = facts.closureFrames
     ctx.plans.closureSites = facts.closureSites
     ctx.plans.closureUnsited = facts.closureUnsited
     // The escape sites the emitter flags (emit/dispatch.js), every function's
@@ -1164,6 +1165,24 @@ export function assemble(ast, profiler) {
   // no node (a site it never emitted through its dispatch, a body the census
   // never walked), where link lowers the flag as the frame is entered.
   const rewindable = new Map(), numberResult = new Set(), asked = new Set(), unsafe = new Set(), keeps = new Map(), conditional = new Map(), entry = new Set()
+  // A heap result permits restoring only when it predates the frame. Tuple
+  // lanes are boxed element carriers and each must pass that same check.
+  // This address test needs no reachability walk: flagged stores still decide
+  // whether anything besides the result keeps the frame.
+  const rewindBy = (name, frame, results, plain, number, kind, exported) => {
+    const ty = results[0], one = results.length === 1
+    // (an export keeps its frame: the host, which copies the result, releases by it)
+    if (frame.madeResult && one && !exported) return ctx.transform.whyNotRewind?.(name, 'result: made in the frame on every return')
+    if (one && plain && (ty === 'i32' || ty === 'f64' && (number || holdsNoHeap(kind)))) rewindable.set(name, ty)
+    // (a result the function found: what the question would answer the flag already holds)
+    else if (frame.foundResult && one && (ty === 'i32' || ty === 'f64')) rewindable.set(name, ty)
+    else if (ctx.transform.optimize?.arenaRewind !== false && results.length && (one ? ty === 'i32' || ty === 'f64' : results.every(t => t === 'f64'))) {
+      rewindable.set(name, one ? ty : results)
+      asked.add(name)
+    }
+    else if (one && plain && ty === 'f64' && (tagsOf(kind ?? 0) & bitOf(K.NUMBER)) !== 0) { rewindable.set(name, ty); numberResult.add(name) }
+    else ctx.transform.whyNotRewind?.(name, 'result: may hold a heap value')
+  }
   const unflagged = (sites) => sites != null && [...sites].some(n => !ctx.plans.instrumented?.has(n))
   for (const [name, id] of ctx.closure.summaryId ?? [])
     if (id === undefined || !ctx.plans.closureSites?.has(id) || ctx.plans.closureUnsited?.has(id) || unflagged(ctx.plans.closureSites.get(id))) {
@@ -1187,22 +1206,14 @@ export function assemble(ast, profiler) {
     if (frame.keeps && !(reachOn() && isExported(f))) { keeps.set(`$${f.name}`, frame.keepsWhy); ctx.transform.whyNotRewind?.(`$${f.name}`, 'escape: ' + frame.keepsWhy); continue }
     if (frame.keeps) conditional.set(`$${f.name}`, frame.keepsWhy)
     else if (frame.flagged) conditional.set(`$${f.name}`, frame.siteWhy ?? 'an escape')
-    // A heap result permits restoring only when it predates the frame. Tuple
-    // lanes are boxed element carriers and each must pass that same check.
-    // This address test needs no reachability walk: flagged stores still decide
-    // whether anything besides the result keeps the frame.
-    const results = f.sig.results, ty = results[0], name = `$${f.name}`
-    // (an export keeps its frame: the host, which copies the result, releases by it)
-    if (frame.madeResult && results.length === 1 && !isExported(f)) { ctx.transform.whyNotRewind?.(name, 'result: made in the frame on every return'); continue }
-    if (results.length === 1 && f.sig.ptrKind == null && (ty === 'i32' || (ty === 'f64' && (f.valResult === VAL.NUMBER || holdsNoHeap(ctx.summary?.resultOf(f.name)))))) rewindable.set(name, ty)
-    // (a result the function found: what the question would answer the flag already holds)
-    else if (frame.foundResult && results.length === 1 && (ty === 'i32' || ty === 'f64')) rewindable.set(name, ty)
-    else if (ctx.transform.optimize?.arenaRewind !== false && results.length && (results.length === 1 ? ty === 'i32' || ty === 'f64' : results.every(t => t === 'f64'))) {
-      rewindable.set(name, results.length === 1 ? ty : results)
-      asked.add(name)
-    }
-    else if (results.length === 1 && f.sig.ptrKind == null && ty === 'f64' && (tagsOf(ctx.summary?.resultOf(f.name) ?? 0) & bitOf(K.NUMBER)) !== 0) { rewindable.set(name, ty); numberResult.add(name) }
-    else ctx.transform.whyNotRewind?.(`$${f.name}`, 'result: may hold a heap value')
+    rewindBy(`$${f.name}`, frame, f.sig.results, f.sig.ptrKind == null, f.valResult === VAL.NUMBER, ctx.summary?.resultOf(f.name), isExported(f))
+  }
+  // A closure's frame, by its own facts: every escape of it a site flagged where it runs.
+  for (const [name, id] of ctx.closure.summaryId ?? []) {
+    const frame = id === undefined ? undefined : ctx.plans.closureFrames?.get(id)
+    if (frame === undefined || ctx.memory.atomic || frame.lent || entry.has(`$${name}`) || frame.arenaUnsafe || frame.keeps) continue
+    if (frame.flagged) conditional.set(`$${name}`, frame.siteWhy ?? 'an escape')
+    rewindBy(`$${name}`, frame, ['f64'], true, false, ctx.summary?.closureResultOf(id), false)
   }
   // An export that keeps memory on every call, read off the rewind's verdict
   // (optimize/arena-rewind.js): it allocates and is not rewound, or the host's
