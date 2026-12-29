@@ -12,8 +12,10 @@ import { findBodyStart, nextLocalId, cloneIR, carry } from '../ir.js'
 import { walkAst, nodeKey } from '../ast.js'
 import { PTR, ATOM, atomNanHex, encodePtrHi, TYPED_ELEM_CODE, TYPED_ELEM_VIEW_FLAG, TYPED_ELEM_CLAMPED_FLAG, TYPED_ELEM_F16_FLAG } from '../../layout.js'
 import { matchExitBrIf, isLocalGet } from './vectorize/addr-model.js'
-import { readsVar } from './vectorize/outer-scaffold.js'
 import { IR_FULL, irSize, kernelLoopIR } from '../growth.js'
+
+/** Whether `n` reads the local `name`. */
+const reads = (n, name) => Array.isArray(n) && (n[0] === 'local.get' && n[1] === name || n.some(c => reads(c, name)))
 
 // JZ_DBG_UNSWITCH=<substr>: dump matching fns entering unswitchTypedParamLoop.
 const DBG_UNSWITCH = typeof process !== 'undefined' && (process.env?.JZ_DBG_UNSWITCH || null)
@@ -508,7 +510,7 @@ export function unswitchStringRepLoop(fn) {
     const c = n[3]
     if (!Array.isArray(c) || c[0] !== 'local.get' || typeof c[1] !== 'string' || !c[1].endsWith('$ccsso')) return null
     const stem = c[1].slice(0, -6)
-    if (!readsVar(n[1], `${stem}$ccp64`) || !readsVar(n[2], `${stem}$ccldb`)) return null
+    if (!reads(n[1], `${stem}$ccp64`) || !reads(n[2], `${stem}$ccldb`)) return null
     return c[1]
   }
   const hasCallOrWrite = (n, flag) => {

@@ -508,8 +508,8 @@ const negatedTest = (loop) => {
   const at = loop[0] === 'for' ? 2 : 1, orig = loop[at], c = Array.isArray(orig) && orig[0] === '!' ? orig[1] : null
   if (!Array.isArray(c) || c.length !== 3 || !BOUND_TESTS.has(c[0])) return null
   // (where the test is the loop's one exit: a loop that breaks too, an escape or a search, has no
-  // trips for the copy to count, and as written it stays the escape vectorizer's, which reads one
-  // inner loop where a copy makes two: optimize/vectorize/divergent-escape.js)
+  // trips for the copy to count, and as written its passes run in lanes, which hold one inner loop
+  // where a copy makes two: optimize/vectorize/nest.js)
   if (some(loop[loop.length - 1], n => n[0] === 'break' || n[0] === 'return' || n[0] === 'throw')) return null
   const written = collectAssignedNames(loop, new Set())
   const moves = (e) => typeof e === 'string' ? written.has(e) : Array.isArray(e) && e.some((x, i) => i > 0 && moves(x))

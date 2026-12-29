@@ -1,8 +1,8 @@
 // What no gate sees stays each lift's own: a store under a condition is stored under it, a lane
 // narrower than the scalar's word means what the word meant (a shift by its width, an unsigned byte
-// product), an address the lift keeps reads no value only lane 0 holds, and an outer strip's two
-// pixels share an inner loop only where its bound, its start and its splatted loads are no pixel's
-// own (`pixelShared`, `outer-scaffold.js`). `test/vector-legality.js` pins a program for each class
+// product), an address the lift keeps reads no value only lane 0 holds, and passes that hold an inner
+// loop side by side share it only where its bound and its start are no pass's own (`nest.js`).
+// `test/vector-legality.js` pins a program for each class
 // a lift got wrong; `test/vector-dependence.js`, in the generated suite, sweeps dependence-shaped
 // loops, those counting down and those with a shifted or inclusive test among them;
 // `test/loop-forms.js` pins each form the strips' scaffold lifts; `test/vector-coverage.js`, beside
@@ -22,10 +22,8 @@ import { shut, strips } from './scaffold.js'
 // leave memory and locals as the loop does. Memory: a strip runs each site of the body
 // for all its iterations before the next site, so two iterations of one strip may not
 // touch the same bytes in an order the strip reverses (alias.js gateStrips, every pair
-// of sites with a store, one base or two). A lift that runs some statements lane by lane
-// in the loop's order says which (`inOrder`, an outer strip's epilogue). Locals: every local
-// the loop writes is one of these,
-// against what the lift says of it on its result:
+// of sites with a store, one base or two). Locals: every local the loop writes is one of
+// these, against what the lift says of it on its result:
 //   - an induction: a strip's counter, or one the lift names (`inductions`), written
 //     once an iteration, at the loop's top level, as `x = x + step` with a constant or
 //     unwritten step: the lift steps it as an iteration does, each step counted;
@@ -36,8 +34,7 @@ import { shut, strips } from './scaffold.js'
 //     after the strip, a recurrence the lift runs in the loop's own order.
 // Anything else declines: what the recognizer says is checked against the loop, and
 // saying nothing is no. A lift that keeps the loop's order of every effect (`ordered`:
-// `memory.copy` landing every local it writes, a pixel's channels as lanes inside the
-// loop's own iteration) answers for itself.
+// `memory.copy` landing every local it writes) answers for itself.
 //
 // And the iterations a strip runs are the loop's: a strip counts its counter signed, so a
 // loop that leaves on `iv <u bound` (`x >= 0 && x < a.length`, entered at x = −3, runs not

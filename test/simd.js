@@ -13,7 +13,8 @@ import { gateStrips } from '../src/optimize/vectorize/alias.js'
 import { roots } from '../src/optimize/address.js'
 import { solveEffects } from '../src/optimize/effects.js'
 import { settledGlobal } from '../src/optimize/globals.js'
-import { matchOuterPixelLoop } from '../src/optimize/vectorize/outer-scaffold.js'
+import { itemsOf } from '../src/optimize/vectorize/pair-iterations.js'
+import { describeLoop } from '../src/optimize/vectorize/scaffold.js'
 import { tryMap } from '../src/optimize/vectorize/superword.js'
 import { foldsOf } from '../src/optimize/vectorize/folds.js'
 import { ATOM, atomNanHex } from '../layout.js'
@@ -5086,7 +5087,7 @@ test('SIMD multi-pixel - 4-pixel RGBA box blur (the Zig-matcher)', () => {
     let acc = 0; for (let i = 0; i < ${w * h * 4}; i++) acc = (acc + dst[i])|0
     return acc
   }`
-  const ON = { optimize: 'speed' }, OFF = { optimize: { level: 'speed', blurMultiPixel: false } }
+  const ON = { optimize: 'speed' }, OFF = { optimize: { level: 'speed', vectorizeLaneLocal: false } }
   for (const [w, h, r] of [[64, 8, 4], [63, 5, 4], [17, 3, 2], [15, 4, 1], [14, 4, 2], [8, 8, 3], [7, 7, 2], [6, 3, 1], [5, 5, 1], [4, 4, 0], [3, 3, 1], [9, 9, 3]])
     is(runVec(blur(w, h, r), ON).main(), runVec(blur(w, h, r), OFF).main(), `blur ${w}x${h} r=${r}`)
   ok(/i16x8\.extend_high/.test(wat(blur(64, 8, 4), ON)), '4-pixel SIMD must fire')
@@ -5111,7 +5112,7 @@ test('SIMD multi-pixel - vertical box blur (outer-loop peel + 4-pixel SIMD)', ()
     let acc = 0; for (let i = 0; i < ${w * h * 4}; i++) acc = (acc + dst[i])|0
     return acc
   }`
-  const ON = { optimize: 'speed' }, OFF = { optimize: { level: 'speed', blurMultiPixel: false } }
+  const ON = { optimize: 'speed' }, OFF = { optimize: { level: 'speed', vectorizeLaneLocal: false } }
   for (const [w, h, r] of [[64, 8, 4], [63, 7, 3], [17, 9, 2], [15, 5, 1], [8, 8, 3], [7, 7, 2], [5, 5, 1], [9, 9, 4], [4, 4, 1]])
     is(runVec(vblur(w, h, r), ON).main(), runVec(vblur(w, h, r), OFF).main(), `vblur ${w}x${h} r=${r}`)
   // (rows 4..11 are the interior: at 8 rows and a radius of 4 there is none, and the
@@ -5500,7 +5501,7 @@ const CONV_SRC = `
             for(let kx=0;kx<K;kx++){ acc += inp[irow+kx]*wt[wrow+kx] } } }
         let q=acc>>SHIFT; if(q<0)q=0; if(q>127)q=127; out[ocBase+oy*OW+ox]=q } } } }
   export let cs=()=>{ let h=0x811c9dc5|0; for(let i=0;i<out.length;i++) h=((h^out[i])*0x01000193)|0; return h>>>0 }`
-const CV_ON = { optimize: 'speed' }, CV_NO = { optimize: { level: 'speed', outerStrip: false } }
+const CV_ON = { optimize: 'speed' }, CV_NO = { optimize: { level: 'speed', vectorizeLaneLocal: false } }
 
 test('conv-column i16x8 - int8 conv2d strip-mines the output column, bit-exact + vectorized', () => {
   const on = runVec(CONV_SRC, CV_ON), no = runVec(CONV_SRC, CV_NO)
@@ -6815,7 +6816,7 @@ test('per-pixel scaffold: a body that leaves its loop is not per-pixel work', ()
           (local.set $c (i32.trunc_sat_f64_s (local.get $v)))
           (i32.store (i32.shl (local.get $x) (i32.const 2)) (i32.or (i32.const 0xff000000) (local.get $c)))
           (local.set $x (i32.add (local.get $x) (i32.const 1))) (br $l)))))`)
-    return matchOuterPixelLoop(tree.find(n => n[0] === 'func').at(-1))
+    return itemsOf(describeLoop(tree.find(n => n[0] === 'func').at(-1)))
   }
   ok(pixelLoop(''), 'a straight-line body matches')
   ok(pixelLoop('(block $inner (br_if $inner (f64.gt (local.get $v) (f64.const 100))) (local.set $v (f64.const 100)))'), 'a branch to a label the body declares is the body\'s own')

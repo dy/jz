@@ -287,8 +287,8 @@ function unrollSmallConstFor(init, cond, step, body) {
     if (end == null || delta == null || delta <= 0 || start >= end) return null
     // A walk summing typed elements into several outer accumulators (a box
     // filter's `sr += src[p]; sg += src[p + 1] …` over `k = -r … r`) stays a
-    // loop: the vectorizer lifts those channels together
-    // (optimize/vectorize/blur-channel.js), copies hide them.
+    // loop: the vectorizer sums those channels in lanes narrower than a word
+    // (optimize/vectorize/superword.js), copies hide how far the sums go.
     if (sumsTypedElements(body)) return null
     values = []
     for (let v = start; v < end && values.length <= MAX_SMALL_FOR_UNROLL; v += delta) values.push(v)

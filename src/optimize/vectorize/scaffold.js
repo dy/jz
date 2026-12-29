@@ -2,7 +2,7 @@
 import { DBG_INVARIANTS } from '../../debug.js'
 import { cloneNode, nodeKey, walkAst } from '../../ast.js'
 import { dollar } from '../../ir.js'
-import { collectWrites, constNum, hasGlobalSet, hasImpureCall, hasSideEffect, isI32Const, isLocalGet, readExit, readStep, stepsByOneVia } from './addr-model.js'
+import { collectWrites, constNum, hasGlobalSet, hasSideEffect, isI32Const, isLocalGet, readExit, readStep, stepsByOneVia } from './addr-model.js'
 import { PURE, SPLAT } from './hoist-splats.js'
 import { isArr } from './node-utils.js'
 import { helperKind } from '../effects.js'
@@ -39,9 +39,7 @@ import { MAX_SIZE, MAX_TRIPS, size } from '../unroll-trips.js'
  *   a non-`$__li` preamble, an impure value, or any array content AFTER the loop
  *   bails. When false, ANY non-loop array content in the block bails.
  *
- * Three opt-ins below cover recognizers whose acceptance genuinely differs; see each for
- * its exact contract: `opts.ivRun` (tryMap), `opts.envelope: 'loose'`
- * (tryBlurMultiPixel/tryChannelReduce1px), `opts.envelope: 'pixelIV'` (matchOuterPixelLoop).
+ * `opts.ivRun` (tryMap): other counters step beside the exit one, below.
  */
 // A transparent block — no label (first child isn't a `$label` string) and no result — is
 // pure statement grouping: wasm locals are function-scoped, and an unlabeled resultless block
@@ -240,7 +238,7 @@ export function foldVecIdentities(node) {
 }
 
 // Canonicalize jz's `if COND (then (br L))` break-idiom to watr's `br_if L COND` — the shape the
-// loop-scan recognizers (byte-scan, divergent-escape) match. watr's `brif` pass does this
+// lowerings read. watr's `brif` pass does this
 // post-hoc; the pre-watr vectorizer needs it now. Only the statement-form (no result), no-else,
 // single-`br`-then shape becomes a br_if — anything richer is left untouched for watr. In place,
 // top-down (a converted br_if has no nested `if` to revisit).
@@ -269,18 +267,17 @@ function matchLoopBrEnd(loopNode) {
 }
 
 // What a pass of the body may do beside its lanes, read once for every recognizer: `writes`, the locals it
-// writes; `hasGlobalSet`, where a global read is no invariant; `hasImpureCall`, a call that cannot run again
-// (addr-model.js).
+// writes; `hasGlobalSet`, where a global read is no invariant (addr-model.js).
 const bodyFacts = (body) => {
   const writes = new Set()
   for (const s of body) collectWrites(s, writes)
-  return { writes, hasGlobalSet: body.some(hasGlobalSet), hasImpureCall: body.some(hasImpureCall) }
+  return { writes, hasGlobalSet: body.some(hasGlobalSet) }
 }
 
 // ---- The one description of a counted loop ---------------------------------------
 //
 // Built once for each `(block (loop))` the vectorizer visits (index.js) and handed to every
-// recognizer's scaffold (matchBlockLoop's envelopes, stripScaffold) and to the legality:
+// recognizer's scaffold (matchBlockLoop, stripScaffold) and to the legality:
 //   counter   the local the head test reads, which is the emitter's own counter (its
 //             lowering link, ir/control.js, renamed with the block's locals) on every loop
 //             the canonical scaffold takes, checked under JZ_DEBUG_INVARIANTS (index.js)
@@ -353,7 +350,7 @@ function linkHolds(desc, { plan, lowering }) {
 // one the effects summary's table calls pure or a reader of header words (optimize/effects.js).
 export const READS = { has: (name) => { const k = helperKind(name); return k === 'pure' || k === 'header' } }
 
-// The statements a block holds ahead of its one loop, as the default envelope admits them:
+// The statements a block holds ahead of its one loop, as the scaffold admits them:
 // pure `local.set`s (an invariant LICM or a peephole hoisted, `$__li*`, or any local under
 // `allowInlinedLi`), nothing after the loop. null where the block holds anything else.
 // A lift runs a clone of them ahead of its strips and the block runs them again after, so
@@ -402,25 +399,6 @@ export const runOf = (desc, ok) => {
 export function matchBlockLoop(blockNode, opts = {}, desc = describeLoop(blockNode)) {
   if (!desc) return null
   const { blockLabel, loopNode, loopLabel, endIdx, exit } = desc
-
-  // envelope: 'pixelIV' — matchOuterPixelLoop's scaffold (see its own header doc): any
-  // `local.set` ahead of the loop, nothing else in the block; the pixel counters' steps and
-  // the exit test are its own view of the description.
-  if (opts.envelope === 'pixelIV') {
-    const preamble = []
-    for (let i = 2; i < blockNode.length; i++) {
-      const c = blockNode[i]
-      if (!isArr(c)) return null
-      if (c === loopNode) { if (i !== blockNode.length - 1) return null; continue }
-      if (c[0] !== 'local.set') return null
-      preamble.push(c)
-    }
-    return { blockNode, blockLabel, loopNode, loopLabel, endIdx, preamble }
-  }
-
-  // envelope: 'loose' (tryBlurMultiPixel/tryChannelReduce1px) tolerates ANY non-loop content
-  // anywhere — before or after the loop — with no validation at all.
-  if (opts.envelope === 'loose') return { blockNode, blockLabel, loopNode, loopLabel, endIdx }
 
   const preamble = preambleOf(desc, opts)
   if (!preamble) return null
@@ -477,7 +455,7 @@ const I32_MIN = -0x80000000, I32_MAX = 0x7fffffff
  * The scaffold the strips of a counted loop read where the canonical one above refuses its
  * test or its direction, or null. The loop is the description's: an i32 counter stepped by
  * one at the back edge, tested signed at the head against a bound that is a constant or a
- * local, under the default envelope:
+ * local, its block as the canonical scaffold takes it:
  *   - up, its test `<=` or shifted (`i + K < n`): the strips run below E, where the test
  *     reads as `i < E` (E = n − K, + 1 for `<=`);
  *   - down (`dir` −1), its test `>=` or `>`: the strips run from the counter down to the low

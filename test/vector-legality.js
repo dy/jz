@@ -286,7 +286,7 @@ export let f = () => {
 }`)
 })
 
-// The RGBA box sums (blur-channel.js): a statement after the four stores or between the taps
+// The RGBA box sums (reroll.js): a statement after the four stores or between the taps
 // and the stores, a tap count each pixel sets, a window longer than the 16-bit guard holds, a sum
 // read or seeded beside its accumulation, a pixel local read after the loop, a row offset the
 // pixel loop sets before its sums.
@@ -625,7 +625,7 @@ export let f = () => {
 }`)
 })
 
-// The outer strips' pair of pixels (outer-strip.js): an accumulator stepped other than by `+`,
+// Passes that hold an inner loop side by side (nest.js): an accumulator stepped other than by `+`,
 // an inner bound or a load address that is a pixel's own, a hoisted invariant of a pixel counter,
 // bench/spmv's rows (each its own range of nonzeros; the bench's checksum samples even rows).
 // (The hoisted invariant's program answers an ulp from the host's `Math.log` with the vectorizer

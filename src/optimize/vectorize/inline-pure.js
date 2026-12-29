@@ -1,8 +1,7 @@
-import { findBodyStart } from '../../ir.js'
+import { findBodyStart, writtenLocals } from '../../ir.js'
 import { walkAst } from '../../ast.js'
 import { readsBeforeWrite } from './addr-model.js'
 import { isArr } from './node-utils.js'
-import { writesName } from './outer-scaffold.js'
 
 // Infer the wasm type of a value node — from its `.type` expando (jz stamps every instruction) or
 // the op prefix (`f64.add`→f64, `i32.mul`→i32, v128 ops→v128). Used to declare inline temps.
@@ -45,7 +44,8 @@ export function inlinePureCallExpr(callNode, pureFuncMap, freshIdRef, localSink,
   const args = callNode.slice(2)
   if (args.length !== params.length) return null
   const body = callee.slice(bodyStart)
-  for (const p of params) if (writesName(body, p)) return null   // params must be read-only
+  const written = writtenLocals(body)
+  for (const p of params) if (written.has(p)) return null   // params must be read-only
   const subst = new Map()
   // A callee local set by a tee or inside control flow is not one value (bindOnce): it is renamed where
   // it is read and written, so its name meets none of the caller's. `sub` returns a caller's argument

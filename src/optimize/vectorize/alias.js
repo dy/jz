@@ -48,7 +48,7 @@ const distanceExpr = ({ k, terms }) => {
 // strip's bound is set, past the preamble it reads. A failed test leaves the strip empty, and
 // the scalar loop every lift keeps runs every iteration; a pair no test can decide keeps the
 // loop scalar. A lift with no strip keeps the loop's order (`ordered`: `memory.copy`, which
-// guards its own window, a pixel's channels as lanes) or stays scalar.
+// guards its own window) or stays scalar.
 //
 // `distinctParams` proves two bases apart: nothing to test. Two pointers need only one test,
 // P ≠ Q: a base the pointer proof takes is where an allocation starts (an allocator's result, a
@@ -157,10 +157,6 @@ export function gateStrips(r, node, fnLocals, distinct, pointerOf, globals, fres
   for (const name of r.moving ?? []) written.add(name)
   for (const [local, g] of globals ?? []) if (!copies.has(local) && !written.has(local)) copies.set(local, g)
   const byDefs = through(defs), byCopies = through(copies)
-  // The statements a lift runs lane by lane, in the loop's order (an outer strip's epilogue):
-  // two of their sites on one base meet as the loop meets them.
-  const inOrder = new Set()
-  for (const s of r.inOrder ?? []) walkAst(s, { enter: n => { if (isAccess(n)) inOrder.add(n) } })
   const expand = n => !isArr(n) ? n : isLocalGet(n) && defs.has(n[1]) ? expand(defs.get(n[1])) : n[0] === 'local.tee' ? expand(n[2]) : n.map(expand)
   const invariant = n => {
     let ok = !hasSideEffect(n)
@@ -262,7 +258,6 @@ export function gateStrips(r, node, fnLocals, distinct, pointerOf, globals, fres
       // keep (`meets`, decided where the strip's lanes are known); any other distance is the
       // test below.
       if (s.raw && s.raw === st.raw) {
-        if (inOrder.has(s.node) && inOrder.has(st.node)) continue
         if (!d.terms.length) {
           if (!s.store || s.order < st.order) meets.push(s.order < st.order ? { a: s, b: st, D: -d.k | 0 } : { a: st, b: s, D: d.k })
           continue

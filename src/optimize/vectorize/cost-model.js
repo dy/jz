@@ -228,7 +228,7 @@ const tripOf = (n, often, bare) => {
  * (index.js): of the loops the lift emits beside the loop as written (`scalarLoop`, its tail,
  * not counted), the one running the most passes at a time, its body's time over those
  * passes. A loop runs as many passes at a time as a strip's counter steps there
- * (scaffold.js `strips`), one where it steps none (a pixel's channels as its lanes). A lift
+ * (scaffold.js `strips`), one where it steps none. A lift
  * with no loop of its own (a bulk copy) costs nothing a pass. `work`: of that, what a core has to do.
  */
 export function passCost(r, scalarLoop) {

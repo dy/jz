@@ -1,8 +1,8 @@
 import { cloneNode, walkAst } from '../../ast.js'
-import { readsBeforeWrite } from './addr-model.js'
+import { leavesTo, writtenLocals } from '../../ir.js'
+import { isI32Const, readsBeforeWrite } from './addr-model.js'
 import { isArr } from './node-utils.js'
-import { bumpPixelIV } from './outer-scaffold.js'
-import { stripBlock } from './scaffold.js'
+import { runOf, stripBlock } from './scaffold.js'
 import { mathKernel } from '../effects.js'
 import { traps } from '../op-sets.js'
 
@@ -20,8 +20,8 @@ import { traps } from '../op-sets.js'
  * not started. Here two adjacent items run as lanes A (pixel qx) and B (qx+1):
  * A's work up to its inner loop, B's, then one loop stepping whichever lanes are
  * still running, then A's work after the loop, then B's. The two chains overlap
- * in the core. No escape-time lift took the loop (the f64x2 one comes first):
- * its body branches, calls, or exits in ways lanes of a vector cannot.
+ * in the core. No lift took the loop (the lanes come first): its body branches,
+ * calls, or exits in ways lanes of a vector cannot.
  *
  * Every lane runs its own statements in its own order, so each value is the one
  * the loop as written computes. What moves is one lane's work against the
@@ -149,10 +149,42 @@ function rootsOf(expr, defs, out, depth = 0) {
   return out
 }
 
+// An item to the next: a counter of either type, one up.
+const next = (s) => s.by === 1 && (s.op === 'i32.add' || s.op === 'f64.add')
+
 /**
- * The paired loop for the outer pixel loop `node` (matched as `op`, see
- * matchOuterPixelLoop), or null. `outsideReads` answers which locals the function
- * reads past the loop (the exact scan, index.js liveOutOf).
+ * The loop over items the description `desc` (scaffold.js describeLoop) is of, or null:
+ *   (block $o [local.set…] (loop $l (br_if $o (i32.eqz (IV < bound))) body… (IV += 1)… (br $l)))
+ * `{ preamble, pixelIVs, pivType, widthBound, oExit, obody }`: the sets ahead of it, its counters `{ name, type }` and
+ * their types by name, the bound one of them is tested against, a constant or a local or global the loop does not
+ * write, that test, and the statements between. A body that leaves the loop (a `break`: an overflow bail, a found
+ * pixel) or goes on to its next round is no item's work: a copy of it stands outside the block its exit names.
+ */
+export function itemsOf(desc) {
+  if (!desc) return null
+  const { blockNode, loopNode, exit } = desc, preamble = blockNode.slice(2, -1), run = runOf(desc, next)
+  if (blockNode[blockNode.length - 1] !== loopNode || !preamble.every(s => isArr(s) && s[0] === 'local.set') || !run.length) return null
+  const pixelIVs = run.map(s => ({ name: s.name, type: s.type }))
+  if (!exit || exit.rel !== '<' || exit.shift || !pixelIVs.some(p => p.name === exit.counter && p.type === exit.type)) return null
+  const widthBound = exit.bound
+  if (!isI32Const(widthBound)) {
+    if (!isArr(widthBound) || widthBound[0] !== 'local.get' && widthBound[0] !== 'global.get') return null
+    let written = widthBound[0] === 'local.get' && writtenLocals(loopNode).has(widthBound[1])
+    if (widthBound[0] === 'global.get') walkAst(loopNode, { enter: n => { if (n[0] === 'global.set' && n[1] === widthBound[1]) written = true } })
+    if (written) return null
+  }
+  const obody = loopNode.slice(3, run[0].idx)
+  if (obody.some(s => leavesTo(s, desc.blockLabel) || leavesTo(s, desc.loopLabel))) return null
+  return { preamble, pixelIVs, pivType: new Map(pixelIVs.map(p => [p.name, p.type])), widthBound, oExit: { ind: exit.counter, cmpOp: exit.op }, obody }
+}
+
+/** `n` with every counter read one item ahead. */
+const ahead = (pivType, n) => !isArr(n) ? n : n[0] === 'local.get' && pivType.has(n[1])
+  ? [pivType.get(n[1]) + '.add', n, [pivType.get(n[1]) + '.const', 1]] : n.map(c => ahead(pivType, c))
+
+/**
+ * The paired loop for the loop over items `node`, matched as `op` (itemsOf), or null. `outsideReads` answers which
+ * locals the function reads past the loop (the exact scan, index.js liveOutOf).
  */
 export function tryPairIterations(node, fnLocals, freshIdRef, op, outsideReads, enabled) {
   if (!enabled || !op) return null
@@ -278,7 +310,7 @@ export function tryPairIterations(node, fnLocals, freshIdRef, op, outsideReads, 
   const laneCopy = (n, k) => {
     let c = cloneNode(n)
     if (k === 0) return c
-    c = bumpPixelIV(pivType, c, 1)
+    c = ahead(pivType, c)
     const walk = (x) => {
       if (!isArr(x)) return
       for (let i = 0; i < x.length; i++) {
@@ -350,7 +382,7 @@ export function tryPairIterations(node, fnLocals, freshIdRef, op, outsideReads, 
 
   // both items in range: the exit's counter one ahead still under the bound
   const iv = pixelIVs.find(p => p.name === oExit.ind)
-  const ahead = iv.type === 'f64'
+  const both = iv.type === 'f64'
     ? ['f64.lt', ['f64.add', ['local.get', iv.name], ['f64.const', 1]], cloneNode(widthBound)]
     : [oExit.cmpOp, ['i32.add', ['local.get', iv.name], ['i32.const', 1]], cloneNode(widthBound)]
   const po = `$__pi${id}_po`, pl = `$__pi${id}_pl`
@@ -358,7 +390,7 @@ export function tryPairIterations(node, fnLocals, freshIdRef, op, outsideReads, 
     ? ['f64.add', ['local.get', p.name], ['f64.const', 2]]
     : ['i32.add', ['local.get', p.name], ['i32.const', 2]]])
   const paired = ['block', po, ['loop', pl,
-    ['br_if', po, ['i32.eqz', ahead]],
+    ['br_if', po, ['i32.eqz', both]],
     ...A.pre, ...Bl.pre, jam, ...A.post, ...Bl.post,
     ...bumps,
     ['br', pl]]]

@@ -72,7 +72,7 @@ export let f = (n) => {
   for (let i = 0; i < n; i++) { a[i] = V[i % 16]; b[i] = V[(i * 7 + 3) % 16]; c[i] = i % 5 - 2 }
   ${body}
 }`
-// an outer loop of output columns over unrolled taps (vectorize/outer-strip.js tryConvColumn)
+// an outer loop of output columns over unrolled taps (vectorize/superword.js)
 const column = (S, D) => `const V = [${V}]
 const W = 18, H = 6, K = 3, OW = W - K + 1, OH = H - K + 1
 export let f = (n) => {

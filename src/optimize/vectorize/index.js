@@ -3,10 +3,8 @@
  * The SIMD-128 vectorizer: loops over typed arrays taken several passes at a time.
  *
  * A loop is described once (scaffold.js), and every lowering is asked of it: the map, any loop whose
- * passes are independent but for the folds they feed (superword.js, folds.js); a bulk copy or fill
- * (memcpy.js); a box filter's channels (blur-channel.js); and those of a loop about another, whose
- * passes hold the inner loop side by side (outer-strip.js, per-pixel-color.js, divergent-escape.js).
- * A lift each makes passes one legality (legality.js, alias.js) and one cost (cost-model.js), and the
+ * passes are independent but for the folds they feed (superword.js, folds.js), the loops inside a pass
+ * among them (nest.js), and a bulk copy or fill (memcpy.js). A lift each makes passes one legality (legality.js, alias.js) and one cost (cost-model.js), and the
  * cheapest is emitted. A lowering that is not sure of a loop answers null, and the loop stays as written.
  *
  * A lift stands ahead of the loop as written, which runs the passes the strips leave:
@@ -22,17 +20,12 @@
 import { DBG_INVARIANTS } from '../../debug.js'
 import { findBodyStart, writtenLocals } from '../../ir.js'
 import { walkAst } from '../../ast.js'
-import { channelScan, tryBlurMultiPixel, tryChannelReduce1px } from './blur-channel.js'
 import { canonicalizeCounters } from './counter-run.js'
-import { tryDivergentEscapeVectorize } from './divergent-escape.js'
 import { hoistReductionInvariantsIn, slpPairsIn } from './dot-slp.js'
 import { hoistStripSplats } from './hoist-splats.js'
 import { tryMemCopyFill } from './memcpy.js'
 import { forEachLocalDef, isArr } from './node-utils.js'
-import { matchOuterPixelLoop } from './outer-scaffold.js'
-import { tryPairIterations } from './pair-iterations.js'
-import { tryConvColumn, tryIteratedReduce, tryOuterStrip } from './outer-strip.js'
-import { tryPerPixelColor } from './per-pixel-color.js'
+import { itemsOf, tryPairIterations } from './pair-iterations.js'
 import { tryPrefilter } from './prefilter.js'
 import { roots } from '../address.js'
 import { countsSigned, legal, localsHold } from './legality.js'
@@ -104,7 +97,7 @@ function storesApart(node, iv) {
  */
 // opts gates the recognizer set + lift variants (all default-safe so a bare
 // `vectorizeLaneLocal(fn)` is the conservative scalar-preserving pass):
-//   multiAcc, relaxedFloat, relaxedSimd, blurMP, whyNot, outerStrip, pureFuncMap;
+//   multiAcc, relaxedFloat, relaxedSimd, whyNot, pureFuncMap;
 // and the facts of the compile it reads: `links` (each emitted loop's block → what the
 // emitter proved of it, src/ir/control.js), `typedView` (a typed view of another's
 // buffer exists, which the store pairing does not model), `settled` (whether no code
@@ -114,8 +107,8 @@ function storesApart(node, iv) {
 // (the link's `loc`), lifted where some copy of it lifted, else why the first copy asked was not
 // (compile/plan/advise.js adviseSimdLoops says it).
 export function vectorizeLaneLocal(fn, opts = {}) {
-  const { multiAcc = false, relaxedFloat = false, relaxedSimd = false, blurMP = true, whyNot = false,
-    outerStrip = false, pureFuncMap = null, slp = false, crPow = false,
+  const { multiAcc = false, relaxedFloat = false, relaxedSimd = false, whyNot = false,
+    pureFuncMap = null, slp = false, crPow = false,
     pairIterations = false, unrollTrips = false, links = null, typedView = false, warn = null, settled = null, fresh = null, verdicts = null } = opts
   if (!isArr(fn) || fn[0] !== 'func') return
   const bodyStart = findBodyStart(fn)
@@ -124,8 +117,7 @@ export function vectorizeLaneLocal(fn, opts = {}) {
   let whyNotN = 0
 
   // Normalize jz's per-statement `block` grouping into flat statement lists ONCE, up front —
-  // the recognizers below (both the scaffold consumers and the raw-node matchers, per-pixel among
-  // them) were tuned on watr's flattened shape. Pre-watr, jz wraps each source
+  // the lowerings below read watr's flattened shape. Pre-watr, jz wraps each source
   // statement group in a transparent block; without this every loop body would arrive as a
   // single opaque `block` node and no lift would fire. Walking `fn` itself also flattens a
   // top-level body block (decls never match — they aren't blocks).
@@ -253,10 +245,9 @@ export function vectorizeLaneLocal(fn, opts = {}) {
   }
 
   // Walk body recursively, inner loops first (post-order). A loop's lift waits until every
-  // loop around it has been asked: a lowering of an enclosing loop (an outer strip over
-  // pixels, an escape loop's pixels) reads its inner loop as written and takes the inner
-  // loop's work into its own lanes, so its lift is taken over the lifts inside it; where none
-  // lifts, they are. Returns the lifts of the subtree, applied once the walk is done.
+  // loop around it has been asked: a lift of an enclosing loop (over pixels, each an escape
+  // loop) takes its inner loop as written into its own lanes, so it is taken over the lifts
+  // inside it; where none lifts, they are. Returns the lifts of the subtree, applied once the walk is done.
   // (the nearest loop about a node that stands in an arm of its round, from the walk's chain of parents; null for none)
   const armOf = (chain) => {
     let arm = false
@@ -282,8 +273,7 @@ export function vectorizeLaneLocal(fn, opts = {}) {
       if (vecState.whyNotActive) vecState.whyNotReason = null
       // Recognition layer: match the canonical (block (loop)) scaffold ONCE; the
       // inner-scaffold lifters (memcpy/map/reduce) consume the descriptor instead of
-      // each re-matching. The outer-pixel + special-shape recognizers (outer-strip
-      // family, channel-reduce) do their own matching on the raw node.
+      // each re-matching.
       // allowInlinedLi: accept an inlined LICM preamble (`$__inl*___li*`) too — jz's
       // LICM hoists ToInt32/casts of loop-invariant params just before the loop (e.g.
       // `a[i] & m` with a runtime `m`), and after inlining the snap is renamed off the
@@ -317,17 +307,6 @@ export function vectorizeLaneLocal(fn, opts = {}) {
       const outsideReads = { has: (name) => (live ??= liveOutOf(here, false)).has(name) }
       const liveAfter = { has: (name) => (exact ??= liveOutOf(here, true)).has(name) }
       if (bl) bl.outsideReads = outsideReads
-      // LoopPlan classification (stage-3 slice 1): the OUTER-pixel scaffold is
-      // matched ONCE here — the five outer-family recognizers consume this
-      // descriptor (with its inner-loop census) instead of each re-matching.
-      // `bl` (inner scaffold) + `op` (outer scaffold) together are the loop's
-      // plan; a recognizer whose scaffold is null skips without walking.
-      const op = matchOuterPixelLoop(node, desc)
-      // Loose-envelope variant of the same scaffold (any non-loop content tolerated), for
-      // blur-multi-pixel and channel-reduce; matched once, on first read.
-      let blLoose, blLooseComputed = false
-      const getBlLoose = () => blLooseComputed ? blLoose
-        : (blLooseComputed = true, blLoose = matchBlockLoop(node, { envelope: 'loose' }, desc))
       // The counter-run variant (secondary counters `k += step` beside the exit one), for
       // the general map, which gathers through them; the plain scaffold when it declines.
       const getBlRun = () => {
@@ -365,7 +344,6 @@ export function vectorizeLaneLocal(fn, opts = {}) {
         y.size = irSize(y.wrapper)
         lifts.push(y)
       }
-      take('tryDivergentEscapeVectorize', tryDivergentEscapeVectorize(node, fnLocals, freshIdRef, op))
       take('tryMemCopyFill', of(tryMemCopyFill(bl, fnLocals, freshIdRef)))
       // The constant a local holds as the loop is entered, or null: the last set of it on the way there, or the zero
       // a local of the function starts at.
@@ -384,13 +362,6 @@ export function vectorizeLaneLocal(fn, opts = {}) {
       }
       const map = (over) => tryMap(over, fnLocals, freshIdRef, { pure: pureFuncMap, consts: constLocals, singles: () => singles ??= singleLocals(fn), count: () => countOf(desc, bl, here), wide: multiAcc, trips, starts })
       take('tryMap', of(map(getBlRun())))
-      const loose = getBlLoose(), channels = channelScan(loose)
-      if (channels && blurMP) take('tryBlurMultiPixel', tryBlurMultiPixel(node, fnLocals, freshIdRef, loose, channels))
-      if (channels) take('tryChannelReduce1px', tryChannelReduce1px(node, fnLocals, freshIdRef, loose, channels))
-      take('tryPerPixelColor', tryPerPixelColor(node, fnLocals, freshIdRef, pureFuncMap, op))
-      take('tryOuterStrip', tryOuterStrip(node, fnLocals, freshIdRef, outerStrip, op))
-      take('tryIteratedReduce', tryIteratedReduce(node, fnLocals, freshIdRef, outerStrip, op))
-      take('tryConvColumn', tryConvColumn(node, fnLocals, freshIdRef, outerStrip, op))
       const canon = canonicalizeCounters(node, fnLocals, freshIdRef, desc)
       const cbl = canon && matchBlockLoop(canon.node, { allowPreamble: true, allowInlinedLi: true })
       if (cbl) {
@@ -423,11 +394,10 @@ export function vectorizeLaneLocal(fn, opts = {}) {
       // locals are live past the loop it asks of the scan its legality reads: a local every
       // item sets on both arms of an `if` before reading it (an inlined helper's early return)
       // is not.
-      const paired = r || inner.length ? null : legal(tryPairIterations(node, fnLocals, freshIdRef, op, liveAfter, pairIterations), node, liveAfter, env)
+      const op = r ? null : itemsOf(desc), paired = !op || inner.length ? null : legal(tryPairIterations(node, fnLocals, freshIdRef, op, liveAfter, pairIterations), node, liveAfter, env)
       // --why-not-simd: a canonical loop-shaped candidate that no SIMD pass took.
       // Reported BEFORE the scalar strength-reduce fallback (which fires on most
       // affine loops and would otherwise mask "didn't vectorize"). Diagnostic only.
-      // Reuses `op` (already matched above) instead of re-running matchOuterPixelLoop.
       if (!r && vecState.whyNotActive && (canonical || op)) {
         whyNotN++
         warn?.('simd-why-not',
@@ -451,10 +421,8 @@ export function vectorizeLaneLocal(fn, opts = {}) {
       if (canonical) {
         // Scalar IV strength-reduction is a non-SIMD fallback — DEFERRED to after the
         // whole walk. Applied eagerly here (post-order = innermost first) it rewrites an
-        // inner reduction loop into its wrapper before the ENCLOSING loop's outer
-        // recognizers (outer-strip / iterated-reduce / conv-column) ever run,
-        // and they bail on the non-canonical inner shape — metaballs' pixel loop lost its
-        // whole f64x2 outer-strip to an eager strength-reduce of the blob loop.
+        // inner reduction loop into its wrapper before the enclosing loop is asked, whose
+        // strips read it as written (metaballs' pixels over the loop of its blobs).
         deferredSR.push([node, parent, idx, canonical])
       }
     }

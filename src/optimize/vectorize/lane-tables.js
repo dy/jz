@@ -12,9 +12,6 @@ export const STORE_OPS = {
   'i32.store': 'i32', 'i64.store': 'i64', 'f32.store': 'f32', 'f64.store': 'f64',
 }
 
-/** A float operator → itself two lanes wide, which answers each as the scalar does. */
-export const F64_LANES = new Map(['add', 'sub', 'mul', 'div', 'min', 'max', 'neg', 'abs', 'sqrt', 'floor', 'ceil', 'trunc', 'nearest'].map(f => ['f64.' + f, 'f64x2.' + f]))
-
 // Math.sin/cos lower to `call $math.{sin,cos}`; their f64x2 mirrors $math.sin2/$math.cos2
 // (module/math/simd.js: the same reduction and kernels, two lanes wide) are BIT-EXACT per lane
 // to the scalar kernel, so the lift calls the *2 helper straight away.

@@ -83,9 +83,7 @@ export const RUN = [
       multiAcc: cfg.reduceUnroll === true,
       relaxedFloat: cfg.relaxedFloat === true,
       relaxedSimd: cfg.relaxedSimd === true,
-      blurMP: cfg.blurMultiPixel !== false,
       whyNot: cfg.whyNotSimd === true,
-      outerStrip: cfg.outerStrip !== false,
       pureFuncMap: facts.pureFuncMap || null,
       slp: cfg.slp !== false,  // SLP default-on
       crPow: cfg.crPow === true,

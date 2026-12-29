@@ -278,20 +278,6 @@ function firstAccess(node, name) {
 }
 
 /**
- * Walk node, collect the set of local names TOUCHED (get/set/tee) anywhere within —
- * the union of read and written names. Every "classify each local in the loop body"
- * recognizer re-derived this exact
- * walk over the loop body before classifying names via `writes`/firstAccess; hoisted
- * here as the plan-level companion to collectWrites.
- */
-export function collectReferencedNames(node, out) {
-  walkAst(node, { enter: n => {
-    const op = n[0]
-    if ((op === 'local.get' || op === 'local.set' || op === 'local.tee') && typeof n[1] === 'string') out.add(n[1])
-  } })
-}
-
-/**
  * Match the index-offset operand of a lane address — the part that scales the
  * induction variable inside `(i32.add base OFFSET)`. OFFSET is one of:
  *   (i32.shl (local.get IND) (i32.const K))            → strideLog2 K
@@ -322,32 +308,6 @@ function matchLaneOffset(off, ind, offsetTees, allowTee = true) {
   }
   // (local.get ind) — stride 1
   if (isLocalGet(n, ind)) return { strideLog2: 0, teeName }
-  return null
-}
-
-/**
- * Mirror lane address: `base + ((INV − iv) << K)` — the DESCENDING twin of the
- * canonical lane address (symmetric fills: `inp[N−k] = lm`). INV is an i32
- * const or a bare local; the CALLER must verify a named INV is body-invariant
- * (not in the body writes set). f64 store sites only (2 lanes): the vector for
- * (iv, iv+1) mirrors to (INV−iv, INV−iv−1) — contiguous descending, stored as
- * one v128 at INV−iv−1 with the lanes swapped.
- */
-export function matchMirrorAddr(addr, ind) {
-  if (!isArr(addr) || addr[0] !== 'i32.add' || addr.length !== 3) return null
-  for (const k of [1, 2]) {
-    const off = addr[k]
-    if (!isArr(off) || off[0] !== 'i32.shl' || off.length !== 3) continue
-    const K = constNum(off[2])
-    if (K == null || K < 0 || K > 3) continue
-    const sub = off[1]
-    if (!isArr(sub) || sub[0] !== 'i32.sub' || sub.length !== 3) continue
-    if (!isLocalGet(sub[2], ind)) continue
-    const inv = sub[1]
-    const invName = isArr(inv) && inv[0] === 'local.get' && typeof inv[1] === 'string' ? inv[1] : null
-    if (!invName && constNum(inv) == null) continue
-    return { base: addr[k === 1 ? 2 : 1], invExpr: inv, invName, strideLog2: K }
-  }
   return null
 }
 
@@ -440,24 +400,6 @@ export const hasSideEffect = (node, reads = null) => {
     const op = n[0]
     if ((op === 'call' && !reads?.has(n[1])) || op === 'call_indirect' || op === 'global.set'
       || (typeof op === 'string' && (op.includes('.store') || op.startsWith('memory.') && op !== 'memory.size'))) { found = true; return false }
-  } })
-  return found
-}
-
-// True if any node in the tree is a call whose callee is not a `$math.*` pure
-// helper. A non-pure call (writes a scratch global/memory) can mutate state that
-// a per-pixel lane local — computed once, before the outer-pixel recognizers'
-// per-lane epilogue re-runs the call — would then read stale, breaking bit-
-// exactness. Every outer-pixel recognizer that lifts a per-pixel body (strip,
-// iterated-reduce, conv-column) re-derived this exact scan over `obody` before
-// admitting the shape; hoisted as the LoopPlan companion to hasGlobalSet.
-// (tryPerPixelColor additionally exempts pureFuncMap-registered pure user
-// functions — a recognizer-specific admission, kept local there.)
-export const hasImpureCall = (node) => {
-  let found = false
-  walkAst(node, { enter: n => {
-    if (found) return false
-    if (n[0] === 'call' && typeof n[1] === 'string' && !n[1].startsWith('$math.')) { found = true; return false }
   } })
   return found
 }

@@ -211,7 +211,7 @@ test('example: waves wave-equation stencil vectorizes f64x2 and stays bit-exact'
 test('example: metaballs inner reduction outer-strips to f64x2 and stays bit-exact', () => {
     const src = fs.readFileSync(new URL('../examples/metaballs/metaballs.js', import.meta.url), 'utf8');
     // outerStrip is now default-on at speed; SCALAR baseline turns it explicitly off.
-    const base = (compile(src, { optimize: { level: OPT.optimize, outerStrip: false }, wat: true }).match(/f64x2\./g) || []).length;
+    const base = (compile(src, { optimize: { level: OPT.optimize, vectorizeLaneLocal: false }, wat: true }).match(/f64x2\./g) || []).length;
     const os = (compile(src, { ...OPT, wat: true }).match(/f64x2\./g) || []).length;
     // The field loop runs in lanes with the strip pass and without it.
     ok(base >= 21 && os >= 21, `metaballs field loop stays laned (${base} without the strip, ${os} with it, f64x2)`);
@@ -222,7 +222,7 @@ test('example: metaballs inner reduction outer-strips to f64x2 and stays bit-exa
         for (let f = 0; f < 15; f++) exports.frame(f);
         return Array.from(px);
     };
-    const simd = run({ ...OPT }), scal = run({ optimize: { level: OPT.optimize, outerStrip: false } });
+    const simd = run({ ...OPT }), scal = run({ optimize: { level: OPT.optimize, vectorizeLaneLocal: false } });
     is(simd.length, scal.length);
     is(simd.filter((v, i) => v !== scal[i]).length, 0, 'metaballs outer-strip bit-exact vs scalar (1536 px, 15 frames)');
 });
@@ -233,7 +233,7 @@ test('example: metaballs inner reduction outer-strips to f64x2 and stays bit-exa
 // per-lane IEEE arithmetic + the log_v mirror reorder nothing.
 test('example: lyapunov iterated-map reduction vectorizes to f64x2 and stays bit-exact', () => {
     const src = fs.readFileSync(new URL('../examples/lyapunov/lyapunov.js', import.meta.url), 'utf8');
-    const base = (compile(src, { optimize: { level: OPT.optimize, outerStrip: false }, wat: true }).match(/f64x2\./g) || []).length;
+    const base = (compile(src, { optimize: { level: OPT.optimize, vectorizeLaneLocal: false }, wat: true }).match(/f64x2\./g) || []).length;
     const wat = compile(src, { ...OPT, wat: true });
     ok((wat.match(/f64x2\./g) || []).length > base && /\$math\.log_v/.test(wat), `lyapunov iterated-reduce adds f64x2 + log_v (${base} → ${(wat.match(/f64x2\./g) || []).length})`);
     const run = (opts) => {
@@ -243,7 +243,7 @@ test('example: lyapunov iterated-map reduction vectorizes to f64x2 and stays bit
         for (let f = 0; f < 10; f++) exports.frame(f, 0.1, 0.2, 1.5);
         return Array.from(px);
     };
-    const simd = run({ ...OPT }), scal = run({ optimize: { level: OPT.optimize, outerStrip: false } });
+    const simd = run({ ...OPT }), scal = run({ optimize: { level: OPT.optimize, vectorizeLaneLocal: false } });
     is(simd.length, scal.length);
     ok(simd.filter(v => v & 0xffffff).length > 50, `lyapunov renders a real field (${simd.filter(v => v & 0xffffff).length} lit) — bit-exact below isn't vacuous`);
     is(simd.filter((v, i) => v !== scal[i]).length, 0, 'lyapunov iterated-reduce bit-exact vs scalar (6144 px, 10 frames)');
