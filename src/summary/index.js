@@ -69,7 +69,7 @@ import { VAL } from '../reps.js'
 import { typedElementKey, typedCtorName, keepsTypedLength, RECEIVER_TYPED_RESULT_METHODS } from '../typed-provenance.js'
 import { ATOMICS_VALUE_OPS, builtinCalleeVal, methodValType } from '../kind-traits.js'
 import { DBG_INVARIANTS, assertOwnBody } from '../debug.js'
-import { assertAnswers, assertSettled, noteKind } from './invariants.js'
+import { assertAnswers, assertEntries, assertSettled, noteKind } from './invariants.js'
 import { literalNullish, literalTruthiness } from '../kind/lattice.js'
 import { summaryQueries } from './query.js'
 import { buildResultContracts, unbounded, unboundedPresent } from './contract.js'
@@ -158,7 +158,11 @@ export function summarize(ast, options) {
   let byCalls = true
   const solve = discover => {
     const run = () => solveSummary(ast, { ...options, discover, byCalls })
-    return checkpoint ? checkpoint(run) : run()
+    // (first, armed: what the walks of the solve published note is asked of its readers)
+    const fresh = DBG_INVARIANTS && options.numericEntries?.length ? solveSummary(ast, { ...options, discover, byCalls, numericEntries: [], onLose: null, onOpen: null }) : null
+    const solved = checkpoint ? checkpoint(run) : run()
+    if (fresh !== null) assertEntries(fresh.numericEntries, solved.numericEntries)
+    return solved
   }
   let solved = solve(typeof registerLayouts === 'function')
   if (solved.refuted) { byCalls = false; solved = solve(typeof registerLayouts === 'function') }
@@ -7235,11 +7239,14 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
   // Array aliases share the solver's settled cell. Demand can flow through
   // its stored values, but observing/copying the aggregate itself denies it.
   // Escaped cells and unknown named properties have readers outside this walk.
+  // (An array of Numbers asks nothing of what it takes, but for the entries this solve was given as Numbers: is
+  // one that reaches it still asked for as one, what reads the array says, as where it held them of any kind.)
   const elementKeys = new Map()
+  let entriesGiven = false
   const elementKey = (r) => {
     if (tagOf(r) !== K.ARRAY || paramOf(r) === UNKNOWN) return null
-    const c = cell(paramOf(r))
-    if (tagOf(elems[c]) !== K.ANY || hostArrays.has(c) || cellWild.has(c)) return null
+    const c = cell(paramOf(r)), t = tagOf(elems[c])
+    if (t !== K.ANY && !(entriesGiven && t === K.NUMBER) || hostArrays.has(c) || cellWild.has(c)) return null
     let key = elementKeys.get(c)
     if (key === undefined) elementKeys.set(c, key = 'elem\0' + c)
     return key
@@ -8144,6 +8151,7 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
   // The exported parameters an earlier summary held Numbers start as such, and the demand below says whether they
   // are still: a rewrite between the two may have taken the last use that asked for one.
   const given = numericEntries.map(([fn, param]) => keyIn(fn, param)).filter(key => seedable.has(key))
+  entriesGiven = given.length > 0
   if (!solve(given)) return { discovered: [...unnamed.values()] }
   // Batch every layout the kind fixpoint discovers before restarting. A
   // restart in the middle can discover only one layer of a call chain at a

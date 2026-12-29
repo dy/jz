@@ -26,6 +26,13 @@ export function assertSettled(facts, round) {
   if (again || moved) throw new Error(`summary: one more round of a settled solve moves ${moved ?? 'a fact of its own'}`)
 }
 
+/** The exported parameters a solve holds Numbers from the start of an earlier summary's list are those one with no list finds. */
+export function assertEntries(fresh, held) {
+  if (!fresh || !held) return   // (a solve that asks for a restart answers none)
+  const text = list => list.map(([fn, param]) => `${fn}(${param})`).sort().join()
+  if (text(fresh) !== text(held)) throw new Error(`summary: the entries held Numbers are [${text(held)}] from an earlier summary's list, [${text(fresh)}] from none`)
+}
+
 // What each walk of that further round found an expression to be: node → [scope, kind, …].
 let noted = null, ended = null
 export const noteKind = (n, scope, k) => {

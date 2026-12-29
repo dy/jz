@@ -2239,3 +2239,17 @@ if (!onKernel()) test('summary: an exported parameter held a Number stays one as
     for (const optimize of levels(0, 2, 3)) for (const x of args)
       is(jz(src(rest), { optimize }).exports.f(x), oracle(src(rest)).f(x), `${rest} of ${String(x)}, O${optimize}`)
 })
+
+// What asks for the parameter as a Number may read it out of an array. Held a Number from the start of the solve, it
+// leaves the array one of Numbers, whose readers are asked all the same.
+if (!onKernel()) test('summary: an exported parameter an array carries to its reader stays a Number in every later summary', () => {
+  const PUT = {
+    'stored through an alias': 'const a = [1, 2, 3], b = a; b[0] = n', 'in a literal': 'const a = [n, 2, 3]', 'pushed by a helper': 'const a = [1, 2]; put(a, n)', 'by a closure': 'const a = [1, 2, 3], g = () => { a[1] = n }; g()',
+    'joined with a number': 'const a = [1, 2, 3]; a[0] = m > 1 ? n : 4', 'in a row': 'const g = [[1, 2], [3, 4]]; g[1][0] = n; const a = g[1]', 'in the module\'s own': 'G[0] = n; const a = G',
+  }
+  const READ = { 'computed with': ['a.forEach((x, i) => { a[i] = x * 2 }); return a[0] - 1', true], 'summed': ['let s = 0; for (let i = 0; i < a.length; i++) s += a[i]; return s', true], 'handed to the host': ['return a', false], 'its one element': ['return a[0]', false], 'asked what it is': ['return typeof a[0]', false] }
+  for (const [put, p] of Object.entries(PUT)) for (const [read, [r, asks]] of Object.entries(READ)) {
+    compileInProcess(`const G = [1, 2, 3], put = (a, v) => a.push(v)\nexport let f = (n, m) => { ${p}; ${r} }`, { optimize: 2 })
+    is(ctx.summary.numericEntries.some(([, name]) => name.startsWith('n')), asks, `${put}, ${read}`)
+  }
+})
