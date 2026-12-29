@@ -1,7 +1,7 @@
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
 import { belowOpt, levels } from './_matrix.js'
-import { agree, funcWat, jzWat, wat } from './util.js'
+import { agree, compileInProcess, funcWat, jzWat, wat } from './util.js'
 import parseWat from 'watr/parse'
 import { walk } from '../scripts/wat-probe.mjs'
 import { cseLoads } from '../src/compile/cse-load.js'
@@ -127,6 +127,7 @@ test('array load cse: a sum of a missing element is NaN in the loop\'s checked c
 // What an arm that leaves for good did, nothing after it sees: a guard's `throw new Error(…)`, a call, does not end the
 // run. One that leaves a label comes to what stands past the label, with what it stored and without what it skipped.
 test('array load cse: a field read ahead of an arm that leaves is the one read after it', () => {
+  compileInProcess('export const f = () => 1')   // (the pass by itself reads the caches of a compile)
   const field = () => ['.', 'o', 'v'], at = (i) => ['[]', field(), i], call = ['()', 'h', 't'], store = ['=', ['.', 'o', 'v'], 't']
   const reads = (...list) => { const body = JSON.parse(JSON.stringify([';', ...list])); cseLoads(body, () => 'untyped', () => 'c', () => false, null, null, () => true); return JSON.stringify(body).split('[".","o","v"]').length - 1 }
   const first = ['const', ['=', 't', at('a')]], again = () => ['=', ['[]', field(), 'b'], 't'], test = ['===', 't', [null, null]]
