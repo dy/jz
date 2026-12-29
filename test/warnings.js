@@ -227,29 +227,30 @@ test('warnings: deopt-loop where a loop asks the runtime what a value is', () =>
   const loop = (src, optimize) => warningsFor(src, { optimize }).filter(w => w.code === 'deopt-loop')
   const each = (src, optimize) => loop(src, optimize).filter(w => /asks the runtime each round/.test(w.message)).map(w => [w.fn, w.line, w.column])
   const tests = (src, optimize) => loop(src, optimize).filter(w => /tests each round/.test(w.message))
-  const keyed = `export let f = (o, ks, n) => {
-  let s = 0
+  const made = `const o = JSON.parse('{"a":1}')`
+  const keyed = `export let f = (ks, n) => {
+  let s = 0; ${made}
   for (let i = 0; i < n; i++) s += o[ks[i]]
   return s
 }`
   is(each(keyed, 0), [['f', 3, 37]], 'a key of no known kind, read each round, at the read')
-  ok(/a key of no known kind/.test(loop(keyed, 0)[0]?.message ?? ''), loop(keyed, 0)[0]?.message)
+  ok(/a property read by a key/.test(loop(keyed, 0)[0]?.message ?? ''), loop(keyed, 0)[0]?.message)
   for (const optimize of [0, 2, 'speed']) {
     const [w, more] = tests(keyed, optimize)
     is([w?.fn, w?.line, w?.column, more], ['f', 3, 3, undefined], `the loop's tests are told once, at the loop, at ${optimize}`)
     ok(/an element of a value of no known kind or width \(line 3\)/.test(w?.message ?? ''), w?.message)
   }
-  const chosen = `export let f = (o, ks, on, n) => {
-  let s = 0
+  const chosen = `export let f = (ks, on, n) => {
+  let s = 0; ${made}
   for (let i = 0; i < n; i++)
     if (on[i])
       s += o[ks[i]]
   return s
 }`
   ok(each(chosen, 0).some(([, line]) => line === 5), 'a call under a condition of the program runs each round it holds')
-  const closed = `export let f = (o, ks, n) => {
+  const closed = `export let f = (ks, n) => {
   const all = [1, 2].map((d) => {
-    let t = 0
+    let t = 0; ${made}
     for (let i = 0; i < n; i++) t += o[ks[i]] * d
     return t
   })

@@ -488,8 +488,9 @@ export function versionableTypedFor(init, cond, step, body, locals, entryHint = 
   // name the loop never writes whose carrier is an i32 (no conversion to run).
   let offset = null
   if (Array.isArray(c) && (c[0] === '<' || c[0] === '<=' || c[0] === '>' || c[0] === '>=') && Array.isArray(c[1]) && (c[1][0] === '+' || c[1][0] === '-') && c[1].length === 3) {
-    const stepped = (name) => typeof name === 'string' && Array.isArray(step) && step[1] === name
-      && (step[0] === '++' || step[0] === '--' || step[0] === '+=' || step[0] === '=')
+    // (with no step of its own the loop's counter is the one its body moves)
+    const stepped = (name) => typeof name === 'string' && (step == null ? isReassigned(body, name) : Array.isArray(step) && step[1] === name
+      && (step[0] === '++' || step[0] === '--' || step[0] === '+=' || step[0] === '='))
     const [op, x, y] = c[1], i = stepped(x) ? x : op === '+' && stepped(y) ? y : null, k = i === x ? y : x
     const word = (e) => intLiteralValue(e) != null || op === '+' && typeof e === 'string' && e !== i && exprType(e, locals) === 'i32' && !isReassigned(body, e) && !isReassigned(step, e) && !redeclaresName(body, e)
     if (i == null || !word(k)) return null

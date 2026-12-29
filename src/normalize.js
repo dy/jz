@@ -55,7 +55,7 @@
  *
  * @module normalize
  */
-import { MUTATE_OPS, RELATIONAL_OPS, EQUALITY_OPS, REFS_THROUGH_ARROWS, T, noted, collectAssignedNames, collectParamName, extractParams, isReassigned, refsName } from './ast.js'
+import { MUTATE_OPS, RELATIONAL_OPS, EQUALITY_OPS, REFS_THROUGH_ARROWS, T, noted, copyLoc, collectAssignedNames, collectParamName, extractParams, isReassigned, refsName } from './ast.js'
 import { constNumExpr } from './static.js'
 import { ctx } from './ctx.js'
 import { K, tagOf, NULL_BITS } from './summary/kind.js'
@@ -263,8 +263,8 @@ export function normalize(node, isNumber, valueOf = () => null, isReal = isNumbe
     if (!isArr(d) || d[0] !== 'do' || d.length !== 3) return steps(s)
     rewrites++
     const [, body, c] = d, F = `${T}do${doFlags++}`
-    const low = prev !== undefined && holds(c, prev) ? ['while', c, body]
-      : [';', ['let', ['=', F, [null, true]]], ['while', ['||', F, c], ['{}', [';', ['=', F, [null, false]], body]]]]
+    const low = prev !== undefined && holds(c, prev) ? copyLoc(d, ['while', c, body])
+      : [';', ['let', ['=', F, [null, true]]], copyLoc(d, ['while', ['||', F, c], ['{}', [';', ['=', F, [null, false]], body]]])]
     if (!holder) return low
     holder[2] = low
     return s

@@ -413,6 +413,7 @@ const TESTS = [
   'empty-receivers-population',
   'loop-bounds-population',
   'loop-heads-population',
+  'tallies-population',
   'own-members-population',
   'constructions-population',
   'short-fills-population',

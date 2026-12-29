@@ -372,6 +372,12 @@ const litStep = (n, name) => {
   const k = n[0] === '+=' ? n[2] : n[0] === '=' && Array.isArray(n[2]) && n[2][0] === '+' && n[2].length === 3 ? n[2][1] === name ? n[2][2] : n[2][2] === name ? n[2][1] : null : null
   return Array.isArray(k) && k[0] == null && Number.isInteger(k[1]) && k[1] >= 0 ? k[1] : null
 }
+/** Whether the operand `i` of `n` stands as a statement, its value dropped. */
+const stands = (n, i, stood) => n[0] === ';' || n[0] === '{}' || n[0] === 'if' && i > 1 || n[0] === 'for' && i !== 2 || n[0] === 'while' && i === 2 || n[0] === ',' && (stood || i < n.length - 1)
+/** Whether anything in `n` reads `name` but its steps by a literal that stand as statements (`xs[r++]` reads what it
+ *  steps): a count read past the loop alone is no index of it. */
+const readWithin = (n, name, stood = true) => n === name || Array.isArray(n) && n[0] != null && n[0] !== 'str' &&
+  !(stood && litStep(n[0] === 'postfix' ? n[1] : n, name) != null) && n.some((c, i) => i > 0 && readWithin(c, name, stands(n, i, stood)))
 /** The int32 literal `n` assigns to `name` (`si = 0`, a ring counter's reset), or null. */
 const litReset = (n, name) => Array.isArray(n) && n[0] === '=' && n[1] === name && Array.isArray(n[2]) && n[2][0] == null &&
   Number.isInteger(n[2][1]) && Math.abs(n[2][1]) <= 0x7fffffff && !Object.is(n[2][1], -0) ? n[2][1] : null
@@ -1201,7 +1207,12 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
       const entryNames = init?.[0] == null ? [] : boundTerms(init)
       const entryWords = entryNames?.filter(x => !int32Held(x)) ?? []
       const entryOk = entryNames != null && entryWords.every(x => outerOk(x) && !loopWrites.has(x) && mayBeNumber(x))
-      const entryRange = e => intExprRange(e, x => entryNames.includes(x) ? [I32_MIN, I32_MAX] : null)
+      // (a start past the word at an end, `cy - 1`, is held within it by a test of its own)
+      const wordRange = e => intExprRange(e, x => entryNames.includes(x) ? [I32_MIN, I32_MAX] : null)
+      const from = entryOk ? wordRange(init) : null, starts = []
+      if (from?.[0] < I32_MIN) starts.push(['>=', cloneNode(init), [null, I32_MIN]])
+      if (from?.[1] > I32_MAX) starts.push(['<=', cloneNode(init), [null, I32_MAX]])
+      const entryRange = e => e === init && starts.length ? [Math.max(from[0], I32_MIN), Math.min(from[1], I32_MAX)] : wordRange(e)
       // A counter tested at a literal offset (`i + 1 < n`) or stepped by more than one (`i += 2`)
       // passes the bound by the offset and the step's excess: the guard holds the bound that much
       // inside the word, so the counter and its tested sum stay int32s of the copy.
@@ -1221,7 +1232,7 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
       const counts = up && init?.[0] == null && Number.isInteger(init[1]) && COUNTS.has(loop[3]?.[0]) && !/^-/.test(loop[3][0])
       if (terms && !captured.has(counter) && !writesIn(loop[4]).has(counter) && fits &&
           !alreadyBounded && !intExprRange(n) && !(typeof n === 'string' && readsHeld(n)))
-        counterBound = { name: n, terms, bound, comparison, testAt: 2, min, max, words: entryWords,
+        counterBound = { name: n, terms, bound, comparison, testAt: 2, min, max, words: entryWords, starts,
           trip: counts && shift === 0 ? { n, adj: inclusive ? 1 : 0, entry: init[1] } : null }
       // A counter tested at the offset of a name the loop only reads (`i + lag < n`): against the bound
       // rounded less the name, a word by the guard's test (the file's header).
@@ -1247,7 +1258,7 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
         const rn = intN ? intExprRange(n) : null, rc = heldC ? intExprRange(c) : null
         const narrow = rn && rc && rn[0] - rc[1] >= I32_MIN && rn[1] - rc[0] <= I32_MAX
         if (span && span.test[0] >= I32_MIN && span.test[1] <= I32_MAX && !narrow)
-          counterBound = { name: diff, terms: [...nTerms, ...heldC ? [] : [c]], bound: shifted, comparison, testAt: 2, min, max,
+          counterBound = { name: diff, terms: [...nTerms, ...heldC ? [] : [c]], bound: shifted, comparison, testAt: 2, min, max, starts,
             words: [...entryWords, ...heldC ? [] : [c]], offsetAt: by.at, label: c,
             trip: counts && !intN ? { n: ['-', cloneNode(n), c], adj: inclusive ? 1 : 0, entry: init[1] } : null }
       }
@@ -1842,6 +1853,8 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
       // an int32 at entry, and not -0, with room for its advance: an entry within a
       // hull answers that itself, a reset puts the floor at the higher of the two
       const entry = global ? null : heldHull(parent, idx, c)
+      // (a tally that enters from what the copy would test each time: it steps as cheaply as it is)
+      if (!global && !entry && !byStride && !readWithin(loop, c)) continue
       // (a cursor declared from a literal is an int32 of the emitter's own where its
       // steps are literals: a copy for its steps inside expressions would change
       // nothing; a loop of literal trips unrolls or proves its own ends at emission,
@@ -2333,6 +2346,7 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
       // an entry of a range, or stepped inside a nested loop, the copy's word)
       const steppedNested = some(loop, n => n !== loop && ALL_LOOPS.has(n[0]) && isReassigned(n, c))
       if (literalTrips(trips) != null && (literalTrips(trips) <= MAX_SMALL_FOR_UNROLL || entryHull(parent, idx, c) != null && !steppedNested)) continue
+      if (!heldHull(parent, idx, c) && !readWithin(loop, c)) continue
       stepCands.set(c, { lo: 0, hi: 0 })
       for (const v of loopWrites.get(c)) if (v != null) walkAst(v, { enter: (n) => { if (n[0] === '=>') return false; for (const x of n) if (typeof x === 'string' && inner.has(x)) stepFeeds.add(x) } })
     }
@@ -2832,6 +2846,8 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
       boundDecl.push(['=', bound, counterBound.bound])
       copy[counterBound.testAt][0] = counterBound.comparison
       copy[counterBound.testAt][2] = bound
+      // (a start the guard holds within the word is one in the copy)
+      if (counterBound.starts?.length) copy[1][1][2] = ['|', copy[1][1][2], [null, 0]]
       // (a counter tested at a name's offset: the counter alone, the name taken into the bound)
       if (counterBound.offsetAt) copy[counterBound.testAt][1] = copy[counterBound.testAt][1][counterBound.offsetAt]
     }
@@ -2845,6 +2861,7 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     const quietGuards = [...names, ...counterBound?.terms ?? [], ...tripNames].some(n => !outerOk(n)) ? [...quiet ?? []] : []
     const boundTest = counterBound && !(counterBound.range?.[0] >= counterBound.min && counterBound.range[1] <= counterBound.max) ? [['&&', ['>=', counterBound.name, [null, counterBound.min]], ['<=', counterBound.name, [null, counterBound.max]]]] : []
     // (an inner test comes after the aliases this one captures: it reads them by the copy's names)
+    const startTests = counterBound?.starts ?? []
     const typeNames = [...new Set([...counterBound?.terms ?? [], ...tripNames, ...quietGuards])]
     // (a name of the box within it: its word as written, or the alias its test captured; a held name's entry)
     // (a word as written that may be -0 is within [0, top] by comparison, and the proof reads a name of
@@ -2870,10 +2887,10 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
       boundPosTests: moving.length ? bounds.map(n => ({ n, alias: own.get(n), test: ['>', own.get(n), [null, 0]] })) : [],
       divisorTests: [...divisors.map(n => ({ n, alias: own.get(n), test: ['>', own.get(n), [null, 0]] })), ...heldDivisors.map(n => ({ n, test: ['>', n, [null, 0]] }))],
       numberTests: numbers.map(n => ({ n, test: ['===', ['typeof', n], [null, TYPEOF.number]] })),
-      rest: [...boundTest, ...present.map(n => ['!=', n, [null, null]]), ...presenceTests, ...innerTests, ...cursorTests, ...wordTests, ...boxTests, ...seedTests, ...ringTests],
+      rest: [...boundTest, ...startTests, ...present.map(n => ['!=', n, [null, null]]), ...presenceTests, ...innerTests, ...cursorTests, ...wordTests, ...boxTests, ...seedTests, ...ringTests],
     }
     const tests = [...conj.typeTests.map(t => t.test), ...boundTest, ...conj.nameTests.map(t => t.test), ...conj.movingTests.map(t => t.test), ...conj.boundPosTests.map(t => t.test), ...conj.divisorTests.map(t => t.test),
-      ...conj.numberTests.map(t => t.test), ...present.map(n => ['!=', n, [null, null]]), ...presenceTests, ...innerTests, ...cursorTests, ...wordTests, ...boxTests, ...seedTests, ...ringTests]
+      ...conj.numberTests.map(t => t.test), ...startTests, ...present.map(n => ['!=', n, [null, null]]), ...presenceTests, ...innerTests, ...cursorTests, ...wordTests, ...boxTests, ...seedTests, ...ringTests]
     const test = tests.length ? tests.reduce((a, b) => ['&&', a, b]) : null
     // (a counter enters as its literal; a cursor as its word, an int32 by the guard)
     // (the loop as written runs for the values the guard rejects: cold, with every loop in it;

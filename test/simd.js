@@ -785,11 +785,12 @@ test('SIMD butterfly - radix-2 FFT inner loop strips 2-wide, bit-exact', () => {
   for (const n of [2, 4, 8, 64]) is(von(n), voff(n), `butterfly N=${n} bit-exact`)  // n=2: half=1, the check fails
   const w = wat(src, AT2(SIMD_OPT))   // (the counts and the guard's place are level 2's)
   const count = (re) => (w.match(re) || []).length
-  is(count(/f64x2\.replace_lane/g), 2, 'the two twiddle reads gather through k (k, k + step)')
-  is(count(/v128\.store/g), 4, 're/im at a and b store as pairs')
-  is(count(/f64x2\.mul/g), 4, 'the rotation lanes')
+  // (the blocks' loop steps i by a value: a copy in words, and the loop as written where i leaves them)
+  is(count(/f64x2\.replace_lane/g), 2 * 2, 'the two twiddle reads gather through k (k, k + step)')
+  is(count(/v128\.store/g), 2 * 4, 're/im at a and b store as pairs')
+  is(count(/f64x2\.mul/g), 2 * 4, 'the rotation lanes')
   // the one legality's test (alias.js apart): a and b are 8 * half bytes apart, 0 or 16 (2 lanes) or more
-  is(count(/i32\.ge_u\s+\(i32\.add\s+\(i32\.shl \(local\.get \$\w+\) \(i32\.const 3\)\)\s+\(i32\.const 15\)\s*\)\s+\(i32\.const 31\)/g), 1, 'one hoisted |8 * half| >= 16 test covers every a/b pair')
+  is(count(/i32\.ge_u\s+\(i32\.add\s+\(i32\.shl \(local\.get \$\w+\) \(i32\.const 3\)\)\s+\(i32\.const 15\)\s*\)\s+\(i32\.const 31\)/g), 2, 'one hoisted |8 * half| >= 16 test covers every a/b pair of a copy')
   // where it fails (the first stage, its pairs one element apart) the strip loop is skipped whole
   const apart = w.search(/\(i32\.or\s+\(i32\.eqz\s+\(i32\.shl \(local\.get \$\w+\) \(i32\.const 3\)\)\s*\)\s+\(i32\.ge_u/)
   ok(apart > 0 && /\(if\s*$/.test(w.slice(0, apart)), 'the strip runs behind the test, not entered for no pass')
@@ -884,7 +885,7 @@ test('SIMD butterfly - index temporaries and contiguous twiddles vectorize, bit-
   const von = runVec(src, SIMD_OPT).main, voff = runVec(src, NOVEC).main
   for (const n of [2, 4, 8, 64]) is(von(n), voff(n), `N=${n} bit-exact`)
   const w = wat(src, SIMD_OPT)
-  is((w.match(/v128\.store/g) || []).length, 4, 're/im at a and b store as pairs')
+  is((w.match(/v128\.store/g) || []).length, 2 * 4, 're/im at a and b store as pairs, in words and as written (i steps by a value)')
 })
 
 test('secondary counter ranges reject additional step writes', () => {

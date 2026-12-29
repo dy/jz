@@ -376,8 +376,9 @@ for (const t of ['i32', 'i64', 'f32', 'f64']) {
 }
 // (a cast and the one that undoes it, bit for bit)
 const UNDOES = { 'i64.reinterpret_f64': 'f64.reinterpret_i64', 'f64.reinterpret_i64': 'i64.reinterpret_f64', 'i32.wrap_i64': 'i64.extend_i32_u' }
-// (the words a settled bit pattern stands for: a comparison's answer, a masked or a shifted word)
-const WORDS = new Set([...COMPARES, ...AS.keys(), 'i64.eqz', 'i32.and', 'i32.or', 'i32.xor', 'i32.shl', 'i32.shr_u', 'i32.shr_s', 'i32.wrap_i64', 'i32.add', 'i32.sub'])
+// (the words a settled bit pattern stands for: a comparison's answer, a masked or a shifted word. No sum: an address of
+// a constant base is told from another allocation's by the base it names, optimize/address.js `roots`)
+const WORDS = new Set([...COMPARES, ...AS.keys(), 'i64.eqz', 'i32.and', 'i32.or', 'i32.xor', 'i32.shl', 'i32.shr_u', 'i32.shr_s', 'i32.wrap_i64'])
 // (an op that may trap where nothing ran before it)
 const traps = (op) => op.includes('.div') || op.includes('.rem') || op.includes('.trunc_f')
 // (a constant's two words, or null)

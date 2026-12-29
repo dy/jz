@@ -82,7 +82,7 @@ import { inlineHotInternalCalls, inlineLocalLambdas, specializeFixedRestCalls } 
 import { callNamedCallbacks, plainCallbacks } from './callbacks.js'
 import { laneRecordParams } from './lanes.js'
 import { splitCharScanLoops, splitArrayScanLoops } from './loops.js'
-import { guardConstants, canonicalizeCountedLoops, settleLoopCounters, unitWalks, wordStarts } from './counted-loops.js'
+import { guardConstants, canonicalizeCountedLoops, settleLoopCounters, settleTallies, unitWalks, wordStarts } from './counted-loops.js'
 import { scalarizeModuleScratch } from './scratch.js'
 import { hoistLoopInvariants } from './loop-invariants.js'
 import { resolveAliases, splitSplicedBindings } from './alias.js'
@@ -369,6 +369,8 @@ export default function plan(ast, profiler, summarize) {
     () => resweep('carryRecurrences', carryRecurrences),
     // A loop indexing by numbers of unknown integrality: a copy over their int32s, where they are ones.
     () => sweep('versionIntegralLoops', () => versionIntegralLoops(facts())),
+    // A count a loop steps and never reads, past the loop by what the counter moved: the copies' counters are words.
+    () => resweep('settleTallies', settleTallies),
     // A loop that counts down from a start or to a bound that is no word by its form: a copy from the start's word
     // to the bound's. After the integral copies, whose words are integers already; the copy names its counter anew,
     // so the summary is taken again.

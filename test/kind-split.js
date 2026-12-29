@@ -77,7 +77,7 @@ export let peek = () => [...mono, ...left, ...right].join()`
   agrees(src + `\nexport let odd = (g) => mix([new Float64Array([1, 2]), 'ab'], g) + mix([new Float32Array(2), new Float64Array(2)], g)`, [['odd', 0.5], ['run', 1, 0.5]])
   if (belowOpt(2)) return
   // (the function is one where each kind of argument has no copy of its own, test/array-kinds.js: the loop's copy is this pass's)
-  const mix = funcWat(wat(src, { optimize: { level: 2, splitArrayKinds: false } }), 'mix')
+  const mix = funcWat(wat(src, { optimize: { level: 2, splitArrayKinds: false } }), 'mix', 'run')
   ok(loopsOf(mix).some(l => /f32\.load/.test(l) && !/call \$__(add_slow|typed_idx|dyn_get)/.test(l)), 'a loop reads the channels as Float32 and adds numbers')
 })
 

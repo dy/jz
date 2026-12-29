@@ -15,7 +15,7 @@
  *
  * @module optimize/low-bits
  */
-import { carry } from './address.js'
+import { carry } from '../ir.js'
 
 const isArr = Array.isArray
 const RING = new Set(['i32.add', 'i32.sub', 'i32.mul', 'i32.xor', 'i32.or'])

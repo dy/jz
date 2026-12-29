@@ -332,7 +332,7 @@ function relaxLoop(loop, names, relaxed) {
     for (const k of keys) odd = ['v128.or', odd, ['i64x2.eq', ['local.get', k], ['v128.const', 'i64x2', '-9223372036854775808', '-9223372036854775808']]]
     const fix = ['i32.or', ['local.get', names.fix], ['i64x2.bitmask', odd]]
     return ['if', ['i32.or', ['local.get', names.fix], bad], ['then',
-      ['if', fix, ['then', ...seq.flatMap(x => x.tree ? [['local.set', x.root, exact(x.tree)]] : again.has(x) ? [clone(x.set)] : [])]]]]
+      ['if', fix, ['then', ...seq.flatMap(x => x.tree ? [['local.set', x.root, exact(x.tree)]] : again.has(x) ? [cloneIR(x.set)] : [])]]]]
   }
   const region = []
   for (const x of seq) if (x.tree) region.push(['local.set', x.root, relax(x.tree)]); else if (x.set) region.push(x.set)

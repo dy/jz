@@ -87,7 +87,8 @@ test('integral loops: impossible typed twins disappear without losing SIMD or Nu
     for(const [lo,hi,idx,step,expected] of [
       [-2147483648,2147483647,'i','i++',1], [-2147483648,2,'i','i++',2],
       [0,2147483647,'i','i++',2], [-2147483648,2147483647,'i+off','i++',2],
-      [-2147483648,2147483647,'i','i+=stride',2],
+      // (a step by a value: the loop is a `while`, whose copy is versionIntegralLoops', off here)
+      [-2147483648,2147483647,'i','i+=stride',1],
     ]) {
       const source=`export function f(n,off,stride){const a=new Float64Array(16);
         if(typeof n==='number'&&n>=${lo}&&n<=${hi})return -1;
@@ -1219,9 +1220,9 @@ test('integral loops: a nest under inclusive bounds lifts its inner product test
   const hasCold = (n) => Array.isArray(n) && (n.cold === true || n.some(hasCold))
   const guards = []
   walkAst(body, { enter: n => { if (Array.isArray(n) && n[0] === 'if' && n.length === 4 && hasCold(n[3])) guards.push(n) } })
-  // the cy loop's guard holds the product tests; no guard sits inside its copy but the walk's own
+  // the outermost guard holds the clamped cell's ends (`min(cols - 1, 0)`); no guard sits inside its copy but the walk's own
   const product = (g) => countNodes(g[1], n => Array.isArray(n) && n[0] === '*') >= 1
-  const outer = guards.find(g => product(g) && countNodes(g[1], n => Array.isArray(n) && n[0] === '()' && n[1] === 'math.min') >= 1)
+  const outer = guards.find(g => countNodes(g[1], n => Array.isArray(n) && n[0] === '()' && n[1] === 'math.min') >= 1)
   ok(outer, 'the outer guard tests the cell at the counter\'s ends')
   is(guards.filter(g => product(g) && outer[2].includes(g) === false && countNodes(outer, n => n === g) > 0 && g !== outer).length, 0, 'no product test between the loops')
 })
@@ -1513,7 +1514,7 @@ test('integral loops: a loop over integer parameters and a peel\'s integer segme
   // the interior's end is a difference of them, which the emitter may widen: that segment takes a copy)
   const counterOf = (n) => n[0] === 'for' && Array.isArray(n[1]) && n[1][0] === 'let' && Array.isArray(n[1][1]) ? n[1][1][1] : null
   is(countNodes(body, n => Array.isArray(n) && counterOf(n) === 'y' && n.cold === true), 0, 'the nest over the dimensions runs as written')
-  is(countNodes(body, n => Array.isArray(n) && n[0] === 'while' && n.cold === true), 1, 'one segment, under a difference, takes a copy')
+  is(countNodes(body, n => Array.isArray(n) && n[0] === 'while' && n.cold === true && n[1][1].startsWith(`x${T}`)), 1, 'one segment, under a difference, takes a copy')
   // (the kernel is spliced into its one caller: the lift's loop is in the module)
   ok(/__bmpx\d/.test(wat(src, { optimize: 'speed' })), 'the channel lift takes the interior segment')
 })
@@ -2442,8 +2443,9 @@ test('integral loops: a walk to an end tested by equality indexes by words both 
   }
   if (belowOpt(2)) return
   const scan = funcWat(wat(src, { optimize: 'speed' }), 'scan')
-  ok(/\(i32\.add \(local\.get \$x[^\s)]*int\d+\) \(i32\.const 1\)/.test(scan), 'the rightward cursor steps as a word')
-  ok(/\(i32\.sub \(local\.get \$x[^\s)]*int\d+\) \(i32\.const 1\)/.test(scan), 'the leftward cursor steps as a word')
+  // (`x` or the name a copy for one direction gives it: plan/unswitch-loops.js)
+  ok(/\(i32\.add \(local\.get \$\W?x[^\s)]*int\d+\) \(i32\.const 1\)/.test(scan), 'the rightward cursor steps as a word')
+  ok(/\(i32\.sub \(local\.get \$\W?x[^\s)]*int\d+\) \(i32\.const 1\)/.test(scan), 'the leftward cursor steps as a word')
 })
 
 // A counter that leaves its loop on equality, stepped one unit toward the end
@@ -2569,7 +2571,7 @@ test('integral loops: a counter entering from a name counts in a word', () => {
   compileInProcess(src)
   const body = ctx.funcs.list.find(f => f.name === 'pred')?.body
   let copy = false
-  walkAst(body, { enter: n => { if (n[0] === 'for' && n[1]?.[1]?.[1]?.startsWith?.(`j${T}`) && String(n[1][1][1]).includes(`${T}int`) && String(n[2]?.[2]).includes(`${T}bound`)) copy = true } })
+  walkAst(body, { enter: n => { const test = n[0] === 'for' ? n[2] : n[0] === 'while' ? n[1] : null; if (test?.[1]?.startsWith?.(`j${T}`) && test[1].includes(`${T}int`) && String(test[2]).includes(`${T}bound`)) copy = true } })
   ok(copy, 'the counter counts in a word of the copy, under the rounded bound')
 })
 
@@ -2761,8 +2763,8 @@ test('integral loops: an accessor of a field\'s name, on a class elsewhere, take
     }`
   for (const optimize of levels(0, 2, 3)) { const m = jz(src(true), { optimize }).exports, host = oracle(src(true)); is([m.seen(), m.read(), m.seen()], [host.seen(), host.read(), host.seen()], `O${optimize}`) }
   if (belowOpt(3)) return
-  const copies = (turn) => new Set(wat(src(turn), { optimize: 'speed' }).match(new RegExp(`\\$visible${T}int\\d+`, 'g'))).size
-  is(copies(true), copies(false), 'the copies of the loop, with the class and without it')
+  const copies = (turn) => new Set(wat(src(turn), { optimize: 'speed' }).match(new RegExp(`\\$(?:visible|k|i)${T}int\\d+`, 'g'))).size
+  is(copies(true), copies(false), 'the words of the copies, with the class and without it')
   ok(copies(false) > 1, 'the nest\'s copy and the loop\'s')
 })
 

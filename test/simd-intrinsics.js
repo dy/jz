@@ -118,7 +118,7 @@ test('simd: a SIMD natural log (Cephes logf via v128 helper) matches Math.log', 
 test('simd: dynamic lane index is a compile error (extract_lane needs a constant)', () => {
   let threw = false
   try {
-    run(`export let f = (a, b, c, d) => { let v = f32x4.lanes(a, b, c, d); let s = 0.0; let k = 0; while (k < 4) { s = s + f32x4.lane(v, k); k++ } return s }`)
+    run(`export let f = (a, b, c, d, n) => { let v = f32x4.lanes(a, b, c, d); let s = 0.0; let k = 0; while (k < n) { s = s + f32x4.lane(v, k); k++ } return s }`)
   } catch (e) { threw = /lane index must be a 0\.\.3 literal/.test(e.message) }
   is(threw, true)
 })

@@ -1359,7 +1359,9 @@ test('interval proof: a relational test on a typed read bounds its index where i
   const plain = src.replace('n <= a[k]', 'n <= a[k] + 0')
   is(oracle(plain).f(-1), oracle(src).f(-1))
   // (on the loop as written: a specialized copy of `plain` leaves where a read misses, optimize/specialize.js)
-  const checked = (s) => missArms(funcWat(compile(s, { optimize: { ...NO_GUARDS, specializeLoops: false }, wat: true }), 'f'))
+  // (in the rounds: the test ahead of them reads a[7])
+  const rounds = (text) => text.slice(text.lastIndexOf('(loop'))
+  const checked = (s) => missArms(rounds(funcWat(compile(s, { optimize: { ...NO_GUARDS, specializeLoops: false }, wat: true }), 'f')))
   is(checked(plain) - checked(src), 1, 'the body read b[k] is unchecked where the test read hit')
 })
 

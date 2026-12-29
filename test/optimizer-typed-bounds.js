@@ -270,20 +270,21 @@ test('a checked typed read used as an index carries its miss outward', () => {
 })
 
 test('typed value hulls fail closed on wraparound, aliases, and closure writes', () => {
+  // (the number stored is the caller's: a constant's range is known exactly)
   const cases = {
-    wrap: `const get=(t,i)=>t[i]|0
-      export let f=()=>{const idx=new Uint8Array(1),t=new Int32Array(32);idx[0]=-100;t[0]=7;return get(t,idx[0])}`,
-    alias: `const get=(t,i)=>t[i]|0
-      export let f=()=>{const idx=new Int32Array(1),t=new Int32Array(32);const b=idx;b[0]=999;t[0]=7;return get(t,idx[0])}`,
-    closure: `const get=(t,i)=>t[i]|0
-      export let f=()=>{const idx=new Int32Array(1),t=new Int32Array(32);const set=()=>{idx[0]=999};set();t[0]=7;return get(t,idx[0])}`,
+    wrap: [`const get=(t,i)=>t[i]|0
+      export let f=(k)=>{const idx=new Uint8Array(1),t=new Int32Array(32);idx[0]=k;t[0]=7;return get(t,idx[0])}`, -100],
+    alias: [`const get=(t,i)=>t[i]|0
+      export let f=(k)=>{const idx=new Int32Array(1),t=new Int32Array(32);const b=idx;b[0]=k;t[0]=7;return get(t,idx[0])}`, 999],
+    closure: [`const get=(t,i)=>t[i]|0
+      export let f=(k)=>{const idx=new Int32Array(1),t=new Int32Array(32);const set=()=>{idx[0]=k};set();t[0]=7;return get(t,idx[0])}`, 999],
   }
-  for (const [name, src] of Object.entries(cases)) {
+  for (const [name, [src, k]] of Object.entries(cases)) {
     const wat = compile(src, { wat: true, optimize: { level: 'speed', watr: false } })
     // the read stands in `get`, or in `f` once the element argument substitutes into `get`'s pure body
     const getWat = wat.split('(func $get')[1]?.split('(func ')[0] || wat.split('(func $f')[1]?.split('(func ')[0] || ''
     ok(/i32\.lt_u/.test(getWat), `${name}: unproven element hull keeps the bounds check`)
-    is(run(src, { optimize: 'speed' }).f(), 0, `${name}: OOB reads retain JS ToInt32 semantics`)
+    is(run(src, { optimize: 'speed' }).f(k), 0, `${name}: OOB reads retain JS ToInt32 semantics`)
   }
 })
 

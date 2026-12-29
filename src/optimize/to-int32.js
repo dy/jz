@@ -62,6 +62,7 @@ const exactForm = n => {
 const MAGIC = () => ['f64.const', 6755399441055744], NEAR = 2 ** 51
 const isMagic = n => isArr(n) && n[0] === 'f64.const' && Number(n[1]) === 6755399441055744
 const isRead = n => isArr(n) && (n[0] === 'local.get' || n[0] === 'local.tee')
+const NONE = new Set()
 // each rounding's image under negation: -floor(x) is ceil(-x), and the sum subtracts it
 const MIRROR = { 'f64.trunc': 'f64.trunc', 'f64.nearest': 'f64.nearest', 'f64.floor': 'f64.ceil', 'f64.ceil': 'f64.floor' }
 // Whether x stays in its register past a rounding of it: a read of a local, or a
@@ -168,38 +169,37 @@ const keyTest = n => {
   return null
 }
 
-// `(f64.eq (f64.convert_i64_s (local.get w)) (local.get x))`, either way round: { w, x, conv }
+// `(f64.eq (f64.convert_i64_s (local.get w)) (local.get x))`, either way round: { w, read } (`read`: that of w)
 const wideTest = n => {
   if (!isArr(n) || n[0] !== 'f64.eq' || n.length !== 3) return null
   for (const [c, b] of [[n[1], n[2]], [n[2], n[1]]]) {
     if (!isArr(c) || c[0] !== 'f64.convert_i64_s' || !isArr(c[1]) || c[1][0] !== 'local.get' || !isArr(b) || b[0] !== 'local.get') continue
-    return { w: c[1][1], x: b[1], conv: c }
+    return { w: c[1][1], read: c[1] }
   }
   return null
 }
 
 const exactKeys = fn => {
-  // each local's writes, and the reads with their parents
+  // each local's writes, and its reads with their parents
   const writes = new Map(), reads = new Map(), tests = []
-  const wide = []   // a wide key's tests
+  const wide = new Map()   // a wide key's word: its tests' reads
   const walk = (n, parent) => {
     if (!isArr(n)) return
     if ((n[0] === 'local.set' || n[0] === 'local.tee') && typeof n[1] === 'string') writes.set(n[1], [...writes.get(n[1]) ?? [], n])
-    else if (n[0] === 'local.get' && typeof n[1] === 'string') reads.set(n[1], [...reads.get(n[1]) ?? [], parent])
+    else if (n[0] === 'local.get' && typeof n[1] === 'string') reads.set(n[1], [...reads.get(n[1]) ?? [], [n, parent]])
     const t = keyTest(n)
     if (t) tests.push({ ...t, test: n, held: (parent?.[0] === 'local.set' || parent?.[0] === 'local.tee') && parent[2] === n ? parent[1] : null })
     const k = wideTest(n)
-    if (k) wide.push(k)
+    if (k) wide.set(k.w, [...wide.get(k.w) ?? [], k.read])
     for (const c of n) walk(c, n)
   }
   for (let i = 2; i < fn.length; i++) walk(fn[i], fn)
-  const wideKeys = new Set(wide.map(k => k.w)), wideTests = new Set(wide.map(k => k.conv))
   // (a word and its test's local travel together, loop copies included: every
   // write of either is such a test, and every read of the word selects on it)
   const paired = (word, held) => held != null &&
     writes.get(word).every(w => tests.some(t => t.word === word && t.held === held && t.holder === w)) &&
     writes.get(held).every(w => tests.some(t => t.word === word && t.held === held && w[2] === t.test)) &&
-    (reads.get(word) ?? []).every(p => p?.[0] === 'select' && p[1]?.[0] === 'local.get' && p[1][1] === word && p[3]?.[0] === 'local.get' && p[3][1] === held)
+    (reads.get(word) ?? []).every(([, p]) => p?.[0] === 'select' && p[1]?.[0] === 'local.get' && p[1][1] === word && p[3]?.[0] === 'local.get' && p[3][1] === held)
   for (const t of tests) if (t.word == null || paired(t.word, t.held))
     t.holder[t.at] = ['i32.wrap_i64', ['i64.reinterpret_f64', ['f64.add', t.x, MAGIC()]]]
   // A checked access's wide key (emit/dispatch.js emitIndex): `w = trunc(x)`,
@@ -209,13 +209,25 @@ const exactKeys = fn => {
   // bias, serves: exact within ±2^51; past it, or for a fraction or NaN, a w
   // whose conversion is not x, or which no length admits. (The test reads the
   // value the write truncated; watr may have the two read it through different
-  // locals, a copy or a shared slot, so the pair is told by w alone: written
-  // only so, read only by these.)
-  for (const [w, ws] of writes) {
-    if (!wideKeys.has(w) || !ws.every(n => isArr(n[2]) && n[2][0] === 'i64.trunc_sat_f64_s' && isArr(n[2][1]) && (n[2][1][0] === 'local.get' || n[2][1][0] === 'local.tee'))) continue
-    if (!(reads.get(w) ?? []).every(p => p?.[0] === 'i32.wrap_i64' || p?.[0] === 'i64.lt_u' && p[1]?.[0] === 'local.get' && p[1][1] === w || wideTests.has(p))) continue
-    for (const n of ws) n[2] = ['i64.sub', ['i64.reinterpret_f64', ['f64.add', n[2][1], MAGIC()]], ['i64.const', '0x4338000000000000']]
+  // locals, a copy or a shared slot, so the pair is told by w alone: what such a
+  // write leaves in w a test reads, and nothing but a key's check does. Asked of
+  // each write, not of the local: watr gives a key's word any slot free there, a
+  // pointer's or another number's.)
+  const words = [], checks = [], others = []
+  for (const [w, tested] of wide) {
+    for (const n of writes.get(w) ?? []) if (isArr(n[2]) && n[2][0] === 'i64.trunc_sat_f64_s' && isRead(n[2][1])) words.push(n)
+    checks.push(...tested)
+    for (const [r, p] of reads.get(w)) if (!tested.includes(r) && p?.[0] !== 'i32.wrap_i64' && !(p?.[0] === 'i64.lt_u' && p[1] === r)) others.push(r)
   }
+  if (!words.length) return
+  const reached = (by) => {
+    const past = new Map(words.map(n => [n, NONE]))
+    if (by.length) liveSeq(fn, NONE, new Map(), new Map(), past, new Set(by))
+    return past
+  }
+  const tested = reached(checks), other = reached(others)
+  for (const n of words) if (tested.get(n).has(n[1]) && !other.get(n).has(n[1]))
+    n[2] = ['i64.sub', ['i64.reinterpret_f64', ['f64.add', n[2][1], MAGIC()]], ['i64.const', '0x4338000000000000']]
 }
 
 // Whether `n` holds a conversion the lowering rewrites.

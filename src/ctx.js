@@ -1102,11 +1102,13 @@ export function warn(code, message, meta = {}, loc = null) {
 /** Every call of a helper that asks what a value is, every test and every loop stands at the position of
  *  the innermost written node it was emitted for (`sourceLoc`, which the tape and a pass that keeps the
  *  node keep): what an advisory over the finished module names it by. `ir` is what the node at `loc`
- *  emitted; a part an inner written node emitted was walked with it. Asked only where a sink is wired. */
-export const placeCalls = (ir, loc) => {
+ *  emitted; a part an inner written node emitted was walked with it. Asked only where a sink is wired.
+ *  A loop no written node stands for (`machine`: an async function's or a generator's steps) says so, NOWHERE. */
+export const NOWHERE = -1
+export const placeCalls = (ir, loc, machine = false) => {
   if (!Array.isArray(ir) || ctx.warnings.placed.has(ir)) return
-  if (ir.sourceLoc == null && (ir[0] === 'if' || ir[0] === 'loop' || ir[0] === 'call' && typeof ir[1] === 'string' && DYNAMIC_HELPER.test(ir[1]))) ir.sourceLoc = loc
-  for (let i = 0; i < ir.length; i++) placeCalls(ir[i], loc)   // (a statement may be a list of them)
+  if (ir.sourceLoc == null && (ir[0] === 'if' || ir[0] === 'loop' || ir[0] === 'call' && typeof ir[1] === 'string' && DYNAMIC_HELPER.test(ir[1]))) ir.sourceLoc = machine && ir[0] === 'loop' ? NOWHERE : loc
+  for (let i = 0; i < ir.length; i++) placeCalls(ir[i], loc, machine)   // (a statement may be a list of them)
 }
 
 /** The body of a function an advisory names (`f`, `$f`, a loop's `f#2`, a clone's `f$spec`, a closure). */

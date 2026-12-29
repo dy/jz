@@ -288,7 +288,8 @@ export let f = (n, m) => {
   if (belowOpt(2)) return
   const body = planned(src, 'f')
   // (the inner copy's own loop as written, where `m` is no int32, the one cold loop)
-  is(count(body, n => n[0] === 'while' && n.cold === true), 1, 'the outer loop as written is not cold')
+  const loops = (pred) => count(body, n => (n[0] === 'while' || n[0] === 'for') && pred(n, n[n[0] === 'for' ? 2 : 1]))
+  is(loops(n => n.cold === true), 1, 'the outer loop as written is not cold')
   // (the inner copy, bounded by `m` rounded, in the box's copy and in the loop as written beside it)
-  is(count(body, n => n[0] === 'while' && Array.isArray(n[1]) && typeof n[1][2] === 'string' && n[1][2].includes('bound')), 2, 'the inner copy stands in the loop as written')
+  is(loops((n, test) => Array.isArray(test) && typeof test[2] === 'string' && test[2].includes('bound')), 2, 'the inner copy stands in the loop as written')
 })

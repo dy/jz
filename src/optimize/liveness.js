@@ -20,7 +20,8 @@
  * node it asks about (a statement, a loop, an operand of any operator), by
  * every way out of it: where it ends, and where a branch or a catch clause
  * inside it lands outside it. `(br_if $loop (… (local.tee $b …)))` leaves `$b`
- * to the loop's next round, whatever follows the statement.
+ * to the loop's next round, whatever follows the statement. `reads`, where given,
+ * is the reads that count: a local is live where one of those may read it.
  *
  * @module optimize/liveness
  */
@@ -42,7 +43,7 @@ const landing = (label, env, asks) => {
   return live
 }
 
-// (`asks`: the caller's `at` and `past`, and `open`)
+// (`asks`: the caller's `at`, `past` and `reads`, and `open`)
 const liveIn = (n, out, env, asks, keep) => {
   if (!Array.isArray(n)) return out
   if (asks.past?.has(n) && asks.open.at(-1)?.node !== n) {
@@ -54,7 +55,7 @@ const liveIn = (n, out, env, asks, keep) => {
     return live
   }
   const op = n[0], { at } = asks
-  if (op === 'local.get') { if (out.has(n[1])) return out; return union(new Set(out), [n[1]]) }
+  if (op === 'local.get') { if (out.has(n[1]) || asks.reads?.has(n) === false) return out; return union(new Set(out), [n[1]]) }
   if (op === 'local.set' || op === 'local.tee') { const live = new Set(out); if (!keep.has(n[1])) live.delete(n[1]); return liveIn(n[2], live, env, asks, keep) }
   if (BR.has(op)) {
     // (its operands run before it goes: each sees what is live where it lands)
@@ -116,4 +117,4 @@ const seqIn = (n, out, env, asks, keep) => {
 }
 /** The live set before the children of `n`, run in order with `out` live past them (`env`:
  *  what is live at each label in reach). */
-export const liveSeq = (n, out, env, at, past = null) => seqIn(n, out, env, { at, past, open: [] }, NONE)
+export const liveSeq = (n, out, env, at, past = null, reads = null) => seqIn(n, out, env, { at, past, reads, open: [] }, NONE)

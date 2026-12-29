@@ -1,4 +1,4 @@
-import { ctx, warn, err, brought, locate } from '../../ctx.js'
+import { ctx, warn, err, brought, locate, NOWHERE } from '../../ctx.js'
 import { walkAst, refsName, REFS_IN_EXPR, callArgs } from '../../ast.js'
 import { intLiteralValue } from '../../static.js'
 import { VAL } from '../../reps.js'
@@ -232,7 +232,7 @@ const beside = (tests, at) => { for (let t = tests; t; t = t.up) if (at === null
  *  A call of a dynamic helper made each round is told where it is written, unless the emitter's own
  *  advisory stands there; one a pass wrote anew, its position gone, is told of its function. Those on
  *  the other side of an inline path are told once a loop, with their lines. The compiler's own modules
- *  are no code of the program's. `ctx.inspect.asked` lists every call, `told` one an advisory stands at
+ *  and the loop an async function's steps run in are no code of the program's. `ctx.inspect.asked` lists every call, `told` one an advisory stands at
  *  (test/silent-cliffs.js). */
 export function adviseDynamicLoops(module) {
   if (!ctx.warnings) return
@@ -241,12 +241,8 @@ export function adviseDynamicLoops(module) {
     if (!Array.isArray(fn) || fn[0] !== 'func' || typeof fn[1] !== 'string' || fn[1].startsWith('$__')) continue
     // (an export's wrapper is its function's)
     const name = fn[1].replace(/\$exp$/, '').slice(1)
-    let own = null
-    eachDynamicLoopCall(fn, (call, helper, arm, loop) => {
-      const at = call.sourceLoc ?? null
-      if (at === null) own ??= brought(name)
-      calls.push({ fn: name, helper, arm, at, own: at === null && own, loop: loop.sourceLoc ?? null })
-    })
+    const own = brought(name)
+    eachDynamicLoopCall(fn, (call, helper, arm, loop) => calls.push({ fn: name, helper, arm, at: call.sourceLoc ?? null, own: own || loop.sourceLoc === NOWHERE, loop: loop.sourceLoc ?? null }))
   }
   // (a loop a pass wrote anew stands where another copy of a call in it says)
   const loopOf = new Map(calls.filter(c => c.loop !== null).map(c => [c.at, c.loop]))

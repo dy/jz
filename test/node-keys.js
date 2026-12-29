@@ -67,7 +67,6 @@ const ALLOWED = [
   ['src/optimize/devirt.js', 'console.error', DEBUG],
   ['src/optimize/unswitch.js', 'console.error', DEBUG],
   ['src/optimize/effects.js', 'a wide store may write a header word', MESSAGE],
-  ['src/compile/loop-recurrence.js', 'console.error', DEBUG],
   ['src/compile/narrow/specialize.js', 'console.error', DEBUG],
   ['src/compile/index.js', "sec.customs.push(['@custom'", 'a custom section: the JSON of names and numbers the host reads'],
   ['src/compile/index.js', 'warn(', WHY],

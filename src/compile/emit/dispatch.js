@@ -1727,7 +1727,7 @@ export function emit(node, expect) {
   if (ctx.warnings !== null) {
     // (a statement the compiler wrote stands at its first written part)
     const loc = node.loc ?? (expect === 'void' ? firstLoc(node) : null)
-    if (loc != null && Array.isArray(ir)) { placeCalls(ir, loc); ctx.warnings.placed.add(ir) }
+    if (loc != null && Array.isArray(ir)) { placeCalls(ir, loc, node[0] === 'while' && node.loc == null); ctx.warnings.placed.add(ir) }
   }
   if (!ctx.transform.sourceMap || node.sourceLoc == null || !Array.isArray(ir)) return ir
   return Object.assign(ir.slice(), ir, { sourceLoc: node.sourceLoc })

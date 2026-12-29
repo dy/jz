@@ -522,7 +522,8 @@ test('versioned nest: taps a caller may pass as null lift through the round\'s n
     const go = jz(src, { optimize }).exports.go
     for (const d of [0, 3, -5, 20, 25]) is(go(d), host.go(d), `O${optimize}: go(${d})`)
   }
-  ok(bareRound(funcWat(compile(src, { optimize: 2, wat: true }), 'lms')), 'a round of the guarded nest tests no extent')
+  // (its two calls may be spliced into `go`)
+  ok(bareRound(funcWat(compile(src, { optimize: 2, wat: true }), 'lms', 'go')), 'a round of the guarded nest tests no extent')
 })
 
 // What the guard reads of a round holds only where nothing writes it between: a value set again

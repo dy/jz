@@ -121,11 +121,11 @@ test('shortAnds: a crossing test of four signs branches on its first inequality'
   ok(heavy({ level: 'speed', shortAnds: false }) > 0, 'with the pass off, an and holds the float tests of its second half')
   is(heavy('speed'), 0, 'with it, none does')
   // a helper of the runtime's keeps its own: its author wrote the `and` as it stands (the keyed
-  // reads' helpers have one, which of them by the host)
+  // reads' helpers have one, which of them by the host; the settled tests, off here, would decide it)
   const KEYED = 'export let put = (o, k, v) => { o[k] = v; return o[k] }\nexport let get = (o, k) => o[k]'
   const helpers = (optimize) => new Map(parseWat(compile(KEYED, { wat: true, optimize })).filter(f => Array.isArray(f) && f[0] === 'func' && typeof f[1] === 'string' && f[1].startsWith('$__')).map(f => [f[1], f]))
   const ands = (n) => !Array.isArray(n) ? 0 : (n[0] === 'i32.and' && n.length === 3 && floats(n[2]) >= 2 ? 1 : 0) + n.reduce((a, c) => a + ands(c), 0)
-  const on = helpers('speed'), off = helpers({ level: 'speed', shortAnds: false })
+  const tier = { level: 'speed', settledTests: false }, on = helpers(tier), off = helpers({ ...tier, shortAnds: false })
   ok([...on.values()].some(f => ands(f) > 0), 'a helper of a keyed read holds such an and at the speed tier')
   for (const [name, f] of on) if (ands(f) > 0) is(f, off.get(name), `${name} is the same text with the pass off`)
 })

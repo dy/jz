@@ -482,9 +482,11 @@ function canonicalize(node, parent, idx, live, captured, view) {
 
   const q = fresh('clq')
   const roll = s > 1 || cursors.some(c => Math.abs(c.K) > 1) ? reroll(kept, k, q) : null
-  // A literal-start loop without secondary cursors already has canonical
-  // addresses. Float cursors need this guarded rewrite before lane matching.
-  if (!roll && !computed && !cursors.length) return false
+  // A loop of unit steps without secondary cursors already has canonical
+  // addresses, a start that is a value the integral copy's to test (plan/integral-loops.js).
+  // Float cursors need this guarded rewrite before lane matching.
+  // (a tally, `k++` that no index of the loop reads, is no such cursor)
+  if (!roll && (!computed || s === 1) && !cursors.some(c => stmts.some((st, at) => at !== c.at && mentions(st, c.name)))) return false
   const own = false
 
   includeModule('math')
@@ -798,58 +800,97 @@ const givenBy = (init) => {
   return list.every((d, k) => Array.isArray(d) && d[0] === '=' && typeof d[1] === 'string' && !list.some((e, j) => j < k && e[1] === d[1])) ? list : null
 }
 
+const declares = (s) => Array.isArray(s) && (s[0] === 'let' || s[0] === 'const')
+/** The last statement ahead of `list[at]` that gives `name` a value and does not read it there: its place, the
+ *  declarator or assignment, and whether one after it writes the name. Null where the list gives none. */
+const givenAhead = (list, at, name) => {
+  let written = false
+  for (let k = at - 1; k > 0; k--) {
+    const s = list[k], decl = declares(s)
+    for (let j = decl ? s.length - 1 : 0; j >= (decl ? 1 : 0); j--) {
+      const d = decl ? s[j] : s
+      if (decl && d === name || Array.isArray(d) && d[0] === '=' && d[1] === name && !mentions(d[2], name)) return { k, j, d, written, moves: false }
+      if (writes(d, name)) written = true
+    }
+  }
+  return null
+}
+/** Something of `root` beside the nodes `but` assigns `name`. */
+const assignedBeside = (root, but, name) => {
+  let found = false
+  walkAst(root, { enter: n => {
+    if (found || but.includes(n)) return false
+    if (n[0] === '=' && n[1] === name) found = true
+  } })
+  return found
+}
+
 /**
  * A loop that steps a name takes one of two forms, the ones every later reading knows. Where nothing reads the name
  * past the loop, no closure holds it and a statement of the loop's own list gave it its value, the loop is a `for` that
- * declares a counter of its own; else it is a `while` over the outer name, its steps the round's last:
+ * declares the counter; else it is a `while` over the outer name, its steps the round's last:
  *
- *   while (i < n) { B; i++ }   →   for (let j = i; j < n; ++j) B      i read nowhere past the loop
- *   for (; i < n; i++) B       →   while (i < n) { B; ++i }           i read past it
+ *   let i = 0; while (i < n) { B; i++ }   →   for (let i = 0; i < n; i++) B      i read nowhere past the loop
+ *   for (; i < n; i++) B                  →   while (i < n) { B; i++ }           i read past it
  *
- * The outer name of the first stays as it was, unread but for the start, which is the number the list gave it where it
- * gave one. A `continue` passes a `while`'s last steps by and not a `for`'s, so a loop with one keeps the form it has;
- * a name its loop may start from an earlier run's value is read past the loop, by that run.
+ * The value goes into the loop's head where only values that go there too stand ahead of the loop, or where it is a
+ * number nothing between reads. The name goes with it where nothing else assigns it; else, and where the value stays,
+ * the head declares a name of its own, given the number or the outer name. A `continue` passes a `while`'s last steps
+ * by and not a `for`'s, so a loop with one keeps the form it has; a name its loop may start from an earlier run's value
+ * is read past the loop, by that run. A loop whose test compares a name it steps by a value (`i += 2 * d`) is a
+ * `while` wherever the name is read: what bounds such a name is a test of it each round (integral-loops.js, the box).
  */
 function settleCounters(node, parent, idx, root, captured, local) {
   const isFor = node[0] === 'for', test = node[isFor ? 2 : 1], body = node[isFor ? 4 : 2], init = isFor ? node[1] : null
-  const declares = Array.isArray(init) && (init[0] === 'let' || init[0] === 'const'), given = init == null || declares ? [] : givenBy(init)
+  const given = init == null || declares(init) ? [] : givenBy(init)
   if (test == null || given == null || init?.[0] === 'const') return false
   const passedBy = () => hasOwnContinue(body) || parent[0] === 'label' && some(body, n => n[0] === 'continue' && typeof n[1] === 'string')
   const stmts = body == null ? [] : stmtList(body) ?? [body]
   const steps = !isFor ? passedBy() ? [] : lastSteps(test, stmts) : node[3] == null ? [] : Array.isArray(node[3]) && node[3][0] === ',' ? node[3].slice(1) : [node[3]]
-  const free = (name) => !captured.has(name) && local(name) && !occursOutside(root, node, name)
-  // what the loop's own list left in the name: the number it gave last, the name itself, or null where no statement of it did
-  const start = (name) => {
-    if (parent[0] !== ';') return null
-    for (let k = idx - 1, last = true; k > 0; k--) {
-      const s = parent[k], decl = Array.isArray(s) && (s[0] === 'let' || s[0] === 'const')
-      const d = Array.isArray(s) && s[0] === '=' && s[1] === name ? s : decl ? s.find((d, j) => j > 0 && (Array.isArray(d) && d[0] === '=' ? d[1] : d) === name) : undefined
-      if (d !== undefined) return last && Array.isArray(d) && isNum(d[2]) ? cloneNode(d[2]) : name
-      if (last && writes(s, name)) last = false
-    }
-    return null
-  }
+  const byValue = steps.some(s => s?.length > 2 && !isNum(s[2]) && intOf(s[2]) == null && stepped(s) != null && compares(test, s[1]))
+  if (byValue && (!isFor || passedBy() || declares(init) && init.slice(1).some(d => captured.has(typeof d === 'string' ? d : d[1])))) return false
+  const free = (name, between) => !captured.has(name) && local(name) && !occursOutside(root, node, name, between)
   // (an init that starts a counter from its own value, or from one it gives later, reads what the outer name holds)
-  const owns = given.length > 0 && given.every(([, name], k) => free(name) && given.every((d, j) => j > k || !mentions(d[2], name)))
+  const owns = !byValue && given.length > 0 && given.every(([, name], k) => free(name) && given.every((d, j) => j > k || !mentions(d[2], name)))
+  // what the loop's own list gave each other name it steps (a read between that and the loop sees what the list gave)
   const own = new Map()
-  if (owns || !given.length) for (const s of steps) {
-    const name = stepped(s), from = name == null || own.has(name) || given.some(d => d[1] === name) || mentions(init, name) || !free(name) ? null : start(name)
-    if (from != null) own.set(name, from)
+  if (!byValue && parent[0] === ';' && (owns || !given.length)) for (const s of steps) {
+    const name = stepped(s), def = name == null || own.has(name) || given.some(d => d[1] === name) || mentions(init, name) ? null : givenAhead(parent, idx, name)
+    if (def && free(name, [...parent.slice(def.k + 1, idx), ...parent[def.k].slice(def.j ? def.j + 1 : parent[def.k].length)])) own.set(name, def)
   }
   if (!isFor && own.size < steps.length) for (const s of steps) if (s.length > 2 && !isNum(s[2])) own.delete(s[1])
   if (!own.size && !owns) {
-    if (!isFor || declares || passedBy()) return false
-    const loop = noted(node, ['while', test, noted(body ?? [], [';', ...stmts, ...steps])])
-    if (parent[0] === ';') parent.splice(idx, 1, ...given, loop)
-    else parent[idx] = given.length ? ['{}', [';', ...given, loop]] : loop
+    if (!isFor || declares(init) && !byValue || passedBy()) return false
+    const loop = noted(node, ['while', test, noted(body ?? [], [';', ...stmts, ...steps])]), ahead = declares(init) ? [init] : given
+    if (parent[0] === ';') parent.splice(idx, 1, ...ahead, loop)
+    else parent[idx] = ahead.length ? ['{}', [';', ...ahead, loop]] : loop
     return true
   }
-  const names = new Map([...given.map(d => d[1]), ...own.keys()].map(name => [name, fresh(name)])), under = (n) => cloneWithSubst(n, new Map(), names)
+  // read back from the loop: which of the values go into its head (a declaration that carries a note stays with it)
+  const defs = [...own].sort(([, a], [, b]) => a.k - b.k || a.j - b.j), stay = []
+  for (let k = idx - 1; defs.length && k >= defs[0][1].k; k--) {
+    const s = parent[k], decl = declares(s)
+    for (let j = decl ? s.length - 1 : 0; j >= (decl ? 1 : 0); j--) {
+      const d = decl ? s[j] : s, at = defs.find(([, def]) => def.k === k && def.j === j)
+      if (at && Array.isArray(d) && !at[1].written && Object.keys(s).every(key => key < s.length || key === 'loc') &&
+          (isNum(d[2]) ? !stay.some(n => mentions(n, at[0])) : !stay.length)) at[1].moves = true
+      else stay.push(d)
+    }
+  }
+  const names = new Map(given.map(([, name]) => [name, fresh(name)]))
+  for (const [name, def] of defs) if (!def.moves || !def.j || assignedBeside(root, [node, def.d], name)) names.set(name, fresh(name))
+  const under = (n) => names.size ? cloneWithSubst(n, new Map(), names) : n
   const heads = isFor ? steps : steps.filter(s => own.has(s[1]))
-  const loop = isFor ? node : noted(node, ['for', null, test, heads.length > 1 ? [',', ...heads] : heads[0], noted(body, [';', ...stmts.filter(s => !heads.includes(s))])])
-  const copy = under(loop)
-  copy[1] = ['let', ...(declares ? copy[1].slice(1) : given.map(under)), ...[...own].map(([name, from]) => ['=', names.get(name), from])]
-  parent[idx] = copy
+  const loop = under(isFor ? node : noted(node, ['for', null, test, heads.length > 1 ? [',', ...heads] : heads[0], noted(body, [';', ...stmts.filter(s => !heads.includes(s))])]))
+  loop[1] = ['let', ...defs.map(([name, { d, moves, written }]) => moves ? under(d) : ['=', names.get(name), !written && isNum(d[2]) ? cloneNode(d[2]) : name]),
+    ...(declares(init) ? loop[1].slice(1) : given.map(under))]
+  parent[idx] = loop
+  for (let n = defs.length - 1; n >= 0; n--) {
+    const { k, j, moves } = defs[n][1]
+    if (!moves) continue
+    if (j && parent[k].length > 2) parent[k] = noted(parent[k], parent[k].filter((_, i) => i !== j))
+    else parent.splice(k, 1)
+  }
   return true
 }
 
@@ -865,8 +906,9 @@ const settleIn = (body, local, frame) => {
   } })
   let changed = false
   for (let n = loops.length - 1; n >= 0; n--) {
-    const [node, parent, idx] = loops[n]
-    if (parent[idx] === node && settleCounters(node, parent, idx, body, captured, local)) changed = true
+    // (a loop past it may have taken a declaration ahead of it)
+    const [node, parent] = loops[n], idx = parent.indexOf(node)
+    if (idx > 0 && settleCounters(node, parent, idx, body, captured, local)) changed = true
   }
   return changed
 }
@@ -952,6 +994,98 @@ export const canonicalizeCountedLoops = () => {
       const nested = loops.some(([outer]) => outer !== node && some(outer, m => m === node))
       const live = (name) => nested || occursOutside(func.body, node, name)
       if (canonicalize(node, parent, idx, live, captured, view)) changed = true
+    }
+  }
+  return changed
+}
+
+/** A jump out of a round of the loop with the body `n`: its own `break` or `continue`, or one to a label. */
+const jumps = (n, inner = false) => Array.isArray(n) && n[0] !== '=>' && (n[0] === 'break' || n[0] === 'continue' ? !inner || typeof n[1] === 'string'
+  : n.some(c => jumps(c, inner || n[0] === 'for' || n[0] === 'while')))
+/** The names of `body` that hold counts: every write an integer literal, a word, another count, or a step by an
+ *  integer. A count is an integer, and no run steps one past 2^53. */
+const countsOf = (body, captured) => {
+  const writes = new Map(), put = (name, v) => { const l = writes.get(name); if (l) l.push(v); else writes.set(name, [v]) }
+  walkAst(body, { enter: n => {
+    if (n[0] === 'let' || n[0] === 'const') { for (let j = 1; j < n.length; j++) if (typeof n[j] === 'string') put(n[j], null) }
+    else if (MUTATE_OPS.has(n[0]) && typeof n[1] === 'string') put(n[1], n[0] === '=' ? n[2] : stepOf(n, n[1]) ? lit(1) : null)
+  } })
+  const word = (v) => isInt(v) && !Object.is(v[1], -0) || Array.isArray(v) && WORD_OPS.has(v[0]) || typeof v === 'string' && writes.has(v)
+  let again = true
+  while (again) {
+    again = false
+    const out = []
+    for (const [name, vs] of writes) if (captured.has(name) || ctx.scope.globals.has(name) || !vs.every(word)) out.push(name)
+    for (const name of out) { writes.delete(name); again = true }
+  }
+  return writes
+}
+/** The step of a name an integer copy holds as a word, `k = (k + 3) | 0`: 3, or 0 (integral-loops.js). */
+const wordStep = (s, name) => {
+  const v = Array.isArray(s) && s[0] === '=' && s[1] === name && Array.isArray(s[2]) && s[2][0] === '|' && intOf(s[2][2]) === 0 ? s[2][1] : null
+  const k = Array.isArray(v) && (v[0] === '+' || v[0] === '-') && v[1] === name ? intOf(v[2]) : null
+  return k == null || Math.abs(k) > 2 ** 20 ? 0 : v[0] === '+' ? k : -k
+}
+/**
+ * A tally: a count a loop steps once a round and reads nowhere, `while (i < n) { s += x[i]; k++; i++ }`. It ends on what
+ * the loop's own counter moved by: `k += i - i0` past the loop, exact where the counter is an integer below 2^52 by
+ * proof (a count held as a word wraps as its steps do: under 2^32 rounds of a step to 2^20, an exact sum), and the
+ * loop's rounds carry the work alone, which lanes take. The loop has one way out, its test, and the counter one step of
+ * one, a statement of the round (a word's is no wrap where the test holds it below its bound).
+ */
+function settleTally(node, parent, idx, counts, numberOf, view) {
+  const isFor = node[0] === 'for', init = isFor ? node[1] : null, test = node[isFor ? 2 : 1], body = node[isFor ? 4 : 2]
+  const stmts = stmtList(body)
+  const step = (s, name) => stepOf(s, name) || wordStep(s, name)
+  if (!stmts || !Array.isArray(test) || parent[0] !== ';' || !stmts.some(s => counts.has(s?.[1]) && step(s, s[1])) || jumps(body)) return false
+  const steps = [...stmts, ...isFor && node[3] != null ? Array.isArray(node[3]) && node[3][0] === ',' ? node[3].slice(1) : [node[3]] : []]
+  const near = (name) => { const r = numberOf(name); return !!r && r.whole && Math.max(Math.abs(r.lo), Math.abs(r.hi)) < 2 ** 52 }
+  const once = (name) => { let k = 0; walkAst(node, { enter: n => { if (MUTATE_OPS.has(n[0]) && n[1] === name) k++ } }); return k === 1 }
+  const own = isFor && init != null ? test[1] : steps.find(s => (stepOf(s, s?.[1]) || ((test[0] === '<' || test[0] === '<=') && test[1] === s?.[1] ? wordStep(s, s[1]) : 0)) === 1 && mentions(test, s[1]) && once(s[1]))?.[1]
+  if (typeof own !== 'string' || ctx.scope.globals.has(own)) return false
+  // the rounds: what the counter of a `while` moved by; a head's, its bound less its start
+  let rounds, before = null
+  if (isFor && init != null) {
+    const b = test[2], start = init[0] === 'let' && init.length === 2 && init[1]?.[1] === own ? init[1][2] : null
+    // (a value the loop leaves alone; the start an integer: a literal, a name of one, or a word of such)
+    const still = (e) => isInt(e) || typeof e === 'string' && !ctx.scope.globals.has(e) && !writes(node, e), from = Array.isArray(start) && start[0] === '|' && intOf(start[2]) === 0 ? start[1] : start
+    if (test[0] !== '<' && test[0] !== '<=' || !still(from) || typeof from === 'string' && !near(from) || stepOf(node[3], own) !== 1 || writes(body, own) || !still(b)) return false
+    const whole = isInt(b) || near(b), up = test[0] === '<'
+    if (!whole && view?.kindOfExpr(b) !== NUMBER) return false
+    if (!whole) includeModule('math')
+    const last = whole ? b : callNode(up ? 'math.ceil' : 'math.floor', b), past = up ? last : ['+', last, lit(1)]
+    rounds = () => ['?:', [test[0], cloneNode(start), cloneNode(b)], isInt(start) && start[1] === 0 ? cloneNode(past) : ['-', cloneNode(past), cloneNode(start)], lit(0)]
+  } else {
+    if (!near(own)) return false
+    const from = fresh('clf')
+    before = ['let', ['=', from, own]]
+    rounds = () => ['-', own, from]
+  }
+  const tallies = stmts.filter(s => { const name = s?.[1]; return typeof name === 'string' && name !== own && counts.has(name) && step(s, name) && [test, node[isFor ? 3 : 1], ...stmts].every(n => n === s || !mentions(n, name)) })
+  if (!tallies.length) return false
+  node[isFor ? 4 : 2] = noted(body, [';', ...stmts.filter(s => !tallies.includes(s))])
+  parent.splice(idx, 1, ...before ? [before] : [], node, ...tallies.map(s => { const name = s[1], K = stepOf(s, name); return K ? ['+=', name, scale(K, rounds())] : ['=', name, ['|', ['+', name, scale(wordStep(s, name), rounds())], lit(0)]] }))
+  return true
+}
+/** Plan sweep, after the integral copies, whose counters are words: every tally past its loop (settleTally). */
+export const settleTallies = () => {
+  let changed = false
+  for (const func of ctx.funcs.list) {
+    if (func.raw || !func.body) continue
+    const loops = []
+    let guarded = 0
+    // (a loop a `try` guards may leave by a throw, its tallies read past it)
+    walkAst(func.body, { enter: (node, parent) => {
+      if (node[0] === '=>') return false
+      if (TRY.has(node[0])) guarded++
+      if (!guarded && !node.cold && (node[0] === 'for' && node.length === 5 || node[0] === 'while' && node.length === 3) && parent) loops.push([node, parent])
+    }, exit: node => { if (TRY.has(node[0])) guarded-- } })
+    if (!loops.length) continue
+    let counts = null, levels = null
+    const captured = closureCensus(frameNode(func)).mentioned
+    for (let n = loops.length - 1; n >= 0; n--) {
+      const [node, parent] = loops[n]
+      if (settleTally(node, parent, parent.indexOf(node), counts ??= countsOf(func.body, captured), (name) => (levels ??= bindingNumbers(func)).get(name), ctx.summary?.at(func.sig))) changed = true
     }
   }
   return changed
@@ -1058,11 +1192,12 @@ function offsetTest(node, func, levels, closureAssigned) {
   return true
 }
 
-/** `name` is read or written in `root` outside `loop`, its bare declaration aside. */
-export function occursOutside(root, loop, name) {
+/** `name` is read or stepped in `root` outside `loop` and the statements `between`; what a declaration or a plain
+ *  write gives it is no read. */
+export function occursOutside(root, loop, name, between = []) {
   let seen = 0
   const visit = (n, declared) => {
-    if (n === loop) return
+    if (n === loop || Array.isArray(n) && between.includes(n)) return
     if (typeof n === 'string') { if (n === name && !declared) seen++; return }
     if (!Array.isArray(n) || n[0] == null || n[0] === 'str') return
     if (n[0] === '.') { visit(n[1], false); return }
