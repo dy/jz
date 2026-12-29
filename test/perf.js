@@ -2083,7 +2083,9 @@ golden('known-shape object', 'export let f = (x) => { let p = { x: x, y: x * 2, 
 // and the 4 KiB block colouring in `__alloc`: 11007 -> 11149. Number::toString's exact
 // short-decimal path (`__ftoa_short`), Ryū's three products in one (`__ryu_mulshift3`)
 // and its four-digit removal: 11407 (as measured at a9fd0e1a0) -> 11991.
-golden('unknown/dynamic object', 'export let f = (k) => { let p = {}; p[k] = 1; p.b = 2; return p[k] + p.b }', 11991)
+// A test the one before it decides is made once (optimize/settled-tests.js), and of the table's two probes in
+// the store the second goes with it: 11690 -> 11116.
+golden('unknown/dynamic object', 'export let f = (k) => { let p = {}; p[k] = 1; p.b = 2; return p[k] + p.b }', 11116)
 // Parsing and formatting now share the power generator and unsigned product.
 // Keep this closure/string-dispatch fixture's behavior beside its tighter size pin.
 const parserFixture = `export let f = (s) => {

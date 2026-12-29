@@ -5,6 +5,7 @@
 import test from 'tst'
 import { ok } from 'tst/assert.js'
 import { belowOpt, levels } from './_matrix.js'
+import parseWat from 'watr/parse'
 import { funcWat, oracle, wat, jz } from './util.js'
 
 // A register machine: `a` comes from the program, so no index is proven. The
@@ -42,8 +43,12 @@ for (const ctor of ['Int32Array', 'Uint8Array', 'Int16Array', 'Uint32Array'])
 test('guarded read: the load runs under the guard, the bound a constant', () => {
   if (belowOpt(3)) return
   const text = wat(machine('Int32Array', 'reg[a] !== 0'), { optimize: 3 })
-  const body = (funcWat(text, 'f$exp', 'f')).replace(/\s+/g, ' ')
-  ok(body.includes('i32.lt_u'), 'the guard is there')
+  // the loop over words, which calls nothing (a loop that does is the way back, for an index that may be no word)
+  const loops = [], walk = (n) => { if (!Array.isArray(n)) return false; const calls = n.map(walk).some(Boolean) || n[0] === 'call'; if (n[0] === 'loop' && !calls) loops.push(n); return calls }
+  walk(parseWat(funcWat(text, 'f$exp', 'f')))
+  const print = (n) => Array.isArray(n) ? `(${n.map(print).join(' ')})` : String(n), body = loops.map(print).join('\n')
+  ok(loops.length > 0, 'a loop that calls nothing')
+  ok(/i32\.(lt|ge)_u [^)]*\)* \(i32\.const 4\)/.test(body), 'the guard is there, its bound a constant')
   ok(!/\(select \(local\.get [^)]+\) \(i32\.const 0\) \(local\.get [^)]+\)\)/.test(body), 'no address clamp')
   ok(!/i32\.shr_u \(i32\.load \(i32\.sub/.test(body), 'no length read from the header')
 })

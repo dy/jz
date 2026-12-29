@@ -71,10 +71,10 @@ const isArr = Array.isArray
 const isLabel = s => typeof s === 'string' && s[0] === '$'
 const marks = n => { const m = {}; for (const k of Object.keys(n)) if (!/^\d+$/.test(k)) m[k] = n[k]; return m }
 const clone = n => isArr(n) ? Object.assign(n.map(clone), marks(n)) : n
-// (lanes weigh nothing, a strip with the bound and the tests ahead of it: the loop they stand ahead of is
-// copied or not as it was without them)
+// (lanes weigh nothing, a strip with the bound and the tests ahead of it, or one a test of its operands' places
+// admits: the loop they stand ahead of is copied or not as it was without them)
 const strip = n => isArr(n) && n[0] === 'block' && isLabel(n[1]) && n[1].startsWith('$__simd_brk')
-const size = n => !isArr(n) || strip(n) ? 0 : n[0] === 'block' && n.some(strip) ? size(n[n.length - 1]) : 1 + n.reduce((s, c) => s + size(c), 0)
+const size = n => !isArr(n) || strip(n) ? 0 : n[0] === 'block' && n.some(s => strip(s) || isArr(s) && s[0] === 'if' && isArr(s[s.length - 1]) && s[s.length - 1].some(strip)) ? size(n[n.length - 1]) : 1 + n.reduce((s, c) => s + size(c), 0)
 // A copy of a local made where a read leaves: it runs once, whatever loop is
 // around it, and the integer pass weighs it so (int-narrow.js).
 const once = (to, from) => Object.assign(['local.set', to, Object.assign(['local.get', from], { cold: true })], { cold: true })
