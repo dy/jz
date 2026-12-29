@@ -147,6 +147,8 @@ const memberBefore = (a, b) => typeof a === typeof b ? a < b : typeof a === 'num
  *  kind could take; a closure the host can reach through it may be called with anything.
  *  `registerLayouts`, when supplied, can name discovered layouts after kinds converge:
  *  returning true requests a restart, and summarize returns null instead of publishing.
+ *  `numericEntries`: the exported parameters an earlier summary of the program held Numbers,
+ *  each `[function, parameter]` (the published summary's own list, for the next).
  *  `checkpoint`, when supplied, runs the solve and keeps its result alone: the solve
  *  returns data (the facts, the discovered layouts, the contracts' inputs), which
  *  `publish` reads after it. The kernel's phase checkpoint parks that data and
@@ -174,10 +176,11 @@ export function summarize(ast, options) {
 
 /** The readers over a solve's data: the queries (query.js) and the result
  *  contracts (contract.js) from its settled results. */
-function publish({ facts, unnamedLayouts, contract }) {
+function publish({ facts, unnamedLayouts, contract, numericEntries }) {
   const published = summaryQueries(facts)
   if (DBG_INVARIANTS) assertAnswers(published, facts, SET_BASE)
   published.unnamedLayouts = unnamedLayouts
+  published.numericEntries = numericEntries
   const { funcs, closureCount, certain, returns, exportedNames, dispatcher } = contract
   const { closureSets, closureSetIds, escaped } = facts
   facts.contracts = buildResultContracts({
@@ -198,7 +201,7 @@ const ONE_OF = new Set(['||', '&&', '??', '?', '?:', ','])
 // The operators besides `=` and `,` whose value is one of two operands' (a choice's two arms).
 const OPERAND_VALUE = new Set(['||', '&&', '??', '?:'])
 
-function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null, funcs, schemas, brandOf, boundSchema = () => undefined, classes, accessorNames = null, accessors = null, hidden = null, exported, answers = exported, imports, hostGlobals = [], moduleGlobals = new Map(), constString = () => null, constStrings = () => null, onLose = null, onOpen = null, discover = false, liftedProp = () => null, guardedClone = () => null, isConst = () => true, hasMethod = () => false, conversions = true, patternGroups = false, resizable = false, byCalls = true }) {
+function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null, funcs, schemas, brandOf, boundSchema = () => undefined, classes, accessorNames = null, accessors = null, hidden = null, exported, answers = exported, imports, hostGlobals = [], moduleGlobals = new Map(), constString = () => null, constStrings = () => null, onLose = null, onOpen = null, discover = false, liftedProp = () => null, guardedClone = () => null, isConst = () => true, hasMethod = () => false, conversions = true, patternGroups = false, resizable = false, byCalls = true, numericEntries = [] }) {
   // Numeric entry contracts restart the kind solve. Report its final losses,
   // not the discarded unknown-parameter solve's intermediate escapes, and the
   // arrays its final lengths open.
@@ -7583,8 +7586,8 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
     }
     for (let i = 1; i < n.length; i++) demand(n[i])
   }
-  const seedable = new Set()   // exported parameters (keys) the demand may seed NUMBER
-  for (const f of funcs) if (exportedNames.has(f.name)) for (const p of f.sig.params) if (!p.rest && !f.defaults?.[p.name]) seedable.add(keyIn(f.name, p.name))
+  const seedable = new Map()   // exported parameters the demand may seed NUMBER: key → [function, parameter]
+  for (const f of funcs) if (exportedNames.has(f.name)) for (const p of f.sig.params) if (!p.rest && !f.defaults?.[p.name]) seedable.set(keyIn(f.name, p.name), [f.name, p.name])
   // An explicit numeric entry prologue is already the host boundary's coercion.
   // Later reads observe the overwritten value and cannot revoke that contract;
   // a parameter default runs before the prologue and reads the host's value.
@@ -8114,7 +8117,10 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
       resetSolve()
     }
   }
-  if (!solve([])) return { discovered: [...unnamed.values()] }
+  // The exported parameters an earlier summary held Numbers start as such, and the demand below says whether they
+  // are still: a rewrite between the two may have taken the last use that asked for one.
+  const given = numericEntries.map(([fn, param]) => keyIn(fn, param)).filter(key => seedable.has(key))
+  if (!solve(given)) return { discovered: [...unnamed.values()] }
   // Batch every layout the kind fixpoint discovers before restarting. A
   // restart in the middle can discover only one layer of a call chain at a
   // time, rebuilding the whole program once per layer.
@@ -8160,8 +8166,8 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
     if (demandChanged) throw new Error('summary: a function not walked again had more to ask')
   }
   current = null
-  const seeded = [...seedable].filter(p => (entryNumeric.has(p) || isCompatible(p)) && tagOf(kinds[p] ?? K.NONE) === K.ANY)
-  if (seeded.length) {
+  const seeded = [...seedable.keys()].filter(p => (entryNumeric.has(p) || isCompatible(p)) && (given.includes(p) || tagOf(kinds[p] ?? K.NONE) === K.ANY))
+  if (seeded.length !== given.length || seeded.some(p => !given.includes(p))) {
     resetSolve()
     if (!solve(seeded)) return { discovered: [...unnamed.values()] }
   }
@@ -8280,7 +8286,7 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
   if (byCallsProven.size && (hostClosures.size || !byCallsBuiltins())) return { refuted: true }
   // Data alone, nothing of the solver: `publish` builds the readers over it.
   return {
-    facts: queryFacts, unnamedLayouts: [...unnamed.values()],
+    facts: queryFacts, unnamedLayouts: [...unnamed.values()], numericEntries: seeded.map(key => seedable.get(key)),
     contract: { funcs: funcs.map(f => [f.name, f.sig]), closureCount: closureBodies.length, certain, returns, exportedNames, dispatcher },
   }
 }

@@ -2226,3 +2226,16 @@ test('summary: a method no primitive has answers nothing, of one kind as of seve
     for (const optimize of levels(0, 2, 3, 'size')) for (const n of [1, 2, 3]) is(jz(src, { optimize }).exports.g(n), want.g(n), `${v}, O${optimize}: g(${n})`)
   }
 })
+
+// An exported parameter the program reads as a Number is one in every later summary of the compile, which starts from
+// what the one before it held; where a rewrite took the last such use with it, the parameter is any value again.
+if (!onKernel()) test('summary: an exported parameter held a Number stays one as long as a use asks for it', () => {
+  const src = (rest) => `let r = [1, 2]
+    export let f = (x) => { if (!Array.isArray(r)) return x * 2; ${rest} }`
+  const held = (rest) => { compileInProcess(src(rest)); return ctx.summary.numericEntries.map(([fn]) => fn).join() }
+  is(held('return x * 3'), 'f', 'a use is left')
+  is(held('return 7'), '', 'none is left')
+  for (const [rest, args] of [['return x * 3', [5, '5', null, undefined, true]], ['return typeof x', [5, 'text', null, undefined, true]]])
+    for (const optimize of levels(0, 2, 3)) for (const x of args)
+      is(jz(src(rest), { optimize }).exports.f(x), oracle(src(rest)).f(x), `${rest} of ${String(x)}, O${optimize}`)
+})

@@ -247,6 +247,7 @@ export function assemble(ast, profiler) {
   // data the same way natively, so a reader that kept the solver's objects fails
   // here. Warnings keep the solve in place: their sinks write outside it.
   const phaseCheckpoint = () => ctx.warnings ? null : ctx.transform.phaseCheckpoint ?? (DBG_INVARIANTS ? phaseCheckpointEmulation([ast, ctx]) : null)
+  let numericEntries = []
   const summaryOf = (discover = true, losses = ctx.warnings ? [] : null) => {
     const opens = ctx.warnings && (ctx.transform.whyNotRewind || ctx.transform.optimize?.whyNotSimd) ? [] : null
     const summary = summarize(ast, {
@@ -254,6 +255,7 @@ export function assemble(ast, profiler) {
       inits: ctx.module.moduleInits, funcs: ctx.funcs.list, schemas: ctx.schema.list, brandOf: ctx.schema.brandOf, classes: ctx.transform.classes, accessorNames: ctx.transform.accessorNames, accessors: ctx.transform.literalAccessorNames, openMembers: ctx.transform.openMembers, runtimeRoots: ctx.funcs.runtimeRoots, hidden: ctx.schema.hidden, exported: isExported,
       answers: isProgramExport,   // the exports whose results the host takes; it reads a promise's value, by the runtime's own, where it holds the promise
       registerLayouts: discover ? registerLayouts : null,
+      numericEntries,
       boundSchema: (name) => ctx.schema.poisoned?.has(name) ? undefined : ctx.schema.vars.get(name),   // the binding's schema a declared literal is allocated with (module/object.js `{}`)
       imports: new Map(ctx.module.imports.filter(imp => imp[3]?.[0] === 'func').map(imp => imp[3][1].replace(/^\$/, '')).map(name => [name, ctx.module.hostImportValTypes.get(name) ?? null])),
       hostGlobals: Object.entries(ctx.funcs.exports).map(([name, v]) => v === true ? name : v).filter(v => typeof v === 'string'),
@@ -275,6 +277,7 @@ export function assemble(ast, profiler) {
       constStrings: jsonShapeStrings,
       constString: (name) => ctx.scope.shapeStrs?.get(name) ?? ctx.scope.constStrs?.get(name) ?? null,   // a module const's folded string (kind/shape.js jsonConstString)
     })
+    if (summary) numericEntries = summary.numericEntries
     if (DBG_INVARIANTS && summary) assertEmptied(summary, ctx.funcs.list)
     return summary && Object.assign(summary, { losses, opens })
   }
