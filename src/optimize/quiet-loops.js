@@ -59,7 +59,10 @@ const ALLOCATORS = new Set(['$__alloc', '$__alloc_hdr', '$__alloc_hdr_n'])
 // per container. No compaction or release could give that back: a loop that
 // allocates nothing else carries neither (a loop whose stores are in bounds
 // saves its arrays once ahead of itself, emit/control-flow.js).
-const LOGS = new Set(['$__durable_arr_snap', '$__durable_obj_snap', '$__durable_tbl_snap', '$__durable_words_snap'])
+const LOGS = new Set(['$__durable_arr_snap', '$__durable_obj_snap', '$__durable_tbl_snap', '$__durable_words_snap',
+  // a compacting loop's record of the state it set aside, and its end, which gives the record back (core/reach.js): the loop
+  // inside, asked itself, keeps its scope or loses it
+  '$__log_open', '$__log_close'])
 const HANDLERS = new Set(['try', 'try_table', 'catch', 'catch_all', 'catch_ref', 'catch_all_ref', 'delegate'])
 const DIRECT = new Set(['call', 'return_call'])
 const TEXT_HANDLER = /\((?:try|try_table|catch|catch_all|delegate)\b/

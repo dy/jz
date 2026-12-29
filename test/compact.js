@@ -486,6 +486,50 @@ console.log(JSON.stringify([exports.f(40000, 8), instance.exports.__g_runs.value
   ok(runs <= 6, `eight entries of the builder walk ${runs} times`)
 })
 
+// What stood before a loop does not keep it from compacting (emit/control-flow.js logScope): it raises
+// the log's floor in line, and sets the flag aside in a record (module/core/reach.js `__log_open`)
+// only where no frame read it, or something handed to the host had it at zero (`taken`: and a release
+// of the loop around took it over). Each loop here walks from the log, and what it found is back as it
+// ends, by its test or by a throw.
+const FILL = `const fill = (table, n, depth) => { if (depth > 0) return fill(table, n, depth - 1); let s = ''; for (let i = 0; i < n; i++) { s = (i % 10) + s; const o = table.get(i); if (o) { o.v = ['x' + i]; table.delete(i) } } return s.length }
+  const table = (os) => { const t = new Map(); for (let i = 0; i < os.length; i++) t.set(i * 7, os[i]); return t }
+  const records = (n) => { const os = []; for (let i = 0; i < n; i++) os.push({ v: null }); return os }
+  const read = (os) => { let t = 0; for (const o of os) t += o.v === null ? 1 : o.v[0].length * 3; return t }`
+const BEFORE = {
+  nothing: `export const f = (n) => { const os = records(40); return fill(table(os), n, 1) + read(os) }`,
+  handed: `export const f = (n) => { const os = records(40), o = { v: [n] }; keep(o); return fill(table(os), n, 1) + read(os) + o.v[0] }`,
+  told: `const tell = (o, n) => { if (n > 3) keep(o); return o.v.length }
+    export const f = (n) => { const os = records(40), l = tell({ v: [n] }, n); return fill(table(os), n, 1) + read(os) + l }`,
+  taken: `const tell = (o, n) => { if (n > 3) keep(o); return o.v.length }
+    const g = (n) => { let r = 0; for (let k = 0; k < 3; k++) { const os = []; for (let i = 0; i < 4000; i++) os.push([i]); r += os.length; if (k < 1) r += tell({ v: [n] }, n); if (k > 1) r += fill(table(records(40)), n, 1) } return r }
+    export const f = (n) => { const q = [g(n)]; return q[0] }`,
+  stores: `const kept = records(600)
+    export const f = (n) => { const os = records(40); for (let i = 0; i < kept.length; i++) kept[i].v = ['k' + i + n]; const r = fill(table(os), n, 1) + read(os); return r + read(kept) }`,
+  rounds: `export const f = (n) => { const os = records(40); let r = 0; for (let k = 0; k < 4; k++) { const t = table(os); r += fill(t, n, 1); const o = t.get(7 * 39); if (o) { o.v = ['y' + k]; t.delete(273) } r += t.size } return r + read(os) }`,
+  thrown: `const late = (table, n) => { let s = ''; for (let i = 0; i < n; i++) { s = (i % 10) + s; const o = table.get(i); if (o) { o.v = ['x' + i]; table.delete(i) } if (i === 300) throw new Error('at ' + s.length) } return 0 }
+    export const f = (n) => { const os = records(80); let r = 0; try { late(table(os), n) } catch (e) { r = e.message.length } return r + fill(table(os), n, 1) + read(os) }`,
+}
+test('compact: a loop that walks from the log sets aside what stood before it', () => {
+  for (const [name, own] of Object.entries(BEFORE)) for (const optimize of levels(0, 1, 2, 'speed')) {
+    const hands = own.includes('keep('), src = `${FILL}\n${own}`
+    if (hands && onWasi()) continue
+    const { exports, memory } = jz(hands ? `import { keep } from 'host'\n${src}` : src, hands ? { optimize, imports: { host: { keep: () => {} } } } : { optimize }), want = oracle(`const keep = () => {}\n${src}`)
+    for (const n of [5, 400, 6000]) is(exports.f(n), want.f(n), `${name}: f(${n}) at ${optimize}`)
+    // (its texts are 18 MB; a log full of older receivers than the loop's names none of these, and the loop keeps all)
+    if (optimize !== 0 && optimize !== 1 && counted() && name !== 'stores') ok(memory.buffer.byteLength < 9 << 20, `${name}: ${memory.buffer.byteLength >> 20} MB at ${optimize}`)
+  }
+})
+
+// A loop that ends soon calls no kernel for its scope: a walk up a list, in a method called often.
+test('compact: a loop asks for a scope of its own only where its compaction would decline', () => {
+  if (!counted()) return
+  const text = String(compile(`class Node { constructor() { this.up = this } find() { const path = []; let n = this; while (n !== n.up) { path.push(n); n = n.up } for (const p of path) p.up = n; return n } }
+    export const f = (k) => { const all = []; for (let i = 0; i < k; i++) { const n = new Node(); if (i % 5) n.up = all[i - 1]; all.push(n) } let s = 0; for (const n of all) s += all.indexOf(n.find()); return s }`, { optimize: 2, wat: true }))
+  const opens = [...text.matchAll(/\(call \$__log_open\)/g)].map(m => text.slice(0, m.index).replace(/\((local\.set|local\.tee) \$[^\s()]+\s*$/, ''))
+  ok(opens.length > 0, 'a loop walks from the log')
+  ok(opens.every(t => /\(then\s*$/.test(t)), 'every one past a test')
+})
+
 // A loop's walk empties nothing a frame around it reads: the log of what its
 // escapes wrote into names addresses the move changed, and reads full after it,
 // so the frame keeps all (module/core/compact.js `__gc_move`). Emptied, it read

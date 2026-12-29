@@ -65,9 +65,8 @@ export function createActiveFunction({
     uniq,                // the number of the next name it mints (enterActiveFunction)
     inTry: false,
     releaseDepth: 0,     // released loops around the code being emitted (emit/control-flow.js iterationRelease)
-    logDepth: 0,         // compacting loops around it, each the escape log's scope (emit/control-flow.js logScope)
     releases: null,      // each release of its loops by the local its floor is kept in (emit/control-flow.js iterationRelease)
-    logScopes: null,     // each compacting loop's scope of the log by the local its base is kept in (emit/control-flow.js logScope)
+    logScopes: null,     // each compacting loop's scope of the log by the local its record is kept in (emit/control-flow.js logScope)
     declInit: null,      // the initializer a declarator emits next (emit/dispatch.js): a typed constructor takes the plan's marks off it, `noFill` (plan/read-buffers.js) and `own` (plan/guard-views.js)
     arrowBinding: null,  // the binding whose initializer, an arrow, is emitted next: closure.make's `self`
     finallyStack: null,

@@ -676,30 +676,41 @@ const iterationRelease = (take) => {
 /**
  * The scope of the escape log a compacting loop reads (optimize/loop-compact.js, module/core/
  * reach.js `__log_open`): its compaction walks from every receiver older than the loop that a store
- * gave a value of its iterations, which its locals may name no longer. As the loop begins it is
- * the log's floor and opens the log where no frame reads the flag; the function's outermost such
- * loop, released or compacting (`take`), takes the flag over too, and one inside it holds no state
- * of the take-over. Its end, and a return or a branch out of it, put back what it found.
+ * gave a value of its iterations, which its locals may name no longer. As the loop begins it raises
+ * the log's floor to the heap's top and starts its own count of what the log loses (`$__root_lost`:
+ * a store before the floor stored no value of the loop's, so a receiver lost then asks none of its
+ * compactions to decline). That is all most loops need, and a short loop in a function called often
+ * (a walk up a tree's parents) pays no call. Where the flag stands in a way its compaction would
+ * decline for, though nothing the loop did made it so (no frame reads it, so no log is kept; it, or
+ * the lowest a release took of it, at zero), the loop sets the whole state aside in a record and
+ * starts its own (`__log_open`), as every loop does where a call is shorter than the test (the size
+ * tier). Its end, and a return or a branch out of it, put back what it found.
  */
-const logScope = (take) => {
+const logScope = () => {
   inc('__log_open'); inc('__log_close')
-  const base = tempI32('lsb'), floor = tempI32('lsf'), held = take ? tempI32('lsh') : null, flag = take ? tempI32('lse') : null, lost = tempI32('lsl')
+  const inline = !!ctx.transform.optimize?.inlineDynCalls, aside = tempI32('lsa'), floor = inline ? tempI32('lsf') : null, lost = inline ? tempI32('lsl') : null
   // the scope its statements are tagged with: its locals, and how many it tagged
-  const rec = { locals: [base, floor, held, flag, lost].filter(n => n !== null).map(n => `$${n}`), count: 0 }
-  ;(ctx.func.logScopes ??= new Map()).set(base, rec)
-  const top = () => ctx.memory.shared ? ['i32.load', ['i32.const', HEAP.PTR_ADDR]] : ['global.get', '$__heap']
+  const rec = { locals: [aside, floor, lost].filter(n => n !== null).map(n => `$${n}`), count: 0 }
+  ;(ctx.func.logScopes ??= new Map()).set(aside, rec)
+  const top = ctx.memory.shared ? ['i32.load', ['i32.const', HEAP.PTR_ADDR]] : ['global.get', '$__heap']
+  const open = ['local.set', `$${aside}`, ['call', '$__log_open']]
+  const blocked = ['i32.or', ['i32.eq', ['global.get', '$__base'], ['i32.const', -1]],
+    ['i32.or', ['i32.eqz', ['global.get', '$__esc']], ['i32.eqz', ['global.get', '$__esc_held']]]]
   return {
-    pre: [['local.set', `$${base}`, ['global.get', '$__base']], ['local.set', `$${floor}`, ['global.get', '$__ibase']],
-      ...(take ? [['local.set', `$${held}`, ['global.get', '$__esc_held']], ['local.set', `$${flag}`, ['global.get', '$__esc']]] : []),
-      ['local.set', `$${lost}`, ['call', '$__log_open', top(), ['i32.const', take ? 1 : 0]]]].map(n => scoping(n, rec)),
-    post: logClose(base, floor, held, flag, lost),
-    cleanup: ['#logClose', base, floor, held, flag, lost],
+    pre: [scoping(!inline ? open : ['if', blocked, ['then', open], ['else', ['local.set', `$${aside}`, ['i32.const', 0]],
+      ['local.set', `$${floor}`, ['global.get', '$__ibase']], ['global.set', '$__ibase', top],
+      ['local.set', `$${lost}`, ['global.get', '$__root_lost']], ['global.set', '$__root_lost', ['i32.const', -1]]]], rec)],
+    post: logClose(aside, floor, lost),
+    cleanup: ['#logClose', aside, floor, lost],
     rec,
   }
 }
-const logClose = (base, floor, held, flag, lost) => scoping(['call', '$__log_close', ['local.get', `$${base}`], ['local.get', `$${floor}`],
-  held == null ? ['i32.const', 0] : ['local.get', `$${held}`], flag == null ? ['i32.const', 0] : ['local.get', `$${flag}`], ['i32.const', held == null ? 0 : 1],
-  ['local.get', `$${lost}`]], ctx.func.logScopes?.get(base))
+const logClose = (aside, floor, lost) => {
+  const close = ['call', '$__log_close', ['local.get', `$${aside}`]]
+  return scoping(floor == null ? close : ['if', ['local.get', `$${aside}`], ['then', close], ['else',
+    ['if', ['i32.lt_u', ['local.get', `$${lost}`], ['global.get', '$__root_lost']], ['then', ['global.set', '$__root_lost', ['local.get', `$${lost}`]]]],
+    ['global.set', '$__ibase', ['local.get', `$${floor}`]]]], ctx.func.logScopes?.get(aside))
+}
 /** A statement of a log scope, tagged with the scope it belongs to: a loop that allocates nothing as
  *  emitted loses every one of them with its compaction (optimize/quiet-loops.js), a program that
  *  allocates nothing has no heap to read and the stdlib's pull takes them out (wat/assemble/stdlib-pull.js),
@@ -1504,7 +1515,7 @@ export const controlFlowOps = {
     const rewound = ctx.plans.rewindLoops?.has(bodyNode0) && !ctx.memory.atomic && (!ctx.transform.optimize || ctx.transform.optimize.arenaRewind !== false)
     const compacting = !rewound && ctx.plans.compactLoops?.has(bodyNode0) && compactOn() && ctx.transform.optimize?.loopCompact !== false && reachOn()
     // (where its iteration stores into no heap block, frame-effects.js logLoops, its locals and cells name all it keeps)
-    const scope = compacting && ctx.plans.logLoops?.has(bodyNode0) ? logScope(ctx.func.releaseDepth === 0 && ctx.func.logDepth === 0) : null
+    const scope = compacting && ctx.plans.logLoops?.has(bodyNode0) ? logScope() : null
     const bodyOf = () => withRefinements(bodyRefs, body, () => withRefinements(savedRefs, body, () => emitVoid(body)))
     const releasedBody = () => {
       ctx.func.releaseDepth++
@@ -1512,12 +1523,7 @@ export const controlFlowOps = {
       finally { ctx.func.releaseDepth-- }
     }
     const inner = release ? releasedBody : bodyOf
-    // (a compacting loop inside reads the flag this one takes over; a released one takes it over for its releases)
-    const scopedBody = () => {
-      ctx.func.logDepth++
-      try { return withFinallyStack((ctx.func.finallyStack || []).concat([{ cleanup: scope.cleanup, depth: ctx.func.stack.length - 1 }]), inner) }
-      finally { ctx.func.logDepth-- }
-    }
+    const scopedBody = () => withFinallyStack((ctx.func.finallyStack || []).concat([{ cleanup: scope.cleanup, depth: ctx.func.stack.length - 1 }]), inner)
     const emitLoopBody = scope ? scopedBody : inner
     const loopBody = []
     if (condForLoop) loopBody.push(['br_if', brk, ['i32.eqz',
@@ -1581,7 +1587,7 @@ export const controlFlowOps = {
   // a released loop's floor put back where a return or a branch leaves it (iterationRelease)
   '#logFloor': (was, held) => typed(logFloor(was, held), 'void'),
   // a compacting loop's scope of the log closed where a return or a branch leaves it (logScope)
-  '#logClose': (base, floor, held, flag, lost) => typed(logClose(base, floor, held, flag, lost), 'void'),
+  '#logClose': (aside, floor, lost) => typed(logClose(aside, floor, lost), 'void'),
   'label': (name, body) => {
     const brk = `$label${freshId(ctx)}`
     return withControlFrame({ label: name, brk }, () =>

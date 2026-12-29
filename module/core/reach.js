@@ -61,6 +61,8 @@ export const ROOT_LOG_BYTES = SLOTS * 8
 /** The tags whose pointer names memory of the module's. */
 const HEAP_TAGS = 0x7FF & ~((1 << PTR.ATOM) | (1 << PTR.EXTERNAL))
 const SET_ENTRY = 16, MAP_ENTRY = 24
+/** The bytes of a compacting loop's record of the state it set aside (`__log_open`). */
+const LOG_RECORD = 24
 
 export const registerReach = () => {
   const heap = ctx.memory.shared ? `(i32.load (i32.const ${HEAP.PTR_ADDR}))` : '(global.get $__heap)'
@@ -565,38 +567,44 @@ export const registerIterRelease = () => {
   // value the loop made into memory older than the loop is a way into what its compaction moves,
   // and the loop's locals may name that memory no longer (the record it took the receiver from,
   // deleted; the caller alone holds the receiver). While the loop runs it is the log's floor, as
-  // a released loop is; and where no frame reads the flag it opens the log itself, its mark the
-  // base, so no frame inside empties the log as an outermost one does. The function's outermost
-  // such loop (`take`) takes the flag over as well, as a released loop does, both it and the
-  // lowest a release takes (`$__esc_held`) cleared, so its compaction asks whether an escape
-  // since went where no log names it (`__gc_begin`). The loop keeps what it found (the base, the
-  // floor, and taking over, the held lowest and the flag), which `__log_close` puts back. And it
-  // answers the lowest receiver the log lost before (`$__root_lost`),
-  // which the loop keeps and the close takes back, and starts its own: a store before the loop's
-  // floor stored no value of the loop's, and a receiver lost then asks none of its compactions to
-  // decline.
-  ctx.core.stdlib['__log_open'] = () => `(func $__log_open (param $mark i32) (param $take i32) (result i32)
-    ${ctx.plans.logSites ? '(local $lost i32) (local.set $lost (global.get $__root_lost))' : ''}
+  // a released loop is, and `$__root_lost`, the lowest receiver the log lost, is the loop's own.
+  // Where nothing stands in its way the loop does both in line (emit/control-flow.js logScope).
+  // This opens a scope whatever stood before it, where the loop's compaction would else decline
+  // (`__gc_begin`): where no frame reads the flag it opens the log, the heap's top the base, so no
+  // frame inside empties the log as an outermost one does; and the flag and the lowest a release
+  // takes (`$__esc_held`) are cleared, as a released loop does. What it found lies in a record
+  // below the loop's mark, which no release or compaction of the loop's reaches: its address is
+  // the answer, and `__log_close` puts all of it back.
+  ctx.core.stdlib['__log_open'] = () => `(func $__log_open (result i32)
+    (local $rec i32)
+    (local.set $rec (call $__alloc (i32.const ${LOG_RECORD})))
+    (i32.store (local.get $rec) (global.get $__base))
+    (i32.store offset=4 (local.get $rec) (global.get $__ibase))
+    (i32.store offset=8 (local.get $rec) (global.get $__esc_held))
+    (i32.store offset=12 (local.get $rec) (global.get $__esc))
+    (i32.store offset=16 (local.get $rec) (global.get $__root_lost))
     (if (i32.eq (global.get $__base) (i32.const -1))
-      (then (call $__root_reset)${ctx.scope.globals.has('__esc_low') ? ' (global.set $__esc_low (i32.const -1))' : ''} (global.set $__ibase (i32.const 0)) (global.set $__base (local.get $mark))))
-    (if (i32.gt_u (local.get $mark) (global.get $__ibase)) (then (global.set $__ibase (local.get $mark))))
-    (if (local.get $take) (then
-      ${ctx.plans.catches && ctx.scope.globals.has('__esc_low') ? '(if (i32.lt_u (global.get $__esc) (global.get $__esc_low)) (then (global.set $__esc_low (global.get $__esc))))' : ''}
-      (global.set $__esc_held (i32.const -1))
-      (global.set $__esc (i32.const -1))))
-    ${ctx.plans.logSites ? '(global.set $__root_lost (i32.const -1)) (local.get $lost)' : '(i32.const 0)'})`
-  // The loop's end, or a branch out of it: taking over, the lowest of the flag, of what the
-  // releases inside took and of the flag it found put back into the flag (through the held lowest,
-  // as `__iter_leave` puts it back: link reads that as no lowering), the held lowest as it was; the
-  // base and the log's floor as they were, and the lowest receiver lost, the loop's and before it.
-  ctx.core.stdlib['__log_close'] = () => `(func $__log_close (param $base i32) (param $floor i32) (param $held i32) (param $flag i32) (param $take i32) (param $lost i32)
-    (if (local.get $take) (then
-      (if (i32.lt_u (local.get $flag) (global.get $__esc_held)) (then (global.set $__esc_held (local.get $flag))))
-      (if (i32.lt_u (global.get $__esc_held) (global.get $__esc)) (then (global.set $__esc (global.get $__esc_held))))
-      (global.set $__esc_held (local.get $held))))
-    (global.set $__base (local.get $base))
-    (global.set $__ibase (local.get $floor))
-    ${ctx.plans.logSites ? '(if (i32.lt_u (local.get $lost) (global.get $__root_lost)) (then (global.set $__root_lost (local.get $lost))))' : ''})`
+      (then (call $__root_reset)${ctx.scope.globals.has('__esc_low') ? ' (global.set $__esc_low (i32.const -1))' : ''} (global.set $__base ${heap})))
+    (global.set $__ibase ${heap})
+    ${ctx.plans.catches && ctx.scope.globals.has('__esc_low') ? '(if (i32.lt_u (global.get $__esc) (global.get $__esc_low)) (then (global.set $__esc_low (global.get $__esc))))' : ''}
+    (global.set $__esc_held (i32.const -1))
+    (global.set $__esc (i32.const -1))
+    (global.set $__root_lost (i32.const -1))
+    (local.get $rec))`
+  // The loop's end, or a branch out of it: the lowest of the flag, of what the releases inside took
+  // and of the flag it found put back into the flag (through the held lowest, as `__iter_leave`
+  // puts it back: link reads that as no lowering); the held lowest, the base and the log's floor as
+  // they were; the lowest receiver lost, the loop's and before it; and the record given back where
+  // the loop left nothing above it.
+  ctx.core.stdlib['__log_close'] = () => `(func $__log_close (param $rec i32)
+    (local $w i32)
+    (if (i32.lt_u (local.tee $w (i32.load offset=12 (local.get $rec))) (global.get $__esc_held)) (then (global.set $__esc_held (local.get $w))))
+    (if (i32.lt_u (global.get $__esc_held) (global.get $__esc)) (then (global.set $__esc (global.get $__esc_held))))
+    (global.set $__esc_held (i32.load offset=8 (local.get $rec)))
+    (global.set $__base (i32.load (local.get $rec)))
+    (global.set $__ibase (i32.load offset=4 (local.get $rec)))
+    (if (i32.lt_u (local.tee $w (i32.load offset=16 (local.get $rec))) (global.get $__root_lost)) (then (global.set $__root_lost (local.get $w))))
+    (if (i32.eq ${heap} (i32.add (local.get $rec) (i32.const ${LOG_RECORD}))) (then ${setHeap('(local.get $rec)')})))`
 }
 
 /** Whether the program keeps properties in the runtime's table by address
@@ -620,6 +628,6 @@ export const REACH_DEPS = {
   __iter_release: () => ['__survive', ...(ctx.plans.logSites ? ['__root_drop'] : [])],
   __iter_take: ['__iter_release'],
   __iter_leave: [],
-  __log_open: ['__root_reset'],
+  __log_open: ['__alloc', '__root_reset'],
   __log_close: [],
 }
