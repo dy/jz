@@ -6,19 +6,21 @@
 //  (a) each call answers what the default style's (a kernel's first spelling's)
 //      answers, and what Node answers;
 //  (b) the best spelling is vectorized (a SIMD op in the entry's functions) if
-//      any is, and among those of its status enters, call by call, the fewest
-//      loop-body ops (test/_loop-ops.js). A spelling not vectorized where another
-//      is falls short by `simd: 'lost'`; one of the best's status by `ops`, its
-//      ops past each call's fewest, summed over the calls that do work.
+//      any is, and among those of its status runs, call by call, the fewest
+//      loop-body ops (test/_loop-ops.js, by the round: a loop written out four
+//      to the round holds four times the ops and runs a quarter of the rounds).
+//      A spelling not vectorized where another is falls short by `simd: 'lost'`;
+//      one of the best's status by `ops`, its ops past each call's fewest,
+//      summed over the calls that do work.
 // (a) is correctness: a difference is a miscompile or a spelling of other work,
 // never listed. A shortfall of today is listed in test/spellings.json, the
 // default style and a kernel's first spelling among the others. A cell fails on
 // any difference from its listing, a smaller gap too, so the list holds what the
 // compiler does and only shrinks. Rewrite it with `node test/spellings.js --update`.
 // A call in which no spelling runs a trip (no loop head runs twice) is left out
-// of (b) and kept in (a): a static count charges a zero-trip loop its whole body,
-// where the call ran its head test once, and charges the guarded do-while, which
-// tests before its loop, nothing.
+// of (b) and kept in (a): the count charges a zero-trip loop its whole body, where
+// the call ran its head test once, and charges the guarded do-while, which tests
+// before its loop, nothing.
 // The table is the JS host's: under wasi the tests return.
 import test from 'tst'
 import { ok } from 'tst/assert.js'
@@ -270,7 +272,7 @@ const measure = (src, level, calls, entry) => {
   const { start, runs } = runEntered(tree, calls), entered = [start, ...runs.map(r => r.loops)]
   return {
     out: runs.map((r, i) => answer(r.ret, calls[i][1])),
-    ops: entered.map(m => loopBodyOps(tree, m, weigh)),
+    ops: entered.map(m => loopBodyOps(tree, m, weigh, true)),
     trips: entered.map(m => [...m.values()].some(heads => heads > 1)),
     simd: hasSimd(tree, entry),
   }
