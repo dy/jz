@@ -208,7 +208,7 @@ test('a method name proves no kind, ARRAY: .push proves NOT-STRING but must NOT 
       xs.push(0)
       return xs[xs.length - 1]
     }
-  `, { wat: true })
+  `, { wat: true, optimize: { watr: { inlineOnce: false } } }) // the helpers called once keep their names
   ok(count(wat, /\$__str_idx\b/g) > 0, 'unresolved receiver still runtime-dispatches the index read (no false ARRAY proof)')
   ok(count(wat, /\$__length\b/g) > 0, 'unresolved receiver still runtime-dispatches .length (no false ARRAY proof)')
 })
