@@ -1866,6 +1866,11 @@ export default (ctx) => {
   // immediate at every call site (~20+) plus a param/local.get pair in the body.
   // Non-8 strides (Set: 16, Map/HASH probe: 24, TypedArray raw: 1) use __alloc_hdr_n.
   // A capacity is held to DENSE_MAX where it comes in, not here (module/array.js).
+  // A block owns a word past its header, and an array's header says so: a capacity of none is
+  // of one. Whoever asks whether storage was made before a mark (a frame's base, a loop's floor,
+  // the escape log) compares its pointer with the mark, and the pointer of a block that ended at
+  // its header would be the heap's top, the next mark itself: an empty array filled by the next
+  // call was taken for that call's own, and what it was given went back with the call's memory.
   // The RangeError of an allocation for a length or a table past its limit,
   // tested where it comes in (DENSE_MAX, TABLE_MAX).
   ctx.core.stdlib['__dense_check'] = `(func $__dense_check (param $n i32)
@@ -1874,10 +1879,10 @@ export default (ctx) => {
     (if (i32.gt_u (local.get $cap) (i32.const ${TABLE_MAX})) (then ${HEAP_EXHAUSTED_THROW})))`
   ctx.core.stdlib['__alloc_hdr'] = `(func $__alloc_hdr (param $len i32) (param $cap i32) (result i32)
     (local $ptr i32)
-    (local.set $ptr (call $__alloc (i32.add (i32.const 16) (i32.shl (local.get $cap) (i32.const 3)))))
+    (local.set $ptr (call $__alloc (i32.add (i32.const 16) (i32.shl (i32.or (local.get $cap) (i32.eqz (local.get $cap))) (i32.const 3)))))
     (i64.store (local.get $ptr) (i64.const 0))
     (i32.store offset=8 (local.get $ptr) (local.get $len))
-    (i32.store offset=12 (local.get $ptr) (local.get $cap))
+    (i32.store offset=12 (local.get $ptr) (i32.or (local.get $cap) (i32.eqz (local.get $cap))))
     (i32.add (local.get $ptr) (i32.const 16)))`
 
   // Generic header allocator for non-8 strides: Set (16), Map probe (24), TypedArray raw (1).
@@ -1887,13 +1892,15 @@ export default (ctx) => {
   // reuses memory after a heap reset (__clear) without re-zeroing, so we cannot
   // lean on fresh-page zeroing here — clear the slots explicitly. Also covers the
   // grow path, which rehashes into a freshly-allocated table expecting empties.
+  // (the capacity as asked: a resizable buffer's is its greatest length, zero among them)
   ctx.core.stdlib['__alloc_hdr_n'] = `(func $__alloc_hdr_n (param $len i32) (param $cap i32) (param $stride i32) (result i32)
-    (local $ptr i32)
-    (local.set $ptr (call $__alloc (i32.add (i32.const 16) (i32.mul (local.get $cap) (local.get $stride)))))
+    (local $ptr i32) (local $bytes i32)
+    (local.set $bytes (i32.mul (local.get $cap) (local.get $stride)))
+    (local.set $ptr (call $__alloc (i32.add (i32.const 16) (i32.or (local.get $bytes) (i32.eqz (local.get $bytes))))))
     (i64.store (local.get $ptr) (i64.const 0))
     (i32.store offset=8 (local.get $ptr) (local.get $len))
     (i32.store offset=12 (local.get $ptr) (local.get $cap))
-    (memory.fill (i32.add (local.get $ptr) (i32.const 16)) (i32.const 0) (i32.mul (local.get $cap) (local.get $stride)))
+    (memory.fill (i32.add (local.get $ptr) (i32.const 16)) (i32.const 0) (local.get $bytes))
     (i32.add (local.get $ptr) (i32.const 16)))`
 
   // Shallow clone of an OBJECT or HASH, preserving its runtime type — the copy

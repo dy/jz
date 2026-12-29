@@ -31,7 +31,7 @@
 import { numericArraysOn } from '../../src/compile/numeric-arrays.js'
 import { buildsOn } from '../../src/compile/string-builder.js'
 import { ctx, PTR, LAYOUT, HEAP, FORWARDING_MASK } from '../../src/ctx.js'
-import { nanPrefixHex, nanPrefixMaskHex, ssoBitI64Hex, STR_CAP_BIT, ARRAY_RAW } from '../../layout.js'
+import { nanPrefixHex, nanPrefixMaskHex, ssoBitI64Hex, STR_CAP_BIT, ARRAY_RAW, byteRoomWat } from '../../layout.js'
 import { wideBig } from '../../src/ir.js'
 import { collectionLaneBytes } from '../collection/upsert.js'
 import { ordStrideWat } from '../collection/ordered.js'
@@ -269,8 +269,7 @@ export const registerReach = () => {
           (i64.ne (i64.and (local.get $w) (i64.const ${ssoBitI64Hex()})) (i64.const 0)))
       (then (return)))
     (local.set $off (i32.wrap_i64 (local.get $w)))
-    ;; a block with no payload starts where it ends: the last one made, at the top
-    (if (i32.or (i32.lt_u (local.get $off) (global.get $__r_mark)) (i32.gt_u (local.get $off) (global.get $__r_top))) (then (return)))
+    (if (i32.or (i32.lt_u (local.get $off) (global.get $__r_mark)) (i32.ge_u (local.get $off) (global.get $__r_top))) (then (return)))
     ;; and once: a block met before, walked or waiting, does not wait again
     (if (i32.eqz (call $__reach_new (local.get $off))) (then (return)))
     (local.set $sp (global.get $__r_sp))
@@ -453,9 +452,9 @@ export const registerReach = () => {
         (call $__reach_end (i32.add (local.get $p) (i32.const 16)))
         (local.set $c (i32.load offset=8 (local.get $p)))
         (if (i32.and (i32.ge_u (local.get $c) (global.get $__r_mark)) (i32.le_u (local.get $c) (global.get $__r_top)))
-          (then (call $__reach_end (i32.add (local.get $c) (call $__reach_fit (local.get $c) (i32.load (i32.sub (local.get $c) (i32.const 4))) (i32.const 1))))))
+          (then (call $__reach_end (i32.add (local.get $c) (call $__reach_fit (local.get $c) ${byteRoomWat('(local.get $c)')} (i32.const 1))))))
         (return)))
-    (call $__reach_end (i32.add (local.get $p) (call $__reach_fit (local.get $p) (i32.load (i32.sub (local.get $p) (i32.const 4))) (i32.const 1))))
+    (call $__reach_end (i32.add (local.get $p) (call $__reach_fit (local.get $p) ${byteRoomWat('(local.get $p)')} (i32.const 1))))
     (if (i32.and (i32.eq (local.get $t) (i32.const ${PTR.TYPED})) (i32.ge_u (local.get $p) (i32.const 16)))
       (then (call $__reach_props (i64.load (i32.sub (local.get $p) (i32.const 16))) (local.get $old)))))`
   }

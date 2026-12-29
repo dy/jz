@@ -410,6 +410,7 @@ const TESTS = [
   'spread-args-population',
   'guarded-keys-population',
   'held-lengths-population',
+  'empty-receivers-population',
   'loop-bounds-population',
   'loop-heads-population',
   'own-members-population',

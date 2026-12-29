@@ -77,7 +77,7 @@ import { numericArraysOn } from '../../src/compile/numeric-arrays.js'
 import { buildsOn } from '../../src/compile/string-builder.js'
 import { ctx, PTR, LAYOUT, HEAP, FORWARDING_MASK, declGlobal } from '../../src/ctx.js'
 import { TOMB_NAN, wideBig } from '../../src/ir.js'
-import { nanPrefixHex, nanPrefixMaskHex, ssoBitI64Hex, STR_HCACHE_BIT, STR_CAP_BIT, ARRAY_RAW } from '../../layout.js'
+import { nanPrefixHex, nanPrefixMaskHex, ssoBitI64Hex, STR_HCACHE_BIT, STR_CAP_BIT, ARRAY_RAW, byteRoomWat } from '../../layout.js'
 import { collectionLaneBytes } from '../collection/upsert.js'
 import { ordEntriesWat, ordUsedAddrWat, ordStrideWat } from '../collection/ordered.js'
 import { compactOn, sitesOn, stubEntries, stubLogBytes, declarePin, declareSites, stubLogIR, COST_CAP, compactSlack, PRESSURE_SLACK, MARGIN, DBG_COMPACT } from './stub-log.js'
@@ -653,14 +653,14 @@ export const registerCompact = () => {
             (local.set $cap (i32.load offset=8 (local.get $p)))
             (if (i32.and (i32.ge_u (local.get $cap) (global.get $__g_lo)) (i32.le_u (local.get $cap) (global.get $__g_top)))
               (then (if (i32.eqz (call $__gc_seen (local.get $cap)))
-                (then (call $__gc_keep (i32.sub (local.get $cap) (i32.const 16)) (i32.add (local.get $cap) (call $__gc_fit (local.get $cap) (i32.load (i32.sub (local.get $cap) (i32.const 4))) (i32.const 1))))))))
+                (then (call $__gc_keep (i32.sub (local.get $cap) (i32.const 16)) (i32.add (local.get $cap) (call $__gc_fit (local.get $cap) ${byteRoomWat('(local.get $cap)')} (i32.const 1))))))))
             (return)))
-        (call $__gc_keep (i32.sub (local.get $p) (i32.const 16)) (i32.add (local.get $p) (call $__gc_fit (local.get $p) (i32.load (i32.sub (local.get $p) (i32.const 4))) (i32.const 1))))
+        (call $__gc_keep (i32.sub (local.get $p) (i32.const 16)) (i32.add (local.get $p) (call $__gc_fit (local.get $p) ${byteRoomWat('(local.get $p)')} (i32.const 1))))
         (call $__gc_list (i32.wrap_i64 (i64.shr_u (local.get $w) (i64.const 32))) (local.get $p))
         ${props('(local.get $p)')}
         (return)))
     (if (i32.eq (local.get $t) (i32.const ${PTR.BUFFER}))
-      (then (call $__gc_keep (i32.sub (local.get $p) (i32.const 16)) (i32.add (local.get $p) (call $__gc_fit (local.get $p) (i32.load (i32.sub (local.get $p) (i32.const 4))) (i32.const 1)))) (return)))
+      (then (call $__gc_keep (i32.sub (local.get $p) (i32.const 16)) (i32.add (local.get $p) (call $__gc_fit (local.get $p) ${byteRoomWat('(local.get $p)')} (i32.const 1)))) (return)))
     (if (i32.eq (local.get $t) (i32.const ${PTR.STRING}))
       (then
         ${buildsOn() ? `;; a build's buffer (layout.js STR_CAP_BIT) keeps its capacity word and the room past its length

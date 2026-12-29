@@ -157,11 +157,13 @@ export function allocPtr({ type, aux = 0, len, cap, stride = 8, tag = 'ap', fill
   let allocate
   if (!fill && stride === 1 && isPureIR(args[0]) && isPureIR(args[1])) {
     // A byte block nothing reads before writing (plan/read-buffers.js): __alloc_hdr_n's
-    // header, without its fill. The bytes are the allocator's: zeros or a rewound block's.
+    // header, without its fill, a word at least past it. The bytes are the allocator's: zeros
+    // or a rewound block's.
     inc('__alloc')
-    const at = ['local.get', `$${local}`]
+    const at = ['local.get', `$${local}`], cap = args[1]
+    const room = cap[0] === 'i32.const' ? ['i32.const', Math.max(1, Number(cap[1]))] : ['i32.or', cap, ['i32.eqz', cap]]
     allocate = ['block',
-      ['local.set', `$${local}`, ['call', '$__alloc', ['i32.add', ['i32.const', 16], args[1]]]],
+      ['local.set', `$${local}`, ['call', '$__alloc', ['i32.add', ['i32.const', 16], room]]],
       ['i64.store', at, ['i64.const', 0]],
       ['i32.store', 'offset=8', at, args[0]],
       ['i32.store', 'offset=12', at, args[1]],

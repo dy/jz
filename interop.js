@@ -488,9 +488,10 @@ const codec = (mem, src) => {
   S.reset = () => { S.epoch++; S.hostViews = new WeakMap(); S.handles = new WeakMap(); S.instances = new Map(); S.inherited = new WeakMap(); S.viewProtos = new Map(); S.pin = 0; S.live = 0; S.calls = 0; S.clear(); S.pinReset?.() }
 
   // A block with the module's 16-byte header (`__alloc_hdr`: properties, length,
-  // capacity), at its data's offset
+  // capacity), at its data's offset. It owns a word past the header, as the module's
+  // blocks do: the pointer of one that ended there would be the next call's mark.
   const hdr = (len, cap, bytes) => {
-    const raw = S.alloc(16 + bytes)
+    const raw = S.alloc(16 + Math.max(bytes, 8))
     const m = dv()
     m.setBigInt64(raw, 0n, true)
     m.setInt32(raw + 8, len, true)
@@ -507,7 +508,7 @@ const codec = (mem, src) => {
     return out
   }
   S.Array = (data) => {
-    const n = data.length, off = hdr(n, n, n * 8), cells = staged(data, S.wrapVal)
+    const n = data.length, off = hdr(n, Math.max(n, 1), n * 8), cells = staged(data, S.wrapVal)
     new BigInt64Array(mem.buffer, off, n).set(cells)
     return ptr(1, 0, off)
   }

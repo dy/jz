@@ -261,8 +261,10 @@ export function optimizeModule(sec, profiler) {
     // trigger by shifting the base's alignment. Cache-line alignment makes
     // perf immune to prelude size changes — without it every stdlib edit
     // re-rolls the layout lottery.
-    // Cost: ≤56 bytes of memory per module, zero code bytes.
-    const heapBase = (dataEnd + 63) & ~63
+    // Past the data's end, never at it: an empty array of the data's own may end there, and its
+    // pointer would be the first mark (module/core.js __alloc_hdr).
+    // Cost: ≤64 bytes of memory per module, zero code bytes.
+    const heapBase = (dataEnd + 64) & ~63
     // Non-shared memory always carries a $__heap global — start it past the
     // static data so the bump allocator never overwrites a literal. `__heap_reset`
     // seeds to the same data end (its runtime value is overwritten by `__start`'s

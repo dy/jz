@@ -240,6 +240,10 @@ export const ptrTagWat = (ptr = '(local.get $ptr)') =>
 export const ptrIsWat = (type, ptr = '(local.get $ptr)') =>
   `(i32.eq (i32.wrap_i64 (i64.shr_u ${ptr} (i64.const ${LAYOUT.TAG_SHIFT}))) (i32.const ${encodePtrHi(type, 0) >>> LAYOUT.TAG_SHIFT - 32}))`
 
+/** The bytes past the header of the byte block at `p` (i32), a buffer's or a typed array's: its
+ *  capacity, or one, which an empty block owns (module/core.js `__alloc_hdr_n`) and no header says. */
+export const byteRoomWat = (p) => { const cap = `(i32.load (i32.sub ${p} (i32.const 4)))`; return `(i32.or ${cap} (i32.eqz ${cap}))` }
+
 /** The element heads (module/core.js `__len` and the reads, module/array.js the stores): the
  *  common case of a hot runtime helper in a few instructions, small enough for the engine to
  *  inline into the loop that indexes, the rest in the helper's tail.
