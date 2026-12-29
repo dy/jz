@@ -365,6 +365,8 @@ const forNumber = n => {
 // that sets it, or null.
 const NULL_BOX = BigInt(atomNanHex(ATOM.NULL)), UNDEF_BOX = BigInt(atomNanHex(ATOM.UNDEF))
 const missingOf = n => {
+  // (a pointer's word alone, ir/sentinels.js isNullish)
+  if (isArr(n) && n.absent === true && n[0] === 'i32.eqz') { const of = n[1][1][1]; return readOf(of) != null ? of : null }
   if (!isArr(n) || n.length !== 3) return null
   if (n[0] === 'i32.or') { const a = missingOf(n[1]), b = missingOf(n[2]); return a && b && b[0] === 'local.get' && a[1] === b[1] ? a : null }
   const box = n[0] === 'i64.eq' ? constBits(n[2]) : null

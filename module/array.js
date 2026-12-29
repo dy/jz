@@ -19,7 +19,7 @@
  */
 
 import { persistBindingPtr } from '../src/compile/emit-assign.js'
-import { throwCodeIR, flatSlotRead, numberCarrierIR, canonicalNumberIR, isNumberIR, typed, asF64, asI64, asI32, keyIndex, exactWord, UNDEF_NAN, TOMB_NAN, temp, tempI32, tempI64, allocPtr, staticArrayPtr, walk, arrayLoop, arrayValue, behind, elemStore, throwTypeErrorIR, extractF64Bits, slotAddr, isLiteralStr, resolveValType, isGlobal, undefExpr, ptrTypeEq, boxedPtrTypeEq, isPureIR, freshId, isNullish, isUndef, toStrI64, fwdOffsetIR, ptrOffsetIR, cloneIR, lenWord, capWord, storeLen } from '../src/ir.js'
+import { throwCodeIR, flatSlotRead, numberCarrierIR, canonicalNumberIR, isNumberIR, typed, asF64, asI64, asI32, keyIndex, exactWord, UNDEF_NAN, TOMB_NAN, temp, tempI32, tempI64, allocPtr, staticArrayPtr, walk, arrayLoop, arrayValue, behind, elemStore, throwTypeErrorIR, extractF64Bits, slotAddr, isLiteralStr, resolveValType, isGlobal, undefExpr, ptrTypeEq, boxedPtrTypeEq, isPureIR, freshId, isNullish, isMissing, isUndef, toStrI64, fwdOffsetIR, ptrOffsetIR, cloneIR, lenWord, capWord, storeLen } from '../src/ir.js'
 import { arrIdxInBounds, typedIdxProven, wholeKey } from '../src/type.js'
 import { emit, spread, deps, idx as emitIndex, storedValue, storedFieldValue, storedValueNarrow, positionArgs } from '../src/bridge.js'
 import { numericArrayExpr, numericArraysOn, builtCount } from '../src/compile/numeric-arrays.js'
@@ -41,7 +41,7 @@ import { requireReceiverWat, requireObjectWat } from './core/error-object.js'
 import { openObjects } from '../src/compile/emit/open-objects.js'
 import { isApart } from '../src/compile/emit/apart.js'
 import { accessorName, heldAccessor, runsImplicitly, runsConversion } from '../src/evaluation-effects.js'
-import { DATA_VIEW_FLAG, nanPrefixHex, ATOM, atomNanHex, numTypedElemWat, ptrIsWat, arrBaseWat } from '../layout.js'
+import { DATA_VIEW_FLAG, nanPrefixHex, numTypedElemWat, ptrIsWat, arrBaseWat } from '../layout.js'
 
 const NAN_BITS = nanPrefixHex()
 import { withRefinements } from '../src/compile/flow-types.js'
@@ -1089,8 +1089,7 @@ export default (ctx) => {
         // emitBlockBody); the block emitter holds a name checked here present past it.
         if (!present && !(typeof arr === 'string' && ctx.func.refinements?.get(arr)?.notNullish)) {
           // A receiver whose only missing value is absence tests for undefined alone.
-          const missing = hasTag(view.kindOfExpr(arr), K.NULLISH) ? isNullish : isUndef
-          const test = ['if', missing(directArray ? asF64(emit(arr)) : typed(['local.get', `$${h}`], 'f64')), ['then', ['drop', throwTypeErrorIR()]]]
+          const test = ['if', isMissing(directArray ? asF64(emit(arr)) : typed(['local.get', `$${h}`], 'f64'), view.kindOfExpr(arr)), ['then', ['drop', throwTypeErrorIR()]]]
           // (past it the name holds an array: the mark a loop's hoist reads, optimize/licm.js hoistLoopGuards)
           if (directArray) test.arrayPast = true
           setup.push(test)
@@ -1432,9 +1431,7 @@ export default (ctx) => {
       inc('__throw_property_nullish')
       const held = ctx.func.refinements?.get(arr)
       return typed(['block', ['result', 'f64'],
-        ...(held?.notNullish ? [] : [['if', ['i32.or',
-          ['i64.eq', ['i64.reinterpret_f64', ptrExpr], ['i64.const', atomNanHex(ATOM.NULL)]],
-          ['i64.eq', ['i64.reinterpret_f64', ptrExpr], ['i64.const', atomNanHex(ATOM.UNDEF)]]],
+        ...(held?.notNullish ? [] : [['if', isNullish(ptrExpr, arr),
           ['then', ['call', '$__throw_property_nullish'], ['unreachable']]]]),
         arrayFast(null, vi(), ptrExpr, true)], 'f64')
     }

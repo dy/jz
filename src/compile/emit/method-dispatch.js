@@ -956,15 +956,15 @@ const caller = (parsed, method) => (objArg, methodEmitter) => {
   copyReceiverFacts(objArg, recv)
   if (named) staged(recv, objArg)
   const result = emitMethodCallSpread(recv, methodEmitter, parsed, method)
-  return present ? behind([['local.set', `$${recv}`, value]], result) : guardMethodReceiver(recv, value, result)
+  return present ? behind([['local.set', `$${recv}`, value]], result) : guardMethodReceiver(recv, value, result, objArg)
 }
 // The temporary `held` stands for the binding `name`, which follows an array it moves (emit-assign.js persistBindingPtr).
 const staged = (held, name) => { (ctx.func.stagedBindings ??= new Map()).set(held, name) }
 
-const guardMethodReceiver = (recv, value, result) => laidApart()
+const guardMethodReceiver = (recv, value, result, obj) => laidApart()
   ? behind([['local.set', `$${recv}`, ['call', `$${present()}`, asF64(value)]]], result)
   : behind([['local.set', `$${recv}`, value],
-    ['if', isNullish(typed(['local.get', `$${recv}`], 'f64')), ['then', ['drop', throwTypeErrorIR('read')]]]], result)
+    ['if', isNullish(typed(['local.get', `$${recv}`], 'f64'), obj), ['then', ['drop', throwTypeErrorIR('read')]]]], result)
 // Its argument, which is no nullish one: the test and the throw in one function of the module.
 const present = () => {
   ctx.runtime.throws = true
@@ -1075,7 +1075,7 @@ export function emitMethodCall(callee, parsed, callArgs) {
     try {
       ctx.func._expect = expect
       const result = emitMethodCall(['.', recv, method], parsed, callArgs)
-      return guardMethodReceiver(recv, value, result)
+      return guardMethodReceiver(recv, value, result, obj)
     } finally { view.unalias(recv) }
   }
 

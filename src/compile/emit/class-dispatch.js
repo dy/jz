@@ -209,7 +209,7 @@ function dispatch(obj, name, fnOf, build, rest, dispatcher, held, own) {
   const hold = held ? [] : [['local.set', `$${t}`, asF64(emit(obj))]]
   // the summary admits nullish besides the class: JS throws on the read
   return passedOn(member(t), v => typed(['block', ['result', 'f64'], ...hold,
-    known.nullable ? ['if', ['result', 'f64'], isNullish(['local.get', `$${t}`]), ['then', throwTypeErrorIR('read')], ['else', v]] : v], 'f64'))
+    known.nullable ? ['if', ['result', 'f64'], isNullish(['local.get', `$${t}`], obj), ['then', throwTypeErrorIR('read')], ['else', v]] : v], 'f64'))
 }
 
 /** The member through each of the receiver's classes, `fns[i]` the function of `known.entries[i]`:
@@ -225,7 +225,7 @@ function closedArms(known, fns, build, held, obj) {
   for (let i = arms.length - 2; i >= 0; i--)
     chain = ['if', ['result', 'f64'], isOneLayout(() => local(t), arms[i][1]), ['then', arm(i)], ['else', chain]]
   const out = typed(['block', ['result', 'f64'], ...(held ? [] : [['local.set', `$${t}`, asF64(emit(obj))]]),
-    known.nullable ? ['if', ['result', 'f64'], isNullish(['local.get', `$${t}`]), ['then', throwTypeErrorIR('read')], ['else', chain]] : chain], 'f64')
+    known.nullable ? ['if', ['result', 'f64'], isNullish(['local.get', `$${t}`], obj), ['then', throwTypeErrorIR('read')], ['else', chain]] : chain], 'f64')
   return bits ? rawBigInt(out) : out
 }
 

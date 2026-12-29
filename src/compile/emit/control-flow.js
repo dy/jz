@@ -1067,7 +1067,7 @@ export const controlFlowOps = {
           // Speculation must not throw for a loop that executes no accesses.
           // A missing receiver has no valid extent; the checked arm will throw
           // only if an actual read/store is reached.
-          const checked = len => absent ? ['if', ['result', 'i64'], isNullish(asF64(emit(recv))),
+          const checked = len => absent ? ['if', ['result', 'i64'], isNullish(asF64(emit(recv)), recv),
             ['then', ['i64.const', 0]], ['else', len]] : len
           const aux = plannedTypedStorageInfo(ctx, recv)?.aux
           // owned or a view, read off a named pointer below; any other form asks __len,
@@ -1136,7 +1136,7 @@ export const controlFlowOps = {
         for (const vs of levels) {
           for (const c of vs.cands) {
             if (!isNullable(ctx.summary?.at(ctx.func.current).kindOfExpr(c.recv)) || freeRefs.get(c.recv)?.val) continue
-            conjs.push(['i32.eqz', isNullish(asF64(emit(c.recv)))])
+            conjs.push(['i32.eqz', isNullish(asF64(emit(c.recv)), c.recv)])
             // present in the fast arm: its reads take the kind without the missing part (and the name
             // the round declared as it, which the access reads)
             freeRefs.set(c.recv, { val: valOf(core(ctx.summary.at(ctx.func.current).kindOfExpr(c.recv))) ?? VAL.TYPED, notNullish: true })

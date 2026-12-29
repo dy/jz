@@ -547,7 +547,7 @@ function emitLooseEq(a, b, negate, strict) {
   // If the non-literal side has a known non-null VAL type, fold to the sentinel.
   const nullishOf = (other) => {
     if (valTypeOf(other) && !nullableOperand(other)) return effectFoldSeq([other], sentinel)
-    const chk = methodTest(other, () => ['i32.const', 0], isNullish) ?? isNullish(asF64(emit(other)))
+    const chk = methodTest(other, () => ['i32.const', 0], v => isNullish(v)) ?? isNullish(asF64(emit(other)), other)
     return negate ? typed(['i32.eqz', chk], 'i32') : chk
   }
   if (isNullishLit(a)) return nullishOf(b)

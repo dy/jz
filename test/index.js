@@ -153,7 +153,7 @@ const TESTS = [
   'missing-arith',
   'super-order',
   'definite-init',
-  'missing-read',
+  'missing-read', 'missing-value',
   'missing-key',
   'throwing-read',
   'number-or-missing',

@@ -21,8 +21,8 @@
  * @module compile/emit/field-caches
  */
 import { ctx } from '../../ctx.js'
-import { cloneIR, isGlobal, isNullish, isUndef, throwTypeErrorIR, typed } from '../../ir.js'
-import { K, NULL_BITS, hasTag, tagOf, tagsOf } from '../../summary/kind.js'
+import { cloneIR, isGlobal, isMissing, throwTypeErrorIR, typed } from '../../ir.js'
+import { K, NULL_BITS, tagOf, tagsOf } from '../../summary/kind.js'
 
 /** At the declaration `name = init` of a field cache: what its read does besides the load
  *  (`emit` the emitter's, passed in: the self-compiler's graph holds no import cycle). */
@@ -37,7 +37,7 @@ export function noteFieldCacheGuard(name, init, emit) {
   if ((k & NULL_BITS) !== 0 && !ctx.func.refinements?.get(recv)?.notNullish) {
     const v = emit(recv)
     if (v?.type !== 'f64' || v.ptrKind != null || v.cellI32) return
-    guard = ['if', (hasTag(k, K.NULLISH) ? isNullish : isUndef)(typed(v, 'f64')), ['then', ['drop', throwTypeErrorIR()]]]
+    guard = ['if', isMissing(typed(v, 'f64'), k), ['then', ['drop', throwTypeErrorIR()]]]
   }
   ;(ctx.func.cacheGuards ??= new Map()).set(`$${name}`, guard)
 }

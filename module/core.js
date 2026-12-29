@@ -22,7 +22,7 @@ import print from 'watr/print'
  * @module core
  */
 
-import { typed, asF64, asI32, asI64, NULL_NAN, UNDEF_NAN, TOMB_NAN, FALSE_NAN, TRUE_NAN, temp, tempI32, usesDynProps, ptrOffsetIR, ptrTypeEq, boxedPtrTypeEq, isNullish, isUndef, valKindToPtr, undefExpr, cloneIR, boxBigInt, unboxBigInt, rawBigInt, taggedBigint, behind, flatSlotRead, throwTypeErrorIR, throwCodeIR, valueTruthyIR, numberNanIR, numberCarrierIR, lenWord, capWord, payloadEqWat, wideBig } from '../src/ir.js'
+import { typed, asF64, asI32, asI64, NULL_NAN, UNDEF_NAN, TOMB_NAN, FALSE_NAN, TRUE_NAN, temp, tempI32, usesDynProps, ptrOffsetIR, ptrTypeEq, boxedPtrTypeEq, isNullish, isMissing, isUndef, valKindToPtr, undefExpr, cloneIR, boxBigInt, unboxBigInt, rawBigInt, taggedBigint, behind, flatSlotRead, throwTypeErrorIR, throwCodeIR, valueTruthyIR, numberNanIR, numberCarrierIR, lenWord, capWord, payloadEqWat, wideBig } from '../src/ir.js'
 import { emit, storedValue, deps, general, wat } from '../src/bridge.js'
 import { valTypeOf } from '../src/kind.js'
 import { ACCESSOR_GET, COMPARE_OPS, isBrand, isArrayIndexKey, callNode } from '../src/ast.js'
@@ -2978,7 +2978,7 @@ export default (ctx) => {
     if (isPresentArrayElement(v)) return emit(v)
     const t = temp('pr'), held = typed(['local.get', `$${t}`], 'f64')
     return typed(['block', ['result', 'f64'], ['local.set', `$${t}`, asF64(emit(v))],
-      ['if', isNullish(held), ['then', ['drop', throwTypeErrorIR('read')]]], held], 'f64')
+      ['if', isNullish(held, v), ['then', ['drop', throwTypeErrorIR('read')]]], held], 'f64')
   }
   // The async runtime's proof that a value is one of its promises: its box
   // names the promise literal's schema (std/async.js PROMISE_KEYS), so no
@@ -3115,7 +3115,7 @@ export default (ctx) => {
         // The block emitter holds a name checked here present past this statement.
         if (typeof obj === 'string') (ctx.func.checkedRecv ??= []).push(obj)
         // A receiver whose only missing value is absence tests for undefined alone.
-        const missing = hasTag(receiverKind, K.NULLISH) ? isNullish : isUndef
+        const missing = (v) => isMissing(v, receiverKind)
         // (past the test the length of a fixed-length array is its count, as the fold below reads it for a name)
         const count = prop === 'length' && typeof obj === 'string' ? keptLen(obj) : null
         if (count != null) return typed(['block', ['result', 'f64'], ['if', missing(value), ['then', ['drop', throwTypeErrorIR()]]], ['f64.const', count]], 'f64')

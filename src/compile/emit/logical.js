@@ -593,7 +593,7 @@ export const logicalOps = {
       const fa = vtA === VAL.BOOL ? boolBoxIR(va) : asF64(va)
       const fb = vtB === VAL.BOOL ? boolBoxIR(vb) : asF64(vb)
       return typed(['if', ['result', 'f64'],
-        ['i32.eqz', isNullish(['local.tee', `$${t}`, fa])],
+        ['i32.eqz', isNullish(['local.tee', `$${t}`, fa], a)],
         ['then', ['local.get', `$${t}`]],
         ['else', fb]], 'f64')
     }
@@ -603,7 +603,7 @@ export const logicalOps = {
     // nullish, so it IS returned), `b` otherwise. Canon a lone-numeric arm; `a` before the
     // tee so `local.get $t` is canonical. A present Number skipped this guard above.
     return typed(['if', ['result', 'f64'],
-      ['i32.eqz', isNullish(['local.tee', `$${t}`, canonArm(a, asF64(va), b, vb)])],
+      ['i32.eqz', isNullish(['local.tee', `$${t}`, canonArm(a, asF64(va), b, vb)], a)],
       ['then', ['local.get', `$${t}`]],
       ['else', canonArm(b, asF64(vb), a, va)]], 'f64')
   },

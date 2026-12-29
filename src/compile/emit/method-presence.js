@@ -101,7 +101,7 @@ export function methodRead(node, there, read, type = 'i32') {
   if (!leaf) copyReceiverFacts(node[1], recv)
   let rest = byClass === null ? asF64(emit(leaf ? node : ['.', recv, name]))
     : !byClass.alone ? asF64(emit(['__raw_prop', leaf ? node[1] : recv, name]))
-    : byClass.nullable ? typed(['if', ['result', 'f64'], isNullish(x()), ['then', throwTypeErrorIR('read')], ['else', undefExpr()]], 'f64') : undefExpr()
+    : byClass.nullable ? typed(['if', ['result', 'f64'], isNullish(x(), node[1]), ['then', throwTypeErrorIR('read')], ['else', undefExpr()]], 'f64') : undefExpr()
   if (inherited) {
     // (Object.prototype's: under every value the read does not throw for, below what the value itself holds)
     const held = temp('own')

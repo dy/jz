@@ -317,7 +317,7 @@ export function kindTruthyIR(node, ir) {
   const test = tags === summaryBitOf(K.BOOL)
     ? boolTruthIR(get, boolAtom(node, ir))
     : tags === summaryBitOf(K.NUMBER) ? ['i32.and', ['f64.eq', get(), get()], ['f64.ne', get(), ['f64.const', 0]]]
-    : (tags & NEVER_BY_VALUE) === 0 ? ['i32.eqz', isNullish(get())]
+    : (tags & NEVER_BY_VALUE) === 0 ? ['i32.eqz', isNullish(get(), typeof node === 'string' ? ctx.func.slotReads?.get(node) ?? node : node)]
     : tags === summaryBitOf(K.STRING) ? nonEmpty()
     : tags === (summaryBitOf(K.NUMBER) | summaryBitOf(K.STRING))
       ? ['if', ['result', 'i32'], ['f64.eq', get(), get()], ['then', ['f64.ne', get(), ['f64.const', 0]]], ['else', nonEmpty()]]
@@ -1646,7 +1646,7 @@ export function emitIdentitySafeArms(node, side = storedValue) {
   if (runs === false) { markDropped(b); return bool ? own : va }
   const right = under(when(and), b)
   if (runs) return right
-  const test = bool ? va : op === '??' ? typed(['i32.eqz', isNullish(tee(va))], 'i32') : truthOf(a, tee(va))
+  const test = bool ? va : op === '??' ? typed(['i32.eqz', isNullish(tee(va), a)], 'i32') : truthOf(a, tee(va))
   return and ? choose(test, right, own) : choose(test, own, right)
 }
 

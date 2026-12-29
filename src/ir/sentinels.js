@@ -17,7 +17,7 @@ import { ERROR_CODE_HI, ERR_INFO, errorClass } from '../../err-codes.js'
 import { ctx, err, inc, PTR, LAYOUT } from '../ctx.js'
 import { VAL, lookupValType } from '../reps.js'
 import { valTypeOf, payloadFree as sourcePayloadFree } from '../kind.js'
-import { NUMBER } from '../summary/kind.js'
+import { K, NUMBER, NULL_BITS, bitOf, hasTag, tagsOf } from '../summary/kind.js'
 import { atomNanHex, nanPrefixHex, nanPrefixMaskHex, i64Hex } from '../../layout.js'
 import { typed } from './tag.js'
 import { isNumericIR } from './classify.js'
@@ -393,7 +393,7 @@ export function truthyIR(e) {
       const vt = lookupValType(name)
       if (vt === VAL.ARRAY || vt === VAL.OBJECT || vt === VAL.SET || vt === VAL.MAP ||
           vt === VAL.CLOSURE || vt === VAL.TYPED || vt === VAL.BUFFER || vt === VAL.REGEX || vt === VAL.DATE) {
-        return typed(['i32.eqz', isNullish(e)], 'i32')
+        return typed(['i32.eqz', isNullish(e, name)], 'i32')
       }
       // A plain NUMBER is truthy iff non-zero AND not NaN. `f64.eq x x` tests NaN by
       // VALUE (false for ANY NaN bits), so this is correct on every platform — unlike
@@ -439,9 +439,26 @@ const matchF64Bits = (f64expr, onBits, fallback) => {
   return fallback(f64expr)
 }
 
-export const isNullish = (f64expr) => matchF64Bits(f64expr,
-  bits => constI32(bits === NULL_NAN || bits === UNDEF_NAN),
-  (e) => {
+// The kinds whose box holds an address of memory, which is never zero: beside them a low word of zero is null or
+// undefined and nothing else. (A function without a cell, a truth value and the empty string hold a zero there too, a
+// Number any word, and the host's object a handle.)
+const AT_ADDRESS = bitOf(K.ARRAY) | bitOf(K.OBJECT) | bitOf(K.HASH) | bitOf(K.MAP) | bitOf(K.SET) | bitOf(K.TYPED)
+const atAddress = (kind) => { const tags = tagsOf(kind) & ~NULL_BITS; return tags !== 0 && (tags & ~AT_ADDRESS) === 0 }
+
+/** Whether a value of `kind` is one of the missing ones the kind admits, as an i32: undefined alone where null is none of
+ *  them, and of an address the word it is in (marked `absent`, for the loops' copies: optimize/specialize.js). */
+export const isMissing = (f64expr, kind) => atAddress(kind)
+  ? matchF64Bits(f64expr, bits => constI32(bits === NULL_NAN || bits === UNDEF_NAN), (e) => {
+    const test = typed(['i32.eqz', ['i32.wrap_i64', ['i64.reinterpret_f64', e]]], 'i32')
+    test.absent = true
+    return test
+  })
+  : tagsOf(kind) !== 0 && !hasTag(kind, K.NULLISH) ? isUndef(f64expr) : isNullish(f64expr)
+
+/** Whether a value is null or undefined, as an i32. `node`: the expression it is the value of, whose kind may say more. */
+export const isNullish = (f64expr, node = null) => node != null && atAddress(ctx.summary?.at(ctx.func.current)?.kindOfExpr(node) ?? 0)
+  ? isMissing(f64expr, ctx.summary.at(ctx.func.current).kindOfExpr(node))
+  : matchF64Bits(f64expr, bits => constI32(bits === NULL_NAN || bits === UNDEF_NAN), (e) => {
     // (local.get $x): inline the test, reinterpreting twice (V8 CSEs it). Any
     // other expression evaluates once into an i64 temp: the two compares
     // inline cost less than the helper's frame at every nullish test of a

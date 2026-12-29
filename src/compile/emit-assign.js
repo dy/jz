@@ -32,7 +32,7 @@ import {
   typed, asF64, asI32, asI64, keyIndex, temp, tempI32, tempI64, withTemp, block64,
   ptrOffsetIR, fwdOffsetIR, ptrTypeEq, boxedAddr, writeVar, isGlobal, isBoundName, isLiteralStr,
   usesDynProps, mkPtrIR, undefExpr,
-  freshId, factsOf, taggedBigint, isNullish, isUndef, throwTypeErrorIR, throwErrorIR, throwCodeIR, capturedCellSave, cellSnap, cloneIR, lenWord, storeLen,
+  freshId, factsOf, taggedBigint, isNullish, isMissing, throwTypeErrorIR, throwErrorIR, throwCodeIR, capturedCellSave, cellSnap, cloneIR, lenWord, storeLen,
 } from '../ir.js'
 import { emit, idx as emitIndex, storedValue, storedValueNarrow, storedFieldValue, flatStoredValue } from '../bridge.js'
 import { plannedTypedStorageInfo, plannedTypedPayloadInfo } from './typed-storage-plan.js'
@@ -92,8 +92,7 @@ function missingTest(obj, recv = null) {
   if (k != null && ((k & SUMMARY_NULL_BITS) === 0 || unbounded(k))) return null
   // The block emitter holds a name tested here present past this statement (dispatch.js emitBlockBody).
   if (typeof obj === 'string') (ctx.func.checkedRecv ??= []).push(obj)
-  const missing = k != null && (k & summaryBitOf(K.NULLISH)) === 0 ? isUndef : isNullish
-  return (v) => ['if', missing(typed(v, 'f64')), ['then', ['drop', throwTypeErrorIR()]]]
+  return (v) => ['if', isMissing(typed(v, 'f64'), k ?? 0), ['then', ['drop', throwTypeErrorIR()]]]
 }
 
 // Integer array-index key: '3' → 3; rejects non-canonical and 2³²−1.
@@ -224,7 +223,7 @@ function storeFixedElement(arr, index, valueExpr, nullable) {
   const ptr = pin ? typed(['local.get', `$${pin}`], 'f64') : asF64(emit(arr))
   if (recv && typeof arr === 'string') (ctx.func.checkedRecv ??= []).push(arr)
   return withTemp(valueExpr, t => [
-    ...(recv ? [['local.set', `$${recv}`, asF64(emit(arr))], ['if', isNullish(ptr), ['then', ['drop', throwTypeErrorIR()]]]] : pin ? [['local.set', `$${pin}`, asF64(emit(arr))]] : []),
+    ...(recv ? [['local.set', `$${recv}`, asF64(emit(arr))], ['if', isNullish(ptr, arr), ['then', ['drop', throwTypeErrorIR()]]]] : pin ? [['local.set', `$${pin}`, asF64(emit(arr))]] : []),
     ['local.set', `$${base}`, ['i32.wrap_i64', ['i64.and', ['i64.reinterpret_f64', ptr], ['i64.const', LAYOUT.OFFSET_MASK]]]],
     ...saved,
     markElem(ctx.abi.array.ops.store(['local.get', `$${base}`], index, ['local.get', `$${t}`]), arr, index),
@@ -864,7 +863,7 @@ function emitElementStore(arr, idx, val, node) {
     if (key === 'num') { ensureDynSetAllowed(arr, false); ctx.module.include('collection'); ctx.module.include('string') }
     return block64(
       ['local.set', `$${recv}`, asF64(emit(arr))],
-      ...(held?.notNullish ? [] : [['if', isNullish(ptr), ['then', ['drop', throwTypeErrorIR()]]]]),
+      ...(held?.notNullish ? [] : [['if', isNullish(ptr, arr), ['then', ['drop', throwTypeErrorIR()]]]]),
       storeArrayPayload(ptr, keyExpr, valueExpr, persistBinding(arr), false, null, null, key))
   }
   // 7. Known-ARRAY receiver. A Number key stores in place where it names an
