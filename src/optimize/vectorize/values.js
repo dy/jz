@@ -334,8 +334,8 @@ export function facts({ defs, alike }, types, consts, count = () => null) {
 
 /** The pass `list` with what its values decide taken: a comparison their ranges decide is its answer,
  *  a choice by it the arm it takes, the word of a Number that is whole its terms' own arithmetic, the
- *  remainder of one not below zero by a power of two the low bits of that word, and a local nothing
- *  reads goes. `F`: the facts of the list; `from`: the accesses of the loop as written
+ *  remainder of one not below zero by a power of two the low bits of that word, a local set to one no
+ *  pass changes that one (what is made of such is alike in every pass), and a local nothing reads goes. `F`: the facts of the list; `from`: the accesses of the loop as written
  *  each of the list's stands for, kept for the ones made here; `outside`: the locals read past the loop. */
 export function settled(list, F, from, outside) {
   const { cell, find, bind, typeOf, wide, range, under, exact, above, truth, invariant } = F
@@ -382,7 +382,12 @@ export function settled(list, F, from, outside) {
     return op === 'if' ? ['if', ['result', 'i32'], p[2], ['then', a], ['else', b]] : ['select', a, b, p[2]]
   }
   const made = (e, v) => {
-    if (!isArr(e) || e[0] === 'local.get' || invariant(e)) return e
+    if (!isArr(e) || invariant(e)) return e
+    if (e[0] === 'local.get') {
+      let c = find(e[1], v)
+      while (c?.of) c = c.of
+      return c?.e && !c.cond && !c.serial && (c.e[0] === 'local.get' || c.e[0].endsWith('.const')) && invariant(c.e) ? c.e : e
+    }
     const w = conversion(e)
     if (w) {
       const x = made(w.x, v), sat = w.how === 'sat' || w.how === 'usat', r = sat ? range(x, v) : null

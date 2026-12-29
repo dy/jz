@@ -1130,8 +1130,10 @@ function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial,
   const truthOf = (c, W) => {
     let m = c.masks.get(W)
     if (!m) {
-      // (another width's mask, regrouped)
-      const has = [...c.masks.keys()][0]
+      // (another width's mask regrouped, the nearest: the one its comparisons give, where that is the wider)
+      const of = (k) => Math.abs(MASKS.indexOf(k) - MASKS.indexOf(W)), first = c.masks.size ? null : within(out, c.env, () => joinedIn(c.e))
+      if (first && BYTES[first] > BYTES[W] && !truthOf(c, first)) return null
+      const has = [...c.masks.keys()].reduce((a, k) => a && of(a) <= of(k) ? a : k, null)
       m = within(c.slot, c.env, () => { const v = has ? remask(c.masks.get(has).map(cloneNode), has, W) : test(c.e, W); return v && hold(v) })
       if (!m) return null
       c.masks.set(W, m)
@@ -1166,8 +1168,8 @@ function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial,
       return b && blend(a, b, h)
     }
     if ((op === 'i32.and' || op === 'i32.or' || op === 'i32.xor') && truth(c, env)) {
-      const a = test(c[1], W), b = a && test(c[2], W)
-      return b && a.map((q, k) => ['v128.' + op.slice(4), q, b[k]])
+      const F = joinedIn(c), J = BYTES[F] > BYTES[W] ? F : W, a = test(c[1], J), b = a && test(c[2], J)
+      return b && remask(a.map((q, k) => ['v128.' + op.slice(4), q, b[k]]), J, W)
     }
     const m = COMPARE.exec(op)
     if (!m) return unequal('eq', c, i32(0), W, true)
@@ -1186,17 +1188,19 @@ function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial,
     const m = flip && rel === 'eq' ? each(T, `${SHAPE[T]}.ne`, v) : each(T, `${SHAPE[T]}.${rel}${s}`, v)
     return remask(m, T, W)
   }
-  /** The bytes of the lanes a word is at hand in. */
+  /** The bytes of the lanes a word is at hand in: a choice's, those its condition is found in. */
   const readAs = (e) => {
     if (invariant(e)) return 1
     if (LOAD_OPS[e[0]]) return BYTES[LOAD_OPS[e[0]]]
     if (e[0] === 'local.get') { const c = find(e[1]); return c ? readCellAs(c) : 1 }
+    const p = choiceOf(e)
+    if (p) return Math.min(4, Math.max(readAs(p[0]), readAs(p[1]), BYTES[natural(p[2])]))
     let most = 1
     for (let i = 1; i < e.length; i++) if (isArr(e[i]) && e[i][0] !== 'result') most = Math.max(most, readAs(e[i]))
     return Math.min(4, most)
   }
   const readCellAs = (c) => c.serial ? BYTES[c.serial.phi?.T] ?? 4 : c.of ? readCellAs(c.of) : c.e && ofWord(c.e[0]) ? within(out, c.env, () => readAs(c.e[1])) : c.lanes.size ? Math.min(...[...c.lanes.keys()].map(L => BYTES[L] ?? 4))
-    : c.cond ? Math.max(readCellAs(c.a), readCellAs(c.b)) : within(out, c.env, () => readAs(c.e))
+    : c.cond ? Math.min(4, Math.max(readCellAs(c.a), readCellAs(c.b), BYTES[foundIn(c.cond)])) : within(out, c.env, () => readAs(c.e))
   // Whether a Number is a word converted, or a constant that is one: `d === 0` over a Uint32Array's
   // element compares the words, whatever else reads `d` as a double.
   const ofWord = (op) => op === 'f64.convert_i32_s' || op === 'f64.convert_i32_u'
@@ -1344,6 +1348,16 @@ function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial,
     const p = wide(c[1], range(c[1], env)) ?? ANY, q = wide(c[2], range(c[2], env)) ?? ANY, least = Math.max(readAs(c[1]), readAs(c[2]))
     return widest(W, NARROWER.find(T => BYTES[T] >= least && common(p, q, T)) ?? 'i32')
   }
+  /** The width to join the comparisons of `c` in: the least of those they are found in. (A truth turned over is turned
+   *  where it is read.) */
+  const joinedIn = (c) => {
+    c = bare(c)
+    if (c[0] === 'i32.eqz') return 'i8'
+    const p = choiceOf(c), of = p && truth(p[0], env) && truth(p[1], env) ? p : (c[0] === 'i32.and' || c[0] === 'i32.or' || c[0] === 'i32.xor') && truth(c, env) ? [c[1], c[2]] : null
+    return of ? of.filter(x => !invariant(x)).map(joinedIn).reduce((a, b) => a && BYTES[a] <= BYTES[b] ? a : b, null) ?? 'i8' : natural(c)
+  }
+  /** The width the mask of the condition `c` is at hand in. */
+  const foundIn = (c) => c.masks.size ? [...c.masks.keys()][0] : c.e ? within(out, c.env, () => natural(c.e)) : 'i8'
   const armWidth = (g) => { const w = natural(g.cond.e ?? ['local.get', '']), u = g.up ? armWidth(g.up) : 'i8'; return MASKS.indexOf(w) > MASKS.indexOf(u) ? w : u }
   /** Lanes of `T` added in pairs up to words. */
   const pairwise = (parts, T, sign) => {
@@ -2082,7 +2096,7 @@ function lifted({ loop, bl, ahead, list, types, from, fresh, fnLocals, consts, s
   // doubles are made of (`(i * 37 + 11) % 256` into doubles: one vector of words, two of doubles), or fewer.
   // (Not where a call or an arm is run: the doubles held over it are twice as many.)
   const widths = [...at.places.values()].map(p => BYTES[p.lane]), most = 16 / Math.min(list.some(ofWords) && !list.some(leaves) ? 4 : 8, ...widths)
-  const ways = [{}]
+  const ways = [{}], by = new Set([bl.incVar, ...(bl.ivs ?? []).map(k => k.name)])
   if ([...at.places.values()].some(p => p.kind === 'each')) { ways.push({ apart: true }); if (!stores && !flags.size && !serial && !nest) ways.push({ apart: true, stop: true }) }
   const short = trips != null && trips <= SHORT, plain = { m: 1, list, at, nest, bl, F: facts(at, types, consts, count), flags, serial, folding: folds.size ? folding : null, orders, ways, spans: new Map() }
   // The strips of `N` passes of the form `own`: `m` lanes a pass
@@ -2096,21 +2110,21 @@ function lifted({ loop, bl, ahead, list, types, from, fresh, fnLocals, consts, s
       if (spans.grew) s = make()
       if (!s) continue
       if (m > 1) s.body = s.body.map(n => atStart(n, bl.incVar))
-      const cost = stripCost(s.body, N) * (rounds && !inOrder && !s.exactly.size ? 4 / 3 : 1) * (how.stop ? ONE_TEST : 1)
+      const cost = stripCost(s.body, N, by) * (rounds && !inOrder && !s.exactly.size ? 4 / 3 : 1) * (how.stop ? ONE_TEST : 1)
       if (!best || cost < best.cost) best = { N, s, cost }
     }
-    if (best && short) best.cost = runCost(list, best.s.body, N, [...best.s.init, ...best.s.land], trips)
+    if (best && short) best.cost = runCost(list, best.s.body, N, [...best.s.init, ...best.s.land], trips, by)
     return best
   }
   // (every element read back to front, and nothing but folds that take them in any order)
   if (!stores && !serial && [...at.places.values()].every(p => p.kind === 'back' || p.kind === 'still') && [...at.places.values()].some(p => p.kind === 'back')) ways[0].mirrored = true
-  const paysOff = ({ N, s, cost }) => (s.ordered ? isLighter : isProfitable)(list, s.body, N) && (!short || isWorthRun(list, cost))
+  const paysOff = ({ N, s, cost }) => (s.ordered ? isLighter : isProfitable)(list, s.body, N, by) && (!short || isWorthRun(list, cost, by))
   let best = null
   const tried = new Map()
   if (!stuck) for (let N = 2, last = Math.min(trips ?? 16, folds.size && wide ? Math.max(most, Math.min(16, 4 * most)) : nest && wide ? 2 * most : most); N <= last; N *= 2) {
     const one = stripsOf(N)
     // (a core with more units than the model's waits for a float's own chain sooner: more accumulators at the same cost)
-    if (one && (!best || one.cost < best.cost * (short ? 1 : !folds.size || !wide ? 0.9 : rounds ? 0.98 : 0.95))) best = one
+    if (one && (!best || one.cost < best.cost * (short || !folds.size || !wide ? 1 : rounds ? 0.98 : 0.95))) best = one
     if (one) tried.set(N, one)
     if (!best && !folds.size) break
   }
@@ -2120,6 +2134,7 @@ function lifted({ loop, bl, ahead, list, types, from, fresh, fnLocals, consts, s
     const lane = `$__lane${fresh.next++}`, copies = rerolled(list, at, types, bl.incVar, lane, alone)
     if (!copies || alone && [...flags.keys(), ...tails, ...carried, ...folds.keys()].some(name => copies.copy.has(name))) return false
     types.set(lane, 'i32')
+    by.add(lane)
     const { m, list: one } = copies, own = { ...bl, incVar: lane, ivs: [] }, nest = nestOf(one, name => name === lane, types, fresh)
     const places = nest && placesOf(one, localsOf(one, own, nest.shared), own, nest)
     if (!places || places.peel.left) return false
@@ -2168,7 +2183,7 @@ function lifted({ loop, bl, ahead, list, types, from, fresh, fnLocals, consts, s
   // What a wide strip leaves of a row, and a short row whole, in strips a quarter as wide, where that is worth
   // accumulators of their own
   const rest = folds.size && wide && !short && best.N > 4 ? tried.get(best.N / 4) : null
-  const strips = [...run(best), ...rest && paysOff(rest) && (best.N - rest.N) / 2 * saving(list, rest.s.body, rest.N) > APART ? run(rest) : []]
+  const strips = [...run(best), ...rest && paysOff(rest) && (best.N - rest.N) / 2 * saving(list, rest.s.body, rest.N, by) > APART ? run(rest) : []]
   // (the pass at the row's near end, whose own neighbour is the far one, runs as written)
   const first = peel.left ? [['if', ['i32.lt_s', get(iv), cloneNode(bl.bound)], ['then', ...loop.body.map(cloneNode), ...bl.loopNode.slice(bl.incIdx, bl.endIdx).map(cloneNode)]]] : []
   for (const name of new Set([...serial?.names ?? NONE, ...shared, ...best.shared ?? NONE])) if (!fnLocals.has(name)) decls.push(['local', name, types.get(name)])
