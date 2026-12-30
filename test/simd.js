@@ -4391,6 +4391,31 @@ test('memop: a run shorter than the call pays is moved by lanes or by the loop a
   }
 })
 
+// Two pointers that may be one array, their elements a constant apart (optimize/vectorize/alias.js `kept`): a strip that
+// keeps the order of that distance asks nothing of the pointers, any other runs where they differ.
+test('SIMD alias: a row shifted along itself, by any distance either way, under one name and under two', () => {
+  const shifts = [-9, -4, -3, -2, -1, 1, 2, 3, 4, 9]
+  const at = (d) => d < 0 ? `i - ${-d}` : `i + ${d}`, name = (d) => (d < 0 ? 'm' : 'p') + Math.abs(d)
+  const program = (make) => `const fill = (a) => { for (let i = 0; i < 80; i++) a[i] = (i * 7 + 3) % 101; return a }
+    const sum = (a, b) => { let h = 0; for (let i = 0; i < 80; i++) h = (h * 31 + a[i] * 3 + b[i]) % 1000003; return h }
+    ${shifts.map(d => `const up_${name(d)} = (a, b, n) => { for (let i = 10; i < n; i++) b[i] = a[${at(d)}] }
+    const down_${name(d)} = (a, b, n) => { for (let i = n; i >= 10; i--) b[i] = a[${at(d)}] }
+    const both_${name(d)} = (a, b, n) => { for (let i = 10; i < n; i++) { const t = a[${at(d)}]; a[i] = b[i] + 1; b[i] = t } }`).join('\n')}
+    export const f = (n) => { let h = 0; const x = ${make}, y = ${make}
+      ${shifts.flatMap(d => ['up', 'down', 'both'].map(k => `fill(x); fill(y); ${k}_${name(d)}(x, x, n); h = (h * 7 + sum(x, y)) % 1000003; ${k}_${name(d)}(x, y, n); h = (h * 7 + sum(x, y)) % 1000003`)).join('\n      ')}
+      return h }`
+  const lengths = [9, 10, 11, 12, 13, 17, 26, 27, 33, 34, 35, 47, 66]
+  for (const make of ['new Array(80).fill(0)', 'new Float64Array(80)', 'new Int32Array(80)', 'new Uint8Array(80)']) {
+    const src = program(make), want = oracle(src).f, got = runVec(src, SIMD_OPT).f
+    is(lengths.filter(n => got(n) !== want(n)), [], `${make}: as Node at every length`)
+  }
+  // no strip shut for good: a plain array shifted by one in either direction, its two reads of the one name two pointers
+  for (const loop of ['for (let i = 0; i < n; i++) a[i] = a[i + 1]', 'for (let i = n; i > 0; i--) a[i] = a[i - 1]']) {
+    const text = wat(`const a = new Array(80).fill(0)\nexport const f = (m) => { const n = m | 0; ${loop}; return a[1] }`, SIMD_OPT)
+    ok(/v128\.store/.test(text) && !/__simd_bound\d+ \(i32\.const (2147483647|-2147483648)\)/.test(text), `lanes that run: ${loop}`)
+  }
+})
+
 test('memop: induction variable and bound state exact after the lift', () => {
   // i is read after the loop — the lift must leave it == bound.
   const src = `

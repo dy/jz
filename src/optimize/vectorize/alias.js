@@ -54,7 +54,9 @@ const distanceExpr = ({ k, terms }) => {
 // P ≠ Q: a base the pointer proof takes is where an allocation starts (an allocator's result, a
 // pointer's own offset, a parameter narrowed from one), never inside one, as a view's elements
 // are reached through its descriptor. So two pointers are one array or two, sites at one index
-// need no test (the same element, or none of it), and any others P ≠ Q. The test runs at every
+// need no test (the same element, or none of it). At two indices a constant apart they are, of one
+// array, a row shifted in place: where a strip keeps the order of that distance (`a[i] = a[i + 1]`
+// counting up, `a[i] = a[i - 1]` counting down) it needs none either, and any others P ≠ Q. The test runs at every
 // entry of the loop, often a short one, so this is the case to reach. A site at a fixed offset
 // of a pointer (`seed[1]`, its address set ahead of the loop) is in that pointer's array as a
 // moving one is, and meets a site of another pointer nowhere if they differ, however the other
@@ -263,6 +265,15 @@ export function gateStrips(r, node, fnLocals, distinct, pointerOf, globals, fres
     return bases.some(t => t.coeff === 1) && bases.some(t => t.coeff === -1)
   }
   const pairs = new Map(), unequal = new Map(), meets = [], late = (s) => !!r.late?.has(s.node)
+  // Two sites of one array `k` bytes apart, in the order a pass runs them.
+  const meeting = (s, st, k) => s.order < st.order ? { a: s, b: st, D: -k | 0 } : { a: st, b: s, D: k }
+  // Two sites of two pointers, each pair of pointers once: `met`, how the sites meet where the two are one array; null, by no
+  // constant distance.
+  const differ = (s, st, met) => {
+    const at = [s.base, st.base].sort().join()
+    if (!unequal.has(at)) unequal.set(at, { p: s.base, q: st.base, met: [] })
+    unequal.get(at).met.push(met)
+  }
   for (const st of sites) {
     if (!st.store) continue
     for (const s of sites) {
@@ -272,7 +283,7 @@ export function gateStrips(r, node, fnLocals, distinct, pointerOf, globals, fres
       if (late(s) ? s.order < st.order : late(st) && st.order < s.order) {
         if (separate(d)) continue
         if (!s.base || !st.base || s.base === st.base) return null
-        unequal.set([s.base, st.base].sort().join(), [s.base, st.base])
+        differ(s, st, null)
         continue
       }
       // One base as the recognizers read bases. A constant distance is the strip's order to
@@ -280,7 +291,7 @@ export function gateStrips(r, node, fnLocals, distinct, pointerOf, globals, fres
       // test below.
       if (s.raw && s.raw === st.raw) {
         if (!d.terms.length) {
-          if (!s.store || s.order < st.order) meets.push(s.order < st.order ? { a: s, b: st, D: -d.k | 0 } : { a: st, b: s, D: d.k })
+          if (!s.store || s.order < st.order) meets.push(meeting(s, st, d.k))
           continue
         }
       }
@@ -288,8 +299,9 @@ export function gateStrips(r, node, fnLocals, distinct, pointerOf, globals, fres
       if (!d.terms.length && !d.k) { if ((late(s) || late(st)) && !(Math.abs(s.step) >= Math.max(s.width, st.width))) return null; continue }
       if (separate(d)) continue
       if (s.same !== st.same && s.base && st.base && s.base !== st.base) {
+        const constant = d.terms.length === 2 && d.terms.every(t => isLocalGet(t.node) && t.coeff === (t.node[1] === s.base ? 1 : t.node[1] === st.base ? -1 : 0))
         if (d.terms.length === 2 && !d.k) continue
-        unequal.set([s.base, st.base].sort().join(), [s.base, st.base])
+        differ(s, st, constant ? meeting(s, st, d.k) : null)
         continue
       }
       const key = nodeKey([d.k, d.terms.map(t => [t.key, t.coeff]), s.at, st.at])
@@ -297,6 +309,8 @@ export function gateStrips(r, node, fnLocals, distinct, pointerOf, globals, fres
     }
   }
   if (!pairs.size && !unequal.size && !meets.length) return r
+  // (a load of what another pass stores: elements of one array moved along it, optimize/vectorize gateShifts)
+  r.shifts = [...meets, ...[...unequal.values()].flatMap(u => u.met)].some(m => m && m.D && !(m.a.store && m.b.store))
   // A site's address with each counter stepped `tail` times, the iterations left: where the last
   // of them reads it if the counters step before the access, one step past that if after (`ahead`).
   const last = (n, tail) => !isArr(n) ? n : isLocalGet(n) && steps.has(n[1])
@@ -321,17 +335,19 @@ export function gateStrips(r, node, fnLocals, distinct, pointerOf, globals, fres
     // `b` of iteration j − k touching what `a` of j touches, for 0 < k < lanes, is the
     // order the scalar loop runs them reversed (a later step's load before an earlier
     // step's store, `a[2i + 2] = a[2i] + 1`). At k ≤ 0, or k past the strip, it is kept.
-    for (const { a, b, D } of meets) {
-      if (a.step == null || a.step !== b.step) return null
-      for (let k = 1; k < lanes; k++) { const x = D - a.step * k; if (x > -b.width && x < a.width) return null }
+    const kept = (m) => {
+      if (!m || m.a.step == null || m.a.step !== m.b.step) return false
+      for (let k = 1; k < lanes; k++) { const x = m.D - m.a.step * k; if (x > -m.b.width && x < m.a.width) return false }
+      return true
     }
+    if (!meets.every(kept)) return null
     // (two sites of one array: their distance is the program's, which may fail the test as it
     // runs, `own`; any other pair's test, `test`)
     // (a test two pairs share, as the pairs of one distance do, is made once)
     let test = null, own = null, ranged = false
     const made = new Set(), once = t => !made.has(nodeKey(t)) && made.add(nodeKey(t))
     const and = t => { if (once(t)) test = test ? ['i32.and', test, t] : t }
-    for (const [p, q] of unequal.values()) and(['i32.ne', ['local.get', p], ['local.get', q]])
+    for (const { p, q, met } of unequal.values()) if (!met.every(kept)) and(['i32.ne', ['local.get', p], ['local.get', q]])
     for (const { d, s, st } of pairs.values()) {
       if (s.motion == null || st.motion == null) return null
       const one = s.raw && s.raw === st.raw
@@ -432,9 +448,17 @@ export const writesUnder = (n, into, but = null) => {
   return into
 }
 
-/** The bases an address of the lift `r` of `over` stands on, as `index` keys them: what it adds its index to. A local is read
- *  through the value it is written once and through a pointer's steps (`writes`: the function's). */
-const basesOf = (r, over, writes) => {
+/**
+ * The lift `r` of the block `over`, which stands in an arm of a round of the loop `about`: its
+ * strips behind WAIT_TRIPS trips where a lane load of theirs stands on a base the round stores
+ * to in narrower pieces ahead of it. What the lift runs ahead of the loop as
+ * written runs under the test, in place; null where the loop never runs that many (`trips`, its
+ * most where the emitter knows). The stores are a round's own statements: one inside another
+ * loop is that loop's, lanes itself where it lifts. A base is what an address adds its index
+ * to, read through the locals written once and through a pointer's steps (`writes`: the
+ * function's).
+ */
+export function gateWaits(r, over, about, writes, trips) {
   const own = writesUnder(r.wrapper, new Map(), over)
   const look = (n) => {
     if (n[0] !== 'local.get') return undefined
@@ -446,23 +470,11 @@ const basesOf = (r, over, writes) => {
     }
     return seed ? { e: seed, look } : undefined
   }
-  return (addr) => {
+  const bases = (addr) => {
     const sum = index(addr, look), out = []
     if (sum) for (const [key, t] of sum.terms) if (t.scale === 1) out.push(key)
     return out
   }
-}
-
-/**
- * The lift `r` of the block `over`, which stands in an arm of a round of the loop `about`: its
- * strips behind WAIT_TRIPS trips where a lane load of theirs stands on a base the round stores
- * to in narrower pieces ahead of it. What the lift runs ahead of the loop as
- * written runs under the test, in place; null where the loop never runs that many (`trips`, its
- * most where the emitter knows). The stores are a round's own statements: one inside another
- * loop is that loop's, lanes itself where it lifts.
- */
-export function gateWaits(r, over, about, writes, trips) {
-  const bases = basesOf(r, over, writes)
   const stored = new Map()
   let ahead = true
   const round = (n) => {
@@ -512,24 +524,19 @@ function behindTrips(r, over, trips, least = WAIT_TRIPS) {
 // 0.73; words, 16 0.58 to 0.71 and 0.91 to 0.94, 32 0.87 to 0.96 and 0.84 to 0.89. Elements copied from another array
 // wait for one store at most: 8 doubles 0.41 to 0.50 and 0.38 to 0.47, 16 0.65 to 0.73 and 0.51 to 0.56.
 const SHIFT_TRIPS = 16, SHIFT_PAIRS = 24
-// What moves lanes and computes nothing, by whole vectors and by halves of one, which wait as whole ones do.
-const MOVES = /^(v128\.(load|store)(\d+_(zero|lane))?|\w+\.shuffle|i64x2\.extract_lane|i32x4\.extract_lane)$/
-/** The lift `r` of the block `over`: where its strips only move elements of the array they store to, behind the trips that pay the wait. */
-export function gateShifts(r, over, writes, trips) {
-  const loads = [], stores = []
-  let only = true, iv = null
+// What moves lanes and computes nothing, by whole vectors and by halves of one, which wait as whole ones do; and what
+// makes an element that is missing `undefined`.
+const MOVES = /^(v128\.(load|store)(\d+_(zero|lane))?|\w+\.shuffle|i64x2\.extract_lane|i32x4\.extract_lane|v128\.bitselect|i64x2\.eq|\w+\.splat)$/
+/** The lift `r` of the block `over`: where its strips only move elements that another pass of theirs stores or loads at (`shifts`,
+ *  gateStrips), behind the trips that pay the wait. */
+export function gateShifts(r, over, trips) {
+  if (!r.shifts) return r
+  let only = true
   walkAst(r.wrapper, { enter: n => {
     if (n === over || !only) return false
-    iv ??= strips.get(n)?.iv ?? null
-    if (typeof n[0] !== 'string') return
-    if (n[0].includes('.store')) stores.push(n)
-    if (!/^(v128|[if]\d+x\d+)\./.test(n[0])) return
-    if (!MOVES.test(n[0])) only = false
-    if (n[0].startsWith('v128.load')) loads.push(n)
+    if (typeof n[0] === 'string' && /^(v128|[if]\d+x\d+)\./.test(n[0]) && !MOVES.test(n[0])) only = false
   } })
-  if (!only || !loads.length || !stores.length) return r
-  const bases = basesOf(r, over, writes), of = (n) => bases(memop(n).addr).filter(k => k !== 'l:' + iv), held = new Set(stores.flatMap(of))
-  return loads.some(n => of(n).some(k => held.has(k))) ? behindTrips(r, over, trips, r.lanes === 2 ? SHIFT_PAIRS : SHIFT_TRIPS) : r
+  return only ? behindTrips(r, over, trips, r.lanes === 2 ? SHIFT_PAIRS : SHIFT_TRIPS) : r
 }
 
 // ---- Stores widened to the vector the strips read ----

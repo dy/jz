@@ -23,6 +23,7 @@
 - A `,`, `?:`, `&&` or `||` whose value nobody reads compiles as the statements it stands for: a minified loop is the code of the one written out.
 - Loops that sum, multiply, count or take an extreme run in lanes in more shapes: beside the stores of the same loop, several at once over arrays of different kinds, under conditions, read back to front, through indices, or inside a nested `forEach`; and the short end of a row runs in lanes too.
 - A loop that copies or clears up to 16 elements of a typed array takes 0.26 to 0.79 of its time on an EPYC 9V74 and 9V45: it was a call of `memory.copy` or `memory.fill` at every length, and is one from 512 bytes (256 for bytes cleared).
+- A row of a plain array shifted in place (`a[i] = a[i + 1]`, `a[i] = a[i - 1]` counting down) runs in lanes from 24 elements: 0.35 to 0.52 of the time at 64 to 256 (M4 Max).
 - A store to a `const` is refused wherever it stands: in a function declared above it, by a pattern, in a loop's head, after an `await` or a `yield`. Those were kept without a word.
 - `for await (let c of xs)` inside a function has a `c` of its own; it wrote the one outside.
 - A generator's helpers evaluate each callback and count once, ahead of the walk (`g().take(f())` called `f` every round), and throw JavaScript's TypeError and RangeError; they threw strings, and `flatMap(() => 5)` never ended.

@@ -405,7 +405,7 @@ export function vectorizeLaneLocal(fn, opts = {}) {
         if (round) r = gateWaits(r, r.over, round, env.writes(), trips)
         // Strips every round enters have what they would wait for stored as their own vectors.
         else if (r.over === node && here.some(c => c[0][0] === 'loop')) r.widen = widenWaits(r, node, parent, idx, fnLocals, freshIdRef)
-        if (r && !idle) r = gateShifts(r, r.over, env.writes(), trips)
+        if (r && !idle) r = gateShifts(r, r.over, trips)
         if (!r) return null
         // Past those tests, a splat no pass of a strip changes is computed where the strip opens.
         r.newLocalDecls = [...r.newLocalDecls, ...hoistStripSplats(r.wrapper, freshIdRef, outsideReads)]
