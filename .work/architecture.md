@@ -12689,6 +12689,16 @@ Stand-ins of the held-out classes over V8 on the M4, 7 paired rounds: a schedule
 
 The battery of the ctor landing before it: test 52675583228 (its `claims` apart), self-compile 52675583328, test262 52675583280, bench 52675583163 (its evidence of Porffor apart), and the contact 52675593637: the geomean over 29 programs 0.929 of V8's time where the contact before read 1.485, five past 1.5 where eleven were; the five programs the ctor landing cures read 0.05, 0.05, 0.27, 0.99 and 0.90.
 
+## The same landing: a value of no known kind is compared with a Number, or with an element that may be missing, where the comparison stands (2026-12-30)
+
+One commit, the integrator's, on `1eaf0c748`: `a106e086b` (branch `same`). src/compile/emit/comparisons.js, 13 lines in, 1 out. Tests: test/number-eq.js, test/search-population.js (new: every way of writing a search, over every kind of element and of what is looked for).
+
+`x === y` with a Number, `undefined` or `null` on one side is one comparison of doubles and two of bits, whatever the other side holds; both sides had to be such for it to stand in line, else each comparison called the runtime. Loosely, a present Number on the other side is compared in line and any other value converts in the runtime as before. It also cures the older cliff of an element read once and tested twice in a round, whose shared read is "a Number or missing" where its place in bounds is not proven: both tests called.
+
+Fourteen spellings of a search on the M4 at the default level, over V8: a plain array 5.7 to 10.5 before, 1.1 to 1.9 after where the test alone is asked; Float64Array and Uint8Array with the step in the test, counted down, or in a `do`: 7 to 14 before, 0.8 to 1.8 after (some of these need the one form of a loop's test, which lands apart). The corpus: 113 of 115 cases to the byte, webaudio 36 bytes less at size and 57 at speed, jessie 25 more at speed, operators level. The search grid, armed: 5,500 programs at four levels, 131,560 checks against Node, none wrong; the grid of static kinds 8,000, none wrong. The landing check 52675686537 (and 52655553158 ahead of the ctor landing, the text the same), the core armed 52655526456, the corpus armed 230 compiles, none refused.
+
+The battery of the quiet landing before it: test 52687006582 (its `claims` apart), self-compile 52687006648, test262 52687006632, bench 52687006551 (its evidence of Porffor apart).
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

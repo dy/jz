@@ -3945,8 +3945,8 @@ Every unmerged head of the lane is in tools/own/branches-2026-12-23.bundle (15 h
           watr11, ring, arms   landed, and main's battery on them read. Can be removed.
           ctor     the commit and the records of both landings.
           quiet    landed after it: a loop that allocates only on its way to a throw keeps no books of its memory.
-          same     next, on quiet: an equality with one side a Number, null or undefined is decided where it stands. Its checks are done.
-          acc      open: an accessor and a static block are functions to every pass that asks whose a `var`, an `arguments`, a receiver is (silent wrong answers, in the releases too).
+          same     landed after quiet: an equality with one side a Number, null or undefined is decided where it stands.
+          acc      next, on same: an accessor and a static block are functions to every pass that asks whose a `var`, an `arguments`, a receiver is (silent wrong answers, in the releases too).
           scopes   open: what a body that is lowered anew declares keeps its scope (silent wrong answers, in the releases too).
           tell, seek, conj   open: the line of what a store has to tell; the searches as one walk; the one form of a loop's test. Each to land on its own.
           fields, empty, order, dead   landed. Can be removed.
