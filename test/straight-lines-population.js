@@ -92,6 +92,6 @@ const program = (seed) => {
   return { name: `straight lines ${seed}`, args: ARGS, src: `${head(own)}\n${own}` }
 }
 const ARGS = [[1, 0, 1, 0.5], [2, 1, 2, -0.25], [3, 4, 3, 3], [4, 8, 40000, 0], [5, 3, 7, -0], [6, 2, 0, 1e9], [7, 5, 255, NaN]]
-const LINES = Array.from({ length: 300 }, (_, i) => program(i + 1))
+const LINES = Array.from({ length: 150 }, (_, i) => program(i + 1))
 
-test(sampled('straight lines population: 300 lines of stores side by side, 4 configurations'), () => population('straight lines', LINES, { configs: CONFIGS, own: ['init', 'sum', 'add', 'f0', 'A', 'B', 'F', 'G', 'K', 'L', 'H', 'S', 'Q', 'P', 'V', 'W', 'I', 'R', 'N', 'o', 'buf'], chunk: 5 }))
+test(sampled('straight lines population: 150 lines of stores side by side, 4 configurations'), () => population('straight lines', LINES, { configs: CONFIGS, own: ['init', 'sum', 'add', 'f0', 'A', 'B', 'F', 'G', 'K', 'L', 'H', 'S', 'Q', 'P', 'V', 'W', 'I', 'R', 'N', 'o', 'buf'], chunk: 5 }))

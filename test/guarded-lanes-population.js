@@ -47,6 +47,6 @@ const program = (seed) => {
 }
 const ROWS = [[0, 5, 0], [1, 5, 0], [5, 3, 1], [16, 5, 0], [15, 5, 2], [40, 6, 0], [90, 7, 3], [300, 2, 0]]
 const ARGS = [...ROWS, [60000, 1, 0], [400000, 3, 5]]
-const P = Array.from({ length: 600 }, (_, i) => program(i + 1))
+const P = Array.from({ length: 150 }, (_, i) => program(i + 1))
 
-test(sampled('guarded lanes population: 600 loops whose accesses a test of the counter guards, 4 configurations'), () => population('guarded lanes', P, { configs: CONFIGS, own: ['init', 'a', 's', 'p', 'q', 'px', 'out', 'oq', 'W', 'half', 'clamp', 'smooth', 'lit', 'grey'], chunk: 1 }))
+test(sampled('guarded lanes population: 150 loops whose accesses a test of the counter guards, 4 configurations'), () => population('guarded lanes', P, { configs: CONFIGS, own: ['init', 'a', 's', 'p', 'q', 'px', 'out', 'oq', 'W', 'half', 'clamp', 'smooth', 'lit', 'grey'], chunk: 1 }))

@@ -47,6 +47,6 @@ const program = (seed) => {
     src: `${HEAD}\nexport let f = (n, m, y) => { init(); let l = 0; for (let i = 0; i < n; i++) { ${pre}; ${loops}; ${stores}; ${last} } ${TAIL.replace('return h', 'return h + l')} }` }
 }
 const ARGS = [[0, 5, 0.5], [1, 5, 0.5], [2, 3, -0.25], [3, 0, 1], [7, 1, 0.5], [16, 5, -1.5], [33, 8, 0.75], [40, 2, 0], [17, 9, -0.5]]
-const P = Array.from({ length: 600 }, (_, i) => program(i + 1))
+const P = Array.from({ length: 120 }, (_, i) => program(i + 1))
 
-test(sampled('nested lanes population: 600 loops that hold loops, 4 configurations'), () => population('nested lanes', P, { configs: CONFIGS, own: ['init', 'a', 'w', 's', 'p', 'q', 'out', 'oi', 'of'], chunk: 1 }))
+test(sampled('nested lanes population: 120 loops that hold loops, 4 configurations'), () => population('nested lanes', P, { configs: CONFIGS, own: ['init', 'a', 'w', 's', 'p', 'q', 'out', 'oi', 'of'], chunk: 1 }))

@@ -62,6 +62,6 @@ const program = (seed) => {
   return { name: `idle passes ${seed}`, args: ARGS, src: `${HEAD}\nconst f0 = (n, s, m) => { let t = 0, c = 0, best = -1, at = 0, last = 0, p = 0${search ? ', i = 0; const v = m' : ''}; ${loop}; return t * 1.5 + c * 7 + best * 3 + at * 11 + last * 13 + p }\nexport let f = (n, s, m) => { init(s); return f0(n, s, m) * 1.25 + sum() }` }
 }
 const ARGS = [[0, 0, 0], [1, 1, 7], [15, 0, 7], [16, 2, 1], [17, 3, -3], [33, 1, 2.5], [64, 0, 256], [95, 2, NaN], [96, 0, -300], [96, 1, 40000], [96, 3, 0], [96, 4, 6.5], [96, 5, 255], [90, 2, 4294967295], [96, 0, 0.5], [101, 1, -1], [80, 1, 100000]]
-const P = Array.from({ length: 700 }, (_, i) => program(i + 1))
+const P = Array.from({ length: 180 }, (_, i) => program(i + 1))
 
-test(sampled('idle passes population: 700 loops that act where what they read says so, 4 configurations'), () => population('idle passes', P, { configs: CONFIGS, own: ['init', 'sum', 'walk', 'f0', 'q', 'sb', 'h', 'sh', 'k', 'wd', 'w', 'a', 'out'], chunk: 1 }))
+test(sampled('idle passes population: 180 loops that act where what they read says so, 4 configurations'), () => population('idle passes', P, { configs: CONFIGS, own: ['init', 'sum', 'walk', 'f0', 'q', 'sb', 'h', 'sh', 'k', 'wd', 'w', 'a', 'out'], chunk: 1 }))

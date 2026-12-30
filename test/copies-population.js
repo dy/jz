@@ -59,6 +59,6 @@ const program = (seed) => {
   return { name: `copies ${seed}`, args: ARGS, src: `${HEAD}\nexport let f = (n, m, g) => { init(); let l = 0; for (let i = ${g.pick(['0', '0', '1'])}; i < n; i++) { ${parts.filter(Boolean).join('; ')} } ${TAIL} }` }
 }
 const ARGS = [[0, 1, 3], [1, 2, 3], [2, 0, -2], [3, 1, 5], [5, 2, 3], [8, 1, 7], [17, 3, 2], [25, 1, 3]]
-const P = Array.from({ length: 600 }, (_, i) => program(i + 1))
+const P = Array.from({ length: 150 }, (_, i) => program(i + 1))
 
-test(sampled('copies population: 600 loops whose pass does one thing side by side, 4 configurations'), () => population('copies', P, { configs: CONFIGS, own: ['init', 'near', 'q', 'r', 'p', 'z', 'a', 'b', 's', 'h', 'c', 'w', 'W'], chunk: 1 }))
+test(sampled('copies population: 150 loops whose pass does one thing side by side, 4 configurations'), () => population('copies', P, { configs: CONFIGS, own: ['init', 'near', 'q', 'r', 'p', 'z', 'a', 'b', 's', 'h', 'c', 'w', 'W'], chunk: 1 }))

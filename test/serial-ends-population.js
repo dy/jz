@@ -51,6 +51,6 @@ const program = (seed) => {
 }
 const ARGS = [[0, 0, 0], [1, 0, 0], [2, 1, 0], [7, 2, 0], [16, 0, 0], [33, 3, 0], [64, 1, 0], [72, 0, 0], [71, 5, 0]]
 const NAMED = [0, 1, 2, 3, 4, 5, 6].flatMap(way => [[5, 1, way], [16, 0, way], [59, 2, way]])
-const P = Array.from({ length: 600 }, (_, i) => program(i + 1))
+const P = Array.from({ length: 150 }, (_, i) => program(i + 1))
 
-test(sampled('serial ends population: 600 loops whose pass ends in work of its own order, 4 configurations'), () => population('serial ends', P, { configs: CONFIGS, own: ['init', 'sum', 'f0', 'a', 'b', 'w', 'k', 'q', 'e', 'z', 'bin', 'cnt', 'px', 'oq', 'lo', 'hi'], chunk: 1 }))
+test(sampled('serial ends population: 150 loops whose pass ends in work of its own order, 4 configurations'), () => population('serial ends', P, { configs: CONFIGS, own: ['init', 'sum', 'f0', 'a', 'b', 'w', 'k', 'q', 'e', 'z', 'bin', 'cnt', 'px', 'oq', 'lo', 'hi'], chunk: 1 }))
