@@ -18,10 +18,10 @@ import { vectorizeLaneLocal } from '../src/optimize/vectorize/index.js'
 const SIMD = /v128|[if](?:8x16|16x8|32x4|64x2)\./
 // One program over three arrays of a type, its kernel `k` taking the bound from the array (the
 // census's setting B: an integer the emitter knows, so the counter is a word).
-const prog = (T, body) => `const a = new ${T}(64), b = new ${T}(64), c = new ${T}(64)
-export let init = () => { for (let i = 0; i < 64; i++) { a[i] = (i * 37 % 23) - 11; b[i] = i % 7; c[i] = (i * 5 % 9) - 4 } }
+const prog = (T, body, size = 64) => `const a = new ${T}(${size}), b = new ${T}(${size}), c = new ${T}(${size})
+export let init = () => { for (let i = 0; i < ${size}; i++) { a[i] = (i * 37 % 23) - 11; b[i] = i % 7; c[i] = (i * 5 % 9) - 4 } }
 export let k = () => { const n = a.length - 3; ${body} }
-export let check = () => { let h = 0; for (let i = 0; i < 64; i++) h = (h * 31 + a[i] * 3 + b[i]) % 1000003; return h }`
+export let check = () => { let h = 0; for (let i = 0; i < ${size}; i++) h = (h * 31 + a[i] * 3 + b[i]) % 1000003; return h }`
 const lifts = (name, src, at = levels(2, 3)) => {
   for (const optimize of at) {
     const at = typeof optimize === 'object' ? JSON.stringify(optimize) : optimize
@@ -166,13 +166,14 @@ test('loop forms: a copy or a fill counting down moves its bytes at once', () =>
   if (belowOpt(2)) return
   // memory.copy is memmove, which a loop counting down is wherever its source does not start
   // inside its destination's window: the overlap test keeps the loop for that case
+  // (arrays past the 512 bytes a move pays from, memcpy.js: at 3 their length is known where the loop is lifted)
   for (const T of TYPES) for (const [name, body] of [
     ['copy', 'for (let i = n - 1; i >= 0; i--) b[i] = a[i]; return 0'],
     ['copy to a low end past 0', 'for (let i = n; i > 3; i--) b[i] = a[i]; return 0'],
     ['fill', 'for (let i = n - 1; i >= 2; i--) b[i] = 0; return 0'],
     ['copy, the counter read after', 'let i = n - 1; while (i >= 0) { b[i] = a[i]; i-- } return i'],
   ]) {
-    const src = prog(T, body), want = oracle(src)
+    const src = prog(T, body, 600), want = oracle(src)
     for (const optimize of levels(2, 3)) {
       const m = jzWat(src, { optimize })
       ok(/memory\.(copy|fill)/.test(funcWat(m.wat, 'k')), `${T} ${name}: a bulk move at ${optimize}`)
