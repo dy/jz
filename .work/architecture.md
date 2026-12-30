@@ -12252,12 +12252,12 @@ Not run: a timing on x64.
 | 7, S4 | src/optimize/forward-hops.js into the one numbering; settled tests as a use of it (branch `nx3`) | the file gone, the ratchets not above |
 | 10 | "pins replaced by gate cells": a helper's absence in a loop has its cell in row 15's gate | closes with row 15 |
 | 11 | a reference run; watr, jessie and the self-compile against JSC and bun | the claims gate green on it, every `open` entry the owner's |
-| 12 | the ledger's rules: a recursion's range, elements that are Booleans, a store at a stride, a field tested for null once, whole-number keys, arrays without holes, the escape log's calls, a class's slot told apart by where the object is held; Node's `Buffer` | no program of the held-out sets past 1.5 times V8's time, two contacts in a row at one compiler (the ruling below) |
-| 14 | 535 cells short of their kernel's best form (README), 67 of them by a call | none by a call; the lost lanes each a named cause |
+| 12 | the ledger's rules: a recursion's range, elements that are Booleans, a store at a stride, a field tested for null once, whole-number keys, arrays without holes, the escape log growing with its loop, a class's slot told apart by where the object is held; Node's `Buffer`. The escape log's calls and the null test are in ("The nests landing") | no program of the held-out sets past 1.5 times V8's time, two contacts in a row at one compiler (the ruling below) |
+| 14 | 586 cells short of their kernel's best form (README), 64 of them by a call; the gather of doubles is 46 of them | none by a call; the lost lanes each a named cause |
 | 15 | the held-out analogs as a corpus of the gate; each call told at its own line (branch `nx3`); each loop that allocates and is given no release told at its own line; no advisory for a function no call reaches | test/silent-cliffs.json over the three corpora: empty, or each row a named gap |
 | S2 | the widenings of the one counter | the forms the readers still spell out, gone |
 | S5 | integral loops, the scan of a plain array and the typed nests under the one driver of versions | one driver, one budget |
-| S6 | the vectorizer's kernel families retired by a general superword rule | test/vector-coverage.json not below, the families' files gone |
+| S6 | `pack-raw.js` and `pair-iterations.js` stand beside the one rule; the kernel families are gone ("The nests landing") | each of the two gone, or the fact it alone reads named; test/vector-coverage.json not below |
 | S7 | each pass under src/optimize names the fact of jz's it reads; one that reads none goes to watr; a rule both have stands in one (ruled 2026-12-27, "Decisions taken") | a column of the pass table, no row of it empty; no rule in both |
 | S8 | slot sharing and the conversions' lowering after the passes that read values (ruled 2026-12-27) | the pass table refuses a pass that reads values after them |
 
@@ -12786,6 +12786,104 @@ Its first landing check (52795581500) was red on a test of the harness itself, l
 Checks: the landing check 52802293827, the second; the harness's own tests on each of the two commits; the tier run whole by itself (1,257 tests). No armed or generated run of the branch: nothing the compiler reads is in it, and main's battery on the push is the first to be cut by the new table.
 
 The battery of the proto landing before it: test 52789195406 (its `claims` apart), self-compile 52789195123, test262 52789195400, bench 52789195369 (its evidence of Porffor apart).
+
+## The nests landing: the vectorizer's families are one superword rule, an object's store and test cost what they decide, and arrays that index hold words (2026-12-30)
+
+61 commits on `7e1a1b0b1` (branch `shifts`). `src/`, `module/`, `jzify/`, `interop.js`: 119 files, 5,828 lines in, 7,617 out. Ten files of kernel families gone from src/optimize/vectorize, eight of general rules in their place. Tests: 116 files, 3,976 in, 1,331 out.
+
+### What landed
+
+**The one superword rule (S6).** Each family file knew the shape of one kernel; what replaces them asks of any loop the same four questions: which statements are one over the lanes, what a pass hands the next, what an arm guards, what the strip costs.
+
+- **Folds** (vectorize/folds.js, state.js): a loop's sums, products, counts and extremes run in lanes beside its stores. An extreme kept by a test runs in lanes at every level that has them; where it comes out a zero that may carry either sign, the loop runs again as written.
+- **A pass that does one thing to elements side by side runs as passes of one** (reroll.js): a pixel's channels, a point's coordinates. One of the copies that differs, or a statement they share that reads one copy's local, keeps them apart.
+- **A loop that holds loops runs several of its passes side by side** (nest.js), each pass's own trips in lanes under a mask, and leaves where the last is through: orbits, windows, small kernels.
+- **Statements over elements side by side are one over their lanes** (abreast.js), a straight line with no loop at all; a line is taken in parts of 512.
+- **An arm whose accesses its condition may guard runs in lanes** where memory holds the whole sweep, loops inside it too; one whose test is the same for all the passes is branched over once.
+- **A loop whose passes do nothing but where what they read says so is asked a strip at a time** (idle.js): searches, scans, leaves. The strips step aside where most passes act, and are tried again.
+- **What the lanes cannot take runs pass by pass past them**: a scattered store, a bin, a count of what a test took.
+- **One price for all of it** (cost-model.js), of what a pass repeats, how many lanes take an arm and whether a core foretells it: a miss, a wait for a store of the pass before, a load wider than the store it reads, a sum put out of its order. No width has a threshold of its own; the widest strip that costs less is taken.
+- **A run of elements copied, shifted or cleared is a call of memmove or memset from 512 bytes** (256 for bytes cleared), lanes below them, the loop as written below those (memcpy.js, bench/_loops/moves.mjs). It was the call at every length, which takes some 7 ns to begin on x64: up to 16 elements copied or cleared take 0.26 to 0.79 of the time on the Xeon 6975P-C and the EPYC 9V74 and 9V45. A row shifted in place waits for 16 elements, 24 in pairs: a load across two stores of the round before is handed on by no store. A plain array's row shifted along itself runs in lanes too, by any distance either way, under one name and under two (alias.js): 0.35 to 0.52 of the time from 64 elements on the M4.
+- **Division by a constant in lanes** is by its inverse; products of half words are one multiply that adds (paired-products.js); products a loop never changes leave its sum (standing-terms.js).
+- **Doubles that hold words by every way they are written are words to the strips**, through copies, module bindings and the state a pass carries (twins.js for the Number kept beside a word).
+- **A view a module binding holds is read once a loop**, its descriptor's words out of the loop as a local view's are.
+
+**Objects (phase 12).**
+
+- **A class whose instances are used for different things has a copy for each use** (plan/maker-copies.js), and copies that prove to be handed the same are one again.
+- **Whether a pointer is there is one comparison with zero** of the word its address is in, for two with the boxes of null and undefined. A strict equality is told by the bits of its operands where they tell.
+- **A store of an object asks no Number of what it stores** where the summary names the value for none, **and one word whether its receiver has anything to tell the escape log** (quiet-receivers.js): a scheduler's stores of the task it runs made 64 million calls that answered nothing.
+- **A loop that may compact raises the escape log's floor in line.**
+- **An arm that throws stands past the code that runs, and an arm that seldom runs carries a branch hint** (cold-arms.js; the section `metadata.code.branch_hint`). V8 before 14.6 (Node 24) reads none; the order of blocks helps there too.
+- **A function that calls itself and indexes by a Number nothing bounds has a copy that takes it as a word** (plan/word-params.js); each call asks once which of the two it means.
+- **An array of Numbers whose elements the program indexes by keeps its whole numbers as words** (compile/word-elements.js, ir/word-slot.js): in eight bytes, the word sign-extended, or the bits any other value has. No range is proved and no Number is lost. An array another is copied into whole (a spread) does not, nor one the summary bounds past the signed word (flags in the 32nd bit), nor one whose elements reach an index through a running sum alone. What stores an array's elements and what reads them ask one thing, the summary's cell of its construction, which a copy the compiler makes of the construction keeps (type/clone.js).
+
+**Values.**
+
+- **A builtin value the program gives a `valueOf`, a `toString` or a `toJSON` converts by it**, a Map, an array or a function as an object does; a program that stores no such method asks none.
+- **A copy of a function for a string or a function it is given is known by what it was made for.**
+- **A class of a function that names a member as its base names an accessor** is compiled by the open model.
+
+### Wrong answers of main that it closes
+
+- **A pointer in the data whose lowest byte is zero, after a run of zeros, lost what it names**: every field of one layout read undefined. In every release since 1.0.0; the program must have a layout's names at a multiple of 256.
+- **A remainder by a constant, of a product written outside the branch that asks**, took a word's remainder of a number past 2^63: 0 for 2, at every level (in 1.0.3 and 1.0.4 too, the integrator's reading). It reached main ahead of this landing.
+- **`'a' + v + 'b'` of an array, a Map or a function with its own `valueOf`** joined its elements; `a * 2` of one was NaN.
+- **A local set ahead of a switch inside an arm** took the first case's arm.
+
+### Regressions of mine, found before the landing
+
+- **An array a spread fills read as zeros at the default level** (`const idx = [...order]`), a day after the words came: the copy took doubles for words. The population of 900 programs copied no array whole. test/data-forms.js found it, and I read its log for a listing that had moved and missed it; CI's refusal of the listings leg showed it. The population copies now, and three programs in sixty of it fail on the text before the cure.
+- **An array made in a loop the compiler copies was stored as doubles and read as words** (`w[[n++, 1][1]]` in a loop of four rounds: undefined): the copy of the literal was not among the constructions marked. Neither the core suite nor the word elements' own population made an array inside a loop; test/optional-chain-population.js did, and CI's slice of it failed. The marks are gone, the cell is asked; 77 programs of copied loops are a population of their own.
+- **A read of a word array taken apart lost the mark its loop's copies leave by**, so each inner loop asked its hop again; and arrays with flags in the 32nd bit left their copy at every such element. Seven tests of the core said so in CI: I had pushed after the quick tier alone.
+- **Quiet receivers wrote through a frame that held nothing** (address 0): found by the armed core.
+- **An invalid module on kernels over vectors of three** (twin locals of two types), and a watr fault behind it (`v128.any_true` answers an i32; watr `6314128`, not published).
+- **The null test in one comparison made object programs up to 35% slower**: V8 lays a throw's code in line under such a condition. The cold arms are its cure.
+- **The hosted compiler said nothing of its cold arms**: its entry never asked for the hints.
+- **Six populations took a quarter of an hour each**, and no slice of CI had their cost: two ran past an hour. They keep a quarter of their programs, 3,400 having answered right once.
+
+### What it costs and what it buys
+
+- **Time, the corpus on the M4** (Node 26, the settled pass, paired; before the word elements): 0.959 of main's in the geometric mean of 115 cases. conv2d is 0.67 to 0.70 on x64 and 1.15 to 1.18 on the M4 under Node 26 (0.97 under Node 24): products of bytes by a processor's own rule are not priced apart.
+- **Copies, fills and shifts of typed arrays** (bench/_loops/moves.mjs, x64: Xeon 6975P-C twice, EPYC 9V74 twice, 9V45): copied or cleared, 0.26 to 0.79 of the time up to 16 elements and 0.32 to 0.91 at 32; shifted in place 0.27 to 1.01 up to 32, but bytes shifted down 1.14 at 32 on the 9V74; bytes cleared 1.21 to 1.42 at 256 on the Xeon and 1.76 at 128 on the 9V45; doubles copied read 0.91 to 1.71 at 128, where both builds run the same call. Plain arrays, before the shifts: 1.00.
+- **The held-out classes' stand-ins** (own programs, no line of the sets read), jz over V8, Node 24 on x64: run 52814756112, Xeon 6975P-C (the processor the lane pins), EPYC 9V45, 9V74, 7763; in brackets the branch over main on the Xeon.
+  fannkuch 1.07 to 1.30, 1.27 to 1.35, 1.28 to 1.45, 1.28 to 1.52 (0.80 to 0.98); heap 1.32, 1.29, 1.34, 1.35 (0.78); towers 1.38, 1.51, 1.41, 1.48 (0.72); richards 1.37, 1.84, 1.63, 1.65 (0.83); tasks 1.16, 1.54, 1.36, 1.33 (0.87); havlak 1.09, 1.15, 1.21, 1.23 (0.98); storage 1.04, 0.99, 0.91, 0.97 (1.01).
+  Of the corpus beside them: quicksort 0.85 of main, stackvm 0.88, polytri 1.00.
+  They foretell the held-out programs poorly: at `f0351836d` the lane reads havlak 3.22 and the two fannkuch (at `62e235dc8`) 2.46 and 2.00 where their stand-ins read about 1.1 and 1.2 to 1.5 on the same processor; towers 1.68 where they read 1.92, richards 1.42 for 1.65. What the landing does for the bar is under "The held-out set after it".
+- **The hosted compiler**: 39,943,441 bytes for 39,049,075, 2.3% more (CI's kernel jobs at `9c790c502` and `f0351836d`).
+- **The data forms**: 586 cells are listed short of their kernel's best form where 534 were, 64 of them by a call where 65 were. 46 of the 67 new ones are one kernel, the gather at speed: the best form reads words now and those 46 read doubles. Whether any of them runs more operators than on main was not counted apart from the listing.
+- **Bytes over the 115 cases of the corpus**: 2,398,458 at size for 2,402,150, 5,202,869 at speed for 5,100,292 (2.0% more); no case runs a tenth more operators.
+
+### Checks
+
+On CI at `9c790c502`, Node 24, before it went to main:
+
+- **The landing check** (run 52833340227): the listings unmoved, lint, the audit, the quick tier plain and armed, the touched files under the sweep, the bench corpus's bytes. The touched files under WASI ran into the job's limit of 90 minutes with no answer (77 minutes at `b8015d259`, green): each of the leg's 100 files passed in the battery's WASI jobs at this commit.
+- **The battery**: 38 of the 39 test jobs (52833340298), the compiler built, its round trips, the recursive compile and the hosted suite, 13 of 13 (52833340233), Test262 (52833340362), the examples' timing (52833340287).
+- **Red there as on main**: `claims`, which reads the reference dataset, and the bench's `gate rest` (52833340444), which wants Porffor's evidence. That job prints rfft at 0.90 of V8's speed where main's printed 0.95: the two builds take one time side by side on the M4 (9.4 to 9.9 µs a pass at best, V8 10.9 to 11.7).
+- **On main after it**: the self-compile 13 of 13 (52848462572), Test262 (52848462516), the examples' timing (52848462464), the test jobs but `claims` (52848462455), the bench but `gate rest` (52848462523).
+- Populations against Node, whole once, a quarter of each kept: loops that hold loops (600), arms under a test (600), copies side by side (600), passes that end in the loop's order (600), passes that seldom act (700), straight lines (300); word elements 900 programs at five levels and 400 with copies at three; none wrong.
+
+### The held-out set after it
+
+Contact 52848477925 at `9c790c502` (Xeon 6975P-C, Node 24, paired medians of jz over V8, every oracle right), the contact before it in brackets. 25 of 29 are within 1.5. Past it: havlak 2.25 (3.88), fannkuchredux-node-4 1.94 (2.46), bounce 1.63 (1.41), fannkuchredux 1.58 (2.00). Within it now: cd 1.29 (1.88), towers 1.15 (1.68), deltablue 1.10 (1.43), richards 1.30 (1.43).
+
+- **bounce is a loss of this landing**, 35.5 ms to 41.2. Own analogs on that processor (run 52859144671): balls stepped by a for-of beside a class that has a member called `next` read 1.09 to 1.10 of the build before; without such a member 0.92, and by `forEach` 0.90. jzify took the member for an iterator, so each for-of over an array was written twice, once under the iterator protocol, and what the loop carries went to doubles. The cure waits on `work/bounds`: 0.55 of this landing's time, 0.90 to 0.92 of V8's (run 52861976173).
+
+### Found and not fixed
+
+- `super[k]` under a key only the run knows, of a builtin's method, throws in the open model. Loud.
+- An index read whose key may be missing is taken as a double first outside a loop's copy (`arrayPropertyLoad`).
+- A conv2d's byte products want one lowering on x64 and another on ARM.
+- **A loop up to and including its bound loses its lanes** where jz cannot prove the bound whole: a plain array's copy under `i <= n` or `i < n + 1` holds none, its sum a fifth of what `i < n` gets, where `const m = n + 1` and `i < m` keep them all; a typed array's copy loses them under `m = n | 0`, `i <= m`. An algorithm that counts from 1 pays this and more: its index chain (`next = q[f] - 1`) goes through a double, which costs it most; the bound itself is 2 to 7% of the time. Sixteen spellings of one flip count (own programs, run 52842543021, Node 24, jz over V8) read 0.90 to 1.13 from 0 and 1.05 to 1.44 from 1 on the Xeon 6975P-C, 1.05 to 1.47 and 1.29 to 1.85 on the EPYC 9V74 and 7763. Three rules for it wait on `work/bounds` (019841cd2, f1f2b0318, 79a24ef96).
+- fk1's function is 619 KB of text with 64 loops: versions multiply where a loop holds loops.
+- The pair of a Number escape's first form runs 1.15 slower than its lanes; fabrik 1.03 to 1.04.
+
+### Open after it
+
+- S6: `pack-raw.js` and `pair-iterations.js` stand beside the rule; the row's check is that they go or name the fact they alone read.
+- Row 12: havlak, the two fannkuch and bounce, past the bar. Then: arrays another is copied into keep words where the copy encodes them; holes nobody can tell; the escape log growing with its loop.
+- Row 14: gathers of plain arrays filled by a spread, 2,400 operators short of the words' form (test/data-forms.json `seq/spread`).
 
 ## Decisions taken
 
