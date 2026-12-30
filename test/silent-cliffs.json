@@ -123,11 +123,11 @@
   "typed_idx?": 2,
   "typed_idx_tagged?": 2
  },
- "stdlib-gamma/kernelRempio2": {
-  "arr_prop?": 10
- },
  "stdlib-gamma/compute": {
   "arr_prop?": 16
+ },
+ "stdlib-gamma/kernelRempio2": {
+  "arr_prop?": 10
  },
  "stdlib-special/hyp2f1": {
   "to_num?": 2

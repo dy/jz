@@ -52,7 +52,7 @@ export const QUICK = new Set([
   'rules', 'address', 'licm-typed-views', 'licm-float32', 'hoist-loop-global', 'int-narrow', 'numbering', 'liveness', 'forward-store', 'static-scratch', 'store-merge', 'still-loads', 'still-runs', 'low-bits',
   'select-order', 'pair-tests', 'skip-latches', 'extreme-guards', 'carry-stores', 'share-quotients', 'shift-remainder', 'settled-tests', 'exit-tests', 'tested-counter',
   // (pack-pairs alone sees the counted loops' pass gone)
-  'inline-tiny', 'alias-locals', 'wide-accumulator', 'unroll-cost', 'dyn-closure-tables', 'optimizer-promote', 'pack-pairs',
+  'inline-tiny', 'alias-locals', 'wide-accumulator', 'unroll-cost', 'dyn-closure-tables', 'optimizer-promote',
   'slp', 'simd-intrinsics', 'schedule', 'lazy-select',
 ])
 export const inSuite = (name, suite) => suite === 'all' || (suite === 'quick' ? QUICK.has(name) : suiteOf(name) === suite)
