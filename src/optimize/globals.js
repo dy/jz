@@ -11,6 +11,7 @@ import { LAYOUT } from '../../layout.js'
 import { VAL } from '../reps.js'
 import { findBodyStart, shareFacts, cloneIR, localsWritten, lenWord } from '../ir.js'
 import { walkAst } from '../ast.js'
+import { typedCtorView } from '../typed-provenance.js'
 import { linear, memop, keyOf } from './address.js'
 import { readExit, readStep } from './vectorize/addr-model.js'
 import { hasIROp } from './ir-scan.js'
@@ -37,6 +38,7 @@ import { hasIROp } from './ir-scan.js'
  * @param {Array} fn - func IR node
  * @param {Map<string, string>} stablePtrGlobals - '$name' → value type of the stable-pointee module globals (stablePtrGlobalNames)
  * @param fx - the module's effects (optimize/effects.js)
+ * @param {Set<string>} [views] - those that hold a view (viewGlobalNames)
  */
 // Never-forwarding pointee kinds: every PTR tag outside __ptr_offset's
 // forwarding set {ARRAY, HASH, SET, MAP} — same bits ⇒ same offset.
@@ -50,6 +52,16 @@ export const stablePtrGlobalNames = (globalValTypes) => {
     for (const [k, v] of globalValTypes) if (STABLE_PTR_VALS.has(v)) out.set(`$${k}`, v)
   return out
 }
+
+/** '$name' of each module global that holds a view of a buffer, of the bindings' element types
+ *  (ctx.scope.globalTypedElem): the local it is snapped into holds one as well, whose descriptor's
+ *  words a loop reads once (fn.viewNames, optimize/licm.js). */
+export const viewGlobalNames = (globalTypedElem) => {
+  const out = new Set()
+  if (globalTypedElem) for (const [k, ctor] of globalTypedElem) if (ctor && typedCtorView(ctor)) out.add(`$${k}`)
+  return out
+}
+const nameView = (fn, name) => { (fn.viewNames ??= new Set()).add(name) }
 
 /** Whether no code writes module global `g` ('$name') once the start function has run: it is
  *  immutable, or the module's code sets it in no function but the start function (`effects`,
@@ -67,7 +79,7 @@ export const settledGlobal = (g, { effects, globals, exports }) => {
   return !!effects && !effects.setAfterStart(g)
 }
 
-export function hoistGlobalPtrOffset(fn, stablePtrGlobals, fx) {
+export function hoistGlobalPtrOffset(fn, stablePtrGlobals, fx, views = null) {
   if (!Array.isArray(fn) || fn[0] !== 'func' || !stablePtrGlobals?.size) return
   const bodyStart = findBodyStart(fn)
   if (bodyStart < 0) return
@@ -174,6 +186,7 @@ export function hoistGlobalPtrOffset(fn, stablePtrGlobals, fx) {
   const decls = [], snaps = []
   for (const [g, name] of chosen) {
     decls.push(['local', name, 'i32'])
+    if (views?.has(g)) nameView(fn, name)
     // Match an existing site's form so we never reference a treeshaken helper.
     // For a never-forwarding pointee both forms compute the same offset, so the
     // inline mask is a safe (and call-free) snapshot when no __ptr_offset site exists.
@@ -531,13 +544,14 @@ export function guardMaskedVectorSuffix(fn, fx, { typedGlobalBytes: byteLens = n
  * @param {Array} fn - func IR node
  * @param {Map<string, string>} stablePtrGlobals - '$name's of never-forwarding module globals (stablePtrGlobalNames)
  * @param fx - the module's effects (optimize/effects.js)
+ * @param {Set<string>} [views] - those that hold a view (viewGlobalNames)
  */
 // hoistLoopGlobalPtrOffset keeps its hand-rolled inspect/replace recursion on
 // purpose: the self-compiled kernel (dist/jz.wasm) miscompiles walkAst callbacks
 // that capture this pass's per-loop state — the same divergence the loop-hoist
 // trio hit (.work/archive/handoff-2026-08-22.md §"Full test:wasm loop-hoist trio");
 // test/index.js's kernel leg pins it ("ablation: hoistLoopGlobalPtrOffset …").
-export function hoistLoopGlobalPtrOffset(fn, stablePtrGlobals, fx, entrySnapshots) {
+export function hoistLoopGlobalPtrOffset(fn, stablePtrGlobals, fx, entrySnapshots, views = null) {
   if (!Array.isArray(fn) || fn[0] !== 'func' || !stablePtrGlobals?.size) return
   const bodyStart = findBodyStart(fn)
   if (bodyStart < 0) return
@@ -654,6 +668,7 @@ export function hoistLoopGlobalPtrOffset(fn, stablePtrGlobals, fx, entrySnapshot
           const g = chosenGlobals[i], name = chosenNames[i]
           if (entrySnapshots?.has(g)) continue
           newDecls.push(['local', name, 'i32'])
+          if (views?.has(g)) nameView(fn, name)
           const snap = ptrOffsetForm.has(g)
             ? ['call', '$__ptr_offset', ['i64.reinterpret_f64', ['global.get', g]]]
             : ['i32.wrap_i64', ['i64.and', ['i64.reinterpret_f64', ['global.get', g]], ['i64.const', LAYOUT.OFFSET_MASK]]]

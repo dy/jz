@@ -41,7 +41,7 @@ export { PASS_NAMES, TUNING_KEYS, resolveOptimize, optimizes } from './config.js
 // What a call does, and the global/memory hoists that ask it.
 export { solveEffects, lazyEffects } from './effects.js'
 export {
-  stablePtrGlobalNames,
+  stablePtrGlobalNames, viewGlobalNames,
   hoistGlobalPtrOffset, hoistLoopGlobalPtrOffset, hoistStableGlobalConstLoads, guardMaskedVectorSuffix, typedGlobalByteLengths,
 } from './globals.js'
 

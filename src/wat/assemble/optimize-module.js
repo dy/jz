@@ -20,7 +20,7 @@ import { ctx, checkpointed, eachChecked, declGlobal, warn, registerResetHook } f
 import { walkAst } from '../../ast.js'
 import {
   optimizeFunc, solveEffects, lazyEffects,
-  hoistGlobalPtrOffset, hoistLoopGlobalPtrOffset, hoistStableGlobalConstLoads, guardMaskedVectorSuffix, typedGlobalByteLengths, hasIROp, stablePtrGlobalNames,
+  hoistGlobalPtrOffset, hoistLoopGlobalPtrOffset, hoistStableGlobalConstLoads, guardMaskedVectorSuffix, typedGlobalByteLengths, hasIROp, stablePtrGlobalNames, viewGlobalNames,
   specializeMkptr, scalarizeStaticScratch, dropStaticRoots, foldStaticArrays, buildPureFuncMap, inlinePureFnsInFn,
 } from '../../optimize/index.js'
 import { stage, on } from '../../optimize/pass-table.js'
@@ -61,6 +61,8 @@ export const passFacts = (cfg) => ({
   staticData: dataBytes,
   globals: ctx.scope.globals, globalTypes: ctx.scope.globalTypes, globalValTypes: ctx.scope.globalValTypes,
   typedGlobalBytes: typedGlobalByteLengths(ctx.scope.globalTypedLen, ctx.scope.globalTypedElem),
+  // (where the program resizes buffers a view's length is its buffer's to bound, not a word: compile/emit-func.js)
+  viewGlobals: ctx.features.resizable ? null : viewGlobalNames(ctx.scope.globalTypedElem),
   freshTypedGlobals: ctx.scope.freshTypedGlobals, presentTypedGlobals: ctx.scope.presentTypedGlobals, consts: ctx.scope.consts, userGlobals: ctx.scope.userGlobals,
   // promoteGlobals' types, by `$name`, of the bindings as the stage starts
   globalRefTypes: cfg?.promoteGlobals !== false && ctx.scope.globalTypes
@@ -94,8 +96,8 @@ export const passFacts = (cfg) => ({
 
 // The per-function steps two module steps walk (`hoistGlobalPtr`, `hoistGlobalConstLoads`).
 export const GLOBAL_PTR = [
-  ['hoistGlobalPtrOffset', (fn, cfg, facts, st) => { st.snapshots = hoistGlobalPtrOffset(fn, facts.stableGlobals, facts.effects) }],
-  ['hoistLoopGlobalPtrOffset', (fn, cfg, facts, st) => hoistLoopGlobalPtrOffset(fn, facts.stableGlobals, facts.effects, st.snapshots ?? null)],
+  ['hoistGlobalPtrOffset', (fn, cfg, facts, st) => { st.snapshots = hoistGlobalPtrOffset(fn, facts.stableGlobals, facts.effects, facts.viewGlobals) }],
+  ['hoistLoopGlobalPtrOffset', (fn, cfg, facts, st) => hoistLoopGlobalPtrOffset(fn, facts.stableGlobals, facts.effects, st.snapshots ?? null, facts.viewGlobals)],
 ]
 export const GLOBAL_LOADS = [
   ['hoistStableGlobalConstLoads', (fn, cfg, facts) => { if (facts.typedGlobalBytes.size) hoistStableGlobalConstLoads(fn, facts.effects, facts) }],

@@ -133,3 +133,34 @@ test('LICM typed views: an unproved descriptor may trap only on an executed iter
     throws(() => run(invalid, invalid, 1), 'an executed invalid descriptor still traps')
   }
 })
+
+// A view a module binding holds: its descriptor's words are read once a loop, as a local's are (optimize/globals.js
+// viewGlobalNames), and the loop's stores through it lift. Two of one buffer may overlap, whichever way.
+test('LICM typed views: a view in a module binding leaves the loop, a store through another in it', () => {
+  const src = `const N = 40
+  let base = new Float64Array(3 * N), a = base.subarray(N, 2 * N), b = base.subarray(0, N), w = new Int32Array(base.buffer, 8, 2 * N), u = null
+  const fresh = (at, n) => { for (let i = 0; i < base.length; i++) base[i] = i * 0.5 + 1; a = base.subarray(N, N + n); b = base.subarray(N + at, N + at + n) }
+  const told = () => { let h = 0; for (let i = 0; i < base.length; i++) h = (h * 31 + base[i] * 2) % 1000003; return h }
+  export let map = (at, n) => { fresh(at, n); for (let i = 0; i < n; i++) b[i] = a[i] * 0.5 + 1; return told() }
+  export let down = (at, n) => { fresh(at, n); for (let i = n - 1; i >= 0; i--) b[i] = a[i] * 0.5 + 1; return told() }
+  export let own = (at, n) => { fresh(at, n); for (let i = 0; i < n; i++) b[i] = b[i] * 0.5 + 1; return told() }
+  export let sums = (at, n) => { fresh(at, n); let s = 0, m = -1; for (let i = 0; i < n; i++) { s += b[i]; if (b[i] > m) m = b[i] } return s * 1000 + m }
+  export let words = (at, n) => { fresh(at, n); for (let i = 0; i < n; i++) w[i] = i * 3 + at; let s = 0; for (let i = 0; i < n; i++) s += w[i]; return s }
+  export let past = (at, n) => { fresh(at, n); let s = 0; for (let i = 0; i < n + 3; i++) { b[i] = i; s += b[i] === undefined ? 1000 : b[i] } return s + told() }
+  const move = () => { b = base.subarray(1, N) }
+  export let moved = (at, n) => { fresh(at, n); for (let i = 0; i < n; i++) { b[i] = i; if (i === 3) move() } return told() }
+  export let late = (n) => { try { for (let i = 0; i < n; i++) u[i] = i } catch (e) { return e.name } u = base.subarray(2, 2 + 8); return n }`
+  const js = oracle(src)
+  for (const level of levels(0, 2, 3, 'size')) {
+    const run = jz(src, options(level)).exports
+    for (const name of ['map', 'down', 'own', 'sums', 'words', 'past', 'moved']) for (const at of [0, 1, 2, 3, 7, 8, -1, -2, -3, -8, 40, -40]) for (const n of [0, 1, 5, 16, 33, 40])
+      is(run[name](at, n), js[name](at, n), `O${level}: ${name} ${at} ${n}`)
+    for (const n of [0, 1, 0, 9]) is(run.late(n), js.late(n), `O${level}: late ${n}`)
+  }
+  if (onKernel()) return
+  for (const name of ['$map', '$own', '$words']) {
+    const fn = find(parse(src, { level: 2, sourceInline: false, watr: false }), name)
+    is(loopCount(fn, n => n[0] === 'i32.load' && n.some(c => c[0] === 'local.get')), 0, `${name}: no descriptor word in a loop`)
+    if (name !== '$words') ok(loopCount(fn, n => n[0] === 'v128.store') > 0, `${name}: stores in lanes`)
+  }
+})

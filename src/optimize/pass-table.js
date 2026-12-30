@@ -69,9 +69,9 @@ export const PASSES = [
     takes: 'staticData shared exports globals globalTypes consts userGlobals callsNothing', why: 'reads the accesses as emitted, before a pass stages their bases in locals' }),
   P('specializeMkptr', 'module', 'specializeMkptr', { reads: 'schemaSid' }),
   P('hoistGlobalPtr', 'module', 'hoistGlobalPtrOffset|hoistLoopGlobalPtrOffset', { takes: 'globalValTypes', makes: 'stableGlobals effects' }),
-  P('hoistGlobalPtrOffset', 'globalPtr', 'hoistGlobalPtrOffset', { takes: 'stableGlobals effects', makes: 'snapshots', why: 'before promoteGlobals hides global.get' }),
+  P('hoistGlobalPtrOffset', 'globalPtr', 'hoistGlobalPtrOffset', { takes: 'stableGlobals viewGlobals effects', makes: 'snapshots', why: 'before promoteGlobals hides global.get' }),
   P('hoistLoopGlobalPtrOffset', 'globalPtr', 'hoistLoopGlobalPtrOffset', {
-    after: [['hoistGlobalPtrOffset', 'shares its function-entry snapshots']], takes: 'stableGlobals effects snapshots' }),
+    after: [['hoistGlobalPtrOffset', 'shares its function-entry snapshots']], takes: 'stableGlobals viewGlobals effects snapshots' }),
   P('pureFuncMap', 'module', '+vectorizeLaneLocal', { makes: 'pureFuncMap', why: 'the pure functions the lane lift may inline, as clean scalar bodies' }),
   P('inlinePureFns', 'module', '+vectorizeLaneLocal +inlinePureFns', { takes: 'pureFuncMap', why: 'the vectorizer sees the callee arithmetic' }),
   P('dvArmFns', 'module', '', { takes: 'constFnArrays', makes: 'dvArmFns', why: 'a function pass cannot see its siblings' }),
