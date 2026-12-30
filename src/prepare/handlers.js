@@ -3401,7 +3401,7 @@ export function importedBinding(spec, name) {
  *  builtin serves: a descriptor written out without `get` and `set` defines data (in the open model a listing asks its
  *  `enumerable` too). */
 export function definer(callee, args) {
-  if (callee === 'Object.getOwnPropertyDescriptor' && !ctx.module.inStd) ctx.transform.describes = true
+  if (callee === 'Object.getOwnPropertyDescriptor' && !ctx.module.inStd) ctx.transform.describes ??= { at: here() }
   if (callee !== 'Object.defineProperty' && callee !== 'Object.getOwnPropertyDescriptor' || ctx.module.inStd || !ctx.transform.jzify?.definesAccessors?.()) return null
   const std = (m) => prepareModule(m, bundledSource(m)).exports, objects = (name) => std('jz:objects').get(name)
   if (ctx.transform.open) std('jz:open')

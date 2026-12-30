@@ -1021,10 +1021,11 @@ jzify.iteratorProtocol = () => iterProto.program
  *  may be a class's or a literal's accessor. */
 jzify.settle = () => {
   iterProto.std = false   // (the last module lowered may have been one of jz's own, of which nothing is refused)
-  const both = (a, b) => (ctx.transform.constructs & (a | b)) === (a | b)
-  if (both(HELD, MAKER)) outside(JC.newHeld)
-  if (both(ASKED, UNTOLD)) outside(JC.testHeld)
-  if (ctx.transform.describes && ctx.transform.accessorNames && !ctx.transform.open) outside(JC.describedAccessor)
+  const { constructs, describes, heldAt, askedAt } = ctx.transform, both = (a, b) => (constructs & (a | b)) === (a | b)
+  const refuse = (at, why) => { ctx.error.loc = at; outside(why) }
+  if (both(HELD, MAKER)) refuse(heldAt, JC.newHeld)
+  if (both(ASKED, UNTOLD)) refuse(askedAt, JC.testHeld)
+  if (describes !== null && ctx.transform.accessorNames && !ctx.transform.open) refuse(describes.at, JC.describedAccessor)
 }
 /** Whether a program refused with `message` is one for the open model, where its prototypes are values (open-model.js): it
  *  names a class, a constructor function or a prototype. The name of a function that model has where a class made it: of

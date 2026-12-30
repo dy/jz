@@ -125,7 +125,7 @@ const buildJSONFor = (self, opts) => {
     maxMemory: opts.maxMemory,
     fixedMemory: opts.fixedMemory,
     compactCollections: opts._compactCollections,
-    whyNotRewind: !!opts.whyNotRewind, whyNotSimd: !!opts.whyNotSimd, open: !!opts._open,
+    whyNotRewind: !!opts.whyNotRewind, whyNotSimd: !!opts.whyNotSimd, open: opts._open,
     imports, externalImports,
   }))
 }
@@ -169,11 +169,11 @@ const nesting = (code, opts, run) => {
 }
 
 export const compileViaKernel = (code, opts = {}) => nesting(code, foldOptions(opts), () => kernelCompile(code, foldOptions(opts)))
-// A refusal the open model of prototypes takes: compiled again, as src/compiler.js compileInProcess does.
+// A refusal the open model of prototypes takes: compiled again with its message, as src/compiler.js compileInProcess does.
 const refused = (self, opts, run) => {
-  try { return run() } catch (e) {
-    if (opts._open || opts.strict || e?.name !== 'Error' || !self.exports.reopens(self.memory.String(e.message))) throw e
-    return null
+  try { return [run(), null] } catch (e) {
+    if (opts._open !== undefined || opts.strict || e?.name !== 'Error' || !self.exports.reopens(self.memory.String(e.message))) throw e
+    return [null, e.message]
   }
 }
 const kernelCompile = (code, opts) => {
@@ -185,8 +185,8 @@ const kernelCompile = (code, opts) => {
   // collected entries as JSON, which we splice into the caller's `warnings` sink.
   if (opts.warnings || typeof opts.whyNotRewind === 'function') {
     const w = freshSelf()
-    const told = refused(w, opts, () => w.memory.read(w.exports.compileWarnings(w.memory.String(code), opts.strict ? 1 : 0, optJSONFor(w, opts), modulesJSONFor(w, opts), hostFor(w, opts), sourceTypeFor(w, opts), buildJSONFor(w, opts))))
-    if (told === null) return kernelCompile(code, { ...opts, _open: true })
+    const [told, why] = refused(w, opts, () => w.memory.read(w.exports.compileWarnings(w.memory.String(code), opts.strict ? 1 : 0, optJSONFor(w, opts), modulesJSONFor(w, opts), hostFor(w, opts), sourceTypeFor(w, opts), buildJSONFor(w, opts))))
+    if (told === null) return kernelCompile(code, { ...opts, _open: why })
     const entries = JSON.parse(told)
     if (opts.warnings) {
       opts.warnings.entries ||= []
@@ -211,15 +211,15 @@ const kernelCompile = (code, opts) => {
     // verbatim: self.js's compileWat now runs the full index.js optimization tail
     // (watOptimize + the optimizeFunc 'post' pass), so the self-compile emits the same
     // WAT IR native does. Explicit optimize:false / 0 stays off.
-    const wat = refused(self, opts, () => self.memory.read(self.exports.compileWat(self.memory.String(code), opts.strict ? 1 : 0, optJSONFor(self, opts), modulesJSONFor(self, opts), hostFor(self, opts), sourceTypeFor(self, opts), buildJSONFor(self, opts))))
-    return wat ?? kernelCompile(code, { ...opts, _open: true })
+    const [wat, why] = refused(self, opts, () => self.memory.read(self.exports.compileWat(self.memory.String(code), opts.strict ? 1 : 0, optJSONFor(self, opts), modulesJSONFor(self, opts), hostFor(self, opts), sourceTypeFor(self, opts), buildJSONFor(self, opts))))
+    return wat ?? kernelCompile(code, { ...opts, _open: why })
   }
   // The wasm parses + lowers internally; `strict` skips jzify (rejecting full-JS
   // syntax) to match the native compiler's accept/reject behavior. The optimize
   // config travels the same optJSON channel as the wat/warnings legs — the BYTES
   // leg mirrors native's optimize default (level 2).
-  const out = refused(self, opts, () => self.exports.default(self.memory.String(code), opts.strict ? 1 : 0, optJSONFor(self, opts), modulesJSONFor(self, opts), hostFor(self, opts), sourceTypeFor(self, opts), buildJSONFor(self, opts)))
-  if (out === null) return kernelCompile(code, { ...opts, _open: true })
+  const [out, why] = refused(self, opts, () => self.exports.default(self.memory.String(code), opts.strict ? 1 : 0, optJSONFor(self, opts), modulesJSONFor(self, opts), hostFor(self, opts), sourceTypeFor(self, opts), buildJSONFor(self, opts)))
+  if (out === null) return kernelCompile(code, { ...opts, _open: why })
   const bin = self.memory.read(out)
   // COPY out of the instance: memory.read returns a zero-copy VIEW into the wasm
   // memory (interop.js typed-array marshal), so returning it as-is pins the whole

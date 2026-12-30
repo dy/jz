@@ -4,7 +4,7 @@
  */
 
 import { ownsReceiver, rewriteChildren, withLoc, ACCESSOR_GET, ACCESSOR_SET, MUTATE_OPS, objectLiteralEntries } from '../src/ast.js'
-import { ctx, err } from '../src/ctx.js'
+import { ctx, err, here } from '../src/ctx.js'
 import { isDestructurePat } from './hoist-vars.js'
 import { literalStringKey } from './classes.js'
 import { ERR_CLASS_NAMES } from '../err-codes.js'
@@ -27,6 +27,14 @@ const CORE_INSTANCEOF_ALLOW = new Set(['Array', 'Map', 'Set', 'ArrayBuffer', 'Da
 // which makes an instance. One of each and the closed model, where `new` of a value calls it, is not the program's.
 // So with what it tests: a value `instanceof` asks of, and a class of closures some value holds, whose instances nothing tells.
 export const HELD = 1, MAKER = 2, ASKED = 4, UNTOLD = 8
+// Notes one of them; of a value constructed or asked of, where the program first does.
+const note = (what) => {
+  const t = ctx.transform
+  if (t.constructs & what) return
+  t.constructs |= what
+  if (what === HELD) t.heldAt = here()
+  if (what === ASKED) t.askedAt = here()
+}
 // A binding as the source spells it, of the name its scope holds it under (index.js nameOf: `frame.name` of a frame's field).
 const spelled = (name) => name.slice(name.indexOf('.') + 1)
 // Whether the code stores to a member of its `this` (its arrows' too).
@@ -467,7 +475,7 @@ export function createTransform(opts) {
     return rest.length > 1 ? [[',', ...rest]] : rest.length ? rest : [null]
   }
   // A function that stores to its `this` may be a constructor: one that only its name's `new` or a value's tells.
-  const maker = (params, body) => { if (storesThis(params) || storesThis(body)) ctx.transform.constructs |= MAKER }
+  const maker = (params, body) => { if (storesThis(params) || storesThis(body)) note(MAKER) }
 
   const handlers = {
     '.'(obj, prop) { return obj === 'Symbol' && prop === 'for' && _gen && !_gen.iterProto?.std && !shadowsBuiltin('Symbol') ? '__sym_for' : member(['.', obj, prop]) },
@@ -800,12 +808,14 @@ export function createTransform(opts) {
       // its frame (`nameOf`): read twice, which reads nothing else.
       const bound = opts.nameOf(callee)
       if (bound !== null && opts.isValue(bound) && !opts.programCallable(bound) && !opts.classBrand(spelled(bound))
-          && ctx.transform.targetProfile?.envImports && !ctx.transform.strict && (ctx.transform.constructs |= HELD))
+          && ctx.transform.targetProfile?.envImports && !ctx.transform.strict) {
+        note(HELD)
         return ['?', ['__ptr_is', callee, [null, PTR.EXTERNAL]],
           ['()', '__host_new', [',', callee, ...items.map(transform)]],
           ['()', callee, items.length ? [',', ...items.map(transform)] : null]]
+      }
       if (typeof name === 'string' && opts.makesInstance(name)) opts.outside(JC.newOrdinary)
-      if (typeof name !== 'string' || opts.isValue?.(name) && !opts.classBrand(name) && !opts.ordinaryFunction(name)) ctx.transform.constructs |= HELD
+      if (typeof name !== 'string' || opts.isValue?.(name) && !opts.classBrand(name) && !opts.ordinaryFunction(name)) note(HELD)
       if (Array.isArray(ctor) && ctor[0] === '()') return transform(ctor)
       return ['()', transform(ctor), ...(cargs.length ? cargs.map(transform) : [null])]
     },
@@ -820,7 +830,7 @@ export function createTransform(opts) {
       // nested one, one of a dynamic base): nothing tells its instances apart.
       if (typeof rawName === 'string' && (opts.isClass(rawName) || opts.ordinaryFunction?.(rawName)))
         err(`instanceof: unsupported right-hand side (got "${spelled(rawName)}"); jz models no instances of ${opts.isClass(rawName) ? 'a class it lowers to plain objects' : 'an ordinary function: `new` of one calls it'}`)
-      if (typeof rawName !== 'string' || opts.isValue(rawName) || opts.isBound(rawName)) ctx.transform.constructs |= ASKED
+      if (typeof rawName !== 'string' || opts.isValue(rawName) || opts.isBound(rawName)) note(ASKED)
       // Other shadowed values have no builtin prototype authority.
       if (typeof rawName === 'string' && shadowsBuiltin(rawName))
         return ['instanceof', transform(val), transform(ctor)]

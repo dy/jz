@@ -842,8 +842,9 @@ export function reset(proto, globals, bridge) {
     dynamicAccessorNames: null, // the subset a derived class installs dynamically (jzify/classes.js recordAccessor)
     heldNames: null,     // Set of the names `Object.defineProperty` gives an accessor, a value in its property's place (src/std/objects.js),
     open: false,         // the program is compiled in the open model: its prototypes are values (jzify/open-model.js, src/std/open.js),
-    describes: false,    // the program asks for a property's descriptor: a class's or a literal's accessor then needs the open model (jzify/index.js settle)
-    constructs: 0,       // what the module's `new` meets: a value that may be any function, a function that makes instances (jzify/transform.js HELD, MAKER)
+    describes: null,     // `{ at }`, where the program first asks for a property's descriptor: a class's or a literal's accessor then needs the open model (jzify/index.js settle)
+    constructs: 0,       // what the program constructs and what it tests, a mask (jzify/transform.js HELD, MAKER, ASKED, UNTOLD)
+    heldAt: null, askedAt: null,   // where its first `new` of a value and its first `instanceof` a value stand: the refusal's place (jzify/index.js settle)
     openMembers: null,   // and the Set of names it stores one under
     borrows: false,      // a builtin's method is called on a receiver handed it (src/member-uses.js settleBorrowed)
     openBuiltins: null,  // the builtin constructors its modules hold as values, and the members they read off any (jzify/open-builtins.js)
@@ -1058,6 +1059,14 @@ export function flushWarnings() {
   const entries = w.pending
   w.pending = []
   if (typeof w.sink.onWarning === 'function') for (const entry of entries) w.sink.onWarning(entry)
+}
+
+/** Forgets the advisories not yet delivered: those of a compilation given up for another (src/compiler.js reopens). */
+export function dropWarnings() {
+  const w = ctx.warnings
+  if (!w) return
+  w.sink.entries.length -= w.pending.length
+  w.pending = []
 }
 
 /** Whether an advisory's function name (`$name`, or `name#N` for a loop in it)
@@ -1295,6 +1304,17 @@ export function where(loc) {
   return `\n  at ${at.file ? at.file + ':' : 'line '}${at.line}:${at.col}\n  ${text}\n  ${text.slice(0, col - 1).replace(/[^\t]/g, ' ')}^`
 }
 const WIDE_LINE = 160, AROUND = 80
+
+/** What a message `err` composed says, and where its lines (`where`) put it: `{ said, at: { file, line, column } }`. */
+export const refusalOf = (message) => {
+  const from = message.indexOf('\n  at ')
+  if (from < 0) return { said: message, at: {} }
+  const rest = message.slice(from + 6), end = rest.indexOf('\n'), place = end < 0 ? rest : rest.slice(0, end)
+  const col = place.lastIndexOf(':'), upTo = place.slice(0, col), row = Math.max(upTo.lastIndexOf(':'), upTo.lastIndexOf(' '))
+  const at = { line: Number(upTo.slice(row + 1)), column: Number(place.slice(col + 1)) }
+  if (upTo[row] === ':') at.file = upTo.slice(0, row)
+  return { said: message.slice(0, from), at }
+}
 
 /** Throw with source location context: the source line, and the function it
  *  stands in as the program names it. `syntax`: an early error of the language,

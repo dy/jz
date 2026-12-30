@@ -494,6 +494,28 @@ test('warnings: deopt-prop-read names a property read with no static slot', () =
   is(warningsFor('let o = {a: 1, b: 2}; export let f = () => o.a + o.b').filter(e => e.code === 'deopt-prop-read').length, 0)
 })
 
+// A program that asks more of prototypes than a layout made ahead can answer is compiled again with them as objects, right and
+// far slower: the advisory names what asked, at its place, and those of the compilation given up are not told.
+test('warnings: open-model names what has a program compiled with its prototypes as objects', () => {
+  const told = (src, opts) => warningsFor(src, opts).filter(w => w.code === 'open-model')
+  for (const [src, at, why, modules] of [
+    ['const proto = (F) => F.prototype\nfunction A() {}\nexport let f = () => typeof proto(A)', [1, 23], /any function \(`f\.prototype`\)/],
+    ['export let f = (n) => {\n  class P { constructor(x) { this.x = x } }\n  return new P(n) instanceof P\n}', [3, 19], /instanceof/],
+    ['function P(x) { this.x = x }\nconst cs = [P]\nexport let f = (n) => new cs[0](n).x', [3, 23], /what `new` constructs where a variable holds it/],
+    ['const mk = () => { class P { constructor(x) { this.x = x } } return P }\nconst R = mk(), Q = mk()\nexport let f = () => {\n  return [new R(5) instanceof R, new R(5) instanceof Q].join() }', [4, 20], /by a value that holds the class/],
+    ["class A { get v() { return 3 } }\nexport let f = () =>\n   typeof Object.getOwnPropertyDescriptor(A.prototype, 'v').get", [3, 42], /getters and setters/],
+    ["import { g } from './lib/dep.js'\nexport let f = () => g()", ['./lib/dep.js', 2, 28], /makes no prototype object/, { './lib/dep.js': "class A { m() { return 1 } }\nexport const g = () => 'm' in A.prototype" }],
+  ]) {
+    const [w, ...more] = told(src, { modules })
+    is([w?.file, w?.line, w?.column].filter(v => v !== undefined), at, src)
+    ok(why.test(w?.message), w?.message)
+    is(more.length, 0, 'told once')
+  }
+  is(told('class A { m() { return 1 } }\nexport let f = () => new A().m()').length, 0, 'nothing of a program the closed model takes')
+  const codes = warningsFor('export let g = () => { class Q { constructor(x) { this.x = x } } return new Q(3).x }\nexport let f = (n) => { class P { constructor(x) { this.x = x } } return new P(n) instanceof P }').map(w => w.code)
+  ok(codes.includes('open-model') && !codes.includes('class-generic'), `nothing of the compilation given up: ${codes}`)
+})
+
 test('warnings: class-generic names a class kept as closures and why', () => {
   const inner = warningsFor('const mk = () => { class Inner { m() { return 1 } } return new Inner().m() }; export let f = () => mk()').find(e => e.code === 'class-generic')
   ok(inner && /Inner/.test(inner.message) && /inside a function/.test(inner.message), 'a class inside a function')

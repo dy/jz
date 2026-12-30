@@ -16,7 +16,7 @@
  * @module src/session
  */
 import { DBG_INVARIANTS, assertCtxInvariants } from './debug.js'
-import { ctx, reset, initWarnings, optFlagsOf, warn } from './ctx.js'
+import { ctx, reset, initWarnings, optFlagsOf, refusalOf, warn } from './ctx.js'
 import { clearDollar } from './ir.js'
 import { resolveOptimize } from './optimize/index.js'
 import { resetNameUids } from 'watr/optimize'
@@ -278,6 +278,15 @@ export function beginSession({ emitter, globals, hooks, source, optimize, warnin
   ctx.transform.optFlags = optFlagsOf(ctx.transform.optimize)
   if (DBG_INVARIANTS) assertCtxInvariants(ctx, 'post-reset')
   return ctx.transform.optimize
+}
+
+/** The classes of this compilation are of the open model (jzify/open-model.js). `why`: the message of the refusal
+ *  that sent the program there (src/compiler.js reopens), which an advisory tells: it is the slower way by far. */
+export function openClasses(why) {
+  ctx.transform.open = ctx.transform.heldAny = true
+  if (!ctx.warnings || typeof why !== 'string') return
+  const { said, at } = refusalOf(why)
+  warn('open-model', `compiled with prototypes as objects, looked up as the program runs, which is slower and several times larger: ${said.startsWith('jzify: ') ? said.slice(7) : said}`, at)
 }
 
 /** Reject invalid wasm32 limits before an ABI can round or erase them. The

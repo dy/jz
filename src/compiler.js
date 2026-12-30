@@ -51,10 +51,10 @@ import watrCompile, { sourceMapURL } from "watr/compile";
 import { annotateSource, completeSourceMap } from './source-map.js'
 import { snapshotInit } from "./snapshot.js";
 import watrPrint from "watr/print";
-import { ctx, err, errorNode, warn, setLinkDemand, flushWarnings, where, userName } from './ctx.js'
+import { ctx, err, errorNode, warn, setLinkDemand, dropWarnings, flushWarnings, where, userName } from './ctx.js'
 import { GLOBALS } from './prepare/index.js'
 import { frontHalf } from './front.js'
-import { configureDiagnostics, configureMemory, beginSession } from './session.js'
+import { configureDiagnostics, configureMemory, beginSession, openClasses } from './session.js'
 import { normalizeOptions, foldOptions } from './options.js'
 import compile, { tailFacts } from './compile/index.js'
 import { emitter, emissionHooks } from './compile/emit.js'
@@ -186,7 +186,7 @@ export function compileInProcess(code, opts = {}, jzify = null) {
   try {
     return jzCompileInner(code, opts, jzify)
   } catch (e) {
-    if (reopens(e, opts)) return compileInProcess(code, { ...opts, _open: true }, jzify)
+    if (reopens(e, opts)) return compileInProcess(code, { ...opts, _open: e.message }, jzify)
     if (overflowed(e)) { const named = nestingError(opts, e); if (named) throw named }
     // Any uncaught native exception (TypeError, ReferenceError, etc.) is a jz
     // codegen leak — surface it as an internal compile error with the source
@@ -256,7 +256,7 @@ const setupCtx = (code, opts, jzify) => {
   // and the pure canonical subset is enforced. subscript handles ASI natively.
   if (!opts.strict) ctx.transform.jzify = jzify
   if (opts.noTailCall) ctx.transform.noTailCall = true
-  if (opts._open) ctx.transform.open = ctx.transform.heldAny = true
+  if (opts._open) openClasses(opts._open)
   if (opts._hostNames === false) ctx.transform.hostNames = false
   // set before any runtime module initializes: its scans read it (compilePipeline below)
   if (opts.noSimd || opts.optimize?.noSimd) ctx.transform.noSimd = true
@@ -288,6 +288,7 @@ const jzCompileInner = (code, opts = {}, jzify) => {
   if (compiling) throw new Error('jz: compile() called while a compilation is active; warnings are delivered after it returns, and a warning callback may compile then')
   compiling = true
   try { return compilePipeline(code, opts, jzify) }
+  catch (e) { if (reopens(e, opts)) dropWarnings(); throw e }
   finally { compiling = false; flushWarnings() }
 }
 

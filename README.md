@@ -194,7 +194,7 @@ Where behaviour differs from JS:
 - **Fixed shapes.** Object fields are slots resolved at compile time; `Object.freeze` does nothing and errors carry `name` and `message` only.
 - **Properties on builtin values.** One stored on an array, a function, a Map, a Set or a typed array reads back by its name. `Object.keys` and `for…in` of a function are refused, and `JSON.stringify` leaves out what is stored on a Map, a Set or a typed array. A conversion asks none of them: a `valueOf`, a `toString` or a `Symbol.toPrimitive` stored there, and a `toJSON` on any but an array, runs only where the program calls it, and the value converts as the builtin it is.
 - **Properties are writable and configurable.** `Object.defineProperty` ignores `writable` and `configurable`, and follows `enumerable` only in a program whose prototypes are values (below). `Object.getOwnPropertyDescriptor` reports the flags it does not keep as true, and a property whose value is `undefined` as absent.
-- **Prototypes are resolved at compile time where they can be.** Classes, their inheritance and assignments to a prototype at a module's top level become layouts and direct calls, and `Object.create(obj)` copies `obj`. A program that asks for more (a class made in a function, a base a variable holds, `new` of a held function, `Object.setPrototypeOf`, a prototype read as a value, `Reflect`) is compiled with prototypes as objects and looked up as it runs, which is slower and several times larger; the differences marked *resolved* below do not hold there.
+- **Prototypes are resolved at compile time where they can be.** Classes, their inheritance and assignments to a prototype at a module's top level become layouts and direct calls, and `Object.create(obj)` copies `obj`. A program that asks for more (a class made in a function, a base a variable holds, `new` of a held function, `Object.setPrototypeOf`, a prototype read as a value, `Reflect`) is compiled with prototypes as objects and looked up as it runs, which is slower and several times larger (the advisory `open-model` names what asked); the differences marked *resolved* below do not hold there.
 - **A function that captures nothing that varies is one value.** An arrow or function expression whose body reads nothing of the functions around it, or only values the compiler folds to constants there, is the same function each time it is evaluated: `const mk = () => () => 7; mk() === mk()` is `true`, `mk(1) === mk(1)` may be for `const mk = x => () => x`, and a property stored on one is read on the other. One that captures a value that varies (`mk(n) === mk(n)`, a loop's `() => i`) is a new function each time.
 - **`arguments` is an array.** In a `function` it is the array of the call's arguments: `Array.isArray(arguments)` is true.
 - **Class methods stay bound** (*resolved*). An extracted class method retains its instance. Object-literal methods use the call receiver. A static method, getter or setter that reads `this` is, in each class deriving it, the derived class's own, bound to it where the class is defined: `hasOwnProperty` finds it there, and it is another function than the base's. Statics a class reads through a base an expression names (`extends mixin(A)`) run with that base as `this`.
@@ -496,8 +496,10 @@ records and keyed collections.
   `warnings` collects the same advisories from the API, with each place a
   loop asks the runtime what a value is (`deopt-loop`), each
   property read left dynamic (`deopt-prop-read`), each class kept as closures
-  (`class-generic`), each CommonJS module of an esbuild bundle kept as a function
-  (`module-kept`) and the first cause an object shape is lost by (`shape-lost`).
+  (`class-generic`), the first expression that has a program compiled with its
+  prototypes as objects (`open-model`), each CommonJS module of an esbuild bundle
+  kept as a function (`module-kept`) and the first cause an object shape is lost
+  by (`shape-lost`).
 - Float loop counters, plain arrays and loop-carried dependencies are the common
   reasons a kernel stays scalar.
 

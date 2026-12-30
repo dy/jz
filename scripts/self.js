@@ -22,7 +22,7 @@ import watrPrint from 'watr/print'
 import { ctx, initWarnings, setLinkDemand, reset } from '../src/ctx.js'
 import prepare, { GLOBALS } from '../src/prepare/index.js'
 import { frontHalf } from '../src/front.js'
-import { beginSession, configureDiagnostics, configureMemory } from '../src/session.js'
+import { beginSession, configureDiagnostics, configureMemory, openClasses } from '../src/session.js'
 import { assemble, linkAssembled, tailFacts } from '../src/compile/index.js'
 import { configureFixedMemory, verifyFixedEmitted, verifyFixedMemory } from '../src/compile/fixed-memory.js'
 
@@ -51,7 +51,7 @@ function optimizeTail(module, cfg, facts = tailFacts()) {
 // In-kernel these objects live in the bump arena: an entry retained across
 // _clear could otherwise point into reused storage.
 
-function setupSelf(strict, optJSON, modulesJSON, host, buildJSON) {
+function setupSelf(strict, optJSON, modulesJSON, host, buildJSON, warnings = null) {
   resetMarks()
   const build = buildJSON ? JSON.parse(buildJSON) : null
   // Session lifecycle — the SAME beginSession native setupCtx runs
@@ -62,7 +62,7 @@ function setupSelf(strict, optJSON, modulesJSON, host, buildJSON) {
   beginSession({
     emitter, globals: GLOBALS,
     hooks: emissionHooks(),
-    optimize: optJSON ? JSON.parse(optJSON) : false,
+    optimize: optJSON ? JSON.parse(optJSON) : false, warnings,
     strict: !!strict, host: host || undefined, alloc: build?.alloc,
   })
   ctx.transform.jzify = jzify
@@ -78,7 +78,7 @@ function setupSelf(strict, optJSON, modulesJSON, host, buildJSON) {
   // own build graph into a later user compile.
   if (modulesJSON) ctx.module.importSources = JSON.parse(modulesJSON)
   if (build) {
-    if (build.open) ctx.transform.open = ctx.transform.heldAny = true
+    if (build.open) openClasses(build.open)
     configureDiagnostics(build)
     configureMemory(build)
     configureFixedMemory(build.fixedMemory)
@@ -462,7 +462,7 @@ export default function compileSelf(source, strict, optJSON, modulesJSON, host, 
   return watrCompile(compileModule(source, strict, optJSON, modulesJSON, host, sourceType, buildJSON))
 }
 
-/** Whether the source the last entry refused with `message` is to be compiled again with `buildJSON`'s `open`
+/** Whether the source the last entry refused with `message` is to be compiled again with that message as `buildJSON`'s `open`
  *  (src/compiler.js compileInProcess does it for its caller; a refusal leaves this module by the host's catch). */
 export function reopens(message) { return jzify.reopens(message) }
 
@@ -476,9 +476,8 @@ export function reopens(message) { return jzify.reopens(message) }
  * @returns {string} JSON array of `{ code, message, ... }` entries
  */
 export function compileWarnings(source, strict, optJSON, modulesJSON, host, sourceType, buildJSON) {
-  setupSelf(strict, optJSON, modulesJSON, host, buildJSON)
   const sink = { entries: [] }
-  initWarnings(sink)
+  setupSelf(strict, optJSON, modulesJSON, host, buildJSON, sink)
   optimizeTail(emitIR(front(source, strict, sourceType)), ctx.transform.optimize)
   initWarnings(null)
   return JSON.stringify(sink.entries)
