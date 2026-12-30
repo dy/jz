@@ -22,3 +22,30 @@ export const MUTANTS = {
     ]] },
   },
 }
+
+// The faults the quick tier (QUICK, test/_suites.js) was chosen by: a pass turned off for every
+// compile, and bugs of one line. Each must fail a file the tier holds: `node scripts/quick-faults.mjs`.
+const off = pass => ({ 'src/session.js': [[
+  'ctx.transform.optimize = resolveOptimize(optimize)\n',
+  `ctx.transform.optimize = resolveOptimize(optimize); if (ctx.transform.optimize) ctx.transform.optimize.${pass} = false\n`,
+]] })
+export const FAULTS = {
+  ...Object.fromEntries(['hoistInvariantLoop', 'intNarrow', 'vectorizeLaneLocal', 'sourceInline', 'forwardStores', 'selectArms',
+    'arenaRewind', 'devirtClosureTables', 'structInline', 'countedLoops'].map(pass => [`${pass}-off`, off(pass)])),
+  // a uint32 of seven digits written in six
+  'uint-width': { 'module/number.js': [['(i32.lt_u ${value} (i32.const 1000000))))', '(i32.lt_u ${value} (i32.const 2000000))))']] },
+  // a typed array's element past its end by one
+  'typed-bound': { 'layout.js': [['(if (i32.lt_u (local.get $i) (i32.shr_u ${resizable', '(if (i32.le_u (local.get $i) (i32.shr_u ${resizable']] },
+  // the remainder of two words, its operands swapped
+  'word-remainder': { 'src/compile/emit/arithmetic.js': [["belowDivisorRem(pu ? 'i32.rem_u' : 'i32.rem_s', pa, pb)", "belowDivisorRem(pu ? 'i32.rem_u' : 'i32.rem_s', pb, pa)"]] },
+  // `x === x` of a NaN no kind is known of
+  'strict-nan': { 'src/compile/emit/comparisons.js': [["['then', ['i32.eqz', numberNanIR(['f64.reinterpret_i64', aG])]],", "['then', ['i32.const', 1]],"]] },
+  // a global the loop writes taken for an invariant
+  'written-global': { 'src/optimize/licm.js': [["typeof node[1] === 'string' && !globals.has(node[1]) && !indirect", "typeof node[1] === 'string' && !indirect"]] },
+  // 'abc' in capitals is 'BCD'
+  'upper-case': { 'module/string.js': [['caseMethod(97, 122, -32)', 'caseMethod(97, 122, -31)']] },
+  // a plan sweep the phase table does not name
+  'unnamed-sweep': { 'scripts/phase-marks.js': [[", 'plan:wordStarts'", '']] },
+  // a loop copied for a bound no whole number meets
+  'useless-copy': { 'src/compile/plan/counted-loops.js': [['if (K == null && Array.isArray(B) && B[0] == null) return false\n', '']] },
+}

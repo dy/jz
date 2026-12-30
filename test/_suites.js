@@ -14,43 +14,46 @@ export const suiteOf = name => bootstrap.has(name) ? 'bootstrap' : generated.has
 // The quick tier (`--suite=quick`, npm run test:quick), what a writer runs after every
 // edit: core files only, owned there, a cheap one or two for each subject of the
 // compiler, the determinism and pass-table gates, and the cheapest pins of each family
-// of passes. test/test-infrastructure.js holds it to 600 CPU seconds on the default
-// leg's row of test/native-costs.json, under two minutes at 8 jobs.
+// of passes. Each fault of test/_mutations.js FAULTS fails one of them (`node
+// scripts/quick-faults.mjs`). test/test-infrastructure.js holds the tier to 600 CPU seconds
+// on the default leg's row of test/native-costs.json, under two minutes at 8 jobs: files grow,
+// and the tier is chosen again when the table written from CI's runs says so.
 export const QUICK = new Set([
-  // the gates: one compile a source, the passes' order and registry
-  // (kernel-marks: a plan sweep or an optimizer step the phase table does not name)
+  // the gates: one compile a source, a compile's state (nine of the faults show in it), the
+  // passes' order and registry (kernel-marks: a plan sweep or an optimizer step the phase table does not name)
   'determinism', 'session-reentrancy', 'node-keys', 'pass-table', 'passes', 'kernel-marks',
-  // parse, rejections, jzify (classes, arguments, async and generators), prepare
-  'parse-list', 'shift-precedence', 'identifiers', 'error-location',
-  'definite-init', 'rest-params', 'conditional-spread', 'async-factory',
-  'normalize', 'preeval', 'fn-alias', 'builtin-globals',
+  // parse, rejections, jzify (classes, arguments, collections, generators), prepare, modules
+  'shift-precedence', 'identifiers', 'error-location', 'features', 'super-order', 'receivers',
+  'definite-init', 'rest-params', 'conditional-spread', 'resolve',
+  'preeval', 'fn-alias', 'builtin-globals', 'num-shadow',
   // compile: plan, analyze, narrow, emit
-  'inline-args', 'inline-hoist', 'inline-cycles', 'constants', 'lanes', 'held-number', 'unread-globals', 'offset-bound', 'loop-invariants', 'scalar-unroll', 'unswitch-loops', 'reciprocal-loops', 'object-reads',
-  'const-seed', 'variant-result', 'guarded-clone', 'bigint-boundary',
-  'multi-return', 'pointers', 'number-or-missing', 'number-eq', 'unknown-sum', 'index-key', 'remainder',
-  // (a string the runtime makes: a wrong constant in toUpperCase's kernel fails it, and no other file here)
-  'mixed-read',
+  'inline-args', 'inline-hoist', 'inline-cycles', 'constants', 'lanes', 'held-number', 'unread-globals', 'loop-invariants', 'scalar-unroll', 'unswitch-loops', 'reciprocal-loops', 'object-reads',
+  'const-seed', 'variant-result', 'guarded-clone', 'bigint-boundary', 'definite-assign', 'loop-versions', 'block-present',
+  'pointers', 'number-or-missing', 'number-eq', 'index-key', 'remainder',
+  // (a string the runtime makes: a wrong constant in toUpperCase's kernel fails it)
+  'union-kinds',
   // (a plan sweep that copies a loop it has no use for: the copy's store opens an array of fixed length, and no
   // other file here says so)
   'array-scan',
-  'scalar-record', 'tag-literals', 'chosen-calls', 'iterate-present',
+  'scalar-record', 'chosen-calls', 'iterate-present',
   // summary, type, kind
-  'summary-keys', 'absent-member', 'element-numbers', 'param-range', 'flow-range', 'loop-square', 'kind-tests',
+  'summary-keys', 'absent-member', 'flow-range', 'loop-square',
   // link, the tape, assemble and the stdlib pull, the ABI and the host boundary, layout
   'tape', 'source-map', 'runtime-inspect', 'eager-stdlib-parity', 'self-compile-includes',
   'abi', 'array-holes-interop', 'layout-kinds', 'elem-heads',
   // module/ (the runtime) and the memory plans
-  'math-entry', 'math-ulp', 'pow-int', 'typed-copy', 'length-words', 'held-regex', 'date', 'workers',
-  'fixed-memory', 'static-storage', 'growth', 'snapshot', 'feature-gating',
+  'math-entry', 'math-ulp', 'pow-int', 'pow-base', 'typed-copy', 'length-words', 'held-regex', 'date', 'workers',
+  'static-storage', 'growth', 'snapshot', 'feature-gating',
   // wrong-code corpora against Node
   'differential', 'self-families',
   // one or more pins a family of passes: rules, LICM, narrowing, loads and stores, branches,
   // the speed tier's, inlining, versioning, unrolling, devirtualization, representation,
   // canons, vector lifts, watr's tail
-  'rules', 'address', 'licm-typed-views', 'hoist-loop-global', 'int-narrow', 'numbering', 'liveness', 'forward-store', 'static-scratch', 'store-merge', 'still-loads', 'still-runs', 'low-bits',
-  'optimizer-branches', 'select-order', 'pair-tests', 'skip-latches', 'extreme-guards', 'carry-stores', 'share-quotients', 'shift-remainder',
-  'inline-tiny', 'specialize', 'alias-locals', 'wide-accumulator', 'unroll-cost', 'optimizer-unroll', 'dyn-closure-tables', 'optimizer-promote', 'slot-hazards', 'optimizer-nan-canon',
-  'slp', 'cond-vectorize', 'simd-intrinsics', 'schedule', 'lazy-select',
+  'rules', 'address', 'licm-typed-views', 'licm-float32', 'hoist-loop-global', 'int-narrow', 'numbering', 'liveness', 'forward-store', 'static-scratch', 'store-merge', 'still-loads', 'still-runs', 'low-bits',
+  'select-order', 'pair-tests', 'skip-latches', 'extreme-guards', 'carry-stores', 'share-quotients', 'shift-remainder', 'settled-tests', 'exit-tests', 'tested-counter',
+  // (pack-pairs alone sees the counted loops' pass gone)
+  'inline-tiny', 'alias-locals', 'wide-accumulator', 'unroll-cost', 'dyn-closure-tables', 'optimizer-promote', 'pack-pairs',
+  'slp', 'simd-intrinsics', 'schedule', 'lazy-select',
 ])
 export const inSuite = (name, suite) => suite === 'all' || (suite === 'quick' ? QUICK.has(name) : suiteOf(name) === suite)
 // A core or generated file compiles in its own process and leaves nothing behind,
