@@ -12769,6 +12769,24 @@ Left, each named: a definition for `for…in` to list on a class goes to the ope
 
 The battery of the opened landing before it: test 52759801840 (its `claims` apart), self-compile 52759801964 (red on one hosted slice, above), test262 52759802133, bench 52759801861 (its evidence of Porffor apart).
 
+## The tier landing: the quick check back under its budget, CI's slices cut by what files cost (2026-12-30)
+
+Two commits on `4736f9c4a`, no line of the compiler: `a66982cd9` (test/_jobs.js, test/test-infrastructure.js) and `9f52d0f4d` (test/_suites.js, _mutations.js, native-costs.json, scripts/quick-faults.mjs new, AGENTS.md, CONTRIBUTING.md).
+
+**The script that writes the cost table from CI's runs gave nonsense on its first real ones.** `scripts/suite-costs.mjs`, landed with `costs` and tried there on made-up times alone, brought the WASI leg's 9,900 seconds out as 2: a file told its machine's speed only in the slices where it took half a second or more, so files about that line raised every slice's speed a little in each of its rounds and the scale ran away. Such a file tells none now, and a test of files about half a second holds it.
+
+**The table of two runs** (52759801840, 52738543519): the core's legs hold 52 files the old one did not know, the generated suite 22, and the generated suite on WASI has a row of its own. By the old table one level-3 slice of a push took 9,917 CPU seconds, 55 minutes, where the mean was 4,490.
+
+**The quick tier by the honest times** took 1,052 CPU seconds of the 600 it is held to, where the old table said 587: an inner loop grows dear unseen when its cost is not asked again. Which files stay was asked of CI and not of memory (52783365003): 213 of the cheaper core files under each of the 18 faults the tier had been chosen by, every fault failing a file and none without one. Four faults are seen by one file of all of them (countedLoops off by pack-pairs, devirtClosureTables off by dyn-closure-tables, selectArms off by node-keys, a sweep without a name by kernel-marks). 112 files now, 556 seconds, every fault still seen. The faults stand in `FAULTS` of test/_mutations.js and `node scripts/quick-faults.mjs` asks them again: to be run whenever the tier's files are changed.
+
+Not in the tier for their price: async-factory, normalize, parse-list, param-range among others; a change of what they are about names them by hand.
+
+Its first landing check (52795581500) was red on a test of the harness itself, landed with `costs`: the check samples the generated populations, and the slice that test starts took the sample over from it and printed its times under another row's name. It is started without it now.
+
+Checks: the landing check 52802293827, the second; the harness's own tests on each of the two commits; the tier run whole by itself (1,257 tests). No armed or generated run of the branch: nothing the compiler reads is in it, and main's battery on the push is the first to be cut by the new table.
+
+The battery of the proto landing before it: test 52789195406 (its `claims` apart), self-compile 52789195123, test262 52789195400, bench 52789195369 (its evidence of Porffor apart).
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
