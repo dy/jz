@@ -12,7 +12,7 @@ import { writesLocal } from './classify.js'
 import { ATOM, atomNanHex, TOMB_NAN } from '../../layout.js'
 import { temp, tempI32 } from './locals.js'
 import { boxPtrIR, valKindToPtr } from './pointers.js'
-import { wordKey } from './word-slot.js'
+import { wordInt, wordKey, wordRead } from './word-slot.js'
 import { int32 } from '../static.js'
 
 // The low 32 bits of a number's truncation, for a test that converts them
@@ -738,16 +738,17 @@ export const exactWord = x => Object.assign(memoryWord(x), { wordOf: x })
 const hullWord = (v, signedOnly) => {
   const h = v.numHull
   if (!h || signedOnly && !(h.int && h.lo >= I32_MIN && h.hi <= I32_MAX && !h.raw)) return null
-  const x = h.raw ?? v
+  const x = h.raw ?? v, cell = wordRead(x)
+  if (cell) return h.lo >= I32_MIN && h.hi <= I32_MAX && h.int ? wordInt(cell, !!h.raw) : null
   if (h.lo > -0x80000001 && h.hi < 0x80000000) return memoryWord(x)
   return h.lo > -(2 ** 63) && h.hi < 2 ** 63 ? typed(int32Bits(x), 'i32') : null
 }
 
 // ToInt32 of a bounds-checked element read whose hit arm the summary bounds
 // (module/array.js numHullOf) and whose miss arm is undefined: the hit arm's
-// truncation, the miss 0. (A read whose miss throws keeps its throw.)
+// truncation, the miss 0, undefined's or a NaN's. (A read whose miss throws keeps its throw.)
 const undefinedConst = m => Array.isArray(m) && m[0] === 'f64.const' && m[1] === `nan:${atomNanHex(ATOM.UNDEF)}`
-const hulledRead = n => mapCheckedRead(n, v => v.numHull ? hullWord(v, false) : null, 0, true, undefinedConst)
+const hulledRead = n => mapCheckedRead(n, v => v.numHull ? hullWord(v, false) : null, 0, true, m => undefinedConst(m) || Array.isArray(m) && m[0] === 'f64.const' && m[1] === 'nan')
 
 /** A signed word's value: an i32, an integer element's read with its
  *  convert peeled, a checked read of one (its miss the 0 ToInt32 takes

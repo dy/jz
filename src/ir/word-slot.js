@@ -15,7 +15,7 @@
  * @module ir/word-slot
  */
 import { inc } from '../ctx.js'
-import { i64Hex } from '../../layout.js'
+import { i64Hex, TOMB_NAN } from '../../layout.js'
 import { typed } from './tag.js'
 import { temp, tempI64 } from './locals.js'
 import { extractF64Bits } from './pointers.js'
@@ -43,6 +43,11 @@ export const wordValue = (load) => {
   return out
 }
 
+/** ToInt32 of a cell whose Numbers are words: its low half, 0 for a -0, undefined and null too; `missing`: a hole may stand there, whose low half is not. */
+export const wordInt = ({ w, load }, missing) => missing
+  ? typed(['select', ['i32.const', 0], ['i32.wrap_i64', ['local.tee', w, load]], ['i64.eq', get(w), ['i64.const', TOMB_NAN]]], 'i32')
+  : typed(['i32.wrap_i64', load], 'i32')
+
 /** The cell `n` reads, `{ w, load, key }`, where it is the read of one, its value or (`key`) the index it names; else null. */
 export const wordRead = (n) => {
   if (!is(n, 'if', 5) || !is(n[2], 'i64.eq', 3) || !is(n[2][1], 'i64.extend_i32_s', 2) || !is(n[2][1][1], 'i32.wrap_i64', 2)) return null
@@ -62,7 +67,9 @@ const arms = (v, type, f, lit, other) => {
   if (is(v, 'if', 5) && v[1]?.[0] === 'result' && v[1][1] === 'f64' && v[3].length === 2 && v[4].length === 2) {
     const a = arms(v[3][1], type, f, lit, other), b = arms(v[4][1], type, f, lit, other)
     const rest = (arm) => other(arm.type == null ? typed(arm, 'f64') : arm)
-    return (a || b) && typed(['if', ['result', type], v[2], ['then', a ?? rest(v[3][1])], ['else', b ?? rest(v[4][1])]], type)
+    const out = (a || b) && typed(['if', ['result', type], v[2], ['then', a ?? rest(v[3][1])], ['else', b ?? rest(v[4][1])]], type)
+    if (out && v.slowElse) out.slowElse = true   // (a loop's copy leaves where the runtime's arm would run, optimize/specialize.js)
+    return out
   }
   if (isArr(v) && v[0] === 'block' && v[1]?.[0] === 'result' && v[1][1] === 'f64') {
     const last = arms(v[v.length - 1], type, f, lit, other)

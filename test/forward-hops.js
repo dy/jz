@@ -305,8 +305,10 @@ test('forward hops: an array never missing is asked bare ahead of its loop, in e
   for (const n of [0, 1, 2, 9, 300]) agrees(src, `f(${n})`, [n])
   if (onKernel()) return  // kernel WAT shape differs; the in-process leg owns shape checks
   const find = (n, pred, out = []) => { if (Array.isArray(n)) { if (pred(n)) out.push(n); for (let i = 1; i < n.length; i++) find(n[i], pred, out) } return out }
-  const sets = find(parseWat(funcWat(wat(src, { optimize: 'speed' }), 'once')), n => n[0] === 'local.set' && /^\$__fh\d+$/.test(n[1]) &&
-    find(n[2], m => m[0] === 'i32.load').length > 0)
+  const body = parseWat(funcWat(wat(src, { optimize: 'speed' }), 'once'))
+  const isHop = n => n[0] === 'i32.eq' && n[1]?.[0] === 'i32.load' && n[2]?.[0] === 'i32.const' && Number(n[2][1]) === -1
+  const sets = find(body, n => (n[0] === 'local.set' || n[0] === 'local.tee') && n[2]?.[0] === 'if' && find(n[2], isHop).length > 0)
   ok(sets.length >= 4, `the scans' hops are asked ahead of them (${sets.length})`)
   for (const s of sets) is(find(s, m => m[0] === 'global.get' && m[1] === '$__heap_end64').length, 0, `${s[1]} asks bare`)
+  for (const l of find(body, n => n[0] === 'loop' && find(n, m => m[0] === 'loop').length === 1)) is(find(l, isHop).length, 0, `no hop inside ${l[1]}`)
 })

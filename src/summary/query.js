@@ -1212,6 +1212,10 @@ export function summaryQueries(facts, internal = false) {
     // identity is its name (`v => …`): the closure's scope, not a function's.
     at: x => view(scopeOfParams.has(x) ? scopeOfParams.get(x) : typeof x === 'string' || typeof x === 'number' ? x
       : scopeOfSig.get(x) ?? scopeOfBody.get(x) ?? closuresByBody.get(x) ?? (x?.scope != null ? scopeOfParams.get(x.scope) : undefined) ?? ''),
+    // The cell of the arrays the construction `n` makes, null for no construction the walk met; and a copy of one makes them too
+    // (type/clone.js): what stores its elements and what reads them ask the one cell.
+    madeCell: n => cells.has(n) ? cell(cells.get(n)) : null,
+    copiedConstruction: (from, to) => { if (cells.has(from)) cells.set(to, cells.get(from)) },
     // Code `to` copied from `from` node for node, run where `from` stood, each name it replaced a value the name takes there (a
     // loop's body the emitter copies out, its counter a literal): what the walk found at a node holds at its copy.
     copied: (from, to) => {
@@ -1380,12 +1384,14 @@ export function summaryQueries(facts, internal = false) {
     // another array's elements as they are.
     numericArrayCandidates: (words = false) => {
       const whole = (n) => (n[0] === '[' ? n.slice(1) : n[1] === 'new.Array' ? siteArgs(n) : null)?.some(isSpread) === false
+      // (elements bounded past a signed word, flags in the 32nd bit among them, or bounded fractions are none)
+      const holdsWords = (c) => { const r = elemNums?.[c]; return !r || !Number.isFinite(r.lo) || !Number.isFinite(r.hi) || r.int && r.lo >= -2147483648 && r.hi <= 2147483647 }
       const bad = new Set(), out = new Map()
       for (const [node, id] of cells) {
         const c = cell(id)
         if (bad.has(c)) continue
         const tags = (words ? core(elems[c]) : elems[c]) & TAGS
-        if (!taggedConstruction(node) || words && !whole(node) || tags !== bitOf(K.NUMBER) || hostArrays.has(c)) bad.add(c)
+        if (!taggedConstruction(node) || words && !(whole(node) && holdsWords(c)) || tags !== bitOf(K.NUMBER) || hostArrays.has(c)) bad.add(c)
         else out.set(node, c)
       }
       for (const [node, c] of out) if (bad.has(c)) out.delete(node)

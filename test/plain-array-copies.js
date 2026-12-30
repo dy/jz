@@ -67,7 +67,7 @@ test('plain array copies: a swap loop answers as Node does, in the array and pas
   same(FLIPS, [[8, 2.5, 2], [8, -3, 2], [8, 0 / 0, 2], [8, 4294967294, 1], [8, 4294967296, 1]])
   if (onKernel()) return
   // (the swap loop's: it holds the stores and no loop)
-  const inner = copies(FLIPS).filter(c => c.includes('f64.store') && !c.includes('(loop ', 1))
+  const inner = copies(FLIPS).filter(c => /[fi]64\.store/.test(c) && !c.includes('(loop ', 1))
   ok(inner.length > 0, 'the swap loop has a copy')
   is(inner.flatMap(calls), [], 'the copy calls nothing for a store that grows or a key that names a property')
   ok(inner.some(c => c.includes('(br_if $__sp')), 'a read of the copy leaves where it misses')

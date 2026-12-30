@@ -18,8 +18,9 @@
  * aside, made by a literal, `new Array()` or `new Array(n)`, read and stored by the emitter's own element paths alone
  * (compile/numeric-arrays.js takes that census, and tags their pointers: a walk of memory reads no element of one for a
  * pointer), every index read and store under a receiver that is an array of the cell and nothing else; and whose
- * elements reach the index of an array, a typed array or a string: read there, or through names, sums, the program's
- * calls and the elements of another such array.
+ * elements reach the index of an array, a typed array or a string: read there, or through names, arithmetic, the program's
+ * calls and the elements of another such array; not through a running sum. An array whose elements the summary bounds past
+ * the signed word (flags in the 32nd bit) keeps doubles.
  *
  * @module compile/word-elements
  */
@@ -33,6 +34,10 @@ const isArr = Array.isArray
 const SUMS = new Set(['+', '-', '*', '%', '|', '&', '^', '<<', '>>', '>>>', '~', 'u-', 'u+', '++', '--', 'postfix', '&&', '||', '??'])
 const INDEXED = new Set([K.ARRAY, K.TYPED, K.STRING])
 const UPDATES = new Set(['+=', '-=', '*=', '%=', '|=', '&=', '^=', '<<=', '>>=', '>>>='])
+
+// A running sum, `s += e` or `s = s + e`: a double whatever its terms were read as (nothing bounds it), and the read of
+// one in a loop over a row is a lane's (compile/analyze-scans.js collectCellSums).
+const sums = (n) => n[0] === '+=' || n[0] === '-=' || n[0] === '=' && isArr(n[2]) && (n[2][0] === '+' || n[2][0] === '-') && n[2].length === 3 && (n[2][1] === n[1] || n[2][2] === n[1])
 
 /** The cells of `candidates` whose elements reach an index. `views(key)`: the summary's answers in a scope. */
 export const wordCellsOf = (candidates, moduleRoots, funcs, views) => {
@@ -58,7 +63,7 @@ export const wordCellsOf = (candidates, moduleRoots, funcs, views) => {
     if (op === '=>') { visit(n[2], views(n[2])); return }
     if (op === '[]' && n.length === 3 && INDEXED.has(tagOf(core(view.kindOfExpr(n[1]))))) terms(view, n[2], reach)
     else if (op === '=' || UPDATES.has(op)) {
-      if (typeof n[1] === 'string') for (const k of keys(view, n[1])) write(k, view, n[2])
+      if (typeof n[1] === 'string') { if (!sums(n)) for (const k of keys(view, n[1])) write(k, view, n[2]) }
       else if (isArr(n[1]) && n[1][0] === '[]' && n[1].length === 3) write(cellOf(view, n[1][1]), view, n[2])
     } else if (op === '()' && n.length > 2) {
       const callee = n[1], args = siteArgs(n)

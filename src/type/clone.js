@@ -65,6 +65,8 @@ function carrySite(node, out) {
     sites.add(out)
     ;(ctx.plans.siteOrigin ??= new WeakMap()).set(out, ctx.plans.siteOrigin.get(node) ?? node)
   }
+  // An array's construction keeps its cell: the elements of a copied one are stored as the cell keeps them (compile/numeric-arrays.js).
+  ctx.summary?.copiedConstruction?.(node, out)
   // A typed array placed in a static block (compile/fixed-memory.js) is placed
   // in its copy too: copies of a loop's body run one after another, as its
   // iterations do in the one block, and a helper may read the block's address.

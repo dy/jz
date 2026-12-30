@@ -51,11 +51,20 @@ test('word elements: what names an element, and what names a property', () => {
 })
 
 test('word elements: constants, and what the ranges know of a value stored', () => {
-  same(`export let f = (n, w) => { const i = n | 0, p = [-0, 5e-324, 1.060997895e-314, 1.0609978955e-314, 0], q = [1, 2, 0]; if (w > 2) q[i % 3] = -0; else if (w > 1) q[i % 3] = 1.060997895e-314; else q[1] = i > 1 ? q[2] : -0
+  // (an argument among them: elements the summary bounds past the words, or to fractions, keep doubles)
+  same(`export let f = (n, w) => { const i = n | 0, p = [-0, 5e-324, 1.060997895e-314, 1.0609978955e-314, 0, +w], q = [1, 2, 0, +w]; if (w > 2) q[i % 3] = -0; else if (w > 1) q[i % 3] = 1.060997895e-314; else q[1] = i > 1 ? q[2] : -0
     return i < 5 ? p[i] : i < 8 ? q[i - 5] : p[i > 9 ? q[2] : -0] }`, [0, 1, 2, 3, 4, 5, 6, 7, 8, 10].flatMap((n) => [[n, 0], [n, 2], [n, 3]]), 'constants')
-  const least = `export let f = (n) => { const i = n | 0, p = [5e-324, 1.060997895e-314, 1.0609978955e-314, 1, 0], q = [7, 8]; return (q[p[i]] ?? 9) * 4 + (p[i] > 0.5 ? 2 : p[i] > 0 ? 1 : 0) }`
+  const least = `export let f = (n) => { const i = n | 0, p = [5e-324, 1.060997895e-314, 1.0609978955e-314, 1, 0, +n], q = [7, 8]; return (q[p[i]] ?? 9) * 4 + (p[i] > 0.5 ? 2 : p[i] > 0 ? 1 : 0) }`
   ok(keeps(least), 'constants whose bits are a word\'s, in an array of words')
   same(least, [[0], [1], [2], [3], [4], [5]], 'the least subnormals')
+  const flags = `export let f = (n) => { const p = [], q = [3, 2, 1, 0]; let h = 0; for (let i = 0; i < 4; i++) p.push(((3 - i) | (i & 1 ? 0x80000000 : 0)) >>> 0); for (let i = 0; i < (n | 0); i++) h = h * 5 + (q[p[i] & 7] ?? 4); return h }`
+  ok(!keeps(flags), 'flags in the 32nd bit: no word of a sign')
+  same(flags, [[1], [4], [6]], 'flags in the 32nd bit')
+  const sum = `const c = [3, 0, 2, 1, 5, 4]; export let f = (n) => { let s = 0; for (let i = 0; i < 6; i++) s += c[i]; return (c[(s + n) & 7] ?? 9) * 100 + s }`
+  ok(!keeps(sum), 'elements a running sum alone takes to an index')
+  same(sum, [[0], [1], [5]], 'a running sum')
+  // (elements of words where one is there: the low half of the cell under a bitwise operation, a hole's 0)
+  same(`export let f = (n, k) => { const m = 6 + (n & 1), p = new Array(m), q = [5, 6, 7, 8]; for (let i = 0; i < m; i++) if (i !== (k | 0)) p[i] = (i * 5 & 7) - 3; let h = 0; for (let i = 0; i < 9; i++) h = (h * 3 + (p[i] | 0) + (q[p[i] & 3] ?? 9)) | 0; return h }`, [[0, 9], [1, 9], [1, 2], [0, 0]], 'a hole under a bitwise operation')
   // (each a whole number of a word but for a zero's sign)
   same(`export let f = (n) => { const p = [], q = [3, 2, 1, 0]; for (let i = 0; i < 4; i++) p.push(-i); for (let i = 0; i < 4; i++) p[i + 4] = i * -2; let h = 0; for (let i = 0; i < 8; i++) h = h * 2 + (1 / p[i] < 0 ? 1 : 0); return h * 10 + q[p[n | 0]] }`, [[0], [1], [4], [9]], 'a sign of zero')
   same(`export let f = (y) => { const x = +y, q = [2, x], p = [40, 30, 20], T = new Uint8Array([4, 3, 2]); return (p[q[1]] ?? 1) + (T[q[1]] ?? 2) * 100 + 'abc'.charCodeAt(q[1]) * 1000 }`, NUMBERS.map((x) => [x]), 'an index that is there')
@@ -105,4 +114,15 @@ test('word elements: a copy of a loop over a permutation makes no double', () =>
   const read = (at) => { let d = 0, i = at; do { if (text[i] === '(') d++; else if (text[i] === ')') d--; i++ } while (d > 0); return text.slice(at, i) }
   for (let at = text.indexOf('(loop'); at >= 0; at = text.indexOf('(loop', at + 1)) { const loop = read(at); if (!loop.includes('(loop', 1) && (loop.match(/i64\.load/g) ?? []).length === 2 && (loop.match(/i64\.store/g) ?? []).length === 2) loops.push(loop) }
   ok(loops.some((l) => !/f64\./.test(l) && !/call/.test(l)), 'a swap of words alone')
+})
+
+test('word elements: an array made in a loop the compiler copies is stored as it is read', () => {
+  const HEAD = 'const w = [3, 1, 4, 1, 5]\n'
+  // the rounds of a count, written out by the emitter
+  same(`let n = 0\n${HEAD}export let f = () => { n = 0; let r = 0; for (let i = 0; i < 4; i++) r = r * 7 + w[[n++, 1][1]]; return r }`, [[]], 'four rounds of a literal read at once')
+  // the loop as written beside the one that holds its three cells, run where `src` ends first (27 rounds of three, 80 elements)
+  same(`let n = 1
+    ${HEAD}const one = (out, src, k, h, at) => { let r = 0; for (let i = 0; i < k; i++) { const q = [0, 1, 2]; q[i & 1] = q[2]; r = w[q[0]] + w[q[1]] * 2; for (let c = 0; c < 3; c++) out[c] += src[i * 3 + c] * r } n++ }
+    export let f = (k, at) => { n = 1; const out = new Int32Array(40), src = new Int32Array(80); for (let i = 0; i < 80; i++) src[i] = i % 5; one(out, src, k, 3, at); one(out, out, k & 3, 2, at + 3); let s = 0; for (let i = 0; i < 40; i++) s = s * 3 + out[i]; return s % 1000003 }`,
+  [[0, 0], [5, 0], [27, 0], [30, 0]], 'cells held over rounds that make an array')
 })

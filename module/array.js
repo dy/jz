@@ -256,6 +256,12 @@ const elemHull = (arr, dense) => {
   const s = ctx.summary?.at(ctx.func.current)
   return dense ? s?.elemNumsOfExpr(arr) : s?.elemNumsPresentOfExpr?.(arr)
 }
+// The read of a cell that keeps words (ir/word-slot.js), of the numbers the summary knows: ToInt32 of it is its low half.
+const wordRd = (load, arr, nums) => {
+  const rd = wordValue(load), hull = nums ?? elemHull(arr, false)
+  for (const r of [rd, rd.holeRead]) numHullOf(r, hull, nums ? null : r)
+  return rd
+}
 // Whether `obj.key` has a home of fixed layout a store reaches without the
 // dynamic property table: a flattened object's local, or a schema slot by the
 // binding, its pointer, or the summary (emit-assign.js emitPropertyAssign).
@@ -924,7 +930,7 @@ export default (ctx) => {
   // (`made`: the length a build's array is made at, past its literal's own elements: `builtCount`)
   const arrayLiteral = (elems, capacity = 0, node = null, made = null) => {
     const hasSpread = elems.some(e => Array.isArray(e) && e[0] === '...')
-    const words = node != null && ctx.runtime.wordConstructions?.has(node), raw = !words && node != null && ctx.runtime.numericConstructions?.has(node)
+    const words = node != null && wordArrayExpr(node), raw = node != null && numericArrayExpr(node)
     const value = e => e == null ? typed(['f64.const', `nan:${TOMB_NAN}`], 'f64') : raw ? storedValueNarrow(e) : words ? wordBits(storedValue(e)) : storedValue(e)
 
     // Synthetic destructuring arrays use the same tagged slots as ordinary
@@ -1671,7 +1677,8 @@ export default (ctx) => {
         // (an array that keeps words, compile/word-elements.js: the word itself where every element is one)
         if (wordArrayExpr(arr)) {
           const cell = markElem(ctx.abi.array.ops.loadBits(base, index), arr, index)
-          if (!dense || !nrWord(ctx.summary.at(ctx.func.current).elemNumsOfExpr(arr))) return wordValue(cell)
+          const nums = dense ? ctx.summary?.at(ctx.func.current)?.elemNumsOfExpr(arr) : null
+          if (!nrWord(nums)) return wordRd(cell, arr, nums)
           cell[0] = 'i32.load'
           return typed(cell, 'i32')
         }
@@ -1721,7 +1728,7 @@ export default (ctx) => {
         let hit
         if (!words) numHullOf(hit = value(load), nums ?? elemHull(arr, false), nums ? null : load)
         else if (nrWord(nums)) { load[0] = 'i32.load'; hit = typed(['f64.convert_i32_s', load], 'f64') }
-        else hit = wordValue(load)
+        else hit = wordRd(load, arr, nums)
         const raw = !(nums && !nums.nan) && !hit.numHull && numericArrayExpr(arr)
         if (raw) hit = canonicalNumberIR(typed(hit, 'f64'))
         const rd = typed(['if', ['result', 'f64'],

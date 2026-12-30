@@ -59,10 +59,13 @@ const PROGRAMS = [
   `let log = []; export let f = (x) => { const o = { v: x }; log = [o]; return log[0].v }`,
 ]
 
+// (an array that keeps its whole Numbers as words: level 3 and up)
+const WORDS = `export let f = (n) => { const p = [], x = +n; for (let i = 0; i < 4; i++) p.push(x - i); return p[p[p[n | 0]]] }`
+
 test('effects: every hand fact holds where the module holds the helper\'s body', () => {
   const seen = new Set()
   // (both levels on every leg: the last assertion reads the helpers either level holds)
-  for (const src of PROGRAMS) for (const optimize of [0, 2]) {
+  for (const [src, optimize] of [...PROGRAMS.flatMap(src => [[src, 0], [src, 2]]), [WORDS, 3]]) {
     const funcs = funcsOf(compile(src, { optimize, wat: true }))
     const raw = solveEffects(funcs.filter(n => n[0] === 'func'), { raw: true })
     for (const fn of funcs) {

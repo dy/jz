@@ -380,6 +380,7 @@ const TESTS = [
   'serial-ends-population',
   'idle-passes-population',
   'word-elements-population',
+  'copied-constructions-population',
   'copies-population',
   'view-order-population',
   'handler-population',

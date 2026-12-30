@@ -99,9 +99,7 @@ const WHY = typeof process !== 'undefined' && process.env?.JZ_NUMERIC_WHY === '1
  *  `moduleRoots` the module-scope statements, `funcs` the functions emitted. */
 export function planNumericArrays(moduleRoots, funcs) {
   ctx.runtime.numericCells = null
-  ctx.runtime.numericConstructions = null
   ctx.runtime.wordCells = null
-  ctx.runtime.wordConstructions = null
   const s = ctx.summary
   if (!s?.numericArrayCandidates || ctx.transform.optimize?.numericArrays === false) return
   const made = s.numericArrayCandidates()
@@ -276,26 +274,20 @@ export function planNumericArrays(moduleRoots, funcs) {
   }
 
   if (why) ctx.runtime.numericWhy = why
-  const nodes = new WeakSet()
   if (wide?.size) {
     // (a function's lanes are stored by the call that builds an array of them)
     for (const f of funcs) if (f.sig.results.length > 1) { const c = s.resultCellOf(f.name); if (c != null) loose.add(c) }
     const kept = new Set([...wide.values()].filter((c) => !generic.has(c) && !loose.has(c)))
     const words = kept.size ? wordCellsOf(kept, moduleRoots, funcs, scoped) : kept
-    if (words.size) {
-      ctx.runtime.wordCells = words
-      ctx.runtime.wordConstructions = new WeakSet()
-      for (const [node, c] of wide) if (words.has(c)) { ctx.runtime.wordConstructions.add(node); nodes.add(node) }
-    }
+    if (words.size) ctx.runtime.wordCells = words
   }
   const cells = new Set()
-  for (const [node, c] of made) if (!generic.has(c) && !ctx.runtime.wordCells?.has(c)) { cells.add(c); nodes.add(node) }
+  for (const c of made.values()) if (!generic.has(c) && !ctx.runtime.wordCells?.has(c)) cells.add(c)
   if (cells.size) ctx.runtime.numericCells = cells
-  if (cells.size || ctx.runtime.wordCells) ctx.runtime.numericConstructions = nodes
 }
 
 /** Whether the program keeps any array's elements raw, or as words: the runtime's walks and snapshots then read the aux. */
-export const numericArraysOn = () => ctx.runtime.numericConstructions != null
+export const numericArraysOn = () => ctx.runtime.numericCells != null || ctx.runtime.wordCells != null
 /** Whether the array expression `e` is tagged ARRAY_RAW: its elements no walk of memory reads. */
 export const taggedArrayExpr = (e) => numericArrayExpr(e) || wordArrayExpr(e)
 
@@ -333,7 +325,8 @@ const RAW_BITS = '0x' + (ARRAY_RAW << (LAYOUT.AUX_SHIFT - 32)).toString(16).padS
 
 /** The pointer `ir` a construction `node` made, tagged ARRAY_RAW where it makes a numeric cell's array. */
 export const numericConstruction = (node, ir) => {
-  if (!ctx.runtime.numericConstructions?.has(node)) return ir
+  const c = numericArraysOn() ? ctx.summary.madeCell(node) : null
+  if (c === null || !ctx.runtime.numericCells?.has(c) && !ctx.runtime.wordCells?.has(c)) return ir
   if (ir?.type !== 'f64') throw new Error(`internal: a numeric array's construction emitted no pointer (${ir?.type})`)
   // a module literal laid out as static data keeps its offset and count for the constant reads
   if (ir?.staticOff != null) {
