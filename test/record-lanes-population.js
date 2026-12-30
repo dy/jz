@@ -77,7 +77,7 @@ test('record lanes population: every row as Node at every level, the lifts as li
     const src = prog(p), want = oracle(src).main()
     if (lifts) {
       const w = wat(src, { optimize: true })
-      const n = (w.match(lifts === 'block' ? /i8x16\.shuffle/g : /f64x2\.replace_lane/g) || []).length
+      const n = (w.match(lifts === 'block' ? /i8x16\.shuffle/g : /f64x2\.replace_lane|v128\.load64_lane/g) || []).length
       ok(n > 0, `${label}: the ${lifts} at level 2`)
     }
     for (const [name, optimize] of LEVELS) {

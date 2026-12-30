@@ -446,8 +446,9 @@ function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial,
     g.each ??= within(g.slot, env, () => laid(low.at, null))
     return g.each && ((L) => [p.k - low.k + low.off, get(g.each[L])])
   }
-  // Elements side by side from places of their own, each into its lane. A word or a double goes in from
-  // a register of the lanes' own, whatever it holds: a load into the lane took twice the time (Apple M4).
+  // Elements side by side from places of their own, each into its lane. A word, or a double a stride away, goes in from
+  // a register of the lanes' own, whatever it holds: a load into the lane took twice the time (Apple M4). A double from
+  // a place each pass computes is loaded into its lane: as fast there, and a sparse row 0.83 of the time on an EPYC 7763.
   const gathered = (p, T) => {
     const S = SHAPE[T], b = BYTES[T], per = Math.min(N, 16 / b), from = p.kind === 'each' ? addresses(p) : null
     if (p.kind === 'each' && !from) return places.has(p.node) && registers(p.at) && !guardOf(env) ? all(T, k => {
@@ -455,12 +456,13 @@ function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial,
       for (let i = 1; i < per; i++) v = [`${S}.replace_lane`, i, v, scalar(p, k * per + i)]
       return v
     }) : null
+    const into = b === 8 && p.kind === 'each'
     const at = (L) => { if (!from) return operands(p, p.c * L); const [off, a] = from(L); return off ? [`offset=${off}`, a] : [a] }
     return all(T, k => {
       let v = b >= 4 ? [`v128.load${8 * b}_zero`, ...at(k * per)] : [`${S}.splat`, [p.op, ...at(k * per)]]
       for (let i = 1; i < per; i++) {
         const o = at(k * per + i)
-        v = b >= 4 ? [`f${8 * b}x${16 / b}.replace_lane`, i, v, [`f${8 * b}.load`, ...o]] : [`v128.load${8 * b}_lane`, ...o.slice(0, -1), i, o[o.length - 1], v]
+        v = b >= 4 && !into ? [`f${8 * b}x${16 / b}.replace_lane`, i, v, [`f${8 * b}.load`, ...o]] : [`v128.load${8 * b}_lane`, ...o.slice(0, -1), i, o[o.length - 1], v]
       }
       return v
     })

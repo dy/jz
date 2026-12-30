@@ -781,7 +781,7 @@ test('SIMD butterfly - radix-2 FFT inner loop strips 2-wide, bit-exact', () => {
   const w = wat(src, AT2(SIMD_OPT))   // (the counts and the guard's place are level 2's)
   const count = (re) => (w.match(re) || []).length
   // (the blocks' loop steps i by a value: a copy in words, and the loop as written where i leaves them)
-  is(count(/f64x2\.replace_lane/g), 2 * 2, 'the two twiddle reads gather through k (k, k + step)')
+  is(count(/f64x2\.replace_lane|v128\.load64_lane/g), 2 * 2, 'the two twiddle reads gather through k (k, k + step)')
   is(count(/v128\.store/g), 2 * 4, 're/im at a and b store as pairs')
   is(count(/f64x2\.mul/g), 2 * 4, 'the rotation lanes')
   // the one legality's test (alias.js apart): a and b are 8 * half bytes apart, 0 or 16 (2 lanes) or more
@@ -958,7 +958,7 @@ test('SIMD gather - a secondary counter strides a read, bit-exact across strides
   const von = runVec(src, SIMD_OPT).main, voff = runVec(src, NOVEC).main
   for (const s of [0, 1, 2, 3, 7, 12]) is(von(s), voff(s), `stride ${(s & 7) + 1} bit-exact`)
   const w = wat(src, AT2(SIMD_OPT)), loops = (t) => (t.match(/\(loop/g) || []).length
-  is((funcWat(w, 'main').match(/f64x2\.replace_lane/g) || []).length, 1, 'src[k] gathers two lanes')
+  is((funcWat(w, 'main').match(/f64x2\.replace_lane|v128\.load64_lane/g) || []).length, 1, 'src[k] gathers two lanes')
   is((w.match(/i32\.lt_u/g) || []).length, 0, 'no checked read: the counter range bounds k')
   is(loops(w), loops(wat(src.replace(/for \(let j = 0[\s\S]*?\n    }/, ''), AT2(SIMD_OPT))) + 2, 'the strip and its scalar tail: no versioned twin')
 })
@@ -992,7 +992,7 @@ test('SIMD gather - a lane reads through an index temporary at its own counter v
   const scalar = instantiate(parseWat(src))
   const ast = parseWat(src)
   vectorizeLaneLocal(ast.find(n => Array.isArray(n) && n[0] === 'func'), {})
-  is((JSON.stringify(ast).match(/replace_lane/g) || []).length, 1, 'src[t] gathers two lanes')
+  is((JSON.stringify(ast).match(/replace_lane|load64_lane/g) || []).length, 1, 'src[t] gathers two lanes')
   const lifted = instantiate(ast)
   for (const s of [1, 2, 3, 5]) for (const n of [0, 1, 7, 64, 101]) is(lifted(s, n), scalar(s, n), `stride ${s}, n=${n}`)
 })
@@ -6643,7 +6643,7 @@ test('SIMD widths - a value is made in the lanes that regroup least, words into 
   ok(count(body('three shifts into bytes'), 'i8x16.shuffle') <= 3, 'words summed before they are packed')
   ok(/f64x2\.convert_low_i32x4_s\s*\(i8x16\.shuffle 8 9 10 11 12 13 14 15/.test(body('words into doubles')), 'one vector of words makes two of doubles, its upper half the second')
   const copy = body('a copy through a product of the counter')
-  ok(/f64x2\.replace_lane/.test(copy) && 2 * count(copy, 'i32.mul') <= count(copy, 'f64.load') + count(copy, 'v128.load64_zero') + 2, 'the passes of a strip take their product from one of the counter')
+  ok(/v128\.load64_lane/.test(copy) && 2 * count(copy, 'i32.mul') <= ['f64.load', 'v128.load64_zero', 'v128.load64_lane'].reduce((n, op) => n + count(copy, op), 0) + 2, 'the passes of a strip take their product from one of the counter')
 })
 
 test('SIMD cost model - a real if-converted stencil (enough per-lane work) still vectorizes', () => {

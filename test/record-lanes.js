@@ -18,7 +18,7 @@ const name = (o) => JSON.stringify(o)
 // shuffles where every field is read, a gather's second lanes where one is; a map's records are
 // loaded whole and unzipped)
 const shuffles = (src, optimize) => (wat(src, { optimize }).match(/i8x16\.shuffle/g) || []).length
-const gathers = (src, optimize) => (wat(src, { optimize }).match(/f64x2\.replace_lane/g) || []).length
+const gathers = (src, optimize) => (wat(src, { optimize }).match(/f64x2\.replace_lane|v128\.load64_lane/g) || []).length
 
 // (records of k fields; R records of K points each, the record base o = r * K: the bounds proven)
 const fit = (k, fields, body) => `const R = 6, K = 37

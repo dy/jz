@@ -270,7 +270,7 @@ function cycles(nodes, often, lanes, by, bare = false) {
       for (i++; i < n.length; i++) key += ' ' + (isArr(n[i]) ? visit(n[i]) : n[i])
       if (name.startsWith('load') && values.has(key)) return values.get(key)
       all++
-      if (name.endsWith('_lane')) onLane(2)
+      if (name.endsWith('_lane')) onLane(name === 'load64_lane' ? 1 : 2)
       return known(key)
     }
     let key = op
