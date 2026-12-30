@@ -28,7 +28,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version: 26
       - run: npm ci --ignore-scripts
       - run: npm rebuild esbuild
       - run: test -x /usr/bin/time || sudo apt-get install -y time

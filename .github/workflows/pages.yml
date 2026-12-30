@@ -48,7 +48,7 @@ jobs:
           ref: ${{ github.event_name == 'workflow_run' && 'main' || github.sha }}
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version: 26
       - uses: actions/configure-pages@v5
       # Root prepare builds dist/jz.wasm, which Pages never serves. Install the
       # dependency tree without lifecycle builds; initialize only the web bundler.

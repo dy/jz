@@ -91,7 +91,7 @@ jobs:
       # here and pinned there.
       - uses: actions/setup-node@v4
         with:
-          node-version: '24'
+          node-version: '26'
       - uses: denoland/setup-deno@v2
         if: env.MEASURE == 'true'
         with:
@@ -153,7 +153,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
-          node-version: ${{ needs.plan.outputs.node || '24' }}
+          node-version: ${{ needs.plan.outputs.node || '26' }}
       - run: npm ci --ignore-scripts
       - run: npm rebuild esbuild
       # Extra "Run as JS" runtimes (Deno, Bun). bench.mjs gates every target on
@@ -608,7 +608,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '24'
+          node-version: '26'
       - run: npm ci --ignore-scripts
       - run: npm rebuild esbuild
       - uses: actions/download-artifact@v4

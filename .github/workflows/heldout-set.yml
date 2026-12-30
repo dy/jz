@@ -74,7 +74,7 @@ jobs:
       - uses: actions/setup-node@v4
         if: steps.draw.outputs.go == 'true'
         with:
-          node-version: 24
+          node-version: 26
       - run: npm ci --ignore-scripts
         if: steps.draw.outputs.go == 'true'
       - run: npm rebuild esbuild

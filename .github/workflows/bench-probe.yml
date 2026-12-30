@@ -75,7 +75,7 @@ jobs:
       - uses: actions/setup-node@v4
         if: steps.machine.outputs.run
         with:
-          node-version: 24
+          node-version: 26
       - run: npm ci --ignore-scripts
         if: steps.machine.outputs.run
       - run: npm rebuild esbuild
