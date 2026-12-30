@@ -12745,6 +12745,30 @@ The held-out lane's contact at `62e235dc8` (run 52738592942, on the scopes and c
 
 The battery of the landing before it, scopes and costs: test 52738543519 (its `claims` apart), self-compile 52738543575, test262 52738543539, bench 52738543580 (its evidence of Porffor apart).
 
+## The proto landing: a prototype handed on is the object it is (2026-12-30)
+
+Three commits on `884d9e543`: `c6097446f`, a cure of what the battery of the landing before it found; `0a6335c7e` (branch `proto`), the integrator's piece: jzify/{classes,es5,index,transform}.js, src/op-policy.js, README.md; 284 lines in, 82 out, 93 of them test/prototype-values-population.js (new), tests besides in test/class-members.js, open-model.js, warnings.js; and `c65127a7f`, the other lane's cure of fault 136 (src/compile/emit/arithmetic.js, test/remainder.js).
+
+**The red job of the opened landing's battery, put right first (fault 137, loud, the hosted compiler's alone).** A slice of the hosted suite failed on "Bad int 0x-e0180000000003": module/core.js `__p_plain` wrote its mask of 64 layouts by `toString(16)`, and in the compiler compiled by itself a BigInt is a signed word, so a mask with layout 63 in it was written with a minus sign, since 3 November. The harness had hidden it: a program that names prototypes was compiled again in the open model whatever the first error said. Since `opened` a program held to the closed model is held to it there too, and the error came out. The mask is written by `i64Hex` as every other word is.
+
+**Fault 125, silent, in 1.0.3 and 1.0.4 too.** The closed model of classes read `C.prototype` as an empty object wherever it stood as a value: `Object.create(C.prototype)` made an object without members, a decorator found no method, `Object.assign(C.prototype, parts)` and `const p = C.prototype; p.m = f` stored into what was dropped. Which forms to fold and which to leave to the run was asked of code that people publish: of 590 installed packages 88 store on a prototype, 69 by `C.prototype.m =`, 17 under a computed name, 14 under a variable that holds the prototype, 14 by `defineProperty`, 14 hand it to a call, 10 replace it by a literal, 10 by an instance of the base, 9 by `Object.create(B.prototype)`. So a name nothing writes again stands for the prototype it holds, and a descriptor written out is a member of the class, in the closed model; every other use of a prototype as a value is compiled in the open one, and told so (`open-model`).
+
+A class member given twice under kinds that differ (a getter beside a method of its name) trapped in a class of a function. One reader of a class's body keeps the last definition for every lowering now (jzify/classes.js `classBodyItems`, ECMA-262 15.7.14).
+
+Each program of the new test asked alone on main's text: 224 of 366 answers wrong and 60 refused of those the closed model is to take, 162 of 225 wrong of those that need the prototype, 64 of 216 wrong of the members given twice; none on this one.
+
+**Fault 136, silent, in 1.0.3 and 1.0.4 too (the other lane's).** `y % 7` read under a test of another name took a word's remainder of a number past 2^63; the walk that bounds a remainder by its name's writes reads each name's writes once now: 39 writes of three names that read one another compiled in 25.6 s on main, in 0.17 s with it.
+
+**What was called ready and was not.** The first text of the piece passed the landing check (52752978477) and the armed core, and failed a generated test neither runs: a program that binds `Object` anywhere, in a scope of its own, went to the open model as a whole, because the check of what a prototype is handed to asked the module and not the scope. It asks the scope now. The integrator's probe of a branch runs the generated suite since, and a job that builds the compiler with itself and runs the touched test files on it: neither is in the landing check.
+
+Checks of this text: the landing check 52775520795 (115 cases, none moved by a byte); 52775531678: the core armed on its legs, the generated suite, and on the compiler compiled by itself test/scopes-population.js and the five files the three commits touch.
+
+Left, each named: a definition for `for…in` to list on a class goes to the open model until `for…in` over an instance lists its prototype's enumerable members (fault 126: today it lists the instance's own); members under well-known symbols handed on as values wait for the run-keys branch of the other lane (faults 127, 128). Found on the way and not cured here: a class of closures puts its members on the instance after its base's constructor has run (131), a private name of a class and of the class deriving it are one property (132, cured on `members`), a derived member over its base's of another kind (129), a static field above the static method it calls (130), a pattern that reads `constructor` or a builtin's method answers undefined (133), a private member of an object that has none (134): the next pieces.
+
+**A census of the conformance corpus** (52755322005: the 24,007 language tests at level 0, each at the module's level and inside a function): of what the compiler answers about 12% is wrong, 1,685 tests in at least one place, most of them of few causes (210 are fault 133 alone). The conformance gate saw little of it: it leaves out whole families of tests by reasons long out of date, and its harness loses every failed assertion that carries no message. The severe classes get cured and the runner rewritten.
+
+The battery of the opened landing before it: test 52759801840 (its `claims` apart), self-compile 52759801964 (red on one hosted slice, above), test262 52759802133, bench 52759801861 (its evidence of Porffor apart).
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
