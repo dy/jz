@@ -333,11 +333,15 @@ test('suite costs: a slice prints its files\' times, and runs cut elsewhere tell
   const told = costsOf([ran(1, 'abcd'), ran(2, 'efgh'), ran(1.5, 'cdef'), ran(1, 'ghab')], before)
   is(Object.keys(cost).map(f => Math.round(told[f] / told.c * 100) / 10), Object.values(cost), 'a and b dearer than the table has them, h new to it, on four machines of three speeds')
   is(Object.values(costsOf([ran(2, 'cde')], before)).map(Math.round), [10, 10, 10], 'one run alone: on the table\'s scale')
+  // files about half a second, each over it on one machine and under it on the other
+  const slight = i => Object.fromEntries([...'pqrstuvw'].map((f, k) => [f, k % 2 === i ? 0.6 : 0.4])), all = { ...before, h: 10 }
+  is(Object.entries(costsOf([{ ...ran(1, 'cdef'), ...slight(0) }, { ...ran(1, 'cdef'), ...slight(1) }], all)).map(([, s]) => Math.round(s * 10) / 10),
+    [10, 10, 10, 10, ...Array(8).fill(0.5)], 'files about half a second move no scale')
   // the slice of the least file: its times printed under the row they are of, beside how many files that has
   const names = list('core'), { files } = splitRows().find(([run]) => run === 'core-default')[1]
   const weight = estimated(names, Object.fromEntries(Object.entries(files).map(([f, [s]]) => [f, s])), f => statSync(join(root, 'test', `${f}.js`)).size)
   const cut = arcs(names, weight, names.length, 0), i = cut.reduce((min, _, k) => cut[k].reduce((s, f) => s + weight(f), 0) < cut[min].reduce((s, f) => s + weight(f), 0) ? k : min, 0)
-  const r = spawnSync(process.execPath, ['test/index.js', `--slice=${i + 1}/${names.length}`, '--costs'], { cwd: root, env: clean({ JZ_TEST_SEED: '0' }), encoding: 'utf8', timeout: 120000 })
+  const r = spawnSync(process.execPath, ['test/index.js', `--slice=${i + 1}/${names.length}`, '--costs'], { cwd: root, env: clean({ JZ_TEST_SEED: '0', JZ_TEST_SAMPLE: undefined }), encoding: 'utf8', timeout: 120000 })
   const [, row, of, times] = r.stdout.match(/^# costs (\S+) (\d+) (\{.*\})$/m) ?? []
   is([r.status, row, +of, Object.keys(JSON.parse(times ?? '{}'))], [0, 'core-default', names.length, cut[i]], r.stderr)
   ok(Object.values(JSON.parse(times)).every(t => t.length === 4 && t.every(n => n >= 0)), 'CPU seconds, tests, assertions, wall seconds')

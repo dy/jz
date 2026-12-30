@@ -67,12 +67,14 @@ export function measured(files, seconds) {
 // from the other. A slice's speed starts at the median over its files of what each took to
 // what the table had, and that is all one run tells: runs of several commits cut the ring
 // elsewhere, so their slices share files, and files that all cost more than the table says
-// are told from a slow machine. (A file of under half a second tells no speed.)
+// are told from a slow machine. (A file under half a second in some slice tells no speed in
+// any: told by its dear slices alone it would raise their speeds, and the scale, each round.)
 export function costsOf(timed, before = {}) {
   const mean = list => list.reduce((sum, x) => sum + x, 0) / list.length
   const middle = list => list.toSorted((a, b) => a - b)[list.length >> 1] ?? 0
   const took = timed.map(slice => Object.entries(slice).map(([f, s]) => [f, Math.log(Math.max(s, 0.01))]))
-  const telling = took.map(slice => slice.filter(([, s]) => s >= Math.log(0.5)))
+  const slight = new Set(took.flatMap(slice => slice.filter(([, s]) => s < Math.log(0.5)).map(([f]) => f)))
+  const telling = took.map(slice => slice.filter(([f]) => !slight.has(f)))
   let speeds = telling.map(slice => middle(slice.filter(([f]) => before[f] >= 0.5).map(([f, s]) => s - Math.log(before[f]))))
   let cost
   for (let round = 0; round < 2000; round++) {
