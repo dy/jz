@@ -598,7 +598,8 @@ function canonSymbols(node, bindings = false) {
   try {
     const [op] = node
     if (op === 'function*') iterProto.on = true
-    if (op === ':' && (node[1] === 'next' || node[1] === '@@iterator') &&
+    // (a member `next` alone makes no iterable: `for (x of { next() {} })` throws, and a lexer's or a random source's is its own)
+    if (op === ':' && node[1] === '@@iterator' &&
         Array.isArray(node[2]) && (node[2][0] === '=>' || node[2][0] === 'function' || node[2][0] === 'function*'))
       iterProto.on = true
     if (op === '()' && Array.isArray(node[1]) && node[1][0] === '.' && ITER_HELPER_NAMES.has(node[1][2]))

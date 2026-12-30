@@ -28,6 +28,7 @@
 - A row of a plain array shifted in place (`a[i] = a[i + 1]`, `a[i] = a[i - 1]` counting down) runs in lanes from 24 elements: 0.35 to 0.52 of the time at 64 to 256 (M4 Max).
 - A store to a `const` is refused wherever it stands: in a function declared above it, by a pattern, in a loop's head, after an `await` or a `yield`. Those were kept without a word.
 - `for await (let c of xs)` inside a function has a `c` of its own; it wrote the one outside.
+- A member called `next`, a lexer's or a random source's, leaves the loops over arrays as they are: every for-of of such a program was compiled twice, once for an iterator. `for (x of { next() {} })` throws, as in JavaScript; it iterated.
 - A generator's helpers evaluate each callback and count once, ahead of the walk (`g().take(f())` called `f` every round), and throw JavaScript's TypeError and RangeError; they threw strings, and `flatMap(() => 5)` never ended.
 - A store over a builtin's member (`Object.keys = f`, `Math.random = () => 0.5`) throws and says why; it was ignored. `!Object.groupBy` is false; it called it.
 - `s.replace(p, f())` of a string `p` replaces `p`: in a program with a regex literal in such a call elsewhere, that regex's match could be replaced instead.

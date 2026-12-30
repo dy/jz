@@ -7,7 +7,7 @@
 // for-of/for-in bodies over values not known to be generators.
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
-import { oracle, batch, jz, compile, run } from './util.js'
+import { oracle, batch, jz, compile, run, wat } from './util.js'
 import { parse } from '../src/parse.js'
 import jzify from '../jzify/index.js'
 import { ownedLevels } from './_matrix.js'
@@ -277,15 +277,18 @@ test('generators: methods in classes and object literals', () => {
 })
 
 // Iterator protocol for VALUES: for-of over a stored machine, a method-call
-// result, a hand-rolled { next }, or an object with *[Symbol.iterator]().
+// result, a hand-rolled iterator that returns itself, or an object with *[Symbol.iterator]().
 // The fork probes once per loop and drives next() lazily — break stops an
 // infinite source; programs without iterator producers keep the plain
 // indexed desugar (byte-identical).
 test('iterator protocol: for-of over iterator values', () => {
   is(j(`function* g(n) { for (let i = 0; i < n; i++) yield i * 2 }
         export let f = () => { let it = g(3), r = ''; for (const v of it) r += v + ','; return r }`), '0,2,4,')
-  is(j(`let mk = (n) => { let i = 0; return { next: () => ({ done: i >= n, value: i++ }) } }
+  is(j(`let mk = (n) => { let i = 0; return { next: () => ({ done: i >= n, value: i++ }), [Symbol.iterator]() { return this } } }
         export let f = () => { let r = ''; for (const v of mk(3)) r += v; return r }`), '012')
+  // (a member `next` alone makes no iterable: ECMA-262 7.4.4 GetIterator asks for the method of @@iterator)
+  is(j(`let mk = (n) => { let i = 0; return { next: () => ({ done: i >= n, value: i++ }) } }
+        export let f = () => { try { let r = ''; for (const v of mk(3)) r += v; return r } catch (e) { return e instanceof TypeError } }`), true)
   is(j(`class R { constructor(n) { this.n = n } *[Symbol.iterator]() { for (let i = 0; i < this.n; i++) yield i } }
         export let f = () => { let r = ''; for (const v of new R(4)) r += v; return r }`), '0123')
   // break stays lazy — an infinite stored iterator terminates
@@ -841,3 +844,15 @@ test('generators: a pattern that yields closes its iterator, whose return() must
   export let nextObject = () => go({}, false)
   export let nextFunction = () => go(() => 1, false)
   export let thrown = () => go(null, true) + go({}, true)`))
+
+// A member called `next` is a lexer's, a random source's or a list's as often as an iterator's: a loop over an array
+// beside it is the array's alone, no second copy of its body under the protocol and none of the protocol's runtime.
+test('iterator protocol: a member called next leaves the loops over arrays as they are', () => {
+  const src = (name) => `class Rand { constructor() { this.s = 7 } ${name}() { return this.s = this.s * 1309 + 13849 & 65535 } }
+    class Ball { constructor(r) { this.x = r.${name}() % 500 } step() { this.x += 3; return this.x > 500 } }
+    export let f = (n) => { const r = new Rand(), balls = []; for (let i = 0; i < n; i++) balls.push(new Ball(r)); let c = 0; for (const b of balls) if (b.step()) c += 1; return c }`
+  const named = wat(src('next'), { optimize: 'speed' }), other = wat(src('draw'), { optimize: 'speed' })
+  is(named.length, other.length)
+  is(/try_table/.test(named), false)
+  is(jz(src('next')).exports.f(1000), oracle(src('next')).f(1000))
+})
