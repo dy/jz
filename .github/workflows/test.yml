@@ -38,6 +38,9 @@ concurrency:
 # to about 43 min for each core leg cut in 3 (1,290 recorded seconds), 20 for level 0 whole
 # (609), and 52 for the generated suite cut in 2 (1,568; at the rates it showed, 21 to 35),
 # where store-population alone holds a process 1,215 s. The hour is each job's limit.
+# Level 3, armed, cut in 5, had a slice of 48 to 60 min in each of five batteries (runs
+# 52631470085 to 52698888182: 145 to 175 the leg whole), the last stopped at the hour with
+# its every test passed: it is cut in 7.
 jobs:
   # The source checks, the examples' build and the public types: no suite leg.
   checks:
@@ -82,11 +85,13 @@ jobs:
           - { variant: default, slice: 4, slices: 5 }
           - { variant: default, slice: 5, slices: 5 }
           - { variant: opt0, slice: 1, slices: 1 }
-          - { variant: opt3, slice: 1, slices: 5 }
-          - { variant: opt3, slice: 2, slices: 5 }
-          - { variant: opt3, slice: 3, slices: 5 }
-          - { variant: opt3, slice: 4, slices: 5 }
-          - { variant: opt3, slice: 5, slices: 5 }
+          - { variant: opt3, slice: 1, slices: 7 }
+          - { variant: opt3, slice: 2, slices: 7 }
+          - { variant: opt3, slice: 3, slices: 7 }
+          - { variant: opt3, slice: 4, slices: 7 }
+          - { variant: opt3, slice: 5, slices: 7 }
+          - { variant: opt3, slice: 6, slices: 7 }
+          - { variant: opt3, slice: 7, slices: 7 }
           - { variant: wasi, slice: 1, slices: 4 }
           - { variant: wasi, slice: 2, slices: 4 }
           - { variant: wasi, slice: 3, slices: 4 }

@@ -12715,7 +12715,7 @@ Open beside it: the class's own name, which the lowering writes where `this` sto
 
 The contact on the landing before it, 52698902710 at fffb6dc4a (Xeon 6975P-C): geomean 0.923 of V8's time over 29 programs (0.929 at 63a0ca458), five past 1.5: havlak 3.31, the two fannkuchredux 2.46 and 2.00, cd 1.83, towers 1.68; richards 1.42 for 1.50.
 
-The battery of the same landing before it: test 52698888182 (its `claims` apart), self-compile 52698888181, test262 52698888205, bench 52698888158 (its evidence of Porffor apart).
+The battery of the same landing before it: test 52698888182 (its `claims` apart, and `core (opt3) 1/5`, stopped at the hour's limit in the second its totals were printed, 1,594 tests of 1,594 passed), self-compile 52698888181, test262 52698888205, bench 52698888158 (its evidence of Porffor apart). In each of the last five batteries one slice of that leg took 48 to 60 minutes: test/native-costs.json, by which the slices are cut, is of 17 November and has no time for 52 of the core's files (54 on WASI). The leg is cut in seven from here on; the table is to be timed again.
 
 ## Decisions taken
 
