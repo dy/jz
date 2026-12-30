@@ -454,13 +454,10 @@ export function createTransform(opts) {
     const member = n[0] === '[]' || n[0] === '?.[]' ? literalStringKey(n[2]) : n[2], cls = typeof member === 'string' ? prototypeOf(n[1]) : null
     return cls === null ? null : [cls, member]
   }
-  // The prototype itself is a value to hand on (to `Object.freeze`, a decorator): an empty object, as a class held by a
-  // variable reads it. What asks it for a member (`in`, a key known at run time) would be told there is none.
-  const prototypeAsked = (n) => { if (prototypeOf(n)) err('jzify: ' + JC.prototypeRead) }
   const member = (n) => {
     const read = prototypeRead(n)
     if (read) return read[1] === 'constructor' ? read[0] : opts.prototypeMember(read[0], read[1])
-    if (prototypeOf(n)) return ['{}', null]
+    if (prototypeOf(n)) opts.outside(JC.prototypeRead)
     if ((n[0] === '.' || n[0] === '?.') && n[2] === 'prototype' && !opts.builtinRoot(n[1])) opts.outside(JC.prototypeValue)
     if ((n[0] === '.' || n[0] === '?.') && n[2] === '__proto__') opts.outside(JC.protoValue)
     if (n[0] === '.' && n[1] === 'Reflect' && !ctx.transform.open && !shadowsBuiltin('Reflect')) opts.outside(JC.reflect)
@@ -480,8 +477,7 @@ export function createTransform(opts) {
   const handlers = {
     '.'(obj, prop) { return obj === 'Symbol' && prop === 'for' && _gen && !_gen.iterProto?.std && !shadowsBuiltin('Symbol') ? '__sym_for' : member(['.', obj, prop]) },
     '?.'(obj, prop) { return member(['?.', obj, prop]) },
-    '?.[]'(obj, key) { return member(['?.[]', obj, key]) ?? prototypeAsked(obj) },
-    'in'(key, obj) { prototypeAsked(obj) },
+    '?.[]'(obj, key) { return member(['?.[]', obj, key]) },
 
     // async function/arrow → (a, b) => (function* (a, b) …)(a, b), a machine driving itself
     'async'(inner) {
@@ -512,7 +508,6 @@ export function createTransform(opts) {
     '()'(callee, ...rest) {
       if (callee === '__ctor' && prototypeOf(rest[0])) return rest[0][1]
       if (prototypeRead(callee)) err('jzify: ' + JC.prototypeRead)   // called on the prototype itself
-      if (Array.isArray(callee) && callee[0] === '.' && callee[1] === 'Object' && callee[2] === 'hasOwn' && Array.isArray(rest[0]) && !shadowsBuiltin('Object')) prototypeAsked(rest[0][1])
       if (Array.isArray(callee) && callee[0] === '.' && (callee[2] === 'call' || callee[2] === 'apply') && typeof callee[1] === 'string' && opts.namesClass(callee[1])) err('jzify: ' + JC.classOnReceiver)
       const read = Array.isArray(callee) && callee[0] === '.' && callee[2] === 'call' ? prototypeRead(callee[1]) : null
       if (read && read[1] !== 'constructor' && rest.length === 1) {
@@ -717,7 +712,7 @@ export function createTransform(opts) {
       // array-spread machinery takes it from there. In an iterator-minting
       // program, any OTHER spread of a non-literal wraps in __drain (returns
       // the value untouched unless it's an iterator — then materializes it).
-      if (idx !== undefined) return member(['[]', payload, idx]) ?? prototypeAsked(payload)
+      if (idx !== undefined) return member(['[]', payload, idx])
       if (!_gen) return
       const rewrite = (e) => {
         if (!Array.isArray(e) || e[0] !== '...') return null
@@ -937,7 +932,6 @@ export function createTransform(opts) {
           return transform(['for', ['in', [decl[0], t], head[2]],
             [';', [decl[0], ['=', pat, t]], ...bodyStmts]])
         }
-        if (prototypeOf(head[2])) return ['for', ['in', transform(decl), head[2]], transformStatement(body)]   // no question of a member
       }
       return ['for', transform(head), transformStatement(body)]
     },

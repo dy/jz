@@ -17,7 +17,7 @@
  */
 
 import { MUTATE_OPS, alwaysReturns, collectParamNames, descriptorProps, extractParams, handlerArgs, literalString, nodeEqual, paramsAt, some, stmtList, withLoc } from '../src/ast.js'
-import { binds, identifiers, occurs, renameThis, spells, usesThis } from '../src/prepare/rename.js'
+import { binds, identifiers, occurs, rename, renameThis, spells, usesThis } from '../src/prepare/rename.js'
 import { usesArguments } from './arguments.js'
 import { FN_BOUNDARY_OPS } from './generators.js'
 import { err } from '../src/ctx.js'
@@ -99,17 +99,45 @@ export const linksPrototypes = (n) => isCall(n)
   ? isInherits(n[1]) || isMember(n[1], 'setPrototypeOf') || isMember(n[1], 'create') && isMember(handlerArgs([n[2]])[0], 'prototype')
   : Array.isArray(n) && n[0] === '=' && isMember(n[1], '__proto__')
 
-// An accessor's descriptor (`{ get: function () { … }, enumerable: true }`) as the class's members.
-const accessors = (key, descriptor) => {
-  const items = []
+// A property's descriptor written out: { key, value }, or { key, accessor } with the getter and the setter as a
+// class's members; `listed` whether a `for…in` lists it, null where the run tells. Null for a descriptor of neither.
+const described = (key, descriptor) => {
+  const accessor = []
+  let value = null, listed = false
   for (const p of descriptorProps(descriptor) ?? [null]) {
+    if (typeof p === 'string' && p === 'value') { value = [p]; continue }
     if (!Array.isArray(p) || p[0] !== ':') return null
     const [, k, v] = p
-    if (k === 'enumerable' || k === 'configurable') continue
-    if (k !== 'get' && k !== 'set' || !fnValue(v) || extractParams(v[2]).length !== (k === 'get' ? 0 : 1)) return null
-    items.push(withLoc([k, key, v[2] ?? null, v[3]], v))
+    if (k === 'value') value = [v]
+    else if (k === 'enumerable' || k === 'configurable' || k === 'writable') {
+      const on = literalBoolean(v)
+      if (on === null && Array.isArray(v)) return null   // (an expression may do more than answer)
+      if (k === 'enumerable') listed = on
+    }
+    else if (k === 'get' || k === 'set') {
+      const fn = fnValue(v) ? v : ownArrow(v)
+      if (!fn || extractParams(fn[2]).length !== (k === 'get' ? 0 : 1)) return null
+      accessor.push(withLoc([k, key, fn[2] ?? null, fn[3]], v))
+    }
+    else return null
   }
-  return items.length ? items : null
+  return value ? accessor.length ? null : { key, value: value[0], accessor: null, listed } : accessor.length ? { key, value: null, accessor, listed } : null
+}
+const literalBoolean = (v) => !Array.isArray(v) ? null : v[0] === 'bool' ? !!v[1] : v[0] == null && typeof v[1] === 'boolean' ? v[1] : v[0] === '!' && Array.isArray(v[1]) && v[1][0] == null ? !v[1][1] : null
+/** An arrow that reads no receiver and no `arguments` of the code around it, as the function it is then; null for any other node. */
+const ownArrow = (v) => !Array.isArray(v) || v[0] !== '=>' || usesThis(v) || usesArguments(v) ? null
+  : withLoc(['function', null, v[1], Array.isArray(v[2]) && v[2][0] === '{}' ? v[2][1] ?? null : ['return', v[2]]], v)
+
+/** What a statement defines on an object under keys and descriptors written out, `Object.defineProperty(to, 'k', { … })` or
+ *  `Object.defineProperties(to, { k: { … } })`: { to, members }, each as `described` reads it; null for any other. */
+export const definitions = (st) => {
+  if (!isCall(st) || !Array.isArray(st[1]) || st[1][0] !== '.' || st[1][1] !== 'Object') return null
+  const [to, second, third, more] = handlerArgs([st[2]]), many = st[1][2] === 'defineProperties'
+  if (more !== undefined || (many ? third !== undefined || second === undefined : st[1][2] !== 'defineProperty' || third === undefined)) return null
+  const each = !many ? [[literalString(second), third]]
+    : (descriptorProps(second) ?? []).map(p => Array.isArray(p) && p[0] === ':' ? [typeof p[1] === 'string' ? p[1] : literalString(p[1]), p[2]] : [null, null])
+  const members = each.map(([key, descriptor]) => key ? described(key, descriptor) : null)
+  return members.length && !members.includes(null) ? { to, members } : null
 }
 
 /** An object literal's entries as a class's members, and as the stores of what is no function; null
@@ -174,11 +202,17 @@ const claimOf = (st, declared) => {
     const members = literalMembers(name, second, false)
     return members && members.items.length && !members.left.length ? { name, ...members } : null
   }
-  if (st[1][2] === 'defineProperty' && args.length === 3) {
-    const key = literalString(second), items = key && accessors(key, third)
-    return items ? { name, items, left: [] } : null
+  const defined = definitions(st)
+  if (!defined) return null
+  const items = [], left = []
+  let ctor = false
+  for (const { key, value, accessor } of defined.members) {
+    if (accessor) items.push(...accessor)
+    else if (key === 'constructor' && value === name) ctor = true
+    else if (fnValue(value)) items.push(method(key, value))
+    else left.push(withLoc(['=', ['.', ['.', name, 'prototype'], key], value], st))
   }
-  return null
+  return { name, items, left, ctor }
 }
 
 // ── The constructor's body ───────────────────────────────────────────────────
@@ -275,6 +309,48 @@ const derived = (name, base, list, isError, refuse) => {
   if (isError) { const at = out.findIndex(st => !isPrologue(st)); out.splice(at < 0 ? out.length : at, 0, ['()', 'super', null]); return out }
   return called ? out : refuse(JC.baseCallMissing)
 }
+
+// ── A prototype's name ───────────────────────────────────────────────────────
+
+const isDecl = (st) => Array.isArray(st) && (st[0] === 'let' || st[0] === 'const' || st[0] === 'var')
+const prototypeNamed = (d) => Array.isArray(d) && d[0] === '=' && typeof d[1] === 'string' && isProto(d[2]) && d[2][1] !== 'this'
+
+/**
+ * The statements of a list with each name one gives a prototype (`var proto = C.prototype; proto.m = function () { … }`)
+ * read as what it stands for: `C` a function or a class of the list, which nothing assigns and whose prototype nothing
+ * replaces from there on; both names declared once and bound to nothing else below, the prototype's written nowhere and
+ * in no list of exports.
+ */
+export function namedPrototypes(stmts) {
+  if (!stmts.some(st => isDecl(st) && st.some(prototypeNamed))) return stmts
+  const parts = stmts.map(declaration), owner = new Map()
+  parts.forEach((st, i) => { if (Array.isArray(st) && (st[0] === 'function' || st[0] === 'class') && typeof st[1] === 'string') owner.set(st[1], i) })
+  // (a function's or a class's own name aside: its parts are asked)
+  const bound = (st, name, own) => st !== null && binds(own ? [st[0], null, ...st.slice(2)] : st, name)
+  let out = stmts
+  stmts.forEach((st, at) => {
+    if (isDecl(st)) for (const [, name, [, cls]] of st.filter(prototypeNamed)) {
+      const it = (d) => prototypeNamed(d) && d[1] === name
+      if (!owner.has(cls) || stmts.some((s, i) => writes(s, cls) || i !== at && writes(s, name) || i > at && replacesPrototype(s, cls)) ||
+        parts.some((s, i) => bound(s, cls, i === owner.get(cls)) || i !== at && bound(s, name, false) || s === null && spells(stmts[i], name)) ||
+        st.some((d, i) => i > 0 && !it(d) && binds([st[0], d], name)) || st.filter(it).length > 1) continue
+      const read = { get: (k) => k === name ? ['.', cls, 'prototype'] : undefined, has: (k) => k === name }
+      out = out.flatMap(s => {
+        if (!Array.isArray(s) || !spells(s, name)) return [s]
+        const left = isDecl(s) ? withLoc(s.filter(d => !it(d)), s) : s
+        return left.length === 1 ? [] : [s[0] === 'export' ? withLoc(['export', rename(s[1], read)], s) : rename(left, read)]
+      })
+    }
+  })
+  return out
+}
+// The statement itself, or what an export declares; null for a form that names bindings alone (`export { a }`, an import).
+const declaration = (st) => !Array.isArray(st) || st[0] !== 'export' && st[0] !== 'default' && st[0] !== 'import' && st[0] !== 'from' ? st
+  : st[0] === 'export' && Array.isArray(st[1]) && (isDecl(st[1]) || st[1][0] === 'function' || st[1][0] === 'function*' || st[1][0] === 'async' || st[1][0] === 'class') ? st[1] : null
+const replacesPrototype = (st, cls) => some(st, n => MUTATE_OPS.has(n[0]) && isProto(n[1]) && n[1][1] === cls, { skipArrow: false })
+// (a pattern that spells the name may write it)
+const writes = (st, name) => some(st, n => (MUTATE_OPS.has(n[0]) || n[0] === 'of' || n[0] === 'in') &&
+  (n[1] === name || Array.isArray(n[1]) && (n[1][0] === '[]' || n[1][0] === '{}' || n[1][0] === '()') && spells(n[1], name)), { skipArrow: false })
 
 // ── The fold ─────────────────────────────────────────────────────────────────
 

@@ -60,7 +60,7 @@ export const JZIFY_CLASS_ERRORS = {
   overBuffer: 'a class over Buffer is not supported: `new` of one answers a Buffer in Node, no instance of the class, so none of its members are there; extend Uint8Array, or call Buffer\'s methods on a Buffer the class holds',
   superProp: '`super` property access is not supported: no class inheritance',
   prototypeStore: 'a store to a class\'s prototype names a member of the class only as a statement of the scope that declares the class, or of its static block, under a literal name that holds either functions or other values — move it there, or declare the member in the class',
-  prototypeRead: 'jz makes no prototype object: a method is read off one by its literal name (`C.prototype.m`, to call with a receiver, to keep or to pass on), `C` a class of a module\'s own statements, and nothing else is asked of it',
+  prototypeRead: 'the closed model of classes makes no prototype object: a member is stored on one and read off one by its literal name (`C.prototype.m = …`; `C.prototype.m`, to call with a receiver, to keep or to pass on), `C` a class of a module\'s own statements, and nothing else is asked of it',
   prototypeValue: 'the closed model of classes makes no prototype object of a value that may be any function (`f.prototype`)',
   protoValue: 'the closed model of classes makes no prototype object to read or to set (`__proto__`)',
   newOrdinary: '`new` of an ordinary function makes an instance the closed model of classes has no layout of: write it as a class',

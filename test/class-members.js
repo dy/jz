@@ -742,8 +742,8 @@ test('class members: a descriptor handed to defineProperty is read as it stores 
 
 // `C.prototype.m` is the method as a function of its receiver (ECMA-262 15.7.14 defines a class's
 // methods on its prototype object, 10.2.1 binds `this` as the call gives it). It read `undefined`
-// with no word of it: `typeof` said so, `.call` threw. jz makes no prototype object, so what is no
-// read of a method by name is refused (jzify/classes.js prototypeOf).
+// with no word of it: `typeof` said so, `.call` threw. The closed model makes no prototype object, so
+// it hands on a program that asks for more than a method by its name (jzify/transform.js `member`).
 const PROTO_A = `class A { x = 1; m(a, b) { return this.x + a } n(a = 7, ...r) { return this.x + a + r.length } self() { return this } args() { return arguments.length }
     *g(n) { for (let i = 0; i < n; i++) yield this.x + i } p({ a, b = 2 }, [c]) { return this.x + a + b + c } }
   class B extends A { x = 3; m(a) { return A.prototype.m.call(this, a) * 10 } own() { return B.prototype.m.call(this, 1) + this.x } }`
@@ -791,10 +791,9 @@ test('classes: a method called off the prototype with its receiver is a direct c
   ok(!/call_indirect|__closure_call|__dyn_get|\$__own(?:host)?_/.test(funcWat(wat, 'f')), 'no table call and no read by name')
 })
 
-// As a value a prototype is an empty object: a class body's methods are not enumerable (ECMA-262 15.7.14
-// DefineMethodProperty with enumerable false), so what enumerates one, or defines on it what jz has no use
-// for, answers as in JavaScript.
-test('classes: a prototype handed on as a value is an empty object', () => agrees([
+// What enumerates a prototype, or defines on it, answers as in JavaScript: a class body's methods are not enumerable
+// (ECMA-262 15.7.14 DefineMethodProperty with enumerable false). It was an empty object to whatever it was handed to.
+test('classes: a prototype handed on as a value is the object the methods are on', () => agrees([
   ['enumerated', `class A { static s = 1; m() {} get g() { return 1 } } class B extends A { n() {} }
     export let f = () => { let k = 0; for (const x in B.prototype) k++; const K = A
       return [Object.keys(A.prototype).length, Object.values(B.prototype).length, Object.entries(K.prototype).length, Object.keys({ ...A.prototype }).length, k, typeof A.prototype, JSON.stringify(A.prototype)] }`],
@@ -806,6 +805,10 @@ test('classes: a prototype handed on as a value is an empty object', () => agree
     class A { constructor() { this.x = 3; for (const k of Object.getOwnPropertyNames(A.prototype)) if (k !== 'constructor') this[k] = this[k].bind(this) } m() { return this.x } }
     decorate([(t, k) => { seen.push(typeof t, k) }], A.prototype, 'm')
     export let f = () => { const g = new A().m; return [seen.join(), g()] }`],
+  ['by an `Object` of the program\'s own', `let n = 0; const Object = { assign(to, from) { n++; return from }, defineProperty(to, key) { n += 10; return key } }
+    class A { m() { return 1 } } function B() {} B.prototype.m = function () { return 2 }
+    Object.assign(A.prototype, { m() { return 3 } }); Object.defineProperty(A.prototype, 'm', { value() { return 4 } }); Object.defineProperty(B.prototype, 'm', { value() { return 5 } })
+    export let f = () => [n, new A().m(), new B().m()].join()`],
 ]))
 
 const ASKED = 'class A { m() { return 2 } get g() { return 1 } } '

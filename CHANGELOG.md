@@ -89,6 +89,9 @@
 - `instanceof` tells the instances of a class declared in a method, a getter, a constructor, a static block, a generator or an async function, and of one a parameter holds; the answer was false.
 - A name a method, an accessor, a constructor, a field's arrow or an async function declares or takes is that function's when a builtin has it too: `run(Promise) { return Promise.resolve(5) }` answered with a promise of the language's.
 - A caught value, and the parameter of an arrow, around a body of one statement, are themselves when a builtin has their name: `catch (Symbol) { r = Symbol(5) }` made a symbol, `catch (Map) { r = Map(5) }` threw in a program with generators.
+- A prototype handed on is the object it is: `Object.create(C.prototype)`, a decorator's or a mixin's target, `Object.assign(C.prototype, parts)`. It was an empty object, and what was stored on it was lost.
+- `const p = C.prototype; p.m = function () { … }` and a descriptor written out (`Object.defineProperty(C.prototype, 'k', { get() { … } })`) give the class its member; both were lost.
+- The last definition of a class's member is the member: a getter beside a method of its name trapped in a class of a function, and `static get v` ahead of `static v()` threw.
 - `warnings` names the expression that has a program compiled with its prototypes as objects, slower and several times larger, and what to write instead (`open-model`).
 - `arguments` in a getter or a setter is that call's own; it was the enclosing function's. `{ arguments }` and `{ [arguments[0]]: 1 }` compile.
 - What a getter, a setter or a generator of an object literal stores to its `this` is no field of the class whose constructor makes the literal, and its `super` is not that class's base.

@@ -12,15 +12,33 @@ import { keyName } from '../src/function.js'
 import { ctx, err, here, warn } from '../src/ctx.js'
 import { usesArguments } from './arguments.js'
 import { FN_BOUNDARY_OPS, isAccessor } from './generators.js'
+import { definitions } from './es5.js'
 import { usesThis, renameThis } from '../src/prepare/rename.js'
 import { MAX_CLOSURE_ARITY } from '../src/ir.js'
 import { JZIFY_CLASS_ERRORS } from '../src/op-policy.js'
 import { TYPED_BYTES, TYPED_CTORS } from '../src/std/typed.js'
 import { NODE_BUFFER } from '../src/std/index.js'
 
-/** A class body's members, as parsed. */
-export const classBodyItems = (body) =>
-  body == null ? [] : Array.isArray(body) && body[0] === ';' ? body.slice(1) : [body]
+/**
+ * A class body's members in order, each once: the last definition of a name is the member, defined over those before it
+ * (ECMA-262 15.7.14), and a getter and a setter with no method of the name between them are the halves of one accessor.
+ */
+export const classBodyItems = (body, constStrings) => {
+  const items = body == null ? [] : Array.isArray(body) && body[0] === ';' ? body.slice(1) : [body]
+  const later = new Map(), out = []   // placement + name → what stands after: 'value', 'get', 'set' or 'both'
+  for (let i = items.length; i--;) {
+    const it = items[i], m = Array.isArray(it) && it[0] === 'static' ? it[1] : it
+    const part = !Array.isArray(m) ? null : m[0] === ':' || m[4] === PROTO_DATA || m[4] === PROTO_LIVE ? 'value' : isAccessor(m) ? m[0] : null
+    const name = part && constStringKey(m[1], constStrings)
+    if (name != null && name !== 'constructor') {
+      const key = (m === it ? '.' : 'static.') + name, over = later.get(key), half = part !== 'value' && over !== 'value' && over !== 'both' && over !== part
+      later.set(key, part === 'value' || !over ? part : half ? 'both' : over)
+      if (over && !half) continue
+    }
+    out.push(it)
+  }
+  return out.reverse()
+}
 
 /** The text of a string literal, null for any other node. */
 export function literalStringKey(node) {
@@ -722,15 +740,7 @@ function lowerStruct({ name, heritage, base, nativeCollection, typed, species, c
     entry.methods.delete(prop + ACCESSOR_GET)
     entry.methods.delete(prop + ACCESSOR_SET)
   }
-  for (const [mname] of methods) {
-    if (mname.endsWith(ACCESSOR_GET) || mname.endsWith(ACCESSOR_SET))
-      entry.methods.delete(mname.slice(0, -ACCESSOR_GET.length))
-    else {
-      entry.methods.delete(mname + ACCESSOR_GET)
-      entry.methods.delete(mname + ACCESSOR_SET)
-    }
-    entry.methods.set(mname, methodFn(cls, mname))
-  }
+  for (const [mname] of methods) entry.methods.set(mname, methodFn(cls, mname))
   // A prototype's data property, which a store on an instance shadows: a collection's instance holds it itself (below),
   // so no function of the class answers it; a typed array's is asked ahead of it (compile/typed-classes.js).
   if (nativeCollection || typed) {
@@ -928,7 +938,7 @@ function lowerClass(name, heritage, body, hoists, trailers) {
     keyDecls.push(['let', ['=', t, ['()', T + 'key', transform(node[1])]]])
     return { computed: t }
   }
-  const items = classBodyItems(normalizeClassIdioms(body, typeof heritage === 'string' ? heritage : null))
+  const items = classBodyItems(normalizeClassIdioms(body, typeof heritage === 'string' ? heritage : null), constStrings)
   for (let ix = 0; ix < items.length; ix++) {
     const it = items[ix]
     if (typeof it === 'string') { fields.push([it, null]); continue }   // bare `x;`
@@ -1015,18 +1025,16 @@ function lowerClass(name, heritage, body, hoists, trailers) {
   }
   const base = typeof heritage === 'string' ? resolveClass(heritage) : null
   if (base?.factory === NODE_BUFFER) jzifyError(JC.overBuffer)
-  // A property the class's members leave a getter without a setter (the last
-  // member of the name defines it, a method replacing an accessor whole),
-  // where the program stores into its name and no field of the instance
-  // holds it: the store throws, as one to a getter-only property does in
+  // A property the class's members leave a getter without a setter, where the
+  // program stores into its name and no field of the instance holds it:
+  // the store throws, as one to a getter-only property does in
   // strict code (a setter of its own that throws, which the store's dispatch
   // finds as any setter). A prototype's data property, folded to a getter
   // (foldPrototypeStores), is one an instance's store shadows with its own.
   const descriptors = new Map()   // property → 'data' | the accessor's halves
   for (const [mname] of methods) if (typeof mname === 'string') {
     const half = mname.endsWith(ACCESSOR_GET) ? 'get' : mname.endsWith(ACCESSOR_SET) ? 'set' : null
-    const prop = half ? mname.slice(0, -ACCESSOR_GET.length) : mname, now = descriptors.get(prop)
-    const was = typeof now === 'object' ? now : null
+    const prop = half ? mname.slice(0, -ACCESSOR_GET.length) : mname, was = descriptors.get(prop)
     descriptors.set(prop, !half ? 'data' : { get: half === 'get' ? !dataGetters.has(mname) : was?.get ?? false, set: half === 'set' || (was?.set ?? false) })
   }
   for (const [prop, d] of descriptors) if (typeof d === 'object' && d.get && !d.set && written(prop) &&
@@ -1310,14 +1318,16 @@ const PROTO_LIVE = CLASS_T + 'live'
 // `C.prototype.p = v` on a class `C` of the scope, in a static block of `C`
 // (`this.prototype.p` there) or among the scope's statements, with
 // `Object.assign(C.prototype, {…})` as its batch form, names a member of the
-// class. A function is a method. Any other value is a property every instance
-// reads until it stores its own: a getter of the class. A literal stored once
+// class, as does `Object.defineProperty(C.prototype, 'p', {…})` with its
+// descriptor written out, which may give an accessor. A function is a method.
+// Any other value is a property every instance reads until it stores its own:
+// a getter of the class. A literal stored once
 // as the class is defined (in its static block, or in the statements right
 // after its declaration) is the getter's result; any other value lives in a
 // binding of the scope, assigned where the store stood. A name stored both as
-// a function and as a value keeps its stores, as does a function stored again
-// once an instance may exist, and a class the scope reassigns or whose
-// prototype it replaces whole.
+// a function and as a value keeps its stores, as does one given an accessor and
+// anything else, a function stored again once an instance may exist, and a
+// class the scope reassigns or whose prototype it replaces whole.
 export function foldPrototypeStores(stmts) {
   const declOf = (st) => !Array.isArray(st) ? null : st[0] === 'class' && typeof st[1] === 'string' ? st
     : st[0] === 'export' || st[0] === 'default' ? declOf(st[1]) : null
@@ -1330,15 +1340,21 @@ export function foldPrototypeStores(stmts) {
   const isBlock = (it) => Array.isArray(it) && it[0] === 'static' && Array.isArray(it[1]) && it[1][0] === '{}'
   const owner = (n, self) => !Array.isArray(n) || n[0] !== '.' || n[2] !== 'prototype' || typeof n[1] !== 'string' ? null
     : n[1] === 'this' ? self : declared.has(n[1]) ? n[1] : null
-  // The members a statement stores on a prototype: { cls, props: [[name, value], …] }, or null.
+  // The members a statement stores on a prototype: { cls, props: [[name, value, accessor], …] }, or null. (One defined
+  // for `for…in` to list is left to the prototype itself.)
   const storesOf = (st, self) => {
     if (!Array.isArray(st)) return null
     if (st[0] === '=' && Array.isArray(st[1]) && st[1][0] === '.' && typeof st[1][2] === 'string') {
       const cls = owner(st[1][1], self)
       return cls ? { cls, props: [[st[1][2], lent(st[2])]] } : null
     }
-    if (st[0] !== '()' || !Array.isArray(st[1]) || st[1][0] !== '.' || st[1][1] !== 'Object' || st[1][2] !== 'assign') return null
+    if (st[0] !== '()' || !Array.isArray(st[1]) || st[1][0] !== '.' || st[1][1] !== 'Object') return null
+    const defined = definitions(st), of = defined && owner(defined.to, self)
+    if (of) return defined.members.every(m => m.listed === false)
+      ? { cls: of, props: defined.members.filter(m => m.key !== 'constructor' || m.value !== of).map(m => [m.key, m.accessor ? null : lent(m.value), m.accessor]) } : null
     const args = Array.isArray(st[2]) && st[2][0] === ',' ? st[2].slice(1) : [st[2]]
+    if (st[1][2] === 'freeze' && args.length === 1 && owner(args[0], self)) return { cls: owner(args[0], self), props: [] }   // (as `Object.freeze` of anything does)
+    if (st[1][2] !== 'assign') return null
     const cls = args.length === 2 ? owner(args[0], self) : null
     if (!cls || !Array.isArray(args[1]) || args[1][0] !== '{}') return null
     const props = objectLiteralEntries(args[1].slice(1)).map(p => typeof p === 'string' ? [p, p]
@@ -1367,15 +1383,20 @@ export function foldPrototypeStores(stmts) {
 
   // Every store of a name, in order; `early` where no instance precedes it: from the class's declaration on, only
   // declarations, constants and other such stores.
-  const stores = new Map()   // class → name → [{ value, early }]
-  const note = (cls, name, value, early) => {
+  const stores = new Map()   // class → name → [{ value, accessor, early }]
+  const note = (cls, name, value, accessor, early) => {
     let byName = stores.get(cls)
     if (!byName) stores.set(cls, byName = new Map())
     let l = byName.get(name)
     if (!l) byName.set(name, l = [])
-    l.push({ value, early })
+    l.push({ value, accessor, early })
   }
-  const noteAll = (st, self, early) => { const f = storesOf(st, self); if (f) for (const [n, v] of f.props) note(f.cls, n, v, early.has(f.cls)); return f }
+  let any = false
+  const noteAll = (st, self, early) => {
+    const f = storesOf(st, self)
+    if (f) { any = true; for (const [n, v, accessor] of f.props) note(f.cls, n, v, accessor, early.has(f.cls)) }
+    return f
+  }
   const plain = (v) => isLiteral(v) || Array.isArray(v) && (v[0] === 'function' || v[0] === '=>')
   const inert = (st) => !Array.isArray(st) || st[0] == null || st[0] === 'function' || (st[0] === 'export' || st[0] === 'default') && inert(st[1]) ||
     (st[0] === 'let' || st[0] === 'const' || st[0] === 'var') && st.every((d, i) => i === 0 || typeof d === 'string' || d[0] === '=' && typeof d[1] === 'string' && plain(d[2]))
@@ -1389,10 +1410,10 @@ export function foldPrototypeStores(stmts) {
       for (const it of list(c[3])) if (isBlock(it)) for (const s of list(it[1][1])) noteAll(s, declared.has(c[1]) ? c[1] : null, fresh)
     } else if (!noteAll(st, null, fresh) && !inert(st)) fresh.clear()
   }
-  if (!stores.size) return stmts
+  if (!any) return stmts
 
   const anon = (v) => v[0] === 'async' ? ['async', anon(v[1])] : [v[0], null, v[2], v[3]]
-  const kindOf = (l) => l.every(s => isFn(s.value)) ? (l.length === 1 || l.every(s => s.early) ? 'method' : null) : l.some(s => isFn(s.value)) ? null
+  const kindOf = (l) => l.some(s => s.accessor) ? (l.length === 1 ? 'accessor' : null) : l.every(s => isFn(s.value)) ? (l.length === 1 || l.every(s => s.early) ? 'method' : null) : l.some(s => isFn(s.value)) ? null
     : l.length === 1 && l[0].early && isLiteral(l[0].value) ? 'literal' : 'binding'
   const kind = (cls, name) => { const l = stores.get(cls)?.get(name); return l ? kindOf(l) : null }
   const binding = (cls, name) => cls + CLASS_T + 'proto' + CLASS_T + name
@@ -1407,28 +1428,24 @@ export function foldPrototypeStores(stmts) {
       if (k === 'binding') out.push(['=', binding(f.cls, p[0]), p[1]])
       else if (k == null) left.push(p)
     }
-    if (left.length === f.props.length) return [st]
+    if (left.length && (left.length === f.props.length || left.some(p => p[2]))) return [st]
     if (left.length) out.push(['()', ['.', 'Object', 'assign'], [',', ['.', f.cls, 'prototype'],
       ['{}', left.length === 1 ? [':', left[0][0], left[0][1]] : [',', ...left.map(p => [':', p[0], p[1]])]]]])
     return out
   }
   const bindings = []
   const withMembers = (c) => {
-    const byName = stores.get(c[1])
     const items = []
     for (const it of list(c[3])) {
-      if (isBlock(it)) {
-        const rest = list(it[1][1]).flatMap(s => folded(s, declared.has(c[1]) ? c[1] : null))
-        if (rest.length) items.push(['static', ['{}', rest.length === 1 ? rest[0] : [';', ...rest]]])
-        continue
-      }
-      // a member of the class a prototype store replaces
-      const name = Array.isArray(it) && (it[0] === 'get' || it[0] === 'set' || it[0] === ':' && isFn(it[2])) && typeof it[1] === 'string' ? it[1] : null
-      if (name == null || !byName?.has(name) || kind(c[1], name) == null) items.push(it)
+      if (!isBlock(it)) { items.push(it); continue }
+      const rest = list(it[1][1]).flatMap(s => folded(s, declared.has(c[1]) ? c[1] : null))
+      if (rest.length) items.push(['static', ['{}', rest.length === 1 ? rest[0] : [';', ...rest]]])
     }
-    for (const [name, l] of byName ?? []) {
+    // (each stands in place of what the class's text gave its name: classBodyItems)
+    for (const [name, l] of stores.get(c[1]) ?? []) {
       const k = kindOf(l)
-      if (k === 'method') items.push([':', name, anon(l[l.length - 1].value)])
+      if (k === 'accessor') items.push(...l[0].accessor)
+      else if (k === 'method') items.push([':', name, anon(l[l.length - 1].value)])
       else if (k === 'literal') items.push(['get', name, null, ['return', l[0].value], PROTO_DATA])
       else if (k === 'binding') {
         bindings.push(binding(c[1], name))

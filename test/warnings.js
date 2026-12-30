@@ -503,8 +503,8 @@ test('warnings: open-model names what has a program compiled with its prototypes
     ['export let f = (n) => {\n  class P { constructor(x) { this.x = x } }\n  return new P(n) instanceof P\n}', [3, 19], /instanceof/],
     ['function P(x) { this.x = x }\nconst cs = [P]\nexport let f = (n) => new cs[0](n).x', [3, 23], /what `new` constructs where a variable holds it/],
     ['const mk = () => { class P { constructor(x) { this.x = x } } return P }\nconst R = mk(), Q = mk()\nexport let f = () => {\n  return [new R(5) instanceof R, new R(5) instanceof Q].join() }', [4, 20], /by a value that holds the class/],
-    ["class A { get v() { return 3 } }\nexport let f = () =>\n   typeof Object.getOwnPropertyDescriptor(A.prototype, 'v').get", [3, 42], /getters and setters/],
-    ["import { g } from './lib/dep.js'\nexport let f = () => g()", ['./lib/dep.js', 2, 28], /makes no prototype object/, { './lib/dep.js': "class A { m() { return 1 } }\nexport const g = () => 'm' in A.prototype" }],
+    ["const o = { get v() { return 3 } }\nexport let f = () =>\n   typeof Object.getOwnPropertyDescriptor(o, 'v').get", [3, 42], /getters and setters/],
+    ["import { g } from './lib/dep.js'\nexport let f = () => g()", ['./lib/dep.js', 2, 32], /makes no prototype object/, { './lib/dep.js': "class A { m() { return 1 } }\nexport const g = () => 'm' in A.prototype" }],
   ]) {
     const [w, ...more] = told(src, { modules })
     is([w?.file, w?.line, w?.column].filter(v => v !== undefined), at, src)

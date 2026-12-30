@@ -433,7 +433,7 @@ const SETTLED = [
   [JC.newHeld, 'function P(x) { this.x = x }\nconst cs = [P];\nexport let f = () => new cs[0](5).x'],
   [JC.newHeld, 'function P(x) { this.x = x }\nconst mk = (K, v) => new K(v);\nexport let f = () => mk(P, 5).x'],
   [JC.testHeld, 'const mk = () => { class P { constructor(x) { this.x = x } } return P }\nconst R = mk(), Q = mk();\nexport let f = () => [new R(5) instanceof R, new R(5) instanceof Q].join()'],
-  [JC.describedAccessor, "class A { get v() { return 3 } }\nexport let f = () => typeof Object.getOwnPropertyDescriptor(A.prototype, 'v').get"],
+  [JC.describedAccessor, "class A { get v() { return 3 } }\nexport let f = () => typeof Object.getOwnPropertyDescriptor(new A(), 'v')"],
   [JC.describedAccessor, "const o = { get v() { return 3 } };\nexport let f = () => typeof Object.getOwnPropertyDescriptor(o, 'v').get"],
 ]
 const LAST = ['', 'async function later() { await 0; return 1 }\nexport let g = () => { later(); return 1 }\n', 'function* gen() { yield 1; yield 2 }\nexport let g = () => gen().map((x) => x + 1).toArray().join()\n']

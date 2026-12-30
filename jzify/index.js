@@ -20,7 +20,7 @@ import { createOpenModel } from './open-model.js'
 import { openBuiltins } from './open-builtins.js'
 import { dropAttributes } from './attributes.js'
 import { createClassLowering, foldPrototypeStores, classBodyItems, constStringKey } from './classes.js'
-import { bindReceivers, foldConstructors, linksPrototypes } from './es5.js'
+import { bindReceivers, foldConstructors, linksPrototypes, namedPrototypes } from './es5.js'
 import { hoistVars, prependDecls, readsValue } from './hoist-vars.js'
 import { settleVars } from './settle-vars.js'
 import { intoSteps } from './steps.js'
@@ -91,7 +91,7 @@ const isField = (name) => name.includes('.')
 const addClassMembers = (scope, name, body) => {
   const own = new Set(), proto = new Set(), other = new Set()
   let instance = true
-  for (const m of Array.isArray(body) && body[0] === ';' ? body.slice(1) : [body]) {
+  for (const m of classBodyItems(body, constStrings)) {
     if (!Array.isArray(m)) continue
     const stat = m[0] === 'static', e = stat ? m[1] : m
     if (!Array.isArray(e)) continue
@@ -110,7 +110,7 @@ const addClassMembers = (scope, name, body) => {
 // its heritage spells: code above a class in the text names its statics as code below it does.
 const addStatics = (scope, name, [, , base, body]) => {
   const own = new Set()
-  for (const m of classBodyItems(body)) {
+  for (const m of classBodyItems(body, constStrings)) {
     if (!Array.isArray(m)) continue
     const e = m[0] === 'static' ? m[1] : m[0] === '=' && Array.isArray(m[1]) && m[1][0] === 'static' ? m[1][1] : null
     const kind = Array.isArray(e) ? e[0] : null, key = constStringKey(kind === 'get' || kind === 'set' || kind === ':' ? e[1] : e, constStrings)
@@ -899,7 +899,7 @@ const foldClasses = (node, below = false) => {
   if (!Array.isArray(node) || node[0] == null || node[0] === 'str') return node
   const out = rewriteChildren(node, foldClasses, true)
   if (!below || out[0] !== ';') return out
-  const list = out.slice(1), stmts = foldPrototypeStores(foldConstructors(list))
+  const list = out.slice(1), stmts = foldPrototypeStores(foldConstructors(namedPrototypes(list)))
   if (stmts === list) return out
   const functions = new Set(), head = [], rest = []
   for (const st of list) if (Array.isArray(st) && st[0] === 'function' && st[1]) functions.add(st[1])
@@ -923,6 +923,20 @@ const callsClass = (ast) => {
   if (!both.length) return false
   const declared = declarationCounts(ast)
   return both.some(name => declared.get(name) === 2)   // (its scope and its own body, where the name stands too)
+}
+/** Whether the module names a prototype and calls an `Object` of its own by a member that gives a class its members where
+ *  it is the language's: read in the scope of each call. */
+const GIVES_MEMBERS = new Set(['assign', 'create', 'defineProperty', 'defineProperties', 'setPrototypeOf'])
+const givesMembers = (n) => n[0] === '.' && n[1] === 'Object' && GIVES_MEMBERS.has(n[2])
+const ownsObject = (ast) => {
+  if (!some(ast, givesMembers, { skipArrow: false }) || !some(ast, n => n[0] === '.' && n[2] === 'prototype', { skipArrow: false }) || !declarationCounts(ast).has('Object')) return false
+  builtinScopes = buildBuiltinScopes(ast)
+  const walk = (n) => {
+    if (!Array.isArray(n) || n[0] == null || n[0] === 'str') return false
+    const prior = enterBuiltinScope(n)
+    try { return givesMembers(n) ? scopeHasBuiltin(activeBuiltinScope, 'Object') : n.some((c, i) => i > 0 && walk(c)) } finally { leaveBuiltinScope(prior) }
+  }
+  return walk(ast)
 }
 
 export default function jzify(ast, { structs = true, importedBinding = null, std = false } = {}) {
@@ -985,8 +999,9 @@ export default function jzify(ast, { structs = true, importedBinding = null, std
   // a linked body calls once among them (src/prepare/run-once.js)
   ast = runOnce(linkCommonJS(ast))
   if (!open && !std && callsClass(ast)) outside(JC.classCalled)
+  if (!open && !std && ownsObject(ast)) outside(JC.prototypeRead)
   if (!open) ast = foldClasses(ast)
-  if (!open && Array.isArray(ast) && ast[0] === ';') ast = [';', ...foldConstructors(ast.slice(1))]
+  if (!open && Array.isArray(ast) && ast[0] === ';') ast = [';', ...foldConstructors(namedPrototypes(ast.slice(1)))]
   if (!open && Array.isArray(ast)) { const stmts = foldPrototypeStores(ast[0] === ';' ? ast.slice(1) : [ast]); ast = stmts.length === 1 ? stmts[0] : [';', ...stmts] }
   ;({ ast, direct: directAsync } = splitDirectAsync(ast, (t) => names.genTemp(t), declarationCounts))
   builtinScopes = buildBuiltinScopes(ast)
