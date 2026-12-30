@@ -79,7 +79,7 @@ const call = (m, k, a) => {
  *  population saying what it ran. The sample is taken before the programs are joined, so a
  *  population joined in chunks compiles fewer of them.
  */
-export function population(label, all, { configs, own = [], chunk = Infinity }) {
+export function population(label, all, { configs, own = [], chunk = Infinity, opts = {} }) {
   const progs = sample(all, label)
   const names = new RegExp(`\\b(${['f', 'pre', 'g', ...own].join('|')})\\b`, 'g')
   let checks = 0
@@ -89,7 +89,7 @@ export function population(label, all, { configs, own = [], chunk = Infinity }) 
     const want = oracle(part.map((p, j) => (p.node ?? p.src).replace(names, `$1_${j}`)).join('\n'))
     const expected = part.map((p, j) => p.args.map(a => call(want, j, a)))
     for (const optimize of configs) {
-      const got = jz(src, { optimize }).exports
+      const got = jz(src, { ...opts, optimize }).exports
       part.forEach((p, j) => p.args.forEach((a, i) => {
         const r = call(got, j, a)
         checks++

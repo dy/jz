@@ -3,7 +3,7 @@
  * @module jzify/hoist-vars
  */
 
-import { rewriteChildren, withLoc } from '../src/ast.js'
+import { bodyAt, rewriteChildren, withLoc } from '../src/ast.js'
 
 // A `'[]'`-tagged node is ambiguous pre-prepare(): an array literal/destructure
 // pattern (`[a, b]` → `['[]', commaSeqOrSingleElem]`, length ≤ 2 — empty `[]`
@@ -56,17 +56,11 @@ export function hoistVars(node, names) { return withLoc(hoistVarsNode(node, name
 function hoistVarsNode(node, names) {
   if (node == null || !Array.isArray(node)) return node
   const op = node[0]
-  if (op === 'function' || op === 'function*') {
-    const inner = new Set()
-    let body = hoistVars(node[3], inner)
-    if (inner.size) body = prependDecls(body, inner)
-    return body === node[3] ? node : [op, node[1], node[2], body]
-  }
-  if (op === '=>') {
-    const inner = new Set()
-    let body = hoistVars(node[2], inner)
-    if (inner.size) body = prependDecls(body, inner)
-    return body === node[2] ? node : ['=>', node[1], body]
+  const own = bodyAt(node)
+  if (own) {
+    const inner = new Set(), out = node.map((part, i) => i === 0 ? part : hoistVars(part, i === own ? inner : names))
+    if (inner.size) out[own] = prependDecls(out[own], inner)
+    return out.every((part, i) => part === node[i]) ? node : out
   }
   if (op === 'in' || op === 'of') {
     let lhs = node[1]

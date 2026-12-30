@@ -82,6 +82,10 @@
 - A fraction or NaN past a guard (`if (j >= 0 && j < n) a[j]`, `if (j < 0 || j >= n) return`) names no element: over a plain array the read took the word ahead of the elements.
 - A key that is a sum (`a[x + 1]`) is tested as the sum: rounding makes one whole where `x` is a fraction, and the element was missed.
 - A function called in place inside a generator, a getter or a setter reads that function's names, not a module's binding of the same name.
+- A getter's or a setter's `var` is its own, and so are a static block's and those of a function in a parameter's default: `get v() { var s = this.k; s++; return s }` wrote the `s` of the function around it.
+- What a static block declares is its own: a `const` in one was refused where the module had one of its name, a `let` or a function stored over it. A labelled block that is all of a static block or of a constructor compiles.
+- `arguments` in a getter or a setter is that call's own; it was the enclosing function's. `{ arguments }` and `{ [arguments[0]]: 1 }` compile.
+- What a getter, a setter or a generator of an object literal stores to its `this` is no field of the class whose constructor makes the literal, and its `super` is not that class's base.
 - `parseInt` of a number reads its text in the radix asked (`parseInt(10, 2)` was 10 for 2); of an array, `null` or `undefined`, its string.
 - An argument after a spread is the parameter its place in the whole list names: `f(...[x, 700], 3)` of `(a, b) => (b | 0) + a` answered 4 for 701, by every way to call a function of the program.
 - A small function that calls itself runs two levels of its recursion or more in one call, wherever its calls stand (two under an add, a statement, a condition, a loop's body), the calls it sums adding into one local: bench/treesum takes 0.68 to 0.77 of its time on x64. A deep recursion reaches deeper before the stack ends.

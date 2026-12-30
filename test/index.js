@@ -386,6 +386,7 @@ const TESTS = [
   'row-shapes-population',
   'accessor-reach-population',
   'run-ways-population',
+  'scopes-population',
   'implicit-code-population',
   'bigint-values-population',
   'bigint-carriers-population',

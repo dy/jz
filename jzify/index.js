@@ -27,7 +27,7 @@ import { intoSteps } from './steps.js'
 import { renameThis, receiverless, usesThis } from '../src/prepare/rename.js'
 import { createArgumentsLowering } from './arguments.js'
 import { HELD, MAKER, createTransform, bindGenerators } from './transform.js'
-import { createGeneratorLowering, closesOnReturn } from './generators.js'
+import { createGeneratorLowering, closesOnReturn, FN_BOUNDARY_OPS } from './generators.js'
 import { isResourceDecl } from './using.js'
 import { ACCESSOR_GET, ACCESSOR_SET, alwaysReturns, collectParamNames, extractParams, literalString, MUTATE_OPS, REFS_IN_EXPR, refsName, some, withLoc } from '../src/ast.js'
 import { ctx, err } from '../src/ctx.js'
@@ -129,7 +129,7 @@ const declaresStatic = (name, slot, imported, from = activeBuiltinScope, depth =
 }
 // A function body's `return` of a value, nested functions aside.
 const returnsValue = (n) => {
-  if (!Array.isArray(n) || n[0] === '=>' || n[0] === 'function' || n[0] === 'function*' || n[0] === 'class') return false
+  if (!Array.isArray(n) || FN_BOUNDARY_OPS.has(n[0])) return false
   if (n[0] === 'return' && n[1] != null) return true
   for (let i = 1; i < n.length; i++) if (returnsValue(n[i])) return true
   return false
@@ -486,7 +486,7 @@ bindTransform(transform)
 const openModel = createOpenModel({ genTemp: (t) => names.genTemp(t), enterScope: enterBuiltinScope, leaveScope: leaveBuiltinScope, isBound: (name) => scopeHasBuiltin(activeBuiltinScope, name) })
 
 const constStrings = new Map()
-;({ receiving, lowerClass, lowerObjectLiteralThis, lowerObjectLiteralAccessors, classBrand, namesClass, classStaticAccessor, prototypeOf, prototypeMember, prototypeReads, resetClasses } = createClassLowering({ transform, names, JC, constStrings, atModuleScope, aliasOf, lowerArguments, shadowsBuiltin: shadowsJzifyBuiltin, classBindingScope, readsConstructor: () => ctorUse.on, inherits: (name) => inherits(name), storedOn: (name) => census.receivers.has(name), written: (prop) => census.stored.has(prop), declaresStatic, declaredClass, reassigned: (name) => census.names.has(name) }))
+;({ receiving, lowerClass, lowerObjectLiteralThis, lowerObjectLiteralAccessors, classBrand, namesClass, classStaticAccessor, prototypeOf, prototypeMember, prototypeReads, resetClasses } = createClassLowering({ transform, transformStatement, names, JC, constStrings, atModuleScope, aliasOf, lowerArguments, shadowsBuiltin: shadowsJzifyBuiltin, classBindingScope, readsConstructor: () => ctorUse.on, inherits: (name) => inherits(name), storedOn: (name) => census.receivers.has(name), written: (prop) => census.stored.has(prop), declaresStatic, declaredClass, reassigned: (name) => census.names.has(name) }))
 const generatorNames = new Set()
 // the ones whose return() runs code (closesOnReturn): loops over them close
 const generatorCloses = new Set()

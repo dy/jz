@@ -1,4 +1,4 @@
-import { ASSIGN_OPS, some, regexGroups } from './ast.js'
+import { ASSIGN_OPS, paramsAt, some, regexGroups } from './ast.js'
 import { ctx, err } from './ctx.js'
 import { asciiPart, isSpace, lineEnd } from './unicode.js'
 
@@ -1057,7 +1057,7 @@ const declaration = node => {
 const collectVarNames = (node, out, scopeKind, direct = true) => {
   if (!isNode(node)) return
   const op = node[0]
-  if (op === '=>' || op === 'function' || op === 'function*' || op === 'class') return
+  if (paramsAt(op) || op === 'class') return
   if (op === 'async' && isNode(node[1]) && (node[1][0] === 'function' || node[1][0] === 'function*')) return
   const d = declaration(node)
   if (d && d[D_TYPE] === 'var') for (const name of d[D_NAMES]) out.push(name)
@@ -2085,7 +2085,8 @@ export function validateEarlyErrors(ast, source, sourceType = 'jz', sourceBase =
                 key[0] === 'bigint' || key[0] === 'nan' || key[0] === '[]' && key.length === 2)))
               fail('invalid object property name: use a literal name or a bracketed expression')
           }
-          if (typeof item === 'string') checkBindingName(item, cx)
+          // (a shorthand is a reference: strict code reads `arguments` and `eval` by one, and binds neither)
+          if (typeof item === 'string' && item !== 'arguments' && item !== 'eval') checkBindingName(item, cx)
           walk(item, cx)
         }
       }

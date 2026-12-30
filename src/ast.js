@@ -624,6 +624,18 @@ const isArrowNode = node => node[0] === '=>'
 /** A node that opens a function body: a declaration, an arrow, or a class. */
 export const isFunctionNode = node => Array.isArray(node) && (node[0] === 'function' || node[0] === '=>' || node[0] === 'class')
 
+/** Where a function's parameters stand in its node as the source spells it, its body behind them; 0 for any other node.
+ *  An accessor is a function, `['get', key, params, body]`. What stands ahead of the parameters, an accessor's computed
+ *  key, is the enclosing code's. */
+export const paramsAt = (op) => op === '=>' ? 1 : op === 'function' || op === 'function*' || op === 'get' || op === 'set' ? 2 : 0
+/** Where the body stands whose `var`s are its own: a function's, or a class's static block's, `['static', ['{}', …]]`
+ *  (ECMA-262 EvaluateClassStaticBlockBody); 0 for any other node. */
+export const bodyAt = (node) => paramsAt(node[0]) ? paramsAt(node[0]) + 1 : node[0] === 'static' && Array.isArray(node[1]) && node[1][0] === '{}' ? 1 : 0
+/** Whether the code in it has a receiver of its own, an `arguments`, a `super`, a `new.target`: a function but an arrow, a class. */
+export const ownsReceiver = (op) => op === 'class' || paramsAt(op) === 2
+/** Such a node with `visit` over the enclosing code's part of it, an accessor's computed key; the node itself where it has none. */
+export const overKey = (node, visit) => Array.isArray(node[1]) ? [node[0], visit(node[1]), ...node.slice(2)] : node
+
 /** Options: `boundary(node)` names the nodes whose children are not searched;
  *  without it, `skipArrow` (default true) stops at `=>` bodies. */
 export function some(node, pred, opts) {

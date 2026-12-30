@@ -7,11 +7,11 @@
  * @module jzify/classes
  */
 
-import { BUILTIN_MEMBER, CLASS_OF, extractParams, objectLiteralEntries, blockStmts, stmtList, refsName, REFS_IN_EXPR, ACCESSOR_GET, ACCESSOR_SET, BIND, MUTATE_OPS, BRAND, CLASS_T, STATIC_BASE, T, withLoc, cloneNode, collectParamNames, collectAllBoundNames } from '../src/ast.js'
+import { BUILTIN_MEMBER, CLASS_OF, extractParams, objectLiteralEntries, blockStmts, stmtList, refsName, REFS_IN_EXPR, ACCESSOR_GET, ACCESSOR_SET, BIND, MUTATE_OPS, BRAND, CLASS_T, STATIC_BASE, T, withLoc, cloneNode, collectParamNames, collectAllBoundNames, overKey, ownsReceiver } from '../src/ast.js'
 import { keyName } from '../src/function.js'
 import { ctx, err, here, warn } from '../src/ctx.js'
 import { usesArguments } from './arguments.js'
-import { isAccessor } from './generators.js'
+import { FN_BOUNDARY_OPS, isAccessor } from './generators.js'
 import { usesThis, renameThis } from '../src/prepare/rename.js'
 import { MAX_CLOSURE_ARITY } from '../src/ir.js'
 import { JZIFY_CLASS_ERRORS } from '../src/op-policy.js'
@@ -42,7 +42,7 @@ export function constStringKey(node, constStrings) {
   return null
 }
 
-export function createClassLowering({ transform, names, JC, constStrings, atModuleScope, aliasOf, lowerArguments, readsConstructor, inherits, storedOn, written, shadowsBuiltin, classBindingScope, declaresStatic, declaredClass, reassigned }) {
+export function createClassLowering({ transform, transformStatement, names, JC, constStrings, atModuleScope, aliasOf, lowerArguments, readsConstructor, inherits, storedOn, written, shadowsBuiltin, classBindingScope, declaresStatic, declaredClass, reassigned }) {
 // === class lowering ===
 //
 // A class is lowered to a factory arrow. Instance state is a plain object;
@@ -94,6 +94,15 @@ const passedOn = (takes) => takes.counts ? [['...', names.classSuperArg(0)]] : A
 const arrowParams = params => Array.isArray(params) && params[0] === '()' ? params : ['()', params]
 const block = b => Array.isArray(b) && b[0] === '{}' ? b : ['{}', b]
 
+// The statements of a constructor's body or a static block, lowered: its braces are no object's, a label in them is a label.
+const bodyStmts = (body) => blockStmts(transformStatement(block(body))).filter(s => s != null)
+// A static block's run as the class is defined, among what the class is made by: in a block of their own where one
+// declares a name (ECMA-262 EvaluateClassStaticBlockBody evaluates them as a function's body).
+const staticBlock = (body) => {
+  const list = bodyStmts(body)
+  return list.some(s => Array.isArray(s) && (s[0] === 'let' || s[0] === 'const')) ? [['{}', [';', ...list]]] : list
+}
+
 // A member's function value: `m() {}` parses as `['function', null, params,
 // body]`, `*g() {}` as `function*`, `async` wrapping either (subscript
 // feature/accessor.js); `m: function () {}` spells the name `''`. A named
@@ -132,19 +141,18 @@ const bodyDefaults = (params, body) => {
 // A nested function's returns are its own, an object literal's accessor among them.
 // `noObject`: a value that is certainly none (nothing, the instance, a literal, or an
 // operator whose result is a primitive).
-const OWN_RETURN = new Set(['function', 'function*', 'class', '=>', 'get', 'set'])
 const LITERALS = new Set(['bool', 'nan', 'bigint'])
 const PRIMITIVE_OPS = new Set(['`', 'void', '!', 'typeof', 'delete', 'in', 'instanceof', '+', '-', '*', '/', '%', '**', '~', '&', '|', '^', '<<', '>>', '>>>', '<', '>', '<=', '>=', '==', '!=', '===', '!=='])
 const literal = (v) => Array.isArray(v) ? v[0] == null || LITERALS.has(v[0]) : v != null && typeof v !== 'string'
 const noObject = (v) => v == null || v === 'this' || literal(v) || Array.isArray(v) && PRIMITIVE_OPS.has(v[0])
-const mayReturnObject = (n) => Array.isArray(n) && !OWN_RETURN.has(n[0]) &&
+const mayReturnObject = (n) => Array.isArray(n) && !FN_BOUNDARY_OPS.has(n[0]) &&
   (n[0] === 'return' ? !noObject(n[1]) : n.some((c, i) => i > 0 && mayReturnObject(c)))
 
 // The instance fields a class makes, in the order its construction makes them: a field declared, or a name
 // assigned through `this` (by any assignment or update operator, by a pattern), each after its value, a call of
 // the class's own method or accessor where it stands; then those its other members assign. The shape declares
 // them all up front, so an instance whose constructor assigns `this.buf`, or leaves that to `this.reset()`, has
-// one shape, its keys in the order JS gives them. A nested `function` or `class` rebinds `this` and is not crossed.
+// one shape, its keys in the order JS gives them. What rebinds `this` is not crossed (ast.js ownsReceiver).
 function instanceFields(fields, ctorBody, methods) {
   const out = [], entered = new Set()
   const own = (n) => Array.isArray(n) && n[0] === '.' && n[1] === 'this' && typeof n[2] === 'string'
@@ -166,7 +174,7 @@ function instanceFields(fields, ctorBody, methods) {
   const walk = (n) => {
     if (!Array.isArray(n)) return
     const op = n[0]
-    if (op === 'function' || op === 'class') return
+    if (ownsReceiver(op)) return walk(n[1])   // (an accessor's computed key)
     if (MUTATE_OPS.has(op) || op === 'of') {
       if (op !== '=' && own(n[1])) enter(n[1][2] + ACCESSOR_GET)
       for (let i = 2; i < n.length; i++) walk(n[i])
@@ -256,7 +264,7 @@ function superMethodName(callee) {
 
 function collectSuperMethodCalls(node, out = new Set()) {
   if (!Array.isArray(node)) return out
-  if (node[0] === 'function' || node[0] === 'class') return out
+  if (ownsReceiver(node[0])) return collectSuperMethodCalls(node[1], out)
   if (node[0] === '()') {
     const name = superMethodName(node[1])
     if (name) out.add(name)
@@ -271,7 +279,7 @@ function collectSuperMethodCalls(node, out = new Set()) {
 function rewriteSuperMethodCalls(node, baseMethodVars, recv, callReceiver = false) { return withLoc(rewriteSuperMethodCallsNode(node, baseMethodVars, recv, callReceiver), node) }
 function rewriteSuperMethodCallsNode(node, baseMethodVars, recv, callReceiver) {
   if (!Array.isArray(node)) return node
-  if (node[0] === 'function' || node[0] === 'class') return node
+  if (ownsReceiver(node[0])) return overKey(node, (key) => rewriteSuperMethodCalls(key, baseMethodVars, recv, callReceiver))
   if (node[0] === '()') {
     const name = superMethodName(node[1])
     if (name) {
@@ -325,7 +333,7 @@ function forwardTo(fn, recv, params, argName) {
 function rewriteStaticSuper(node, baseRef, member) { return withLoc(rewriteStaticSuperNode(node, baseRef, member), node) }
 function rewriteStaticSuperNode(node, baseRef, member) {
   if (!Array.isArray(node)) return node
-  if (node[0] === 'function' || node[0] === 'function*' || node[0] === 'class') return node
+  if (ownsReceiver(node[0])) return overKey(node, (key) => rewriteStaticSuper(key, baseRef, member))
   const superKey = (n) => Array.isArray(n) && n[1] === 'super' ? n[0] === '.' ? n[2] : n[0] === '[]' ? literalStringKey(n[2]) : null : null
   if (MUTATE_OPS.has(node[0]) && Array.isArray(node[1]) && node[1][1] === 'super') jzifyError(JZIFY_CLASS_ERRORS.superProp)
   if (node[0] === '()' && superKey(node[1]) != null) {
@@ -679,7 +687,7 @@ const typedMaker = (typed, classed) => {
   return transform(['=>', ['()', [',', ...classed ? [t] : [], a, b, c]], ['new', ['()', typed, [',', a, b, c, ...classed ? [[CLASS_OF, t]] : []]]]])
 }
 // The constructor's body, each `return` of its own giving the instance (a value it names is no Object, `mayReturnObject`).
-const returning = (n, self) => !Array.isArray(n) || OWN_RETURN.has(n[0]) ? n
+const returning = (n, self) => !Array.isArray(n) || FN_BOUNDARY_OPS.has(n[0]) ? n
   : n[0] !== 'return' ? withLoc(n.map((c, i) => i ? returning(c, self) : c), n)
   : n[1] == null || literal(n[1]) ? withLoc(['return', self], n) : withLoc(['{}', [';', n[1], ['return', self]]], n)
 
@@ -861,13 +869,7 @@ function lowerStruct({ name, heritage, base, nativeCollection, typed, species, c
   for (const [sname, value, kind] of statics) {
     const accessor = kind === true && (sname.endsWith(ACCESSOR_GET) || sname.endsWith(ACCESSOR_SET))
     if (accessor) entry.staticAccessors.add(sname)
-    if (kind === 'block') {
-      let b = transform(renameThis(ownCode(value), cls))
-      if (Array.isArray(b) && b[0] === '{}') b = b[1]
-      if (Array.isArray(b) && b[0] === ';') trailers.push(...b.slice(1).filter(x => x != null))
-      else if (b != null) trailers.push(b)
-      continue
-    }
+    if (kind === 'block') { trailers.push(...staticBlock(renameThis(ownCode(value), cls))); continue }
     // A member that reads its receiver is also a function of it, for each
     // class deriving this one to call with itself (its own copy, its `super`);
     // the class's own member binds the class.
@@ -1228,17 +1230,14 @@ function lowerClass(name, heritage, body, hoists, trailers) {
     // Object it names, tested at run time.
     const isObject = (r) => ['||', ['&&', ['===', ['typeof', r], [null, 'object']], ['!==', r, [null, null]]], ['===', ['typeof', r], [null, 'function']]]
     const ends = (n) => {
-      if (!Array.isArray(n) || OWN_RETURN.has(n[0])) return n
+      if (!Array.isArray(n) || FN_BOUNDARY_OPS.has(n[0])) return n
       if (n[0] !== 'return') return withLoc(n.map((c, i) => i ? ends(c) : c), n)
       const v = n[1]
       if (v == null || v === self || literal(v)) return withLoc(done.slice(), n)
       const r = names.genTemp('cr')
       return withLoc(['{}', [';', ['let', ['=', r, v]], ['if', isObject(r), ['return', r]], done]], n)
     }
-    let cb = transform(ends(renameThis(ctorBody, self)))
-    if (Array.isArray(cb) && cb[0] === '{}') cb = cb[1]
-    if (Array.isArray(cb) && cb[0] === ';') stmts.push(...cb.slice(1).filter(s => s != null))
-    else if (cb != null) stmts.push(cb)
+    stmts.push(...bodyStmts(ends(renameThis(ctorBody, self))))
   }
   stmts.push(...ending)
   const factory = ['=>', arrowParams(params), ['{}', [';', ...stmts]]]
@@ -1264,13 +1263,7 @@ function lowerClass(name, heritage, body, hoists, trailers) {
   const member = (slot) => { const m = baseStatics?.staticMembers.get(slot); if (m?.fn) staticCopy(holder, slot, m); return m }
   const ownCode = (node) => heritage != null ? rewriteStaticSuper(node, baseRef, member) : node
   for (const [sname, value, kind] of statics) {
-    if (kind === 'block') {
-      let b = transform(renameThis(ownCode(value), cls))
-      if (Array.isArray(b) && b[0] === '{}') b = b[1]
-      if (Array.isArray(b) && b[0] === ';') staticStmts.push(...b.slice(1).filter(x => x != null))
-      else if (b != null) staticStmts.push(b)
-      continue
-    }
+    if (kind === 'block') { staticStmts.push(...staticBlock(renameThis(ownCode(value), cls))); continue }
     const named = typeof sname === 'string'
     if (named && kind === true && (sname.endsWith(ACCESSOR_GET) || sname.endsWith(ACCESSOR_SET))) staticAccessors.add(sname)
     // A declared class's member that reads its receiver is also a function of

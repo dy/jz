@@ -30,9 +30,9 @@
  * @module jzify/settle-vars
  */
 
-import { copyLoc, MUTATE_OPS, withLoc } from '../src/ast.js'
+import { bodyAt, copyLoc, MUTATE_OPS, paramsAt, withLoc } from '../src/ast.js'
 
-const isFn = n => Array.isArray(n) && (n[0] === 'function' || n[0] === 'function*' || n[0] === '=>' || n[0] === 'class')
+const isFn = n => Array.isArray(n) && (paramsAt(n[0]) > 0 || n[0] === 'class')
 const isFnDecl = n => Array.isArray(n) && (n[0] === 'function' || n[0] === 'function*') && typeof n[1] === 'string' && n[1] !== ''
 const isAccess = n => Array.isArray(n) && (n[0] === '.' || n[0] === '?.' || (n[0] === '[]' && n.length === 3))
 const isDeclarator = d => Array.isArray(d) && d[0] === '=' && typeof d[1] === 'string'
@@ -114,7 +114,8 @@ function collect(body, params) {
     if (!Array.isArray(node) || node[0] == null) return
     const op = node[0]
     if (isFn(node)) {
-      if (typeof node[1] === 'string' && node[1] && op !== '=>') { block(node[1]); if (isFnDecl(node)) fnDecls.set(node[1], node) }
+      if (isFnDecl(node)) fnDecls.set(node[1], node)
+      if (isFnDecl(node) || op === 'class' && node[1]) block(node[1])
       return
     }
     if (op === 'var' || op === 'let' || op === 'const') {
@@ -182,6 +183,7 @@ function analyze(body, scope) {
     const op = node[0]
     if (op === '.' || op === '?.') { scan(node[1], each); return }
     if (op === ':') { if (typeof node[1] !== 'string') scan(node[1], each); scan(node[2], each); return }
+    if ((op === 'get' || op === 'set') && typeof node[1] === 'string') { scan(node[2], each); scan(node[3], each); return }
     if ((MUTATE_OPS.has(op) || op === 'in' || op === 'of') && !isAccess(node[1])) {
       scan(node[1], (name) => each(name, true))
       for (let i = 2; i < node.length; i++) scan(node[i], each)
@@ -363,13 +365,11 @@ function rewrite(node, cands, heads) { return withLoc(rewriteNode(node, cands, h
 function rewriteNode(node, cands, heads) {
   if (!Array.isArray(node) || node[0] == null) return node
   const op = node[0]
-  if (op === 'function' || op === 'function*') {
-    const body = settleScope(node[3], node[2])
-    return body === node[3] ? node : [op, node[1], node[2], body]
-  }
-  if (op === '=>') {
-    const body = settleScope(node[2], node[1])
-    return body === node[2] ? node : ['=>', node[1], body]
+  const own = bodyAt(node)
+  if (own) {
+    // (its parameters stand ahead of its body; a static block has none)
+    const out = node.map((part, i) => i === 0 ? part : i === own ? settleScope(part, own > 1 ? node[own - 1] : null) : rewrite(part, cands, heads))
+    return out.every((part, i) => part === node[i]) ? node : out
   }
   if (op === 'var' || op === 'let') {
     const c = node.length === 2 && isDeclarator(node[1]) ? cands.get(node[1][1]) : null

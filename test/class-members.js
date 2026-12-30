@@ -540,6 +540,19 @@ test('class members: a store to a prototype wherever the program makes it', () =
   ['on a default-exported class', `export default class V {}\nconst patch = () => { V.prototype.k = 1 }\nexport const f = () => { patch(); return new V().k }`],
 ]))
 
+// A static block is evaluated as a function's body (ECMA-262 EvaluateClassStaticBlockBody), among a class's other parts.
+// (the closed model's own answers: the open one has none of these places)
+test('class members: what a static block declares is its own, and a label alone in a body is a label', () => [
+  ['a const beside one of the module', `const t = 4\nclass A { static r = 0; static { const t = [1, 2, 3]; this.r = t.length } }\nexport const f = () => A.r * 10 + t`],
+  ['two blocks and a field between them', `let s = 7\nclass A { static { let s = 1; this.a = s } static b = s; static { let s = 2; this.c = s } }\nexport const f = () => [A.a, A.b, A.c, s].join()`],
+  ['a function and a class', `const g = 5, B = 6\nclass A { static { function g() { return 1 } class B { constructor() { this.x = 2 } } this.r = g() + new B().x } }\nexport const f = () => [A.r, g, B].join()`],
+  ['a computed name read around it', `let s = 7\nclass A { static { let s = 1; this.r = s }; ['m' + s]() { return 3 } }\nexport const f = () => new A().m7() + A.r`],
+  ['in a class of a function', `export const f = () => { let s = 7; class A { static { let s = 1; this.a = s } static b = s } return [A.a, A.b, s].join() }`],
+  ['a label in a static block', `class A { static r = 0; static { L: for (let i = 0; ; i++) for (;;) { if (i > 2) break L; A.r += i; break } } }\nexport const f = () => A.r`],
+  ['a label in a constructor', `export const f = () => { class A { constructor() { L: for (let i = 0; ; i++) for (;;) { if (i > 2) break L; this.r = i; break } } } return new A().r }`],
+  ['a labelled block', `class A { static { L: { this.r = 1; if (this.r) break L; this.r = 2 } } }\nexport const f = () => A.r`],
+].forEach(([label, src]) => agree(src, 'f', [], { _open: false }, label)))
+
 test('class members: `constructor` is the instance\'s class', () => agrees([
   // three.js clone()
   ['new this.constructor(x, y, z)', `class V { constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z } clone() { return new this.constructor(this.x, this.y, this.z) } }

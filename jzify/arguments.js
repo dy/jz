@@ -5,23 +5,19 @@
  * @module jzify/arguments
  */
 
-import { collectParamNames, extractParams, withLoc, MUTATE_OPS } from '../src/ast.js'
+import { collectParamNames, extractParams, overKey, paramsAt, withLoc, MUTATE_OPS } from '../src/ast.js'
 import { hasArrayPattern } from '../src/iterator-pattern.js'
 import { isDestructurePat } from './hoist-vars.js'
 
 export function usesArguments(node) {
   if (node === 'arguments') return true
-  if (!Array.isArray(node)) return false
-  // Nested function OR generator bodies own their own `arguments` — a
-  // `function*` was walked through here, so an outer function containing a
-  // generator that used `arguments` got the rest-param lowering applied to
-  // ITSELF and the generator's writes aliased the outer (empty) rest array.
-  if (node[0] === 'function' || node[0] === 'function*') return false
   // Literal node `[, value]` (op === null) — node[1] is a string/number VALUE, not an
   // identifier. A string literal `'arguments'` must not read as the arguments object.
-  if (node[0] == null) return false
+  if (!Array.isArray(node) || node[0] == null) return false
+  // A function but an arrow has an `arguments` of its own; its computed key (an accessor's, a member's) reads the one around it.
+  if (paramsAt(node[0]) === 2) return Array.isArray(node[1]) && usesArguments(node[1])
   if (node[0] === '.' || node[0] === '?.') return usesArguments(node[1])
-  if (node[0] === ':') return usesArguments(node[2])
+  if (node[0] === ':') return Array.isArray(node[1]) && usesArguments(node[1]) || usesArguments(node[2])
   for (let i = 1; i < node.length; i++) if (usesArguments(node[i])) return true
   return false
 }
@@ -112,15 +108,17 @@ function stripArgumentsVarDecl(body) {
 function renameArguments(node, to) { return withLoc(renameArgumentsNode(node, to), node) }
 function renameArgumentsNode(node, to) {
   if (node === 'arguments') return to
-  if (!Array.isArray(node)) return node
-  if (node[0] === 'function' || node[0] === 'function*') return node
   // Literal node `[, value]` — node[1] is a value, not an identifier; leave untouched
   // so a string literal `'arguments'` survives the rename.
-  if (node[0] == null) return node
+  if (!Array.isArray(node) || node[0] == null) return node
+  if (paramsAt(node[0]) === 2) return overKey(node, (key) => renameArguments(key, to))
   if (node[0] === '.' || node[0] === '?.')
     return [node[0], renameArguments(node[1], to), node[2]]
   if (node[0] === ':')
-    return [node[0], node[1], renameArguments(node[2], to)]
+    return [node[0], Array.isArray(node[1]) ? renameArguments(node[1], to) : node[1], renameArguments(node[2], to)]
+  // (a shorthand member is its key and a reference: `{ arguments }`)
+  const member = (m) => m === 'arguments' ? [':', m, to] : renameArguments(m, to)
+  if (node[0] === '{}') return ['{}', ...node.slice(1).map(m => Array.isArray(m) && m[0] === ',' ? withLoc([',', ...m.slice(1).map(member)], m) : member(m))]
   return node.map(n => renameArguments(n, to))
 }
 

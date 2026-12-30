@@ -16,9 +16,10 @@
  * @module jzify/es5
  */
 
-import { MUTATE_OPS, alwaysReturns, collectParamNames, descriptorProps, extractParams, handlerArgs, isFunctionNode, literalString, nodeEqual, some, stmtList, withLoc } from '../src/ast.js'
+import { MUTATE_OPS, alwaysReturns, collectParamNames, descriptorProps, extractParams, handlerArgs, literalString, nodeEqual, paramsAt, some, stmtList, withLoc } from '../src/ast.js'
 import { binds, identifiers, occurs, renameThis, spells, usesThis } from '../src/prepare/rename.js'
 import { usesArguments } from './arguments.js'
+import { FN_BOUNDARY_OPS } from './generators.js'
 import { err } from '../src/ctx.js'
 import { JZIFY_CLASS_ERRORS as JC } from '../src/op-policy.js'
 
@@ -213,7 +214,7 @@ const unguarded = ([, name, params, body]) => {
 
 /** What the body returns, its own functions' returns apart. */
 const returned = (n, out = []) => {
-  if (!Array.isArray(n) || n[0] == null || isFunctionNode(n)) return out
+  if (!Array.isArray(n) || n[0] == null || FN_BOUNDARY_OPS.has(n[0])) return out
   if (n[0] === 'return') { if (n[1] != null) out.push(n[1]); return out }
   for (let i = 1; i < n.length; i++) returned(n[i], out)
   return out
@@ -429,7 +430,7 @@ const census = (nodes) => {
   const count = (name) => { if (typeof name === 'string') seen.made.set(name, (seen.made.get(name) ?? 0) + 1) }
   const walk = (n, scope) => {
     if (!Array.isArray(n) || n[0] == null) return
-    const op = n[0]
+    const op = n[0], at = paramsAt(op), outer = scope
     if (op === 'new') count(Array.isArray(n[1]) && n[1][0] === '()' ? n[1][1] : n[1])
     else if (op === 'instanceof') { count(n[2]); if (n[1] !== 'this' && typeof n[2] === 'string') seen.tested.add(n[2]) }
     else if (op === '.' || op === '?.') {
@@ -441,12 +442,12 @@ const census = (nodes) => {
     }
     else if (op === '()' && n[1] === '__ctor') seen.ctorRead = true   // `x.constructor`, as index.js typedCtorValues spells it
     else if (MUTATE_OPS.has(op) && typeof n[1] === 'string') { if (!holds(scope, n[1])) seen.written.add(n[1]) }
-    else if (op === 'function' || op === 'function*' || op === '=>') {
-      const own = collectParamNames(extractParams(n[n.length - 2]))
-      for (const st of stmtList(n[n.length - 1])) declaredBy(st, own)
+    else if (at) {
+      const own = collectParamNames(extractParams(n[at]))
+      for (const st of stmtList(n[at + 1])) declaredBy(st, own)
       if (own.size) scope = { own, up: scope }
     }
-    for (let i = 1; i < n.length; i++) walk(n[i], scope)
+    for (let i = 1; i < n.length; i++) walk(n[i], i < at ? outer : scope)
   }
   for (const n of nodes) walk(n, null)
   return seen

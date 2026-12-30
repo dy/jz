@@ -3,7 +3,7 @@
  * @module jzify/transform
  */
 
-import { rewriteChildren, withLoc, ACCESSOR_GET, ACCESSOR_SET, MUTATE_OPS, objectLiteralEntries } from '../src/ast.js'
+import { ownsReceiver, rewriteChildren, withLoc, ACCESSOR_GET, ACCESSOR_SET, MUTATE_OPS, objectLiteralEntries } from '../src/ast.js'
 import { ctx, err } from '../src/ctx.js'
 import { isDestructurePat } from './hoist-vars.js'
 import { foldPrototypeStores, literalStringKey } from './classes.js'
@@ -29,7 +29,7 @@ const CORE_INSTANCEOF_ALLOW = new Set(['Array', 'Map', 'Set', 'ArrayBuffer', 'Da
 export const HELD = 1, MAKER = 2
 // Whether the code stores to a member of its `this` (its arrows' too).
 const storesThis = (n) => Array.isArray(n) && (MUTATE_OPS.has(n[0]) && Array.isArray(n[1]) && (n[1][0] === '.' || n[1][0] === '[]') && n[1][1] === 'this' ||
-  n[0] !== 'function' && n[0] !== 'function*' && n[0] !== 'class' && n.some((c, i) => i > 0 && storesThis(c)))
+  n.some((c, i) => i > 0 && (i === 1 || !ownsReceiver(n[0])) && storesThis(c)))
 // `2n`, `BigInt(x)`, and an operator's value over one.
 const writesBigInt = (n) => Array.isArray(n) && (n[0] === 'bigint' || n[0] === '()' && (n.length === 2 ? writesBigInt(n[1]) : n[1] === 'BigInt') ||
   (n[0] === '+' || n[0] === '-' || n[0] === '*' || n[0] === '/' || n[0] === '%' || n[0] === '**' || n[0] === 'u-') && (writesBigInt(n[1]) || writesBigInt(n[2])))
