@@ -727,3 +727,15 @@ test('booleans: a copy of a captured truth value holds what it was, whatever is 
     'const q = i & 1 ? h : a > 2; h = a < i; if (q) n += 5', 'o.k = h; h = a < i; const q = o.k; if (q) n += 5', 'const q = i & 1 ? h : o.k; h = o.k = a < i; if (q) n += 5', 'xs[0] = h; h = !h; const q = xs[0]; if (q) n += 5'].map(at))
     for (const optimize of levels(0, 2, 3)) for (const args of [[3, 4], [0, 9], [2, 1]]) is(jz(src, { optimize }).exports.f(...args), oracle(src).f(...args), `${src} at ${optimize}`)
 })
+
+// A literal is a word as a comparison is (type/expr-type.js): a flag set under tests, handed on or counted by, needs
+// no double, and beside a Number, a null or a string the name keeps its atom.
+test('booleans: a flag of literals is a word', () => {
+  const src = `const crossed = (a, b, i) => { let hit = false; if (a > i) hit = true; if (b < i) { a = b; hit = true } return hit }
+    export let f = (a, b) => { let n = 0; for (let i = 0; i < 9; i++) if (crossed(a, b, i)) n += 1; return n }`
+  ok(/\(local \$hit i32\)/.test(compile(src, { wat: true, optimize: false })))
+  for (const last of ['true', '5', 'null', '"x"', 'a > 2', 'undefined']) {
+    const mixed = `export let f = (a) => { let h = false; const r = []; for (let i = 0; i < 4; i++) { r.push(typeof h, String(h), h ? 1 : 2); if (i > a) h = ${last}; else h = !h } return r.join() }`
+    for (const optimize of levels(0, 2, 3)) for (const a of [0, 2, 9]) is(jz(mixed, { optimize }).exports.f(a), oracle(mixed).f(a), `${last} at ${optimize}`)
+  }
+})

@@ -105,6 +105,7 @@ export function exprType(expr, locals, valTypes, strict, bodyRoot, readPresent) 
     return isUnsignedI32Expr(value, locals) ? 'f64' : exprType(value, locals, valTypes, strict, bodyRoot, readPresent)
   }
   if (op == null) return exprType(expr[1], locals, valTypes, strict, bodyRoot, readPresent) // literal [, value]
+  if (op === 'bool') return 'i32'   // (a truth value, as a comparison's is)
 
   // Statically evaluable to -0 (e.g. -1 * 0) — i32 would lose the sign.
   const sv = staticValue(expr)
