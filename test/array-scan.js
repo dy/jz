@@ -433,3 +433,32 @@ test('array scan: a descent from the length stays inside it', () => {
     ok(grows.test(funcWat(wat(open(descentOpen['a start at the length']), { optimize: { level, ...shape } }), 'f')), `a start at the length keeps the growth at ${level}`)
   }
 })
+
+// The bound may be among the steps (`i <= n`) and may be arithmetic of steady Numbers (`n + 1`,
+// `n / 2`): the split takes the first integer above it. Every form answers what Node answers at a
+// bound short of the arrays, past them, a fraction, NaN, -0 and below zero, and holds as many lanes
+// as `i < n` does. It took `i < n` alone, so whatever counts from 1 ran each element through its test.
+const steadyBounds = ['i <= n', 'i < n + 1', 'i <= n - 1', 'i <= n * 2 - 1', 'i <= n / 2', 'i < (n >> 1) + 2', 'i <= n % 5', 'i <= n - k', 'i <= m', 'i <= 8', 'i <= p.length - 1', 'i <= q.length']
+const boundBodies = {
+  copy: 'q[i] = p[i]', sum: 's += p[i]', scale: 'p[i] = p[i] * 2', next: 's += p[i + 1] - p[i]', under: 'if (p[i] > 2) c++', fill: 'p[i] = i',
+  pairs: 's += p[2 * i + 1]', shift: 'p[i] = p[i + 1]', length: 'p[i] = p.length', carry: 's += p[i] * q[i]; p[i] = s',
+}
+const boundForms = (forms, made = Object.entries(boundBodies)) => `const mk = (n, d) => { const a = []; for (let i = 0; i < n; i++) a.push((i * 5) % 7 + d); return a }
+` + forms.flatMap((test, t) => [0, 3].flatMap(from => made.filter(([k]) => !(/q\.length/.test(test) && k === 'copy')).map(([k, body]) =>   // (that one grows its own bound: endless)
+  `export const f${t}_${from}_${k} = (n, k) => { const p = mk(9, 0.5), q = mk(6, 1.25), m = n + 0.5; let s = 0, c = 0, r = 0; for (let i = ${from}; ${test}; i++) { ${body}; r++ } return JSON.stringify([s, c, r, p, q]) }`))).join('\n')
+
+test('array scan: a bound among the steps, or made of steady Numbers, splits as `i < n` does', () => {
+  const src = boundForms(steadyBounds), host = oracle(src)
+  for (const optimize of ownedLevels(0, 2, 3, 'size')) {
+    const jz = run(src, { optimize })
+    for (const [name, f] of Object.entries(host)) for (const n of [0, -0, -1, 2.5, 5, 7.999, 8, 9, 14.25, NaN]) is(jz[name](n, 0.5), f(n, 0.5), `${name} at n = ${n}, ${optimize}`)
+  }
+  if (belowOpt(2)) return
+  const lanes = (test, body) => (wat(`const mk = (n) => { const a = []; for (let i = 0; i < 90; i++) a.push(i % 7 + 0.5); return a }
+export const f = (n) => { const p = mk(n), q = mk(n); let s = 0; for (let i = 0; ${test}; i++) ${body}; return s + q[1] + p[2] }`, { optimize: { level: 'speed', ...shape } }).match(/v128\.load/g) ?? []).length
+  for (const body of ['q[i] = p[i]', 's += p[i]', 'p[i] = p[i] * 2']) {
+    const want = lanes('i < n', body)
+    ok(want > 0, `lanes under i < n: ${body}`)
+    for (const test of ['i <= n', 'i < n + 1', 'i <= n - 1']) is(lanes(test, body), want, `lanes under ${test}: ${body}`)
+  }
+})

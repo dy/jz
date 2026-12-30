@@ -202,6 +202,8 @@ export const splitCharScanLoops = () => {
 const MODULE = 'module'
 // Whether `root` stores an element of the array `name` holds.
 const storesInto = (root, name) => some(root, n => MUTATE_OPS.has(n[0]) && Array.isArray(n[1]) && n[1][0] === '[]' && n[1][1] === name)
+// (what a bound may be made of: on Numbers each runs no code and gives one value)
+const BOUND_ARITH = new Set(['+', '-', '*', '/', '%', '&', '|', '^', '<<', '>>', '>>>'])
 const isArrayKind = (k) => k != null && tagOf(k) === K.ARRAY && (k & NULL_BITS) === 0
 // (an array, or an array beside undefined and null alone)
 const isArrayOrMissing = (k) => k != null && tagOf(k) === K.ARRAY
@@ -209,8 +211,8 @@ const present = (r) => ['!=', r, [null, null]]
 const isNumberKind = (k) => k != null && tagOf(k) === K.NUMBER && (k & NULL_BITS) === 0
 const trySplitArrayFor = (node, parent, idx, view, stable, consts) => {
   const [, init, cond, step, body] = node
-  if (!Array.isArray(cond) || cond[0] !== '<' || typeof cond[1] !== 'string') return false
-  const i = cond[1], B = cond[2]
+  if (!Array.isArray(cond) || cond[0] !== '<' && cond[0] !== '<=' || typeof cond[1] !== 'string') return false
+  const i = cond[1], B = cond[2], through = cond[0] === '<=' ? 1 : 0   // (`i <= B` runs one step more)
   if (!Array.isArray(init) || init[0] !== 'let' || init.length !== 2) return false
   const iDecl = init[1]
   if (!Array.isArray(iDecl) || iDecl[0] !== '=' || iDecl[1] !== i) return false
@@ -230,11 +232,13 @@ const trySplitArrayFor = (node, parent, idx, view, stable, consts) => {
     missing.add(r)
     return true
   }
-  // the bound: a constant, a steady Number, or a steady array's length (a
-  // constant holding one, `const n = a.length`, is that length)
-  const intBound = constIntExpr(B) != null
+  // the bound: a constant, a steady Number, arithmetic of such (`n + 1`), or a steady array's
+  // length (a constant holding one, `const n = a.length`, is that length)
+  const intBound = constIntExpr(B) != null, named = new Set()
+  const steadyNumber = (e) => typeof e === 'string' ? steady(e) && isNumberKind(view.kindOfExpr(e)) && !!named.add(e)
+    : Array.isArray(e) && (e[0] == null ? typeof e[1] === 'number' : BOUND_ARITH.has(e[0]) && e.length === 3 && steadyNumber(e[1]) && steadyNumber(e[2]))
   const boundRecvs = intBound ? [] : lengthRecvs(typeof B === 'string' ? consts.get(B) : B)
-  if (!intBound && !(typeof B === 'string' && steady(B) && isNumberKind(view.kindOfExpr(B))) &&
+  if (!intBound && !steadyNumber(B) &&
       !(boundRecvs.length === 1 && steady(boundRecvs[0]) && holds(boundRecvs[0]))) return false
   // the arrays the counter indexes, by the form of each index (the counter, or
   // `a·i + d`, literal a ≥ 1 and d ≥ 0, through the body's constants: `const o =
@@ -242,7 +246,7 @@ const trySplitArrayFor = (node, parent, idx, view, stable, consts) => {
   // not already hold the counter below, nor a length the array keeps
   // (summary/query.js keptLenOf, which the access proves by) past
   // every index a constant bound gives it, `a·(B − 1) + d`
-  const fixedPast = (r, a, d) => intBound && (view.keptLenOf(r) ?? -1) > a * (constIntExpr(B) - 1) + d
+  const fixedPast = (r, a, d) => intBound && (view.keptLenOf(r) ?? -1) > a * (constIntExpr(B) - 1 + through) + d
   const bodyConsts = new Map()
   walkAst(body, { enter: n => {
     if (n[0] === '=>') return false
@@ -262,13 +266,13 @@ const trySplitArrayFor = (node, parent, idx, view, stable, consts) => {
     // the split pays where it stores, whose growth call rebinds it in the loop and keeps every hop in)
     if (stable(n[1]) === MODULE && !storesInto(body, n[1])) return
     // (nor the store that fills an array its function builds: every round of it appends, summary/query.js arrayFill)
-    if (f[0] === 1 && f[1] === 0 && boundRecvs.includes(n[1]) || fixedPast(n[1], f[0], f[1]) || view.arrayFill?.(n)) return
+    if (!through && f[0] === 1 && f[1] === 0 && boundRecvs.includes(n[1]) || fixedPast(n[1], f[0], f[1]) || view.arrayFill?.(n)) return
     const at = forms.get(n[1]) ?? forms.set(n[1], new Map()).get(n[1])
     at.set(f[0], Math.max(at.get(f[0]) ?? 0, f[1]))
   } })
   const recvs = [...forms.keys()]
   // (a module binding among them: what the loop calls writes none of them, the bound's name included)
-  if (tested || !recvs.length || !preservesLoopBounds(body, view, [...recvs, ...boundRecvs, ...missing, i, ...(typeof B === 'string' ? [B] : [])])) return false
+  if (tested || !recvs.length || !preservesLoopBounds(body, view, [...recvs, ...boundRecvs, ...missing, i, ...named, ...(typeof B === 'string' ? [B] : [])])) return false
   // each receiver's terms: `r.length` for the counter, `⌈(r.length − d) / a⌉` for `a·i + d` (lengthForms);
   // `r != null ? term : 0` for one that may be missing, below which no step of a counter from C ≥ 0 runs
   let affine = false
@@ -303,19 +307,21 @@ const trySplitArrayFor = (node, parent, idx, view, stable, consts) => {
   // (a receiver that may be missing and has no term of its own, the bound's
   // array or one the loop only reads, makes the bound zero where it is missing:
   // the main loop runs none, and the tail from C reads it as written)
-  const bare = numBound ? callNode('math.ceil', clonePlain(B)) : clonePlain(B), alone = [...missing].filter(r => !forms.has(r))
+  // (one step more where the bound is among the steps: the first integer above it)
+  const limit = intBound ? [null, constIntExpr(B) + through] : numBound ? callNode(through ? 'math.floor' : 'math.ceil', clonePlain(B)) : clonePlain(B)
+  const bare = through && !intBound ? ['+', limit, [null, 1]] : limit, alone = [...missing].filter(r => !forms.has(r))
   const min = ['()', 'math.min', [',', alone.length ? ['?:', alone.map(present).reduce((a, b) => ['&&', a, b]), bare, [null, 0]] : bare, ...terms]]
   const bound = ['=', M, ['|', held ? ['()', 'math.max', [',', min, [null, 0]]] : min, [null, 0]]]
   const top = 0x1fffffff   // an array holds fewer than 2^29 elements
-  bound.lo = intBound && !held ? Math.min(constIntExpr(B), 0) : 0
-  bound.hi = intBound ? Math.max(Math.min(constIntExpr(B), top), bound.lo) : top
+  bound.lo = intBound && !held ? Math.min(limit[1], 0) : 0
+  bound.hi = intBound ? Math.max(Math.min(limit[1], top), bound.lo) : top
   node[2] = ['<', i, M]
   // The main loop's exit value: the bound, C where it ran no step; masked to
   // a word, so the tail indexes the arrays as the loop as written does. It is
   // below 2^29 there.
   const start = ['&', ['()', 'math.max', [',', [null, C], M]], [null, 0x7fffffff]]
   const tailInit = ['let', ['=', i2, start]]
-  const tail = ['for', tailInit, ['<', i2, clonePlain(B)], tailStep, tailBody]
+  const tail = ['for', tailInit, [cond[0], i2, clonePlain(B)], tailStep, tailBody]
   // (the tail's counter starts where the loop as written would be at its step:
   // an array its every round stores into at the counter grew to it from C, which
   // the summary reads as the loop's start, summary/index.js appendReceivers)
