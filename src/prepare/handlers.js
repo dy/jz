@@ -41,6 +41,7 @@ import { liftIIFEs } from './lift-iife.js'
 import { moduleCode } from './module-code.js'
 import { liftCalled } from './lift-called.js'
 import { STD_HOST_EXPORTS, STD_RUNTIME_ROOTS } from '../std/index.js'
+import { wellKnownSymbol } from '../well-known.js'
 import { MUTATING_ARRAY_METHODS, alwaysFalsy, alwaysTruthy, dropDeadPostfix, foldConstIf, stringValue, stripBoolNot, truncateUnreachable } from './const-fold.js'
 import { arrayLiteralItems, isDestructPattern, patternItems, simpleArrayPatternItems, substPattern } from './destructure.js'
 import { mintLocal, moduleFunctions, reassignedNames } from './ident-purity.js'
@@ -1679,12 +1680,12 @@ const handlers = {
     if (mod) {
       includeModule(mod)
       const key = mod + '.' + prop
-      // A member the target does not serve of a namespace it does (`Symbol.toStringTag`,
-      // a well-known symbol; `Math.frund`) reads as undefined, as a missing property of an
+      // A well-known symbol the target serves is its reserved name. A member it does not serve
+      // of a namespace it does (`Symbol.toStringTag`; `Math.frund`) reads as undefined, as a missing property of an
       // object does; a call of it still errs (the call handler names its key itself).
       if (prop !== 'prototype' && ctx.core.emit[key] === undefined && !includeForNamedCall(key) && ctx.core.emit[key] === undefined) {
-        const host = hostNamespaceMember(mod, prop)
-        return host ? prep(host) : [, undefined]
+        const host = hostNamespaceMember(mod, prop), symbol = mod === 'Symbol' ? wellKnownSymbol(prop) : undefined
+        return host ? prep(host) : symbol ? staticString(symbol) : [, undefined]
       }
       if (emitArity(ctx.core.emit[key], key) > 0) includeForCallableValue()
       return sourceBuiltin(key)
@@ -1945,6 +1946,7 @@ function staticTypeofNamed(x) {
     const member = x[0] === '.' ? x[2] : staticPropertyKey(x[2])
     const ns = namespaceModOf(x[1]) || x[1]
     if (typeof member === 'string' && INTRINSIC_ARITY[ns + '.' + member] != null) return 'function'
+    if (ns === 'Symbol' && wellKnownSymbol(member)) return 'symbol'
   }
   // Constructor namespaces are functions even before their lazy emitters load.
   // A local, parameter, import or user global with that name keeps its own type.

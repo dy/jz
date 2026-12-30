@@ -659,7 +659,7 @@ export function summaryQueries(facts, internal = false) {
         else if (t === K.OBJECT && paramOf(r) !== UNKNOWN) {
           const i = schemas[paramOf(r)].indexOf(name), getter = schemas[paramOf(r)].includes(getterOf(name)) || halfBeside(paramOf(r), getterOf(name)) !== K.NONE
           const fk = i >= 0 ? slotKind(paramOf(r), i) : getter ? memberOf(r, name) : K.NONE
-          const beside = i < 0 && !getter && (memberMayBeOwn(name) || mayOwnMember(r, name) && tagOf(core(sideOf(paramOf(r), name))) !== K.NONE)
+          const beside = i < 0 && !getter && (memberMayBeOwn(name) || mayOwnMember(r, name) && tagOf(core(merge(sideOf(paramOf(r), name), lostSchema(paramOf(r)) ? wildStore.values : K.NONE))) !== K.NONE)
           result = beside ? ANY : i < 0 && !getter && OBJECT_PROTO_METHODS.has(name)
             ? objectProtoResult(r, name)
             : tagOf(fk) === K.CLOSURE && paramOf(fk) !== UNKNOWN ? closureResult(paramOf(fk)) : tagOf(fk) === K.NONE ? K.NONE : ANY

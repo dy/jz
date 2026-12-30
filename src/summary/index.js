@@ -4298,8 +4298,8 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
       // The closure the summary holds beside the fields runs (its body is
       // reached, its parameters bound): `ns.inner.parse = f` on a literal
       // that declared no `parse`, then `ns.inner.parse(v)`.
-      if (memberMayBeOwn(name) || mayOwnMember(recv, name) && tagOf(core(sideOf(sid, name))) !== K.NONE) {
-        const own = core(sideOf(sid, name))
+      const own = core(besideSlots(sid, name))
+      if (memberMayBeOwn(name) || mayOwnMember(recv, name) && tagOf(own) !== K.NONE) {
         if (knownClosure(own)) escape(callClosure(paramOf(own), base, n, node, recv))
         escapeArgs(base, n)
         return ANY
@@ -7840,12 +7840,12 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
     }
     stmts.forEach(stores)
     // Whether the program defines an iterator (a literal's `@@iterator` key, a store
-    // to one, a class's method of the name): only then may an iteration run its code.
+    // to one, a class's method of the name) or holds the key as a value: only then may an iteration run its code.
     const iterSym = (k) => k === '@@iterator' || k === '@@asyncIterator' || Array.isArray(k) && k[0] === 'str' && iterSym(k[1])
     let iterates = funcs.some(f => f.name.includes('@@iterator') || f.name.includes('@@asyncIterator'))
     const iterKey = (n) => {
       if (!Array.isArray(n) || iterates) return
-      if (n[0] === ':' && iterSym(n[1]) || MUTATE_OPS.has(n[0]) && Array.isArray(n[1]) && (n[1][0] === '.' || n[1][0] === '[]') && iterSym(n[1][2])) { iterates = true; return }
+      if (iterSym(n) || n[0] === ':' && iterSym(n[1]) || MUTATE_OPS.has(n[0]) && Array.isArray(n[1]) && (n[1][0] === '.' || n[1][0] === '[]') && iterSym(n[1][2])) { iterates = true; return }
       for (let i = 1; i < n.length; i++) iterKey(n[i])
     }
     for (const top of tops) iterKey(top)

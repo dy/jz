@@ -12,6 +12,9 @@ import { VAL } from './reps.js'
 import { frameRoots } from './function.js'
 import { ACCESSOR_GET, ACCESSOR_SET, BUILTIN_MEMBER, MUTATE_OPS, commaList, isAccessorSlot, walkAst } from './ast.js'
 
+// The names the language calls a member by itself, where a value holds a function under one.
+const LANGUAGE_NAMES = new Set(['toString', 'valueOf', 'toJSON', '@@toPrimitive'])
+
 const define = (defined, name) => {
   defined.add(name)
   if (isAccessorSlot(name))
@@ -29,8 +32,12 @@ export function usesIn(roots) {
   const memberOf = (n) => !Array.isArray(n) ? null
     : n[0] === '.' && typeof n[2] === 'string' ? n[2]
     : n[0] === '[]' && Array.isArray(n[2]) && (n[2][0] === 'str' || n[2][0] == null) && typeof n[2][1] === 'string' ? n[2][1] : null
+  const texts = new Set()
+  let computed = false
   const walk = (n) => {
     if (!Array.isArray(n)) return
+    if ((n[0] === 'str' || n[0] == null) && LANGUAGE_NAMES.has(n[1])) texts.add(n[1])
+    if (MUTATE_OPS.has(n[0]) && Array.isArray(n[1]) && n[1][0] === '[]' && memberOf(n[1]) == null || n[0] === '()' && typeof n[1] === 'string' && /^Object\.(?:defineProperty|fromEntries)$/.test(n[1])) computed = true
     const op = n[0], m = n.length > 1 ? memberOf(n[1]) : null
     if (op === ':' && typeof n[1] === 'string') define(defined, n[1])
     // a call through a computed key reads the member as a value first
@@ -46,6 +53,8 @@ export function usesIn(roots) {
     for (let i = 1; i < n.length; i++) walk(n[i])
   }
   for (const r of roots) walk(r)
+  // (a name of the language's own that the program spells as a text, where it stores under keys only the run knows)
+  if (computed) for (const name of texts) written.add(name)
   return { called, read, written, defined, passed }
 }
 

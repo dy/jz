@@ -31,7 +31,7 @@ export const numLiteralNode = (n) =>
 const viewHere = () => ctx.summary?.at(ctx.func.current)
 
 /** Whether an operand of a kind a method converts may reach one of the program's: its schema's slot, its class's method or
- *  getter, or a write the program makes somewhere. Only where the ToPrimitive prelude stands (emit/to-primitive.js). */
+ *  getter, or a write the program makes somewhere, under a key only the run knows too. Only where the ToPrimitive prelude stands (emit/to-primitive.js). */
 export const objectMayPrimitiveMethod = (node) => {
   if (!ctx.funcs.runtimeRoots.has('__jz_tp_num')) return false
   const k = viewHere()?.kindOfExpr(node)
@@ -39,7 +39,7 @@ export const objectMayPrimitiveMethod = (node) => {
   if (sid === UNKNOWN) return true
   const brand = ctx.schema.brandOf?.(sid), methods = brand && ctx.transform.classes?.get(brand)?.methods
   return TO_PRIMITIVE_METHODS.some(name => [name, name + ACCESSOR_GET].some(slot =>
-    ctx.schema.list[sid]?.includes(slot) || methods?.has(slot)) || ctx.summary.memberMayBeOwn(name))
+    ctx.schema.list[sid]?.includes(slot) || methods?.has(slot)) || ctx.summary.memberMayBeOwn(name) || ctx.summary.mayCallOwn(name, k))
 }
 const PRIMITIVE = bitOf(K.NUMBER) | bitOf(K.STRING) | bitOf(K.BOOL) | bitOf(K.BIGINT) | NULL_BITS
 // Whether a conversion of the program's may run on `node`, of type `vt`: it answers a primitive of any kind, a BigInt too.

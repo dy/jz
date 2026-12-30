@@ -163,12 +163,12 @@ test('Nullish coalescing: regular value vs symbol', () => {
 })
 
 // `typeof Symbol` is 'function' (a function of the target, src/prepare/pre-eval.js
-// typeofName), a member of it the target does not serve reads as undefined
-// (`Symbol.toStringTag`, `Symbol.iterator`: no well-known symbols; a missing property of
-// an object is undefined too), and a call of such a member is still refused.
-test('Symbol: the constructor by typeof, its well-known symbols undefined', () => {
+// typeofName), a well-known symbol the target serves is a 'symbol', and one it does not
+// reads as undefined (`Symbol.toStringTag`: a missing property of an object is undefined
+// too), and a call of such a member is still refused.
+test('Symbol: the constructor by typeof, the well-known symbols the target serves, the others undefined', () => {
   const src = `export let f = () => [typeof Symbol, typeof Symbol('x'), typeof Symbol.toStringTag, typeof Symbol.iterator, Symbol.iterator === undefined, typeof Symbol.for].join(' ')`
-  is(jz(src).exports.f(), 'function symbol undefined undefined true function')
+  is(jz(src).exports.f(), 'function symbol undefined symbol false function')
   // a feature test of them selects the arm the target has, and the other arm is gone
   const feature = `const hasToStringTag = typeof Symbol === 'function' && typeof Symbol.toStringTag === 'symbol'
     export let f = () => hasToStringTag ? 'tagged' : 'plain'`
@@ -176,6 +176,21 @@ test('Symbol: the constructor by typeof, its well-known symbols undefined', () =
   ok(!/toStringTag/.test(compile(feature, { wat: true })), 'the arm of the missing feature is gone')
 })
 
+// A well-known symbol held by a name, handed on or picked is the key it is where it is written in place.
+test('Symbol: a well-known symbol as a value is the key itself', () => {
+  const programs = [
+    `const k = Symbol.iterator, o = {}; o[k] = function* () { yield 1; yield 2 }; return [...o].join()`,
+    `const k = Symbol.iterator, o = { *[k]() { yield 4 } }; let s = 0; for (const v of o) s += v; return s`,
+    `const k = typeof Symbol === 'function' ? Symbol.iterator : '@@it'; class A { *[k]() { yield 4 } } return [...new A()].join()`,
+    `const has = (o, k) => k in o; return has({ *[Symbol.iterator]() {} }, Symbol.iterator) + '|' + has({ a: 1 }, Symbol.iterator)`,
+    `const put = (o, k, f) => { o[k] = f; return o }; return \`\${put({}, Symbol.toPrimitive, (h) => h + 3)}\``,
+    `const k = Symbol.iterator; return (k === Symbol.iterator) + ' ' + (k === Symbol.toPrimitive) + ' ' + (typeof Symbol.iterator === 'symbol')`,
+  ]
+  for (const optimize of levels(0, 2, true)) programs.forEach((body, i) => {
+    const src = `export const f = () => { ${body} }`
+    is(jz(src, { optimize }).exports.f(), oracle(src).f(), `program ${i}, ${optimize}`)
+  })
+})
 
 test('Symbol property keys preserve identity, string collisions and presence', () => {
   const src = `

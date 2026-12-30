@@ -33,6 +33,7 @@ import { ACCESSOR_GET, ACCESSOR_SET, alwaysReturns, bodyAt, collectParamNames, e
 import { ctx, err } from '../src/ctx.js'
 import { NS_CTORS, hostGlobalName } from '../src/prepare/state.js'
 import { HOST_GLOBALS } from '../src/autoload.js'
+import { wellKnownSymbol } from '../src/well-known.js'
 
 const names = createNames()
 const SHADOW_SENSITIVE = new Set([
@@ -578,10 +579,7 @@ bindGenerators({ lowerGenerator, desugarForOfGenerator, desugarForOfProtocol, lo
 transformSwitch = createSwitchLowering(transform, transformStatement, names)
 
 
-const WELL_KNOWN = new Map([['iterator', '@@iterator'], ['dispose', '@@dispose'], ['asyncDispose', '@@asyncDispose'], ['asyncIterator', '@@asyncIterator'], ['toPrimitive', '@@toPrimitive']])
-// (what only the open model's objects are asked for, src/std/open.js)
-const OPEN_KNOWN = new Map([['hasInstance', '@@hasInstance'], ['toStringTag', '@@toStringTag'], ['species', '@@species']])
-const symbolProp = n => Array.isArray(n) && n[0] === '.' && n[1] === 'Symbol' && (WELL_KNOWN.get(n[2]) ?? (ctx.transform.open ? OPEN_KNOWN.get(n[2]) : undefined))
+const symbolProp = n => Array.isArray(n) && n[0] === '.' && n[1] === 'Symbol' && wellKnownSymbol(n[2])
 // Iterator-helper method names (ES2025) — a CALL of one of these on any
 // receiver, in a program that mints iterators, gates decorated generator
 // objects (__it_mk). Fusable chains still fuse; this covers value positions.
@@ -633,6 +631,9 @@ function canonSymbols(node, bindings = false) {
       const prop = symbolProp(node[1])
       if (prop) node[1] = [, prop]
     }
+    if (op === 'typeof' && symbolProp(node[1])) return node   // (a feature test: no key)
+    // Anywhere else the symbol is a value, the prop's name (prepare): a key only the run knows may be it.
+    if (symbolProp(node) === '@@iterator' && !shadowsJzifyBuiltin('Symbol')) iterProto.on = true
     for (let i = 1; i < node.length; i++) canonSymbols(node[i], bindings)
     // Do this before lowerings copy function bodies: the source scope census
     // owns immutable self bindings, including those in async/generator bodies.
