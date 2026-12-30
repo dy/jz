@@ -61,7 +61,7 @@
 import { SPAN_BINARY, spanBinary } from './span.js'
 import { NR_NONE, nrPoint, nrInts, nrReals, nrValue, nrJoin, nrEqual, nrBinary, nrUnary, nrMath, nrReal, nrHull } from './num-range.js'
 import { powRuntime } from '../prepare/math-kernel.js'
-import { MUTATE_OPS, FLIPPED, NEGATED, EXACT_MATH, extractParams, isBrand, returnExprs, isBlockBody, lazyWrite, ACCESSOR_GET, ACCESSOR_SET, BIND, CLASS_T, TYPEOF, isNumberGuard, typeofPredicate, canonicalKeyOrder, schemaKey, isArrayIndexKey, layoutView, ENUM_DATA, isTdzDecl, spreadExclusions, some, onEveryPath, REFS_THROUGH_ARROWS, STATIC_BASE, T as SEP, nodeEqual, hasOwnContinue, isSpread, siteArgs, regexGroups, alwaysLeaves, breaksTo, eachAnswer } from '../ast.js'
+import { MUTATE_OPS, FLIPPED, NEGATED, EXACT_MATH, extractParams, isBrand, returnExprs, isBlockBody, lazyWrite, ACCESSOR_GET, ACCESSOR_SET, BIND, CLASS_T, TYPEOF, isPrivate, isNumberGuard, typeofPredicate, canonicalKeyOrder, schemaKey, isArrayIndexKey, layoutView, ENUM_DATA, isTdzDecl, spreadExclusions, some, onEveryPath, REFS_THROUGH_ARROWS, STATIC_BASE, T as SEP, nodeEqual, hasOwnContinue, isSpread, siteArgs, regexGroups, alwaysLeaves, breaksTo, eachAnswer } from '../ast.js'
 import { encodeTypedElemAux, TYPED_ELEM_CODE, TYPED_ELEM_VIEW_FLAG, TYPED_ELEM_ANY_VIEW_FLAG, ctorFromElemAux, intElemSpan, TYPED_ELEM_BIGINT_FLAG, DATA_VIEW_FLAG, PTR } from '../../layout.js'
 import { ITER_RECORD_KEYS } from '../std/iter-helpers.js'
 import { PROMISE_KEYS } from '../std/async.js'
@@ -681,7 +681,6 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
   // host reaches it, and the only store is the class body's own `this.#x = v`,
   // which the walk sees by name (`poisonProp` through an unknown receiver).
   // A store under every name, or by code the summary cannot see, leaves it.
-  const isPrivate = (prop) => prop.charCodeAt(0) === 35
   const raiseAllSlots = (sid, k) => { openSchema(sid); const a = slots(sid), props = schemas[sid]; for (let i = 0; i < a.length; i++) if (!isPrivate(props[i])) raiseSlot(sid, i, k) }
   /** What a reader of slot `i`'s key gets: the slot's value, or under a getter a literal
    *  defines (`{ get x() {…} }`, the slot `x__get`) what the getter answers, which runs for it. */
@@ -2182,7 +2181,7 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
   const closureMemberProp = (id, prop, depth = 0) => {
     const own = closureProps.get(id)
     let k = merge(own?.get(prop) ?? K.NONE, closureWild.get(id) ?? K.NONE)
-    const base = prop === STATIC_BASE || prop[0] === '#' ? undefined : own?.get(STATIC_BASE)
+    const base = prop === STATIC_BASE || isPrivate(prop) ? undefined : own?.get(STATIC_BASE)
     if (base === undefined) return k
     if (tagOf(base) !== K.CLOSURE || paramOf(base) === UNKNOWN || depth > 64) return merge(k, ANY)
     for (const b of membersOf(paramOf(base))) k = merge(k, escaped.has(b) ? ANY : closureMemberProp(b, prop, depth + 1))

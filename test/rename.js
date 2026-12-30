@@ -7,13 +7,15 @@ import test from 'tst'
 import { is, ok, throws } from 'tst/assert.js'
 import { levels, onKernel } from './_matrix.js'
 import { parse } from '../src/parse.js'
+import { restartPrivateNames } from '../src/private-names.js'
 import { rename, free, occurs, spells } from '../src/prepare/rename.js'
 import { oracle } from './util.js'
 import { compileInternal } from '../src/compiler.js'
 import jzify from '../jzify/index.js'
 import { instantiate } from '../index.js'
 
-const tree = (src) => parse(src, 'module')
+// (two trees compared, each of a program of its own: the private names of both are counted from the first)
+const tree = (src) => { restartPrivateNames(); return parse(src, 'module') }
 const text = (n) => JSON.stringify(n, (k, v) => v === undefined ? null : v)
 // each source with `a` renamed `q` by hand
 const RENAMED = [

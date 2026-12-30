@@ -750,7 +750,7 @@ const codec = (mem, src) => {
     pinAt(end)
     const fields = Object.create(proto), keys = S.schemas[sid]
     for (let i = 0; i < keys.length; i++) {
-      if (typeof keys[i] !== 'string' || keys[i][0] === '#') continue
+      if (typeof keys[i] !== 'string' || keys[i][0] === '#' && keys[i].includes(MARK)) continue
       Object.defineProperty(fields, keys[i], { enumerable: true, configurable: true,
         get: () => { names = null; return slotValue(sid, off, i, fnOf) },
         set: (v) => { const b = bits(wrapField(sid, i, v)); dv().setBigInt64(off + i * 8, b, true) } })

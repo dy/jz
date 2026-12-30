@@ -29,7 +29,7 @@
 import { FN_BOUNDARY_OPS, isAccessor, suspendsIn, probe, closingLoop, labeled, bindTo, genMark, K_PARAM } from './generators.js'
 import { usesArguments } from './arguments.js'
 import { usesThis } from '../src/prepare/rename.js'
-import { ASSIGN_OPS, extractParams, withLoc, collectParamName } from '../src/ast.js'
+import { ASSIGN_OPS, extractParams, isPrivate, withLoc, collectParamName } from '../src/ast.js'
 
 const DECLS = new Set(['let', 'const', 'var', 'using', 'await using'])
 /** The names a node assigns, counted per name (a destructuring target's, a
@@ -339,7 +339,7 @@ export function createAsyncLowering({ genTemp, err, censusOf }) {
       const m = isGroup(x) && isMember(x[1]) ? x[1] : x
       if (!isMember(m) || madeCalls.has(m)) return isMember(m) ? m : settleVal(m)
       const key = keyOf(m), r = settleVal(m[1]), k = m[0] === '.' ? m[2] : settleVal(m[2])
-      if (m[1] === 'super' || typeof key === 'string' && key[0] === '#' || !watched(key)) return [m[0], r, k]
+      if (m[1] === 'super' || isPrivate(key) || !watched(key)) return [m[0], r, k]
       recv = r
       return temp([m[0], copy(r), k])
     }

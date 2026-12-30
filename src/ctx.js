@@ -12,7 +12,7 @@
  */
 
 import abi from './abi/index.js'
-import { T } from './ast.js'
+import { CLASS_T, T } from './ast.js'
 import { createActiveFunction } from './compile/active-function.js'
 import { DBG_INVARIANTS, resetInvariants, assertFeatureWrite, assertLinkDemandWrite } from './debug.js'
 import { HOT_PASSES } from './passes.js'
@@ -1197,12 +1197,16 @@ export const eachChecked = (list, each) => {
 }
 
 // A minted name reads as written: a local's (`rf64` + T + `f61_9`,
-// prepare/ident-purity.js), a bundled module's binding (`m0_util$clamp`,
+// prepare/ident-purity.js), a class's private name (`#x` + CLASS_T, private-names.js; its `#`
+// in a function's name, function.js keyName), a bundled module's binding (`m0_util$clamp`,
 // prepare/handlers.js prepareModule).
 const shown = (msg) => {
   const parts = msg.split(T)
-  for (let i = 1; i < parts.length; i++) parts[i] = /^f[0-9]+_[0-9]+/.test(parts[i]) ? parts[i].replace(/^f[0-9]+_[0-9]+/, '') : T + parts[i]
+  for (let i = 1; i < parts.length; i++) parts[i] = /^f[0-9]+_[0-9]+/.test(parts[i]) ? parts[i].replace(/^f[0-9]+_[0-9]+/, '') : parts[i].startsWith('23') ? '#' + parts[i].slice(2) : T + parts[i]
   msg = parts.join('')
+  const marks = msg.split(CLASS_T)
+  for (let i = 1; i < marks.length; i++) marks[i] = /#[^\s#.'"`]+$/.test(marks[i - 1]) ? marks[i].replace(/^[0-9]+/, '') : CLASS_T + marks[i]
+  msg = marks.join('')
   if (ctx.module.prefixes) for (const p of ctx.module.prefixes) msg = msg.split(p + '$').join('')
   return msg
 }

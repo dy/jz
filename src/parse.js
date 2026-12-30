@@ -1,6 +1,6 @@
 /**
- * jz's parser: a source's text to its tree (grammar.js), its long chains as lists (list-form.js), its positions
- * placed among the compile's; and the words for a nesting too deep.
+ * jz's parser: a source's text to its tree (grammar.js), its long chains as lists (list-form.js), its private names
+ * spelled apart (private-names.js), its positions placed among the compile's; and the words for a nesting too deep.
  *
  * @module parse
  */
@@ -8,6 +8,7 @@ import { cur, idx } from 'subscript/parse'
 import { here, registerResetHook, where } from './ctx.js'
 import { brackets, program } from './grammar.js'
 import { listForm, restartNames } from './list-form.js'
+import { restartPrivateNames, spellPrivateNames } from './private-names.js'
 
 // Positions (ctx.js): a bundled module's shift past the sources before it;
 // a source the compiler writes (base null) keeps none.
@@ -103,6 +104,7 @@ export const parse = (src, sourceType = 'jz', base = 0) => {
   try {
     // a long chain as a list (src/list-form.js), before any walk recurses down it
     const ast = listForm(read = program(src, sourceType, base))
+    if (src.includes('#')) spellPrivateNames(ast)
     if (base !== 0) place(ast, base)
     return ast
   } catch (e) {
@@ -113,5 +115,6 @@ export const parse = (src, sourceType = 'jz', base = 0) => {
   }
 }
 
-// the names list-form.js mints are a compile's own
+// the names list-form.js and private-names.js mint are a compile's own
 registerResetHook(restartNames)
+registerResetHook(restartPrivateNames)

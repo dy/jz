@@ -68,6 +68,10 @@ export const copyNode = (n) => noted(n, n.slice())
 // (`P\uE003len`, the receiver `\uE003self0`) take a private-use character of
 // their own, apart from T's names and, like them, from any source name.
 export const CLASS_T = '\uE003'
+/** A class's private name, as src/private-names.js spells it: a member of the layouts, statics and tables of its class, no property. */
+export const isPrivate = (name) => typeof name === 'string' && name[0] === '#' && name.includes(CLASS_T)
+/** A name as the program writes it. */
+export const asWritten = (name) => isPrivate(name) ? name.slice(0, name.indexOf(CLASS_T)) : name
 // What a method read as a value is made by: `m\uE003bind(self)` answers the closure `(…a) => m(self, …a)` (jzify/classes.js).
 export const BIND = CLASS_T + 'bind'
 // A class instance's literal carries its class as a property named with the

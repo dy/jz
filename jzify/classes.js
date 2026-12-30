@@ -7,7 +7,7 @@
  * @module jzify/classes
  */
 
-import { BUILTIN_MEMBER, CLASS_OF, extractParams, objectLiteralEntries, blockStmts, stmtList, refsName, REFS_IN_EXPR, ACCESSOR_GET, ACCESSOR_SET, BIND, MUTATE_OPS, BRAND, CLASS_T, STATIC_BASE, T, withLoc, cloneNode, collectParamNames, collectAllBoundNames, overKey, ownsReceiver } from '../src/ast.js'
+import { BUILTIN_MEMBER, CLASS_OF, extractParams, objectLiteralEntries, blockStmts, stmtList, refsName, REFS_IN_EXPR, ACCESSOR_GET, ACCESSOR_SET, BIND, MUTATE_OPS, BRAND, CLASS_T, STATIC_BASE, T, isPrivate, withLoc, cloneNode, collectParamNames, collectAllBoundNames, overKey, ownsReceiver } from '../src/ast.js'
 import { keyName } from '../src/function.js'
 import { ctx, err, here, warn } from '../src/ctx.js'
 import { usesArguments } from './arguments.js'
@@ -370,7 +370,7 @@ const superRead = (name, baseRef, member) => {
 }
 // The statics a derived class reads through its base: all but the private
 // ones (`#x`), which are the declaring class's alone.
-const inheritedStatics = (base) => new Map([...base?.staticMembers ?? []].filter(([slot]) => slot[0] !== '#'))
+const inheritedStatics = (base) => new Map([...base?.staticMembers ?? []].filter(([slot]) => !isPrivate(slot)))
 // The class's own statics replace the base's members of their names in the
 // class's view (`members`, `accessors`); the base's accessor slots of a name
 // the class declares no such slot of are the ones the class hides with its
@@ -1223,7 +1223,7 @@ function lowerClass(name, heritage, body, hoists, trailers) {
       own.push(['if', absent, k === 'message' || k === 'name' ? ['=', ['.', self, k], value] : ['{}', [';', ['=', ['.', self, k], value], hide(self, k)]]])
     }
     for (const [fname, init] of fields)
-      own.push(['=', memberRef(self, fname), init != null ? transform(renameThis(rewriteSuperMethodCalls(init, superMethodVars, self, true), self)) : UNDEF])
+      own.push(['=', memberRef(self, fname), init != null ? transform(renameThis(rewriteSuperMethodCalls(init, superMethodVars, self, true), self)) : UNDEF], ...isPrivate(fname) ? [hide(self, fname)] : [])
     if (members) {
       const receiver = superMethodVars.size ? [',', self, ...superMethodVars.values()] : self
       membersFn = ['=>', ['()', receiver], ['{}', [';', ...own]]]

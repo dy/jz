@@ -11,7 +11,7 @@ import { typed, asI64, canonicalNumberIR, fromI64, rawBigInt, unboxBigInt } from
 import { BIGINT, K, NUMBER, NULL_BITS, tagOf } from '../src/summary/kind.js'
 import { repOf } from '../src/reps.js'
 import { ctx, inc, declGlobal } from '../src/ctx.js'
-import { BRAND, isBrand, canonicalKeyOrder, isArrayIndexKey, schemaKey, layoutView, accessorOf, ACCESSOR_GET, ACCESSOR_SET } from '../src/ast.js'
+import { BRAND, isBrand, isPrivate, canonicalKeyOrder, isArrayIndexKey, schemaKey, layoutView, accessorOf, ACCESSOR_GET, ACCESSOR_SET } from '../src/ast.js'
 import { ERR_CLASS_NAMES, ERR_SCHEMA_PROPS, CAUSED_ERR_PROPS } from '../err-codes.js'
 import { PROMISE_KEYS } from '../src/std/async.js'
 
@@ -21,8 +21,6 @@ import { PROMISE_KEYS } from '../src/std/async.js'
 // (JSON.stringify gives `{}`) in a program whose code enumerates
 // (`enumerates`); one that never does pays nothing.
 const PROMISE_KEY = schemaKey(canonicalKeyOrder(PROMISE_KEYS))
-// A class's private name (`#x`) is a slot of its instances' layout, no property.
-const isPrivateName = (n) => typeof n === 'string' && n[0] === '#'
 const hidePromise = () => {
   const names = ctx.schema.list[ctx.schema.promiseSid]
   ctx.schema.hidden.set(names, new Set(names))
@@ -85,7 +83,7 @@ export const memberView = (names) => layoutView(names, ctx.transform.literalAcce
 export const rowView = (names, own = false) => {
   if (!ctx.schema.unread.has(names)) return enumView(names, own)
   let rest = null
-  for (const n of (own ? ctx.schema.inherited : ctx.schema.hidden).get(names) ?? []) if (!isPrivateName(n)) (rest ??= new Set()).add(n)
+  for (const n of (own ? ctx.schema.inherited : ctx.schema.hidden).get(names) ?? []) if (!isPrivate(n)) (rest ??= new Set()).add(n)
   return layoutView(names, ctx.transform.literalAccessorNames, rest)
 }
 
@@ -101,7 +99,7 @@ export const ownViewsOn = () => {
   if (ctx.schema.views) return true
   for (const [names, slots] of ctx.schema.inherited) {
     if (!ctx.schema.unread.has(names)) return true
-    for (const n of slots) if (!isPrivateName(n)) return true
+    for (const n of slots) if (!isPrivate(n)) return true
   }
   return false
 }
@@ -141,7 +139,7 @@ export function settleViews(roots) {
   unread.clear()
   let privateViews = false
   ctx.schema.list.forEach((names, sid) => {
-    if (!ctx.schema.brandOf(sid) || !names.some(isPrivateName)) return
+    if (!ctx.schema.brandOf(sid) || !names.some(isPrivate)) return
     if (enumerable && !enumerable(sid)) unread.add(names)
     else privateViews = true
   })
@@ -207,7 +205,7 @@ export const presentKeys = (names) => {
   const inherited = ctx.schema.inherited.get(names)
   if (!inherited) return ownKeys(names)
   const keys = new Set(ownKeys(names))
-  for (const n of inherited) if (!isPrivateName(n)) keys.add(slotKey(n))
+  for (const n of inherited) if (!isPrivate(n)) keys.add(slotKey(n))
   return [...keys]
 }
 
@@ -258,7 +256,7 @@ export function initSchema(ctx) {
       brandBySid.set(id, salt); sidByBrand.set(salt, id)
       // its members are the prototype's, its private names no property:
       // neither enumerates nor is an own property of the instance
-      const members = ctx.transform.classMembers?.get(salt), privates = props.filter(isPrivateName)
+      const members = ctx.transform.classMembers?.get(salt), privates = props.filter(isPrivate)
       if (members || privates.length) {
         const slots = privates.length ? new Set([...(members ?? []), ...privates]) : members
         ctx.schema.hidden.set(props, slots)

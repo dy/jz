@@ -18,7 +18,7 @@ import { DBG_INVARIANTS } from '../../debug.js'
 import { TYPED_CTORS } from '../../std/typed.js'
 import { createFunction, keyName } from '../../function.js'
 import { argCount, memberUses } from '../../member-uses.js'
-import { BIND, CLASS_T, ACCESSOR_GET, ACCESSOR_SET, T, isAccessorSlot, callNode, trapValue } from '../../ast.js'
+import { BIND, CLASS_T, ACCESSOR_GET, ACCESSOR_SET, T, isAccessorSlot, isPrivate, callNode, trapValue } from '../../ast.js'
 import { asF64, asI64, boolBoxIR, boxedPtrTypeEq, isBits, isNullish, isUndef, passedOn, ptrOffsetIR, rawBigInt, taggedBigint, temp, tempI32, throwCodeIR, throwTypeErrorIR, typed } from '../../ir.js'
 import { hasDurableReset } from '../../../module/collection/durable.js'
 import { valTypeOf } from '../../kind.js'
@@ -651,17 +651,17 @@ export function synthesizeClassExports() {
     }
     const guarded = (access) => ['if', ['instanceof', R, e.brand], ['return', access]]
     for (const [key, fn] of e.methods) {
-      if (key === 'constructor' || key[0] === '#' || key.startsWith(CLASS_T)) continue
+      if (key === 'constructor' || isPrivate(key) || key.startsWith(CLASS_T)) continue
       // a member the base the host holds resolves to the same function is the base's
       if (entry.base && base.methods.get(key) === fn) continue
-      if (key.endsWith(ACCESSOR_GET)) { const prop = key.slice(0, -ACCESSOR_GET.length); if (prop[0] !== '#') define(entry.members, prop, 'g', [R], null, guarded(['.', R, prop])); continue }
-      if (key.endsWith(ACCESSOR_SET)) { const prop = key.slice(0, -ACCESSOR_SET.length); if (prop[0] !== '#') define(entry.members, prop, 's', [R, A(0)], null, guarded(['=', ['.', R, prop], A(0)])); continue }
+      if (key.endsWith(ACCESSOR_GET)) { const prop = key.slice(0, -ACCESSOR_GET.length); if (!isPrivate(prop)) define(entry.members, prop, 'g', [R], null, guarded(['.', R, prop])); continue }
+      if (key.endsWith(ACCESSOR_SET)) { const prop = key.slice(0, -ACCESSOR_SET.length); if (!isPrivate(prop)) define(entry.members, prop, 's', [R, A(0)], null, guarded(['=', ['.', R, prop], A(0)])); continue }
       const p = paramsOf(fn, 1)
       define(entry.members, key, 'm', [R, ...p.names], p.rest, guarded(callNode(['.', R, key], ...argsOf(p))))
     }
     // a field reads (V) and writes (W) on the class, a getter (G) and a setter (S) run the class's own
     if (pub != null) for (const [key, kind] of e.statics ?? []) {
-      if (key[0] === '#') continue
+      if (isPrivate(key)) continue
       if (kind === 'field') {
         define(entry.statics, key, 'V', [], null, ['return', ['.', e.factory, key]])
         define(entry.statics, key, 'W', [A(0)], null, ['=', ['.', e.factory, key], A(0)])

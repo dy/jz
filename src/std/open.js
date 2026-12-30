@@ -153,7 +153,7 @@ export let __o_defines = (o, properties) => {
   return o
 }
 /** \`Object.getOwnPropertyNames(o)\`: a private name is no property's (ECMA-262 6.2.12). */
-export let __o_owns = (o) => Object.getOwnPropertyNames(o).filter((k) => !k.startsWith(' #'))
+export let __o_owns = (o) => Object.getOwnPropertyNames(o).filter((k) => !k.includes('\uE003'))
 /** \`Reflect.ownKeys(o)\`: of the Symbols, those a listing copies. */
 export let __o_ownkeys = (o) => { const keys = __o_owns(o); for (const k of __keys_own(o)) if (typeof k === 'symbol') keys.push(k); return keys }
 /** \`Reflect.has(o, k)\` and the others that are an operator or a function of \`Object\` under another name */
@@ -215,7 +215,7 @@ export let __o_in = (k, o, given) => {
 /** \`o\`, which a private name is read off or written to: an object of its class. */
 export let __o_branded = (o, k, writes) => {
   if (o === undefined || o === null || isObject(o) && __o_in(k, o)) return o
-  const name = k.slice(1, k.lastIndexOf(' '))
+  const name = k.slice(0, k.indexOf('\uE003'))
   throw new TypeError(writes ? 'Cannot write private member ' + name + ' to an object whose class did not declare it' : 'Cannot read private member ' + name + ' from an object whose class did not declare it')
 }
 /** The names \`for (k in o)\` walks. */

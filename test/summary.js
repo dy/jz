@@ -8,7 +8,7 @@ import { is, ok, throws } from 'tst/assert.js'
 import { ctx } from '../src/ctx.js'
 import { phaseCheckpointEmulation } from '../src/debug.js'
 import { K, kind, join, orNull, tagOf, paramOf, isNullable, hasTag, UNKNOWN } from '../src/summary/index.js'
-import { T as MARK } from '../src/ast.js'
+import { CLASS_T, T as MARK } from '../src/ast.js'
 import { onKernel, OPT_LEVEL, levels, belowOpt } from './_matrix.js'
 import { funcWat, oracle, compileInProcess, jz, compile } from './util.js'
 
@@ -1493,7 +1493,8 @@ test('summary: a shape beside a typed array keeps its identity', () => {
     return s + node.out.getChannelData(1)[n - 1]
   }`
   summarize(src)
-  const channels = ctx.summary.fieldKind(layoutFrom(['#data', '#ch']), '#ch')
+  const own = (name) => name + CLASS_T   // (a private name as src/private-names.js spells it)
+  const channels = ctx.summary.fieldKind(layoutFrom([own('#data'), own('#ch')]), own('#ch'))
   is(tagOf(channels), K.ARRAY, 'the buffer keeps its channel list beside the typed array')
   is(tagOf(ctx.summary.elemOfKind(channels)), K.TYPED, 'whose channels are typed arrays')
   const read = ctx.funcs.list.find(f => /getChannelData$/.test(f.name)).name

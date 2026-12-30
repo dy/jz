@@ -3,7 +3,7 @@
  * A parameter assigned anywhere, including by a closure, cannot supply its incoming hull to another
  * call.
  */
-import { ACCESSOR_GET, ACCESSOR_SET, BIND, COMPOUND_OPS, EXACT_MATH, STATIC_BASE, isBrand, schemaKey, isArrayIndexKey, isSpread, siteArgs, spreadExclusions } from '../ast.js'
+import { ACCESSOR_GET, ACCESSOR_SET, BIND, COMPOUND_OPS, EXACT_MATH, STATIC_BASE, isBrand, isPrivate, schemaKey, isArrayIndexKey, isSpread, siteArgs, spreadExclusions } from '../ast.js'
 import { ctorFromElemAux, intElemSpan, TYPED_ELEM_VIEW_FLAG, TYPED_ELEM_ANY_VIEW_FLAG } from '../../layout.js'
 import { ATOMICS_VALUE_OPS, builtinCalleeVal, methodValType } from '../kind-traits.js'
 import { VAL } from '../reps.js'
@@ -134,7 +134,7 @@ export function summaryQueries(facts, internal = false) {
   const closureMemberProp = (id, prop, depth = 0) => {
     const own = closureProps.get(id)
     let k = merge(own?.get(prop) ?? K.NONE, closureWild.get(id) ?? K.NONE)
-    const base = prop === STATIC_BASE || prop[0] === '#' ? undefined : own?.get(STATIC_BASE)
+    const base = prop === STATIC_BASE || isPrivate(prop) ? undefined : own?.get(STATIC_BASE)
     if (base === undefined) return k
     if (tagOf(base) !== K.CLOSURE || paramOf(base) === UNKNOWN || depth > 64) return merge(k, ANY)
     for (const b of membersOf(paramOf(base))) k = merge(k, escaped.has(b) ? ANY : closureMemberProp(b, prop, depth + 1))
@@ -158,7 +158,7 @@ export function summaryQueries(facts, internal = false) {
     if (escaped.has(fn)) return null
     const props = closureProps.get(fn), own = props?.get(prop), wild = closureWild.get(fn) ?? K.NONE
     if (own === undefined) {
-      const base = prop === STATIC_BASE || prop[0] === '#' || wild !== K.NONE || depth > 64 ? undefined : props?.get(STATIC_BASE)
+      const base = prop === STATIC_BASE || isPrivate(prop) || wild !== K.NONE || depth > 64 ? undefined : props?.get(STATIC_BASE)
       if (base === undefined || tagOf(base) !== K.CLOSURE || paramOf(base) === UNKNOWN || base !== kind(K.CLOSURE, paramOf(base))) return null
       const bases = membersOf(paramOf(base))
       return bases.length === 1 && typeof bases[0] === 'string' ? propFunction(bases[0], prop, depth + 1) : null
