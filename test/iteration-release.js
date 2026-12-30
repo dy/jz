@@ -404,6 +404,42 @@ test('iteration release: a loop whose one allocation is the reset log\'s save ca
   ok(steps.length > 0 && !/"call","\$__(gc_begin|iter_release|iter_take)"|"\$__ibase"|"\$__gc_epoch"/.test(JSON.stringify(steps)), 'its loops test neither the compaction\'s threshold nor the release\'s')
 })
 
+// What a sequence makes ahead of its own throw is made on the way out of the
+// loop (optimize/quiet-loops.js doomedTo). Caught inside the loop it is a
+// round's, and where a branch may leave ahead of the throw it may be another's.
+const TURNS = (turn, body) => `class Task { constructor(id, link) { this.id = id; this.link = link; this.held = null; this.n = 0 } }
+  class Ring {
+    constructor() { this.list = null; this.at = null; this.last = null }
+    find(id) { let t = this.list; while (t !== null && t.id !== id) t = t.link; return t }
+    turn(id) { const t = this.find(id); ${turn} t.held = this.at; this.at = t; t.n++; return t }
+  }
+  const make = (n) => { const r = new Ring(); for (let i = 0; i < n; i++) r.list = new Task(i, r.list); return r }
+  const drive = (r, n, m) => { let s = 0; for (let i = 0; i < n; i++) { ${body} s = (s * 3 + t.n + (t.held === null ? 1 : t.held.id)) | 0 } return s }
+  export const f = (n) => drive(make(5), n, 5) + drive(make(3), n + 1, 3)
+  export const g = (n) => { try { return drive(make(3), n, 4) } catch (e) { return e.message.length } }`
+const THROWN = `if (t === null) throw new Error('no task of the ring has the number ' + id);`
+
+test('iteration release: what is made on the way to a throw is no round\'s', () => {
+  const MACHINERY = /\$__(log_open|gc_begin|iter_release|iter_take)/
+  for (const [what, quiet, src] of [
+    ['a method that throws', true, TURNS(THROWN, 'const t = r.turn(i % m);')],
+    ['caught in the loop', false, TURNS(THROWN, `let t = r.list; try { t = r.turn(i % m) } catch (e) { s += e.message.length }`)],
+    ['one that keeps what it made and may go on', false, TURNS(`if (t === null) { this.last = ['no task', id]; if (id !== 7) return this.list; throw new Error('seven') }`, 'const t = r.turn(i % m);')],
+  ]) {
+    agree(src, [0, 3, 50])
+    is(run(src).g(50), oracle(src).g(50), `${what}: the error reaches whoever catches it`)
+    if (onKernel()) continue  // the kernel leg's WAT differs; the in-process leg owns the shape
+    for (const level of [2, 3, 'speed'])
+      is(!MACHINERY.test(funcWat(compile(src, { optimize: { level, watr: false }, wat: true }), 'drive')), quiet, `${what}: at ${level} the loop ${quiet ? 'carries neither' : 'keeps its machinery'}`)
+  }
+  // each round's error caught in the loop is given back as it goes
+  const { exports, memory } = jz(TURNS(THROWN, `let t = r.list; try { t = r.turn(i % m) } catch (e) { s += e.message.length }`), { optimize: 2 })
+  exports.g(40000)
+  const used = memory.used
+  exports.g(400000)
+  ok(memory.used - used < 1 << 18, `ten times the rounds keep no more: ${memory.used - used} B`)
+})
+
 // A loop whose `+` may concatenate keeps its compaction and its release; the
 // copy the speed tier makes for the slots that hold numbers (optimize/
 // specialize.js), every other value left to the loop as written, allocates

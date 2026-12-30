@@ -39,7 +39,10 @@
  * the module's memory as it hands a value back, or call an export that does),
  * and any callee of which nothing is known. A call that never returns (a
  * throw helper, or one `unreachable` follows: optimize/arena-rewind.js
- * neverReturns) allocates only on a path that leaves by an exception. That
+ * neverReturns) allocates only on a path that leaves by an exception, and so
+ * does what a sequence runs ahead of its own throw, where nothing there
+ * branches or returns (`if (t === null) throw new Error('no task ' + id)`
+ * makes its text and its error on the way out). That
  * path leaves the loop where no handler stands between the throw and the
  * loop: none in the loop's body, none in a function of the calls that lead
  * there. A body with a handler is asked whole, every callee's throws with it.
@@ -69,6 +72,21 @@ const COPY = /(?:\.f\d+)+$/
 const neverReturns = (callee, next) => callee.startsWith('$__throw') ||
   isArr(next) && (next[0] === 'unreachable' || next[0] === 'drop' && isArr(next[1]) && next[1][0] === 'unreachable')
 
+// What ends a path by an exception or a trap, and what may leave a sequence before its end.
+const ENDS = new Set(['throw', 'throw_ref', 'unreachable'])
+const LEAVES = new Set(['br', 'br_if', 'br_table', 'br_on_null', 'br_on_non_null', 'return', 'return_call', 'return_call_indirect', 'return_call_ref'])
+const SEQUENCES = new Set(['func', 'block', 'loop', 'then', 'else'])
+const mayLeave = (n) => isArr(n) && (LEAVES.has(n[0]) || n.some(mayLeave))
+/** The statements of `seq` that run only on the way to its throw: up to it, where nothing ahead of it leaves (0: none). */
+const doomedTo = (seq) => {
+  if (!SEQUENCES.has(seq[0])) return 0
+  let end = 1
+  while (end < seq.length && !(isArr(seq[end]) && ENDS.has(seq[end][0]))) end++
+  if (end === seq.length) return 0
+  for (let i = 1; i < end; i++) if (mayLeave(seq[i])) return 0
+  return end
+}
+
 const hasHandler = (n) => {
   if (!isArr(n)) return false
   if (HANDLERS.has(n[0])) return true
@@ -83,11 +101,12 @@ const hasHandler = (n) => {
  *  are its protocol's, which only gives back. */
 function scan(n, out = { raises: false, thrown: false, calls: new Set(), throws: new Set() }, leaving = false) {
   if (!isArr(n)) return out
+  const doomed = leaving ? 0 : doomedTo(n)
   for (let i = 1; i < n.length; i++) {
     const c = n[i]
     if (!isArr(c) || c.iterRelease) continue
     const op = c[0]
-    let leaves = leaving
+    let leaves = leaving || i <= doomed
     if (DIRECT.has(op) && typeof c[1] === 'string' && !LOGS.has(c[1])) {
       leaves = leaves || neverReturns(c[1], n[i + 1])
       if (ALLOCATORS.has(c[1])) { if (leaves) out.thrown = true; else out.raises = true }
