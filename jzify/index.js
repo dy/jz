@@ -21,15 +21,15 @@ import { openBuiltins } from './open-builtins.js'
 import { dropAttributes } from './attributes.js'
 import { createClassLowering, foldPrototypeStores, classBodyItems, constStringKey } from './classes.js'
 import { bindReceivers, foldConstructors, linksPrototypes } from './es5.js'
-import { hoistVars, prependDecls } from './hoist-vars.js'
+import { hoistVars, prependDecls, readsValue } from './hoist-vars.js'
 import { settleVars } from './settle-vars.js'
 import { intoSteps } from './steps.js'
 import { renameThis, receiverless, usesThis } from '../src/prepare/rename.js'
 import { createArgumentsLowering } from './arguments.js'
-import { HELD, MAKER, createTransform, bindGenerators } from './transform.js'
+import { HELD, MAKER, ASKED, UNTOLD, createTransform, bindGenerators } from './transform.js'
 import { createGeneratorLowering, closesOnReturn, FN_BOUNDARY_OPS } from './generators.js'
 import { isResourceDecl } from './using.js'
-import { ACCESSOR_GET, ACCESSOR_SET, alwaysReturns, collectParamNames, extractParams, literalString, MUTATE_OPS, REFS_IN_EXPR, refsName, some, withLoc } from '../src/ast.js'
+import { ACCESSOR_GET, ACCESSOR_SET, alwaysReturns, bodyAt, collectParamNames, extractParams, literalString, MUTATE_OPS, paramsAt, REFS_IN_EXPR, refsName, rewriteChildren, some, withLoc } from '../src/ast.js'
 import { ctx, err } from '../src/ctx.js'
 import { NS_CTORS, hostGlobalName } from '../src/prepare/state.js'
 import { HOST_GLOBALS } from '../src/autoload.js'
@@ -39,7 +39,8 @@ const SHADOW_SENSITIVE = new Set([
   'Array', 'Map', 'Set', 'SharedArrayBuffer', 'URLSearchParams', 'Promise', 'queueMicrotask', 'process',
   'Function', 'Iterator', 'Symbol', 'URL', 'RegExp', 'Object',
 ])
-let builtinScopes = new WeakMap()
+// The scope a node opens, and the visit that reads the scopes of a node's text off it (`scopeBuilder`).
+let builtinScopes = new WeakMap(), readScopes = null
 let activeBuiltinScope = null
 // Every declared name: the shadow test filters by SHADOW_SENSITIVE, the
 // class lowering also resolves the nearest lexical declaration scope.
@@ -60,22 +61,29 @@ const addPatternNames = (scope, pattern) => {
 // from its value by then).
 const addDeclarator = (scope, d) => {
   if (!Array.isArray(d) || d[0] !== '=') return addPatternNames(scope, d)
-  addPatternNames(scope, d[1])
-  if (typeof d[1] !== 'string' || !Array.isArray(d[2])) return
+  const name = nameOf(d[1])
+  if (name === null) return addPatternNames(scope, d[1])
+  addBuiltinName(scope, name)
+  scope.values.add(name)
+  if (!Array.isArray(d[2])) return
   const lit = d[2][0] === 'async' && Array.isArray(d[2][1]) ? d[2][1][0] : d[2][0]
-  if (lit === 'class' || lit === 'function' || lit === 'function*' || lit === '=>') scope.values.delete(d[1])
+  if (lit === 'class' || lit === 'function' || lit === 'function*' || lit === '=>') scope.values.delete(name)
   const init = d[2]
-  scope.inits.set(d[1], init)
-  if (callableNonCtor(init)) scope.nonCtors.add(d[1])
+  scope.inits.set(name, init)
+  if (callableNonCtor(init)) scope.nonCtors.add(name)
   else if (init[0] === '{}') {
     // an object literal's members that are such functions (`{ m() {}, f: () => 1 }`)
     const keys = new Set()
     for (const p of init[1]?.[0] === ',' ? init[1].slice(1) : [init[1]])
       if (Array.isArray(p) && p[0] === ':' && typeof p[1] === 'string' && callableNonCtor(p[2])) keys.add(p[1])
-    if (keys.size) scope.nonCtorMembers.set(d[1], keys)
+    if (keys.size) scope.nonCtorMembers.set(name, keys)
   }
-  else if (init[0] === 'class') { addClassMembers(scope, d[1], init[3]); addStatics(scope, d[1], init) }
+  else if (init[0] === 'class') { scope.classes.add(name); addClassMembers(scope, name, init[3]); addStatics(scope, name, init) }
 }
+// The name a binding's scope holds it under: its own, or, of one a machine keeps in a field of its frame (generators.js
+// `frames`), the field's (`frame.name`).
+const nameOf = (n) => typeof n === 'string' ? n : Array.isArray(n) && n[0] === '.' && n.length === 3 && frames.has(n[1]) ? n[1] + '.' + n[2] : null
+const isField = (name) => name.includes('.')
 // A class's methods and arrow fields: its own members (`static`) and its
 // instances' (inherited ones are not followed).
 // A key any other member of the same name holds stays unknown, and an instance
@@ -98,11 +106,6 @@ const addClassMembers = (scope, name, body) => {
   if (own.size) scope.nonCtorMembers.set(name, own)
   if (proto.size && instance) scope.protoNonCtors.set(name, proto)
 }
-// A class a statement of the scope declares.
-const addClass = (scope, stmt) => { scope.classes.add(stmt[1]); addClassMembers(scope, stmt[1], stmt[3]); addStatics(scope, stmt[1], stmt) }
-// The constructor functions a function's statements declare are classes once they are folded (es5.js), as
-// the module's are ahead of its census: `new` of one makes an instance of a layout.
-const foldedClass = (stmt) => { for (let s = activeBuiltinScope; s; s = s.parent) if (s.fns.has(stmt[1])) { s.fns.delete(stmt[1]); addClass(s, stmt); return } }
 // The statics a class declares, an accessor's as the slots it lowers to (`x__get`, `x__set`), and the name
 // its heritage spells: code above a class in the text names its statics as code below it does.
 const addStatics = (scope, name, [, , base, body]) => {
@@ -186,8 +189,8 @@ const declaredNonCtor = (callee, from = activeBuiltinScope, depth = 0) => {
   if (callableNonCtor(callee)) return true
   if (depth > 8 || !Array.isArray(callee) && typeof callee !== 'string') return false
   if (callee[0] === '()') return Array.isArray(callee[1]) && callee[1][0] === '.' && callee[1][2] === 'bind' && declaredNonCtor(callee[1][1], from, depth + 1)
-  const member = Array.isArray(callee) && callee[0] === '.' && typeof callee[1] === 'string' && typeof callee[2] === 'string'
-  const name = member ? callee[1] : callee
+  const own = nameOf(callee), member = own === null && Array.isArray(callee) && callee[0] === '.' && typeof callee[1] === 'string' && typeof callee[2] === 'string'
+  const name = member ? callee[1] : own
   if (typeof name !== 'string' || census.names.has(name) || member && census.props.has(callee[2])) return false
   for (let s = from; s; s = s.parent) if (s.names.has(name)) {
     const value = s.inits.get(name)
@@ -231,10 +234,10 @@ const constructsHeld = (ast) => {
   return false
 }
 // The nearest declaration of `name` binds a value (`var OBJECT = Object`, a
-// parameter): its spelling names no constructor.
+// parameter, a frame's field no literal is declared to): its spelling names no constructor.
 const declaredValue = (name) => {
   for (let s = activeBuiltinScope; s; s = s.parent) if (s.names.has(name)) return s.values.has(name) && !s.classes.has(name)
-  return false
+  return isField(name)
 }
 // Whether `n`, read in scope `from`, is a value the program makes: a class, a
 // function, an import, a builtin the target resolves (`Function`, `Map`), a
@@ -243,12 +246,13 @@ const declaredValue = (name) => {
 const programCallable = (n, from = activeBuiltinScope, depth = 0) => {
   while (Array.isArray(n) && n[0] === '()' && n.length === 2) n = n[1]
   if (depth > 8) return false
-  if (typeof n === 'string') {
-    for (let s = from; s; s = s.parent) if (s.names.has(n)) {
-      if (!s.values.has(n) || s.classes.has(n)) return true
-      return s.consts.has(n) && programCallable(s.consts.get(n), s, depth + 1)
+  const name = nameOf(n)
+  if (name !== null) {
+    for (let s = from; s; s = s.parent) if (s.names.has(name)) {
+      if (!s.values.has(name) || s.classes.has(name)) return true
+      return s.consts.has(name) && programCallable(s.consts.get(name), s, depth + 1)
     }
-    return !hostGlobalName(n) && !HOST_GLOBALS.has(n)
+    return !isField(name) && !hostGlobalName(name) && !HOST_GLOBALS.has(name)
   }
   if (!Array.isArray(n)) return false
   if (n[0] === '?' || n[0] === '?:') return programCallable(n[2], from, depth + 1) && programCallable(n[3], from, depth + 1)
@@ -258,8 +262,16 @@ const programCallable = (n, from = activeBuiltinScope, depth = 0) => {
 }
 // A node's builtin scope is entered around its own rewrite and left after
 // it: a pair, not a wrapper taking a closure, so a walk allocates nothing
-// per node (the self-compile makes a closure record for each).
-const enterBuiltinScope = (node) => { const prior = activeBuiltinScope; activeBuiltinScope = builtinScopes.get(node) || prior; return prior }
+// per node (the self-compile makes a closure record for each). A node a lowering
+// wrote anew (a method's body over its receiver, a field's value) opens the scopes
+// its text reads, where it stands.
+const enterBuiltinScope = (node) => {
+  const prior = activeBuiltinScope
+  let own = builtinScopes.get(node)
+  if (own === undefined && prior !== null && Array.isArray(node) && opensScope(node)) { readScopes(node, prior); own = builtinScopes.get(node) }
+  if (own) activeBuiltinScope = own
+  return prior
+}
 const leaveBuiltinScope = (prior) => { activeBuiltinScope = prior }
 // Named function expressions own an immutable self binding. Declarations and
 // parameters in nearer scopes shadow it, including inside nested closures.
@@ -268,10 +280,23 @@ const functionNameWrite = name => {
     if (s.names.has(name)) return s.self === name ? !!activeBuiltinScope.strict : undefined
 }
 
+// Whether a node opens a scope of its own. (A list of one statement is that statement: its block has read what it declares.)
+const opensScope = (n) => {
+  const op = n[0]
+  return bodyAt(n) > 0 || op === ';' && n.length > 2 || op === '{}' || op === 'class' || op === 'catch' || op === 'switch' || (op === 'for' || op === 'for await') && headDecl(n) !== null
+}
+// The declaration a loop's head makes its own (`for (const x of xs)`), or null.
+const headDecl = (n) => {
+  const head = n[1], decl = !Array.isArray(head) ? null : head[0] === ';' || head[0] === 'of' || head[0] === 'in' ? head[1] : head
+  return Array.isArray(decl) && (decl[0] === 'let' || decl[0] === 'const') ? decl : null
+}
+
 // Build the lexical scope chain before rewriting. A program-wide name census
 // made a parameter in one function suppress unrelated builtin lowering in
-// every other function. The builder scopes nodes into `map`.
-const scopeBuilder = (map) => {
+// every other function. The builder scopes nodes into `map`: a function's node
+// has the scope of its parameters, its body the one inside. A node read before
+// keeps the scope it was read in, but for a machine's copies, read `anew`.
+const scopeBuilder = (map, anew = false) => {
   const childScope = parent => ({ parent, names: new Set(), values: new Set(), classes: new Set(), fns: new Map(), consts: new Map(), inits: new Map(), nonCtors: new Set(), nonCtorMembers: new Map(), protoNonCtors: new Map(), statics: new Map(), std: new Map(), strict: parent?.strict ?? false, self: null })
   const functionDecls = new WeakSet()
   const strictBody = body => {
@@ -295,15 +320,13 @@ const scopeBuilder = (map) => {
       if (op === 'let' || op === 'const' || op === 'var' || op === 'using' || op === 'await using') {
         for (let i = 1; i < stmt.length; i++) {
           const d = stmt[i]
-          addDeclarator(scope, d)
-          // a class expression's binding names a class too (`const C = class {}`)
-          if (Array.isArray(d) && d[0] === '=' && typeof d[1] === 'string' && Array.isArray(d[2]) && d[2][0] === 'class') scope.classes.add(d[1])
+          addDeclarator(scope, d)   // (a class expression's binding names a class too: `const C = class {}`)
           // a const's value, which `programCallable` reads
-          if (op === 'const' && Array.isArray(d) && d[0] === '=' && typeof d[1] === 'string') scope.consts.set(d[1], d[2])
+          if (op === 'const' && Array.isArray(d) && d[0] === '=' && nameOf(d[1]) !== null) scope.consts.set(nameOf(d[1]), d[2])
         }
       } else if ((op === 'function' || op === 'function*' || op === 'class') && typeof stmt[1] === 'string') {
         addBuiltinName(scope, stmt[1])
-        if (op === 'class') addClass(scope, stmt)
+        if (op === 'class') { scope.classes.add(stmt[1]); addClassMembers(scope, stmt[1], stmt[3]); addStatics(scope, stmt[1], stmt) }
         if (op === 'function*') scope.nonCtors.add(stmt[1])
         if (op === 'function') scope.fns.set(stmt[1], stmt)
         functionDecls.add(stmt)
@@ -319,7 +342,7 @@ const scopeBuilder = (map) => {
   const vars = (node, scope) => {
     if (!Array.isArray(node)) return
     const op = node[0]
-    if (op === 'function' || op === 'function*' || op === '=>') return
+    if (bodyAt(node) > 0) return
     if (op === 'var') {
       for (let i = 1; i < node.length; i++) {
         const d = node[i]
@@ -328,14 +351,13 @@ const scopeBuilder = (map) => {
     }
     for (let i = 1; i < node.length; i++) vars(node[i], scope)
   }
-  const visit = (node, scope, reuseSequence = false) => {
-    if (!Array.isArray(node)) return
+  const unread = (node) => Array.isArray(node) && (anew || !map.has(node))
+  const visit = (node, scope, reuseSequence = false) => { if (unread(node)) read(node, scope, reuseSequence) }
+  const read = (node, scope, reuseSequence) => {
     let here = scope
-    const op = node[0]
-    if (op === 'function' || op === 'function*' || op === '=>') {
-      const name = op === '=>' ? null : node[1]
-      const params = op === '=>' ? node[1] : node[2]
-      const body = op === '=>' ? node[2] : node[3]
+    const op = node[0], at = paramsAt(op)
+    if (at > 0) {
+      const name = op === 'function' || op === 'function*' ? node[1] : null, params = node[at], body = node[at + 1]
       let outer = scope
       if (name && !functionDecls.has(node)) {
         outer = childScope(scope)
@@ -348,10 +370,17 @@ const scopeBuilder = (map) => {
       const local = childScope(fn)
       declarations(body, local)
       vars(body, local)
-      if (Array.isArray(params)) map.set(params, fn)
-      if (Array.isArray(body)) map.set(body, local)
+      map.set(node, fn)
       visit(params, fn, true)
-      visit(body, local, true)
+      if (unread(body)) { map.set(body, local); read(body, local, true) }
+      return
+    }
+    // a static block is a function of no parameters to the `var`s in it
+    if (bodyAt(node) > 0) {
+      here = childScope(scope)
+      vars(node[1], here)
+      map.set(node, here)
+      visit(node[1], here, true)
       return
     }
     if (op === ';') {
@@ -383,11 +412,9 @@ const scopeBuilder = (map) => {
       visit(node[2], here, true)
       return
     }
-    if (op === 'for' && Array.isArray(node[1])) {
-      const head = node[1]
-      const decl = head[0] === ';' ? head[1]
-        : head[0] === 'of' || head[0] === 'in' ? head[1] : head
-      if (Array.isArray(decl) && (decl[0] === 'let' || decl[0] === 'const')) {
+    if (op === 'for' || op === 'for await') {
+      const decl = headDecl(node)
+      if (decl !== null) {
         here = childScope(scope)
         declarations(decl, here)
       }
@@ -401,37 +428,35 @@ const scopeBuilder = (map) => {
     if (here !== scope) map.set(node, here)
     for (let i = 1; i < node.length; i++) visit(node[i], here)
   }
-  return { childScope, strictBody, declarations, vars, visit }
+  return { childScope, strictBody, declarations, vars, visit, read }
 }
 /** How many scopes of the module declare each name. */
-const declarationCounts = (root) => { declTally = new Map(); try { buildBuiltinScopes(root); return declTally } finally { declTally = null } }
-const buildBuiltinScopes = root => {
-  const map = new WeakMap(), { childScope, strictBody, declarations, vars, visit } = scopeBuilder(map)
+const declarationCounts = (root) => { declTally = new Map(); try { scopesOf(root); return declTally } finally { declTally = null } }
+const buildBuiltinScopes = (root) => { const { map, visit } = scopesOf(root); readScopes = visit; return map }
+const scopesOf = root => {
+  const map = new WeakMap(), { childScope, strictBody, declarations, vars, visit, read } = scopeBuilder(map)
   const program = childScope(null)
   program.strict = strictBody(root)
   declarations(root, program)
   vars(root, program)
-  if (Array.isArray(root)) map.set(root, program)
-  visit(root, program, true)
-  return map
+  if (Array.isArray(root)) { map.set(root, program); read(root, program, true) }
+  return { map, visit }
 }
 // A generator or async body lowers to a machine whose states share one scope:
 // resolveLocals (jzify/generators.js) hoists each binding of its blocks there,
 // spelled apart. Its states lower in that scope, a child of the function's
-// own (the first of `owners` scoped) with every binding the machine hoists,
-// the nodes the machine copied scoped under it (`copies`; a body not yet
-// spelled apart declares its names as written, and scopes nothing).
-const enterMachineScope = (owners, stmts, copies = true) => {
-  const { childScope, declarations, vars, visit } = scopeBuilder(builtinScopes)
-  let parent = activeBuiltinScope
-  for (const n of owners) if (Array.isArray(n) && builtinScopes.has(n)) { parent = builtinScopes.get(n); break }
-  const machine = childScope(parent)
+// own with every binding the machine hoists, the nodes the machine copied
+// scoped under it (`copies`; a body not yet spelled apart declares its names
+// as written, and scopes nothing).
+const enterMachineScope = (body, stmts, copies = true) => {
+  const { childScope, declarations, vars, visit } = scopeBuilder(builtinScopes, true)
+  const machine = childScope(Array.isArray(body) && builtinScopes.get(body) || activeBuiltinScope)
   // every binding outside the body's nested functions: a list's or a block's
   // declarations, a declaration standing alone (a for head's), a catch's
   const hoist = (n) => {
     if (!Array.isArray(n)) return
     const op = n[0]
-    if (op === 'function' || op === 'function*' || op === '=>' || op === 'class') return
+    if (paramsAt(op) > 0 || op === 'class') return
     if (op === ';') declarations(n, machine)
     else if (op === '{}') declarations(n[1], machine)
     else if (op === 'let' || op === 'const' || op === 'using' || op === 'await using') declarations(n, machine)
@@ -448,7 +473,7 @@ const enterMachineScope = (owners, stmts, copies = true) => {
 }
 const { lowerArguments, transformPattern, bindTransform } = createArgumentsLowering(names)
 
-let receiving, lowerClass, lowerObjectLiteralThis, lowerObjectLiteralAccessors, classBrand, namesClass, classStaticAccessor, prototypeOf, prototypeMember, prototypeReads, resetClasses, transformSwitch
+let closureClasses, receiving, lowerClass, lowerObjectLiteralThis, lowerObjectLiteralAccessors, classBrand, namesClass, classStaticAccessor, prototypeOf, prototypeMember, prototypeReads, resetClasses, transformSwitch
 let transform, transformScope, transformStatement, transformParams
 
 ;({ transform, transformScope, transformStatement, transformParams } = createTransform({
@@ -463,7 +488,7 @@ let transform, transformScope, transformStatement, transformParams
   namesClass: (name) => namesClass(name),
   receiving: (params, body, kind) => receiving(params, body, kind),
   isClass: declaredClass,
-  foldedClass,
+  nameOf,
   prototypeOf: (name) => prototypeOf(name),
   prototypeMember: (cls, member, call) => prototypeMember(cls, member, call),
   ordinaryFunction: (name) => declaredFunction(name),
@@ -486,7 +511,7 @@ bindTransform(transform)
 const openModel = createOpenModel({ genTemp: (t) => names.genTemp(t), enterScope: enterBuiltinScope, leaveScope: leaveBuiltinScope, isBound: (name) => scopeHasBuiltin(activeBuiltinScope, name) })
 
 const constStrings = new Map()
-;({ receiving, lowerClass, lowerObjectLiteralThis, lowerObjectLiteralAccessors, classBrand, namesClass, classStaticAccessor, prototypeOf, prototypeMember, prototypeReads, resetClasses } = createClassLowering({ transform, transformStatement, names, JC, constStrings, atModuleScope, aliasOf, lowerArguments, shadowsBuiltin: shadowsJzifyBuiltin, classBindingScope, readsConstructor: () => ctorUse.on, inherits: (name) => inherits(name), storedOn: (name) => census.receivers.has(name), written: (prop) => census.stored.has(prop), declaresStatic, declaredClass, reassigned: (name) => census.names.has(name) }))
+;({ closureClasses, receiving, lowerClass, lowerObjectLiteralThis, lowerObjectLiteralAccessors, classBrand, namesClass, classStaticAccessor, prototypeOf, prototypeMember, prototypeReads, resetClasses } = createClassLowering({ transform, transformStatement, names, JC, constStrings, atModuleScope, aliasOf, lowerArguments, shadowsBuiltin: shadowsJzifyBuiltin, classBindingScope, readsConstructor: () => ctorUse.on, inherits: (name) => inherits(name), storedOn: (name) => census.receivers.has(name), written: (prop) => census.stored.has(prop), declaresStatic, declaredClass, reassigned: (name) => census.names.has(name) }))
 const generatorNames = new Set()
 // the ones whose return() runs code (closesOnReturn): loops over them close
 const generatorCloses = new Set()
@@ -549,7 +574,7 @@ const genErr = (msg) => err('jzify: ' + msg)
 let census = { names: new Map(), props: new Set(), receivers: new Set(), stored: new Set() }, programProps = new Set(), programStored = new Set(), witnessed = new WeakSet()
 const { lowerAsync, lowerAsyncGen, hoistSuspensions, hoistExpr, enterBody, leaveBody } = createAsyncLowering({ genTemp: (t) => names.genTemp(t), err: genErr, censusOf: () => census })
 const { lowerGenerator, desugarForOfGenerator, desugarForOfProtocol, unwindChain, fuseTerminal, fusedLoop, bindTo, isTerminal, frames } = createGeneratorLowering({ transform, transformStatement, transformParams, err: genErr, isGenerator, direct, generatorCloses, genTemp: (t) => names.genTemp(t), iterProto, lowerArguments, hoistSuspensions, hoistExpr, enterBody, leaveBody, enterMachineScope, leaveBuiltinScope })
-bindGenerators({ lowerGenerator, desugarForOfGenerator, desugarForOfProtocol, lowerAsync, lowerAsyncGen, isGenerator, iterProto, unwindChain, fuseTerminal, fusedLoop, bindTo, isTerminal, isFrame: (name) => frames.has(name) })
+bindGenerators({ lowerGenerator, desugarForOfGenerator, desugarForOfProtocol, lowerAsync, lowerAsyncGen, isGenerator, iterProto, unwindChain, fuseTerminal, fusedLoop, bindTo, isTerminal })
 transformSwitch = createSwitchLowering(transform, transformStatement, names)
 
 
@@ -866,6 +891,23 @@ const sealBuiltins = (ast) => {
 }
 const NAMESPACES = new Set(['Math', 'JSON', 'Atomics', 'Reflect', 'console'])
 
+// The constructor functions and the prototype stores of each list of statements below the module's are the classes they
+// spell, as the module's own are (es5.js, classes.js): ahead of the scopes' census and of every lowering, so what asks
+// either finds a class. One a function declaration spelled stands at the head of its list, where the function was bound,
+// but where a base makes it: a `new` of it above its declaration finds it.
+const foldClasses = (node, below = false) => {
+  if (!Array.isArray(node) || node[0] == null || node[0] === 'str') return node
+  const out = rewriteChildren(node, foldClasses, true)
+  if (!below || out[0] !== ';') return out
+  const list = out.slice(1), stmts = foldPrototypeStores(foldConstructors(list))
+  if (stmts === list) return out
+  const functions = new Set(), head = [], rest = []
+  for (const st of list) if (Array.isArray(st) && st[0] === 'function' && st[1]) functions.add(st[1])
+  for (const st of stmts) (Array.isArray(st) && st[0] === 'class' && st[2] == null && functions.has(st[1]) || !rest.length && isDirective(st) ? head : rest).push(st)
+  return withLoc([';', ...head, ...rest], node)
+}
+const isDirective = (st) => Array.isArray(st) && st[0] == null && typeof st[1] === 'string'
+
 /** Whether a class is called by its name without `new`: one the module declares by `class`, under a name nothing else has. */
 const callsClass = (ast) => {
   const classes = new Set(), called = new Set()
@@ -943,6 +985,7 @@ export default function jzify(ast, { structs = true, importedBinding = null, std
   // a linked body calls once among them (src/prepare/run-once.js)
   ast = runOnce(linkCommonJS(ast))
   if (!open && !std && callsClass(ast)) outside(JC.classCalled)
+  if (!open) ast = foldClasses(ast)
   if (!open && Array.isArray(ast) && ast[0] === ';') ast = [';', ...foldConstructors(ast.slice(1))]
   if (!open && Array.isArray(ast)) { const stmts = foldPrototypeStores(ast[0] === ';' ? ast.slice(1) : [ast]); ast = stmts.length === 1 ? stmts[0] : [';', ...stmts] }
   ;({ ast, direct: directAsync } = splitDirectAsync(ast, (t) => names.genTemp(t), declarationCounts))
@@ -951,13 +994,14 @@ export default function jzify(ast, { structs = true, importedBinding = null, std
   if (witnessed.has(entry)) { for (const key of programProps) census.props.add(key); for (const key of programStored) census.stored.add(key) }
   const constructs = ctx.transform.constructs
   let out = prototypeReads(transformScope(ast))
+  if (closureClasses().some((name) => name === null || readsValue(ast, name))) ctx.transform.constructs |= UNTOLD
   if (std || open) ctx.transform.constructs = constructs   // (none of the program's, or told apart while it runs)
   // The lowerings reference runtime helpers (`__p_new`, `__it_drain`,
   // `__usp_new`) as free names: each resolves to its std module through the
   // same implicit import as a user-visible global. A sync program references
   // none and compiles byte-identically.
   out = implicitStdImports(out)
-  if (ctx.transform.constructs === HELD && !open && constructsHeld(entry)) ctx.transform.constructs |= MAKER
+  if ((ctx.transform.constructs & (HELD | MAKER)) === HELD && !open && constructsHeld(entry)) ctx.transform.constructs |= MAKER
   out = foldStaticExportHelpers(canonicalizeObjectIdioms(out))
   // (the open model makes the helpers' prototypes and descriptors as they are)
   return ctx.transform.open ? out : foldStaticBundlerHelpers(out)
@@ -973,9 +1017,13 @@ jzify.dynamicImports = dynamicImportsOf
 // Prepare resolves namespace aliases after this same graph-wide witness.
 jzify.iteratorProtocol = () => iterProto.program
 /** Refuses what the closed model settles wrong once every module is read: a `new` of a value that may meet a function
- *  that makes instances, a descriptor asked of a property that may be a class's or a literal's accessor. */
+ *  that makes instances, an `instanceof` a value that may be a class of closures, a descriptor asked of a property that
+ *  may be a class's or a literal's accessor. */
 jzify.settle = () => {
-  if (ctx.transform.constructs === (HELD | MAKER)) outside(JC.newHeld)
+  iterProto.std = false   // (the last module lowered may have been one of jz's own, of which nothing is refused)
+  const both = (a, b) => (ctx.transform.constructs & (a | b)) === (a | b)
+  if (both(HELD, MAKER)) outside(JC.newHeld)
+  if (both(ASKED, UNTOLD)) outside(JC.testHeld)
   if (ctx.transform.describes && ctx.transform.accessorNames && !ctx.transform.open) outside(JC.describedAccessor)
 }
 /** Whether a program refused with `message` is one for the open model, where its prototypes are values (open-model.js): it

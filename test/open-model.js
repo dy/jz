@@ -8,6 +8,7 @@ import { is } from 'tst/assert.js'
 import { levels, onKernel } from './_matrix.js'
 import { compileInProcess, jz, oracle } from './util.js'
 import { STATICS } from '../jzify/open-builtins.js'
+import { JZIFY_CLASS_ERRORS as JC } from '../src/op-policy.js'
 
 const said = (f) => { try { const v = f(); return typeof v === 'string' ? v : JSON.stringify(v) } catch (e) { return `${e.name}: ${e.message}` } }
 // Every export of every program, at a level each in turn: the levels meet the programs over the list.
@@ -424,6 +425,23 @@ test('open model: only a refusal of the source is compiled again', () => {
   let asked = 0, said = ''
   try { compileInProcess(src, { optimize: 2, whyNotRewind: () => { asked++; throw new Error('no refusal') } }) } catch (e) { said = e.message }
   is([said, asked], ['no refusal', 1])
+})
+
+// What only the whole program can tell (a constructor function a value holds, a class of closures one does, an accessor described)
+// is settled once every module is read, the last of them one of jz's own where the program has async functions or iterators' helpers.
+const SETTLED = [
+  [JC.newHeld, 'function P(x) { this.x = x }\nconst cs = [P];\nexport let f = () => new cs[0](5).x'],
+  [JC.newHeld, 'function P(x) { this.x = x }\nconst mk = (K, v) => new K(v);\nexport let f = () => mk(P, 5).x'],
+  [JC.testHeld, 'const mk = () => { class P { constructor(x) { this.x = x } } return P }\nconst R = mk(), Q = mk();\nexport let f = () => [new R(5) instanceof R, new R(5) instanceof Q].join()'],
+  [JC.describedAccessor, "class A { get v() { return 3 } }\nexport let f = () => typeof Object.getOwnPropertyDescriptor(A.prototype, 'v').get"],
+  [JC.describedAccessor, "const o = { get v() { return 3 } };\nexport let f = () => typeof Object.getOwnPropertyDescriptor(o, 'v').get"],
+]
+const LAST = ['', 'async function later() { await 0; return 1 }\nexport let g = () => { later(); return 1 }\n', 'function* gen() { yield 1; yield 2 }\nexport let g = () => gen().map((x) => x + 1).toArray().join()\n']
+test('open model: what the closed one settles last it refuses, whatever module was read last', () => {
+  const all = LAST.flatMap((beside) => SETTLED.map(([why, src]) => [why, beside + src]))
+  answers(all.map(([, src]) => src))
+  if (onKernel()) return   // (its host hands on whatever is refused)
+  for (const [why, src] of all) { let said = 'compiled'; try { compileInProcess(src, { optimize: 2, _open: false }) } catch (e) { said = e.message } is(said.includes(why), true, `${said.slice(0, 80)} of ${src}`) }
 })
 
 // A function the program names and never calls has no kinds, and is compiled all the same: an object it keeps as its fields'

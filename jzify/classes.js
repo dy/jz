@@ -584,6 +584,8 @@ const OBJECT_MEMBERS = new Set(['hasOwnProperty', 'isPrototypeOf', 'propertyIsEn
   '__proto__', '__defineGetter__', '__defineSetter__', '__lookupGetter__', '__lookupSetter__'])
 const PROTO = CLASS_T + 'proto', CALL = CLASS_T + 'call' + CLASS_T
 let protoReads = []   // { cls, member, call, loc }
+// The classes lowered to closures: the name each is declared under, null of one that is a value where it stands.
+let closureClasses = []
 /** The class of the module, or of another it imports, `name` denotes, whose prototype `name.prototype` reads; null for none. */
 const prototypeOf = (name) => {
   for (let held, depth = 0; depth < 8 && (held = aliasOf(name)); depth++) name = held
@@ -1056,6 +1058,7 @@ function lowerClass(name, heritage, body, hoists, trailers) {
     return lowerStruct({ name, heritage, base, ctorParams, ctorBody, methods, fields, statics, superMethods, hoists, trailers })
   // The advisory names what kept the class from its schema lowering (`why`):
   // a class of closures reads and calls its members through the runtime.
+  closureClasses.push(trailers ? name : null)
   if (structsOn) warn('class-generic', `class ${name ?? '(anonymous)'} is lowered to closures, not a schema: ${
     !atModuleScope() ? 'it is declared inside a function' : computed ? 'a member of it has a computed name' : returnsValue ? 'its constructor returns a value that may be an object' : heritage != null && !base ? typeof heritage === 'string' ? `its base \`${heritage}\` is not a class this module imports or declares` : 'its base is an expression' : 'its static members, or its base\'s, need a declaration, not an expression'}`, { fn: name ?? undefined }, here())
   const self = names.classSelf()
@@ -1294,8 +1297,8 @@ function lowerClass(name, heritage, body, hoists, trailers) {
   /** The module's classes are its own: cleared at every jzify entry, with the
    *  module's imports for the classes of others; `structs` false keeps every class a closure. */
   let structsOn = true
-  const resetClasses = (structs = true, imports = null) => { structClasses.clear(); protoReads = []; localClasses = new WeakMap(); localStatics = new WeakMap(); structsOn = structs; moduleImports = imports }
-  return { receiving: (params, body, kind) => methodValue(params, body, kind), lowerClass, lowerObjectLiteralThis, lowerObjectLiteralAccessors, classBrand, namesClass, classStaticAccessor, prototypeOf, prototypeMember, prototypeReads, resetClasses }
+  const resetClasses = (structs = true, imports = null) => { structClasses.clear(); protoReads = []; closureClasses = []; localClasses = new WeakMap(); localStatics = new WeakMap(); structsOn = structs; moduleImports = imports }
+  return { closureClasses: () => closureClasses, receiving: (params, body, kind) => methodValue(params, body, kind), lowerClass, lowerObjectLiteralThis, lowerObjectLiteralAccessors, classBrand, namesClass, classStaticAccessor, prototypeOf, prototypeMember, prototypeReads, resetClasses }
 }
 
 // ── Prototype stores ─────────────────────────────────────────────────────────

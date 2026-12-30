@@ -86,6 +86,9 @@
 - What a static block declares is its own: a `const` in one was refused where the module had one of its name, a `let` or a function stored over it. A labelled block that is all of a static block or of a constructor compiles.
 - A constant of a block at the module's top that stands for a function or a builtin (`{ const sq = Math.sqrt; … }`, in an `if`, a `try` or a static block) is that one; it was refused as not in scope. So was `const read = parseInt` read by a closure above it.
 - A name for a builtin function that is stored over later (`let read = parseInt; if (x) read = (s) => 7`) is refused, with what to write instead: the store was lost, and the builtin called.
+- `instanceof` tells the instances of a class declared in a method, a getter, a constructor, a static block, a generator or an async function, and of one a parameter holds; the answer was false.
+- A name a method, an accessor, a constructor, a field's arrow or an async function declares or takes is that function's when a builtin has it too: `run(Promise) { return Promise.resolve(5) }` answered with a promise of the language's.
+- A caught value, and the parameter of an arrow, around a body of one statement, are themselves when a builtin has their name: `catch (Symbol) { r = Symbol(5) }` made a symbol, `catch (Map) { r = Map(5) }` threw in a program with generators.
 - `arguments` in a getter or a setter is that call's own; it was the enclosing function's. `{ arguments }` and `{ [arguments[0]]: 1 }` compile.
 - What a getter, a setter or a generator of an object literal stores to its `this` is no field of the class whose constructor makes the literal, and its `super` is not that class's base.
 - `parseInt` of a number reads its text in the radix asked (`parseInt(10, 2)` was 10 for 2); of an array, `null` or `undefined`, its string.

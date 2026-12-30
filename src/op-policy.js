@@ -68,6 +68,7 @@ export const JZIFY_CLASS_ERRORS = {
   reflect: 'the closed model of classes answers no `Reflect`',
   classCalled: 'the closed model of classes makes an instance where a class is called without `new`, which throws a TypeError in JavaScript',
   newHeld: 'the closed model of classes calls what `new` constructs where a variable holds it, and this program has functions that only `new` makes instances of: write them as classes',
+  testHeld: 'the closed model of classes tells no instance of a class it lowers to closures (one inside a function, with a computed member, or over a base that is no class of the module) by a value that holds the class (`x instanceof K`): name the class there, or declare it among the module\'s statements',
   baseCallLate: 'a class calls its base before it reads or writes `this`: put the `Base.call(this, …)` of this constructor first',
   baseCallMissing: 'a constructor whose prototype is made from a base\'s calls that base (`Base.call(this, …)`), once, among its own statements: jz makes the instance there, and no prototype object apart from it',
   baseCallNested: 'the `Base.call(this, …)` of a constructor is one statement of its body, or `var self = Base.call(this, …) || this`: jz makes the instance there',

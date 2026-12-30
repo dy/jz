@@ -6,8 +6,7 @@
 import { ownsReceiver, rewriteChildren, withLoc, ACCESSOR_GET, ACCESSOR_SET, MUTATE_OPS, objectLiteralEntries } from '../src/ast.js'
 import { ctx, err } from '../src/ctx.js'
 import { isDestructurePat } from './hoist-vars.js'
-import { foldPrototypeStores, literalStringKey } from './classes.js'
-import { foldConstructors } from './es5.js'
+import { literalStringKey } from './classes.js'
 import { ERR_CLASS_NAMES } from '../err-codes.js'
 import { JZIFY_CLASS_ERRORS as JC } from '../src/op-policy.js'
 import { TYPED_ELEM_NAMES, PTR } from '../layout.js'
@@ -26,7 +25,10 @@ const CORE_INSTANCEOF_ALLOW = new Set(['Array', 'Map', 'Set', 'ArrayBuffer', 'Da
 
 // What the program constructs (ctx.transform.constructs): a value that may be any function, and a function a `new` of
 // which makes an instance. One of each and the closed model, where `new` of a value calls it, is not the program's.
-export const HELD = 1, MAKER = 2
+// So with what it tests: a value `instanceof` asks of, and a class of closures some value holds, whose instances nothing tells.
+export const HELD = 1, MAKER = 2, ASKED = 4, UNTOLD = 8
+// A binding as the source spells it, of the name its scope holds it under (index.js nameOf: `frame.name` of a frame's field).
+const spelled = (name) => name.slice(name.indexOf('.') + 1)
 // Whether the code stores to a member of its `this` (its arrows' too).
 const storesThis = (n) => Array.isArray(n) && (MUTATE_OPS.has(n[0]) && Array.isArray(n[1]) && (n[1][0] === '.' || n[1][0] === '[]') && n[1][1] === 'this' ||
   n.some((c, i) => i > 0 && (i === 1 || !ownsReceiver(n[0])) && storesThis(c)))
@@ -92,6 +94,7 @@ const arrowParams = params => Array.isArray(params) && params[0] === '()' ? para
  * @param {() => Function} opts.lowerObjectLiteralThis
  * @param {(name:string) => boolean} opts.shadowsBuiltin
  * @param {(name:string) => boolean} opts.isValue  its nearest declaration binds a value
+ * @param {(node:any) => string|null} opts.nameOf  the name a scope holds a binding under, null of what is no binding
  * @param {(node:Array) => any} opts.enterBuiltinScope  enter the node's builtin scope; returns the prior
  * @param {(prior:any) => void} opts.leaveBuiltinScope
  */
@@ -162,6 +165,8 @@ export function createTransform(opts) {
   const lowerObjectLiteralThis = (...a) => opts.lowerObjectLiteralThis()(...a)
   const shadowsBuiltin = opts.shadowsBuiltin
   const { enterBuiltinScope, leaveBuiltinScope } = opts
+  /** What `lower` makes of the parts of the function `fn`, in the scope of its parameters. */
+  const within = (fn, lower) => { const prior = enterBuiltinScope(fn); try { return lower() } finally { leaveBuiltinScope(prior) } }
 
   // transformScopeInner recurses while its parent still reads operands, so
   // retain one reusable tail array per active depth rather than allocating a
@@ -252,7 +257,7 @@ export function createTransform(opts) {
     if (receives(params, body)) maker(params, body)
     if (receives(params, body)) return Object.assign(bindFn(name, withLoc(opts.receiving(params, body, 'function'), fn), fn), { _hoisted: true })
     const [p2, b2] = lowerArguments(params, functionBodyBlock(body))
-    const decl = bindFn(name, ['=>', transformParams(p2), withLoc(wrapArrowBody(b2), fn)], fn)
+    const decl = bindFn(name, within(fn, () => ['=>', transformParams(p2), withLoc(wrapArrowBody(b2), fn)]), fn)
     decl._hoisted = true
     return decl
   }
@@ -266,7 +271,7 @@ export function createTransform(opts) {
   const hoistMachine = (node) => {
     const fn = Array.isArray(node) && node[0] === 'async' ? node[1] : node
     if (!_gen || !Array.isArray(fn) || !fn[1] || fn[0] !== 'function*' && (fn === node || fn[0] !== 'function')) return null
-    return bindFn(fn[1], machine(machineKind(node), fn[2], fn[3]), node)
+    return bindFn(fn[1], within(fn, () => machine(machineKind(node), fn[2], fn[3])), node)
   }
 
   // A `using` declaration (ERM) lowers over the REST of its scope: a try whose
@@ -323,16 +328,8 @@ export function createTransform(opts) {
 
     if (op === ';') {
       const hoisted = [], rest = []
-      // a function's statements fold their classes' prototype stores as the module's do (jzify/index.js)
-      // (and their constructor functions fold to classes first, as the module's: es5.js)
-      const stmts = fnDepth > 0 && (!ctx.transform.open || _gen?.iterProto?.std) ? foldPrototypeStores(foldConstructors(args)) : args
-      // A class folded from a function declaration is declared where the function was, above
-      // the list's statements: a `new` of it ahead of its declaration finds it. (The module's
-      // is a schema, declared above already, or a function prepare lifts.)
-      const wasFn = fnDepth > 0 ? new Set(args.filter(s => Array.isArray(s) && s[0] === 'function' && s[1]).map(s => s[1])) : null
-      if (wasFn && stmts !== args) for (const s of stmts) if (Array.isArray(s) && s[0] === 'class' && wasFn.has(s[1])) opts.foldedClass(s)
-      for (let i = 0; i < stmts.length; i++) {
-        const stmt = stmts[i]
+      for (let i = 0; i < args.length; i++) {
+        const stmt = args[i]
         if (Array.isArray(stmt) && stmt[0] === 'function' && stmt[1]) {
           hoisted.push(hoistFnDecl(stmt[1], stmt[2], stmt[3], stmt))
           continue
@@ -343,8 +340,7 @@ export function createTransform(opts) {
           continue
         }
         if (Array.isArray(stmt) && stmt[0] === 'class' && stmt[1]) {
-          // (one with a base stands where the base is known, below its declaration)
-          (wasFn?.has(stmt[1]) && stmt[2] == null ? hoisted : rest).push(...lowerClassDecl(stmt[1], stmt[2], stmt[3]).slice(1))
+          rest.push(...lowerClassDecl(stmt[1], stmt[2], stmt[3]).slice(1))
           continue
         }
         const bound = classBinding(stmt)
@@ -355,7 +351,7 @@ export function createTransform(opts) {
         // `using` consumes the REST of the scope into its try body (disposal
         // runs at scope exit however the scope exits).
         if (isResourceDecl(stmt)) {
-          rest.push(lowerUsing(stmt, stmts.slice(i + 1)))
+          rest.push(lowerUsing(stmt, args.slice(i + 1)))
           break
         }
         const t = transformStatement(stmt)
@@ -484,7 +480,7 @@ export function createTransform(opts) {
       if (!_gen || !Array.isArray(inner)) return
       if (inner[0] === 'function*' || inner[0] === 'function') {
         const [, name, params, body] = inner
-        const value = machine(inner[0] === 'function*' ? 'asyncgen' : 'async', params, body)
+        const value = within(inner, () => machine(inner[0] === 'function*' ? 'asyncgen' : 'async', params, body))
         return name && (mentions(body, name) || mentions(params, name)) ? namedFunction(name, value) : value
       }
       if (inner[0] === '=>') {
@@ -654,7 +650,7 @@ export function createTransform(opts) {
         // runs before this transform), and emit miscompiles a `let`-closure decl in
         // a concise `;`-body. Mirrors the bare-`function name` lowering below.
         return ['()', ['=>', null, ['{}', [';',
-          ['let', ['=', name, ['=>', transformParams(arrowParams(p2)), wrapArrowBody(b2)]]],
+          ['let', ['=', name, within(written, () => ['=>', transformParams(arrowParams(p2)), wrapArrowBody(b2)])]],
           ['return', ['()', name, ...rest.map(transform)]],
         ]]], null]
       }
@@ -702,9 +698,7 @@ export function createTransform(opts) {
       // hoisted in transformScope like plain function declarations. An async
       // generator's body arrives as `['function*', null, params, body, 'async']`.
       if (!_gen) return
-      const prior = enterBuiltinScope(body)
-      let value
-      try { value = agen == null ? machine('gen', params, body) : _gen.lowerGenerator(params, body, agen === 'async', true) } finally { leaveBuiltinScope(prior) }
+      const value = agen == null ? machine('gen', params, body) : _gen.lowerGenerator(params, body, agen === 'async', true)
       return name && (mentions(body, name) || mentions(params, name)) ? namedFunction(name, value) : value
     },
 
@@ -803,9 +797,9 @@ export function createTransform(opts) {
       // value, as `new` does; a value of the program (a class's factory) is
       // called. Each arm evaluates the arguments once, after the callee.
       // A binding of a generator's or an async function's machine is a field of
-      // its frame (generators.js `frames`): read twice, which reads nothing else.
-      const field = Array.isArray(callee) && callee[0] === '.' && callee.length === 3 && typeof callee[2] === 'string' && _gen?.isFrame?.(callee[1]) ? callee[2] : null
-      if ((typeof callee === 'string' && opts.isValue?.(callee) && !opts.programCallable?.(callee) || field != null) && !opts.classBrand(field ?? callee)
+      // its frame (`nameOf`): read twice, which reads nothing else.
+      const bound = opts.nameOf(callee)
+      if (bound !== null && opts.isValue(bound) && !opts.programCallable(bound) && !opts.classBrand(spelled(bound))
           && ctx.transform.targetProfile?.envImports && !ctx.transform.strict && (ctx.transform.constructs |= HELD))
         return ['?', ['__ptr_is', callee, [null, PTR.EXTERNAL]],
           ['()', '__host_new', [',', callee, ...items.map(transform)]],
@@ -817,15 +811,16 @@ export function createTransform(opts) {
     },
 
     'instanceof'(val, ctor) {
-      const rawName = groupedName(ctor)
+      const rawName = groupedName(ctor) ?? opts.nameOf(ctor)
       // A known user class keeps its identity even when named like a builtin.
-      const brand = typeof rawName === 'string' ? opts.classBrand(rawName) : null
+      const brand = typeof rawName === 'string' ? opts.classBrand(spelled(rawName)) : null
       if (brand) return ['instanceof', transform(val), brand]
       // One whose instances jz does not model: an ordinary function the module
       // declares (`new F()` calls it) or a class it lowers to plain objects (a
       // nested one, one of a dynamic base): nothing tells its instances apart.
       if (typeof rawName === 'string' && (opts.isClass(rawName) || opts.ordinaryFunction?.(rawName)))
-        err(`instanceof: unsupported right-hand side (got "${rawName}"); jz models no instances of ${opts.isClass(rawName) ? 'a class it lowers to plain objects' : 'an ordinary function: `new` of one calls it'}`)
+        err(`instanceof: unsupported right-hand side (got "${spelled(rawName)}"); jz models no instances of ${opts.isClass(rawName) ? 'a class it lowers to plain objects' : 'an ordinary function: `new` of one calls it'}`)
+      if (typeof rawName !== 'string' || opts.isValue(rawName) || opts.isBound(rawName)) ctx.transform.constructs |= ASKED
       // Other shadowed values have no builtin prototype authority.
       if (typeof rawName === 'string' && shadowsBuiltin(rawName))
         return ['instanceof', transform(val), transform(ctor)]
@@ -867,9 +862,12 @@ export function createTransform(opts) {
     },
     'while'(cond, body) { return ['while', transform(cond), transformStatement(body)] },
     'try'(body, ...clauses) {
-      return ['try', transformStatement(body), ...clauses.map(c => c[0] === 'catch'
-        ? ['catch', transform(c[1]), transformStatement(c[2])]
-        : ['finally', transformStatement(c[1])])]
+      return ['try', transformStatement(body), ...clauses.map((c) => {
+        if (c[0] !== 'catch') return ['finally', transformStatement(c[1])]
+        // (what it catches is the clause's own, around a body of one statement too)
+        const prior = enterBuiltinScope(c)
+        try { return ['catch', transform(c[1]), transformStatement(c[2])] } finally { leaveBuiltinScope(prior) }
+      })]
     },
 
     'do'(body, cond) { return ['do', transformStatement(body), transform(cond)] },

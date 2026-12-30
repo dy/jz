@@ -644,8 +644,7 @@ export function createGeneratorLowering({ transform, transformStatement, transfo
     try { return lowerMachine(params, rawBody, agen, internal) } finally { if (enterBody) leaveBody(prior) }
   }
   function lowerMachine(params, rawBody, agen, internal) {
-    // the function's own scope, as its source declared it
-    const owners = [rawBody, params]
+    const source = rawBody   // (the node the scopes of the function's text stand at)
     const lowered = lowerArguments(params, rawBody, true)
     params = lowered[0]; rawBody = lowered[1]
     const paramInit = lowered[2].map(transform)
@@ -663,7 +662,7 @@ export function createGeneratorLowering({ transform, transformStatement, transfo
     const frame = genTemp('fr'), framed = []
     frames.add(frame)
     const framedRef = (t) => Array.isArray(t) && t[0] === '.' && (t[1] === frame || framedRef(t[1]))
-    const written = enterMachineScope?.(owners, body, false)
+    const written = enterMachineScope?.(source, body, false)
     try {
       body.splice(0, body.length, ...flatList(body))
       body.splice(0, body.length, ...resolveLocals(body, [...new Set(extractParams(params).flatMap(patternNames))], frame, framed))
@@ -1238,7 +1237,7 @@ export function createGeneratorLowering({ transform, transformStatement, transfo
 
     const entry = newState()
     // the states lower in the machine's scope (jzify/index.js enterMachineScope)
-    const outer = enterMachineScope?.(owners, body)
+    const outer = enterMachineScope?.(source, body)
     let end
     try { end = flattenList(body, entry, null) } finally { if (enterMachineScope) leaveBuiltinScope(outer) }
     if (end != null) stmtsOf(end).push([';;set', -1], ...ret([null, undefined], true))

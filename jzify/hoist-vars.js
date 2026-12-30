@@ -29,25 +29,25 @@ export const isDestructurePat = p =>
 // the right of `instanceof`, each of which throws on undefined. Such a read can
 // run first where it stands before the statement, or in a function declaration
 // of the list (hoisted, callable from the start).
-const valueRead = (n, name, held) => {
+export const readsValue = (n, name, held = false) => {
   if (n === name) return !held
   if (!Array.isArray(n)) return false
   const op = n[0]
   // a declaration reads what it is given, not what it declares
-  if (op === 'let' || op === 'const' || op === 'var') return n.some((d, i) => i > 0 && Array.isArray(d) && (d[0] === '=' ? valueRead(d[2], name, false) : valueRead(d, name, false)))
-  if (op === '()' && n.length === 3) return valueRead(n[1], name, true) || valueRead(n[2], name, false)
-  if (op === 'new') return valueRead(n[1], name, true)
-  if (op === '.' || op === '[]' && n.length === 3) return valueRead(n[1], name, true) || op === '[]' && valueRead(n[2], name, false)
-  if (op === 'instanceof') return valueRead(n[1], name, false) || valueRead(n[2], name, true)
-  if (op === 'class') return valueRead(n[2], name, true) || valueRead(n[3], name, false)
-  if (op === ':' || op === '?.') return valueRead(n[op === ':' ? 2 : 1], name, false)
-  for (let i = 1; i < n.length; i++) if (valueRead(n[i], name, false)) return true
+  if (op === 'let' || op === 'const' || op === 'var') return n.some((d, i) => i > 0 && Array.isArray(d) && (d[0] === '=' ? readsValue(d[2], name, false) : readsValue(d, name, false)))
+  if (op === '()' && n.length === 3) return readsValue(n[1], name, true) || readsValue(n[2], name, false)
+  if (op === 'new') return readsValue(n[1], name, true)
+  if (op === '.' || op === '[]' && n.length === 3) return readsValue(n[1], name, true) || op === '[]' && readsValue(n[2], name, false)
+  if (op === 'instanceof') return readsValue(n[1], name, false) || readsValue(n[2], name, true)
+  if (op === 'class') return readsValue(n[2], name, true) || readsValue(n[3], name, false)
+  if (op === ':' || op === '?.') return readsValue(n[op === ':' ? 2 : 1], name, false)
+  for (let i = 1; i < n.length; i++) if (readsValue(n[i], name, false)) return true
   return false
 }
 const isFnDecl = (n) => Array.isArray(n) && ((n[0] === 'function' || n[0] === 'function*') && typeof n[1] === 'string' ||
   n[0] === 'async' && isFnDecl(n[1]) || n[0] === 'export' && isFnDecl(n[1]))
 export const readUndefined = (list, at, name) => {
-  for (let i = 1; i < list.length; i++) if (i < at ? valueRead(list[i], name, false) : i > at && isFnDecl(list[i]) && valueRead(list[i], name, false)) return true
+  for (let i = 1; i < list.length; i++) if (i < at ? readsValue(list[i], name, false) : i > at && isFnDecl(list[i]) && readsValue(list[i], name, false)) return true
   return false
 }
 
