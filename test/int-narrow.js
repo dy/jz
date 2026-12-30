@@ -1415,3 +1415,28 @@ test('int-narrow: a word read at an index the callers bound is returned as one',
     if (!belowOpt(2)) is(/\(result i32\)/.test(funcWat(wat(code, { optimize: kept }), 'at')), word, `at(${index}) returns ${word ? 'a word' : 'a number that may be missing'}`)
   }
 })
+
+// A word less one, kept in a name and handed to the index of the next round (`f = next`, a walk over
+// indices that count from 1), leaves the word at one value alone: it is carried in an i64, though the
+// integer form converts as often as the f64 one, the element once against the copy once. The f64 form
+// put a conversion, a subtraction and a truncation in the chain each round waits for.
+test('int-narrow: a difference integers alone read is one, at as many conversions either way', () => {
+  const src = (off) => `const mk = (n) => { const a = [0]; for (let i = 0; i < n; i++) a.push((i * 7 + 3) % n + ${off}); return a }
+    export const f = (n, from) => { const q = mk(n); let f = from, s = 0; for (let k = 0; k < 40; k++) { const next = q[f + ${off}] - ${off}; q[f + ${off}] = f + ${off}; s = s * 3 + f | 0; f = next } return s + f }`
+  for (const off of [1, 2]) {
+    const code = src(off), host = oracle(code).f
+    for (const optimize of levels(0, 2, 'speed', 'size')) { const g = run(code, { optimize }).f; for (const [n, from] of [[11, 0], [64, 5], [10, 9], [3, 7]]) is(g(n, from), host(n, from), `off ${off}: f(${n}, ${from}) at ${optimize}`) }
+  }
+  // ($w stays an f64 for its square roots; $next converts it once either way, and only a truncation reads $next)
+  const ir = parseWat(`(module (func $f (export "f") (param $n i32) (result f64) (local $w f64) (local $next f64)
+    (local.set $w (f64.convert_i32_s (local.get $n)))
+    (local.set $next (f64.sub (local.get $w) (f64.const 1)))
+    (f64.add (f64.convert_i64_s (i64.trunc_sat_f64_s (local.get $next)))
+      (f64.add (f64.sqrt (local.get $w)) (f64.add (f64.sqrt (local.get $w)) (f64.sqrt (local.get $w)))))))`), fn = ir[1]
+  const made = () => new WebAssembly.Instance(new WebAssembly.Module(encodeWat(ir))).exports.f, before = made()
+  narrowInts(fn)
+  const text = JSON.stringify(fn), after = made()
+  ok(text.includes('["local","$next","i64"]') && !text.includes('f64.sub'), 'the difference is an i64')
+  ok(text.includes('["local","$w","f64"]'), 'what the square roots read is not')
+  for (const n of [0, 1, 5, 2147483647, -1, -2147483648]) ok(Object.is(after(n), before(n)), `n=${n}`)
+})

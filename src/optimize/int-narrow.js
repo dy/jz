@@ -20,7 +20,8 @@
 //
 // A narrowed local reads through a conversion wherever f64 code reads it, so a
 // local narrows only when it removes more conversions than it adds, weighted
-// by loop depth. A value that may be -0 narrows only when nothing can see the
+// by loop depth, or as many where it is a sum, a difference or a product that
+// integers alone read. A value that may be -0 narrows only when nothing can see the
 // sign of its zero: every read is an integer consumer's.
 
 import { intRanges, isInt, fitsI32, remainderOf, quotientOf, pure, plainNaN, conditional, KIND, MADE, LIMIT } from './int-range.js'
@@ -221,7 +222,9 @@ export function integerPlan(fn, assume = null, regions = null) {
       if (r.cold) { if (u === 'f64') floats = true; continue }
       if (u === 'f64') { n -= depth(chain); floats = true } else if (u === 'int') n += depth(chain)
     }
-    return floats && zero(name) ? -Infinity : n
+    if (floats && zero(name)) return -Infinity
+    // (as many conversions either way, every read an integer's: the sum itself takes a cycle there, three or four in f64)
+    return n === 0 && !floats && writes.get(name).some(w => !w.cold && w[2]?.[0] in ARITH) ? 1 : n
   }
   for (let changed = true; changed;) {
     changed = false
