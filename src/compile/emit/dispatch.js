@@ -1161,9 +1161,7 @@ export function emitDecl(...inits) {
       // val.type !== 'i32' here means val is f64-typed. That's either a genuine
       // NUMBER (emit(init) on an arithmetic/mixed expr — real ToInt32 applies) or,
       // when init is statically BOOL-typed, a storedValue/carrierF64-boxed TRUE/FALSE
-      // NaN atom (boolBoxIR) — the ONLY way a BOOL-typed init ever emits as f64 (plain
-      // emit() of a BOOL always yields i32 0/1, taking the val.type==='i32' branch
-      // above). toI32 is ECMAScript ToInt32: NaN → 0. Both TRUE_NAN and FALSE_NAN are
+      // NaN atom (boolBoxIR), or the raw 0 or 1 of a captured name's cell. toI32 is ECMAScript ToInt32: NaN → 0. Both TRUE_NAN and FALSE_NAN are
       // NaN bit patterns, so toI32(val) collapses BOTH atoms to i32 0, permanently
       // erasing the boolean — a category error (bit-pattern unboxing needs unboxBoolIR's
       // shift+mask, not numeric truncation). This was latent (never exercised) as long
@@ -1175,7 +1173,7 @@ export function emitDecl(...inits) {
       // product can round, keep the already-emitted Number calculation.
       coerced = localType === 'v128' ? val : localType === 'f64' ? asF64(val)
         : val.type === 'i32' ? val
-        : valTypeOf(init) === VAL.BOOL ? unboxBoolIR(val)
+        : valTypeOf(init) === VAL.BOOL ? unboxBoolIR(init, val)
         : Array.isArray(init) && I32_INDEX_OP[init[0]] ? (repOf(name)?.provedWord ? provedWord(init) : tryI32Index(init) ?? toI32(val)) : toI32(val)
     }
     // `let x = 0` at function scope is normally elided — WASM zero-inits locals. But loop

@@ -214,18 +214,22 @@ export const boolTruthIR = (get, atom = false) => {
   return typed(atom ? isTrue : ['i32.or', ['i32.and', ['f64.eq', get(), get()], ['f64.ne', get(), ['f64.const', 0]]], isTrue], 'i32')
 }
 
+/** The 0 or 1 of a Boolean in either carrier, its atom or the raw Number (a cell's). */
+const boolWordIR = (e) => {
+  const i = truthyIR(e)
+  if (!Array.isArray(i) || i[0] !== 'call' || i[1] !== '$__is_truthy') return i
+  // (a value of another kind would be asked by the runtime: this one is a Boolean)
+  const t = temp('bool')
+  return typed(['block', ['result', 'i32'], ['local.set', `$${t}`, asF64(e)], boolTruthIR(() => typed(['local.get', `$${t}`], 'f64'))], 'i32')
+}
+
 /** Materialize the boxed-boolean carrier from a 0/1-valued expression: a select
  *  of the two atom literals, or the literal itself when the input folds to a
  *  constant. Used only at observation/escape sites — never in branch or
  *  arithmetic position. */
 export function boolBoxIR(e) {
-  let i = truthyIR(e)
+  const i = boolWordIR(e)
   if (Array.isArray(i) && i[0] === 'i32.const') return typed((i[1] ? TRUE_IR : FALSE_IR).slice(), 'f64')
-  // (a value of another kind would be asked by the runtime: this one is a Boolean)
-  if (Array.isArray(i) && i[0] === 'call' && i[1] === '$__is_truthy') {
-    const t = temp('bool')
-    i = ['block', ['result', 'i32'], ['local.set', `$${t}`, asF64(e)], boolTruthIR(() => typed(['local.get', `$${t}`], 'f64'))]
-  }
   // A select of the two atoms: no pointer arithmetic, no helper frame
   // (`__mkptr` with a computed aux); truthyIR reads the condition back.
   return typed(['select', TRUE_IR.slice(), FALSE_IR.slice(), i], 'f64')
@@ -280,17 +284,11 @@ export function carrierF64Narrow(node, emitted, kind = 'collection') {
   return asF64(emitted)
 }
 
-/** Recover the 0/1 i32 value of a known boxed-boolean f64 expression: `aux & 1`. */
-export function unboxBoolIR(f64expr) {
-  if (Array.isArray(f64expr) && f64expr[0] === 'f64.const') {
-    const bits = typeof f64expr[1] === 'string' ? f64expr[1].replace(/^nan:/, '') : null
-    if (bits === TRUE_NAN) return typed(['i32.const', 1], 'i32')
-    if (bits === FALSE_NAN) return typed(['i32.const', 0], 'i32')
-  }
-  const cond = boolSelectCond(f64expr)
-  if (cond) return typed(cond, 'i32')
-  return typed(['i32.and', ['i32.wrap_i64', ['i64.shr_u', ['i64.reinterpret_f64', f64expr], ['i64.const', String(LAYOUT.AUX_SHIFT)]]], ['i32.const', 1]], 'i32')
-}
+/** The 0 or 1 of the Boolean `node` holds, emitted as the f64 `e`: an atom's lowest aux bit; a cell's, or a choice's of
+ *  the two, by its truth. */
+export const unboxBoolIR = (node, e) => boolAtom(node, e)
+  ? typed(['i32.and', ['i32.wrap_i64', ['i64.shr_u', ['i64.reinterpret_f64', e], ['i64.const', String(LAYOUT.AUX_SHIFT)]]], ['i32.const', 1]], 'i32')
+  : boolWordIR(e)
 
 // f64 ops whose result is always a plain NUMBER (never a NaN-boxed carrier) and can
 // be NaN — their truthiness must test NaN by value, not by bit pattern (see truthyIR).

@@ -717,3 +717,13 @@ test('bool identity: a Boolean element\'s read that may miss is undefined wherev
     }
   }
 })
+
+// A captured name's cell holds the raw 0 or 1 of its Boolean, a field or an element its atom: a copy declared of
+// either, in a word of its own, is the truth of what it reads (ir/sentinels.js unboxBoolIR).
+test('booleans: a copy of a captured truth value holds what it was, whatever is stored after it', () => {
+  const at = (body) => `export let f = (a, b) => { let h = a > b, n = 0; const see = () => h, o = { k: a > b }, xs = [a > b, a < b]
+    for (let i = 0; i < 4; i++) { h = a > i; ${body} } return [n, see(), o.k, xs[0]].join() }`
+  for (const src of ['const q = h; h = a < i; if (q) n += 5', 'let q = h; h = a < i; if (q) n += 5; q = h; if (q) n += 7', 'const q = h && a > 1; h = a < i; if (q) n += 5',
+    'const q = i & 1 ? h : a > 2; h = a < i; if (q) n += 5', 'o.k = h; h = a < i; const q = o.k; if (q) n += 5', 'const q = i & 1 ? h : o.k; h = o.k = a < i; if (q) n += 5', 'xs[0] = h; h = !h; const q = xs[0]; if (q) n += 5'].map(at))
+    for (const optimize of levels(0, 2, 3)) for (const args of [[3, 4], [0, 9], [2, 1]]) is(jz(src, { optimize }).exports.f(...args), oracle(src).f(...args), `${src} at ${optimize}`)
+})
