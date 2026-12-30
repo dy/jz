@@ -51,7 +51,7 @@ import { INTRINSIC_CALLEES, builtinAliasKeyOf, bundledSource, foldImportMetaReso
 import { bindSchema, censusUnknownInitDecl, objLiteralSid } from './schema.js'
 import { importEdge, namespaceValue } from './module-eval.js'
 import { bindTo, bindingNames, blockDeclNames, bodyCapturesName, boundTo, declareGlobal, inlineArrayLen, isDeclared, namesAny, popScope, prescanBlockDecls, pushScope, resolveScope } from './scope.js'
-import { CONSTANTS, ERR_CLASS_SET, F64_CONSTANTS, GLOBALS, INSTANCEOF_ALLOW, NS_CTORS, NS_OBJECTS, SIMD_NS, STATIC_CONSTS, arrowWrites, assignedStaticGlobals, builtinMemberKey, freshPrepareId, funcLocalNames, funcValueNames, mutatedArrayNames, ownerStack, prepState, promiseRecvNames, renameSerial, scopes, staticConstScopes, withResolversRecvNames, BUILTIN_FNS, GLOBAL_TYPEOF, builtinGlobalOf, builtinValueMessage, heldName, hostGlobalName } from './state.js'
+import { CONSTANTS, ERR_CLASS_SET, F64_CONSTANTS, GLOBALS, INSTANCEOF_ALLOW, NS_CTORS, NS_OBJECTS, SIMD_NS, STATIC_CONSTS, arrowWrites, assignedStaticGlobals, builtinMemberKey, freshPrepareId, funcLocalNames, funcValueNames, mutatedArrayNames, openPrepState, ownerStack, prepState, promiseRecvNames, renameSerial, scopes, staticConstScopes, withResolversRecvNames, BUILTIN_FNS, GLOBAL_TYPEOF, builtinGlobalOf, builtinValueMessage, heldName, hostGlobalName } from './state.js'
 
 
 // Avoid materializing `node.slice(1)` at every recursive dispatch. Nearly all
@@ -3350,6 +3350,7 @@ function detectResults(body) {
  *  import statement later only binds. Without jzify the statements bring
  *  their modules in as they come. */
 export function prepareImports(ast) {
+  openPrepState()
   for (const { spec } of ctx.transform.jzify?.imports?.(ast) ?? []) if (isBundledModule(spec)) prepareModule(spec, bundledSource(spec))
 }
 /** The parsed graph under `ast`: it and every bundled module its imports

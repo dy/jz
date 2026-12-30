@@ -3,7 +3,7 @@
 import { isInactiveFunction } from './compile/active-function.js'
 import { frameRoots } from './function.js'
 import { isWordOp } from '../layout.js'
-import { BIND, BUILTIN_MEMBER, nodeKey, placedArgs, siteArgs, trapValue } from './ast.js'
+import { BIND, BUILTIN_MEMBER, T, collectParamNames, extractParams, nodeKey, placedArgs, siteArgs, trapValue } from './ast.js'
 
 export const DBG_INVARIANTS = typeof process === 'undefined' ? false : process.env?.JZ_DEBUG_INVARIANTS === '1'
 
@@ -111,20 +111,34 @@ export function assertLinkDemandWrite(key) {
 // `instanceof`, a `do`, which normalize makes a loop of another, the receiver of a `super` call of a class
 // over a typed array, compile/typed-classes.js). An optional link, a logical assignment,
 // a class or a pattern is none of them: prepare lowers each, and no pass past it reads one.
+// A name prepare spelled (ident-purity.js mintLocal) is declared in one function of the program: a fact kept by the name,
+// a layout or a source unseen, is that function's.
 const TAKEN_APART = new Set(['{}', ':', 'bool', 'nan', 'bigint', '__ctor_value', 'do', BUILTIN_MEMBER])
 const assertPrepared = (ctx, ast, fail) => {
-  const walk = (n) => {
+  const owner = new Map()
+  const own = (name, scope) => {
+    if (typeof name !== 'string' || !name.includes(T + 'f')) return
+    if ((owner.get(name) ?? scope) !== scope) fail(`two functions declare '${name}'`)
+    owner.set(name, scope)
+  }
+  const walk = (n, scope) => {
     if (!Array.isArray(n) || n[0] === 'str') return
+    if (n[0] === '=>') { scope = n; for (const name of collectParamNames(extractParams(n[1]))) own(name, scope) }
+    else if (n[0] === 'let' || n[0] === 'const') for (let i = 1; i < n.length; i++) own(Array.isArray(n[i]) ? n[i][1] : n[i], scope)
+    else if (n[0] === 'catch') own(n[2], scope)
     if (typeof n[0] === 'string' && !ctx.core.emit[n[0]] && !TAKEN_APART.has(n[0])) fail(`the prepared tree holds '${n[0]}', which nothing past prepare reads`)
     if (n[0] === '()' && !(typeof n[1] === 'string' && ctx.core.emit[n[1]] && !ctx.funcs.names.has(n[1]))) {
       const args = siteArgs(n)
       if (placedArgs(args) !== args) fail(`the prepared tree holds an argument after a spread, in a call of ${typeof n[1] === 'string' ? `'${n[1]}'` : 'a value'}`)
     }
-    if (n[0] != null) for (let i = 1; i < n.length; i++) walk(n[i])
+    if (n[0] != null) for (let i = 1; i < n.length; i++) walk(n[i], scope)
   }
-  walk(ast)
-  for (const m of ctx.module.moduleInits ?? []) walk(m)
-  for (const f of ctx.funcs.list) for (const r of frameRoots(f)) walk(r)
+  walk(ast, ast)
+  for (const m of ctx.module.moduleInits ?? []) walk(m, m)
+  for (const f of ctx.funcs.list) {
+    for (const p of f.sig?.params ?? []) own(p.name, f)
+    for (const r of frameRoots(f)) walk(r, f)
+  }
 }
 
 export function assertCtxInvariants(ctx, phase, ast) {

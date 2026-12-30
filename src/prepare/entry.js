@@ -42,7 +42,7 @@ import { defineValueExports, definer, prep, prepStatement } from './handlers.js'
 import { moduleFunctions, reassignedNames } from './ident-purity.js'
 import { hoistIndexedConstLiterals, seedStaticGlobalAssignments } from './literals.js'
 import { fuseSparseMapReads } from './sparse-map.js'
-import { prepState, resetPrepState } from './state.js'
+import { openPrepState, prepState } from './state.js'
 import { splitReassigned } from './split-bindings.js'
 import { settleModules } from './module-eval.js'
 import { settleHostFunctions } from './host-functions.js'
@@ -197,19 +197,7 @@ const wrapBuiltinValues = (ast) => {
 }
 
 export default function prepare(node) {
-  // This direct call must stay even though reset()'s RESET_HOOKS (ctx.js) also
-  // clears this working set before every prepare() call (beginSession, raw-reset
-  // test harnesses — every caller runs reset() first). The two are NOT redundant:
-  // omitting the direct call crashes the SELF-COMPILED kernel ("memory access out
-  // of bounds" on the very first compile) even though native + full battery +
-  // JZ_DEBUG_INVARIANTS pass byte-identically without it. module/regex.js's and
-  // optimize/vectorize/'s equivalent hooks, registered the same way, do NOT
-  // have this requirement — the dependency is specific to this working set, via
-  // some closure reachable only indirectly through RESET_HOOKS; the exact
-  // mechanism is not otherwise documented. resetPrepState() is idempotent and
-  // cheap, so keeping BOTH the direct call and the registration is correct, not
-  // a half-migration — see .work/archive/session-survey.md for the full account.
-  resetPrepState()
+  openPrepState()   // (the modules it imports, prepared ahead of it, have opened it)
   // Inject the module-include primitive so stdlib modules can pull dependency
   // modules (e.g. object → collection) without importing autoload.js — that
   // import would cycle (autoload imports every module via module/index.js).

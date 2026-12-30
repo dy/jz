@@ -1,7 +1,7 @@
 /**
  * Module-level prepare state: six independent stacks/scalars that together form the
- * prepare-pass working set (reinitialized by `resetPrepState`, registered as a ctx.js
- * reset-hook so a throw inside a prior prepare() can never leak into the next compile),
+ * prepare-pass working set (one for a program, opened by `openPrepState` and dropped by a ctx.js
+ * reset-hook, so a throw inside a prior prepare() can never leak into the next compile),
  * plus a handful of zero-dependency lookup tables and helpers (GLOBALS, NS_CTORS,
  * builtinMemberKey, freshPrepareId) hoisted here from their thematic homes — left in
  * place, they'd each create a spurious module cycle with a consumer that isn't part of
@@ -44,9 +44,8 @@ export const TYPED_INSTANCEOF = [...TYPED_ELEM_NAMES, 'Float16Array', 'Uint8Clam
 export const INSTANCEOF_ALLOW = new Set(['Array', 'Map', 'Set', 'ArrayBuffer', 'DataView', 'RegExp', 'Date', ...TYPED_INSTANCEOF, ...ERR_CLASS_NAMES])
 
 // Module-level prepare state. Six independent stacks/scalars that together form
-// the prepare-pass working set. Lifecycle: reinitialized by `resetPrepState()`,
-// registered below as a ctx.js reset-hook —
-// every reset()/beginSession() call clears it, so a throw inside a PRIOR prepare()
+// the prepare-pass working set. Lifecycle: `openPrepState()` opens it once a program,
+// and a ctx.js reset-hook clears it at every reset()/beginSession(), so a throw inside a PRIOR prepare()
 // can never leak into the next compile either. Kept at module scope (rather than
 // ctx.prepare.*) because 78 read sites would mean a single indirection on every
 // scope query; the consolidated reset documents the set.
@@ -124,7 +123,7 @@ export let ownerStack     // arrow-nesting ids: [0] = module scope; '=>' pushes 
                    // renamed by prep, so reachable-same-name ⇒ same binding).
 export let renameSerial   // per-arrow mint counters for BindingId names (parallel to ownerStack)
 
-export const resetPrepState = () => {
+const resetPrepState = () => {
   prepState.depth = 0
   scopes = []
   staticConstScopes = []
@@ -147,7 +146,13 @@ export const resetPrepState = () => {
   prepState.moduleDecls = new Map()
   prepState.moduleNames = new Map()
 }
-registerResetHook(resetPrepState)
+let opened = false
+registerResetHook(() => { resetPrepState(); opened = false })
+/** Opens the working set of a program, by the first of its modules to be prepared: those it imports go ahead of it
+ *  (prepareImports). A local's name is spelled by the number of its function (mintLocal) and stands for that function's
+ *  alone wherever a fact is kept by name (ctx.schema.vars), so the numbers go on from one module to the next.
+ *  (The hook alone does not do: the compiler compiled by itself failed on its first program without the call here.) */
+export const openPrepState = () => { if (!opened) { resetPrepState(); opened = true } }
 
 export const freshPrepareId = () => freshEmitId(ctx)
 

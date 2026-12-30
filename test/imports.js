@@ -1432,3 +1432,32 @@ test('imports: a module does not see its importer\'s imports', async () => {
   for (const optimize of levels(0, 1, 2, 3, 'speed', 'size'))
     is(instantiate(compileInternal(src, { optimize, modules })).exports.f('17'), reference.f('17'), `O${optimize}`)
 })
+
+// A local is spelled by the number of its function, and each fact kept by that name (its layout, whether a source of it
+// is unseen) is that function's alone. The modules a program imports are prepared ahead of it; the program's own numbers
+// began anew, so its third function gave its locals' facts to the imported third's. The oracle is the two texts in one.
+// (Every pair of such locals: test/module-locals-population.js.)
+test('imports: a local of an imported function is not the program\'s local of one name', () => {
+  for (const [label, made, used] of [
+    ['a dictionary beside a record', "export const g = (x) => { const o = {}; o['k' + x] = 5; return Object.keys(o).length }",
+      'const h = (x) => { const o = { a: x, b: 2 }; o.a += 1; return o.a * 10 + o.b }'],
+    ['nothing at first beside a record', 'export const g = (x) => { let o; if (x > 0) o = { a: x }; return o ? o.a : 0 }',
+      'const h = (x) => { const o = { b: x, c: 3, a: 7 }; o.b += 2; return o.b * 100 + o.c + o.a }'],
+    ['a class beside a class', 'class A { constructor(v) { this.v = v } go() { return this.v * 3 } }\nexport const g = (x) => new A(x).go()',
+      'class B { constructor(v) { this.v = v } go() { return this.v * 5 } }\nconst h = (x) => new B(x).go()'],
+    ['an instance beside an instance', 'class P { constructor(v) { this.v = v } go() { return this.v * 3 } }\nexport const g = (x) => { const o = new P(x); return o.go() + o.v }',
+      'class P { constructor(v) { this.v = v } go() { return this.v * 5 } }\nconst h = (x) => { const o = new P(x); return o.go() + o.v }'],
+  ]) {
+    const program = `${used}\nexport const f = (x) => g(x) + ' ' + h(x)`
+    const want = new Function(`"use strict"; const g = (() => { ${made.replace('export ', '')}; return g })(); ${program.replace('export ', '')}; return f`)()(4)
+    for (const optimize of levels(0, 1, 2, 3, 'speed', 'size'))
+      is(jz(`import { g } from './a.js'\n${program}`, { optimize, modules: { './a.js': made } }).exports.f(4), want, `${label} at ${optimize}`)
+  }
+})
+test('imports: a class without a constructor over a base of another module answers with its own members', () => {
+  const base = 'class A { constructor() { this.k = 1; this.init() } init() { this.k = 10 } get v() { return 1 } }'
+  const use = (name) => `class C extends ${name} { init() { this.k = 20 } get v() { return 2 } }\nexport const f = () => { const o = new C(); return [o.k, o.v].join() }`
+  const want = oracle(`${base}\n${use('A')}`).f(), modules = { './a.js': `export ${base}`, './d.js': `export default ${base}`, './r.js': "export { A as Q } from './a.js'" }
+  for (const [line, name] of [["import { A } from './a.js'", 'A'], ["import { A as Q } from './a.js'", 'Q'], ["import Q from './d.js'", 'Q'], ["import { Q } from './r.js'", 'Q']])
+    for (const optimize of levels(0, 1, 2, 3, 'speed', 'size')) is(jz(`${line}\n${use(name)}`, { optimize, modules }).exports.f(), want, `${line} at ${optimize}`)
+})
