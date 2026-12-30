@@ -656,6 +656,16 @@ for (const add of [false, true]) {
   const cs = [['s', ['f64.convert_i32_s', g(0)]], ['u', ['f64.convert_i32_u', g(0)]], ['trunc s', ['f64.trunc', ['f64.convert_i32_s', g(0)]]]]
   code('a word rounded back (foldWrappedWords)', EXACT, foldWrappedWords, ['i32'], 'i32', cs.map(([n, k]) => [n, ['i32.wrap_i64', ['i64.reinterpret_f64', ['f64.add', k, MAGIC]]]]), { module: true })
   code('a wide word rounded back (foldWrappedWords)', EXACT, foldWrappedWords, ['i32'], 'i64', cs.slice(0, 2).map(([n, k]) => [n, ['i64.sub', ['i64.reinterpret_f64', ['f64.add', k, MAGIC]], ['i64.const', '0x4338000000000000']]]), { module: true })
+  // (a whole literal added to it, before the addend or folded into it; one past the word, or no whole number, is left)
+  for (const [r, name] of [['i32', 'a word'], ['i64', 'a wide word']]) code(`${name} and a literal rounded back (foldWrappedWords)`, EXACT, foldWrappedWords, ['i32'], r, table(a => {
+    const bits = (sum) => r === 'i32' ? ['i32.wrap_i64', ['i64.reinterpret_f64', sum]] : ['i64.sub', ['i64.reinterpret_f64', sum], ['i64.const', '0x4338000000000000']]
+    for (const [n, x] of cs) for (const k of [1, -1, 7, 0x7fffffff, -0x7fffffff, 0x80000000, -0x80000000, 0.5]) {
+      a(`${n} + ${k}`, bits(['f64.add', ['f64.add', x, f(k)], MAGIC])); a(`${n} - ${k}`, bits(['f64.add', ['f64.sub', x, f(k)], MAGIC]))
+      if (r === 'i64' && k !== 0.5) a(`${n}, ${k} in the bias`, ['i64.sub', ['i64.reinterpret_f64', ['f64.add', x, MAGIC]], ['i64.const', `0x${(0x4338000000000000n + BigInt(k)).toString(16)}`]])
+      if (k !== 0.5) for (const big of [2 ** 53 - 1, 2 ** 51, 2 ** 40]) a(`${n} + ${big} - ${big} + ${k}`, bits(['f64.add', ['f64.sub', ['f64.add', x, f(big)], f(big)], f(6755399441055744 + k)]))
+      a(`${n} folded ${k}`, bits(['f64.add', x, f(6755399441055744 + k)])); a(`${n} - 3 folded ${k}`, bits(['f64.add', ['f64.sub', x, f(3)], f(6755399441055744 + k)]))
+    }
+  }), { module: true })
 }
 // fold (fold.js), on the tape: constant comparisons, a finite value against NaN or an infinity, and/or/eqz/select of constants
 {

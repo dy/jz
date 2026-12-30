@@ -26,7 +26,7 @@
 
 import { intRanges, isInt, fitsI32, remainderOf, quotientOf, pure, plainNaN, conditional, KIND, MADE, LIMIT } from './int-range.js'
 import { int32 } from '../static.js'
-import { rewriteBy, WORDS, LATE } from './rules.js'
+import { rewriteBy, immediate, WORDS, LATE } from './rules.js'
 import { foldRangeChecks } from './range-tests.js'
 
 const isArr = Array.isArray
@@ -265,21 +265,39 @@ const wrappedWordOp = (node, rewrite = (x) => x) => {
  *  operation, a tee of a wide temporary read nowhere else dropped on the way
  *  (the saturation's temporary, whose test the interval removed). */
 // A word converted to a Number and rounded back to its int32 (the 2^52 + 2^51 addend's
-// low word, optimize/to-int32.js) is the word: `x`'s own bits, signed or unsigned.
-const ROUNDER = '6755399441055744', BIAS = '0x4338000000000000'
+// low word, optimize/to-int32.js) is the word: `x`'s own bits, signed or unsigned. So is one
+// with whole literals added on the way (`q[f] - 1`), or folded into the addend or into the bias
+// taken off its bits: every sum of a word and a literal within the word is exact, and its
+// integer is the word's plus the literal.
+const ROUNDER = 6755399441055744, BIAS = 0x4338000000000000n
 const converted = (n) => n?.[0] === 'f64.trunc' ? converted(n[1]) : n?.[0] === 'f64.convert_i32_s' || n?.[0] === 'f64.convert_i32_u' ? n : null
+const wholeLit = (n) => {
+  const v = n?.[0] === 'f64.const' ? immediate('f64.const', n[1]) : null
+  return Number.isSafeInteger(v) ? v : null
+}
+// ([the conversion, what is added to it] of the Number whose bits `n` reads past the addend, `off`
+// taken off after; each literal within a word, so no sum on the way rounds)
+const small = (k) => Math.abs(k) <= 0x7fffffff
+const rounded = (n, off = 0) => {
+  if (n?.[0] !== 'i64.reinterpret_f64' || n[1]?.[0] !== 'f64.add') return null
+  const top = wholeLit(n[1][2])
+  if (top === null || !small(top - ROUNDER) || !small(off)) return null
+  let x = n[1][1], k = top - ROUNDER + off
+  for (let by; (x?.[0] === 'f64.add' || x?.[0] === 'f64.sub') && (by = wholeLit(x[2])) !== null && small(by); x = x[1]) k += x[0] === 'f64.add' ? by : -by
+  const c = converted(x)
+  return c && small(k) ? [c, k] : null
+}
 const roundedWord = (n) => {
-  if (n?.[0] !== 'i64.reinterpret_f64' || n[1]?.[0] !== 'f64.add' || n[1][2]?.[0] !== 'f64.const' || String(n[1][2][1]) !== ROUNDER) return null
-  const c = converted(n[1][1])
-  return c ? c[1] : null
+  const r = rounded(n)
+  return r && (r[1] === 0 ? r[0][1] : ['i32.add', r[0][1], ['i32.const', r[1]]])
 }
 // (the rounded bits less the addend's: the word's integer in i64)
 const roundedWide = (n) => {
-  if (n?.[0] !== 'i64.sub' || n[2]?.[0] !== 'i64.const' || String(n[2][1]).toLowerCase() !== BIAS) return null
-  const bits = n[1]
-  if (bits?.[0] !== 'i64.reinterpret_f64' || bits[1]?.[0] !== 'f64.add' || bits[1][2]?.[0] !== 'f64.const' || String(bits[1][2][1]) !== ROUNDER) return null
-  const c = converted(bits[1][1])
-  return c ? [c[0] === 'f64.convert_i32_u' ? 'i64.extend_i32_u' : 'i64.extend_i32_s', c[1]] : null
+  if (n?.[0] !== 'i64.sub' || n[1]?.[0] !== 'i64.reinterpret_f64' || n[2]?.[0] !== 'i64.const') return null
+  const bias = immediate('i64.const', n[2][1]), r = bias !== null && rounded(n[1], Number(BIAS - bias))
+  if (!r) return null
+  const word = [r[0][0] === 'f64.convert_i32_u' ? 'i64.extend_i32_u' : 'i64.extend_i32_s', r[0][1]]
+  return r[1] === 0 ? word : ['i64.add', word, ['i64.const', r[1]]]
 }
 export function foldWrappedWords(module, late = false) {
   if (!Array.isArray(module)) return module
