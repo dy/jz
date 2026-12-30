@@ -58,6 +58,7 @@ export const HELPERS = [
   ['$__str_lastindexof', 'pure', 'reads its operands\' code units, and a string never changes'],
   ['$__str_eq', 'pure', 'reads its operands\' code units, and a string never changes'],
   ['$__str_eq_cold', 'pure', 'the cold half of $__str_eq'],
+  ['$__word_*', 'pure', 'a cell of an array that keeps words, out of its bits and into them (ir/word-slot.js)'],
   ['$__is_str_key', 'pure', 'tests a box\'s tag and a string\'s code units'],
   ['$__str_length', 'pure', 'a string\'s length, which never changes (the in-place extend writes only a string no live value holds)'],
   ['$__jss_*', 'pure', 'the engine\'s string builtins, over strings that never change'],

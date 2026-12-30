@@ -66,6 +66,7 @@ import { helperKind, mathKernel } from './effects.js'
 import { IR_FULL, kernelLoopIR } from '../growth.js'
 import { TOMB_NAN, atomNanHex, ATOM } from '../../layout.js'
 import { shareFacts } from '../ir.js'
+import { wordRead } from '../ir/word-slot.js'
 
 const isArr = Array.isArray
 const isLabel = s => typeof s === 'string' && s[0] === '$'
@@ -106,7 +107,7 @@ const handsOn = (holder, n) => !!holder && (CALLS.has(holder[0]) || holder[0] ==
 // allocation (the block it bumped is unreachable), a moved array's forwarding
 // chase (it reads the headers on its way, and every read of a plain array holds
 // its test of the one word: without it no such read left a copy).
-const quiet = name => mathKernel(name) || name === '$__to_int32' || name === '$__rem' || name === '$__ptr_offset_fwd' || /^\$__(alloc|mkptr|is_)/.test(name)
+const quiet = name => mathKernel(name) || name === '$__to_int32' || name === '$__rem' || name === '$__ptr_offset_fwd' || /^\$__(alloc|mkptr|is_|word_)/.test(name)
 const calls = n => n[0] === 'call' || n[0] === 'return_call' ? !(typeof n[1] === 'string' && quiet(n[1])) : n[0] === 'call_indirect' || n[0] === 'call_ref'
 // A call to a function of the program, by its name or through a table: none of the runtime's.
 const callsProgram = n => isArr(n) && ((n[0] === 'call' || n[0] === 'return_call') && typeof n[1] === 'string' && (!n[1].startsWith('$__') && !quiet(n[1]) || helperKind(n[1]) === 'program') ||
@@ -314,6 +315,8 @@ const checkedRead = (n, cell = false) => {
   if (n[0] === 'if' && n.length === 5 && n[1]?.[0] === 'result' && n[3]?.[0] === 'then' && n[3].length === 2 &&
       n[4]?.[0] === 'else' && n[4].length === 2 && !writesMemory(n[2])) {
     if (n[1][1] === 'f64' && nanConst(n[4][1]) && loads(n[3][1])) return { type: 'f64', test: n[2] }
+    // (a cell that keeps words, its value or the index it names)
+    if (nanConst(n[4][1]) || isArr(n[4][1]) && n[4][1][0] === 'i32.const' && n[4][1][1] === -1) { const word = wordRead(n[3][1]); if (word) return { type: n[1][1], test: n[2], word } }
     if (n[1][1] === 'f64' && cell && undefConst(n[4][1]) && cellRead(n[3][1])) return { type: 'f64', test: n[2], cell: cellRead(n[3][1]) }
     if (n[1][1] === 'i32' && zeroConst(n[4][1]) && wordLoad(n[3][1]) && n[2]?.[0] === 'i32.lt_u') return { type: 'i32', test: n[2] }
   }
@@ -858,10 +861,13 @@ export function specializeLoops(fn, left = null) {
       if (op === 'loop') { st.dirty = true; forget(n, st); return }   // (a loop inside a statement runs its writes more than once)
       if (op === 'local.get') { if (!st.must.has(n[1])) st.exposed.add(n[1]); return }
       if (op === 'if') {
+        const word = wordRead(n)
+        if (word) { holder[at] = asCell(n, word, null, rg); return }
         const read = checkedRead(n, cell)
         if (!read) { branch(n, rg, null); return }
         expr(n[2], n, 2, rg)
-        const by = leaveBy(rg, 'br_if', ['i32.eqz', n[2]], num || cell || !chases(n[2]) ? 4 : 0)
+        const by = leaveBy(rg, 'br_if', ['i32.eqz', n[2]], num || cell || read.word || !chases(n[2]) ? 4 : 0)
+        if (by && read.word) { holder[at] = asCell(n[3][1], read.word, by, rg); return }
         if (by && read.cell) { holder[at] = present(n[3][1], read.cell, by, rg, integral(n) ? null : handed(n)); return }
         if (by) {
           const hit = n[3][1]
@@ -918,6 +924,17 @@ export function specializeLoops(fn, left = null) {
       if (!nan) { hit[2][2] = set[2]; return by ? ['block', ['result', 'f64'], by, hit] : hit }
       if (to) words.push({ to, revert: () => { nan[2] = number } })
       return ['block', ['result', 'f64'], ...(by ? [by] : []), set, nan, ['local.get', c.v]]
+    }
+    // A cell of an array that keeps whole Numbers as words (ir/word-slot.js), in the copy: its load, and a leave where
+    // it holds anything else; past it the value is the word's.
+    const asCell = (hit, c, by, rg) => {
+      const set = ['local.set', c.w, c.load], low = () => ['i32.wrap_i64', ['local.get', c.w]]
+      expr(c.load, set, 2, rg)
+      rg.st.must.add(c.w); rg.st.may.add(c.w)
+      const other = leaveBy(rg, 'br_if', ['i64.ne', ['i64.extend_i32_s', low()], ['local.get', c.w]])
+      const type = ['result', c.key ? 'i32' : 'f64']
+      if (!other) { hit[2][1][1][1][2] = set[2]; return by ? ['block', type, by, hit] : hit }
+      return ['block', type, ...(by ? [by] : []), set, other, c.key ? low() : ['f64.convert_i32_s', low()]]
     }
     // A product the plan read as an integer too wide for a double to keep exact (`productsOf`): a
     // leave where its magnitude passes the one an assumed integer is tested for, the product taken

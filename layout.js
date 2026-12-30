@@ -66,7 +66,9 @@ export const TOMB_NAN = '0x7FF87FFFFFFFFFFF'
 
 /** The aux of an ARRAY pointer whose elements are raw Numbers (src/compile/numeric-arrays.js):
  *  every element is an f64 of any bits, no element a box or a hole, so a walk
- *  reads none of them as a pointer. Every pointer to one array carries it. */
+ *  reads none of them as a pointer. Every pointer to one array carries it. An array that
+ *  keeps whole Numbers as words (src/compile/word-elements.js) carries it too: a word, a
+ *  Number's bits, undefined, null or a hole, no pointer either. */
 export const ARRAY_RAW = 1
 
 /** Tags whose heap block can relocate on growth (ARRAY/HASH/SET/MAP) — leaving a

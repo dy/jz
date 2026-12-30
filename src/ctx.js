@@ -738,6 +738,8 @@ export function reset(proto, globals, bridge) {
     records: null,         // the record layouts of arrays' named properties (compile/array-records.js)
     numericCells: null,    // the array cells whose elements are raw Numbers (compile/numeric-arrays.js)
     numericConstructions: null, // the constructions that make their arrays, tagged ARRAY_RAW
+    wordCells: null,       // the array cells that keep whole Numbers as words (compile/word-elements.js)
+    wordConstructions: null, // the constructions that make their arrays, tagged as the raw ones are
     // Static data segment — parts-array accumulator (src/static-data.js owns
     // the representation; all access goes through its helpers).
     dataParts: [],

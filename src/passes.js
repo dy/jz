@@ -218,6 +218,7 @@ export const TUNING_KEYS = [
   'packRawLanes',             // two lanes packed from the same conversion of two scalars pack the scalars and convert the lanes (optimize/vectorize/pack-raw.js)
   'hoistVectorConsts',        // a vector constant in a loop is read from a local set before it (optimize/vectorize/hoist-consts.js, speed tier)
   'wordParams',               // a function that calls itself and indexes by a Number nothing bounds has a copy that takes it as a word (compile/plan/word-params.js, speed tier)
+  'wordElements',             // an array of Numbers whose elements reach an index keeps its whole ones as words (compile/word-elements.js, speed tier)
   'quietReceivers',           // a store asks the escape log's word whether its receiver has anything to tell, and calls where it has (optimize/quiet-receivers.js, speed tier)
   'coldArms',                 // a condition that guards a throw is one the engine does not turn round, so the throw stands past the code that runs (optimize/cold-arms.js, speed tier)
   'pointerExits',             // a loop keeping a counter only to stop stops by the pointer strength reduction steps beside it (optimize/pointer-exits.js, speed tier)

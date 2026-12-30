@@ -53,11 +53,12 @@
  */
 import { ctx } from '../ctx.js'
 import { PTR, ARRAY_RAW, LAYOUT } from '../../layout.js'
-import { K, tagOf, hasTag, bitOf, paramOf, TAGS, UNKNOWN } from '../summary/kind.js'
+import { K, tagOf, hasTag, bitOf, paramOf, NULL_BITS, TAGS, UNKNOWN } from '../summary/kind.js'
 import { typed } from '../ir/tag.js'
 import { mkPtrIR } from '../ir/pointers.js'
 import { frameRoots } from '../function.js'
 import { BIND, eachAnswer, returnExprs } from '../ast.js'
+import { wordArrayExpr, wordCellsOf } from './word-elements.js'
 
 // The operators an array can be the value of: a name, a member, a call, a
 // choice, an assignment, a sequence, a construction. Any other answers a primitive.
@@ -99,11 +100,18 @@ const WHY = typeof process !== 'undefined' && process.env?.JZ_NUMERIC_WHY === '1
 export function planNumericArrays(moduleRoots, funcs) {
   ctx.runtime.numericCells = null
   ctx.runtime.numericConstructions = null
+  ctx.runtime.wordCells = null
+  ctx.runtime.wordConstructions = null
   const s = ctx.summary
   if (!s?.numericArrayCandidates || ctx.transform.optimize?.numericArrays === false) return
   const made = s.numericArrayCandidates()
-  if (!made.size) return
+  // (those that may keep words: word-elements.js)
+  const wide = ctx.transform.optimize?.wordElements === true ? s.numericArrayCandidates(true) : null
+  if (!made.size && !wide?.size) return
   const generic = new Set()
+  // The cells an index read or store reaches through a receiver that may be another value: a word is read and
+  // stored by the element path of its own array alone.
+  const loose = new Set()
   const views = new Map()
   const scoped = (key) => { let v = views.get(key); if (!v) views.set(key, v = s.at(key)); return v }
   const why = WHY ? [] : null
@@ -141,7 +149,15 @@ export function planNumericArrays(moduleRoots, funcs) {
     const op = n[0]
     if (FLOWS.has(op)) return true
     // an index read or store under a Number key: the element path; a key holding an array converts it
-    if (op === '[]') return i === 1 && (view.kindOfExpr(n[2]) & TAGS) === NUMBER_TAG
+    if (op === '[]') {
+      const key = i === 1 ? view.kindOfExpr(n[2]) & TAGS : 0
+      if (key === NUMBER_TAG && wide === null) return true
+      // (a key that may be missing beside its Numbers: the property its text names, no element, which these
+      // paths tell as they do NaN)
+      if (wide === null || (key & NUMBER_TAG) === 0 || (key & ~(NUMBER_TAG | NULL_BITS)) !== 0) return false
+      if (holds(n[1]) && view.arrayCellOf(n[1]) === null) for (const c of view.arrayCellsReachedByExpr(n[1])) loose.add(c)
+      return true
+    }
     // a field read passes the field's value on; of an array, only its length is the emitter's
     if (op === '.') return i === 1 && (n[2] === 'length' || !hasTag(view.kindOfExpr(n[1]), K.ARRAY))
     // a binding or a member written, the value bound; a pattern reads the elements
@@ -256,15 +272,28 @@ export function planNumericArrays(moduleRoots, funcs) {
   }
 
   if (why) ctx.runtime.numericWhy = why
-  const cells = new Set(), nodes = new WeakSet()
-  for (const [node, c] of made) if (!generic.has(c)) { cells.add(c); nodes.add(node) }
-  if (!cells.size) return
-  ctx.runtime.numericCells = cells
-  ctx.runtime.numericConstructions = nodes
+  const nodes = new WeakSet()
+  if (wide?.size) {
+    // (a function's lanes are stored by the call that builds an array of them)
+    for (const f of funcs) if (f.sig.results.length > 1) { const c = s.resultCellOf(f.name); if (c != null) loose.add(c) }
+    const kept = new Set([...wide.values()].filter((c) => !generic.has(c) && !loose.has(c)))
+    const words = kept.size ? wordCellsOf(kept, moduleRoots, funcs, scoped) : kept
+    if (words.size) {
+      ctx.runtime.wordCells = words
+      ctx.runtime.wordConstructions = new WeakSet()
+      for (const [node, c] of wide) if (words.has(c)) { ctx.runtime.wordConstructions.add(node); nodes.add(node) }
+    }
+  }
+  const cells = new Set()
+  for (const [node, c] of made) if (!generic.has(c) && !ctx.runtime.wordCells?.has(c)) { cells.add(c); nodes.add(node) }
+  if (cells.size) ctx.runtime.numericCells = cells
+  if (cells.size || ctx.runtime.wordCells) ctx.runtime.numericConstructions = nodes
 }
 
-/** Whether the program keeps any array's elements raw: the runtime's walks and snapshots then read the aux. */
-export const numericArraysOn = () => ctx.runtime.numericCells != null
+/** Whether the program keeps any array's elements raw, or as words: the runtime's walks and snapshots then read the aux. */
+export const numericArraysOn = () => ctx.runtime.numericConstructions != null
+/** Whether the array expression `e` is tagged ARRAY_RAW: its elements no walk of memory reads. */
+export const taggedArrayExpr = (e) => numericArrayExpr(e) || wordArrayExpr(e)
 
 /** Whether the lanes a multi-value function `name` returns are a numeric cell's elements:
  *  each keeps its bits, and an array a call builds of them is tagged ARRAY_RAW. */
@@ -292,7 +321,7 @@ export const numericArrayExpr = (e) => {
  *  it is whole (summary/index.js buildsAlone, staysIn). Under the reserve's pass
  *  (`reserveBuilds`): off, a builder a function returns keeps the room the plan gave it and
  *  its header's count. */
-export const builtCount = (name) => typeof name === 'string' && ctx.transform.optimize?.reserveBuilds !== false && numericArrayExpr(name)
+export const builtCount = (name) => typeof name === 'string' && ctx.transform.optimize?.reserveBuilds !== false && taggedArrayExpr(name)
   ? ctx.summary?.at(ctx.func.current)?.buildCapOf?.(name) ?? null : null
 
 // ARRAY_RAW in the pointer's high word

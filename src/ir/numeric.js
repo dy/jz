@@ -12,6 +12,7 @@ import { writesLocal } from './classify.js'
 import { ATOM, atomNanHex, TOMB_NAN } from '../../layout.js'
 import { temp, tempI32 } from './locals.js'
 import { boxPtrIR, valKindToPtr } from './pointers.js'
+import { wordKey } from './word-slot.js'
 import { int32 } from '../static.js'
 
 // The low 32 bits of a number's truncation, for a test that converts them
@@ -56,6 +57,9 @@ export const keyIndex = (key) => {
     if (!ok) out.indexValid = ['i32.const', 0]
     return out
   }
+  // (an element of an array that keeps words is the index as it lies: ir/word-slot.js)
+  const word = wordKey(key, keyIndex)
+  if (word) return word
   const wm = wholeOrMiss(key)
   // An integer whichever arm runs: the truncate is exact.
   if (wm === WHOLE && !key.indexValid) return typed(['i32.trunc_sat_f64_s', asF64(key)], 'i32')

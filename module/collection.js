@@ -433,6 +433,7 @@ export default (ctx) => {
     __dyn_set_any: () => dynSetDeps(),
     __dyn_set_own: () => [...(bitSlots().length ? ['__schema_bits'] : []), ...viewDeps('__view_set'), ...(hasDurableReset() && ctx.types.anyDelete ? ['__durable_words_snap'] : []), ...(recordsOn() ? ['__rec_slot', '__rec_put', '__rec_hash'] : []), ...(ctx.linkDemand.external ? ['__ext_set'] : []), ...(hasDurableReset() ? ['__durable_obj_snap'] : []), '__schema_slot', '__hash_new', '__hash_new_small', '__ihash_get_local', '__ihash_set_local', '__hash_set_local', '__ptr_offset', '__ptr_offset_fwd', '__is_nullish', '__key_eq', '__ptr_aux', '__obj_props'],
     __arr_set_num: ['__arr_set_idx_ptr', '__dyn_set_own', '__to_str'],
+    __arr_set_num_word: ['__arr_set_num', '__word_value'],
     __obj_props: ['__ihash_get_local', '__is_nullish', '__ptr_type'],
     __dyn_move: ['__ihash_get_local', '__ihash_set_local', '__is_nullish'],
     __hash_del_local: () => ['__str_hash', '__key_eq', '__ptr_type', ...tblSnapDeps()],
@@ -2966,6 +2967,16 @@ export default (ctx) => {
       (then (return (call $__arr_set_idx_ptr (local.get $ptr) (i32.trunc_sat_f64_s (local.get $k)) (local.get $val)))))
     (drop (call $__dyn_set_own (local.get $ptr) (call $__to_str (i64.reinterpret_f64 (local.get $k))) (i64.reinterpret_f64 (local.get $val))))
     (f64.reinterpret_i64 (local.get $ptr)))`
+
+  // The same for an array that keeps words (compile/word-elements.js): an element takes the cell's bits \`$w\`, a property
+  // the value they are.
+  ctx.core.stdlib.__arr_set_num_word = () => `(func $__arr_set_num_word (param $ptr i64) (param $k f64) (param $w i64) (result f64)
+    (call $__arr_set_num (local.get $ptr) (local.get $k)
+      (if (result f64) ${arrayIndexWat('(local.get $k)')}
+        (then (f64.reinterpret_i64 (local.get $w)))
+        (else (if (result f64) (i64.eq (i64.extend_i32_s (i32.wrap_i64 (local.get $w))) (local.get $w))
+          (then (f64.convert_i32_s (i32.wrap_i64 (local.get $w))))
+          (else (call $__word_value (local.get $w))))))))`
 
   // Ordinary property storage after exotic array/typed writes and key conversion.
   // A numeric store on a proven OBJECT/HASH can enter here directly.

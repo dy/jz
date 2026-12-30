@@ -63,6 +63,9 @@ export const taggedLinear = {
 
     // Element `idx` write of an f64-typed value IR node.
     store: (base, idx, val) => ['f64.store', addr(base, idx), val],
+
+    // The same of its raw i64 bits.
+    storeBits: (base, idx, bits) => ['i64.store', addr(base, idx), bits],
   },
 }
 

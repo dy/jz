@@ -70,7 +70,7 @@ const BOX = new Set(['f64', 'i64'])
 // array or stores the property the key names, and its read, `__arr_prop`, the property a
 // Number no index names), the iteration's release past its budget, a durable array's first
 // save of a round.
-const COLD = new Set(['$__arr_room', '$__arr_grow', '$__arr_grow_known', '$__arr_set_idx_ptr', '$__arr_set_num', '$__arr_prop', '$__iter_release', '$__iter_take', '$__durable_arr_snap'])
+const COLD = new Set(['$__arr_room', '$__arr_grow', '$__arr_grow_known', '$__arr_set_idx_ptr', '$__arr_set_num', '$__arr_set_num_word', '$__arr_prop', '$__iter_release', '$__iter_take', '$__durable_arr_snap'])
 const COPY = new Set(['i32.wrap_i64', 'i64.reinterpret_f64', 'f64.reinterpret_i64'])
 const BRANCHES = new Set(['br', 'br_if', 'br_table'])
 
@@ -107,7 +107,7 @@ const forwards = (set) => {
 // (`$t = __arr_set_idx_ptr($t, i, v)`), then the copy to the receiver's binding (`$a = $t`).
 // Each names the array it named: no write of it where a hop is asked, and the call's own
 // re-resolve follows the block if it moved.
-const HANDS_BACK = new Set(['$__arr_set_idx_ptr', '$__arr_set_num'])
+const HANDS_BACK = new Set(['$__arr_set_idx_ptr', '$__arr_set_num', '$__arr_set_num_word'])
 /** The local a hand-back's call reads its receiver from, where `set` writes one; else null. */
 const handBackFrom = (set) => {
   let v = unbox(set[2])

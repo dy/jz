@@ -1164,6 +1164,16 @@ function walkRanges(fn, bodyStart, assume, regions, numeric, words, census, once
     return value(n, op, a, b, x, y)
   }
 
+  // Whether `x` and `y`, one a local and the other its way back through an integer (readBack), are known equal, as
+  // Numbers or `byBits`: null where they are no such two. `a` and `b` are what the two hold.
+  const comesBack = (x, y, a, b, byBits) => {
+    const after = readName(x) == null && isArr(y) && y[0] === 'local.get' && readName(y) != null && !writesLocal(x, y[1])
+    const back = after ? readBack(x, y[1]) : readName(x) != null ? readBack(y, readName(x)) : null
+    if (!back) return null
+    const v = after ? b : a
+    if (!real(v) || back === 'self') return real(v)
+    return v.int && v.lo >= BACK[back][0] && v.hi <= BACK[back][1] && (back === 'whole' || !unbounded(v) && !(byBits && v.nz))
+  }
   // A sum or a product of numbers is a number; of reals within bounds, a real.
   const arith = (lo, hi, a, b, nz, infinite = unbounded(a) || unbounded(b)) => Number.isNaN(lo) || Number.isNaN(hi) ? NUMBER
     : { lo, hi, int: a.int && b.int, nz, nan: a.nan || b.nan || (infinite && !(a.int && b.int)) }
@@ -1339,18 +1349,17 @@ function walkRanges(fn, bodyStart, assume, regions, numeric, words, census, once
       // the tests of what kind of value it is.
       // (either way round: a key's integer test converts first, `convert(w = trunc(t)) == t`,
       // ir/numeric.js keyIndex, and reads `t` after, which the conversion did not write)
-      const eq = op === 'f64.eq' || op === 'f64.ne'
-      const after = eq && readName(x) == null && isArr(y) && y[0] === 'local.get' && readName(y) != null && !writesLocal(x, y[1])
-      const back = !eq ? null : after ? readBack(x, y[1]) : readName(x) != null ? readBack(y, readName(x)) : null
-      if (back) {
-        if (after) a = b
-        const holds = back === 'self' ? real(a) : real(a) && a.int && a.lo >= BACK[back][0] && a.hi <= BACK[back][1] && (back === 'whole' || !unbounded(a))
-        return holds ? answer(op === 'f64.eq' ? 1 : 0) : BOOL
-      }
+      const eq = op === 'f64.eq' || op === 'f64.ne', back = eq ? comesBack(x, y, a, b, false) : null
+      if (back !== null) return back ? answer(op === 'f64.eq' ? 1 : 0) : BOOL
       return decide(F64_CMP[op], a, b)
     }
     if ((op === 'i32.eq' || op === 'i32.ne' || op === 'i64.eq' || op === 'i64.ne') && readsSaved(x, y)) return answer(op.endsWith('.eq') ? 1 : 0)
     if (op === 'i64.eq' || op === 'i64.ne') {
+      // (the same by bits, which a -0 fails)
+      if (a?.of && b?.of && a.mask == null && b.mask == null && x[0] === 'i64.reinterpret_f64' && y[0] === 'i64.reinterpret_f64') {
+        const back = comesBack(x[1], y[1], a.of, b.of, true)
+        if (back !== null) return back ? answer(op === 'i64.eq' ? 1 : 0) : BOOL
+      }
       // A number's bits are no box's: the test for a boxed value fails.
       const box = constBits(y) ?? constBits(x), v = constBits(y) != null ? a : constBits(x) != null ? b : null
       if (v?.of) {

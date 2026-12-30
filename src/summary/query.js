@@ -1375,12 +1375,15 @@ export function summaryQueries(facts, internal = false) {
     // construction the emitter tags, none handed to the host. The uses the
     // census reads decide the rest.
     // Returns the constructions, node → cell, of every candidate.
-    numericArrayCandidates: () => {
+    // `words`: those that may keep whole ones as words (compile/word-elements.js), a hole, undefined
+    // or null among the Numbers, each made by a literal or `new Array`.
+    numericArrayCandidates: (words = false) => {
       const bad = new Set(), out = new Map()
       for (const [node, id] of cells) {
         const c = cell(id)
         if (bad.has(c)) continue
-        if (!taggedConstruction(node) || (elems[c] & TAGS) !== bitOf(K.NUMBER) || hostArrays.has(c)) bad.add(c)
+        const tags = (words ? core(elems[c]) : elems[c]) & TAGS
+        if (!taggedConstruction(node) || words && node[0] !== '[' && node[1] !== 'new.Array' || tags !== bitOf(K.NUMBER) || hostArrays.has(c)) bad.add(c)
         else out.set(node, c)
       }
       for (const [node, c] of out) if (bad.has(c)) out.delete(node)

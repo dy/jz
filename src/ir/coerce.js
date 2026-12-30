@@ -175,7 +175,11 @@ const storedSlot = (n) => {
 const asStored = (v) => {
   if (v.holeRead) return v.holeRead
   const hit = v[0] === 'if' && v.length === 5 && v[3]?.[0] === 'then' && v[3].length === 2 && v[4]?.[0] === 'else' ? v[3][1] : null
-  return hit?.holeRead ? typed([...v.slice(0, 3), ['then', hit.holeRead], v[4]], 'f64') : v
+  if (!hit?.holeRead) return v
+  // (a cell that keeps words answers a Number, ir/word-slot.js: with the miss a NaN too, so does the read)
+  return hit.holeRead.numberCanonical && nullishNumber(v[4][1])?.[1] === 'nan'
+    ? Object.assign(typed([...v.slice(0, 3), ['then', hit.holeRead], ['else', ['f64.const', 'nan']]], 'f64'), { numberCanonical: true })
+    : typed([...v.slice(0, 3), ['then', hit.holeRead], v[4]], 'f64')
 }
 
 // An element whose cell holds a Number or a hole, never the undefined box: a
@@ -213,6 +217,7 @@ const cellAsNumber = (node, v) => {
 export const missToNaN = (v) => {
   const t = temp('miss'), get = ['local.get', `$${t}`]
   const stored = asStored(v)
+  if (stored.numberCanonical) return stored   // (a cell that keeps words, read as a Number: ir/word-slot.js)
   if (stored === v) return typed(['block', ['result', 'f64'], ['local.set', `$${t}`, asF64(v)],
     ['select', ['f64.const', 'nan'], get, ['i64.eq', ['i64.reinterpret_f64', get], ['i64.const', UNDEF_NAN]]]], 'f64')
   const out = typed(['block', ['result', 'f64'], ['local.set', `$${t}`, asF64(stored)],

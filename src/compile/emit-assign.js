@@ -32,7 +32,7 @@ import {
   typed, asF64, asI32, asI64, keyIndex, temp, tempI32, tempI64, withTemp, block64,
   ptrOffsetIR, fwdOffsetIR, ptrTypeEq, boxedAddr, writeVar, isGlobal, isBoundName, isLiteralStr,
   usesDynProps, mkPtrIR, undefExpr,
-  freshId, factsOf, taggedBigint, isNullish, isMissing, throwTypeErrorIR, throwErrorIR, throwCodeIR, capturedCellSave, cellSnap, cloneIR, lenWord, storeLen,
+  freshId, factsOf, taggedBigint, isNullish, isMissing, throwTypeErrorIR, throwErrorIR, throwCodeIR, behind, capturedCellSave, cellSnap, cloneIR, lenWord, storeLen,
 } from '../ir.js'
 import { emit, idx as emitIndex, storedValue, storedValueNarrow, storedFieldValue, flatStoredValue } from '../bridge.js'
 import { plannedTypedStorageInfo, plannedTypedPayloadInfo } from './typed-storage-plan.js'
@@ -43,7 +43,9 @@ import { durableArrSnapNode, durableObjSnapNode, hasDurableReset, madeByCall } f
 import { slotStored } from '../../module/schema.js'
 import { demandHostReceiver } from './func-exports.js'
 import { arrayRecordSlot } from './array-records.js'
-import { numericArrayExpr, numericArraysOn, builtCount } from './numeric-arrays.js'
+import { numericArrayExpr, numericArraysOn, taggedArrayExpr, builtCount } from './numeric-arrays.js'
+import { wordArrayExpr } from './word-elements.js'
+import { wordBits } from '../ir/word-slot.js'
 import { markElem, markField } from '../ir/mem-alias.js'
 
 // Boxed-bool-aware store value: booleans persist as their tagged atom. Now
@@ -135,6 +137,23 @@ function persistBindingPtr(name, ptr) {
 /** Curried form for call sites that pass a persist callback. */
 const persistBinding = name => ptr => persistBindingPtr(name, ptr)
 
+/** A value stored into an element of `arr`: `set` evaluates it, once; `put` stores it in the cell at `(base, index)`, as the
+ *  array keeps it (compile/word-elements.js); `handed` is what a helper stores, `answer` what the assignment answers (none
+ *  where nothing asks, `void_`). */
+function stored(arr, valueExpr, void_ = false) {
+  const { store, storeBits } = ctx.abi.array.ops
+  if (!wordArrayExpr(arr)) {
+    const t = temp('asv'), get = () => typed(['local.get', `$${t}`], 'f64')
+    return { set: [['local.set', `$${t}`, valueExpr]], put: (base, index) => store(base, index, get()), handed: get, answer: [get()], facts: valueExpr }
+  }
+  const set = [], t = void_ ? null : temp('asv'), b = tempI64('asb'), bits = () => ['local.get', `$${b}`]
+  if (t) set.push(['local.set', `$${t}`, valueExpr])
+  set.push(['local.set', `$${b}`, wordBits(t ? typed(['local.get', `$${t}`], 'f64') : valueExpr)])
+  return { set, put: (base, index) => storeBits(base, index, bits()), handed: () => typed(['f64.reinterpret_i64', bits()], 'f64'), answer: t ? [typed(['local.get', `$${t}`], 'f64')] : [], facts: valueExpr, word: bits }
+}
+/** The statements of a store and what it answers, a value (saying of itself what the one stored does) or nothing. */
+const answered = (body, { answer, facts }) => answer.length ? factsOf(facts, block64(...body, ...answer)) : typed(['block', ...body], 'void')
+
 /** Emit an ARRAY element write via `__arr_set_idx_ptr`. The helper may relocate
  *  the array header (capacity grow); `persist` writes the new pointer back to
  *  the receiver binding after it. Returns the stored value as the block result.
@@ -152,19 +171,17 @@ const persistBinding = name => ptr => persistBindingPtr(name, ptr)
  *  which no length holds), and the call (`__arr_set_num`, module/collection.js)
  *  takes the rest, an element past the length or the property any other
  *  Number names. */
-function storeArrayPayload(arrExpr, idxNode, valueExpr, persist, inBounds = false, arrName = null, test = null, key = 'index') {
+function storeArrayPayload(arrExpr, idxNode, value, persist, inBounds = false, arrName = null, test = null, key = 'index') {
   const arrTmp = `${T}asi${freshId(ctx)}`
   const idxTmp = `${T}asj${freshId(ctx)}`
-  const valTmp = `${T}asv${freshId(ctx)}`
   ctx.func.locals.set(arrTmp, 'f64')
   ctx.func.locals.set(idxTmp, 'i32')
-  ctx.func.locals.set(valTmp, 'f64')
   const lean = !!ctx.transform.optimize?.leanRuntime
-  const arrG = ['local.get', `$${arrTmp}`], idxG = ['local.get', `$${idxTmp}`], valG = ['local.get', `$${valTmp}`]
-  const keyTmp = key === 'num' ? temp('ask') : null
+  const arrG = ['local.get', `$${arrTmp}`], idxG = ['local.get', `$${idxTmp}`]
+  const keyTmp = key === 'num' ? temp('ask') : null, setNum = value.word ? '__arr_set_num_word' : '__arr_set_num'
   const helper = () => keyTmp
-    ? (inc('__arr_set_num'), ['local.set', `$${arrTmp}`, ['call', '$__arr_set_num', ['i64.reinterpret_f64', arrG], ['local.get', `$${keyTmp}`], valG]])
-    : (inc('__arr_set_idx_ptr'), ['local.set', `$${arrTmp}`, ['call', '$__arr_set_idx_ptr', ['i64.reinterpret_f64', arrG], idxG, valG]])
+    ? (inc(setNum), ['local.set', `$${arrTmp}`, ['call', '$' + setNum, ['i64.reinterpret_f64', arrG], ['local.get', `$${keyTmp}`], value.word ? value.word() : value.handed()]])
+    : (inc('__arr_set_idx_ptr'), ['local.set', `$${arrTmp}`, ['call', '$__arr_set_idx_ptr', ['i64.reinterpret_f64', arrG], idxG, value.handed()]])
   // (a grown array moves: the binding takes the move after the call alone)
   const slow = () => persist && !inBounds ? [helper(), persist(arrG)] : [helper()]
   const index = keyTmp ? keyIndex(typed(['local.get', `$${keyTmp}`], 'f64'))
@@ -177,7 +194,7 @@ function storeArrayPayload(arrExpr, idxNode, valueExpr, persist, inBounds = fals
     ...(direct ? [] : [['local.set', `$${arrTmp}`, arrExpr]]),
     ...(keyTmp ? [['local.set', `$${keyTmp}`, asF64(idxNode)]] : []),
     ['local.set', `$${idxTmp}`, index],
-    ['local.set', `$${valTmp}`, valueExpr],
+    ...value.set,
   ]
   if (test) body.push(test(direct ? cloneIR(arrExpr) : arrG))
   if (lean && !inBounds) body.push(...slow())
@@ -193,17 +210,16 @@ function storeArrayPayload(arrExpr, idxNode, valueExpr, persist, inBounds = fals
     // An index proven inside the length (type/canonical-bounds.js
     // arrIdxInBounds) stores in place alone: the header stays, nothing grows,
     // and the element's address reads the hop (a hoist lifts it out of a loop whole).
-    if (inBounds && !saved.length) body.push(ctx.abi.array.ops.store(at, idxG, valG))
+    if (inBounds && !saved.length) body.push(value.put(at, idxG))
     else body.push(['local.set', `$${base}`, at])
-    if (inBounds && saved.length) body.push(...saved, ctx.abi.array.ops.store(baseG, idxG, valG))
+    if (inBounds && saved.length) body.push(...saved, value.put(baseG, idxG))
     // (the arm that grows the array or names a property is the runtime's: a specialized loop's
     // copy leaves there, `slowElse`, optimize/specialize.js, and stores in place alone)
     else if (!inBounds) body.push(Object.assign(['if', ['i32.lt_u', idxG, lenWord(baseG)],
-        ['then', ...saved, ctx.abi.array.ops.store(baseG, idxG, valG)],
+        ['then', ...saved, value.put(baseG, idxG)],
         ['else', ...slow()]], { slowElse: true }))
   }
-  body.push(['local.get', `$${valTmp}`])
-  return block64(...body)
+  return answered(body, value)
 }
 
 /** `arr[index] = value` where the receiver's length is fixed and holds the
@@ -211,7 +227,7 @@ function storeArrayPayload(arrExpr, idxNode, valueExpr, persist, inBounds = fals
  *  array, so the cell is at the raw base and the header is left alone. A
  *  receiver that may be missing throws as the store would; a durable array is
  *  saved for the reset before its first store of a round. */
-function storeFixedElement(arr, index, valueExpr, nullable) {
+function storeFixedElement(arr, index, value, nullable) {
   const held = typeof arr === 'string' ? ctx.func.refinements?.get(arr) : null
   const base = tempI32('fb'), recv = nullable && !held?.notNullish ? temp('fr') : null
   // A store of this block already saved the array (dispatch.js emitBlockBody).
@@ -222,32 +238,32 @@ function storeFixedElement(arr, index, valueExpr, nullable) {
   if (saved.length) { inc('__durable_arr_snap'); if (typeof arr === 'string') (ctx.func.savedStores ??= []).push(arr) }
   const ptr = pin ? typed(['local.get', `$${pin}`], 'f64') : asF64(emit(arr))
   if (recv && typeof arr === 'string') (ctx.func.checkedRecv ??= []).push(arr)
-  return withTemp(valueExpr, t => [
+  return answered([
+    ...value.set,
     ...(recv ? [['local.set', `$${recv}`, asF64(emit(arr))], ['if', isNullish(ptr, arr), ['then', ['drop', throwTypeErrorIR()]]]] : pin ? [['local.set', `$${pin}`, asF64(emit(arr))]] : []),
     ['local.set', `$${base}`, ['i32.wrap_i64', ['i64.and', ['i64.reinterpret_f64', ptr], ['i64.const', LAYOUT.OFFSET_MASK]]]],
     ...saved,
-    markElem(ctx.abi.array.ops.store(['local.get', `$${base}`], index, ['local.get', `$${t}`]), arr, index),
-    ['local.get', `$${t}`]])
+    markElem(value.put(['local.get', `$${base}`], index), arr, index)], value)
 }
 
 /** The store of a loop that fills the array its function builds, the build's room reserved at
  *  its literal (reps.js builderCapacity): the cell's own store, and the length the stored index
  *  and one where the array is shorter (the loop fills from 0; a fill after it stores below a
  *  length it must not take back). The block is the function's own and never moves. */
-function storeFilledElement(arr, index, valueExpr) {
+function storeFilledElement(arr, index, value) {
   const base = tempI32('fb'), at = tempI32('fi')
   // (an array made at its built length, numeric-arrays.js builtCount: the cell's store alone)
-  if (builtCount(arr) != null) return withTemp(valueExpr, t => [
+  if (builtCount(arr) != null) return answered([
+    ...value.set,
     ['local.set', `$${base}`, ['i32.wrap_i64', ['i64.and', ['i64.reinterpret_f64', asF64(emit(arr))], ['i64.const', LAYOUT.OFFSET_MASK]]]],
-    markElem(ctx.abi.array.ops.store(['local.get', `$${base}`], index, ['local.get', `$${t}`]), arr, index),
-    ['local.get', `$${t}`]])
-  return withTemp(valueExpr, t => [
+    markElem(value.put(['local.get', `$${base}`], index), arr, index)], value)
+  return answered([
+    ...value.set,
     ['local.set', `$${base}`, ['i32.wrap_i64', ['i64.and', ['i64.reinterpret_f64', asF64(emit(arr))], ['i64.const', LAYOUT.OFFSET_MASK]]]],
     ['local.set', `$${at}`, index],
-    markElem(ctx.abi.array.ops.store(['local.get', `$${base}`], ['local.get', `$${at}`], ['local.get', `$${t}`]), arr, index),
+    markElem(value.put(['local.get', `$${base}`], ['local.get', `$${at}`]), arr, index),
     ['if', ['i32.ge_u', ['local.get', `$${at}`], lenWord(['local.get', `$${base}`])],
-      ['then', storeLen(['local.get', `$${base}`], ['i32.add', ['local.get', `$${at}`], ['i32.const', 1]])]],
-    ['local.get', `$${t}`]])
+      ['then', storeLen(['local.get', `$${base}`], ['i32.add', ['local.get', `$${at}`], ['i32.const', 1]])]]], value)
 }
 
 /** Strict-mode guard for dynamic property writes — emitted in branches that
@@ -300,7 +316,7 @@ function dynSetCall(arr, keyExpr, valueExpr, receiver = null) {
     const recvTmp = temp('dsa'), valTmp = temp('dsv')
     const recv = typed(['local.get', `$${recvTmp}`], 'f64')
     // (the pointer rebuilt keeps its aux: ARRAY_RAW where the binding's cell keeps raw Numbers, which names every array it holds)
-    const persist = persistBindingPtr(arr, mkPtrIR(PTR.ARRAY, numericArrayExpr(arr) ? ARRAY_RAW : 0, fwdOffsetIR(recv)))
+    const persist = persistBindingPtr(arr, mkPtrIR(PTR.ARRAY, taggedArrayExpr(arr) ? ARRAY_RAW : 0, fwdOffsetIR(recv)))
     return block64(
       ['local.set', `$${recvTmp}`, receiver ?? asF64(emit(arr))],
       ['local.set', `$${valTmp}`, ['f64.reinterpret_i64', ['call', `$${setter}`, asI64(recv), asI64(keyExpr), asI64(valueExpr)]]],
@@ -430,7 +446,7 @@ function tryInplaceReplaceStore(arr, idx, val) {
       ['local.set', `$${hT}`, ['call', '$__alloc_hdr', ['i32.const', 0], ['i32.const', ops.allocSlots(schema.length)]]],
       ...slots.map((slot, i) => ops.store(['local.get', `$${hT}`], slot, ['local.get', `$${vTs[i]}`])),
       storeArrayPayload(typed(['local.get', `$${aTb}`], 'f64'), ['f64.convert_i32_s', ['local.get', `$${kT}`]],
-        mkPtrIR(PTR.OBJECT, sid, ['local.get', `$${hT}`]), persistBinding(arr))]
+        stored(arr, mkPtrIR(PTR.OBJECT, sid, ['local.get', `$${hT}`])), persistBinding(arr))]
     return typed(['block', ['result', 'f64'], ...spill,
       ['if', ['result', 'f64'], ['local.get', `$${entry.alias}`],
         ['then', ...stores, ptr],
@@ -449,7 +465,7 @@ function tryInplaceReplaceStore(arr, idx, val) {
     ['local.set', `$${hT}`, ['call', '$__alloc_hdr', ['i32.const', 0], ['i32.const', ops.allocSlots(schema.length)]]],
     ...slots.map((slot, i) => ops.store(['local.get', `$${hT}`], slot, ['local.get', `$${vTs[i]}`])),
     storeArrayPayload(typed(['local.get', `$${aTb}`], 'f64'), ['f64.convert_i32_s', ['local.get', `$${kT}`]],
-      mkPtrIR(PTR.OBJECT, sid, ['local.get', `$${hT}`]), persistBinding(arr))]
+      stored(arr, mkPtrIR(PTR.OBJECT, sid, ['local.get', `$${hT}`])), persistBinding(arr))]
   // JS member-store order: GetValue(base), then the property key, then the RHS
   // values — `a[i++] = {x: i}`'s x must see the incremented i while the store
   // still lands at the old index (caught by a differential probe; the values-
@@ -654,7 +670,7 @@ function emitElementStore(arr, idx, val, node) {
   // already recursively decodes an ARRAY pointer back to a real JS array on
   // the host side, so this round-trips correctly, including one level of
   // array-of-arrays nesting.
-  if (Array.isArray(arr) && arr[0] === '.' && typeof arr[2] === 'string' && valTypeOf(arr[1]) == null) {
+  if (Array.isArray(arr) && arr[0] === '.' && typeof arr[2] === 'string' && valTypeOf(arr[1]) == null && !wordArrayExpr(arr)) {
     const [, obj, prop] = arr
     const objTmp = temp('eao'), arrTmp = temp('eaf'), resultTmp = temp('ear')
     holds(objTmp, obj)
@@ -728,6 +744,7 @@ function emitElementStore(arr, idx, val, node) {
   const arrProvenTyped = numericKey && valTypeOf(arr) === VAL.TYPED && plannedTypedStorageInfo(ctx, arr) != null
   // An array whose elements are raw Numbers (compile/numeric-arrays.js) takes the value's bits as they are.
   const narrow = arrProvenTyped || numericKey && numericArrayExpr(arr), valueExpr = narrow ? storedValueNarrow(val) : storedValue(val)
+  const kept = () => stored(arr, valueExpr, void_)
   const valueVT = valTypeOf(val)
   const valueDomain = valueVT === VAL.NUMBER ? 2 : valueVT === VAL.BIGINT ? 1 : valueVT != null ? 0 : -1
   // (a destination the run types takes a value that says what it is, a BigInt in its box)
@@ -780,22 +797,22 @@ function emitElementStore(arr, idx, val, node) {
   // 3. A literal index inside a receiver of fixed length → the cell's own store.
   const litIndex = arrIndex ?? (Array.isArray(idx) && idx[0] == null && Number.isInteger(idx[1]) && idx[1] >= 0 ? idx[1] : null)
   if (litIndex != null) {
-    if (litIndex < (keptLen(arr) ?? -1)) return storeFixedElement(arr, litIndex, valueExpr, view.mayBeNullishExpr(arr))
+    if (litIndex < (keptLen(arr) ?? -1)) return storeFixedElement(arr, litIndex, kept(), view.mayBeNullishExpr(arr))
   } else if (numericKey && typeof arr === 'string') {
     // 3a. An index held inside the length the array keeps, by the loop around it or by the range
     //     solver (a callee's `out[offset + stride]` once its arguments' constants flow in): the
     //     cell's own store at the computed offset, no length test.
     const len = keptLen(arr)
     // (or one the summary's walk holds there: a parameter whose every argument is an integer of the length, query.js presentArrayStore)
-    if (len > 0) { const r = intExprRange(idx); if (boundedArray || r && r[0] >= 0 && r[1] < len || node != null && view.presentArrayStore(node)) return storeFixedElement(arr, asI32(emit(idx)), valueExpr, view.mayBeNullishExpr(arr)) }
+    if (len > 0) { const r = intExprRange(idx); if (boundedArray || r && r[0] >= 0 && r[1] < len || node != null && view.presentArrayStore(node)) return storeFixedElement(arr, asI32(emit(idx)), kept(), view.mayBeNullishExpr(arr)) }
   }
   // 3c. The store that fills an array its function builds (summary arrayFill), in the room its literal reserved.
   if (numericKey && typeof arr === 'string' && node != null && view?.arrayFill(node) && builderCapacity(arr) != null)
-    return storeFilledElement(arr, asI32(emit(idx)), valueExpr)
+    return storeFilledElement(arr, asI32(emit(idx)), kept())
   // 3b. Known-ARRAY receiver + literal numeric key → __arr_set_idx_ptr.
   if (arrIndex != null && typeof arr === 'string' && valTypeOf(arr) === VAL.ARRAY) {
     const va = emit(arr)
-    return storeArrayPayload(asF64(va), typed(['f64.const', arrIndex], 'f64'), valueExpr, persistBinding(arr), false, null, missingTest(arr, va))
+    return storeArrayPayload(asF64(va), typed(['f64.const', arrIndex], 'f64'), kept(), persistBinding(arr), false, null, missingTest(arr, va))
   }
 
   // 4. Known non-number keys require ToPropertyKey, after RHS evaluation.
@@ -845,7 +862,7 @@ function emitElementStore(arr, idx, val, node) {
     const arrVT = lookupValType(arr) || VAL.OBJECT
     const storeNumeric = (keyNode, receiver = asF64(emit(arr))) => {
       const offset = ptrOffsetIR(receiver, arrVT)
-      return storeArrayPayload(typed(['f64.load', offset], 'f64'), keyNode, valueExpr,
+      return storeArrayPayload(typed(['f64.load', offset], 'f64'), keyNode, stored(arr, valueExpr),
         ptr => ['f64.store', offset, ptr])
     }
     if (useRuntimeKeyDispatch) return dispatchByKeyKind(arr, keyExpr, valueExpr, storeNumeric)
@@ -861,10 +878,10 @@ function emitElementStore(arr, idx, val, node) {
     // (the key's kind as a known array takes it, case 7: a Number that names no element names a property)
     const key = indexOnly ? 'index' : arrayIndex ? 'wide' : 'num'
     if (key === 'num') { ensureDynSetAllowed(arr, false); ctx.module.include('collection'); ctx.module.include('string') }
-    return block64(
+    return behind([
       ['local.set', `$${recv}`, asF64(emit(arr))],
-      ...(held?.notNullish ? [] : [['if', isNullish(ptr, arr), ['then', ['drop', throwTypeErrorIR()]]]]),
-      storeArrayPayload(ptr, keyExpr, valueExpr, persistBinding(arr), false, null, null, key))
+      ...(held?.notNullish ? [] : [['if', isNullish(ptr, arr), ['then', ['drop', throwTypeErrorIR()]]]])],
+      storeArrayPayload(ptr, keyExpr, kept(), persistBinding(arr), false, null, null, key))
   }
   // 7. Known-ARRAY receiver. A Number key stores in place where it names an
   //    element inside the length; the rest is one call (storeArrayPayload's
@@ -875,16 +892,22 @@ function emitElementStore(arr, idx, val, node) {
   //    A receiver that is no name and an array wherever it is present
   //    (`this.piles[i] = v`, a field that holds nothing until a method gives it
   //    one) is the same store behind its missing test.
-  if ((valTypeOf(arr) === VAL.ARRAY || typeof arr !== 'string' && arrayWherePresent(arr)) && numericKey) {
+  //    So is a key that may be missing beside its Numbers (`k = perm[0]`, `perm[k] = t`): the
+  //    runtime's call names the property its text is, "undefined", as it does NaN's.
+  const keyTags = numericKey ? 0 : summaryTagsOf(view?.kindOfExpr(idx) ?? 0)
+  if ((valTypeOf(arr) === VAL.ARRAY || typeof arr !== 'string' && arrayWherePresent(arr)) && (numericKey ||
+      (keyTags & summaryBitOf(K.NUMBER)) !== 0 && (keyTags & ~(summaryBitOf(K.NUMBER) | SUMMARY_NULL_BITS)) === 0)) {
     const named = typeof arr === 'string', va = emit(arr)
     const key = indexOnly ? 'index' : arrayIndex ? 'wide' : 'num'
     if (key === 'num') { ensureDynSetAllowed(arr, false); ctx.module.include('collection'); ctx.module.include('string') }
-    return storeArrayPayload(asF64(va), keyExpr, valueExpr, named ? persistBinding(arr) : null, boundedArray, named ? arr : null, missingTest(arr, va), key)
+    return storeArrayPayload(asF64(va), keyExpr, kept(), named ? persistBinding(arr) : null, boundedArray, named ? arr : null, missingTest(arr, va), key)
   }
+  // (an array that keeps words is stored to above: its census takes no key but a Number, compile/word-elements.js)
+  if (wordArrayExpr(arr)) err(`internal: a store into an array that keeps words found no element path (\`${exprText(arr) ?? '<expr>'}[…]\`)`)
   if (typeof arr === 'string' && valTypeOf(arr) === VAL.ARRAY) {
     const persist = persistBinding(arr)
     return dispatchByKeyKind(arr, keyExpr, valueExpr, (keyNode, receiver) =>
-      storeArrayPayload(receiver, keyNode, valueExpr, ptr =>
+      storeArrayPayload(receiver, keyNode, kept(), ptr =>
         ['if', ['i64.eq', asI64(asF64(emit(arr))), asI64(receiver)], ['then', persist(ptr)]], false, arr, missingTest(arr)))
   }
 

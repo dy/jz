@@ -23,6 +23,8 @@ import { throwCodeIR, flatSlotRead, numberCarrierIR, canonicalNumberIR, isNumber
 import { arrIdxInBounds, typedIdxProven, wholeKey } from '../src/type.js'
 import { emit, spread, deps, idx as emitIndex, storedValue, storedFieldValue, storedValueNarrow, positionArgs } from '../src/bridge.js'
 import { numericArrayExpr, numericArraysOn, builtCount } from '../src/compile/numeric-arrays.js'
+import { wordArrayExpr } from '../src/compile/word-elements.js'
+import { wordValue, wordBits, LEAST } from '../src/ir/word-slot.js'
 import { arrCellWat, arrCellHelper, HEAP_EXHAUSTED_THROW } from './core.js'
 import { arrayKeysOn, noteProbeKeyOf } from './collection/identity.js'
 import { isPresentNumber, typedNumberOrMissingKey, valTypeOf } from '../src/kind.js'
@@ -51,6 +53,7 @@ import { plannedTypedStorageCtor } from '../src/compile/typed-storage-plan.js'
 import { scanBindingUses, USE, BINDING_USE_USES, BINDING_USE_KIND, BINDING_USE_KEY } from '../src/compile/analyze-scans.js'
 import { restViewRead } from '../src/compile/rest-view.js'
 import { core, hasTag, isNullable, K, NUMBER, tagOf, valOf } from '../src/summary/kind.js'
+import { nrWord } from '../src/summary/num-range.js'
 import { markElem, markHeader } from '../src/ir/mem-alias.js'
 import { activeBoundsAssumption } from '../src/type/canonical-bounds.js'
 import { hasExternalIngress } from '../src/compile/func-exports.js'
@@ -264,8 +267,15 @@ const fixedField = (obj, key) => {
 }
 
 export default (ctx) => {
-  // A value stored into the array `arr`: as it is where the array keeps raw Numbers (compile/numeric-arrays.js).
-  const elemStoredValue = (arr, node) => numericArrayExpr(arr) ? storedValueNarrow(node) : storedValue(node)
+  // A value stored into the array `arr`: as it is where the array keeps raw Numbers (compile/numeric-arrays.js),
+  // the bits of its cell where it keeps words (compile/word-elements.js).
+  const elemStoredValue = (arr, node) => numericArrayExpr(arr) ? storedValueNarrow(node) : wordArrayExpr(arr) ? wordBits(storedValue(node)) : storedValue(node)
+  // (the same for a helper, which takes a cell's bits as a double)
+  const elemHanded = (arr, node) => { const v = elemStoredValue(arr, node); return v.type === 'i64' ? typed(['f64.reinterpret_i64', v], 'f64') : v }
+  const putCell = (addr, v) => [v.type === 'i64' ? 'i64.store' : 'f64.store', addr, v]
+  // An element of `arr` read at `(base, ix)`, `at` the index as written: the value of its cell.
+  const elemRead = (arr, base, ix, at, holeFree) => wordArrayExpr(arr) ? wordValue(markElem(ctx.abi.array.ops.loadBits(base, ix), arr, at))
+    : arrayValue(markElem(ctx.abi.array.ops.load(base, ix), arr, at), holeFree)
 
   deps({
     __arr_idx: () => ['__ptr_offset_fwd', arrCellHelper()],
@@ -292,6 +302,7 @@ export default (ctx) => {
     __arr_typed_set_idx_tail: () => arrTypedSetDeps(),
     __arr_typed_obj_set_idx: () => [...(leanRuntime() ? ARR_TYPED_OBJ_SET_DEPS() : ['__arr_typed_obj_set_idx_tail', '__ptr_offset_fwd', ...(needsDurableFwdLog() ? ['__durable_arr_snap'] : [])]), ...viewDeps()],
     __arr_typed_obj_set_idx_tail: ARR_TYPED_OBJ_SET_DEPS,
+    __word_number: ['__word_value'],
     __arr_push1: ['__arr_grow_known', '__ptr_offset_fwd', ...(needsDurableFwdLog() ? ['__durable_arr_snap'] : [])],
     __arr_room: ['__arr_grow_known', '__ptr_offset_fwd'],
     __arr_push_slot: ['__arr_grow_known', '__ptr_offset_fwd', ...(needsDurableFwdLog() ? ['__durable_arr_snap'] : [])],
@@ -679,6 +690,26 @@ export default (ctx) => {
   // only lived inside the grow branch, since only growth ever touched the LENGTH word —
   // but an in-bounds overwrite mutates a DATA cell with no length change at all, the exact
   // per-element gap this fix closes).
+  // A cell of an array that keeps words (compile/word-elements.js), past the word its low half was tested for: the
+  // Number, undefined or null its bits are, a hole undefined.
+  ctx.core.stdlib['__word_value'] = `(func $__word_value (param $w i64) (result f64)
+    (f64.reinterpret_i64
+      (if (result i64) (i64.eq (i64.shr_u (local.get $w) (i64.const 48)) (i64.const 0xfffe))
+        (then (i64.and (local.get $w) (i64.const 0x7fffffff)))
+        (else (select (i64.const ${UNDEF_NAN}) (local.get $w) (i64.eq (local.get $w) (i64.const ${TOMB_NAN})))))))`
+  // The same for a reader that wants a Number: NaN for what is none.
+  ctx.core.stdlib['__word_number'] = `(func $__word_number (param $w i64) (result f64)
+    (local $v f64)
+    (select (local.tee $v (call $__word_value (local.get $w))) (f64.const nan) (f64.eq (local.get $v) (local.get $v))))`
+  // The index what is no word names: -0's is 0, any other's none.
+  ctx.core.stdlib['__word_key'] = `(func $__word_key (param $w i64) (result i32)
+    (select (i32.const 0) (i32.const -1) (i64.eq (local.get $w) (i64.const 0x8000000000000000))))`
+  // The cell of a value that is no word.
+  ctx.core.stdlib['__word_slot'] = `(func $__word_slot (param $v f64) (result i64)
+    (local $b i64)
+    (select (i64.or (local.tee $b (i64.reinterpret_f64 (local.get $v))) (i64.const ${LEAST})) (local.get $b)
+      (i64.lt_u (i64.sub (local.get $b) (i64.const 1)) (i64.const 0x7fffffff))))`
+
   ctx.core.stdlib['__arr_set_idx_ptr'] = () => `(func $__arr_set_idx_ptr (param $ptr i64) (param $i i32) (param $val f64) (result f64)
     (local $base i32) (local $p f64) (local $oldLen i32) (local $k i32)
     (local.set $p (f64.reinterpret_i64 (local.get $ptr)))
@@ -893,8 +924,8 @@ export default (ctx) => {
   // (`made`: the length a build's array is made at, past its literal's own elements: `builtCount`)
   const arrayLiteral = (elems, capacity = 0, node = null, made = null) => {
     const hasSpread = elems.some(e => Array.isArray(e) && e[0] === '...')
-    const raw = node != null && ctx.runtime.numericConstructions?.has(node)
-    const value = e => e == null ? typed(['f64.const', `nan:${TOMB_NAN}`], 'f64') : raw ? storedValueNarrow(e) : storedValue(e)
+    const words = node != null && ctx.runtime.wordConstructions?.has(node), raw = !words && node != null && ctx.runtime.numericConstructions?.has(node)
+    const value = e => e == null ? typed(['f64.const', `nan:${TOMB_NAN}`], 'f64') : raw ? storedValueNarrow(e) : words ? wordBits(storedValue(e)) : storedValue(e)
 
     // Synthetic destructuring arrays use the same tagged slots as ordinary
     // literals. Proven scalarization can erase the array before emission.
@@ -915,7 +946,7 @@ export default (ctx) => {
         // storedValue: a bool literal folds to its TRUE/FALSE atom const — still
         // static-extractable, and the element keeps boolean identity in the segment.
         vals = elems.map(value)
-        const slots = vals.map(v => extractF64Bits(v))
+        const slots = vals.map(v => !words ? extractF64Bits(v) : v[0] === 'i64.const' ? v[1] : null)
         if (slots.every(b => b !== null)) {
           const ptr = staticArrayPtr(slots)
           // Every element a capture-free closure → tag the candidate set (funcIdx +
@@ -937,7 +968,7 @@ export default (ctx) => {
       const a = allocArray(made ?? len, Math.max(len, minCap, capacity, made ?? 0))
       const body = [...a.setup]
       for (let i = 0; i < len; i++)
-        body.push(['f64.store', slotAddr(a.local, i), vals ? vals[i] : value(elems[i])])
+        body.push(putCell(slotAddr(a.local, i), vals ? vals[i] : value(elems[i])))
       body.push(a.ptr)
       return typed(['block', ['result', 'f64'], ...body], 'f64')
     }
@@ -1261,7 +1292,7 @@ export default (ctx) => {
       return emit(['.', arr, litKey])
     const methodReader = ctx.funcs.builtinMethodReaders?.get(null)
     // (one read of every kind, where nothing is laid out at the site)
-    if (vt == null && isApart() && (typeof arr !== 'string' || ctx.func.localReps?.get(arr)?.presentVal == null)) {
+    if (vt == null && isApart() && !wordArrayExpr(arr) && (typeof arr !== 'string' || ctx.func.localReps?.get(arr)?.presentVal == null)) {
       const reader = keyReader(methodReader?.active && !numericKey ? methodReader.name : null)
       return typed(['call', `$${reader}`, asI64(emit(arr)), asF64(storedValue(idx))], 'f64')
     }
@@ -1389,10 +1420,10 @@ export default (ctx) => {
         ['local.set', `$${off}`, ['i32.wrap_i64', ['i64.reinterpret_f64', receiver]]],
         ['if', ['i32.eq', capWord(['local.get', `$${off}`]), ['i32.const', -1]],
           ['then', ['local.set', `$${off}`, ['call', '$__ptr_offset_fwd', ['local.get', `$${off}`]]]]],
-        inBounds ? arrayValue(markElem(ctx.abi.array.ops.load(['local.get', `$${off}`], ['local.get', `$${ix}`]), arr, index), holeFree)
+        inBounds ? elemRead(arr, ['local.get', `$${off}`], ['local.get', `$${ix}`], index, holeFree)
         : ['if', ['result', 'f64'],
           ['i32.lt_u', ['local.get', `$${ix}`], lenWord(['local.get', `$${off}`])],
-          ['then', arrayValue(markElem(ctx.abi.array.ops.load(['local.get', `$${off}`], ['local.get', `$${ix}`]), arr, index), holeFree)],
+          ['then', elemRead(arr, ['local.get', `$${off}`], ['local.get', `$${ix}`], index, holeFree)],
           ['else', undefExpr()]]]
       return ['block', ['result', 'f64'],
         ['local.set', `$${ix}`, index],
@@ -1404,7 +1435,7 @@ export default (ctx) => {
               ['then', ['local.set', `$${off}`, ['call', '$__ptr_offset_fwd', ['local.get', `$${off}`]]]]],
             ['if', ['result', 'f64'],
               ['i32.lt_u', ['local.get', `$${ix}`], lenWord(['local.get', `$${off}`])],
-              ['then', arrayValue(markElem(ctx.abi.array.ops.load(['local.get', `$${off}`], ['local.get', `$${ix}`]), arr, index), holeFree)],
+              ['then', elemRead(arr, ['local.get', `$${off}`], ['local.get', `$${ix}`], index, holeFree)],
               ['else', undefExpr()]]],
           ['else', slow(['local.get', `$${ix}`])]]]
     }
@@ -1435,6 +1466,8 @@ export default (ctx) => {
           ['then', ['call', '$__throw_property_nullish'], ['unreachable']]]]),
         arrayFast(null, vi(), ptrExpr, true)], 'f64')
     }
+    // (an array that keeps words is read above or by its own arm below: its census takes a receiver that is one, compile/word-elements.js)
+    if (vt !== VAL.ARRAY && wordArrayExpr(arr)) err(`internal: a read of an array that keeps words found no element path (\`${exprText(arr) ?? '<expr>'}[…]\`)`)
     // The size tier keeps the helper's own dispatch (`leanRuntime`, the tier
     // that links the runtime lean): the inline arm is ~50 ops per site, 14 KB of
     // watr's size build for a walker's reads the speed build alone is timed on.
@@ -1634,10 +1667,15 @@ export default (ctx) => {
         // base local must be i32. Flat tee form so downstream peepholes can fold
         // `i32.wrap_i64 (i64.reinterpret_f64 (f64.load …))` → `i32.load …`
         // when this load feeds a ptrUnboxed OBJECT field.
-        const index = vi(), baseI32 = tempI32('ab')
-        const load = markElem(ctx.abi.array.ops.load(
-          ['local.tee', `$${baseI32}`, arrBase()],
-          index), arr, index)
+        const index = vi(), baseI32 = tempI32('ab'), base = ['local.tee', `$${baseI32}`, arrBase()]
+        // (an array that keeps words, compile/word-elements.js: the word itself where every element is one)
+        if (wordArrayExpr(arr)) {
+          const cell = markElem(ctx.abi.array.ops.loadBits(base, index), arr, index)
+          if (!dense || !nrWord(ctx.summary.at(ctx.func.current).elemNumsOfExpr(arr))) return wordValue(cell)
+          cell[0] = 'i32.load'
+          return typed(cell, 'i32')
+        }
+        const load = markElem(ctx.abi.array.ops.load(base, index), arr, index)
         const rd = typed(value(load), 'f64')
         // The local holding the key, for a call through the element: a table
         // whose elements never change dispatches on it (optimize/devirt.js).
@@ -1672,15 +1710,18 @@ export default (ctx) => {
         // a loop that writes no header hoists each as an invariant of its own
         // (optimize/licm.js), where a temp shared between them would keep the
         // length load inside; watr's value numbering merges what stays.
-        const load = markElem(ctx.abi.array.ops.load(arrBase(), ['local.get', `$${idxI32}`]), arr, index)
+        const words = wordArrayExpr(arr)
+        const load = markElem(ctx.abi.array.ops[words ? 'loadBits' : 'load'](arrBase(), ['local.get', `$${idxI32}`]), arr, index)
         // (the numbers every element is, where the summary bounds them: Numbers alone, no hole)
         const nums = dense ? ctx.summary?.at(ctx.func.current)?.elemNumsOfExpr(arr) : null
         // An array that keeps raw Numbers (compile/numeric-arrays.js) holds a NaN of any
         // bits, as a Float64Array does: beside the miss's undefined it is the one NaN
         // (ir/sentinels.js canonicalNumberIR). A boxed array's were normalized as stored.
         // (a hull holds no NaN: numHullOf)
-        let hit = value(load)
-        numHullOf(hit, nums ?? elemHull(arr, false), nums ? null : load)
+        let hit
+        if (!words) numHullOf(hit = value(load), nums ?? elemHull(arr, false), nums ? null : load)
+        else if (nrWord(nums)) { load[0] = 'i32.load'; hit = typed(['f64.convert_i32_s', load], 'f64') }
+        else hit = wordValue(load)
         const raw = !(nums && !nums.nan) && !hit.numHull && numericArrayExpr(arr)
         if (raw) hit = canonicalNumberIR(typed(hit, 'f64'))
         const rd = typed(['if', ['result', 'f64'],
@@ -1725,7 +1766,12 @@ export default (ctx) => {
               return (['call', '$__arr_idx', ['i64.reinterpret_f64', ['local.get', `$${baseTmp}`]], keyI32])
             }
             // (the numbers the hit is, as a Number key's checked read above has them)
-            const at = tempI32('ai'), load = markElem(ctx.abi.array.ops.load(arrBase(), ['local.get', `$${at}`]), arr)
+            const at = tempI32('ai')
+            if (wordArrayExpr(arr)) return ['if', ['result', 'f64'],
+              ['i32.lt_u', ['local.tee', `$${at}`, keyI32], lenWord(arrBase())],
+              ['then', elemRead(arr, arrBase(), ['local.get', `$${at}`], null, false)],
+              ['else', undefExpr()]]
+            const load = markElem(ctx.abi.array.ops.load(arrBase(), ['local.get', `$${at}`]), arr)
             const nums = dense ? ctx.summary?.at(ctx.func.current)?.elemNumsOfExpr(arr) : null
             return ['if', ['result', 'f64'],
               ['i32.lt_u', ['local.tee', `$${at}`, keyI32], lenWord(arrBase())],
@@ -1964,7 +2010,7 @@ export default (ctx) => {
     // push-heavy code (e.g. watr's WASM emitter).
     if (copied == null && !inPlace && !reserved && vals.length === 1 && typeof arr === 'string' && lookupValType(arr) === VAL.ARRAY && !ctx.func.fieldCaches?.has(arr)) {
       inc('__arr_push1')
-      const readVar = asF64(emit(arr)), vv = elemStoredValue(arr, vals[0])
+      const readVar = asF64(emit(arr)), vv = elemHanded(arr, vals[0])
       const moved = persistBindingPtr(arr, ['call', '$__arr_push1', ['i64.reinterpret_f64', cloneIR(readVar)], vv])
       if (void_) return typed(['block', moved], 'void')
       return typed(['block', ['result', 'f64'],
@@ -2027,9 +2073,9 @@ export default (ctx) => {
     const staged = []
     const stage = (ir) => {
       if (!runsAnything(ir)) return ir
-      const i32 = ir.type === 'i32', v = i32 ? tempI32('pv') : temp('pv')
+      const type = ir.type === 'i32' || ir.type === 'i64' ? ir.type : 'f64', v = type === 'i32' ? tempI32('pv') : type === 'i64' ? tempI64('pv') : temp('pv')
       staged.push(['local.set', `$${v}`, ir])
-      return typed(['local.get', `$${v}`], i32 ? 'i32' : 'f64')
+      return typed(['local.get', `$${v}`], type)
     }
 
     // An inline element's fields, each as its layout's slot holds it; any other value as the array's elements do.
@@ -2093,7 +2139,7 @@ export default (ctx) => {
       const at = pushCounter(arr)
       body.push(['local.set', `$${pushBase}`, rawOffset()])
       for (const vv of lane) body.push(
-        ['f64.store', ['i32.add', ['local.get', `$${pushBase}`], ['i32.shl', ['local.get', `$${at}`], ['i32.const', 3]]], vv],
+        putCell(['i32.add', ['local.get', `$${pushBase}`], ['i32.shl', ['local.get', `$${at}`], ['i32.const', 3]]], vv),
         ['local.set', `$${at}`, ['i32.add', ['local.get', `$${at}`], ['i32.const', 1]]])
       if (void_) return typed(['block', ...body], 'void')
       body.push(['f64.convert_i32_s', ['local.get', `$${at}`]])
@@ -2202,9 +2248,7 @@ export default (ctx) => {
       // Store each value and increment len
       for (const vv of lane) {
         body.push(
-          ['f64.store',
-            ['i32.add', ['local.get', `$${pushBase}`], ['i32.shl', ['local.get', `$${len}`], ['i32.const', 3]]],
-            vv],
+          putCell(['i32.add', ['local.get', `$${pushBase}`], ['i32.shl', ['local.get', `$${len}`], ['i32.const', 3]]], vv),
           ['local.set', `$${len}`, ['i32.add', ['local.get', `$${len}`], ['i32.const', 1]]]
         )
       }
@@ -2331,7 +2375,7 @@ export default (ctx) => {
     const recv = temp('afr'), value = temp('afv'), positions = positionArgs([start, end])
     return typed(['block', ['result', 'f64'],
       ['local.set', `$${recv}`, asF64(emit(arr))],
-      ['local.set', `$${value}`, val == null ? undefExpr() : asF64(elemStoredValue(arr, val))],
+      ['local.set', `$${value}`, val == null ? undefExpr() : asF64(elemHanded(arr, val))],
       ...positions.setup,
       ['call', '$__arr_fill',
         ['i64.reinterpret_f64', ['local.get', `$${recv}`]],

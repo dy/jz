@@ -624,17 +624,19 @@ test('specialize: a read handed to a local through a block or an arm leaves wher
   return s
 }`
   for (const [what, program] of [['stack', stack], ['arms', arms]]) {
-    const fast = jzWat(program, { optimize: 'speed' })
-    const host = oracle(program), speed = fast.exports, plain = run(program)
+    // (the elements as doubles: an array that keeps its whole Numbers as words hands a word over, test/word-elements.js)
+    const fast = jzWat(program, { optimize: { level: 'speed', wordElements: false } })
+    const host = oracle(program), speed = fast.exports, words = run(program, { optimize: 'speed' }), plain = run(program)
     for (const n of [0, 1, 2, 3, 5, 7, 7.5, 16, 100, -3, NaN]) for (const odd of [0, 1, 2, 3, 4]) {
       is(speed.f(n, odd), host.f(n, odd), `${what}: speed f(${n}, ${odd})`)
+      is(words.f(n, odd), host.f(n, odd), `${what}: speed, words, f(${n}, ${odd})`)
       is(plain.f(n, odd), host.f(n, odd), `${what}: f(${n}, ${odd})`)
     }
     const loops = []
     const walk = (x) => { if (!Array.isArray(x)) return; if (x[0] === 'loop' && /\.f\d+$/.test(x[1])) loops.push(x); x.forEach(walk) }
     walk(parseWat(fast.wat))
-    const words = (JSON.stringify(loops).match(/\["f64\.convert_i32_s",\["i32\.trunc_sat_f64_s"/g) || []).length
-    ok(words >= 2, `${what}: a copy reads both elements back through a word (${words})`)
+    const back = (JSON.stringify(loops).match(/\["f64\.convert_i32_s",\["i32\.trunc_sat_f64_s"/g) || []).length
+    ok(back >= 2, `${what}: a copy reads both elements back through a word (${back})`)
   }
 })
 

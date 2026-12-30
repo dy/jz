@@ -40,7 +40,7 @@ const never = (n) => n === 'unreachable' || isArr(n) && (n[0] === 'unreachable' 
 const leaves = (arm) => arm !== undefined && arm.some((c, i) => i > 0 && never(c))
 
 // What the emitter calls past a test of its own that almost never holds.
-const RARE = new Set(['$__ptr_offset_fwd', '$__esc_put', '$__esc_put_elem', '$__esc_elem', '$__frame_outer', '$__root', '$__memgrow', '$__arr_set_idx_ptr', '$__arr_set_num'])
+const RARE = new Set(['$__ptr_offset_fwd', '$__esc_put', '$__esc_put_elem', '$__esc_elem', '$__frame_outer', '$__root', '$__memgrow', '$__arr_set_idx_ptr', '$__arr_set_num', '$__arr_set_num_word', '$__word_value', '$__word_number', '$__word_key', '$__word_slot'])
 /** Whether an arm calls one of them each time it runs. */
 const rare = (n) => n[0] === 'call' ? RARE.has(n[1]) || n.some((c, i) => i > 1 && isArr(c) && rare(c))
   : n[0] !== 'if' && n[0] !== 'block' && n[0] !== 'loop' && n[0] !== 'try_table' && n.some((c, i) => i > 0 && isArr(c) && rare(c))
