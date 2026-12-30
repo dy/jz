@@ -3001,7 +3001,7 @@ export default (ctx) => {
     const t = temp('pp'), aux = tempI32('pa')
     const object = ['i32.and',
       ['i32.lt_u', ['local.tee', `$${aux}`, ['i32.and', ['i32.wrap_i64', ['i64.shr_u', ['i64.reinterpret_f64', ['local.get', `$${t}`]], ['i64.const', LAYOUT.AUX_SHIFT]]], ['i32.const', LAYOUT.AUX_MASK]]], ['i32.const', n]],
-      ['i32.wrap_i64', ['i64.and', ['i64.shr_u', ['i64.const', '0x' + mask.toString(16)], ['i64.extend_i32_u', ['local.get', `$${aux}`]]], ['i64.const', 1]]]]
+      ['i32.wrap_i64', ['i64.and', ['i64.shr_u', ['i64.const', i64Hex(mask)], ['i64.extend_i32_u', ['local.get', `$${aux}`]]], ['i64.const', 1]]]]
     const array = arrays ? ['if', ['result', 'i32'], ptrTypeEq(['local.get', `$${t}`], PTR.ARRAY), ['then', noOwnProps(t, VAL.ARRAY)], ['else', ['i32.const', 0]]] : ['i32.const', 0]
     return typed(['block', ['result', 'i32'],
       ['local.set', `$${t}`, asF64(emit(v))],

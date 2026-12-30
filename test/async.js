@@ -1131,6 +1131,16 @@ test('async: a record of a closed layout settles without a then lookup', () => {
   ok(/\(i64\.shr_u\s*\(i64\.const 0x[0-9a-f]+\)/.test(wat), 'a mask of the layouts answers')
 })
 
+// The mask holds the first 64 layouts, the last of them in the word's sign bit: the compiler compiled by itself wrote such
+// a word with a minus sign, and refused the program ("Bad int 0x-…", "Cannot convert string to a BigInt").
+test('async: a mask of 64 layouts is written as a word', async () => {
+  const src = `const all = () => [${Array.from({ length: 60 }, (_, i) => `{ k${i}: ${i} }`)}]
+    const r = async (x) => ({ a: x })
+    export const f = async () => (await r(1)).a + all().length`
+  ok(/\(i64\.shr_u\s*\(i64\.const 0x[89a-f][0-9a-f]{15}\)/i.test(compile(src, { wat: true })), 'the sign bit is a layout')
+  is(await jz(src).exports.f(), 61)
+})
+
 // The binding of a `for await` head is the loop's own: one named as a function's outside it wrote that one.
 test('async: a for await head declares its own binding', async () => {
   const src = `export let f = async () => { let c = 0; const r = []; const g = async () => { for await (let c of [8]) { c++; r.push(c) } for await (const c of [7]) r.push(c) }; await g(); return [c, ...r].join() }
