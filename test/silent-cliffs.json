@@ -83,11 +83,11 @@
   "arr_prop?": 8
  },
  "quicksort/once": {
-  "arr_prop?": 25,
+  "arr_prop?": 21,
   "cmp?": 1
  },
  "stackvm/run": {
-  "arr_prop?": 34,
+  "arr_prop?": 32,
   "cmp?": 4
  },
  "stdlib-dists/ibetaInvImp": {
@@ -123,11 +123,11 @@
   "typed_idx?": 2,
   "typed_idx_tagged?": 2
  },
- "stdlib-gamma/compute": {
-  "arr_prop?": 16
- },
  "stdlib-gamma/kernelRempio2": {
   "arr_prop?": 10
+ },
+ "stdlib-gamma/compute": {
+  "arr_prop?": 16
  },
  "stdlib-special/hyp2f1": {
   "to_num?": 2
