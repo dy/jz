@@ -12717,6 +12717,18 @@ The contact on the landing before it, 52698902710 at fffb6dc4a (Xeon 6975P-C): g
 
 The battery of the same landing before it: test 52698888182 (its `claims` apart, and `core (opt3) 1/5`, stopped at the hour's limit in the second its totals were printed, 1,594 tests of 1,594 passed), self-compile 52698888181, test262 52698888205, bench 52698888158 (its evidence of Porffor apart). In each of the last five batteries one slice of that leg took 48 to 60 minutes: test/native-costs.json, by which the slices are cut, is of 17 November and has no time for 52 of the core's files (54 on WASI). The leg is cut in seven from here on; the table is to be timed again.
 
+## The scopes landing: what a function that is lowered anew declares, takes or catches is its own (2026-12-30)
+
+One commit, the integrator's, on `837746dae`: `4fe24d350` (branch `scopes`): jzify/{classes,generators,hoist-vars,index,transform}.js, src/op-policy.js; 325 lines in (152 of them tests), 126 out. Tests: test/scopes-population.js (three grids more), test/open-model.js.
+
+Fault 119, old and silent, in 1.0.3 and 1.0.4 too. jzify reads the lexical scopes off the tree ahead of lowering, keyed by node, and a method, an accessor, a constructor, a field, a static block, a generator and an async function are lowered by writing their bodies anew: a node written anew had no scope, so what its body declares and what the function takes was looked for in the module. A class declared there answered `instanceof` with false, a `new` of it went to the host, a local or a parameter named `Promise`, `Symbol` or `Float32Array` was the builtin. A node met without a scope reads the scopes of its text where it stands (jzify/index.js `readScopes`), a binding a machine keeps in a field of its frame is a name under that field (`nameOf`), and the constructor functions and prototype stores of every list fold to classes ahead of the census, as the module's own do (`foldClasses`). A closed class held by a value answered `instanceof` with false where it has no layout to tell by: that is refused, and the open model answers.
+
+The piece's first landing check was red (52712614637, `touched` and `touched-wasi`): `catch (Map) { r = Map(n) }` threw beside a generator. The parser drops the braces of a body of one statement, and the handler of a `try` took the clause apart without entering its scope. The population had held the program and passed: whole, its modules group the names of one kind of function; sampled one in four, as the landing check runs it, the name stood beside a generator, which has every collection of the module filled through the protocol of iteration. What a program stands beside is a form of it: 10,080 programs more (forty-five names of builtins, four uses, fourteen declarations, beside a generator, an async function, both or neither), 246 wrong on main, none here; and the population turns its grid the other way at a second level.
+
+Against Node, each program alone: names 480, parameters 220, tests of an instance 105, wrong before it on 76, 40 and 89 of the answers. The corpus of 115 cases does not move by a byte; the compile's instructions 0.996 to 1.009 over five cases at level 2. The landing check 52720142778, the core armed 52720151203.
+
+The battery of the acc landing before it: test 52726961528 (its `claims` apart), self-compile 52726961408, test262 52726961466, bench 52726961480 (its evidence of Porffor apart).
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

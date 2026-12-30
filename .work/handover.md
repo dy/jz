@@ -3947,8 +3947,11 @@ Every unmerged head of the lane is in tools/own/branches-2026-12-23.bundle (15 h
           quiet    landed after it: a loop that allocates only on its way to a throw keeps no books of its memory.
           same     landed after quiet: an equality with one side a Number, null or undefined is decided where it stands.
           acc      landed after same: an accessor and a static block are functions to every pass that asks; a name declared for a function or a builtin is that one.
-          scopes   next, on acc: what a body that is lowered anew declares or takes keeps its scope (silent wrong answers, in the releases too).
-          tell, seek, conj   open: the line of what a store has to tell; the searches as one walk; the one form of a loop's test. Each to land on its own.
+          scopes   landed after acc: what a function that is lowered anew declares, takes or catches is its own.
+          opened   next, on scopes: a program compiled with its prototypes as objects is told so, with the expression that asks for it (advisory `open-model`).
+          proto    in work, on opened: a prototype handed on as a value is the object it is; a name of one and a descriptor written out are folded.
+          seek, conj   open: the searches as one walk; the one form of a loop's test. Each to land on its own.
+          tell     dropped: src/optimize/quiet-receivers.js of the other lane is the same rule, further along.
           fields, empty, order, dead   landed. Can be removed.
           sod, an2, lens, dx, bh, pb   open, as the fields landing left them.
 ```
