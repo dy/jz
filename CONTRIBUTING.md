@@ -163,6 +163,7 @@ Tests use [tst](https://github.com/dy/tst). Choose the owner of the work you nee
 | `JZ_TEST_JOBS=1 npm test` | The same in one process: the state a file leaves behind meets every later file (CI's weekly `one-process` workflow) |
 | `npm test -- strings dyn-keys` | Named files, regardless of owner, in one process; keeps completed-test GC and warm compile-state checks |
 | `npm test -- --costs` | The core suite on the current leg, each file timed: its CPU seconds, tests and assertions written to the leg's row of `test/native-costs.json`, by which a split run weighs its processes (`--suite=` picks another suite; named files print their times instead) |
+| `node scripts/suite-costs.mjs <run> <run>…` | The same rows from CI's runs of `test.yml` (two or more, of different commits), each slice of which prints what its files took: to be run where one slice of a leg takes far longer than the others |
 | `npm test -- --slice=<i>/<n>` | Arc i of n of the leg's files, the ring the commit turns cut by their recorded seconds, split over the cores as the whole is: one of CI's core jobs (`npm run test:generated -- --slice=<i>/<n>` the generated suite's) |
 | `npm run test:matrix` | Core default/O0/O3/WASI legs, one at a time |
 | `npm run test:integration` | Libraries, tools, examples, site/package smoke for the current leg |

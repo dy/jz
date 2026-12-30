@@ -61,6 +61,29 @@ export function measured(files, seconds) {
   return f => seconds[f] > 0 ? seconds[f] : dearest
 }
 
+// What each file costs, off slices timed on machines of different speeds: `timed` the
+// seconds of each slice by file, `before` what the table had. What a file took is its cost
+// times its machine's speed: the least squares of their logarithms, each settled in turn
+// from the other. A slice's speed starts at the median over its files of what each took to
+// what the table had, and that is all one run tells: runs of several commits cut the ring
+// elsewhere, so their slices share files, and files that all cost more than the table says
+// are told from a slow machine. (A file of under half a second tells no speed.)
+export function costsOf(timed, before = {}) {
+  const mean = list => list.reduce((sum, x) => sum + x, 0) / list.length
+  const middle = list => list.toSorted((a, b) => a - b)[list.length >> 1] ?? 0
+  const took = timed.map(slice => Object.entries(slice).map(([f, s]) => [f, Math.log(Math.max(s, 0.01))]))
+  const telling = took.map(slice => slice.filter(([, s]) => s >= Math.log(0.5)))
+  let speeds = telling.map(slice => middle(slice.filter(([f]) => before[f] >= 0.5).map(([f, s]) => s - Math.log(before[f]))))
+  let cost
+  for (let round = 0; round < 2000; round++) {
+    const seen = new Map()
+    took.forEach((slice, i) => { for (const [f, s] of slice) { const at = seen.get(f); if (at) at.push(s - speeds[i]); else seen.set(f, [s - speeds[i]]) } })
+    cost = new Map([...seen].map(([f, list]) => [f, mean(list)]))
+    speeds = telling.map((slice, i) => slice.length ? mean(slice.map(([f, s]) => s - cost.get(f))) : speeds[i])
+  }
+  return Object.fromEntries([...cost].map(([f, c]) => [f, Math.exp(c)]))
+}
+
 // Measured seconds per file as a weight, and a file the table has not timed weighs its
 // guess (its bytes, say) at the seconds a unit of guess costs the timed files of the
 // list. With none of them timed, the guess alone.

@@ -24,7 +24,9 @@ concurrency:
 # The core and generated legs are cut over machines (`npm test -- --slice=<i>/<n>`,
 # test/index.js): the leg's files, a ring turned by the commit, in n contiguous arcs of
 # near-equal recorded CPU seconds (test/native-costs.json), each arc split over three
-# processes. test/test-infrastructure.js holds that a leg's slices are disjoint and together
+# processes. Each prints what its files took (`--costs`), and scripts/suite-costs.mjs writes
+# the table anew from two runs or more: where one slice of a leg stands far over the others,
+# it is out of date. test/test-infrastructure.js holds that a leg's slices are disjoint and together
 # run its every file. The count is set: left to the busy cores a 4-core runner reads in its
 # first fifth of a second, a job took one process or two (run 44421923916: level 3 and WASI
 # in one, 173 and 153 min; the generated suite in two, 86).
@@ -125,7 +127,7 @@ jobs:
             opt3) export JZ_TEST_OPTIMIZE=3 JZ_DEBUG_INVARIANTS=1 ;;
             wasi) export JZ_TEST_HOST=wasi ;;
           esac
-          npm test -- --slice=${{ matrix.slice }}/${{ matrix.slices }}
+          npm test -- --slice=${{ matrix.slice }}/${{ matrix.slices }} --costs
 
   integration:
     runs-on: ubuntu-latest
@@ -193,7 +195,7 @@ jobs:
       - name: generated (${{ matrix.variant }}), slice ${{ matrix.slice }} of ${{ matrix.slices }}
         run: |
           if [ "${{ matrix.variant }}" = wasi ]; then export JZ_TEST_HOST=wasi; fi
-          npm run test:generated -- --slice=${{ matrix.slice }}/${{ matrix.slices }}
+          npm run test:generated -- --slice=${{ matrix.slice }}/${{ matrix.slices }} --costs
 
   # The generated files that divide their levels over the legs (test/_suites.js dividesLevels:
   # the limits gate, the reset, start and durable-join populations) at the levels the default

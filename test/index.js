@@ -636,12 +636,13 @@ if (argFilters.length && listed.length !== argFilters.length) {
 // --costs times every file of this run (test/_run.js): a run of named files or of the
 // quick tier prints the times, a whole suite writes them over its row once every file
 // is timed, counting the tests that failed, and an ordinary run never writes. The quick
-// tier's files are core's, and weigh what core's row records.
+// tier's files are core's, and weigh what core's row records. A slice prints its times with
+// the row they are of and how many files that has: every slice of CI's does, and
+// scripts/suite-costs.mjs writes the rows of a run from what its slices printed.
 const owner = suite === 'quick' ? 'core' : suite
 const COSTS = new URL('./native-costs.json', import.meta.url), row = `${suite}-${legOf()}`, load = loadavg()[0]
 if (costs && onKernelTarget) throw new Error('--costs times the native legs; the hosted suite has test/hosted-costs.json')
 if (costs && process.env.TST_GREP) throw new Error('--costs times whole files; TST_GREP would time a part of each')
-if (costs && slice) throw new Error('--costs writes a whole suite\'s row; a slice times a part of it')
 
 // A file weighs its CPU seconds on this leg (under JZ_TEST_SAMPLE, its sampled seconds where
 // the sampled row has them, else its whole seconds). A leg the table has no row for weighs by
@@ -672,6 +673,7 @@ if (list) { console.log(selected.join('\n')); process.exit(0) }
 
 function record(times, failed, processes) {
   if (suite === 'quick') return console.log(`# costs ${JSON.stringify(times)}`)
+  if (slice) return console.log(`# costs ${row} ${listed.length} ${JSON.stringify(times)}`)
   const missing = selected.filter(f => !times[f])
   if (missing.length) return console.error(`--costs: ${row} not written: no time for ${missing.join(', ')}`)
   const table = JSON.parse(readFileSync(COSTS, 'utf8')), files = {}
@@ -720,7 +722,7 @@ await import('./_env.js')
 // the await too, and a sweep compiles at every level)
 const result = await runFiles(selected.map(name => new URL(`./${name}.js`, import.meta.url).href), { costs, timeout: 60_000 })
 if (costs) {
-  const times = Object.fromEntries(selected.map((f, i) => [f, result.costs[i]]))
+  const times = Object.fromEntries(selected.map((f, i) => [f, result.costs[i].map(n => Math.round(n * 100) / 100)]))
   if (argFilters.length) console.log(`# costs ${JSON.stringify(times)}`)
   else record(times, result.failed.length, 1)
 }

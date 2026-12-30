@@ -5,7 +5,7 @@ import { lstatSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync,
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { suiteArgs, suiteOf, splits, SUITES, QUICK, dividesLevels } from './_suites.js'
-import { shards, plan, arcs, slices, measured, estimated } from './_jobs.js'
+import { shards, plan, arcs, slices, measured, estimated, costsOf } from './_jobs.js'
 import { sharedKernel, kernelHash } from './_shared-kernel.js'
 import { collector } from './_gc.js'
 import { compareRows, memoryGrown, sizeBands, tiersApart, uncounted, workGrown } from '../scripts/bench-bytes.mjs'
@@ -327,6 +327,22 @@ test('suite processes: weighed by the leg\'s CPU seconds, an untimed file by its
   }
 })
 
+test('suite costs: a slice prints its files\' times, and runs cut elsewhere tell a dear file from a slow machine', () => {
+  const cost = { a: 30, b: 20, c: 10, d: 10, e: 10, f: 10, g: 40, h: 10 }, before = { a: 10, b: 10, c: 10, d: 10, e: 10, f: 10, g: 40 }
+  const ran = (speed, files) => Object.fromEntries([...files].map(f => [f, cost[f] * speed]))
+  const told = costsOf([ran(1, 'abcd'), ran(2, 'efgh'), ran(1.5, 'cdef'), ran(1, 'ghab')], before)
+  is(Object.keys(cost).map(f => Math.round(told[f] / told.c * 100) / 10), Object.values(cost), 'a and b dearer than the table has them, h new to it, on four machines of three speeds')
+  is(Object.values(costsOf([ran(2, 'cde')], before)).map(Math.round), [10, 10, 10], 'one run alone: on the table\'s scale')
+  // the slice of the least file: its times printed under the row they are of, beside how many files that has
+  const names = list('core'), { files } = splitRows().find(([run]) => run === 'core-default')[1]
+  const weight = estimated(names, Object.fromEntries(Object.entries(files).map(([f, [s]]) => [f, s])), f => statSync(join(root, 'test', `${f}.js`)).size)
+  const cut = arcs(names, weight, names.length, 0), i = cut.reduce((min, _, k) => cut[k].reduce((s, f) => s + weight(f), 0) < cut[min].reduce((s, f) => s + weight(f), 0) ? k : min, 0)
+  const r = spawnSync(process.execPath, ['test/index.js', `--slice=${i + 1}/${names.length}`, '--costs'], { cwd: root, env: clean({ JZ_TEST_SEED: '0' }), encoding: 'utf8', timeout: 120000 })
+  const [, row, of, times] = r.stdout.match(/^# costs (\S+) (\d+) (\{.*\})$/m) ?? []
+  is([r.status, row, +of, Object.keys(JSON.parse(times ?? '{}'))], [0, 'core-default', names.length, cut[i]], r.stderr)
+  ok(Object.values(JSON.parse(times)).every(t => t.length === 4 && t.every(n => n >= 0)), 'CPU seconds, tests, assertions, wall seconds')
+})
+
 test('suite processes: a seed moves every boundary, so each file starts a process and each pair of neighbours meets in one', () => {
   const weight = { a: 5, b: 1, c: 1, d: 1, e: 4 }, files = Object.keys(weight), w = f => weight[f]
   is(plan(files, w, 1, 0), plan(files, w, 1), 'seed 0 cuts the list as it stands')
@@ -403,7 +419,7 @@ test('suite slices: arcs of the ring over machines, none far over its share, and
   const head = parseInt(spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).stdout.slice(0, 8), 16)
   for (const [name, suite, variants] of [['test', 'core', ['default', 'opt0', 'opt3', 'wasi']], ['generated', 'generated', ['default', 'wasi']]]) {
     const text = job(name), legs = {}, env = envOf(text)
-    ok(text.includes('-- --slice=${{ matrix.slice }}/${{ matrix.slices }}'), `${name}: each job runs its slice`)
+    ok(text.includes('-- --slice=${{ matrix.slice }}/${{ matrix.slices }} --costs\n'), `${name}: each job runs its slice, and prints what its files took`)
     for (const [, variant, i, n] of text.matchAll(/- \{ variant: (\w+), slice: (\d+), slices: (\d+) \}/g)) (legs[variant] ??= []).push([+i, +n])
     is(Object.keys(legs), variants, `${name}: every leg`)
     for (const [variant, parts] of Object.entries(legs)) for (const s of [7, head]) {
@@ -417,8 +433,8 @@ test('suite slices: arcs of the ring over machines, none far over its share, and
       is(got.flat().toSorted(), whole.toSorted(), `${name} (${variant}), seed ${s}: together every file of the leg once`)
     }
   }
-  // a slice of named files, of a suite that does not split, or timed for its row, is refused
-  for (const args of [['--slice=1/2', 'math'], ['--slice=1/2', '--suite=integration'], ['--slice=1/2', '--costs']])
+  // a slice of named files, or of a suite that does not split, is refused
+  for (const args of [['--slice=1/2', 'math'], ['--slice=1/2', '--suite=integration']])
     ok(spawnSync(process.execPath, ['test/index.js', '--list', ...args], { cwd: root, env: clean(), encoding: 'utf8', timeout: 30000 }).status !== 0, args.join(' '))
 })
 
