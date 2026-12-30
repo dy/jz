@@ -2949,7 +2949,10 @@ ${fns.map((f, i) => `export let f${i} = ${f}`).join('\n')}`
 // A comparison keeps the zero it met first and passes a NaN by. Lanes meet the elements in another order, which
 // shows in the sign of a zero alone: where the extreme comes out as one that may carry either, the loop runs
 // again as written (superword.js `again`), at the levels that keep every bit (README, "Float results at 'speed'").
+// (The default, `true`: more accumulators than one. At level 2 one of two Numbers waits for itself longer than the
+// loop's branch takes, and the loop is left.)
 test('vectorize: a float extreme kept by a test answers bit for bit at the default level', () => {
+  const own = ownedLevels(2, true)
   const RISE = ['if (V > m) m = V', 'if (V >= m) m = V', 'm = V > m ? V : m', 'if (m < V) m = V'], FALL = ['if (V < m) m = V', 'm = m > V ? V : m']
   const body = (n, from, step) => `let m = ${from}; for (let i = 0; i < ${n}; i++) { ${step.replaceAll('V', 'D[i]')} } return Object.is(m, -0) ? 'minus zero' : String(m)`
   const D = [[-1, -0, 0, -2, 0, -0, -3, -0, 0], [-1, 0, -0, -2, -0, 0, -3, 0, -0], [1, 0, -0, 2, -0, 0, 3, 0, -0], [NaN, -0, 0, NaN, 1, -1, 0, NaN, -0],
@@ -2960,7 +2963,7 @@ test('vectorize: a float extreme kept by a test answers bit for bit at the defau
     for (const n of [1, 2, 3, 8, 9]) for (const [steps, starts] of [[RISE, ['-Infinity', '-0', '0', '-2', 'NaN', 'D[0]']], [FALL, ['Infinity', '-0', '0', '2', 'NaN', 'D[0]']]])
       for (const step of steps) for (const from of starts) fns.push(body(n, from, step))
     const src = head + fns.map((b, i) => `export let f${i} = () => { ${b} }`).join('\n'), want = oracle(src)
-    for (const optimize of ownedLevels(2)) { const got = jz(src, { optimize }).exports; for (let i = 0; i < fns.length; i++) if (got[`f${i}`]() !== want[`f${i}`]()) is(got[`f${i}`](), want[`f${i}`](), `${T} ${k}: ${fns[i]} at ${optimize}`) }
+    for (const optimize of own) { const got = jz(src, { optimize }).exports; for (let i = 0; i < fns.length; i++) if (got[`f${i}`]() !== want[`f${i}`]()) is(got[`f${i}`](), want[`f${i}`](), `${T} ${k}: ${fns[i]} at ${optimize}`) }
   }
   ok(true, 'every form over every row')
   // (beside other folds, and a counter of its own: all go back to where the strips began)
@@ -2969,9 +2972,9 @@ for (let i = 0; i < 67; i++) { A[i] = i % 7 ? -i : i % 2 ? 0 : -0; B[i] = i * 0.
 export let f = (n) => { let m = -Infinity, s = 0, c = 0, j = 5; for (let i = 0; i < n; i++) { if (A[i] > m) m = A[i]; s += B[i]; if (B[i] > 3) c++; j += 3 } return [1 / m, s, c, j].join() }
 export let g = (n) => { let lo = Infinity, hi = -Infinity; for (let i = n; i-- > 0;) { const v = A[i]; if (v < lo) lo = v; if (v > hi) hi = v } return [1 / lo, 1 / hi].join() }`
   const host = oracle(more)
-  for (const optimize of ownedLevels(2)) { const x = jz(more, { optimize }).exports; for (const n of [0, 1, 2, 6, 7, 8, 14, 15, 33, 67]) { is(x.f(n), host.f(n), `folds beside, ${n}`); is(x.g(n), host.g(n), `down, ${n}`) } }
-  if (!ownedLevels(2).length || onKernel()) return
-  const lifted = (b, pre = '') => funcWat(wat(`const D = new Float64Array(64)\nexport let set = (i, v) => { D[i] = v }\n${pre}export let f = () => { ${b} }`, { optimize: 2 }), 'f')
+  for (const optimize of own) { const x = jz(more, { optimize }).exports; for (const n of [0, 1, 2, 6, 7, 8, 14, 15, 33, 67]) { is(x.f(n), host.f(n), `folds beside, ${n}`); is(x.g(n), host.g(n), `down, ${n}`) } }
+  if (!own.length || onKernel()) return
+  const lifted = (b, pre = '') => funcWat(wat(`const D = new Float64Array(64)\nexport let set = (i, v) => { D[i] = v }\n${pre}export let f = () => { ${b} }`, { optimize: true }), 'f')
   const loop = (from, step) => `let m = ${from}; for (let i = 0; i < 64; i++) { ${step} } return m`
   ok(/f64x2\.pmax/.test(lifted(loop('-Infinity', RISE[0].replaceAll('V', 'D[i]')))), 'a maximum in lanes at the default level')
   const again = (t) => /f64\.eq/.test(t)
@@ -3653,7 +3656,7 @@ test('vectorize: a shared lane temporary needs one dominating assignment', () =>
         ${mode === 'live-out' ? '(f64.add (local.get $m) (local.get $t))' : '(local.get $m)'}))`
     const scalar = new WebAssembly.Instance(new WebAssembly.Module(encodeWat(parseWat(source)))).exports
     const tree = parseWat(source)
-    vectorizeLaneLocal(tree.find(n => n[0] === 'func'), { relaxedFloat: true })
+    vectorizeLaneLocal(tree.find(n => n[0] === 'func'), { relaxedFloat: true, multiAcc: true })
     const lifted = new WebAssembly.Instance(new WebAssembly.Module(encodeWat(tree))).exports
     for (const values of [Array(8).fill(0), [2, 3, 4, 5, NaN, 7, 8, 9], Array(8).fill(0)]) {
       for (const e of [scalar, lifted]) {

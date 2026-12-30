@@ -30,7 +30,7 @@ import { cloneNode, nodeEqual, nodeKey, walkAst } from '../../ast.js'
 import { byCounter, difference, index, termsKey } from '../address.js'
 import { f32Const, scaled } from '../float32.js'
 import { collectWrites, constNum, hasSideEffect, isI32Const, isLocalGet, laneAccess, readExit } from './addr-model.js'
-import { BITS, PACK, SHORT, UNZIP, bounds, farArm, isLighter, isLong, isWorthRun, idleCost, isWorthTail, saving, isProfitable, isZero, rare, runCost, stripCost } from './cost-model.js'
+import { BITS, BRIEF, PACK, SHORT, UNZIP, bounds, farArm, isLighter, isLong, isWorthRun, idleCost, isWorthTail, saving, isProfitable, isZero, rare, runCost, stripCost } from './cost-model.js'
 import { flatten } from './flat.js'
 import { askingOf, partings } from './idle.js'
 import { branches, hasLoop, nestOf, setsIn, strays } from './nest.js'
@@ -2357,7 +2357,9 @@ function lifted(own, nest, tail = NONE) {
     const theirs = setsIn(['then', ...tail]), told = (n) => !isArr(n) || !LOAD_OPS[n[0]] && !(n[0] === 'local.get' && theirs.has(n[1])) && n.every(told)
     if ([...tail].every(s => s[0] === 'if' && !(s[3]?.length > 1) && !bounds(s[1], NONE) && told(s[1]))) ways.push({ skip: true }, { skip: true, apart: true })
   } else if ([...at.places.values()].some(p => p.kind === 'each')) { ways.push({ apart: true }); if (!stores && !flags.size && !serial && !nest) ways.push({ apart: true, stop: true }) }
-  const short = trips != null && trips <= SHORT, plain = { m: 1, list: pass, at, nest, bl, F: facts(at, types, consts, count), flags, serial, folding: folds.size ? folding : null, orders, ways, spans: new Map() }
+  const short = trips != null && trips <= SHORT
+  if (short) by.set(BRIEF, null)
+  const plain = { m: 1, list: pass, at, nest, bl, F: facts(at, types, consts, count), flags, serial, folding: folds.size ? folding : null, orders, ways, spans: new Map() }
   // The strips of `N` passes of the form `own`: `m` lanes a pass
   const stripsOf = (N, { m, list: own, at, nest, bl, F, flags, serial, folding, orders, ways, spans } = plain) => {
     let best = null

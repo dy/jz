@@ -222,14 +222,16 @@ const singleDefs = (fn, bodyStart) => {
 
 // A word of a view's descriptor: its byte length at 0, its data address at 4
 // (module/typedarray.js typedDataAddr, typedLen), read through the local that
-// holds the view. `views` names those locals (compile/emit-func.js).
-const viewWord = (node, views) => {
-  if (!views || node[0] !== 'i32.load') return null
+// holds the view, or the module binding that holds its address. `views` names
+// those locals (compile/emit-func.js), `viewGlobals` the bindings (globals.js).
+const viewWord = (node, views, viewGlobals) => {
+  if (!views && !viewGlobals?.size || node[0] !== 'i32.load') return null
   let a = node[node.length - 1], at = 0
   if (node.length === 3) { const m = typeof node[1] === 'string' && /^offset=(\d+)$/.exec(node[1]); if (!m) return null; at = +m[1] }
   else if (node.length !== 2) return null
   if (Array.isArray(a) && a[0] === 'i32.add' && a.length === 3 && Array.isArray(a[2]) && a[2][0] === 'i32.const') { at += Number(a[2][1]); a = a[1] }
-  return (at === 0 || at === 4) && Array.isArray(a) && a[0] === 'local.get' && typeof a[1] === 'string' && views.has(a[1]) ? a : null
+  if (at !== 0 && at !== 4 || !Array.isArray(a) || typeof a[1] !== 'string') return null
+  return (a[0] === 'local.get' ? views : a[0] === 'global.get' ? viewGlobals : null)?.has(a[1]) ? a : null
 }
 
 // Mixed owned/view receivers keep their box. Match typedarray.js's complete
@@ -384,7 +386,7 @@ const holdsLoop = n => Array.isArray(n) && (n[0] === 'loop' || n.some(holdsLoop)
 
 // What ends the run of operands an opening test computes on every entry: an arm, a branch, a call.
 const CONTROL = new Set(['if', 'block', 'loop', 'br', 'br_if', 'br_table', 'return', 'call', 'call_indirect', 'call_ref', 'try', 'try_table'])
-function computeLoopInvariance(loopNode, { distinctParams, baseParamOf, fx = NO_MODULE, allowPrivateSets = false, stableHeaderNames = null, presentArrays = null, presentTyped = null, defs = null, views = null, inside = null, scopedLoad = null, unproven = null }) {
+function computeLoopInvariance(loopNode, { distinctParams, baseParamOf, fx = NO_MODULE, allowPrivateSets = false, stableHeaderNames = null, presentArrays = null, presentTyped = null, defs = null, views = null, viewGlobals = null, inside = null, scopedLoad = null, unproven = null }) {
   const presentNames = presentArrays || stableHeaderNames
     ? new Set([...(presentArrays ?? []), ...(stableHeaderNames ?? [])]) : null
   const locals = new Set(), globals = new Set()
@@ -464,7 +466,7 @@ function computeLoopInvariance(loopNode, { distinctParams, baseParamOf, fx = NO_
       const name = mixedTypedWord(node, presentTyped)
       if (name) return pureGiven(['local.get', name], bound)
     }
-    if (op === 'i32.load') { const view = viewWord(node, views); if (view) return pureGiven(view, bound) }
+    if (op === 'i32.load') { const view = viewWord(node, views, viewGlobals); if (view) return pureGiven(view, bound) }
     if (((op === 'f64.load' || op === 'i32.load') && node.length === 2) || (op === 'f32.load' && (scopedLoad?.(node) || inside?.(node)))) {
       // An address a hoist left in a local of its own (`$__li = ptr - 8`) is
       // the address its one write computes.
@@ -982,15 +984,16 @@ function hoistLoopGuards(fn, bodyStart, invarianceOf, fx) {
 // Watr owns traversal, private-local checks, extraction, deduplication and typing.
 // Facts: the module bindings that hold typed arrays of their own (`freshTypedGlobals`,
 // plan/literals.js), those of them made before any function runs (`presentTypedGlobals`), the bytes
-// of those of a settled length (`typedGlobalBytes`) and the functions a loop may call without a
-// header changing (`effects`, optimize/effects.js).
+// of those of a settled length (`typedGlobalBytes`), those that hold a view (`viewGlobals`,
+// globals.js) and the functions a loop may call without a header changing (`effects`,
+// optimize/effects.js).
 // What a run takes: a subtree holding a HARD_OP, out of any loop; plain arithmetic out of a loop
 // that holds no vector code, from a loop nested in another in the runs before the lane lifts, and
 // from every loop with `everyLoop`, the run after them (pass-table.js `hoistInvariantLoop.post`).
 // The lifts read the arithmetic in place: an unrolled dot's `acc += a * b` steps are the pattern
 // of its pair lift and of the relaxed tier's regrouping of its invariant terms
 // (vectorize/dot-slp.js), and a product moved into a local first is a term neither matches.
-export function hoistInvariantLoop(fn, { freshTypedGlobals = null, presentTypedGlobals = null, typedGlobalBytes = null, effects = NO_MODULE } = {}, everyLoop = false) {
+export function hoistInvariantLoop(fn, { freshTypedGlobals = null, presentTypedGlobals = null, typedGlobalBytes = null, viewGlobals = null, effects = NO_MODULE } = {}, everyLoop = false) {
   const bodyStart = findBodyStart(fn)
   if (bodyStart < 0) return
   const { distinct: distinctParams, rootOf: baseParamOf } = roots(fn, freshTypedGlobals)
@@ -1021,7 +1024,7 @@ export function hoistInvariantLoop(fn, { freshTypedGlobals = null, presentTypedG
   }
   // (the tests that leave their loops first, and the arrays each proves there: `presentOf`)
   const proven = hoistLoopGuards(fn, bodyStart, (loop) => {
-    const { pureGiven } = computeLoopInvariance(loop, { distinctParams, baseParamOf, fx: effects, stableHeaderNames, presentArrays, presentTyped: fn.presentTyped || null, defs, views: fn.viewNames || null, inside: node => places.inside(node, loop) })
+    const { pureGiven } = computeLoopInvariance(loop, { distinctParams, baseParamOf, fx: effects, stableHeaderNames, presentArrays, presentTyped: fn.presentTyped || null, defs, views: fn.viewNames || null, viewGlobals, inside: node => places.inside(node, loop) })
     return (c, mine) => pureGiven(c, mine)
   }, effects)
   if (proven?.size && !defs) defs = singleDefs(fn, bodyStart)
@@ -1036,7 +1039,7 @@ export function hoistInvariantLoop(fn, { freshTypedGlobals = null, presentTypedG
           if (at.boundsOwner === node.boundsOwner) return true
         return false
       } : null
-      const { pureGiven, hasV128 } = computeLoopInvariance(loop, { distinctParams, baseParamOf, fx: effects, stableHeaderNames, presentArrays: presentOf(loop), presentTyped: fn.presentTyped || null, defs, views: fn.viewNames || null, inside: node => places.inside(node, loop), scopedLoad, unproven })
+      const { pureGiven, hasV128 } = computeLoopInvariance(loop, { distinctParams, baseParamOf, fx: effects, stableHeaderNames, presentArrays: presentOf(loop), presentTyped: fn.presentTyped || null, defs, views: fn.viewNames || null, viewGlobals, inside: node => places.inside(node, loop), scopedLoad, unproven })
       const arith = !hasV128 && (nested || everyLoop)
       // A forward chase (`__ptr_offset_fwd`, the cold arm of a hop, ir/pointers.js fwdOffsetIR)
       // moves with its hop or stays. Taken alone it runs ahead of every entry and leaves the hop's

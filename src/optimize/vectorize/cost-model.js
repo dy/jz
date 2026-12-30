@@ -153,8 +153,11 @@ function cycles(nodes, often, lanes, by, bare = false) {
   const stays = (n) => !isArr(n) || (n[0] === 'local.get' ? !writes.has(n[1]) || calm.has(n[1]) : CALM.test(n[0]) && (n[0] !== 'call' || own(CALLS, n[1]) != null) && n.every(stays))
   const stands = (n) => !isArr(n) || (n[0] === 'local.get' ? !writes.has(n[1]) && !by.has(n[1]) : (PURE.test(n[0]) || SPLAT.test(n[0])) && n.every(stands))
   // A branch that keeps the best yet (`if (x > m) m = x`): what it asks is what it set last, so the next that beats it
-  // is rare, or every pass does (a maximum over 1,024 Numbers in any order takes it some 7 times). A core foretells it.
+  // is rare, or every pass does. A core foretells it, but in a short run: a row of n in any order takes it some ln n
+  // times, 7 of 1,024 passes and 3 of 16. (A maximum of 16 Numbers ran 1.5 to 1.7 times longer as written than in
+  // lanes of two on a Xeon 8573C and an EPYC 7763, 1.9 to 2.2 on a 9V74 and a 9V45.)
   const best = (n) => {
+    if (by?.has(BRIEF)) return false
     const own = new Map(), arm = (c) => isArr(c) && (c[0] === 'then' || c[0] === 'else')
     for (const c of n) if (arm(c)) counted(c, own)
     // (set in an arm alone, or to what the choice leaves where an arm leaves it as it was: `m = x > m ? x : m`)
@@ -491,6 +494,8 @@ const LONG = 2 * MISS
 export const isLong = (arm) => cycles(arm, NEVER, 1, null) > LONG
 /** The most passes of a run a core starts the next one beside: what its adds wait for, the loops around it do not. */
 export const SHORT = 40
+/** Among the counters `by` where the loop's runs are as short. */
+export const BRIEF = '#brief'
 /**
  * What a pass of a short run costs, `trips` passes in strips of `lanes` and what `ends` them on either side: the work
  * of all of it, the ends and the passes left over twice, which wait for the strips' last. A sum of eleven takes 0.64

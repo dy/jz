@@ -54,7 +54,7 @@ const program = Object.entries(folds).map(([name, body]) => TYPES.map((T, t) => 
 export let ${name}_${t} = (kind, size, n) => { const r = ${name}${t}(made${t}(kind, size), n); return typeof r === 'object' ? r.map(String).join() : Object.is(r, -0) ? '-0' : String(r) }`).join('\n')).join('\n')
 // (README "Float results at 'speed'": the greatest of two zeros may take either sign there)
 const unsigned = (r) => r.replace(/-0(?![.\d])/g, '0')
-for (const optimize of levels(0, 2, 3, 'size').flatMap(o => o === 3 ? [3, { level: 3, relaxedFloat: false }] : [o]))
+for (const optimize of levels(0, 2, true, 3, 'size').flatMap(o => o === 3 ? [3, { level: 3, relaxedFloat: false }] : [o]))
   test(`num shadow: a fold's Number and its shadow are one past the lanes at ${JSON.stringify(optimize)}`, () => {
     const got = run(makers + '\n' + program, { optimize }), want = oracle(makers + '\n' + program)
     const wrong = []
