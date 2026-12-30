@@ -84,6 +84,8 @@ export const ssoEncode = (str) => {
 // aux for an SSO string whose chars all fit in the offset (len ≤ 4: 4*7=28 ≤ 32 bits).
 export const ssoAux = (len) => LAYOUT.SSO_BIT | (len << SSO_LEN_SHIFT)
 /** Whether a `.replace` replacement may carry `$` patterns: anything but a `$`-free string literal. */
+/** The empty string (WAT, f64): the build a walk of the runtime's own starts from (`__sb_append`, `__sb_append_part`, sealed at its end). */
+export const EMPTY_STRING = `(f64.const nan:${ptrNanHex(PTR.STRING, LAYOUT.SSO_BIT)})`
 export const replacementHasPatterns = (repl) => !(Array.isArray(repl) && repl[0] === 'str' && typeof repl[1] === 'string' && !repl[1].includes('$'))
 /** `str.replace(search, repl)`, all three nodes: `call` emits it where `repl` is a function, `text` where it is none.
  *  One the kinds do not tell is held, after the other two, and tested when it runs. */
@@ -203,8 +205,6 @@ export default (ctx) => {
   // memory for an in-place extension's end: the helper runs only past the memory's end (the size tier asks always)
   const growTo = (v) => lean ? `(call $__memgrow (local.get ${v}))` : `(if (i32.gt_u (local.get ${v}) (global.get $__heap_end)) (then (call $__memgrow (local.get ${v}))))`
   deps({
-    __str_concat: ['__to_str', '__str_length', '__alloc', '__memgrow', '__mkptr', '__str_copy', ...ssoPack],
-    __str_concat_raw: ['__str_length', '__alloc', '__memgrow', '__mkptr', '__str_copy', ...ssoPack],
     __str_concat_fresh: ['__to_str', '__str_length', '__alloc', '__mkptr', '__str_copy', ...ssoPack],
     __str_concat_raw_fresh: ['__str_length', '__alloc', '__mkptr', '__str_copy', ...ssoPack],
     __sso_pack: ['__char_at'],
@@ -217,6 +217,7 @@ export default (ctx) => {
     __sb_append_long: ['__str_length', '__str_copy', '__sb_room'],
     __sb_append_at_long: ['__str_length', '__str_copy', '__sb_room'],
     __sb_append_unit: ['__str_length', '__sb_room'],
+    __sb_append_part: ['__sb_append', '__str_slice', ...(lean ? [] : ['__str_slice_view'])],
     __sb_seal: [],
     __str_copy: [],
     __str_copy_over: [],
@@ -236,11 +237,11 @@ export default (ctx) => {
     __str_trimStart: ['__str_slice', '__str_length', '__char_at', '__strws'],
     __str_trimEnd: ['__str_slice', '__str_length', '__char_at', '__strws'],
     __str_repeat: () => ['__str_length', '__str_copy', '__alloc', '__sso_norm', thrower(ERR.REPEAT_COUNT), thrower(ERR.STRING_LENGTH)],
-    __str_replace: ['__str_indexof', '__str_slice', '__str_concat'],
-    __str_replaceall: ['__str_indexof', '__str_slice', '__str_concat', '__str_length'],
-    __str_subst: ['__str_length', '__char_at', '__str_slice', '__str_concat', '__str_eq', '__len', '__ptr_offset'],
-    __str_replace_subst: ['__str_indexof', '__str_slice', '__str_concat', '__str_length', '__str_subst'],
-    __str_replaceall_subst: ['__str_indexof', '__str_slice', '__str_concat', '__str_length', '__str_subst'],
+    __str_replace: ['__str_indexof', '__str_length', '__sb_append', '__sb_append_part', '__sb_seal'],
+    __str_replaceall: ['__str_indexof', '__str_length', '__sb_append', '__sb_append_part', '__sb_seal'],
+    __str_subst: ['__str_length', '__char_at', '__str_slice', '__sb_append_part', '__str_eq', '__len', '__ptr_offset'],
+    __str_replace_subst: ['__str_indexof', '__str_length', '__str_subst', '__sb_append_part', '__sb_seal'],
+    __str_replaceall_subst: ['__str_indexof', '__str_length', '__str_subst', '__sb_append_part', '__sb_seal'],
     __str_split: ['__str_slice', '__str_length', '__char_at', '__alloc_hdr', '__dense_check'],
     __str_idx: ['__char_unit'],
     __sso_norm: lean ? ['__sso_fresh'] : [],
@@ -1361,37 +1362,7 @@ export default (ctx) => {
             (i64.shl (i64.extend_i32_u (local.get $total)) (i64.const 42)))
           (local.get $ksp)))))))`
 
-  const concatFast = !ctx.memory.shared && ctx.transform.alloc !== false ? `
-    (local.set $ta (i32.wrap_i64 (i64.and (i64.shr_u (local.get $a) (i64.const ${LAYOUT.TAG_SHIFT})) (i64.const ${LAYOUT.TAG_MASK}))))
-    (local.set $aoff (i32.wrap_i64 (i64.and (local.get $a) (i64.const ${LAYOUT.OFFSET_MASK}))))
-    ;; Bump-extend requires an OWN heap STRING — not SSO (offset holds packed bytes)
-    ;; and not a slice/view (bumping would corrupt the parent buffer it points into).
-    (if (i32.and
-          (i32.and
-            (i32.eq (local.get $ta) (i32.const ${PTR.STRING}))
-            (i32.and
-              (i64.eqz (i64.and (local.get $a) (i64.const ${SSO_BIT_I64})))
-              (i64.eqz (i64.and (local.get $a) (i64.const ${SLICE_BIT_I64})))))
-          (i32.eq
-            (i32.and (i32.add (i32.add (local.get $aoff) (i32.shl (local.get $alen) (i32.const 1))) (i32.const 7)) (i32.const -8))
-            (global.get $__heap)))
-      (then
-        (local.set $newHeap
-          (i32.and (i32.add (i32.add (local.get $aoff) (i32.shl (local.get $total) (i32.const 1))) (i32.const 7)) (i32.const -8)))
-        ${growTo('$newHeap')}
-        (call $__str_copy (local.get $b)
-          (i32.add (local.get $aoff) (i32.shl (local.get $alen) (i32.const 1)))
-          (local.get $blen))
-        (i32.store (i32.sub (local.get $aoff) (i32.const 4)) (local.get $total))
-        ;; bytes changed in place — drop the cached hash (cell exists iff HCACHE bit)
-        (if (i64.ne (i64.and (local.get $a) (i64.const ${HCACHE_BIT_I64})) (i64.const 0))
-          (then (i32.store (i32.sub (local.get $aoff) (i32.const 8)) (i32.const 0))))
-        (global.set $__heap (local.get $newHeap))
-        (return (f64.reinterpret_i64 (local.get $a)))))` : ''
-
-  // Always-fresh tail: allocate a new buffer and copy both operands. Shared by the
-  // bump-extend concats (reached when `a` is NOT heap-top) and the `_fresh` variants
-  // (used whenever the caller cannot prove that `a` has no live aliases).
+  // Allocate a new buffer and copy both operands.
   // [hash=0 u32][len u32][bytes] + STR_HCACHE_BIT: __str_hash fills the hash cell on
   // first hash so repeated keying of a built string skips the unit-FNV walk.
   const allocCopyTail = `
@@ -1521,6 +1492,13 @@ export default (ctx) => {
     ${setLen('(local.get $aoff)', '(local.get $total)')}
     ${ownedPtr('(local.get $aoff)')})`)
 
+  // The units `$from` to `$to` of the string `$s`: read once and kept by nothing, so a view of them serves where they
+  // are more than a packed string's (the size tier links the copy alone).
+  const partBy = (fn) => `(call $${fn} (local.get $s) (local.get $from) (local.get $to))`
+  wat('__sb_append_part', `(func $__sb_append_part (param $a i64) (param $s i64) (param $from i32) (param $to i32) (result f64)
+    (call $__sb_append (local.get $a) (i64.reinterpret_f64 ${lean ? partBy('__str_slice') : `(if (result f64) (i32.le_s (i32.sub (local.get $to) (local.get $from)) (i32.const ${MAX_SSO}))
+      (then ${partBy('__str_slice')}) (else ${partBy('__str_slice_view')}))`})))`)
+
   // A builder's value as any other reader may hold it: the same string, the buffer no longer its own.
   wat('__sb_seal', `(func $__sb_seal (param $v f64) (result f64)
     (local $b i64)
@@ -1528,37 +1506,8 @@ export default (ctx) => {
       (local.tee $b (i64.reinterpret_f64 (local.get $v)))
       (i64.shl (i64.extend_i32_u ${owned('(local.get $b)')}) (i64.const ${LAYOUT.AUX_SHIFT + Math.log2(STR_CAP_BIT)})))))`)
 
-  // __str_concat / __str_concat_raw bump-EXTEND `a` in place when it is the heap-top own string:
-  // the runtime's own, for a temporary one of its kernels made and nothing else holds. A
-  // program's `s + x` takes the _fresh twins, and its `s += x` over a local the builder above.
-  wat('__str_concat', `(func $__str_concat (param $a i64) (param $b i64) (result f64)
-    (local $alen i32) (local $blen i32) (local $total i32) (local $off i32)
-    (local $ta i32) (local $aoff i32) (local $newHeap i32)
-    (local $ki i32) (local $kc i32) (local $ksp i64) (local $kao i32) (local $kbo i32)
-    ;; Coerce operands to strings if needed
-    (local.set $a (call $__to_str (local.get $a)))
-    (local.set $b (call $__to_str (local.get $b)))
-    (local.set $alen (call $__str_length (local.get $a)))
-    (local.set $blen (call $__str_length (local.get $b)))
-    (local.set $total (i32.add (local.get $alen) (local.get $blen)))
-    ${emptyResult}${ssoResultFast}
-    ${concatSsoPack}
-    ${concatFast}${allocCopyTail}`)
-
-  wat('__str_concat_raw', `(func $__str_concat_raw (param $a i64) (param $b i64) (result f64)
-    (local $alen i32) (local $blen i32) (local $total i32) (local $off i32)
-    (local $ta i32) (local $aoff i32) (local $newHeap i32)
-    (local $ki i32) (local $kc i32) (local $ksp i64) (local $kao i32) (local $kbo i32)
-    (local.set $alen (call $__str_length (local.get $a)))
-    (local.set $blen (call $__str_length (local.get $b)))
-    (local.set $total (i32.add (local.get $alen) (local.get $blen)))
-    ${emptyResult}${ssoResultFast}
-    ${concatSsoPack}
-    ${concatFast}${allocCopyTail}`)
-
-  // Non-mutating twins: same SSO-pair fast path, but NEVER bump-extend — always alloc+copy a fresh
-  // buffer, leaving `a` untouched. The default for user-level `+`, including
-  // self-assignment when another reference can retain the previous value.
+  // The concatenation: a string of its own, `a` untouched. A program's `s + x` takes it, and its `s += x`
+  // over a local or a module's binding the build above, as the runtime's own walks that put a string together do.
   wat('__str_concat_fresh', `(func $__str_concat_fresh (param $a i64) (param $b i64) (result f64)
     (local $alen i32) (local $blen i32) (local $total i32) (local $off i32)
     (local $ki i32) (local $kc i32) (local $ksp i64) (local $kao i32) (local $kbo i32)
@@ -1583,14 +1532,9 @@ export default (ctx) => {
   // module-const string) makes the result heap-only, so the empty and SSO
   // arms are dead and the fresh copy alone remains.
   //
-  // The family's general forms: the fresh copy is correct at every site the
-  // bump-extend is (it never touches `a`), and the full body at every site the
-  // `_long` twin is. The size tier links a twin only when its general form
-  // is not reachable anyway (stdlib-pull.js collapseTwins).
+  // The size tier links a twin only when its general form is not reachable anyway (stdlib-pull.js collapseTwins).
   general({
-    __str_concat_raw: ['__str_concat_raw_fresh', '__str_concat_fresh'],
     __str_concat_raw_fresh: ['__str_concat_fresh'],
-    __str_concat: ['__str_concat_fresh'],
     __str_concat_raw_fresh_long: ['__str_concat_raw_fresh', '__str_concat_fresh'],
   })
   wat('__str_concat_raw_fresh_long', `(func $__str_concat_raw_fresh_long (param $a i64) (param $b i64) (result f64)
@@ -1599,30 +1543,20 @@ export default (ctx) => {
     (local.set $blen (call $__str_length (local.get $b)))
     (local.set $total (i32.add (local.get $alen) (local.get $blen)))${allocCopyTail}`)
 
-  wat('__str_replace', `(func $__str_replace (param $str i64) (param $search i64) (param $repl i64) (result f64)
-    (local $idx i32) (local $slen i32)
-    (local.set $idx (call $__str_indexof (local.get $str) (local.get $search) (i32.const 0)))
-    (if (result f64) (i32.lt_s (local.get $idx) (i32.const 0))
-      (then (f64.reinterpret_i64 (local.get $str)))
-      (else
-        (local.set $slen (call $__str_length (local.get $search)))
-        (call $__str_concat
-          (i64.reinterpret_f64 (call $__str_concat
-            (i64.reinterpret_f64 (call $__str_slice (local.get $str) (i32.const 0) (local.get $idx)))
-            (local.get $repl)))
-          (i64.reinterpret_f64 (call $__str_slice (local.get $str) (i32.add (local.get $idx) (local.get $slen))
-            (call $__str_length (local.get $str))))))))`)
+  // The walks that put a string together: `$acc` is a build of theirs, sealed as they return it.
+  const acc = '(i64.reinterpret_f64 (local.get $acc))'
+  const partOf = (s, from, to) => `(call $__sb_append_part ${acc} (local.get ${s}) ${from} ${to})`
+  const sealed = (v) => `(call $__sb_seal ${v})`
 
-  // GetSubstitution (ES2024 22.1.3.19.1): expand `$$`, `$&`, `$\``, `$'`, `$n`,
-  // `$nn` and `$<name>` in the replacement for the match [ms, me) of `str`.
+  // GetSubstitution (ES2024 22.1.3.19.1): the replacement for the match [ms, me) of `str` onto the
+  // build `$acc`, its `$$`, `$&`, `$\``, `$'`, `$n`, `$nn` and `$<name>` expanded.
   // `gtab` holds `ng` (start, end) i32 pairs for groups 1..ng (start -1 when
   // unmatched); `names` is a jz array of group names by group index, or 0 when
   // the pattern has no named groups (then `$<` is literal).
-  wat('__str_subst', `(func $__str_subst (param $str i64) (param $ms i32) (param $me i32) (param $repl i64) (param $gtab i32) (param $ng i32) (param $names i64) (result f64)
-    (local $acc f64) (local $i i32) (local $len i32) (local $run i32) (local $c i32) (local $d i32) (local $n i32) (local $k i32) (local $j i32)
+  wat('__str_subst', `(func $__str_subst (param $acc f64) (param $str i64) (param $ms i32) (param $me i32) (param $repl i64) (param $gtab i32) (param $ng i32) (param $names i64) (result f64)
+    (local $i i32) (local $len i32) (local $run i32) (local $c i32) (local $d i32) (local $n i32) (local $k i32) (local $j i32)
     (local $gs i32) (local $ge i32) (local $nlen i32) (local $noff i32)
     (local.set $len (call $__str_length (local.get $repl)))
-    (local.set $acc (call $__str_slice (local.get $repl) (i32.const 0) (i32.const 0)))
     (block $done (loop $next
       (br_if $done (i32.ge_s (local.get $i) (local.get $len)))
       (local.set $c (call $__char_at (local.get $repl) (local.get $i)))
@@ -1676,89 +1610,53 @@ export default (ctx) => {
                 (br $nl)))))))
       (if (i32.eqz (local.get $n))
         (then (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $next)))
-      (local.set $acc (call $__str_concat (i64.reinterpret_f64 (local.get $acc))
-        (i64.reinterpret_f64 (call $__str_slice (local.get $repl) (local.get $run) (local.get $i)))))
+      (local.set $acc (call $__sb_append_part (i64.reinterpret_f64 (local.get $acc)) (local.get $repl) (local.get $run) (local.get $i)))
       (if (i32.eq (local.get $k) (i32.const -5))
-        (then (local.set $acc (call $__str_concat (i64.reinterpret_f64 (local.get $acc))
-          (i64.reinterpret_f64 (call $__str_slice (local.get $repl) (local.get $i) (i32.add (local.get $i) (i32.const 1))))))))
+        (then (local.set $acc (call $__sb_append_part (i64.reinterpret_f64 (local.get $acc)) (local.get $repl) (local.get $i) (i32.add (local.get $i) (i32.const 1))))))
       (if (i32.eq (local.get $k) (i32.const -2))
-        (then (local.set $acc (call $__str_concat (i64.reinterpret_f64 (local.get $acc))
-          (i64.reinterpret_f64 (call $__str_slice (local.get $str) (local.get $ms) (local.get $me)))))))
+        (then (local.set $acc (call $__sb_append_part (i64.reinterpret_f64 (local.get $acc)) (local.get $str) (local.get $ms) (local.get $me)))))
       (if (i32.eq (local.get $k) (i32.const -3))
-        (then (local.set $acc (call $__str_concat (i64.reinterpret_f64 (local.get $acc))
-          (i64.reinterpret_f64 (call $__str_slice (local.get $str) (i32.const 0) (local.get $ms)))))))
+        (then (local.set $acc (call $__sb_append_part (i64.reinterpret_f64 (local.get $acc)) (local.get $str) (i32.const 0) (local.get $ms)))))
       (if (i32.eq (local.get $k) (i32.const -4))
-        (then (local.set $acc (call $__str_concat (i64.reinterpret_f64 (local.get $acc))
-          (i64.reinterpret_f64 (call $__str_slice (local.get $str) (local.get $me) (call $__str_length (local.get $str))))))))
+        (then (local.set $acc (call $__sb_append_part (i64.reinterpret_f64 (local.get $acc)) (local.get $str) (local.get $me) (call $__str_length (local.get $str))))))
       (if (i32.ge_s (local.get $k) (i32.const 1))
         (then
           (local.set $gs (i32.load (i32.add (local.get $gtab) (i32.shl (i32.sub (local.get $k) (i32.const 1)) (i32.const 3)))))
           (local.set $ge (i32.load offset=4 (i32.add (local.get $gtab) (i32.shl (i32.sub (local.get $k) (i32.const 1)) (i32.const 3)))))
           (if (i32.ge_s (local.get $gs) (i32.const 0))
-            (then (local.set $acc (call $__str_concat (i64.reinterpret_f64 (local.get $acc))
-              (i64.reinterpret_f64 (call $__str_slice (local.get $str) (local.get $gs) (local.get $ge)))))))))
+            (then (local.set $acc (call $__sb_append_part (i64.reinterpret_f64 (local.get $acc)) (local.get $str) (local.get $gs) (local.get $ge)))))))
       (local.set $i (i32.add (local.get $i) (local.get $n)))
       (local.set $run (local.get $i))
       (br $next)))
-    (call $__str_concat (i64.reinterpret_f64 (local.get $acc))
-      (i64.reinterpret_f64 (call $__str_slice (local.get $repl) (local.get $run) (local.get $len)))))`)
+    (call $__sb_append_part (i64.reinterpret_f64 (local.get $acc)) (local.get $repl) (local.get $run) (local.get $len)))`)
 
-  // String search with a replacement carrying `$` patterns: the first
-  // occurrence, then every occurrence (positions found in the original string,
-  // an empty search matching before every unit and at the end).
-  wat('__str_replace_subst', `(func $__str_replace_subst (param $str i64) (param $search i64) (param $repl i64) (result f64)
-    (local $idx i32) (local $slen i32)
-    (local.set $idx (call $__str_indexof (local.get $str) (local.get $search) (i32.const 0)))
-    (if (result f64) (i32.lt_s (local.get $idx) (i32.const 0))
-      (then (f64.reinterpret_i64 (local.get $str)))
-      (else
-        (local.set $slen (call $__str_length (local.get $search)))
-        (call $__str_concat
-          (i64.reinterpret_f64 (call $__str_concat
-            (i64.reinterpret_f64 (call $__str_slice (local.get $str) (i32.const 0) (local.get $idx)))
-            (i64.reinterpret_f64 (call $__str_subst (local.get $str) (local.get $idx) (i32.add (local.get $idx) (local.get $slen))
-              (local.get $repl) (i32.const 0) (i32.const 0) (i64.const 0)))))
-          (i64.reinterpret_f64 (call $__str_slice (local.get $str) (i32.add (local.get $idx) (local.get $slen))
-            (call $__str_length (local.get $str))))))))`)
-  wat('__str_replaceall_subst', `(func $__str_replaceall_subst (param $str i64) (param $search i64) (param $repl i64) (result f64)
-    (local $idx i32) (local $slen i32) (local $pos i32) (local $len i32) (local $prev i32) (local $acc f64)
-    (local.set $slen (call $__str_length (local.get $search)))
+  // A string's `replace` and `replaceAll`: the first occurrence, or every one, the places found in the
+  // original string (22.1.3.19, 22.1.3.20; an empty search matches before every unit and at the end).
+  // `_subst`: over a replacement that carries `$` patterns. A string no occurrence is found in is the answer itself.
+  const replaceKernel = (all, subst) => {
+    const put = subst
+      ? `(call $__str_subst (local.get $acc) (local.get $str) (local.get $at) (local.get $end) (local.get $repl) (i32.const 0) (i32.const 0) (i64.const 0))`
+      : `(call $__sb_append ${acc} (local.get $repl))`
+    const name = `__str_replace${all ? 'all' : ''}${subst ? '_subst' : ''}`
+    const find = (from) => `(local.tee $at (call $__str_indexof (local.get $str) (local.get $search) ${from}))`
+    wat(name, `(func $${name} (param $str i64) (param $search i64) (param $repl i64) (result f64)
+    (local $at i32) (local $end i32) (local $from i32) (local $size i32) (local $len i32) (local $acc f64)
+    (if (i32.lt_s ${find('(i32.const 0)')} (i32.const 0)) (then (return (f64.reinterpret_i64 (local.get $str)))))
+    (local.set $size (call $__str_length (local.get $search)))
     (local.set $len (call $__str_length (local.get $str)))
-    (local.set $acc (call $__str_slice (local.get $str) (i32.const 0) (i32.const 0)))
-    (block $done (loop $next
-      (br_if $done (i32.gt_s (local.get $pos) (local.get $len)))
-      (local.set $idx (call $__str_indexof (local.get $str) (local.get $search) (local.get $pos)))
-      (br_if $done (i32.lt_s (local.get $idx) (i32.const 0)))
-      (local.set $acc (call $__str_concat (i64.reinterpret_f64 (local.get $acc))
-        (i64.reinterpret_f64 (call $__str_slice (local.get $str) (local.get $prev) (local.get $idx)))))
-      (local.set $acc (call $__str_concat (i64.reinterpret_f64 (local.get $acc))
-        (i64.reinterpret_f64 (call $__str_subst (local.get $str) (local.get $idx) (i32.add (local.get $idx) (local.get $slen))
-          (local.get $repl) (i32.const 0) (i32.const 0) (i64.const 0)))))
-      (local.set $prev (i32.add (local.get $idx) (local.get $slen)))
-      (local.set $pos (i32.add (local.get $idx) (select (local.get $slen) (i32.const 1) (local.get $slen))))
-      (br $next)))
-    (call $__str_concat (i64.reinterpret_f64 (local.get $acc))
-      (i64.reinterpret_f64 (call $__str_slice (local.get $str) (local.get $prev) (local.get $len)))))`)
-
-  // Every occurrence, positions found in the original string (22.1.3.20): an
-  // empty search matches before every unit and at the end.
-  wat('__str_replaceall', `(func $__str_replaceall (param $str i64) (param $search i64) (param $repl i64) (result f64)
-    (local $idx i32) (local $slen i32) (local $pos i32) (local $len i32) (local $prev i32) (local $acc f64)
-    (local.set $slen (call $__str_length (local.get $search)))
-    (local.set $len (call $__str_length (local.get $str)))
-    (local.set $acc (call $__str_slice (local.get $str) (i32.const 0) (i32.const 0)))
-    (block $done (loop $next
-      (br_if $done (i32.gt_s (local.get $pos) (local.get $len)))
-      (local.set $idx (call $__str_indexof (local.get $str) (local.get $search) (local.get $pos)))
-      (br_if $done (i32.lt_s (local.get $idx) (i32.const 0)))
-      (local.set $acc (call $__str_concat (i64.reinterpret_f64 (local.get $acc))
-        (i64.reinterpret_f64 (call $__str_slice (local.get $str) (local.get $prev) (local.get $idx)))))
-      (local.set $acc (call $__str_concat (i64.reinterpret_f64 (local.get $acc)) (local.get $repl)))
-      (local.set $prev (i32.add (local.get $idx) (local.get $slen)))
-      (local.set $pos (i32.add (local.get $idx) (select (local.get $slen) (i32.const 1) (local.get $slen))))
-      (br $next)))
-    (call $__str_concat (i64.reinterpret_f64 (local.get $acc))
-      (i64.reinterpret_f64 (call $__str_slice (local.get $str) (local.get $prev) (local.get $len)))))`)
+    (local.set $acc ${EMPTY_STRING})
+    ${all ? '(block $done (loop $next' : ''}
+      (local.set $end (i32.add (local.get $at) (local.get $size)))
+      (local.set $acc ${partOf('$str', '(local.get $from)', '(local.get $at)')})
+      (local.set $acc ${put})
+      (local.set $from (local.get $end))${all ? `
+      ;; (none starts past the end)
+      (local.set $at (i32.add (local.get $at) (select (local.get $size) (i32.const 1) (local.get $size))))
+      (br_if $done (i32.gt_s (local.get $at) (local.get $len)))
+      (br_if $next (i32.ge_s ${find('(local.get $at)')} (i32.const 0)))))` : ''}
+    ${sealed(partOf('$str', '(local.get $from)', '(local.get $len)'))})`)
+  }
+  for (const all of [false, true]) for (const subst of [false, true]) replaceKernel(all, subst)
 
   // $limit ≥ 0: honour JS's optional limit arg. 0x7fffffff = "no limit"
   // (sentinel passed by the no-limit call site). limit=0 → []. limit=N → at
@@ -2173,21 +2071,21 @@ export default (ctx) => {
   // replace(search, replacement) and replaceAll, `search` a text (a pattern's go to the regex module). A function is
   // called for each match with the match, its offset and the string (ES 22.1.3.19, 22.1.3.20).
   const replaceCall = (all) => (str, search, fn) => {
-    inc('__str_indexof', '__str_slice', '__str_concat', '__str_length', '__to_str')
+    inc('__str_indexof', '__str_slice', '__sb_append', '__sb_append_part', '__str_length', '__to_str')
     const s = temp('rps'), q = temp('rpq'), f = temp('rpf'), acc = temp('rpa')
     const at = tempI32('rpi'), size = tempI32('rpm'), from = tempI32('rpe'), next = tempI32('rpn')
     const get = n => typed(['local.get', `$${n}`], 'f64'), int = n => ['local.get', `$${n}`]
     const slice = (a, b) => typed(['call', '$__str_slice', asI64(get(s)), a, b], 'f64')
-    const add = v => ['local.set', `$${acc}`, ['call', '$__str_concat', asI64(get(acc)), v]]
+    const part = to => ['local.set', `$${acc}`, ['call', '$__sb_append_part', asI64(get(acc)), asI64(get(s)), int(from), to]]
     const find = pos => ['local.tee', `$${at}`, ['call', '$__str_indexof', asI64(get(s)), asI64(get(q)), pos]]
     const missed = pos => ['i32.lt_s', find(pos), ['i32.const', 0]]
     const put = [
-      add(asI64(slice(int(from), int(at)))),
-      add(['call', '$__to_str', asI64(ctx.closure.hand(get(f), [slice(int(at), ['i32.add', int(at), int(size)]),
-        typed(['f64.convert_i32_s', int(at)], 'f64'), get(s)]))]),
+      part(int(at)),
+      ['local.set', `$${acc}`, ['call', '$__sb_append', asI64(get(acc)), ['call', '$__to_str', asI64(ctx.closure.hand(get(f), [
+        slice(int(at), ['i32.add', int(at), int(size)]), typed(['f64.convert_i32_s', int(at)], 'f64'), get(s)]))]]],
       ['local.set', `$${from}`, ['i32.add', int(at), int(size)]],
     ]
-    const rest = add(asI64(slice(int(from), ['call', '$__str_length', asI64(get(s))])))
+    const rest = part(['call', '$__str_length', asI64(get(s))])
     return typed(['block', ['result', 'f64'],
       ['local.set', `$${s}`, asF64(emit(str))],
       ['local.set', `$${q}`, ['f64.reinterpret_i64', searchArg(search)]],
@@ -2197,7 +2095,7 @@ export default (ctx) => {
       ['if', ['result', 'f64'], missed(['i32.const', 0]),
         ['then', get(s)],
         ['else',
-          ['local.set', `$${acc}`, slice(['i32.const', 0], ['i32.const', 0])],
+          ['local.set', `$${acc}`, asF64(emit(['str', '']))],
           ...(!all ? put : [['block', '$done', ['loop', '$next', ...put,
             // the next search starts a unit past an empty match, and none starts past the end
             ['local.set', `$${next}`, ['i32.add', int(at), ['select', int(size), ['i32.const', 1], int(size)]]],
@@ -2527,10 +2425,16 @@ export default (ctx) => {
     const unit = (ir) => charCodes
       ? ['i32.and', toInt32(ir), ['i32.const', 65535]]
       : ['call', '$__codePoint_value', ir]
+    // one more of them onto the string `out` builds
+    const put = (out, code) => {
+      const fn = charCodes ? '__sb_append_unit' : '__sb_append', to = ['i64.reinterpret_f64', ['local.get', `$${out}`]]
+      inc(fn)
+      return ['local.set', `$${out}`, ['call', `$${fn}`, to, charCodes ? code : ['i64.reinterpret_f64', ['call', `$${make}`, code]]]]
+    }
     // A spread (`String.fromCodePoint(...bytes)`): the arguments land in one
     // array, every spread expanded, then each converts in turn.
     if (codes.some(c => Array.isArray(c) && c[0] === '...')) {
-      inc('__str_concat_raw', '__len', '__typed_idx')
+      inc('__len', '__typed_idx')
       const list = temp('cl'), out = temp('cls'), n = tempI32('cln'), i = tempI32('cli')
       const at = typed(['call', '$__typed_idx', ['i64.reinterpret_f64', ['local.get', `$${list}`]], ['local.get', `$${i}`]], 'f64')
       return typed(['block', ['result', 'f64'],
@@ -2538,8 +2442,7 @@ export default (ctx) => {
         ['local.set', `$${n}`, ['call', '$__len', ['i64.reinterpret_f64', ['local.get', `$${list}`]]]],
         ['local.set', `$${out}`, asF64(emit(['str', '']))],
         ...walk(i, ['local.get', `$${n}`], [
-          ['local.set', `$${out}`, ['call', '$__str_concat_raw', ['i64.reinterpret_f64', ['local.get', `$${out}`]],
-            ['i64.reinterpret_f64', ['call', `$${make}`, unit(toNumF64(null, at))]]]]]),
+          put(out, unit(toNumF64(null, at)))]),
         ['local.get', `$${out}`]], 'f64')
     }
     const one = (node, ir) => ['call', `$${make}`, unit(toNumF64(node, ir))]
@@ -2547,14 +2450,13 @@ export default (ctx) => {
     const r = charCodes && codes.length === 1 ? intExprRange(codes[0]) : null
     if (r && r[0] >= 0 && r[1] < 0x80) return mkPtrIR(PTR.STRING, ssoAux(1), toInt32(toNumF64(codes[0], emit(codes[0]))))
     if (codes.length === 1) return typed(one(codes[0], emit(codes[0])), 'f64')
-    inc('__str_concat_raw')
-    const raw = codes.map(() => temp('cu'))
-    const body = codes.map((node, i) => ['local.set', `$${raw[i]}`, asF64(emit(node))])
-    let value = one(codes[0], typed(['local.get', `$${raw[0]}`], 'f64'))
-    for (let i = 1; i < codes.length; i++) value = ['call', '$__str_concat_raw',
-      ['i64.reinterpret_f64', value],
-      ['i64.reinterpret_f64', one(codes[i], typed(['local.get', `$${raw[i]}`], 'f64'))]]
-    return typed(['block', ['result', 'f64'], ...body, value], 'f64')
+    const raw = codes.map(() => temp('cu')), out = temp('cls')
+    const value = (i) => toNumF64(codes[i], typed(['local.get', `$${raw[i]}`], 'f64'))
+    return typed(['block', ['result', 'f64'],
+      ...codes.map((node, i) => ['local.set', `$${raw[i]}`, asF64(emit(node))]),
+      ['local.set', `$${out}`, ['call', `$${make}`, unit(value(0))]],
+      ...codes.slice(1).map((_, i) => put(out, unit(value(i + 1)))),
+      ['local.get', `$${out}`]], 'f64')
   }
   bind('String.fromCharCode', (...codes) => fromCodes(codes, true))
   bind('String.fromCodePoint', (...codes) => fromCodes(codes, false))

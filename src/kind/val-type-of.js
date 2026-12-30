@@ -503,7 +503,7 @@ VT['+'] = (args) => {
  *  box (`o.name + 1 + 2` gave 'x1'). Only a program that cannot concatenate
  *  adds it as a number. */
 const ADDEND_BITS = bitOf(K.NUMBER) | bitOf(K.BOOL) | NULL_BITS
-const addsAsNumber = k => (tagsOf(k) & ~ADDEND_BITS) === 0 || tagsOf(k) === TAGS && !ctx.core.stdlib['__str_concat']
+const addsAsNumber = k => (tagsOf(k) & ~ADDEND_BITS) === 0 || tagsOf(k) === TAGS && !ctx.core.stdlib['__str_concat_fresh']
 /** A bare name the numeric demand pass denied a number. */
 export const numericDenied = (node, view = ctx.summary?.at(ctx.func.current)) =>
   typeof node === 'string' && view != null && view.numericDenied(node)

@@ -210,3 +210,46 @@ test('string build: a build outlives the compaction of its loop', () => {
   `
   agrees(src, [['long', 10], ['long', 5000], ['long', 400000]])
 })
+
+// The runtime's own walks put a string together the same way: what a `replace` makes of a text of n units takes a
+// multiple of n, however many matches there are and whatever is allocated at each (22.1.3.19, 22.1.3.20, 22.2.6.11).
+const REPLACED = `
+  const text = (n) => { let s = ''; for (let i = 0; i < n; i++) s += 'abcdefgh,'; return s }
+  export let called = (n) => text(n).replace(/a(b)/g, (m, b) => b + m).length
+  export let numbers = (n) => text(n).replace(/a/g, (m, at) => at * 1.5).length
+  export let swapped = (n) => text(n).replace(/,/g, ';').length
+  export let patterns = (n) => text(n).replace(/(a)(b)/g, '$2$1$&').length
+  export let made = (n, p) => text(n).replace(new RegExp(p, 'g'), (m) => m + m).length
+  export let madeText = (n, p) => text(n).replace(new RegExp(p, 'g'), '[$&]').length
+  export let all = (n) => text(n).replaceAll('abcdefgh', (m) => m + '-' + m).length
+  export let allText = (n) => text(n).replaceAll(',', 'a text longer than a word').length
+  export let allPatterns = (n) => text(n).replaceAll(',', '$&$&').length
+  export let codes = (n) => { const a = []; for (let i = 0; i < n; i++) a.push(65 + i % 26); return String.fromCharCode(...a).length }
+`
+test('string build: a replacement takes a multiple of its text', () => {
+  for (const name of ['called', 'numbers', 'swapped', 'patterns', 'made', 'madeText', 'all', 'allText', 'allPatterns', 'codes']) for (const optimize of levels(...SWEEP)) {
+    const { exports, memory } = jz(REPLACED, { optimize }), n = 20000
+    const want = oracle(REPLACED)[name](n, 'c'), got = exports[name](n, 'c')
+    is(got, want, `O${optimize} ${name}: the host's length`)
+    // (two bytes a unit; a text copied at each of its matches takes gigabytes)
+    ok(memory.buffer.byteLength < 24 * 2 * (want + 9 * n), `O${optimize} ${name}: ${memory.buffer.byteLength >> 10} KB for ${want} units`)
+  }
+})
+test('string build: a replacement over odd texts and patterns', () => {
+  const texts = ["''", "'a'", "'abcab'", "'aaaa'", "'a longer text, a second one'", "'é à ü a'", "'a\\u{1F600}b\\u{1F600}'", "('xy' + n).repeat(5)"]
+  const replacements = ["(m) => m + m", "(m, at) => at", "() => ''", "() => undefined", "(m) => { k++; return m + k }", "() => 'a text of its own that is long'",
+    "'-'", "''", "'$&$&'", "\"[$`|$']\"", "'$$'", "'$1'", "'a longer replacement, by far'", "String(n)", "'<$<w>>'"]
+  const ways = [...["'a'", "''", "'ab'", "'zz'"].flatMap(q => [r => `.replace(${q}, ${r})`, r => `.replaceAll(${q}, ${r})`]),
+    ...['/a/g', '/a/', '/(a)(b)?/g', '/(?:)/g', '/(?:)/gu', '/a/y', '/(?<w>[a-z])/g', '/$/g'].map(p => r => `.replace(${p}, ${r})`)]
+  const codes = ["String.fromCharCode(97, n + 98)", "String.fromCharCode(97, 98, 99, 100, 101, 102, 103, 104 + n)", "String.fromCharCode(0x20AC, n)", "String.fromCharCode(...[1, 2, 3].map(x => x + 64 + n))",
+    "String.fromCodePoint(0x1F600, 97 + n)", "String.fromCodePoint(...[0x1F600, 98, 99, 100, 101])", "String.fromCharCode(65600 + n, n - 1)"]
+  const forms = [...codes, ...ways.flatMap(way => texts.flatMap(t => replacements.map(r => t + way(r))))]
+  // (what a module holds in all: a source of every form is one the solve takes long over)
+  const size = 80, sources = Array.from({ length: Math.ceil(forms.length / size) }, (_, i) => forms.slice(i * size, (i + 1) * size))
+  sources.forEach((part, i) => {
+    const src = 'let k = 0\n' + part.map((f, j) => `export let f${j} = (n) => ${f}`).join('\n')
+    const all = (m) => part.map((_, j) => [m[`f${j}`](0), m[`f${j}`](3)])
+    const want = all(oracle(src)), optimize = levels(...SWEEP)[i % levels(...SWEEP).length], got = all(jz(src, { optimize }).exports)
+    is(part.filter((_, j) => got[j][0] !== want[j][0] || got[j][1] !== want[j][1]), [], `O${optimize}, forms ${i * size} on`)
+  })
+})

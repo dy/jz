@@ -15,7 +15,7 @@ import { OBJECT_SCHEMA_HI_MASK, objectSchemaGuardHex, encodePtrHi } from '../lay
 import print from 'watr/print'
 import { throwErrorWat, throwHelperName } from './core/error-object.js'
 import { TOMB_NAN, TRUE_NAN, FALSE_NAN } from '../src/ir/sentinels.js'
-import { replacementHasPatterns, replaceWith } from './string.js'
+import { EMPTY_STRING, replacementHasPatterns, replaceWith } from './string.js'
 import { casesOf } from './regex/case.js'
 import { heldPatterns, MADE_SLOTS } from './regex/held.js'
 import { memberUses } from '../src/member-uses.js'
@@ -1752,25 +1752,25 @@ export default (ctx) => {
   /** The string with each match's place taken by `piece(s, at, end)`, an i64 string: the walk in line, the instance's
    *  cursor read and moved as the flags ask. `held` are the statements that hold the replacement. */
   const replaceInline = (m, str, search, held, piece) => {
-    inc('__str_slice', '__str_concat')
+    inc('__sb_append', '__sb_append_part')
     const s = temp('rcs'), acc = temp('rca'), from = tempI32('rcf')
     const { recv, hold } = m.global || m.sticky ? holdPattern(search) : { recv: null, hold: [] }
-    const add = v => ['local.set', `$${acc}`, ['call', '$__str_concat', textOf(acc), v]]
-    const slice = (a, b) => asI64(typed(['call', '$__str_slice', textOf(s), a, b], 'f64'))
+    const part = to => ['local.set', `$${acc}`, ['call', '$__sb_append_part', textOf(acc), textOf(s), get(from), to]]
     const once = !m.global, start = tempI32('rcb')
     return typed(['block', ['result', 'f64'],
       ['local.set', `$${s}`, asF64(emit(str))], ...hold, ...held,
       ['local.set', `$${from}`, ['i32.const', 0]],
       ['local.set', `$${start}`, recv && once ? lastIndexRead(recv) : ['i32.const', 0]],
       ...(recv ? [lastIndexSet(recv, ['f64.const', 0])] : []),
-      ['local.set', `$${acc}`, ['call', '$__str_slice', textOf(s), ['i32.const', 0], ['i32.const', 0]]],
+      ['local.set', `$${acc}`, asF64(emit(['str', '']))],
       ...eachMatch(m, s, get(start), (at, end) => [
         ...(recv && once ? [lastIndexSet(recv, ['f64.convert_i32_s', get(end)])] : []),
-        add(slice(get(from), get(at))),
-        add(piece(s, at, end)),
+        part(get(at)),
+        ['local.set', `$${acc}`, ['call', '$__sb_append', textOf(acc), piece(s, at, end)]],
         ['local.set', `$${from}`, get(end)],
       ], once),
-      ['call', '$__str_concat', textOf(acc), slice(get(from), ['call', '$__str_length', textOf(s)])]], 'f64')
+      part(['call', '$__str_length', textOf(s)]),
+      typed(['local.get', `$${acc}`], 'f64')], 'f64')
   }
   // A function is called with the match, each group's text or undefined, where the match begins, the string and, where
   // the pattern names groups, the object of them (22.2.6.11 step 14.k).
@@ -1807,39 +1807,38 @@ export default (ctx) => {
         mkPtrIR(PTR.ARRAY, 0, get(t))]]
     }
     if (subst) { inc('__str_subst', '__alloc'); ctx.module.include('string') }
-    inc('__str_slice', '__str_concat')
+    inc('__sb_append', '__sb_append_part', '__sb_seal')
     const name = `__regex_replace_${m.id}${subst ? '_subst' : ''}`, put = `__regex_piece_${m.id}`
-    // One match's text with the patterns of `$repl` expanded
-    if (subst && !ctx.core.stdlib[put]) ctx.core.stdlib[put] = `(func $${put} (param $str i64) (param $at i32) (param $end i32) (param $repl i64) (param $names i64) (result f64)
+    // One match's text, the patterns of `$repl` expanded, onto the build `$acc`
+    if (subst && !ctx.core.stdlib[put]) ctx.core.stdlib[put] = `(func $${put} (param $acc f64) (param $str i64) (param $at i32) (param $end i32) (param $repl i64) (param $names i64) (result f64)
       (local $t i32)
       ${m.groups === 0 ? '' : `(local.set $t (call $__alloc (i32.const ${m.groups * 8})))`}
       ${Array.from({ length: m.groups }, (_, k) => `(i32.store offset=${k * 8} (local.get $t) (global.get $__re_g${k + 1}_start)) (i32.store offset=${k * 8 + 4} (local.get $t) (global.get $__re_g${k + 1}_end))`).join('\n      ')}
-      (call $__str_subst (local.get $str) (local.get $at) (local.get $end) (local.get $repl) (local.get $t) (i32.const ${m.groups}) (local.get $names)))`
+      (call $__str_subst (local.get $acc) (local.get $str) (local.get $at) (local.get $end) (local.get $repl) (local.get $t) (i32.const ${m.groups}) (local.get $names)))`
     if (subst) inc(put)
     if (m.sticky && !m.global) {
       const r = temp('rcr'), n = subst ? tempI64('rcn') : null
       return replaceInline(m, str, search, [['local.set', `$${r}`, ['f64.reinterpret_i64', toStrI64(text, argIR(text))]], ...(n ? [['local.set', `$${n}`, namesIR()]] : [])],
-        (s, at, end) => subst ? ['i64.reinterpret_f64', ['call', `$${put}`, textOf(s), get(at), get(end), textOf(r), get(n)]] : textOf(r))
+        (s, at, end) => subst ? ['i64.reinterpret_f64', ['call', '$__sb_seal', ['call', `$${put}`, asF64(emit(['str', ''])), textOf(s), get(at), get(end), textOf(r), get(n)]]] : textOf(r))
     }
     if (!ctx.core.stdlib[name]) {
       const next = pos => `(call $__regex_next_${m.id} (local.get $off) (local.get $len) ${pos}) (local.set $end) (local.set $at)`
+      const rest = to => `(call $__sb_append_part (i64.reinterpret_f64 (local.get $acc)) (local.get $str) (local.get $from) ${to})`
       ctx.core.stdlib[name] = `(func $${name} (param $str i64) (param $repl i64)${subst ? ' (param $names i64)' : ''} (result f64)
         (local $off i32) (local $len i32) (local $at i32) (local $end i32) (local $from i32) (local $acc f64)
         (local.set $off (call $__str_to_buf (local.get $str)))
         (local.set $len (call $__str_length (local.get $str)))
         ${next('(i32.const 0)')}
         (if (i32.lt_s (local.get $at) (i32.const 0)) (then (return (f64.reinterpret_i64 (local.get $str)))))
-        (local.set $acc (call $__str_slice (local.get $str) (i32.const 0) (i32.const 0)))
+        (local.set $acc ${EMPTY_STRING})
         (loop $match
-          (local.set $acc (call $__str_concat (i64.reinterpret_f64 (local.get $acc))
-            (i64.reinterpret_f64 (call $__str_slice (local.get $str) (local.get $from) (local.get $at)))))
-          (local.set $acc (call $__str_concat (i64.reinterpret_f64 (local.get $acc))
-            ${subst ? `(i64.reinterpret_f64 (call $${put} (local.get $str) (local.get $at) (local.get $end) (local.get $repl) (local.get $names)))` : '(local.get $repl)'}))
+          (local.set $acc ${rest('(local.get $at)')})
+          (local.set $acc ${subst ? `(call $${put} (local.get $acc) (local.get $str) (local.get $at) (local.get $end) (local.get $repl) (local.get $names))`
+            : '(call $__sb_append (i64.reinterpret_f64 (local.get $acc)) (local.get $repl))'})
           (local.set $from (local.get $end))
           ${m.global ? `${next(`(select ${stepWat(m.unicode, '(local.get $end)')} (local.get $end) (i32.eq (local.get $at) (local.get $end)))`)}
           (br_if $match (i32.ge_s (local.get $at) (i32.const 0)))` : ''})
-        (call $__str_concat (i64.reinterpret_f64 (local.get $acc))
-          (i64.reinterpret_f64 (call $__str_slice (local.get $str) (local.get $from) (local.get $len)))))`
+        (call $__sb_seal ${rest('(local.get $len)')}))`
       inc(name)
     }
     const value = typed(['call', `$${name}`, asI64(emit(str)), toStrI64(text, argIR(text)), ...(subst ? [namesIR()] : [])], 'f64')

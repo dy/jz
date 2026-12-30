@@ -157,8 +157,8 @@ export const hostImport = (mod, name, fn, keeps = false) => {
 /** WAT stdlib→stdlib deps for `resolveIncludes()`. */
 export const deps = (map) => Object.assign(ctx.core.stdlibDeps, map)
 
-/** Twin → general forms, nearest first: `general({ __str_concat_raw: ['__str_concat_raw_fresh'] })`
- *  says every `__str_concat_raw` site is also correct calling `__str_concat_raw_fresh`.
+/** Twin → general forms, nearest first: `general({ __str_concat_raw_fresh: ['__str_concat_fresh'] })`
+ *  says every `__str_concat_raw_fresh` site is also correct calling `__str_concat_fresh`.
  *  The size tier links one body for the family when the general one is reachable anyway. */
 export const general = (map) => Object.assign(ctx.core.stdlibGeneral, map)
 

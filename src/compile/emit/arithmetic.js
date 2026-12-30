@@ -588,7 +588,7 @@ export const arithmeticOps = {
     // operand needs the runtime check.
     // A side that may join as text takes the string module, then the runtime dispatch.
     if ((vtA == null && mayJoin(a)) || (vtB == null && mayJoin(b))) ctx.module.include('string')
-    if ((vtA == null || vtB == null) && ctx.core.stdlib['__str_concat']) {
+    if ((vtA == null || vtB == null) && ctx.core.stdlib['__str_concat_fresh']) {
       const tA = temp('add'), tB = temp('add')
       inc('__is_str_key')
       // A known BOOL side enters as its atom: concat renders "true", the

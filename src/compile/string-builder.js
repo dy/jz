@@ -35,7 +35,7 @@ import { ctx } from '../ctx.js'
 import { typed } from '../ir.js'
 
 const isArr = Array.isArray
-const APPEND_NAMES = ['__sb_append', '__sb_append_long', '__sb_append_at', '__sb_append_at_long', '__sb_append_unit']
+const APPEND_NAMES = ['__sb_append', '__sb_append_long', '__sb_append_at', '__sb_append_at_long', '__sb_append_unit', '__sb_append_part']
 const APPENDS = new Set(APPEND_NAMES.map(n => '$' + n))
 /** Whether the program builds a string in a binding: the runtime's walks then know a build's buffer. */
 export const buildsOn = () => APPEND_NAMES.some(n => ctx.core.includes.has(n))

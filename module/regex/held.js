@@ -14,6 +14,7 @@ import { ctx, inc, PTR, LAYOUT, declGlobal } from '../../src/ctx.js'
 import { BOX_TAG0 } from '../../layout.js'
 import { memberUses } from '../../src/member-uses.js'
 import { throwHelperName } from '../core/error-object.js'
+import { EMPTY_STRING } from '../string.js'
 
 const G = 1, Y = 2, U = 4, NAMED = 8, GROUPS = 4
 
@@ -166,7 +167,8 @@ export const heldPatterns = ({ text, matcherOf }) => {
       (i32.wrap_i64 (i64.and (i64.shr_u ${get('fn')} (i64.const ${LAYOUT.AUX_SHIFT})) (i64.const ${LAYOUT.AUX_MASK})))))))`)
   // replace (22.2.6.11): a function is called with the match, each group's text or undefined, where the match begins, the
   // string and, where the pattern names groups, the object of them; any other value is a text whose `$` patterns expand.
-  lib('__rx_replace', () => [...walk, '__alloc', '__str_slice', '__str_concat', '__str_subst', '__to_str', '__rx_captures', '__rx_names', ...(calls() ? ['__alloc_hdr', '__rx_call', '__rx_group', '__rx_groups'] : [])],
+  const part = (to) => `(call $__sb_append_part (i64.reinterpret_f64 ${get('acc')}) ${get('str')} ${get('from')} ${to})`
+  lib('__rx_replace', () => [...walk, '__alloc', '__sb_append_part', '__sb_seal', '__str_subst', '__to_str', '__rx_captures', '__rx_names', ...(calls() ? ['__str_slice', '__sb_append', '__alloc_hdr', '__rx_call', '__rx_group', '__rx_groups'] : [])],
     () => `(func $__rx_replace (param $re i64) (param $str i64) (param $repl i64) (result f64) ${SPAN}
     (local $pos i32) (local $from i32) (local $n i32) (local $k i32) (local $t i32) (local $call i32) (local $args i32) (local $names i64) (local $acc f64)
     ${calls() ? set('call', `(i64.eq (i64.shr_u ${get('repl')} (i64.const ${LAYOUT.TAG_SHIFT})) (i64.const ${BOX_TAG0 | PTR.CLOSURE}))`) : ''}
@@ -177,14 +179,14 @@ export const heldPatterns = ({ text, matcherOf }) => {
     ${set('names', `(call $__rx_names ${get('re')})`)}
     ${calls() ? `(if ${get('call')} (then ${set('args', `(call $__alloc_hdr ${add(get('n'), int(4))} ${add(get('n'), int(4))})`)}))` : ''}
     (if ${asks(G)} (then ${moveCursor(int(0))}) (else ${set('pos', `(call $__rx_cursor ${get('re')} ${get('info')})`)}))
-    ${set('acc', between(int(0), int(0)))}
+    ${set('acc', EMPTY_STRING)}
     (block $done (loop $match
       ${next(get('pos'))}
       (if (i32.eq ${asks(G | Y)} ${int(Y)}) (then ${moveCursor(`(select (i32.const 0) ${get('end')} ${missed})`)}))
       (br_if $done ${missed})
       (call $__rx_captures ${get('re')} ${get('t')} ${get('n')})
-      ${set('acc', `(call $__str_concat (i64.reinterpret_f64 ${get('acc')}) (i64.reinterpret_f64 ${between(get('from'), get('at'))}))`)}
-      ${set('acc', `(call $__str_concat (i64.reinterpret_f64 ${get('acc')}) ${calls() ? `(if (result i64) ${get('call')}
+      ${set('acc', part(get('at')))}
+      ${set('acc', `${calls() ? `(if (result f64) ${get('call')}
         (then
           (f64.store ${get('args')} ${between(get('at'), get('end'))})
           ${set('k', int(0))}
@@ -196,12 +198,12 @@ export const heldPatterns = ({ text, matcherOf }) => {
           (f64.store offset=8 ${get('k')} (f64.convert_i32_s ${get('at')}))
           (i64.store offset=16 ${get('k')} ${get('str')})
           (if ${asks(NAMED)} (then (f64.store offset=24 ${get('k')} (call $__rx_groups ${get('names')} ${get('str')} ${get('t')}))))
-          (call $__rx_call ${get('repl')} ${get('args')} (i32.add ${get('n')} (select (i32.const 4) (i32.const 3) ${asks(NAMED)}))))
-        (else ` : ''}(i64.reinterpret_f64 (call $__str_subst ${get('str')} ${get('at')} ${get('end')} ${get('repl')} ${get('t')} ${get('n')} ${get('names')}))${calls() ? '))' : ''})`)}
+          (call $__sb_append (i64.reinterpret_f64 ${get('acc')}) (call $__rx_call ${get('repl')} ${get('args')} (i32.add ${get('n')} (select (i32.const 4) (i32.const 3) ${asks(NAMED)})))))
+        (else ` : ''}(call $__str_subst ${get('acc')} ${get('str')} ${get('at')} ${get('end')} ${get('repl')} ${get('t')} ${get('n')} ${get('names')})${calls() ? '))' : ''}`)}
       ${set('from', get('end'))}
       ${set('pos', onward)}
       (br_if $match ${asks(G)})))
-    (call $__str_concat (i64.reinterpret_f64 ${get('acc')}) (i64.reinterpret_f64 ${between(get('from'), get('len'))})))`)
+    (call $__sb_seal ${part(get('len'))}))`)
 
   // split (22.2.6.14): the text between the matches, each match's captures between them, `$limit` in all. The pattern's own
   // /y counts for nothing: the walk looks for a match at every place.

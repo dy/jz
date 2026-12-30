@@ -82,10 +82,9 @@ test('effects: every hand fact holds where the module holds the helper\'s body',
       if (kind === 'throw') ok(!raw.returns(name), `${name} never returns`)
     }
   }
-  // (held to no body here: the engine's string builtins, imports; the concatenation a user's
-  // toString may run, the roots' log of a frame the arena rewinds, and the call of a function a value holds
-  // under a builtin's name, which these programs pull none of)
-  is(HELPERS.filter(e => e[1] && !seen.has(e[0])).map(e => e[0]), ['$__jss_*', '$__str_concat', '$__root', '$__closure_call*'], 'the entries held to no body')
+  // (held to no body here: the engine's string builtins, imports; the roots' log of a frame the arena
+  // rewinds, and the call of a function a value holds under a builtin's name, which these programs pull none of)
+  is(HELPERS.filter(e => e[1] && !seen.has(e[0])).map(e => e[0]), ['$__jss_*', '$__root', '$__closure_call*'], 'the entries held to no body')
 })
 
 // A header word of a block is the length at -8 and the forward word at -4 of its pointer: jz
