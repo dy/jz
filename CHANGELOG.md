@@ -92,6 +92,8 @@
 - A prototype handed on is the object it is: `Object.create(C.prototype)`, a decorator's or a mixin's target, `Object.assign(C.prototype, parts)`. It was an empty object, and what was stored on it was lost.
 - `const p = C.prototype; p.m = function () { … }` and a descriptor written out (`Object.defineProperty(C.prototype, 'k', { get() { … } })`) give the class its member; both were lost.
 - The last definition of a class's member is the member: a getter beside a method of its name trapped in a class of a function, and `static get v` ahead of `static v()` threw.
+- `y % 7` read under a test of another name (`y = z * z; …; if (z < 10) return y % 7`) is exact where `y` was written for a larger `z`: past 2^63 it was 0 for 2.
+- Sums that read one another, written out over many rounds (`h = (h * 31 + g) % m; g = (g * 31 + k) % m; …`), compile at once: 39 such lines took 25 s, now 0.2.
 - `warnings` names the expression that has a program compiled with its prototypes as objects, slower and several times larger, and what to write instead (`open-model`).
 - `arguments` in a getter or a setter is that call's own; it was the enclosing function's. `{ arguments }` and `{ [arguments[0]]: 1 }` compile.
 - What a getter, a setter or a generator of an object literal stores to its `this` is no field of the class whose constructor makes the literal, and its `super` is not that class's base.

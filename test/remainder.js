@@ -520,3 +520,26 @@ test('remainder: integers from 2^53 to 2^64 take the integer remainder', () => {
   if (belowOpt(2)) return
   ok(/\(i64\.rem_u/.test(funcWat(wat(src, { optimize: 2 }), '__rem_div')), 'the kernel divides them as integers')
 })
+
+// The bound of a dividend with no hull is its writes' (compile/emit/arithmetic.js i32Magnitude). A write stands where it
+// stands: the range a branch holds a name in, read where the branch asks, bounded `z * z` written for a `z` of 1e30.
+test('remainder: a bound read off a write takes no range of the branch that asks', () => {
+  const src = `export let earlier = (x) => { let z = Math.floor(x), y = 0; for (let i = 0; i < 2; i++) { if (z >= 0 && z < 10) return y % 7; y = z * z; z = i + 3 } return -1 }
+    export let digits = (x) => { let z = Math.floor(x), y = z * 3, r = 0; for (let i = 0; i < 3; i++) { if (z >= 0 && z < 100) r = r * 10 + y % 7; y = z * z; z = Math.floor(z / 1e15) } return r }
+    export let head = (x) => { const n = Math.floor(x); let r = 0; if (n >= 0 && n < 10) { r = (r * 3 + n) % 7 } for (let i = 0; i < n; i++) { const j = i * i * i; r = (r * 3 + j % 7) % 1000 } return r }`
+  for (const optimize of levels(0, 1, 2, 3, true, 'size', 'speed')) {
+    const got = run(src, { optimize }), want = oracle(src)
+    for (const x of [0, 5, 12, 123456789012, 1e18 + 4096, 1e30]) for (const name of ['earlier', 'digits']) is(got[name](x), want[name](x), `${name}(${x}) at ${optimize}`)
+    // (a cube of the counter passes 2^63 where the loop is long, no bound of the short one's branch)
+    for (const x of [5, 12, 2.5e6]) is(got.head(x), want.head(x), `head(${x}) at ${optimize}`)
+  }
+})
+
+// Each read of such a name asked every write of it, each write that reads it back asked them all again, four deep: 120
+// writes of three names that read one another are 120^4 walks of the body a remainder, hours of them; now one a name.
+test('remainder: names written many times over one another are read once', () => {
+  const step = (h, g, i) => `${h} = (${h} * 31 + ${g} + a[${i % 8}] % 13) % 1000003`
+  const body = Array.from({ length: 120 }, (_, i) => [step('h', 'g', i), step('g', 'k', i + 1), step('k', 'h', i + 2)].join('; ')).join('\n')
+  const src = `const a = new Uint32Array([3, 1, 4, 1, 5, 9, 2, 6])\nexport let f = (n) => { let h = n | 0, g = 1, k = 2; for (let i = 0; i < 3; i++) { ${body} } return h * 7 + g * 3 + k }`
+  for (const optimize of levels(0, 2)) is(run(src, { optimize }).f(11), oracle(src).f(11), `at ${optimize}`)
+})

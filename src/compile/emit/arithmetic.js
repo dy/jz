@@ -53,6 +53,43 @@ const plainWrites = (body, name) => {
   } })
   return other ? null : out
 }
+// What `f` answers of no place in particular: the range the branch being emitted holds a name in is that branch's
+// alone, where a write of a name or a loop's head may stand outside it (type/interval-proof.js scans a body so).
+const anywhere = (f) => {
+  const held = ctx.func.refinements
+  ctx.func.refinements = null
+  try { return f() } finally { ctx.func.refinements = held }
+}
+// a body → the magnitude each name's writes keep it below, or null; ASKED while they are read, `asking` of them
+const magnitudes = new WeakMap(), ASKED = -1
+let asking = 0
+// the largest of a name's writes, each a plain assignment of an expression of int32 words and literals
+const writtenMagnitude = (body, name, depth) => {
+  let of = magnitudes.get(body)
+  if (!of) magnitudes.set(body, of = new Map())
+  const known = of.get(name)
+  // (a name its own writes read has no bound of its own there: `h = (h * 31 + c) % m` is m's)
+  if (known !== undefined) return known === ASKED ? null : known
+  of.set(name, ASKED)
+  asking++
+  let m = null
+  try { m = anywhere(() => largestOf(isReassigned(body, name) ? plainWrites(body, name) : [scanBindingUses(body).get(name)?.[BINDING_USE_INIT] ?? null], depth + 1)) } finally { asking-- }
+  // (none, where another name's writes ask: that name may have been the one without a bound)
+  if (m === null && asking > 0) of.delete(name); else of.set(name, m)
+  return m
+}
+const largestOf = (writes, depth) => {
+  if (!writes?.length) return null
+  let m = 0
+  for (const w of writes) {
+    // (a declaration without a value holds undefined, NaN to arithmetic: no magnitude to bound)
+    if (w === undefined) continue
+    const x = w === null ? null : i32Magnitude(w, depth)
+    if (x == null || x !== x) return null
+    if (x > m) m = x
+  }
+  return m
+}
 // the magnitude an expression of int32 words and literals stays below, by their widths alone
 const i32Magnitude = (e, depth = 0) => {
   if (typeof e === 'number') return Math.abs(e)
@@ -66,17 +103,7 @@ const i32Magnitude = (e, depth = 0) => {
     if (ctx.func.locals?.get(e) === 'i32') return 2 ** 31
     // a name only its declaration writes, from such an expression (`srcIdx = upIdx - k`), is bounded as it is;
     // one every write of which is a plain assignment of such an expression by the largest of them
-    if (depth >= 4) return null
-    if (isReassigned(body, e)) {
-      const writes = plainWrites(body, e)
-      if (writes === null || !writes.length) return null
-      let m = 0
-      // (a declaration without a value holds undefined, NaN to arithmetic: no magnitude to bound)
-      for (const w of writes) { if (w === undefined) continue; const x = i32Magnitude(w, depth + 1); if (x == null) return null; if (x > m) m = x }
-      return m
-    }
-    const init = scanBindingUses(body).get(e)?.[BINDING_USE_INIT]
-    return init != null ? i32Magnitude(init, depth + 1) : null
+    return depth >= 4 ? null : writtenMagnitude(body, e, depth)
   }
   if (!Array.isArray(e)) return null
   if (e[0] == null) return typeof e[1] === 'number' ? Math.abs(e[1]) : null
@@ -105,8 +132,10 @@ const counterHulls = new WeakMap()
 const boundBelow = (e) => { const m = i32Magnitude(e); return m == null || !Number.isFinite(m) ? null : [-m, m + 1] }
 const counterRanges = (body) => {
   let m = counterHulls.get(body)
-  if (m) return m
-  counterHulls.set(body, m = new Map())
+  if (!m) { counterHulls.set(body, m = new Map()); anywhere(() => findCounterRanges(body, m)) }
+  return m
+}
+const findCounterRanges = (body, m) => {
   // the declaration of `name` among the statements before index `at` of `list`, with no loop, arm or write of it between
   const hoistedInit = (list, at, name) => {
     if (!Array.isArray(list)) return null
@@ -157,7 +186,6 @@ const counterRanges = (body) => {
       if (start != null && below && unit) m.set(d[1], [start, Math.max(start, below[1])])
     }
   } })
-  return m
 }
 import { storedValue } from '../../bridge.js'
 import { bigIntBinary, bigIntDivIR, bigIntUnary, objectMayPrimitiveMethod } from './bigint.js'
