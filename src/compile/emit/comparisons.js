@@ -600,8 +600,12 @@ function emitLooseEq(a, b, negate, strict) {
   // An operand of no static kind that the summary holds to a number or a
   // missing value (an element read past a parameter array's end) is the same
   // two shapes: `vertices[k] === vertices[j]` in a scan compares inline too.
+  // Strictly, one such side answers for any other: no value but a Number equals a
+  // Number, and none but its own atom a missing one (a search's `a[i] !== m` of a
+  // value nobody kinds asked the helper at every element).
   const numLike = (vt, raw, n) => vt === VAL.NUMBER || raw == null && numberOrMissing(n)
-  if (numLike(vta, rawA, a) && numLike(vtb, rawB, b)) {
+  const likeA = numLike(vta, rawA, a), likeB = numLike(vtb, rawB, b)
+  if (likeA && likeB || strict && (likeA || likeB)) {
     const fa = temp('numeq'), fb = temp('numeq')
     const faG = ['local.get', `$${fa}`], fbG = ['local.get', `$${fb}`]
     const numEq = typed(['f64.eq', faG, fbG], 'i32')
@@ -622,6 +626,14 @@ function emitLooseEq(a, b, negate, strict) {
       ['local.set', `$${fa}`, asF64(va)],
       ['local.set', `$${fb}`, asF64(vb)],
       negate ? typed(['i32.eqz', eqExpr], 'i32') : eqExpr], 'i32')
+  }
+  // Loosely, a present Number on the other side: any other value converts, in the helper.
+  if (!strict && (likeA && rawB == null || likeB && rawA == null)) {
+    inc('__eq')
+    const fa = temp('numeq'), fb = temp('numeq'), aG = ['local.get', `$${fa}`], bG = ['local.get', `$${fb}`], o = likeA ? bG : aG
+    const cmp = typed(['if', ['result', 'i32'], ['f64.eq', o, o], ['then', ['f64.eq', aG, bG]],
+      ['else', ['call', '$__eq', ['i64.reinterpret_f64', aG], ['i64.reinterpret_f64', bG]]]], 'i32')
+    return typed(['block', ['result', 'i32'], ['local.set', `$${fa}`, asF64(va)], ['local.set', `$${fb}`, asF64(vb)], negate ? typed(['i32.eqz', cmp], 'i32') : cmp], 'i32')
   }
   // Reference-equal pointer kinds (same kind, non-STRING, non-BIGINT): i64 bit equality.
   // JS `==` on objects/arrays/sets/maps/etc. is pure reference equality — no content path.

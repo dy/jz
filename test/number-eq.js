@@ -70,6 +70,38 @@ test('number equality: missing-only and nullish operands preserve all four compa
   }
 })
 
+// No value but a Number equals a Number, and none but its own atom a missing one, whatever the other side is: a search
+// for a value nobody kinds asked the helper at every element.
+test('number equality: a Number or a missing element beside a value of no known kind asks no helper', () => {
+  const code = `const xs = [3, NaN, , undefined, null, -0, 5], fs = new Float64Array([3, NaN, 5])
+    export const far = (m) => { let i = 0; while (i < xs.length && xs[i] !== m) i++; return i }
+    export const all = (m) => { let n = 0; for (let i = 0; i < xs.length; i++) n = n * 2 + (m === xs[i] ? 1 : 0); return n }
+    export const at = (m) => { for (let i = 0; i < 4; i++) if (fs[i] === m) return i; return -1 }`
+  const sought = [3, NaN, undefined, null, 0, -0, 5, 7, 'a', '3', 'a text of some length', true, false]
+  const host = oracle(code)
+  for (const optimize of levels(0, 2, 3, 'size')) {
+    const wasm = run(code, { optimize })
+    for (const name of ['far', 'all', 'at']) for (const m of sought) is(wasm[name](m), host[name](m), `${name}(${String(m)}) at ${optimize}`)
+  }
+  for (const optimize of [0, 2]) ok(!/call \$__eq/.test(wat(code, { optimize })), `the comparison is the site's own at ${optimize}`)
+})
+
+// Loosely, a value of any other kind converts, in the helper; a present Number beside an element that may be missing is
+// compared where it stands.
+test('number equality: loosely a Number is compared ahead of the helper that converts', () => {
+  const sought = "[3, NaN, 0, -0, 7, '3', '', ' 5 ', 'a', null, undefined, true, false, 5n, 0n, [1], ['5'], { valueOf() { return 1 } }]"
+  const code = `const xs = [3, NaN, , 0, undefined, 5, null, 1], M = ${sought}
+    export const f = (k) => { const m = M[k]; let n = 0; for (let i = 0; i < 8; i++) n = n * 2 + (xs[i] == m ? 1 : 0); return n }
+    export const g = (k) => { const m = M[k]; let i = 0; while (i < 8 && m != xs[i]) i++; return i }`
+  const host = oracle(code)
+  for (const optimize of levels(0, 2, 3, 'size')) {
+    const wasm = run(code, { optimize })
+    for (const name of ['f', 'g']) for (let k = 0; k < 18; k++) is(wasm[name](k), host[name](k), `${name}(${k}) at ${optimize}`)
+  }
+  const text = wat(code, { optimize: 0 }), body = funcWat(text, 'f')
+  ok(/\(f64\.eq \(local\.get (\$[^\s()]+)\)\s*\(local\.get \1\)\)\s*\(then\s*\(f64\.eq/.test(body), 'a Number is told by its own test')
+})
+
 test('number equality: operands evaluate once in order before the missing comparison', () => {
   const code = `const a = new Float64Array([NaN, -0, 1]); let trace = 0
     const left = i => { trace = trace * 10 + 1; return a[i] }

@@ -359,6 +359,7 @@ const TESTS = [
   'float-reduction-population',
   'single-compare-population',
   'compare-population',
+  'search-population',
   'record-lanes-population',
   'lane-convert-population',
   'view-order-population',
