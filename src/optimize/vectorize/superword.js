@@ -41,6 +41,7 @@ import { rerolled } from './reroll.js'
 import { refusedFor, vecState } from './state.js'
 import { isArr } from './node-utils.js'
 import { READS, shut, simdBound, simdLoop, stripOpen } from './scaffold.js'
+import { joined } from './twins.js'
 import { ANY, BYTES, COMPARE, FLIP, I32_MAX, I32_MIN, SUM, asCells, bare, choiceOf, constValue, conversion, facts, fits, hulled, localsOf, settled, span, union } from './values.js'
 
 // ---- Lanes ----
@@ -2219,8 +2220,10 @@ function flagOf(list, name) {
 }
 /** Whether every way through `list` sets `name`. */
 const everyPass = (list, name) => list.some(s => isArr(s) && (s[0] === 'local.set' ? s[1] === name : s[0] === 'if' && [2, 3].every(k => isArr(s[k]) && everyPass(s[k], name))))
+// (a limit no pass changes: an array's length is its bytes shifted)
+const STEADY = new Set(['i32.add', 'i32.sub', 'i32.mul', 'i32.shl', 'i32.shr_u', 'i32.shr_s', 'i32.and'])
 const steady = (n, writes) => isI32Const(n) || (isLocalGet(n) && !writes.has(n[1])) || (isArr(n) && n[0] === 'global.get')
-  || (isArr(n) && n.length === 3 && (n[0] === 'i32.add' || n[0] === 'i32.sub' || n[0] === 'i32.mul') && steady(n[1], writes) && steady(n[2], writes))
+  || (isArr(n) && n.length === 3 && STEADY.has(n[0]) && steady(n[1], writes) && steady(n[2], writes))
 
 /** `(x + c) * k` as `x * k + c * k`, a shift up and a further constant alike: the passes of a strip, each a constant
  *  from the counter, share all of a value but its last add. */
@@ -2259,11 +2262,13 @@ const standing = (bl) => {
  */
 export function tryMap(loop, fnLocals, fresh, { pure = null, consts = null, singles = () => NONE, count = undefined, wide = false, trips = null, starts = () => null } = {}) {
   if (!loop || loop.hasGlobalSet || !steady(loop.bound, loop.writes)) return null
-  const [ahead, bl] = standing(loop)
+  // (a local the loop writes with another and as it, read as that one)
+  const twins = joined(loop), [ahead, bl] = standing(twins?.bl ?? loop)
   const types = new Map(fnLocals), from = new Map(), flat = flatten(bl.body.map(asCells), types, fresh, pure, from)
   if (!flat?.length) return null
+  if (twins?.from.size) for (const [n, of] of from) from.set(n, of.map(e => twins.from.get(e) ?? e))
   const list = settled(flat, facts(localsOf(flat, bl), types, consts, count), from, bl.outsideReads)
-  const own = { loop, bl, ahead, list, types, from, fresh, fnLocals, consts, singles, count, wide, trips, starts, moves: (name) => name === bl.incVar || !!bl.ivs?.some(k => k.name === name) }
+  const own = { loop, bl, twins: twins?.pairs ?? [], ahead, list, types, from, fresh, fnLocals, consts, singles, count, wide, trips, starts, moves: (name) => name === bl.incVar || !!bl.ivs?.some(k => k.name === name) }
   const nest = branches(list) ? nestOf(list, own.moves, types, fresh) : null
   if (hasLoop(list)) return nest ? lifted(own, nest) : refusedFor('nest')
   return (nest?.forks.size ? lifted(own, nest) : null) ?? lifted(own, null)
@@ -2298,7 +2303,7 @@ const opens = (s, at, bl, cap, atEntry, tests = []) => {
 }
 /** The lift tryMap returns of its flat pass, what its passes share told by `nest`, `tail` run pass by pass past the lanes (tailOf). */
 function lifted(own, nest, tail = NONE) {
-  const { loop, bl, ahead, list: pass, types, from, fresh, fnLocals, consts, singles, count, wide, trips, starts, moves } = own
+  const { loop, bl, twins, ahead, list: pass, types, from, fresh, fnLocals, consts, singles, count, wide, trips, starts, moves } = own
   const list = tail.size ? pass.filter(s => !tail.has(s)) : pass, shared = nest?.shared ?? NONE, at = placesOf(list, localsOf(list, bl, shared), bl, nest)
   if (!at) return null
   // The lift with more of the pass past the lanes: the statements `more`, what sets the locals `names`
@@ -2418,7 +2423,8 @@ function lifted(own, nest, tail = NONE) {
       ...ivs.map(({ name, step }) => ['local.set', name, ['i32.add', get(name), laneStep(step, N)]]),
       ['local.set', iv, ['i32.add', get(iv), i32(N)]]], bl.dir)
     decls.push(['local', limit, 'i32'], ...s.decls)
-    const strips = [...ahead.map(cloneNode), ...s.init, strip, ...s.land], tests = [...s.exactly].map(exact)
+    const strips = [...ahead.map(cloneNode), ...s.init, strip, ...s.land, ...twins.map(([b, a]) => ['local.set', b, get(a)])], tests = [...s.exactly].map(exact)
+    for (const [b, a] of twins) if (starts(a) == null || !Object.is(starts(a), starts(b))) tests.push(['i64.eq', ['i64.reinterpret_f64', get(a)], ['i64.reinterpret_f64', get(b)]])
     opens(s, at, bl, cap, atEntry, tests)
     return [['local.set', limit, simdBound(iv, cap, N, tails.size || s.over ? 1 : 0, bl.dir)],
       ...ahead.length || s.opened || tests.length || (wide && s.land.length) ? [['if', tests.reduce((a, b) => ['i32.and', a, b], stripOpen(iv, limit, bl.dir, N)), ['then', ...strips]]] : strips]
@@ -2435,7 +2441,7 @@ function lifted(own, nest, tail = NONE) {
   const wrapper = ['block', ...bl.preamble.map(cloneNode), ...first, ...strips, bl.blockNode]
   const sites = new Map()
   for (const [n, p] of at.places) for (const own of from.get(n)) sites.set(own, p.site)
-  return { sites, late, moving: at.moving, nest: !!nest, wrapper, newLocalDecls: decls, landed: new Set([...ahead.map(s => s[1]), ...gone, ...flags.keys(), ...tails, ...shared, ...best.shared ?? NONE, ...serial ? serial.names : NONE]), reductions: new Set(folds.keys()), reordered: rounds && !best.shared && !best.s.ordered && !best.s.exactly.size, inductions: ivs.map(k => k.name) }
+  return { sites, late, moving: at.moving, nest: !!nest, wrapper, newLocalDecls: decls, landed: new Set([...ahead.map(s => s[1]), ...twins.map(t => t[0]), ...gone, ...flags.keys(), ...tails, ...shared, ...best.shared ?? NONE, ...serial ? serial.names : NONE]), reductions: new Set(folds.keys()), reordered: rounds && !best.shared && !best.s.ordered && !best.s.exactly.size, inductions: ivs.map(k => k.name) }
 }
 
 /**
