@@ -98,6 +98,11 @@ const addClassMembers = (scope, name, body) => {
   if (own.size) scope.nonCtorMembers.set(name, own)
   if (proto.size && instance) scope.protoNonCtors.set(name, proto)
 }
+// A class a statement of the scope declares.
+const addClass = (scope, stmt) => { scope.classes.add(stmt[1]); addClassMembers(scope, stmt[1], stmt[3]); addStatics(scope, stmt[1], stmt) }
+// The constructor functions a function's statements declare are classes once they are folded (es5.js), as
+// the module's are ahead of its census: `new` of one makes an instance of a layout.
+const foldedClass = (stmt) => { for (let s = activeBuiltinScope; s; s = s.parent) if (s.fns.has(stmt[1])) { s.fns.delete(stmt[1]); addClass(s, stmt); return } }
 // The statics a class declares, an accessor's as the slots it lowers to (`x__get`, `x__set`), and the name
 // its heritage spells: code above a class in the text names its statics as code below it does.
 const addStatics = (scope, name, [, , base, body]) => {
@@ -298,7 +303,7 @@ const scopeBuilder = (map) => {
         }
       } else if ((op === 'function' || op === 'function*' || op === 'class') && typeof stmt[1] === 'string') {
         addBuiltinName(scope, stmt[1])
-        if (op === 'class') { scope.classes.add(stmt[1]); addClassMembers(scope, stmt[1], stmt[3]); addStatics(scope, stmt[1], stmt) }
+        if (op === 'class') addClass(scope, stmt)
         if (op === 'function*') scope.nonCtors.add(stmt[1])
         if (op === 'function') scope.fns.set(stmt[1], stmt)
         functionDecls.add(stmt)
@@ -458,6 +463,7 @@ let transform, transformScope, transformStatement, transformParams
   namesClass: (name) => namesClass(name),
   receiving: (params, body, kind) => receiving(params, body, kind),
   isClass: declaredClass,
+  foldedClass,
   prototypeOf: (name) => prototypeOf(name),
   prototypeMember: (cls, member, call) => prototypeMember(cls, member, call),
   ordinaryFunction: (name) => declaredFunction(name),

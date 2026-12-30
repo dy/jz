@@ -63,6 +63,29 @@ test('es5: a prototype made from a base\'s', agrees([
   ['an error', `function MyErr(m) { this.name = 'MyErr'; Error.call(this, m); this.message = m; if (Error.captureStackTrace) Error.captureStackTrace(this, MyErr) }\nMyErr.prototype = Object.create(Error.prototype)\nMyErr.prototype.constructor = MyErr\nexport let f = (n) => { try { throw new MyErr('q' + n) } catch (e) { return e.name + e.message + (e instanceof MyErr) + (e instanceof Error) + String(e) } }`],
 ]))
 
+// Where the function stands changes nothing: one a function declares is a class there, as the module's is. Each program is
+// the closed model's (`_open: false`): the open one answers the same, at several times the bytes and the time.
+const HELD = [
+  ['fields alone', 'function P(x) { this.x = x }', 'new P(n).x'],
+  ['a method', 'function P(x) { this.x = x }; P.prototype.get = function () { return this.x + 1 }', 'new P(n).get()'],
+  ['methods that call each other', 'function P(x) { this.x = x }; P.prototype.get = function () { return this.x + 1 }; P.prototype.two = function () { return this.get() * 2 }', 'new P(n).two()'],
+  ['a prototype given whole', 'function P(x) { this.x = x }; P.prototype = { constructor: P, get: function () { return this.x + 1 } }', 'new P(n).get()'],
+  ['a base', 'function P(x) { this.x = x }; P.prototype.get = function () { return this.x + 1 }; function D(x, y) { P.call(this, x); this.y = y }; D.prototype = Object.create(P.prototype); D.prototype.constructor = D; D.prototype.sum = function () { return this.get() + this.y }', 'new D(n, 2).sum()'],
+  ['called without `new`', 'function P(x) { if (!(this instanceof P)) return new P(x); this.x = x }; P.prototype.get = function () { return this.x + 1 }', 'P(n).get()'],
+  ['made by a function above it', 'function make(x) { return new P(x) }; function P(x) { this.x = x }; P.prototype.get = function () { return this.x + 1 }', 'make(n).get()'],
+  ['made by itself', 'function P(x) { this.x = x; this.next = x > 0 ? new P(x - 1) : null }; P.prototype.sum = function () { return this.x + (this.next === null ? 0 : this.next.sum()) }', 'new P(n).sum()'],
+  ['a list of them, by a loop', 'function P(x) { this.x = x }; P.prototype.get = function () { return this.x + 1 }; function all(l) { var s = 0; for (var i = 0; i < l.length; i++) s += l[i].get(); return s }', 'all([new P(n), new P(2)])'],
+].map(([, d, u], i) => [d, u].map((s) => s.replace(/\b(P|D|make|all)\b/g, `$1${i}`)))
+const decls = HELD.map(([d]) => d + '\n').join(''), uses = `[${HELD.map(([, u]) => u).join(', ')}].join()`
+test('es5: a constructor a function declares is a class there', () => { for (const [label, src] of [
+  ['a function', `function run(n) { ${decls}return ${uses} }\nexport let f = (n) => run(n)`],
+  ['an arrow', `const run = (n) => { ${decls}return ${uses} }\nexport let f = (n) => run(n)`],
+  ['an export', `export function f(n) { ${decls}return ${uses} }`],
+  ['a function in a function', `function out(n) { function run(n) { ${decls}return ${uses} } return run(n) + 1 }\nexport let f = (n) => out(n)`],
+  ['a block', `function run(n) { if (n > 0) { ${decls}return ${uses} } return 0 }\nexport let f = (n) => run(n)`],
+  ['a function a list holds', `const runs = [(n) => { ${decls}return ${uses} }]\nexport let f = (n) => runs[0](n)`],
+]) agree(src, 'f', [5], { _open: false }, label) })
+
 // What no class says is refused with the reason, never given another meaning.
 // No class spells these: each is the function and the prototype object JavaScript makes of it (jzify/open-model.js).
 test('es5: a constructor no class spells', agrees([

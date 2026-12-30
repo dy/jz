@@ -330,6 +330,7 @@ export function createTransform(opts) {
       // the list's statements: a `new` of it ahead of its declaration finds it. (The module's
       // is a schema, declared above already, or a function prepare lifts.)
       const wasFn = fnDepth > 0 ? new Set(args.filter(s => Array.isArray(s) && s[0] === 'function' && s[1]).map(s => s[1])) : null
+      if (wasFn && stmts !== args) for (const s of stmts) if (Array.isArray(s) && s[0] === 'class' && wasFn.has(s[1])) opts.foldedClass(s)
       for (let i = 0; i < stmts.length; i++) {
         const stmt = stmts[i]
         if (Array.isArray(stmt) && stmt[0] === 'function' && stmt[1]) {
