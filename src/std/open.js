@@ -69,6 +69,22 @@ const filled = (C, args, made) => {
   if (Array.isArray(out)) { for (let i = 0; i < made.length; i++) out[i] = made[i]; out.length = made.length } else out.set(made)
   return out
 }
+/** A Map or a Set made for \`target\` and filled from \`from\`: by the member \`k\` that \`target\` gives what it makes, where that is no builtin's (ECMA-262 24.1.1.1). */
+export let __o_filled_by = (target, k, from, make) => {
+  let v
+  if (from !== undefined && from !== null) for (let p = __o_prototype(target); p !== undefined && p !== null; p = linked(p)) { v = __o_own(p, k); if (v !== undefined) break }
+  if (v === undefined) return make(from)
+  const out = make()
+  hide(out, '@@up', __o_prototype(target))
+  if (v instanceof __Accessor) v = v.get === undefined ? undefined : v.get.call(out)
+  if (typeof v !== 'function') throw new TypeError("'" + String(v) + "' returned for property '" + k + "' of object '#<" + String(__o_own(target, 'name')) + ">' is not a function")
+  for (const e of from) {
+    if (k === 'add') v.call(out, e)
+    else if (isObject(e)) v.call(out, e[0], e[1])
+    else throw new TypeError('Iterator value ' + String(e) + ' is not an entry object')
+  }
+  return out
+}
 const builtin = (C) => typeof C !== 'function' || __o_own(C, '@@kind') === 4
 /** What \`from\` or \`of\` of an array's constructor gives, \`C\` the one it is called on. */
 export let __o_filled = (C, made) => builtin(C) ? made : filled(C, Array.isArray(made) ? [] : [made.length], made)
@@ -228,7 +244,7 @@ export let __o_make = (F, args, target) => {
   if (kind === 4) {
     if (__is_host(F)) return new F(...args)
     if (typeof F !== 'function') throw new TypeError(String(F) + ' is not a constructor')
-    const made = __o_own(F, '@@native').make(...args)
+    const made = __o_own(F, '@@native').make.apply(target, args)
     if (target !== F && isObject(made)) hide(made, '@@up', __o_prototype(target))
     return made
   }

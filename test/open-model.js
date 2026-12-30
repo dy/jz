@@ -337,6 +337,31 @@ class V extends Uint8Array { static get [Symbol.species]() { return Uint8Array }
 const mix = (B) => class extends B { sum() { return this.reduce((a, b) => a + b, 0) } }, X = mix(Int16Array)
 export let f = () => { const v = new V(4), w = new W([1, 2, 3]).subarray(1), x = new X([1, 2, 3]); return [v.slice(1) instanceof V, v.map(a => a).length, w.made, w[0], x.map(a => a * 2).sum(), x.filter(a => a > 1).sum(), x.slice(1).sum()] }`,
 ]))
+// (ECMA-262 24.1.1.1, 24.2.2.1: the member is read once, where there are entries at all, before the first is; each entry an object)
+test('open model: a collection made of entries is filled by its class\'s own member', () => answers([
+  `const mk = (B) => class extends B { set(k, v) { return super.set(k, v + 1) } }
+export let f = () => { const L = mk(Map), l = new L([[1, 2], ['a', 3]]); return [l.get(1), l.get('a'), l.size, l instanceof L, l instanceof Map, new L().size, new L(null).size, new L(undefined).size, new L(new Map([[5, 6]])).get(5)] }`,
+  `const mk = (B) => class extends B { add(v) { return super.add(v * 2) } }
+export let f = () => { const S = mk(Set), s = new S([1, 2, 3, 3]); class T extends S { add(v) { return super.add(v + 1) } } return [[...s], [...new T([1, 5])], new T(new Set([4])).has(10), [...new S('12')], s.size] }`,
+  `const mk = (B) => class extends B { extra() { return this.size } }
+export let f = () => { const L = mk(Map), S = mk(Set); return [new L([[1, 2], [3, 4]]).extra(), [...new L([[1, 2]]).entries()], new S([1, 1, 2]).extra(), new L([[1, 2]]).set(3, 4).extra()] }`,
+  `let log = ''
+const mk = (B) => class extends B { get set() { log += 'g'; return (k, v) => { log += k; return super.set(k, v) } } }
+export let f = () => { log = ''; const L = mk(Map), l = new L([['a', 1], ['b', 2]]); new L(); return [log, l.get('b')] }`,
+  `const mk = (B) => class extends B { n = 7; set(k, v) { return super.set(k, this.n === undefined ? v : -v) } }
+export let f = () => { const L = mk(Map), l = new L([[1, 2]]); l.set(3, 4); return [l.get(1), l.get(3), l.n] }`,
+  `let log = ''
+const src = { [Symbol.iterator]() { let i = 0; return { next() { log += 'n'; return { done: i > 2, value: [i++, 9] } }, return() { log += 'r'; return {} } } } }
+const mk = (B) => class extends B { set(k, v) { log += k; if (k === 1) throw new RangeError('one'); return super.set(k, v) } }
+export let f = () => { log = ''; const L = mk(Map); let m; try { new L(src); m = 'none' } catch (e) { m = e.name + e.message } return [m, log] }`,
+  `const mk = (B) => class extends B { set(k, v) { return super.set(k, v) } }
+export let f = () => { const L = mk(Map), t = (x) => { try { new L(x); return 'none' } catch (e) { return e.name } }; return [t([1]), t([[1, 2], null]), t([]), t([{ 0: 'k', 1: 'v' }])] }`,
+  `const mk = (B) => { const C = class extends B { }; C.prototype.set = 5; return C }
+export let f = () => { const L = mk(Map), t = (x) => { try { new L(x); return 'none' } catch (e) { return e.name } }; return [t([[1, 2]]), t(), t(null)] }`,
+  `const map = (B, k) => class extends B { [k](a, b) { return super.set(a, b + 1) } }, set = (B, k) => class extends B { [k](a) { return super.add(a) } }
+export let f = () => { const o = {}, W = map(WeakMap, 'set'), V = set(WeakSet, 'add'); return [new W([[o, 1]]).get(o), new V([o]).has(o), new (map(Map, 's' + 'et'))([[1, 1]]).get(1)] }`,
+]))
+
 test('open model: a private name is of the objects its class made', () => answers([
   `const _P = (C) => Reflect.getPrototypeOf(C), _z = _P(class {});
 class A { #x = 1; static r(o) { try { return o.#x } catch (e) { return e.message } } static w(o) { try { o.#x = 2; return 'w' + o.#x } catch (e) { return e.message } } static i(o) { return #x in o } static q(o) { return o?.#x } }

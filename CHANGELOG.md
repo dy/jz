@@ -44,6 +44,7 @@
 - A store on an instance goes ahead of its prototype's data (`E.prototype.k = 1; e.k = 2`) in every class: over `Map`, `Array`, `Error` or a typed array the prototype's was read back, and in a class of a function the store threw.
 - A class without a constructor passes its base all it is given: a base that counts them (`...args`, `arguments`) was handed eight, and one past eight was lost.
 - A setter of a class over `Array`, `Map` or `Set` takes a store from outside the class; it was passed over.
+- A class made over `Map`, `Set`, `WeakMap` or `WeakSet` while the program runs (`(B) => class extends B { set(k, v) { … } }`) fills `new C(entries)` by its own `set` or `add`; the entries went past it.
 - A method is no key of an instance of a class over `Array` (`Object.keys`, `for (k in xs)`, a spread), and no own property of one over a builtin (`hasOwnProperty`).
 - A pattern under `i` with `u` folds case as JS does: `/k/iu` matches the Kelvin sign, `/\w/iu` it and `ſ`.
 - `xs.some(f)`, `includes`, `startsWith`, `has` and the other tests answer a Boolean where the program also stores a member of that name on some object: under a guard (`Array.isArray(xs) && xs.some(f)`) the value was 1 or 0, unequal to `true`.

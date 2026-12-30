@@ -63,7 +63,10 @@ const MAKES = {
   DataView: () => ['=>', ['()', [',', 'a', 'b', 'c']], ['new', call('DataView', 'a', 'b', 'c')]],
 }
 for (const n of ERR_CLASS_NAMES) MAKES[n] = () => errorMake(n)
-for (const n of ['Map', 'Set', 'WeakMap', 'WeakSet', 'WeakRef', 'Promise', 'ArrayBuffer', 'SharedArrayBuffer', 'EventTarget']) MAKES[n] = () => one(n)
+for (const n of ['WeakRef', 'Promise', 'ArrayBuffer', 'SharedArrayBuffer', 'EventTarget']) MAKES[n] = () => one(n)
+// (a collection is filled by the member its class gives it, where it gives one: 24.1.1.1; made by `function`, whose receiver is the class)
+for (const [n, k] of [['Map', 'set'], ['Set', 'add'], ['WeakMap', 'set'], ['WeakSet', 'add']])
+  MAKES[n] = () => ['function', null, ['()', 'a'], ['{}', [';', ['return', call('__o_filled_by', 'this', str(k), 'a', one(n))]]]]
 for (const n of ['Event', 'CustomEvent', 'DOMException']) MAKES[n] = () => errorMake(n)
 for (const n of TYPED_CTORS) MAKES[n] = () => '__' + n
 // (a value's own bits tell the builtin it is of but for these, classes of the bundled modules)
