@@ -424,7 +424,7 @@ test('counter width: guarded words preserve mutation order and object coercion o
 
 test('counter width: a parameter the loop never writes takes a word in the guarded arm, as a local does', () => {
   // `src[start + k]` with `start` a Number parameter: the guard proves it whole and
-  // the index in bounds, so the arm reads a word and the copy lifts to memory.copy;
+  // the index in bounds, so the arm reads a word and the copy lifts (to lanes: of 100 bytes at most);
   // a fractional start fails the guard into the checked arm, as JS answers it
   const source = `function frame (src, start, n) {
     const out = new Uint8Array(n + 1)
@@ -442,8 +442,8 @@ test('counter width: a parameter the loop never writes takes a word in the guard
     return h
   }`
   compare(source, [[0], [1], [9]])
-  // the lift to memory.copy is the level-2 vectorizer's (optimize/vectorize/memcpy.js): the leg's level compiles it
-  if (!onKernel() && !belowOpt(2)) ok(/memory\.copy/.test(compile(source, { wat: true })), 'the copy reads a word offset')
+  // the lift is the level-2 vectorizer's (optimize/vectorize): the leg's level compiles it
+  if (!onKernel() && !belowOpt(2)) ok(/memory\.copy|v128\.store/.test(compile(source, { wat: true })), 'the copy reads a word offset')
 })
 
 test('counter width: companion while cursors need progress on every continuing path', () => {

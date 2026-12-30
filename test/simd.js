@@ -4276,11 +4276,11 @@ test('memop: zero-fill and byte-fill loops lift to memory.fill', () => {
 
 test('memop: a fill takes any constant whose stored bytes are one, a table emptied with -1', () => {
   // (a module's array has its zeros in the module: no fill of its own)
-  const fill = (Type, v) => `const a = new ${Type}(70)
+  const fill = (Type, v) => `const a = new ${Type}(520)
     export const main = () => {
-      for (let i = 3; i < 67; i++) a[i] = ${v}
+      for (let i = 3; i < 517; i++) a[i] = ${v}
       let s = 1
-      for (let i = 0; i < 70; i++) s = (Math.imul(s, 31) + a[i]) | 0
+      for (let i = 0; i < 520; i++) s = (Math.imul(s, 31) + a[i]) | 0
       return s
     }`
   for (const [type, v, one] of [['Int32Array', -1, true], ['Uint32Array', 0xffffffff, true], ['Int32Array', 0x7f7f7f7f, true], ['Int16Array', -1, true], ['Uint16Array', 0x0202, true], ['Uint16Array', 65535, true],
@@ -4312,11 +4312,11 @@ test('memop: a copy whose index adds a constant or an invariant lifts to memory.
   // store's memarg, `s` is a term of the load's index.
   const cases = {
     frame: `export const main = () => {
-      const src = new Uint8Array(300)
-      for (let i = 0; i < 300; i++) src[i] = i * 7
+      const src = new Uint8Array(900)
+      for (let i = 0; i < 900; i++) src[i] = i * 7
       let h = 0
       for (let s = 0; s < 40; s += 13) {
-        const n = 200 - s
+        const n = 800 - s
         const out = new Uint8Array(n + 6)
         out[4] = 91
         let k = 0
@@ -4327,27 +4327,27 @@ test('memop: a copy whose index adds a constant or an invariant lifts to memory.
       return h
     }`,
     f64: `export const main = () => {
-      const a = new Float64Array(64), b = new Float64Array(64)
-      for (let i = 0; i < 64; i++) a[i] = i * 1.25
-      for (let i = 0; i < 50; i++) b[2 + i] = a[3 + i]
+      const a = new Float64Array(164), b = new Float64Array(164)
+      for (let i = 0; i < 164; i++) a[i] = i * 1.25
+      for (let i = 0; i < 150; i++) b[2 + i] = a[3 + i]
       let s = 0
-      for (let i = 0; i < 64; i++) s = s * 3 + b[i]
+      for (let i = 0; i < 164; i++) s = s * 0.5 + b[i]
       return s
     }`,
     forward: `export const main = () => {
-      const a = new Uint8Array(64)
-      for (let i = 0; i < 64; i++) a[i] = i
-      for (let i = 0; i < 40; i++) a[3 + i] = a[1 + i]
+      const a = new Uint8Array(900)
+      for (let i = 0; i < 900; i++) a[i] = i
+      for (let i = 0; i < 800; i++) a[3 + i] = a[1 + i]
       let h = 0
-      for (let i = 0; i < 64; i++) h = (h * 31 + a[i]) | 0
+      for (let i = 0; i < 900; i++) h = (h * 31 + a[i]) | 0
       return h
     }`,
     backward: `export const main = () => {
-      const a = new Uint8Array(64)
-      for (let i = 0; i < 64; i++) a[i] = i
-      for (let i = 0; i < 40; i++) a[1 + i] = a[3 + i]
+      const a = new Uint8Array(900)
+      for (let i = 0; i < 900; i++) a[i] = i
+      for (let i = 0; i < 800; i++) a[1 + i] = a[3 + i]
       let h = 0
-      for (let i = 0; i < 64; i++) h = (h * 31 + a[i]) | 0
+      for (let i = 0; i < 900; i++) h = (h * 31 + a[i]) | 0
       return h
     }`,
   }
@@ -4357,6 +4357,37 @@ test('memop: a copy whose index adds a constant or an invariant lifts to memory.
     is(runVec(src, NOVEC).main(), want, `${name}: scalar = JS`)
     // (`forward` writes ahead of what it reads, two bytes on: the test of the two ranges is settled, and the loop alone is left)
     is(/memory\.copy/.test(wat(src, SIMD_OPT)), name !== 'forward', `${name}: memory.copy`)
+  }
+})
+
+// The call of memmove or memset takes longer to enter than a short run takes in lanes or as written
+// (optimize/vectorize/memcpy.js): the lift asks the run's length where it runs, and settles a count it knows.
+test('memop: a run shorter than the call pays is moved by lanes or by the loop as written', () => {
+  const program = (Type, loop) => `const a = new ${Type}(600), b = new ${Type}(600)
+    export const main = (n, k) => {
+      for (let i = 0; i < 600; i++) { a[i] = (i * 7 + 1) % 113; b[i] = 5 }
+      ${loop}
+      let h = 0
+      for (let i = 0; i < 600; i++) h = (Math.imul(h, 31) + a[i] * 3 + b[i]) | 0
+      return h
+    }`
+  const loops = {
+    copy: 'for (let i = 0; i < n; i++) b[i] = a[i]', down: 'for (let i = 0; i < n; i++) a[i] = a[i + 1]', up: 'for (let i = n; i > 0; i--) a[i] = a[i - 1]',
+    'copy from the end': 'for (let i = n - 1; i >= 0; i--) b[i] = a[i]', 'shift by k': 'for (let i = 0; i < n; i++) a[i + k] = a[i]', clear: 'for (let i = 0; i < n; i++) b[i] = 0',
+    'copy from k': 'let i = k; for (; i < n; i++) b[i] = a[i]; b[0] = i',
+  }
+  const lengths = [-3, 0, 1, 2, 3, 5, 8, 15, 16, 17, 23, 24, 25, 31, 47, 63, 64, 65, 127, 128, 129, 255, 256, 257, 511, 512, 513, 590]
+  for (const Type of ['Float64Array', 'Int32Array', 'Int16Array', 'Uint8Array']) for (const [name, loop] of Object.entries(loops)) {
+    const src = program(Type, loop), want = oracle(src).main, got = runVec(src, SIMD_OPT).main
+    const wrong = lengths.flatMap(n => [0, 1, 2, 7].map(k => [n, k])).filter(([n, k]) => got(n, k) !== want(n, k))
+    is(wrong, [], `${name}, ${Type}: as Node at every length`)
+    const text = wat(src, SIMD_OPT)
+    ok(/v128\.store/.test(text) && (name === 'up' || /memory\.(copy|fill)/.test(text)), `${name}, ${Type}: the lanes, and the bulk move but for a row shifted up`)
+  }
+  for (const [n, bulk] of [[8, false], [40, false], [64, true], [500, true]]) {
+    const src = program('Float64Array', `for (let i = 0; i < ${n}; i++) b[i] = a[i]`)
+    is(runVec(src, SIMD_OPT).main(0, 0), oracle(src).main(0, 0), `${n} doubles: as Node`)
+    is(/memory\.copy/.test(wat(src, SIMD_OPT)), bulk, `${n} doubles: ${bulk ? 'the bulk move alone' : 'none'}`)
   }
 })
 
@@ -5785,7 +5816,7 @@ test('SIMD alias-version i8 - byte-stride same-array runtime-offset shift versio
     const k = (kIn | 0) & 15, n = 40
     const a = new Uint8Array(80)
     for (let i = 0; i < 80; i++) a[i] = (i * 3) & 0xff
-    for (let i = 0; i < n; i++) a[i] = a[i + k + 16]
+    for (let i = 0; i < n; i++) a[i] = a[i + k + 1]
     let h = 0; for (let i = 0; i < 80; i++) h = (h + a[i]) | 0
     return h
   }`

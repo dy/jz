@@ -30,7 +30,7 @@ import { itemsOf, tryPairIterations } from './pair-iterations.js'
 import { roots } from '../address.js'
 import { countsSigned, legal, localsHold } from './legality.js'
 import { constNum, isI32Const } from './addr-model.js'
-import { gateWaits, widenWaits, writesUnder } from './alias.js'
+import { gateShifts, gateWaits, widenWaits, writesUnder } from './alias.js'
 import { canonicalizeIfBr, describeLoop, foldVecIdentities, matchBlockLoop, normalizeTransparentBlocks, stripScaffold, strips, writeOut } from './scaffold.js'
 import { REORDER, beatsInner, counts, passCost, takes } from './cost-model.js'
 import { STORE_OPS } from './lane-tables.js'
@@ -346,7 +346,6 @@ export function vectorizeLaneLocal(fn, opts = {}) {
         y.size = irSize(y.wrapper)
         lifts.push(y)
       }
-      take('tryMemCopyFill', of(tryMemCopyFill(bl, fnLocals, freshIdRef)))
       // The constant a local holds as the loop is entered, or null: the last set of it on the way there, or the zero
       // a local of the function starts at.
       const starts = (name) => {
@@ -364,13 +363,26 @@ export function vectorizeLaneLocal(fn, opts = {}) {
       }
       const map = (over) => tryMap(over, fnLocals, freshIdRef, { pure: pureFuncMap, consts: constLocals, singles: () => singles ??= singleLocals(fn), count: () => countOf(desc, bl, here), wide: multiAcc, trips, starts })
       take('tryMap', of(map(getBlRun())))
+      // One bulk move of the loop's elements: of every run, or of one long enough for it, a shorter one the lanes' just
+      // taken (the speed tier's, `beside`) or the loop's. (`n`: how many it moves, where its start and its end are constants.)
+      const bulk = (name, b, over, made) => {
+        const move = tryMemCopyFill(b, fnLocals, freshIdRef)
+        if (!move) return
+        const from = isI32Const(b.bound) ? starts(b.incVar) : null, n = from == null ? null : (constNum(b.bound) - from) * (b.dir ?? 1) + (b.dir === -1 ? 1 : 0)
+        const lanes = multiAcc && over === node && lifts.length > 0, least = move.took(n, lanes)
+        if (least == null || trips != null && trips < least) return
+        const had = lifts.length
+        take(name, made(move.emit(least)), over)
+        if (least && lanes && lifts.length > had) lifts[had].beside = (rest) => move.emit(least, rest)
+      }
+      bulk('tryMemCopyFill', bl, node, of)
       const canon = canonicalizeCounters(node, fnLocals, freshIdRef, desc)
       const cbl = canon && matchBlockLoop(canon.node, { allowPreamble: true, allowInlinedLi: true })
       if (cbl) {
         for (const d of canon.decls) fnLocals.set(d[1], d[2])
         cbl.outsideReads = outsideReads
         const rewritten = (x) => x && { ...x, wrapper: ['block', ...canon.setup, x.wrapper, ...canon.landing], newLocalDecls: [...canon.decls, ...x.newLocalDecls] }
-        take('retry:tryMemCopyFill', rewritten(tryMemCopyFill(cbl, fnLocals, freshIdRef)), canon.node)
+        bulk('retry:tryMemCopyFill', cbl, canon.node, rewritten)
         take('retry:tryMap', rewritten(map(cbl)), canon.node)
       }
       let r = null
@@ -387,14 +399,23 @@ export function vectorizeLaneLocal(fn, opts = {}) {
         if (r && !(localsHold(r, node, liveAfter) && countsSigned(r, node))) r = null
       }
       const idle = !!r?.idle
-      // Strips in an arm of a round, which would wait for what the rounds store, run at the trips that pay the wait.
-      const round = r && !idle ? armOf(here) : null
-      if (round) r = gateWaits(r, r.over, round, env.writes(), trips)
-      // Strips every round enters have what they would wait for stored as their own vectors.
-      else if (r && r.over === node && here.some(c => c[0][0] === 'loop')) r.widen = widenWaits(r, node, parent, idx, fnLocals, freshIdRef)
-      // Past that test, a splat no pass of a strip changes is computed where the strip opens.
-      if (r) r.newLocalDecls = [...r.newLocalDecls, ...hoistStripSplats(r.wrapper, freshIdRef, outsideReads)]
-      if (r && unrollTrips && !idle) r.newLocalDecls = [...r.newLocalDecls, ...writeOut(r.wrapper, r.over, starts, freshIdRef)]
+      const finished = (r) => {
+        // Strips in an arm of a round, which would wait for what the rounds store, run at the trips that pay the wait.
+        const round = idle ? null : armOf(here)
+        if (round) r = gateWaits(r, r.over, round, env.writes(), trips)
+        // Strips every round enters have what they would wait for stored as their own vectors.
+        else if (r.over === node && here.some(c => c[0][0] === 'loop')) r.widen = widenWaits(r, node, parent, idx, fnLocals, freshIdRef)
+        if (r && !idle) r = gateShifts(r, r.over, env.writes(), trips)
+        if (!r) return null
+        // Past those tests, a splat no pass of a strip changes is computed where the strip opens.
+        r.newLocalDecls = [...r.newLocalDecls, ...hoistStripSplats(r.wrapper, freshIdRef, outsideReads)]
+        if (unrollTrips && !idle) r.newLocalDecls = [...r.newLocalDecls, ...writeOut(r.wrapper, r.over, starts, freshIdRef)]
+        return r
+      }
+      if (r?.beside) {
+        const lanes = finished(lifts[0])
+        if (lanes) { const { wrapper, newLocalDecls } = r.beside(lanes.wrapper); r = { ...r, wrapper, newLocalDecls: [...newLocalDecls, ...lanes.newLocalDecls], widen: lanes.widen } }
+      } else if (r) r = finished(r)
       // The strips' end, where their scaffold set one (stripScaffold), ahead of them: of a block
       // with a preamble, its last statement, cloned with it.
       if (r?.scaffold?.decls.length) r = { ...r, wrapper: r.scaffold.setup.length ? ['block', ...r.scaffold.setup, r.wrapper] : r.wrapper, newLocalDecls: [...r.scaffold.decls, ...r.newLocalDecls] }

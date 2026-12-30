@@ -56,6 +56,9 @@ const byteOf = (n, bytes) => {
   return w != null && (Math.imul(w & 255, 0x01010101) ^ w) << 32 - 8 * bytes === 0 ? w & 255 : null
 }
 
+// The elements, and the bytes where the loop lifts to lanes (a byte array's filled ones apart), a bulk move pays from.
+const BULK_TRIPS = 24, BULK_BYTES = 512, FILL_BYTES = 256
+
 /**
  * Replace whole copy/fill loops with the engine's bulk-memory ops:
  *
@@ -66,9 +69,12 @@ const byteOf = (n, bytes) => {
  * a local (`i <= n`, `i > k`: scaffold.js stripScaffold), where the end is the loop's own exit: by the
  * local's range, or by a test of it ahead of the move (`fits`), the loop as written where it fails.
  *
- * V8 lowers memory.copy/fill to memmove/memset — typically several times the
- * throughput of even a SIMD lane loop, and a handful of bytes instead of one.
- * Runs BEFORE the lane vectorizer so these loops never pay the lift.
+ * V8 lowers memory.copy/fill to a call of memmove/memset: some 7 ns to enter on x64 and
+ * 3 on an Apple M4, and then the most bytes a core moves. A run of a few elements is over sooner than
+ * the call begins (4 doubles copied by the loop as written in 0.3 of its time, 16 in 0.7,
+ * 32 in 1.3; lanes even with it at 512 bytes: bench/_loops/moves.mjs, five x64 processors and
+ * the M4), so a run shorter than `BULK_TRIPS`, or than `BULK_BYTES` where the loop lifts to
+ * lanes, is left to those (`emit`'s `least`): asked where it runs, but of a count known here (`took`).
  *
  * Exactness:
  *  - COPY moves the same byte window the scalar loop wrote (same-width
@@ -88,6 +94,10 @@ const byteOf = (n, bytes) => {
  *    i < L) leaves everything untouched.
  *  - In-bounds for the same reason the lane vectorizer's wide loads are: the
  *    moved window is exactly the byte range the scalar iterations touch.
+ *
+ * Returns the lift of the loop `bl`, or null: { emit, took }. `took(n, lanes)`: the fewest elements a run
+ * must have to be one move, of a loop of `n` (null: not known) that lifts to lanes besides or not: 0 for
+ * every run, null for none. `emit(least, rest)`: the lift, `rest` in the place of the loop as written.
  */
 export function tryMemCopyFill(bl, fnLocals, freshIdRef) {
   // (the copy replaces the loop where its window is apart: the bound it reads is the loop's
@@ -213,21 +223,31 @@ export function tryMemCopyFill(bl, fnLocals, freshIdRef) {
   // (a loop that leaves on `i <u bound` runs nothing from a negative i: neither does the copy)
   const reached = down ? ['i32.ge_s', ['local.get', incVar], boundC()] : ['i32.lt_s', ['local.get', incVar], boundC()]
   const entered = !down && bl.exit.op === 'i32.lt_u' ? ['i32.and', ['i32.ge_s', ['local.get', incVar], ['i32.const', 0]], reached] : reached
-  // An end that is the loop's own exit only where its local fits (`fits`): the loop as written where it does
-  // not, and where the windows meet, the one loop for both (the chooser weighs a lift by the loops it adds).
-  if (bl.exact === false) {
-    const out = `$__mc${id}_out`, slow = `$__mc${id}_slow`
-    return { wrapper: ['block', out,
-      ['block', slow,
-        ['br_if', slow, ['i32.eqz', cloneNode(bl.fits)]],
-        ['br_if', out, ['i32.eqz', entered]],
-        ...setup,
-        ...(apart ? [['br_if', slow, ['i32.eqz', apart]]] : []),
-        ...bulk,
-        ['br', out]],
-      bl.blockNode], newLocalDecls, ordered: true }
+  const took = (n, lanes) => {
+    const least = lanes ? (srcM == null && entry.k === 0 ? FILL_BYTES : BULK_BYTES) >> entry.k : BULK_TRIPS
+    return n == null ? least : n >= least ? 0 : null
   }
-  const wrapper = ['block',
-    ['if', entered, ['then', ...setup, ...(apart ? [['if', apart, ['then', ...bulk], ['else', bl.blockNode]]] : bulk)]]]
-  return { wrapper, newLocalDecls, ordered: true }
+  const emit = (least, rest = bl.blockNode) => {
+    // An end that is the loop's own exit only where its local fits (`fits`), a run too short to pay the call: the
+    // loop as written where either is so, and where the windows meet, the one loop for all (the chooser weighs a
+    // lift by the loops it adds).
+    if (bl.exact === false || least) {
+      const out = `$__mc${id}_out`, slow = `$__mc${id}_slow`
+      const left = down ? ['i32.sub', ['local.get', incVar], boundC()] : ['i32.sub', boundC(), ['local.get', incVar]]
+      return { wrapper: ['block', out,
+        ['block', slow,
+          ...(bl.exact === false ? [['br_if', slow, ['i32.eqz', cloneNode(bl.fits)]]] : []),
+          ['br_if', slow, ['i32.eqz', entered]],
+          ...(least ? [['br_if', slow, ['i32.lt_s', left, ['i32.const', down ? least - 1 : least]]]] : []),
+          ...setup,
+          ...(apart ? [['br_if', slow, ['i32.eqz', apart]]] : []),
+          ...bulk,
+          ['br', out]],
+        rest], newLocalDecls, ordered: true }
+    }
+    const wrapper = ['block',
+      ['if', entered, ['then', ...setup, ...(apart ? [['if', apart, ['then', ...bulk], ['else', rest]]] : bulk)]]]
+    return { wrapper, newLocalDecls, ordered: true }
+  }
+  return { emit, took }
 }

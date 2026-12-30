@@ -432,17 +432,9 @@ export const writesUnder = (n, into, but = null) => {
   return into
 }
 
-/**
- * The lift `r` of the block `over`, which stands in an arm of a round of the loop `about`: its
- * strips behind WAIT_TRIPS trips where a lane load of theirs stands on a base the round stores
- * to in narrower pieces ahead of it. What the lift runs ahead of the loop as
- * written runs under the test, in place; null where the loop never runs that many (`trips`, its
- * most where the emitter knows). The stores are a round's own statements: one inside another
- * loop is that loop's, lanes itself where it lifts. A base is what an address adds its index
- * to, read through the locals written once and through a pointer's steps (`writes`: the
- * function's).
- */
-export function gateWaits(r, over, about, writes, trips) {
+/** The bases an address of the lift `r` of `over` stands on, as `index` keys them: what it adds its index to. A local is read
+ *  through the value it is written once and through a pointer's steps (`writes`: the function's). */
+const basesOf = (r, over, writes) => {
   const own = writesUnder(r.wrapper, new Map(), over)
   const look = (n) => {
     if (n[0] !== 'local.get') return undefined
@@ -454,11 +446,23 @@ export function gateWaits(r, over, about, writes, trips) {
     }
     return seed ? { e: seed, look } : undefined
   }
-  const bases = (addr) => {
+  return (addr) => {
     const sum = index(addr, look), out = []
     if (sum) for (const [key, t] of sum.terms) if (t.scale === 1) out.push(key)
     return out
   }
+}
+
+/**
+ * The lift `r` of the block `over`, which stands in an arm of a round of the loop `about`: its
+ * strips behind WAIT_TRIPS trips where a lane load of theirs stands on a base the round stores
+ * to in narrower pieces ahead of it. What the lift runs ahead of the loop as
+ * written runs under the test, in place; null where the loop never runs that many (`trips`, its
+ * most where the emitter knows). The stores are a round's own statements: one inside another
+ * loop is that loop's, lanes itself where it lifts.
+ */
+export function gateWaits(r, over, about, writes, trips) {
+  const bases = basesOf(r, over, writes)
   const stored = new Map()
   let ahead = true
   const round = (n) => {
@@ -472,22 +476,60 @@ export function gateWaits(r, over, about, writes, trips) {
   }
   round(about)
   if (!stored.size) return r
-  let waits = false, at = null, home = null
+  let waits = false
+  walkAst(r.wrapper, { enter: n => {
+    if (n === over) return false
+    if (!waits && typeof n[0] === 'string' && n[0].startsWith('v128.load'))
+      for (const b of bases(memop(n).addr)) if (stored.get(b) < laneBytes(n[0])) waits = true
+  } })
+  return waits ? behindTrips(r, over, trips) : r
+}
+
+/** The lift `r` of the block `over`, its strips behind `least` trips; null where the loop never runs that many. */
+function behindTrips(r, over, trips, least = WAIT_TRIPS) {
+  if (trips != null && trips < least) return null
+  let at = null, home = null
   walkAst(r.wrapper, { enter: n => {
     if (n === over) return false
     if (n[0] === 'block' && n[n.length - 1] === over) home = n
     const strip = strips.get(n)
     if (strip?.bound) at ??= strip
-    if (!waits && typeof n[0] === 'string' && n[0].startsWith('v128.load'))
-      for (const b of bases(memop(n).addr)) if (stored.get(b) < laneBytes(n[0])) waits = true
   } })
-  if (!waits) return r
-  if (trips != null && trips < WAIT_TRIPS) return null
   if (!at || !home) return r
   const from = typeof home[1] === 'string' ? 2 : 1, left = at.dir < 0
     ? ['i32.sub', ['local.get', at.iv], cloneNode(at.bound)] : ['i32.sub', cloneNode(at.bound), ['local.get', at.iv]]
-  home.splice(from, home.length - 1 - from, ['if', ['i32.ge_s', left, ['i32.const', at.dir < 0 ? WAIT_TRIPS - 1 : WAIT_TRIPS]], ['then', ...home.slice(from, -1)]])
+  home.splice(from, home.length - 1 - from, ['if', ['i32.ge_s', left, ['i32.const', at.dir < 0 ? least - 1 : least]], ['then', ...home.slice(from, -1)]])
   return r
+}
+
+// ---- A row shifted in place ----
+//
+// Strips that move a row's elements by one, round after round, load vectors that lie across two the round before
+// stored: a core hands on no store that holds half of a load, and each waits for the cache. The loop as written, whose
+// every load is one store's element, is ahead on a short row. A row of doubles shifted down, of memory.copy's time
+// (bench/_loops/moves.mjs), by the loop on an EPYC 7763 and 9V74 and a Xeon 6973P-C, then by lanes on a Xeon 8370C and
+// 6975P-C: 8 elements 0.40 to 0.48 and 0.89 to 0.97, 16 0.52 to 0.61 and 0.85 to 0.87, 32 0.72 to 0.93 and 0.72 to
+// 0.73; words, 16 0.58 to 0.71 and 0.91 to 0.94, 32 0.87 to 0.96 and 0.84 to 0.89. Elements copied from another array
+// wait for one store at most: 8 doubles 0.41 to 0.50 and 0.38 to 0.47, 16 0.65 to 0.73 and 0.51 to 0.56.
+const SHIFT_TRIPS = 16, SHIFT_PAIRS = 24
+// What moves lanes and computes nothing, by whole vectors and by halves of one, which wait as whole ones do.
+const MOVES = /^(v128\.(load|store)(\d+_(zero|lane))?|\w+\.shuffle|i64x2\.extract_lane|i32x4\.extract_lane)$/
+/** The lift `r` of the block `over`: where its strips only move elements of the array they store to, behind the trips that pay the wait. */
+export function gateShifts(r, over, writes, trips) {
+  const loads = [], stores = []
+  let only = true, iv = null
+  walkAst(r.wrapper, { enter: n => {
+    if (n === over || !only) return false
+    iv ??= strips.get(n)?.iv ?? null
+    if (typeof n[0] !== 'string') return
+    if (n[0].includes('.store')) stores.push(n)
+    if (!/^(v128|[if]\d+x\d+)\./.test(n[0])) return
+    if (!MOVES.test(n[0])) only = false
+    if (n[0].startsWith('v128.load')) loads.push(n)
+  } })
+  if (!only || !loads.length || !stores.length) return r
+  const bases = basesOf(r, over, writes), of = (n) => bases(memop(n).addr).filter(k => k !== 'l:' + iv), held = new Set(stores.flatMap(of))
+  return loads.some(n => of(n).some(k => held.has(k))) ? behindTrips(r, over, trips, r.lanes === 2 ? SHIFT_PAIRS : SHIFT_TRIPS) : r
 }
 
 // ---- Stores widened to the vector the strips read ----
