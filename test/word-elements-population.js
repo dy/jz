@@ -3,7 +3,7 @@
 // one another; what is stored is every kind of a Number a cell tells apart: a word at each end of its range, one past
 // it, a fraction, -0, a NaN, the least subnormals, whose bits are a word's, beside undefined, null and a hole. Reads and
 // stores stand under every kind of key, inside a loop a copy is made of and out of it, and the arrays grow, are filled,
-// cut short and handed on. Beside them an array of raw Numbers (src/compile/numeric-arrays.js) under the same keys.
+// cut short, copied whole and handed on. Beside them an array of raw Numbers (src/compile/numeric-arrays.js) under the same keys.
 import test from 'tst'
 import { population, sampled } from './_population.js'
 import { mkRng } from './_fuzz.js'
@@ -69,6 +69,13 @@ const program = (seed) => {
     () => missing ? `if (${array()}.length > 4) ${array()}.length = ${g.pick(['4', '6', '12'])}` : 'see(k)',
     () => { const a = array(); return `{ const F2 = () => { ${a}[${g.pick(['1', 'i'])}] = ${value()}; return ${a}[2] }; see(F2()) }` },
   ])()
+  // (one program in four copies an array whole: a spread takes the elements as they lie)
+  const own = mkRng(seed * 7919), some = () => own.pick(names)
+  const copy = own.chance(0.25) ? own.pick([
+    () => { const a = some(); return `{ const c = [...${a}, ${own.pick(['i', '1', 'x'])}]; see(c[c[${own.pick(['0', 'i', 'j'])}]]); c[1] = ${a}[i]; see(c[2]) }` },
+    () => { const a = some(); return `if (${a}.length < 40) ${a}.push(${own.pick(['...K', '1, ...K', `...${some()}`, '...T, 2'])})` },
+    () => `{ const c = [${own.pick(['...K', '1, ...K, 0', '...T'])}]; c[i] = j; see(c[c[c[0]]]) }`,
+  ])() + '\n    ' : ''
   const literal = () => Array.from({ length: 8 }, () => g.pick([...WORDS, ...WORDS, ...odd ? OTHERS : [], ...missing ? ['undefined', 'null'] : []])).join(', ')
   const made = (name) => g.pick([
     () => `const ${name} = [${literal()}]`,
@@ -85,7 +92,7 @@ const program = (seed) => {
   const w = [0.5, x, -2.5, 1.5]; w.push(boxed())
   ${top ? again.join('; ') : names.map(made).join('; ')}
   for (let i = 0, j = 7, k = ${g.pick(['0', `${names[0]}[0]`])}; i < n; i++, j--) {
-    ${body}
+    ${copy}${body}
     k = ${names[0]}[${g.pick(['0', 'i', 'k'])}]
   }
   ${names.map((a) => `see(${a}.length); for (let i = 0; i < ${a}.length; i++) see(${a}[i])`).join('; ')}; see(p[${names[1]}[1]]); for (let i = 0; i < w.length; i++) see(w[i])

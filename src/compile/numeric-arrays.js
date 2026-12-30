@@ -57,7 +57,7 @@ import { K, tagOf, hasTag, bitOf, paramOf, NULL_BITS, TAGS, UNKNOWN } from '../s
 import { typed } from '../ir/tag.js'
 import { mkPtrIR } from '../ir/pointers.js'
 import { frameRoots } from '../function.js'
-import { BIND, eachAnswer, returnExprs } from '../ast.js'
+import { BIND, eachAnswer, isSpread, returnExprs } from '../ast.js'
 import { wordArrayExpr, wordCellsOf } from './word-elements.js'
 
 // The operators an array can be the value of: a name, a member, a call, a
@@ -109,8 +109,8 @@ export function planNumericArrays(moduleRoots, funcs) {
   const wide = ctx.transform.optimize?.wordElements === true ? s.numericArrayCandidates(true) : null
   if (!made.size && !wide?.size) return
   const generic = new Set()
-  // The cells an index read or store reaches through a receiver that may be another value: a word is read and
-  // stored by the element path of its own array alone.
+  // The cells an index read or store reaches through a receiver that may be another value, or a copy of another
+  // array's elements: a word is read and stored by the element path of its own array alone.
   const loose = new Set()
   const views = new Map()
   const scoped = (key) => { let v = views.get(key); if (!v) views.set(key, v = s.at(key)); return v }
@@ -196,7 +196,11 @@ export function planNumericArrays(moduleRoots, funcs) {
     if (member(callee)) {
       const recv = callee[1], m = callee[2], t = own ? K.NONE : tagOf(view.kindOfExpr(recv))
       if (own) {}
-      else if (t === K.ARRAY && STORE_METHODS.has(m)) argsServed = true
+      else if (t === K.ARRAY && STORE_METHODS.has(m)) {
+        argsServed = true
+        // (a spread's elements are copied as they are)
+        if (wide !== null && args(n[2]).some(isSpread)) for (const c of view.arrayCellsReachedByExpr(recv)) loose.add(c)
+      }
       // (a callback the program's own: what it is handed, it reads by the uses walked in it)
       else if (t === K.ARRAY && SHALLOW_METHODS.has(m) && (!CALLBACK_METHODS.has(m) || ownCallee(view, args(n[2])[0]))) {
         readOwn(view, recv)

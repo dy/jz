@@ -77,6 +77,13 @@ test('word elements: holes, undefined and null beside the Numbers', () => {
   same(src, [0, 3, 6].flatMap((n) => [[n, 0], [n, 1], [n, 2], [n, 3], [n, 9]]), 'kinds')
 })
 
+test('word elements: an array filled from another whole takes its elements as they lie', () => {
+  const HEAD = 'const X = [3, 1, 0, 2, 5, 4], T = new Uint8Array([5, 1, 3])', SEEN = 'let h = p.length; for (let i = 0; i < p.length; i++) h = h * 7 + (p[p[i]] ?? 9) + p[i]; return h'
+  for (const made of ['const p = [...X]', 'const p = [2, ...X, 1]', 'const p = [...T, 0]', 'const p = [1]; p.push(...X)', 'const p = [1]; p.push(0, ...X, 2)', 'const p = [2]; p.push(...T)', 'const p = [2, 0, 1]; p.push(...p)',
+    'const q = [2, 0, 1], p = [q[q[0]], ...q]', 'const q = [2, 0, 1], p = [q[q[1]]]; p.push(...q)', 'const p = [1], a = n > 0 ? p : [2]; a.push(...X)', 'const p = [1]; ((a, b) => { a.push(...b) })(p, X)'])
+    same(`${HEAD}\nexport let f = (n) => { ${made}; ${SEEN} }`, [[0], [1]], made)
+})
+
 test('word elements: which arrays keep words', () => {
   const PERM = `let x = 1; export let set = (v) => { x = +v }; const p = [], c = []; for (let i = 0; i < 8; i++) { p.push(x); c.push(0) }`
   const F = (body, top = PERM) => `${top}\nexport let f = (n) => { let h = 0; for (let i = 0; i < (n | 0); i++) { ${body} } return h }`

@@ -3,7 +3,7 @@
  * A parameter assigned anywhere, including by a closure, cannot supply its incoming hull to another
  * call.
  */
-import { ACCESSOR_GET, ACCESSOR_SET, BIND, COMPOUND_OPS, EXACT_MATH, STATIC_BASE, isBrand, schemaKey, isArrayIndexKey, spreadExclusions } from '../ast.js'
+import { ACCESSOR_GET, ACCESSOR_SET, BIND, COMPOUND_OPS, EXACT_MATH, STATIC_BASE, isBrand, schemaKey, isArrayIndexKey, isSpread, siteArgs, spreadExclusions } from '../ast.js'
 import { ctorFromElemAux, intElemSpan, TYPED_ELEM_VIEW_FLAG, TYPED_ELEM_ANY_VIEW_FLAG } from '../../layout.js'
 import { ATOMICS_VALUE_OPS, builtinCalleeVal, methodValType } from '../kind-traits.js'
 import { VAL } from '../reps.js'
@@ -1376,14 +1376,16 @@ export function summaryQueries(facts, internal = false) {
     // census reads decide the rest.
     // Returns the constructions, node → cell, of every candidate.
     // `words`: those that may keep whole ones as words (compile/word-elements.js), a hole, undefined
-    // or null among the Numbers, each made by a literal or `new Array`.
+    // or null among the Numbers, each made by a literal or `new Array` of no spread, which copies
+    // another array's elements as they are.
     numericArrayCandidates: (words = false) => {
+      const whole = (n) => (n[0] === '[' ? n.slice(1) : n[1] === 'new.Array' ? siteArgs(n) : null)?.some(isSpread) === false
       const bad = new Set(), out = new Map()
       for (const [node, id] of cells) {
         const c = cell(id)
         if (bad.has(c)) continue
         const tags = (words ? core(elems[c]) : elems[c]) & TAGS
-        if (!taggedConstruction(node) || words && node[0] !== '[' && node[1] !== 'new.Array' || tags !== bitOf(K.NUMBER) || hostArrays.has(c)) bad.add(c)
+        if (!taggedConstruction(node) || words && !whole(node) || tags !== bitOf(K.NUMBER) || hostArrays.has(c)) bad.add(c)
         else out.set(node, c)
       }
       for (const [node, c] of out) if (bad.has(c)) out.delete(node)
