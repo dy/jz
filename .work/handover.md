@@ -3938,3 +3938,16 @@ Every unmerged head of the lane is in tools/own/branches-2026-12-23.bundle (15 h
           sod      open: libsodium. Its 64-bit halves are read; to be rebased on main and landed in pieces.
           an2, lens, dx, bh, pb   open, as the dead landing left them.
 ```
+
+## Branches of the ctor landing (2026-12-29)
+
+```
+          watr11, ring, arms   landed, and main's battery on them read. Can be removed.
+          ctor     the commit and the records of both landings.
+          quiet    next: a loop that allocates only on its way to a throw keeps no books of its memory. Its checks are done.
+          same     on quiet: an equality with one side a Number, null or undefined is decided where it stands. Its checks are done.
+          scopes   open: what a body that is lowered anew declares keeps its scope (silent wrong answers, in the releases too).
+          tell, seek, conj   open: the line of what a store has to tell; the searches as one walk; the one form of a loop's test. Each to land on its own.
+          fields, empty, order, dead   landed. Can be removed.
+          sod, an2, lens, dx, bh, pb   open, as the fields landing left them.
+```
