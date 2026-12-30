@@ -202,11 +202,15 @@ export let __o_write = (o, k, v) => {
   return 1
 }
 /** \`k in o\` */
-export let __o_in = (k, o) => {
+export let __o_in = (k, o, given) => {
   if (!isObject(o)) throw new TypeError("Cannot use 'in' operator to search for '" + String(k) + "' in " + String(o))
-  if (k in o) return true
-  for (let p = linked(o); p !== undefined && p !== null; p = linked(p)) if (k in p) return true
-  return false
+  if (__holds_member(o, k)) return true
+  let last = o, p = linked(o)
+  for (; p !== undefined && p !== null; p = linked(p)) {
+    if (__holds_member(p, k) || given !== undefined && p === nativeOf(o).proto && given(o)) return true
+    last = p
+  }
+  return p === undefined && given !== undefined && given(last)
 }
 /** \`o\`, which a private name is read off or written to: an object of its class. */
 export let __o_branded = (o, k, writes) => {

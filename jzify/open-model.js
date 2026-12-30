@@ -470,7 +470,12 @@ export function createOpenModel({ genTemp, enterScope, leaveScope, isBound }) {
       // (what derives from an Error or an Object is linked to it, or is one)
       case 'instanceof': return typeof n[2] === 'string' && isGlobal(n[2]) && (n[2] === 'Object' || n[2] === 'Function' || ERR_CLASS_NAMES.includes(n[2])) ? withLoc(call('__o_is', expr(n[1]), nativeRef(n[2])), n)
         : resolved(n[2]) ? withLoc(['instanceof', expr(n[1]), n[2]], n) : withLoc(call('__o_is', expr(n[1]), expr(n[2])), n)
-      case 'in': return withLoc(call('__o_in', typeof n[1] === 'string' && n[1][0] === '#' ? str(privateName(n[1])) : expr(n[1]), expr(n[2])), n)
+      case 'in': {
+        if (typeof n[1] === 'string' && n[1][0] === '#') return withLoc(call('__o_in', str(privateName(n[1])), expr(n[2])), n)
+        // (what a builtin's prototype gives under a name written out, asked where the links end)
+        const name = literal(n[1]), given = genTemp('given')
+        return withLoc(call('__o_in', expr(n[1]), expr(n[2]), ...(name === null ? [] : [['=>', ['()', given], ['in', str(name), given]]])), n)
+      }
       case 'typeof': return typeof n[1] === 'string' && n[1] !== 'this' ? n : each(n)
       case 'delete': {
         const target = unparen(n[1]), base = Array.isArray(target) && (target[0] === '.' || target[0] === '[]' && target.length === 3) ? unparen(target[1]) : null

@@ -537,3 +537,16 @@ export let f = () => { const v = [new Uint8Array(1), new Int8Array(1), new Uint8
   `const _P = (C) => Reflect.getPrototypeOf(C), _z = _P(class {})
 export let f = () => { class E2 extends Error {} const v = [new E2('a'), new TypeError('b'), {}]; return v.map((x) => x.constructor.name).join() }`,
 ]))
+
+// A member name written out is asked of the builtin the links end at (jzify/open-model.js `in`), a link of null ending them at none.
+const OPENED = `const _P = (C) => Reflect.getPrototypeOf(C), _z = _P(class {}); class A { m() { return 1 } } class L extends Array {} class M extends Map {}\n`
+const MEMBERS = ['toString', 'hasOwnProperty', 'valueOf', 'constructor', 'push', 'length', 'size', 'get', 'call', 'getTime', 'message', 'exec', 'subarray', 'then', 'm', 'zzz']
+const memberRows = (makes) => `export let f = () => [${makes.map((make) => `((o) => [${MEMBERS.map((k) => `'${k}' in o`).join()}].map((x) => +x).join(''))(${make})`).join()}]`
+test('open model: `in` finds what a builtin\'s prototype gives, wherever the links end at one', () => answers([
+  OPENED + memberRows(['{}', 'Object.create(null)', 'Object.create(Object.create(null))', 'Object.create({ zzz: 1 })', 'Object.setPrototypeOf([1], null)', 'Object.setPrototypeOf({}, null)', 'Object.prototype']),
+  OPENED + memberRows(['[1]', 'Object.create([1])', 'new Map()', 'new Set()', '(a) => a', 'new Date(0)', 'new Error("x")']),
+  OPENED + memberRows(['new A()', 'new L()', 'new M()', 'A', '/a/', 'new Uint8Array(2)', 'A.prototype']),
+  memberRows(['{ zzz: 1 }', '[1]', 'new Map()', '(a) => a', 'new Date(0)', 'new Error("x")', '/a/', 'new Uint8Array(2)', 'new A()']) + '\nclass A { m() { return 1 } }',
+  OPENED + `export let f = () => { const o = Object.create(null), seen = Object.create({ a: 1 }); let n = 0; for (const k of ['toString', 'a', 'constructor', 'zzz']) { if (k in o) n += 1; if (!('constructor' in o)) n += 10; if ('a' in seen) n += 100 } return n }`,
+  OPENED + `export let f = () => { const say = (g) => { try { return g() } catch (e) { return e.message } }; const v = [1, 'a', null]; return v.map((x) => say(() => 'toString' in x)) }`,
+]))

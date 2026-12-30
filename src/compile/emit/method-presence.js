@@ -126,13 +126,15 @@ export function methodReceivers(k, name) {
   return { every: false, kind: tagsHeld([...tagged, ...others]), test: (x) => isOneOf(tagged, others, x) }
 }
 
-/** Whether every value of kind `k` is an object whose prototype gives it a method `name`. */
-export const alwaysInherits = (k, name) => tagsOf(k) !== 0 && (k & (NULL_BITS | PRIMITIVE)) === 0 && (objectMethod(name) || alwaysHasMethod(k, name))
+// Object.prototype's, which every object has
+const everyObjects = (name) => name === 'constructor' || objectMethod(name)
+/** Whether every value of kind `k` is an object whose prototype gives it a member `name`. */
+export const alwaysInherits = (k, name) => tagsOf(k) !== 0 && (k & (NULL_BITS | PRIMITIVE)) === 0 && (everyObjects(name) || alwaysHasMethod(k, name))
 
 /** The test that the object the local `recv` holds is of a kind whose prototype gives it a member `name`, a method
  *  or a computed property; null where no builtin's does. */
 export function inherits(recv, name) {
-  if (objectMethod(name)) return typed(['i32.const', 1], 'i32')
+  if (everyObjects(name)) return typed(['i32.const', 1], 'i32')
   const k = kindOf(recv), may = (tag) => (bitOf(tag) & PRIMITIVE) === 0 && hasTag(k, tag)
   const tagged = TAGGED.filter(([tag]) => may(tag) && (builtinMethod(tag, name) || builtinGetter(tag, name)))
   const others = OTHERS.filter(([tag, has]) => may(tag) && (has(tag, name) || has === builtinMethod && builtinGetter(tag, name)))
