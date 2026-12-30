@@ -18,15 +18,15 @@
     },
     "buf": {
       "total": 31204,
-      "entered": 1999
+      "entered": 1989
     },
     "nest": {
       "total": 5061,
       "entered": 1698
     },
     "slice": {
-      "total": 264919,
-      "entered": 36741
+      "total": 264839,
+      "entered": 36701
     },
     "ring": {
       "total": 30840,
@@ -60,15 +60,15 @@
     },
     "buf": {
       "total": 31204,
-      "entered": 1999
+      "entered": 1989
     },
     "nest": {
       "total": 5061,
       "entered": 1698
     },
     "slice": {
-      "total": 264903,
-      "entered": 36741
+      "total": 264823,
+      "entered": 36701
     },
     "ring": {
       "total": 30840,
