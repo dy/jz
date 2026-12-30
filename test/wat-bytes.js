@@ -5,7 +5,8 @@
 // self-compile left out) and 200 programs of the test files, each at levels 0, 1, 2,
 // 3, 'size' and 'speed': all byte for byte, but for a program compiled with
 // `sourceMap`, whose bytes carry a custom section the text does not (jzWat refuses
-// the option), and one every level refuses alike. Here a sample of the corpus at the
+// the option), and one every level refuses alike. The branch hints of the speed tier are
+// such a section too, and are left out of the comparison. Here a sample of the corpus at the
 // leg's levels, and the literals and sections the text has to spell exactly.
 import test from 'tst'
 import { is, throws } from 'tst/assert.js'
@@ -30,7 +31,19 @@ const sectionApart = (a, b) => {
   }
   return 'length'
 }
-const encodes = (bytes, text, label) => is(sectionApart(bytes, watrCompile(text)), null, label)
+// The module without its branch hints, a custom section the text says nothing of (src/optimize/cold-arms.js).
+const HINTS = [...'metadata.code.branch_hint'].map((c) => c.charCodeAt(0))
+const unhinted = (bytes) => {
+  for (let p = 8; p < bytes.length;) {
+    const start = p, id = bytes[p++]
+    let n = 0, s = 0, x
+    do { x = bytes[p++]; n |= (x & 0x7f) << s; s += 7 } while (x & 0x80)
+    if (id === 0 && bytes[p] === HINTS.length && HINTS.every((c, i) => bytes[p + 1 + i] === c)) return Uint8Array.from([...bytes.subarray(0, start), ...bytes.subarray(p + n)])
+    p += n
+  }
+  return bytes
+}
+const encodes = (bytes, text, label) => is(sectionApart(unhinted(bytes), watrCompile(text)), null, label)
 
 test('wat bytes: a bench case is the encoding of its text', () => {
   // vectors (dotprod), strings (strbuild), JSON and records (json), closures (callback),

@@ -25,7 +25,8 @@ const same = (src, calls = [[0], [1], [4], [9]], what = '') => {
 // and an address's word against zero (src/ir/sentinels.js isMissing).
 const TESTS = /\(i64\.const 0x7FF80002[0]{8}\)|\(i64\.const 0x7FF80001[0]{8}\)|\(i32\.eqz\s*\(i32\.wrap_i64/g
 const copies = (src) => {
-  const f = funcWat(compile(src, { optimize: 'speed', wat: true }), 'run'), out = []
+  // (a test whose arm throws is spelled another way in the text the engine gets: optimize/cold-arms.js)
+  const f = funcWat(compile(src, { optimize: { level: 'speed', coldArms: false }, wat: true }), 'run'), out = []
   for (const m of f.matchAll(/\(loop (\$\S+\.f\d+)\n/g)) {
     let depth = 0, end = m.index
     do { const c = f[end++]; if (c === '(') depth++; else if (c === ')') depth-- } while (depth > 0)

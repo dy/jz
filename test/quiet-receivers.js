@@ -62,16 +62,18 @@ test('quiet receivers: every write that may raise a bound resets the word', () =
   const store = () => ['if', ['i32.gt_u', ['local.get', '$v'], ['local.get', '$a']], ['then', ['call', '$__esc_put', ['local.get', '$x'], ['local.get', '$r']]]]
   const body = [set('$__esc', k(-1)), set('$__base', ['local.get', '$a']), set('$__ibase', get('$__esc')), set('$__rootl', ['i64.const', 0]), set('$__esc', k(0)),
     ['if', ['i32.lt_u', ['local.get', '$a'], get('$__esc')], ['then', set('$__esc', ['local.get', '$a'])]],
-    ['if', ['i32.lt_u', ['local.get', '$a'], get('$__esc')], ['then', set('$__base', ['local.get', '$a'])], ['else', set('$__esc', ['local.get', '$a'])]], set('$other', k(1))]
+    ['if', ['i32.lt_u', ['local.get', '$a'], get('$__esc')], ['then', set('$__base', ['local.get', '$a'])], ['else', set('$__esc', ['local.get', '$a'])]], set('$other', k(1)),
+    ['if', ['i32.lt_u', ['local.get', '$a'], get('$__base')], ['then', set('$__base', ['local.get', '$a'])]]]
   const m = quietReceivers(['module', G('$__esc'), G('$__base'), G('$__ibase'), ['global', '$__rootl', ['mut', 'i64'], ['i64.const', 0]], G('$other'),
     ['func', '$__esc_put', ['param', '$v', 'f64'], ['param', '$r', 'f64'], ['nop']], ['func', '$f', ['param', '$a', 'i32'], ['param', '$v', 'i32'], ['param', '$x', 'f64'], ['param', '$r', 'f64'], ...body, store()]])
-  const f = m.find((n) => n[1] === '$f').slice(6), Q = set('$__quiet', k(-1)), T = set('$__told', k(0))
+  const f = m.find((n) => n[1] === '$f').slice(6), Q = set('$__quiet', k(-1)), T = set('$__told', k(-1))
   is(f.slice(0, 9), [body[0], Q, T, body[1], Q, body[2], Q, body[3], T], 'the flag, a mark, a floor and the last logged')
   is(f.slice(9, 11), [body[4], body[5]], 'to zero, and to the lower of the two: no reset')
   is(f[11][2], ['then', set('$__base', ['local.get', '$a']), Q], 'a mark lowered by another bound\'s test may rise')
   is(f[11][3], ['else', set('$__esc', ['local.get', '$a']), Q, T], 'the other arm of a lowering test raises')
   is(f[12], body[7], 'another global is left alone')
-  is(f[13], ['if', ['i32.lt_u', ['local.get', '$a'], get('$__quiet')], ['then', ['if', ['i32.ne', ['local.get', '$a'], get('$__told')], ['then', store()]]]], 'the store asks')
+  is(f[13][2], ['then', set('$__base', ['local.get', '$a']), Q], 'the first frame lowers the mark, and nothing is quiet from there on')
+  is(f[14], ['if', ['i32.lt_u', ['local.get', '$a'], get('$__quiet')], ['then', ['if', ['i32.ne', ['local.get', '$a'], get('$__told')], ['then', store()]]]], 'the store asks')
 })
 
 // Receivers of every age (the module's, a frame's, a loop's, a call's), stores between them, a throw past open
@@ -101,6 +103,20 @@ const step = (i) => { let a = make(i), b = pass(a), c = h; const w = [a, b]
 export let run = (n) => { for (let i = 0; i < n; i++) { const a = step(i); if (i % 3 === ${r(3)}) h = a; if (i % 7 === 6) { g = new N(i); keep[i % 3] = a }; work(i) }
   return (sum + cut(h, 8) + cut(keep[0], 5) * 7 + cut(keep[2], 5) * 11) % 1000003 }`
 }
+test('quiet receivers: a function is a receiver at no address', () => {
+  // (a function that holds nothing of a frame is a value of address zero, and two of them are two receivers of one)
+  const src = `const f = (o) => o.v, g = (o) => o.v * 2
+f.last = null; f.n = 0; g.last = null
+export const keep = [f, g]
+const put = (o) => { f.last = o; f.n++; g.last = { v: o.v + 1, by: o }; return o.v }
+export let run = (n) => { let s = 0
+  for (let i = 0; i < n; i++) { s += put({ v: i, by: null }); const t = []; for (let j = 0; j < 30; j++) t.push({ v: j + i }); s += t[29].v + f.last.v + g.last.by.v + g.last.v }
+  return s + ':' + f.n + ':' + f.last.v + ':' + g.last.by.v }`
+  const { exports: f, checks } = asked(src), js = oracle(src)
+  ok(checks > 0, 'a store asks the word')
+  for (const n of [4, 1, 200]) is(f.run(n), js.run(n), `${n} rounds`)
+})
+
 test('quiet receivers: receivers and values of every age, by the hosts\' answers', () => {
   const wrong = []
   let calls = 0

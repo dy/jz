@@ -938,6 +938,9 @@ const bytes = new Uint8Array([3, 200, 5, 250, 1, 9, 100, 2])
   }
 })
 
+// (a test for a missing value is spelled as an index's is where an arm that throws stands last: optimize/cold-arms.js)
+const PLAIN = { level: 'speed', coldArms: false }
+
 // A test of a counter's bit field, `(i & 7) === 0`, leaves the counter on each arm the least and the
 // greatest values of its hull that come out so: bench/threescene's `(i & 7) === 0 ? root : world[i - 1]`
 // reads `world[i - 1]` with `i` at 1 or more, inside the array, and its loop needs no copy for a
@@ -964,7 +967,7 @@ const root = { x: -1 }
   for (const [name, body, tested] of rows) {
     const src = `${head}export const f = () => { ${body} }`
     for (const optimize of levels(0, 2, 3, 'size', 'speed')) agree(src, 'f', [], { optimize }, `${name} at ${optimize}`)
-    if (!belowOpt(2)) is(/i32\.(?:lt|ge)_u/.test(funcWat(wat(src, { optimize: 'speed' }), 'f')), tested, `${name}: ${tested ? 'tested' : 'no test'} at speed`)
+    if (!belowOpt(2)) is(/i32\.(?:lt|ge)_u/.test(funcWat(wat(src, { optimize: PLAIN }), 'f')), tested, `${name}: ${tested ? 'tested' : 'no test'} at speed`)
   }
 })
 
@@ -1125,7 +1128,7 @@ export const wholeSum = () => { let s = 0; for (let i = 0; i < N; i++) s += wf[i
     }
   if (belowOpt(2)) return
   // (the calls a function makes inside its loops, by name)
-  const text = wat(head, { optimize: 'speed' })
+  const text = wat(head, { optimize: PLAIN })
   const inLoops = (name) => {
     const out = [], go = (n, looped) => { if (!Array.isArray(n)) return; if (n[0] === 'call' && looped) out.push(n[1]); for (const c of n) go(c, looped || n[0] === 'loop') }
     go(parseWat(funcWat(text, name)), false)

@@ -21,7 +21,9 @@
  * One receiver older than the frames is quiet too: the one the log took last (`__rootl`), while
  * the flag stands at it or below. A scheduler made before the loop that runs it stores the task
  * it runs a hundred thousand times a pass; its address is kept beside (`__told`), and asked past
- * the first question. A write that may raise the flag, or of the log's last, clears it.
+ * the first question. A write that may raise the flag, or of the log's last, leaves all ones there, the address of
+ * nothing. Zero is the address of every function that holds nothing of a frame: one of them told says nothing of
+ * another, so it is never kept.
  *
  * `checked` (JZ_DEBUG_INVARIANTS): a store that does not call asks the bounds themselves, and
  * traps where the word was wrong.
@@ -35,7 +37,7 @@ import { cloneNode } from '../ast.js'
 
 const isArr = Array.isArray
 const QUIET = '$__quiet', TOLD = '$__told', ESC = '$__esc', BASE = '$__base', ROOT = '$__rootl', PUTS = new Set(['$__esc_put', '$__esc_put_elem'])
-const get = (g) => ['global.get', g], top = () => ['i32.const', -1]
+const get = (g) => ['global.get', g], zero = () => ['i32.const', 0], top = () => ['i32.const', -1]
 const same = (a, b) => a === b || isArr(a) && isArr(b) && a.length === b.length && a.every((x, i) => same(x, b[i]))
 const some = (n, f) => isArr(n) && (f(n) || n.some((c, i) => i > 0 && some(c, f)))
 const writes = (n) => n[0] === 'local.tee' || n[0] === 'call'
@@ -49,9 +51,10 @@ const receiver = (n) => {
   return asks[0] === 'i32.gt_u' ? asks[2] : asks[0] === 'i32.lt_u' ? asks[1] : null
 }
 
-/** Whether the write `n` of a bound, in the arm of the condition `test`, only lowers it: to zero, or `if (v < g) g = v`. */
-const lowers = (n, test) => isArr(n[2]) && n[2][0] === 'i32.const' && +n[2][1] === 0 ||
-  isArr(test) && test[0] === 'i32.lt_u' && same(test[1], n[2]) && same(test[2], get(n[1]))
+/** Whether the write `n` of a bound, in the arm of the condition `test`, only lowers it: to zero, or `if (v < g) g = v`.
+ *  The outermost frame's mark never does: all ones, it says that no frame is open, and everything was quiet. */
+const lowers = (n, test) => n[1] !== BASE && (isArr(n[2]) && n[2][0] === 'i32.const' && +n[2][1] === 0 ||
+  isArr(test) && test[0] === 'i32.lt_u' && same(test[1], n[2]) && same(test[2], get(n[1])))
 
 /** The call of the question `n`. */
 const callOf = (n) => n[0] === 'if' ? callOf(n[2][1]) : n
@@ -83,20 +86,20 @@ export function quietReceivers(ast, checked = false) {
       const c = n[i]
       if (!isArr(c)) continue
       if (c[0] === 'global.set' && (bounds.includes(c[1]) && !lowers(c, test) || log && c[1] === ROOT)) n.splice(i + 1, 0,
-        ...c[1] === ROOT ? [] : [['global.set', QUIET, top()]], ...log && (c[1] === ROOT || c[1] === ESC) ? [['global.set', TOLD, ['i32.const', 0]]] : [])
+        ...c[1] === ROOT ? [] : [['global.set', QUIET, top()]], ...log && (c[1] === ROOT || c[1] === ESC) ? [['global.set', TOLD, top()]] : [])
       raise(c, c[0] === 'then' ? n[i - 1] : null)
     }
   }
   // The call reads the bounds again: nothing told while no frame is open, else the greatest of them.
   const q = '$__q', box = () => ['i64.reinterpret_f64', ['local.get', '$r']], at32 = () => ['i32.wrap_i64', box()]
-  const told = () => ['if', ['i32.and', ['i64.eq', box(), get(ROOT)], ['i32.ge_u', at32(), get(ESC)]], ['then', ['global.set', TOLD, at32()]]]
+  const told = () => ['if', ['i32.and', ['i32.ne', at32(), zero()], ['i32.and', ['i64.eq', box(), get(ROOT)], ['i32.ge_u', at32(), get(ESC)]]], ['then', ['global.set', TOLD, at32()]]]
   const greatest = () => bounds.slice(1).map((g) => ['local.set', q, ['select', get(g), ['local.get', q], ['i32.gt_u', get(g), ['local.get', q]]]])
   for (const f of funcs) {
     raise(f, null)
     if (!PUTS.has(f[1])) continue
     const body = f.findIndex((c, i) => i > 1 && isArr(c) && c[0] !== 'export' && c[0] !== 'type' && c[0] !== 'param' && c[0] !== 'result' && c[0] !== 'local')
     f.splice(body, 0, ['local', q, 'i32'],
-      ['if', ['i32.eq', get(BASE), top()], ['then', ['global.set', QUIET, ['i32.const', 0]], ['return']]],
+      ['if', ['i32.eq', get(BASE), top()], ['then', ['global.set', QUIET, zero()], ['return']]],
       ['local.set', q, get(ESC)], ...greatest(), ['global.set', QUIET, ['local.get', q]], ...log ? [told()] : [])
   }
   // (nothing told while no frame is open; else the flag at the receiver or below, and it the log's last or above both marks)
@@ -106,6 +109,6 @@ export function quietReceivers(ast, checked = false) {
       ['i32.and', ['i32.ge_u', at32(), get(ESC)], log ? ['i32.or', ['i64.eq', box(), get(ROOT)], under] : under]]], ['then', ['unreachable']]]])
   }
   const at = ast.findIndex((n) => isArr(n) && n[0] === 'global')
-  ast.splice(at, 0, ['global', QUIET, ['mut', 'i32'], top()], ...log ? [['global', TOLD, ['mut', 'i32'], ['i32.const', 0]]] : [])
+  ast.splice(at, 0, ['global', QUIET, ['mut', 'i32'], top()], ...log ? [['global', TOLD, ['mut', 'i32'], top()]] : [])
   return ast
 }
