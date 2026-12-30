@@ -991,6 +991,8 @@ const codec = (mem, src) => {
         const d = S.objProps(p, which)
         if (d) for (const [key, value] of pairs(forward(dv(), offset(d)), 7, fnOf)) obj[key] = value
       }
+      // (a name or a message that is not its own is its class's, module/core/error-object.js)
+      if (cls && S.asked) for (const k of ['name', 'message']) if (obj[k] === undefined) obj[k] = S.asked(0, p, k)
       if (cls) obj = hostError(cls, obj, keys)
       fnOf?.owners?.set(obj, p)
       if (fnOf && S.fns !== fns && off >= S.above) { S.held = true; pinAt(blockEnd(m, off)) }

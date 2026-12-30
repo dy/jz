@@ -35,6 +35,7 @@ import { ssoBitI64Hex, sliceBitI64Hex, hcacheBitI64Hex, ptrNanHex, encodePtrHi, 
 import { errorCodeLiteral, ERR } from '../err-codes.js'
 import { throwCodeName } from './core/error-object.js'
 import { stringBytes, stringHash } from '../src/string-data.js'
+import { openObjects } from '../src/compile/emit/open-objects.js'
 import { registerUri } from './string/uri.js'
 import { symbolFork } from './symbol.js'
 import { convertsWat } from './number.js'
@@ -280,7 +281,7 @@ export default (ctx) => {
     __str_encode_into: ['__utf8_encode', '__byte_length', '__typed_data', '__ptr_type', '__ptr_aux'],
     __key_eq: ['__str_eq'],
     __to_key: ['__is_symbol', '__to_str'],
-    __err_str: ['__to_str', '__str_length', '__str_concat_fresh'],
+    __err_str: () => ['__to_str', '__str_length', '__str_concat_fresh', ...(openObjects() ? ['__held_value'] : [])],
     __to_str: () => [...(errorSids().length ? ['__err_str'] : []), ...(ctx.schema.regexSids.size ? ['__is_regexp', '__regex_string'] : []), '__ftoa', '__static_str', '__str_join', '__mkptr',
       ...(ctx.module.required.has('date') && ctx.schema.dateSid != null ? ['__ptr_aux', '__date_to_string'] : []),
       ...(symbolsMade() ? ['__is_symbol', symbolToStringThrow()] : [])],
@@ -1174,14 +1175,16 @@ export default (ctx) => {
   // the literal or the constructor); any other program has no BigInt to print
   // and links no formatter.
   // An Error's text is its own (Error.prototype.toString, ECMA-262 20.5.3.4): the
-  // name, `: ` and the message, either alone beside an empty one.
+  // name, `: ` and the message, either alone beside an empty one, each read as a member is: an accessor's getter
+  // answers, and in the open model the prototypes of its class.
   const text = (s) => print(asI64(ctx.core.emit['str'](s)))
   const given = (v, other) => `(if (result i64) (i64.eq ${v} (i64.const ${UNDEF_NAN})) (then ${text(other)}) (else (call $__to_str ${v})))`
+  const member = (v, key) => openObjects() ? `(call $__held_value (local.get $e) ${text(key)} ${v})` : v
   wat('__err_str', () => `(func $__err_str (param $e i64) (result i64)
     (local $m i64) (local $n i64) (local $o i32)
     (local.set $o (i32.wrap_i64 (i64.and (local.get $e) (i64.const ${LAYOUT.OFFSET_MASK}))))
-    (local.set $m (i64.load (local.get $o)))
-    (local.set $n (i64.load offset=8 (local.get $o)))
+    (local.set $m ${member('(i64.load (local.get $o))', 'message')})
+    (local.set $n ${member('(i64.load offset=8 (local.get $o))', 'name')})
     (local.set $n ${given('(local.get $n)', 'Error')})
     (local.set $m ${given('(local.get $m)', '')})
     (if (i32.eqz (call $__str_length (local.get $n))) (then (return (local.get $m))))

@@ -63,6 +63,11 @@ export let __o_given = (name, k, v, inherited) => {
   if (typeof v === 'function') unlisted(v, 'name', k)
   unlisted(inherited ? n.proto : n.ctor, k, v)
 }
+/** \`Error.prototype.toString\` (ECMA-262 20.5.3.4) */
+export let __o_error_text = function () {
+  const n = this.name, m = this.message, name = n === undefined ? 'Error' : String(n), text = m === undefined ? '' : String(m)
+  return name === '' ? text : text === '' ? name : name + ': ' + text
+}
 // the elements of \`made\` in an array \`C\` makes, handed \`args\`
 const filled = (C, args, made) => {
   const out = __o_make(C, args, C)
@@ -113,6 +118,9 @@ const nativeOf = (o) => {
   return n
 }
 
+// \`p\` as one that others inherit from: an Error names its own prototype, where a walk up the links goes on
+const above = (p) => { if (p instanceof Error && linked(p) === undefined) hide(p, '@@up', nativeOf(p).proto); return p }
+
 /** \`Object.getPrototypeOf(o)\` */
 export let __o_proto = (o) => {
   if (o === undefined || o === null) throw new TypeError('Cannot convert undefined or null to object')
@@ -125,7 +133,7 @@ export let __o_proto = (o) => {
 export let __o_setproto = (o, p) => {
   if (o === undefined || o === null) throw new TypeError('Object.setPrototypeOf called on null or undefined')
   if (p !== null && !isObject(p)) throw new TypeError('Object prototype may only be an Object or null: ' + String(p))
-  if (isObject(o)) hide(o, '@@up', p)
+  if (isObject(o)) hide(o, '@@up', above(p))
   return o
 }
 /** \`Reflect.setPrototypeOf(o, p)\` */
@@ -136,7 +144,7 @@ export let __o_trace = (o) => { if (__o_own(o, 'stack') === undefined) unlisted(
 export let __o_create = (p, properties) => {
   if (p !== null && !isObject(p)) throw new TypeError('Object prototype may only be an Object or null: ' + String(p))
   const o = {}
-  hide(o, '@@up', p)
+  hide(o, '@@up', above(p))
   return properties === undefined ? o : __o_defines(o, properties)
 }
 /** \`Object.defineProperties(o, properties)\` */
@@ -173,7 +181,7 @@ export let __o_replace = (F, P) => {
   if (typeof F !== 'function') { F.prototype = P; return P }
   const kind = __o_own(F, '@@kind')
   if (kind === 1 || kind === 2 || kind === 4) throw new TypeError("Cannot assign to read only property 'prototype' of function '" + __o_own(F, 'name') + "'")
-  unlisted(F, 'prototype', P)
+  unlisted(F, 'prototype', above(P))
   return P
 }
 
@@ -245,7 +253,11 @@ export let __o_make = (F, args, target) => {
     if (__is_host(F)) return new F(...args)
     if (typeof F !== 'function') throw new TypeError(String(F) + ' is not a constructor')
     const made = __o_own(F, '@@native').make.apply(target, args)
-    if (target !== F && isObject(made)) hide(made, '@@up', __o_prototype(target))
+    if (target !== F && isObject(made)) {
+      hide(made, '@@up', __o_prototype(target))
+      // (what an Error has of its own is the message it is given: its name, and the message of none, are its class's, 20.5.1.1)
+      if (made instanceof Error) { delete made.name; if (args[0] === undefined) delete made.message }
+    }
     return made
   }
   const t = receiver(kind, target)
@@ -300,7 +312,7 @@ export let __o_spread = (o, from) => { if (from !== undefined && from !== null) 
 /** Several of them, each by its name, its getter and its setter. */
 export let __o_accessors = (o, parts) => { for (let i = 0; i < parts.length; i += 3) __o_listed(o, parts[i], parts[i + 1], parts[i + 2]); return o }
 /** An object literal that names its prototype: \`{ __proto__: p }\` */
-export let __o_literal = (o, p) => { if (p === null || isObject(p)) hide(o, '@@up', p); return o }
+export let __o_literal = (o, p) => { if (p === null || isObject(p)) hide(o, '@@up', above(p)); return o }
 /** A field, defined on the instance past any setter; a private one, which nothing lists. */
 export let __o_field = (o, k, v) => { Object.defineProperty(o, __opaque(k), { value: __opaque(v), enumerable: true }) }
 export let __o_private = (o, k, v) => unlisted(o, k, v)

@@ -362,6 +362,40 @@ export let f = () => { const L = mk(Map), t = (x) => { try { new L(x); return 'n
 export let f = () => { const o = {}, W = map(WeakMap, 'set'), V = set(WeakSet, 'add'); return [new W([[o, 1]]).get(o), new V([o]).has(o), new (map(Map, 's' + 'et'))([[1, 1]]).get(1)] }`,
 ]))
 
+// An Error has a message of its own where it is given one, and no name (20.5.1.1): the rest is what its class's prototypes hold as the read is made.
+const GIVE = 'const give = (C, k, v) => { C.prototype[k] = v }; '
+test('open model: the name and the message of an Error are those of its class', () => answers([
+  `class A extends Error {} class B extends A {} ${GIVE}
+export let f = () => { give(A, 'name', 'A'); const b = new B('q'), out = [b.name, b + '']; give(B, 'name', 'B'); return [...out, b.name, String(b), new A('r') + '', new Error('s') + ''] }`,
+  `class A extends Error {} ${GIVE}
+export let f = () => { give(A, 'message', 'none'); return [new A().message, new A(undefined) + '', new A('') + '', new A(null).message, new A('own') + ''] }`,
+  `class A extends Error {} ${GIVE}
+export let f = () => { const e = new A('x'), none = new A(); give(A, 'name', 'late'); const was = e.name; e.name = 'own'; give(A, 'name', 'later')
+  return [was, e.name, e + '', Object.hasOwn(none, 'name'), Object.hasOwn(none, 'message'), Object.hasOwn(e, 'message'), 'name' in none, Object.keys(none).length] }`,
+  `class A extends Error { constructor(m, c) { super(m); this.code = c; this.name = this.constructor.name } } class B extends A {} ${GIVE}
+export let f = () => { give(B, 'extra', 4); const e = new B('m', 7); return [e.name, e.message, e.code, e.extra, e + ''] }`,
+  `class A extends Error { get name() { return 'G' + this.code } get message() { return 'M' + this.code } constructor() { super(); this.code = 3 } } ${GIVE}
+export let f = () => { give(A, 'extra', 4); const e = new A(); return [e.name, e.message, e + '', e.extra] }`,
+  `class A extends Error {} class T extends TypeError {} for (const [C, n] of [[A, 'A'], [T, 'T']]) C.prototype.name = n
+export let f = () => { const out = []; for (const C of [A, T, RangeError]) try { throw new C('z', { cause: 1 }) } catch (e) { out.push(e.name, e.message, e.cause, e + '', e instanceof TypeError) } return out }`,
+  // to the host, thrown
+  `class A extends Error {} ${GIVE} export let f = () => { give(A, 'name', 'A'); throw new A('q') }`,
+  `class A extends Error {} ${GIVE} export let f = () => { give(A, 'message', 'none'); throw new A() }`,
+  // what inherits from an Error and is none: `Error.prototype.toString` is on the prototype it is made from (20.5.3.4)
+  `const inherits = (C, B) => { C.prototype = Object.create(B.prototype); C.prototype.constructor = C }
+function A(m) { this.message = m } inherits(A, Error); A.prototype.name = 'A'
+export let f = () => { const e = new A('m'), none = new A(''); return [e + '', e.toString(), none + '', e.name, e instanceof Error] }`,
+  `function A(m) { this.message = m } A.prototype = Object.create(Error.prototype); ${GIVE}
+export let f = () => { const plain = new A('p') + ''; give(A, 'name', ''); return [plain, new A('m') + ''] }`,
+  // an Error that others inherit from has a prototype of its own
+  `function A(m) { this.message = m } A.prototype = new Error(); A.prototype.name = 'A'; function T(m) { this.message = m } T.prototype = new TypeError
+export let f = () => { const e = new A('x'), t = new T('y'); return [e + '', e.toString(), e instanceof Error, e instanceof A, t + '', t.name, t instanceof TypeError, t instanceof RangeError] }`,
+  `const _P = (C) => Reflect.getPrototypeOf(C), _z = _P(class {}), base = new Error('b'), o = Object.create(base), q = { message: 'm' }; Object.setPrototypeOf(q, Error.prototype)
+export let f = () => [o.message, o.name, o instanceof Error, Object.hasOwn(o, 'message'), q.name, q instanceof Error, q + '']`,
+  `const _P = (C) => Reflect.getPrototypeOf(C), _z = _P(class {}); class A extends TypeError {}
+export let f = () => { const out = []; for (const C of [Error, TypeError, RangeError, A]) { const e = new C('m' + out.length), o = Object.create(Object.create(e)); out.push(o.name, o.message, o + '', o instanceof C, o instanceof RangeError, Object.keys(e).length) } return out }`,
+]))
+
 test('open model: a private name is of the objects its class made', () => answers([
   `const _P = (C) => Reflect.getPrototypeOf(C), _z = _P(class {});
 class A { #x = 1; static r(o) { try { return o.#x } catch (e) { return e.message } } static w(o) { try { o.#x = 2; return 'w' + o.#x } catch (e) { return e.message } } static i(o) { return #x in o } static q(o) { return o?.#x } }

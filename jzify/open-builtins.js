@@ -11,6 +11,7 @@
  *
  * @module jzify/open-builtins
  */
+import { ERR_CLASS_NAMES } from '../err-codes.js'
 import { TYPED_CTORS } from '../src/std/typed.js'
 
 const str = (s) => [null, s]
@@ -58,8 +59,9 @@ const staticOf = (name, m) => {
   return fn(takes, call(member, ...names.slice(0, takes)))
 }
 
-/** What the modules of a program hold and ask, over all of them; `mixed`: a class's base may be any builtin held (`(B) => class extends B`). */
-export const openBuiltins = () => ({ held: new Set(), derived: new Set(), mixed: false, asked: new Set(), given: new Set() })
+/** What the modules of a program hold and ask, over all of them; `mixed`: a class's base may be any builtin held (`(B) => class extends B`);
+ *  `linked`: those whose prototype it reads, for an object to inherit from. */
+export const openBuiltins = () => ({ held: new Set(), derived: new Set(), linked: new Set(), mixed: false, asked: new Set(), given: new Set() })
 
 /**
  * The statements that give the builtins held what is asked of them, where nothing has yet.
@@ -68,7 +70,7 @@ export const openBuiltins = () => ({ held: new Set(), derived: new Set(), mixed:
  * @param {(name: string, m: string) => any} borrowed  a method of a builtin's prototype as a value
  * @param {(m: string) => void} stores  a member of the name may be an object's own
  */
-export const givenMembers = ({ held, derived, mixed, asked, given }, served, borrowed, stores) => {
+export const givenMembers = ({ held, derived, linked, mixed, asked, given }, served, borrowed, stores) => {
   const out = []
   const give = (name, m, value, inherited) => {
     const key = `${name} ${m} ${inherited}`
@@ -80,5 +82,7 @@ export const givenMembers = ({ held, derived, mixed, asked, given }, served, bor
   for (const name of new Set([...held, ...derived])) for (const m of asked) give(name, m, served[name]?.[m] ?? staticOf(name, m), 0)
   for (const name of mixed ? new Set([...held, ...derived]) : derived) if (isArrays(name)) for (const [m, how] of Object.entries(name === 'Array' ? SPECIES.Array : SPECIES.typed))
     if (asked.has(m)) give(name, m, call('__o_species', borrowed(name, m), [null, how]), 1)
+  // (what a class makes is an Error, whose text the runtime gives: an object that only inherits from one finds it on the prototype)
+  if (ERR_CLASS_NAMES.some(name => held.has(name) || linked.has(name))) give('Error', 'toString', '__o_error_text', 1)
   return out
 }

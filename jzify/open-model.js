@@ -39,6 +39,8 @@ const unparen = (n) => { while (Array.isArray(n) && n[0] === '()' && n.length ==
 const argsOf = (a) => a == null ? [] : Array.isArray(a) && a[0] === ',' ? a.slice(1) : [a]
 const isFn = (n) => Array.isArray(n) && (n[0] === 'function' || n[0] === 'function*')
 const isClass = (n) => Array.isArray(n) && n[0] === 'class'
+/** The error class `n` makes one of, null for none. */
+const errorMade = (n) => { n = unparen(n); if (!Array.isArray(n) || n[0] !== 'new') return null; const C = Array.isArray(n[1]) && n[1][0] === '()' ? n[1][1] : n[1]; return ERR_CLASS_NAMES.includes(C) ? C : null }
 const literal = (n) => Array.isArray(n) && n[0] == null && typeof n[1] === 'string' ? n[1] : null
 
 // ── The builtin constructors a program may hold ──────────────────────────────
@@ -358,7 +360,7 @@ export function createOpenModel({ genTemp, enterScope, leaveScope, isBound }) {
     if (typeof base === 'string' && isGlobal(base)) {
       const served = SERVED[base]?.[prop]
       if (served) return served
-      if (prop === 'prototype' && heldBuiltin(base)) { builtins.derived.add(base); return call('__o_prototype', nativeRef(base)) }
+      if (prop === 'prototype' && heldBuiltin(base)) { builtins.derived.add(base); builtins.linked.add(base); return call('__o_prototype', nativeRef(base)) }
       if ((prop === 'call' || prop === 'apply' || prop === 'bind') && heldBuiltin(base)) return withLoc(['.', nativeRef(base), prop], n)
       return n   // (a builtin's own member, by the name the compiler resolves)
     }
@@ -492,7 +494,11 @@ export function createOpenModel({ genTemp, enterScope, leaveScope, isBound }) {
     if (MUTATE_OPS.has(op)) {
       const to = n[1], t = unparen(to)
       if (op === '=' && Array.isArray(t) && t[0] === '.' && t[2] === '__proto__') return withLoc(call('__o_setproto', expr(t[1]), expr(n[2])), n)
-      if (op === '=' && isProtoOf(t)) return withLoc(call('__o_replace', expr(t[1]), expr(n[2])), n)
+      if (op === '=' && isProtoOf(t)) {
+        const made = errorMade(n[2])
+        if (made && isGlobal(made)) { builtins.linked.add(made); nativeRef(made) }
+        return withLoc(call('__o_replace', expr(t[1]), expr(n[2])), n)
+      }
       return withLoc([op, place(to), ...n.length > 2 ? [op === '=' ? valueFor(to, n[2]) : expr(n[2])] : [], ...n.slice(3)], n)
     }
     return each(n)
