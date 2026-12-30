@@ -1,6 +1,6 @@
 import { walkAst } from '../../ast.js'
 import { f32Const } from '../float32.js'
-import { readStep } from './addr-model.js'
+import { isLocalGet, readStep } from './addr-model.js'
 import { accessWidth } from './alias.js'
 import { PURE, SPLAT } from './hoist-splats.js'
 import { LOAD_OPS, STORE_OPS } from './lane-tables.js'
@@ -108,6 +108,9 @@ export const BITS = '$__bits'
 const bitsIn = (n) => { const arm = n[2], loop = n.length === 3 && isArr(arm) && arm[0] === 'then' && arm.length === 2 ? arm[1] : null; return loop?.[0] === 'loop' && typeof loop[1] === 'string' && loop[1].startsWith(BITS) ? loop : null }
 /** Whether a branch asks for a strip's every pass at once: the arm runs where one of them takes it. */
 const asksAll = (n) => isArr(n) && (/_true$/.test(n[0]) || n[0] === 'i32.eqz' && asksAll(n[1]))
+const ORDER = /^[if](?:32|64)\.[lg][te](?:_[su])?$/
+/** The writes of each local under `n`, counted into `into`. */
+const counted = (n, into) => { walkAst(n, { enter: c => { if (c[0] === 'local.set' || c[0] === 'local.tee') into.set(c[1], (into.get(c[1]) ?? 0) + 1) } }) }
 /**
  * The cycles of the ops of `nodes`, an expression the pass has the value of counted once, over data
  * whose passes take the dearer arm of an `if` as `often` as that, `lanes` of them at a time (an arm of a strip
@@ -141,14 +144,26 @@ function cycles(nodes, often, lanes, by, bare = false) {
   }
   // (what reads nothing the pass sets is made ahead of it, by the loop as written and by its strips)
   let still = false
-  const writes = new Set(), calm = new Set()
+  const writes = new Map(), calm = new Set()
   for (const n of nodes) {
-    walkAst(n, { enter: c => { if (c[0] === 'local.set' || c[0] === 'local.tee') writes.add(c[1]) } })
+    counted(n, writes)
     const step = readStep(n)
     if (step?.by) calm.add(step.name)
   }
   const stays = (n) => !isArr(n) || (n[0] === 'local.get' ? !writes.has(n[1]) || calm.has(n[1]) : CALM.test(n[0]) && (n[0] !== 'call' || own(CALLS, n[1]) != null) && n.every(stays))
   const stands = (n) => !isArr(n) || (n[0] === 'local.get' ? !writes.has(n[1]) && !by.has(n[1]) : (PURE.test(n[0]) || SPLAT.test(n[0])) && n.every(stands))
+  // A branch that keeps the best yet (`if (x > m) m = x`): what it asks is what it set last, so the next that beats it
+  // is rare, or every pass does (a maximum over 1,024 Numbers in any order takes it some 7 times). A core foretells it.
+  const best = (n) => {
+    const own = new Map(), arm = (c) => isArr(c) && (c[0] === 'then' || c[0] === 'else')
+    for (const c of n) if (arm(c)) counted(c, own)
+    // (set in an arm alone, or to what the choice leaves where an arm leaves it as it was: `m = x > m ? x : m`)
+    const left = (name) => { const v = nodes.find(s => s[0] === 'local.set' && s[1] === name)?.[2]
+      return v === n ? n.some(c => arm(c) && isLocalGet(c[1], name)) : isLocalGet(v) && own.has(v[1]) && n.some(c => arm(c) && c.some(x => x[0] === 'local.set' && x[1] === v[1] && isLocalGet(x[2], name))) }
+    const keeps = (name) => own.has(name) ? own.get(name) === writes.get(name) : writes.get(name) === 1 && left(name)
+    const kept = (c) => isArr(c) && (ORDER.test(c[0]) ? [c[1], c[2]].some(x => isLocalGet(x) && keeps(x[1])) : !c[0].includes('.load') && c.some(kept))
+    return n.some(c => isArr(c) && !arm(c) && kept(c))
+  }
   const visit = (n) => {
     if (!by || still || !isArr(n) || n[0] === 'local.get' || !stands(n)) return op(n)
     const at = [int, lane, all, spent]
@@ -189,7 +204,7 @@ function cycles(nodes, often, lanes, by, bare = false) {
       }
       let far = missArm(n, tests)
       for (const c of n) if (isArr(c) && c[0] !== 'then' && c[0] !== 'else') { visit(c); far ??= farArm(c) }
-      const foretold = n.every(c => !isArr(c) || c[0] === 'then' || c[0] === 'else' || stays(c))
+      const foretold = n.every(c => !isArr(c) || c[0] === 'then' || c[0] === 'else' || stays(c)) || best(n)
       const every = n.filter(c => isArr(c) && (c[0] === 'then' || c[0] === 'else' && c.length > 1)), sides = every.filter(c => !rare.has(c) && c[0] !== far && !c.some(x => x.cold === true))
       // (a branch every pass takes alike)
       if (sides.length < every.length || far === 'else' && every.length === 1) {
@@ -303,7 +318,8 @@ export function passCost(r, scalarLoop) {
 }
 
 // The cycles an op keeps its reader waiting: 3 for a float's or a load, more for a division, 1 for an integer's.
-const LATENCY = { mul: 3, div: 7, div_s: 7, div_u: 7, rem_s: 7, rem_u: 7, sqrt: 7 }
+// (the greater of two by `<`, the lesser: a comparison and a choice on arm64, 4 cycles there and on Intel's cores)
+const LATENCY = { mul: 3, div: 7, div_s: 7, div_u: 7, rem_s: 7, rem_u: 7, sqrt: 7, pmax: 4, pmin: 4 }
 const latencyOf = (op) => {
   const name = op.slice(op.indexOf('.') + 1)
   return own(LATENCY, name) ?? (op[0] === 'f' || name.startsWith('load') ? 3 : 1)
