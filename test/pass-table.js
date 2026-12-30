@@ -37,7 +37,7 @@ test('pass table: a step out of its order fails the check', () => {
   ok(faults(moved('loopRewinds', at('quietCopies')), `takes 'quietLoops'`).length, 'the quiet loops before they are asked')
   // first and last of a stage
   ok(faults(moved('holdWordNumbers', at('nanCanon')), `'holdWordNumbers' runs first`).length, 'a pass ahead of the marks\' reader')
-  ok(faults(moved('hoistVectorConsts', at('splitFuncs')), `'hoistVectorConsts' runs last`).length, 'a pass after the last tail step')
+  ok(faults(moved('coldArms', at('splitFuncs')), `'coldArms' runs last`).length, 'a pass after the last tail step')
   // a mark dropped before its reader
   const table = PASSES.map(e => e.id === 'nanCanon' ? { ...e, drops: ['dvProp'] } : e)
   ok(faults(table, `'nanCanon' drops the mark 'dvProp' before 'devirtSchemaReads'`).length === 0, 'a reader that lists the mark as lost acts on those left')

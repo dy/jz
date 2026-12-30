@@ -214,7 +214,8 @@ export function snapshotInit(module, watrCompile, binary = false) {
 }
 
 // Encode changed declarations/data with function signatures only; reuse the
-// already encoded bodies. Keeping the probe's type section also preserves type
+// already encoded bodies, with the hints of their arms (optimize/cold-arms.js: none of the
+// spent start, whose index is gone). Keeping the probe's type section also preserves type
 // indices embedded in those bodies (including implicit multi-value block types).
 // At most two unused getter signatures remain; all getter functions/exports go.
 function bakeBinary(module, probe, compile) {
@@ -258,6 +259,8 @@ function bakeBinary(module, probe, compile) {
         const dataCount = u32(module.filter(n => Array.isArray(n) && n[0] === 'data').length)
         chunks.push(new Uint8Array([12, ...u32(dataCount.length), ...dataCount]))
       }
+      // (what is said of the bodies goes with them, before them)
+      for (const o of original) if (o.id === 0 && saysOfCode(probe, o.body)) chunks.push(probe.subarray(o.start, o.end))
       chunks.push(new Uint8Array([10, ...size, ...count]), probe.subarray(first, end))
     }
     else chunks.push(patch.subarray(s.start, s.end))
@@ -266,6 +269,14 @@ function bakeBinary(module, probe, compile) {
   let p = 0
   for (const c of chunks) { bytes.set(c, p); p += c.length }
   return bytes
+}
+
+/** Whether the custom section whose body starts at `p` holds the code's metadata (`metadata.code.…`). */
+const SAYS = 'metadata.code.'
+const saysOfCode = (bytes, p) => {
+  const at = readU32(bytes, p).end
+  for (let i = 0; i < SAYS.length; i++) if (bytes[at + i] !== SAYS.charCodeAt(i)) return false
+  return true
 }
 
 function readU32(bytes, p) {

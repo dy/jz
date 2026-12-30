@@ -413,7 +413,7 @@
   "rec/spreadOpen/step/2": {"simd":"lost","calls":19,"ops":219709},
   "rec/spreadOpen/step/speed": {"simd":"lost","calls":56,"ops":1340744},
   "rec/spreadOpen/advance/2": {"simd":"lost","calls":17,"ops":264050},
-  "rec/spreadOpen/advance/speed": {"simd":"lost","calls":23,"ops":290930},
+  "rec/spreadOpen/advance/speed": {"simd":"lost","calls":23,"ops":291442},
   "rec/spreadOpen/renew/2": {"simd":"lost","calls":42,"ops":1029070,"mem":77736},
   "rec/spreadOpen/renew/speed": {"simd":"lost","calls":42,"ops":1190460,"mem":135000,"tier":{"mem":57264}},
   "rec/spreadOpen/sum/2": {"calls":3,"ops":34304},
@@ -469,7 +469,7 @@
   "rec/nullable/advance/2": {"simd":"lost"},
   "rec/nullable/advance/speed": {"simd":"lost","ops":256},
   "rec/nullable/renew/2": {"simd":"lost","calls":4,"ops":100001},
-  "rec/nullable/renew/speed": {"simd":"lost","calls":3,"ops":92069},
+  "rec/nullable/renew/speed": {"simd":"lost","calls":3,"ops":92583},
   "rec/soa/step/2": {"calls":5,"ops":13504},
   "rec/soa/step/speed": {"calls":5,"ops":12670},
   "key-int/getOr/count/2": {"calls":7},
@@ -577,6 +577,6 @@
   "link/list/step/2": {"simd":"lost"},
   "link/list/step/speed": {"simd":"lost"},
   "link/list/sum/2": {"ops":2048},
-  "link/list/sum/speed": {"simd":"lost","ops":4352},
+  "link/list/sum/speed": {"simd":"lost","ops":4608},
   "link/vector/sum/speed": {"simd":"lost"}
 }

@@ -25,6 +25,7 @@ import { guardToInt32 } from './to-int32.js'
 import { guardTables } from './guard-tables.js'
 import { poolFloatConstants } from './pool-floats.js'
 import { orderGlobals } from './order-globals.js'
+import { coldArms } from './cold-arms.js'
 import { selectBits, laneExtremes } from './select-bits.js'
 import { unsignedDivision } from './unsigned-div.js'
 import { unrollTrips } from './unroll-trips.js'
@@ -869,6 +870,8 @@ export const TAIL = [
   ['relaxExtremes', (t, cfg, x) => { if (!x.noSimd) t.time('relaxExtremes', () => relaxExtremes(t.m, cfg.relaxedSimd === true)) }],
   ['orderGlobals', (t) => { t.time('orderGlobals', () => orderGlobals(t.m)) }],
   ['hoistVectorConsts', (t) => { t.time('hoistVectorConsts', () => hoistVectorConsts(t.m)) }],
+  // (each spelling of a condition the engine places by: what reads conditions has read them)
+  ['coldArms', (t, cfg, x) => { t.time('coldArms', () => coldArms(t.m, { hints: x.hints })) }],
 ]
 const TAIL_STEPS = stage('tail', TAIL)
 
@@ -885,9 +888,9 @@ const TAIL_STEPS = stage('tail', TAIL)
  */
 export function watrTail(module, cfg, {
   funcCount = 0, boundaryPins = [], time = (n, f) => f(), targetProfile,
-  lazyDataSpans = [], staticDataSpan = null, dataRecords = null, callsNothing = null, noSimd = false, userFuncs = null, kept = null, keptCheck = false,
+  lazyDataSpans = [], staticDataSpan = null, dataRecords = null, callsNothing = null, noSimd = false, userFuncs = null, kept = null, keptCheck = false, hints = false,
 } = {}) {
-  const x = { funcCount, boundaryPins, targetProfile, lazyDataSpans, staticDataSpan, dataRecords, callsNothing, noSimd, kept, keptCheck, ranges: null }
+  const x = { funcCount, boundaryPins, targetProfile, lazyDataSpans, staticDataSpan, dataRecords, callsNothing, noSimd, kept, keptCheck, hints, ranges: null }
   // (an export's boundary wrapper, `$name$exp` (compile/boundary-wrap.js), is the program's own:
   // the body it calls once is inlined there)
   const user = name => !!userFuncs?.has(name.slice(1)) || name.endsWith('$exp') && !!userFuncs?.has(name.slice(1, -4))
