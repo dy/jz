@@ -18,7 +18,7 @@
   "last": {"2":"VVVVVVVVVVVVVVV","speed":"VVVVVVVVVVVVVVV"},
   "count": {"2":"VVVVVVVVVVVVVVV","speed":"VVVVVVVVVVVVVVV"},
   "min": {"2":"VVVVVVVVVVVVVVV","speed":"VVVVVVVVVVVVVVV"},
-  "minIf": {"2":"VVVVVVVVVVVVVVV","speed":"VVVVVVVVVVVVVVV"},
+  "minIf": {"2":"---VVVVVVVVVVVV","speed":"VVVVVVVVVVVVVVV"},
   "rev": {"2":"VVVVVVVVVVVVVVV","speed":"VVVVVVVVVVVVVVV"},
   "step2": {"2":"...............","speed":"..............."},
   "cursor": {"2":"VVVVVVVVVVVVVVV","speed":"VVVVVVVVVVVVVVV"},

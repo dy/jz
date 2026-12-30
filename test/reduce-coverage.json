@@ -19,7 +19,7 @@
   "count where": {"2":"VVVVV","speed":"VVVVV"},
   "max": {"2":"VVVVV","speed":"VVVVV"},
   "min": {"2":"VVVVV","speed":"VVVVV"},
-  "max by a test": {"2":"V.VVV","speed":"VVVVV"},
-  "max and min": {"2":"V.VVV","speed":"VVVVV"},
+  "max by a test": {"2":"...VV","speed":"VVVVV"},
+  "max and min": {"2":"...VV","speed":"VVVVV"},
   "xor": {"2":"VV.VV","speed":"VVVVV"}
 }
