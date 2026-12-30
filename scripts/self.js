@@ -37,8 +37,9 @@ import jzify from '../jzify/index.js'
 // Final-optimizer tail shared with the host pipeline: its inputs are the
 // compile context's facts read once (tailFacts), so it runs after the arena
 // was rewound; watr option policy remains owned by watr-tail.js.
-function optimizeTail(module, cfg, facts = tailFacts()) {
-  return watrTail(module, cfg, facts)
+// `hints`: the bytes are the output, and say which arms seldom run (cold-arms.js).
+function optimizeTail(module, cfg, facts = tailFacts(), hints = false) {
+  return watrTail(module, cfg, { ...facts, hints })
 }
 
 // Shared front half of every kernel entry: reset ctx, apply the option JSON,
@@ -409,7 +410,7 @@ const stageMarks = { time(name, fn) { const out = fn(); recordPhase(name); retur
  * @param {string} [optJSON] - optimize config as JSON (level / alias / per-pass object)
  * @returns {Uint8Array} compiled wasm bytes
  */
-function compileModule(source, strict, optJSON, modulesJSON, host, sourceType, buildJSON) {
+function compileModule(source, strict, optJSON, modulesJSON, host, sourceType, buildJSON, hints) {
   const heapMark = __heap_mark()
   setupSelf(strict, optJSON, modulesJSON, host, buildJSON)
   // The front is a phase like assemble's: what it made and nothing reaches goes.
@@ -450,7 +451,7 @@ function compileModule(source, strict, optJSON, modulesJSON, host, sourceType, b
   markStage(STAGE_EMIT)
   markTape(T.n, T.op.length)
   verifyFixedEmitted(module, facts.fixedMemory)
-  const optimized = optimizeTail(module, cfg, facts)
+  const optimized = optimizeTail(module, cfg, facts, hints)
   verifyFixedMemory(optimized, facts.fixedMemory)
   markStage(STAGE_OPTIMIZE)
   const checkpointed = __heap_large(heapMark) ? checkpoint(optimized) : optimized
@@ -459,7 +460,7 @@ function compileModule(source, strict, optJSON, modulesJSON, host, sourceType, b
 }
 
 export default function compileSelf(source, strict, optJSON, modulesJSON, host, sourceType, buildJSON) {
-  return watrCompile(compileModule(source, strict, optJSON, modulesJSON, host, sourceType, buildJSON))
+  return watrCompile(compileModule(source, strict, optJSON, modulesJSON, host, sourceType, buildJSON, true))
 }
 
 /** Whether the source the last entry refused with `message` is to be compiled again with that message as `buildJSON`'s `open`
@@ -486,7 +487,7 @@ export function compileWarnings(source, strict, optJSON, modulesJSON, host, sour
 // Both output formats consume the same optimized, checkpointed module. Text
 // output must release dead analysis allocations before the printer grows strings.
 export function compileWat(source, strict, optJSON, modulesJSON, host, sourceType, buildJSON) {
-  return watrPrint(compileModule(source, strict, optJSON, modulesJSON, host, sourceType, buildJSON))
+  return watrPrint(compileModule(source, strict, optJSON, modulesJSON, host, sourceType, buildJSON, false))
 }
 
 /**

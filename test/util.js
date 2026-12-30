@@ -53,14 +53,14 @@ const NOT_ONCE = ['imports', 'memory', 'wasi', 'warnings', 'names', 'sourceMap',
  *  is asked for; the instance is made from watr's encoding of the text the first
  *  time `exports`, `memory`, `instance` or `module` is read; `fresh()` makes another
  *  from the same bytes, as a jz() per input would. That encoding is the bytes compile() returns for the source
- *  (test/wat-bytes.js). The hosted compiler encodes its own bytes, so on its leg each
- *  instance is a jz() of its own and the text a compile of its own, as before. */
+ *  (test/wat-bytes.js). The hosted compiler encodes its own bytes: on its leg they are
+ *  the one compile of the instances, and the text a compile of its own. */
 export function jzWat(code, opts = {}) {
   const kept = NOT_ONCE.find(k => opts[k] != null) ?? (opts.optimize?.snapshotInit ? 'snapshotInit' : null)
   if (kept) throw new Error(`jzWat: '${kept}' takes wat() and jz()`)
   let text, bytes, first
   const read = () => text ??= compile(code, { ...opts, wat: true })
-  const fresh = () => onKernel() ? jz(code, opts) : start(bytes ||= watrCompile(read()), foldOptions(opts))
+  const fresh = () => start(bytes ||= onKernel() ? compile(code, opts) : watrCompile(read()), foldOptions(opts))
   const one = () => first ||= fresh()
   return {
     src: code, fresh,

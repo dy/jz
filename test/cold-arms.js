@@ -2,7 +2,7 @@
 // runs carries a branch hint (src/optimize/cold-arms.js).
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
-import { levels } from './_matrix.js'
+import { levels, onKernel } from './_matrix.js'
 import { compile, jz, oracle, wat } from './util.js'
 import { compile as assemble } from 'watr'
 import { coldArms, HINT } from '../src/optimize/cold-arms.js'
@@ -105,7 +105,8 @@ test('coldArms: a compiled module names its cold arms, each hint at an if, and i
   // (a module that runs code of its own as it starts is baked: its bodies are kept, the start's gone)
   const BAKED = LIST.replace('export let run', 'const first = new Pile()\nfor (let i = 9; i > 0; i--) first.push(new Disk(i))\nexport let held = () => first.pop().size * 10 + first.many\nexport let run')
   is(jz(BAKED, { optimize: 'speed' }).exports.held(), oracle(BAKED).held(), 'baked')
-  for (const [src, opts] of [BAKED, LIST].flatMap((s) => [{ optimize: 'speed' }, { optimize: 'speed', names: true }, { optimize: { level: 'speed', snapshotInit: true } }, { optimize: true }].map((o) => [s, o]))) {
+  // (hosted, `true` is level 2, which hints nothing: test/_env.js)
+  for (const [src, opts] of [BAKED, LIST].flatMap((s) => [{ optimize: 'speed' }, { optimize: 'speed', names: true }, { optimize: { level: 'speed', snapshotInit: true } }, ...onKernel() ? [] : [{ optimize: true }]].map((o) => [s, o]))) {
     const hints = hintsOf(compile(src, opts))
     ok(hints?.length > 4, `hints at ${JSON.stringify(opts)}${src === BAKED ? ', baked' : ''}: ${hints?.length}`)
     ok(hints.every(([op, says]) => op === 0x04 && says <= 1), 'each at an if')

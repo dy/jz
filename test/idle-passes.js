@@ -260,7 +260,11 @@ export let f = (x, n) => {
   return h
 }`
     ok(new RegExp(`i${{ 1: '8x16', 2: '16x8', 4: '32x4' }[globalThis[ctor].BYTES_PER_ELEMENT]}\\.(?:[lg][te](?:_[su])?|eq|ne)`).test(wat(src, { optimize: 'speed' })), `${ctor} is compared in lanes of its own`)
-    const built = builds(src)
-    for (const x of NUMBERS) check(built, [x, 37], `${ctor} against ${Object.is(x, -0) ? '-0' : x}`)
+    // (each call writes every element anew: one instance answers all of them)
+    const js = oracle(src).f
+    for (const optimize of levels(0, 2, 3, 'size')) {
+      const { f } = run(src, { optimize })
+      for (const x of NUMBERS) is(f(x, 37), js(x, 37), `${ctor} against ${Object.is(x, -0) ? '-0' : x} at ${optimize}`)
+    }
   }
 })

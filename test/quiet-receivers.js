@@ -3,7 +3,7 @@
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
 import { compile as assemble, parse } from 'watr'
-import { levels } from './_matrix.js'
+import { levels, onKernel } from './_matrix.js'
 import { instantiate } from '../interop.js'
 import { oracle, wat } from './util.js'
 import { quietReceivers } from '../src/optimize/quiet-receivers.js'
@@ -52,7 +52,8 @@ test('quiet receivers: a store into a receiver the log knows makes no call', () 
 test('quiet receivers: the levels that ask', () => {
   for (const optimize of levels(0, 2, true, 3, 'size', 'speed')) {
     const text = wat(SCHEDULER, { optimize }), f = instantiate(assemble(parse(text))).exports, js = oracle(SCHEDULER)
-    is(text.includes('$__quiet'), optimize === true || optimize === 3 || optimize === 'speed', `optimize: ${optimize}`)
+    // (hosted, `true` is level 2: test/_env.js)
+    is(text.includes('$__quiet'), optimize === true ? !onKernel() : optimize === 3 || optimize === 'speed', `optimize: ${optimize}`)
     is([f.run(2, 50), f.move(2, 50), f.run(1, 7)], [js.run(2, 50), js.move(2, 50), js.run(1, 7)], `optimize: ${optimize}`)
   }
 })
