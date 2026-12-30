@@ -235,3 +235,16 @@ export let lerp3 = (n) => { for (let i = 0; i < n; i++) { const k = i & 63; lerp
     }
   }
 })
+
+// A branch further down the line whose arms may set nothing: what a local held before it is what it holds past it on
+// that path, so the statement that set it stays.
+test('straight lines: a local set ahead of arms within arms keeps its value', () => {
+  const src = `
+    export let switched = (c) => { let s = 1; const xs = [5, 6, 7, 8], i = c & 3; switch (c) { case 1: s = s * 3 + xs[i]; break; case 3: s = s * 3 + xs[i]; default: s += 1 } return s * 100 + xs[i] }
+    export let nested = (c) => { const xs = [5, 6, 7, 8]; let k = 9; if (c > 2) { if (c > 4) k = 2 } else if (c === 1) k = 3; return k * 100 + xs[c & 3] }
+    export let stored = (c) => { const xs = new Float64Array(4); let k = 9; xs[0] = c; xs[1] = c + 1; if (c === 1) k = 2; else { if (c > 3) { k = 3; xs[2] = 5 } } xs[2] += c; xs[3] += c; return k * 1000 + xs[0] + xs[1] * 3 + xs[2] * 5 + xs[3] * 7 }`
+  for (const optimize of levels(0, 2, true, 3, 'size')) {
+    const e = jz(src, { optimize }).exports, host = oracle(src)
+    for (const name of ['switched', 'nested', 'stored']) for (const c of [0, 1, 2, 3, 4, 5, 7]) is(e[name](c), host[name](c), `${name}(${c}) at ${optimize}`)
+  }
+})

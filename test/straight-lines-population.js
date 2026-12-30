@@ -78,7 +78,9 @@ const program = (seed) => {
   const g = mkRng(seed), of = kinds(g.chance(0.2)), REALS = of.reals, one = line(g, 'a', of), two = g.chance(0.4) ? line(g, 'b', of) : { heads: [], stores: [] }
   let body = g.pick([() => [...one.stores, ...two.stores], () => [...one.stores, ...two.stores], () => shuffled(g, one.stores).concat(two.stores), () => Array.from({ length: Math.max(one.stores.length, two.stores.length) }, (_, k) => [one.stores[k], two.stores[k]]).flat().filter(Boolean)])()
   const heads = [...one.heads, ...two.heads], names = heads.map(h => h[0]), some = names.length ? g.pick(names) : null
-  const between = g.pick(['', '', '', `${g.pick(REALS)}[${g.pick([0, 1, 5])}] = m`, `if (m > 0.5) ${g.pick(REALS)}[2] = 3`, `t += ${g.pick(REALS)}[${g.pick([0, 1, 4])}]`, some ? `${some} = ${g.pick(['1', some + ' + 1'])}` : '', some ? `if (n & 1) ${some} = 2` : '', some ? `t += ${some}` : ''])
+  const between = g.pick(['', '', '', `${g.pick(REALS)}[${g.pick([0, 1, 5])}] = m`, `if (m > 0.5) ${g.pick(REALS)}[2] = 3`, `t += ${g.pick(REALS)}[${g.pick([0, 1, 4])}]`, some ? `${some} = ${g.pick(['1', some + ' + 1'])}` : '', some ? `if (n & 1) ${some} = 2` : '', some ? `t += ${some}` : '',
+    // (arms within arms, a path through them that sets nothing: what the local held stands)
+    `if (n & 1) t = 2; else if (m > 0) t = 3`, some ? `if (n & 1) ${some} = 2; else if (m > 0) ${some} = 3` : '', some ? `if (n & 1) { if (m > 0) { ${some} = 2; t += 1 } } else { t -= 1; if (n > 2) ${some} = m }` : ''])
   if (between) body.splice(g.pick([0, 1, 2, body.length - 1, body.length]), 0, between)
   const lets = names.map((v, i) => `${v} = ${heads[i][1]}`), tail = some && g.chance(0.3) ? `t += ${some}` : ''
   const text = [lets.length ? `let ${lets.join(', ')}` : '', ...body, tail].filter(Boolean).join('; ')

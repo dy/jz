@@ -176,7 +176,8 @@ test('branchWraps: a phase and a ring wrap by a branch at levels 2 and speed', (
   ok(selected(body({ level: 'speed', branchWraps: false }, 'notes'), 'ph'), 'and by the select with the pass off')
   ok(selected(body({ level: 'speed', branchWraps: false }, 'phase'), 'ph'), 'branchWraps: false keeps the select the optimizer made')
   // (the wraps are taken after the rounds are written: a round is of passes that are statements and no test)
-  ok(/\$__round/.test(body('speed', 'phase')), 'the phase\'s loop at speed is in rounds all the same')
+  // (lanes take this loop at speed: the rounds are the form without them)
+  ok(/\$__round/.test(body({ level: 'speed', vectorizeLaneLocal: false }, 'phase')), 'the phase\'s loop at speed is in rounds all the same')
   ok(selected(body('size', 'phase'), 'ph'), 'the size tier keeps its select')
 })
 

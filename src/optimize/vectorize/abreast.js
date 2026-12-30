@@ -27,6 +27,8 @@ const SWAPS = /^(?:i32|i64|f32|f64)\.(?:add|mul|and|or|xor|min|max|eq|ne)$/
 const get = (name) => ['local.get', name], i32 = (k) => ['i32.const', k]
 const base = (version) => { const at = version.lastIndexOf('@'); return at < 0 ? version : version.slice(0, at) }
 const { registers } = localsOf([], { incVar: null })
+// (a line is asked by pairs of its accesses: one longer than any a program writes by hand is taken in parts)
+const LONGEST = 512
 const MAKES = new Set(['$__alloc', '$__alloc_hdr', '$__alloc_hdr_n'])
 const offset = (n) => { let k = 0, i = 1; for (; !isArr(n[i]); i++) if (n[i].startsWith('offset=')) k = Number(n[i].slice(7)); return [k, i] }
 
@@ -49,7 +51,7 @@ export function packLines(fn, start, { types, fresh, decls, consts, singles, liv
   const line = (list, from, chain) => {
     const own = new Map(types), marks = new Map(), flat = []
     let to = from
-    for (; to < list.length; to++) {
+    for (; to < list.length && flat.length < LONGEST; to++) {
       const s = list[to], some = isArr(s) && !skip.has(s) ? flatten([s], own, fresh, null, marks) : null
       if (!some || some.some(s => s[0] === 'loop')) break
       for (const f of some) flat.push({ s: f, at: to })
@@ -141,7 +143,8 @@ export function packLines(fn, start, { types, fresh, decls, consts, singles, liv
           collectWrites(s, names)
           walkAst(s, { enter: n => { if (LOAD_OPS[n[0]] || STORE_OPS[n[0]]) accesses.push({ n, i, store: !!STORE_OPS[n[0]], bytes: 0, f: null, k: 0, key: null, mem: marks.get(n)?.[0].mem, whole: false }) } })
           for (const a of arms) rec.reads.push(versioned(a))
-          for (const name of names) { const v = `${name}@${defs.size}`; defs.set(v, { e: null, i }); of.set(name, v) }
+          // (what a local held before may be what it holds past them: a path through the arms may write none)
+          for (const name of names) { rec.reads.push(get(now(name))); const v = `${name}@${defs.size}`; defs.set(v, { e: null, i }); of.set(name, v) }
         }
       }
     })

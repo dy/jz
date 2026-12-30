@@ -367,7 +367,8 @@ test('alias: a product read row by row answers what Node answers when the result
   const between = (t) => { const s = t.indexOf('f64.store'), e = t.lastIndexOf('f64.store'); return (t.slice(s, e).match(/f64\.load/g) || []).length }
   if (!belowOpt(3)) {
     for (let i = 0; i < 3; i++) agree(MULH, 'h', [i], { optimize: 'speed' }, `the product of ${i}`)
-    const on = funcWat(wat(MULH, { optimize: 'speed' }), 'h'), off = funcWat(wat(MULH, { optimize: { level: 'speed', earlyStores: false } }), 'h')
+    // (the statements one at a time: lanes take the whole product, test/straight-lines.js)
+    const on = funcWat(wat(MULH, { optimize: { level: 'speed', slp: false } }), 'h'), off = funcWat(wat(MULH, { optimize: { level: 'speed', slp: false, earlyStores: false } }), 'h')
     ok(between(on) >= between(off) + 12, `the reads of rows 2 to 4 follow the stores before them (${between(on)} reads between the stores, ${between(off)} without the pass)`)
   }
 })
