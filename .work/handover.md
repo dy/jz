@@ -3952,6 +3952,9 @@ Every unmerged head of the lane is in tools/own/branches-2026-12-23.bundle (15 h
           costs    landed with scopes: CI's slices time the test files, scripts/suite-costs.mjs writes the table they are cut by.
           proto    landed after opened: a prototype handed on as a value is the object it is; a name of one and a descriptor written out are folded.
           tier     landed after proto: the quick tier chosen anew by CI's times, the cost table of two runs, the script that writes it cured.
+          names    landed after nests: a function's local is its own over all the modules of a program.
+          parser   in work: the pin of subscript 10.9.2, the language's statements read by a reader of their own.
+          lists    next: a pattern joined of a list is folded only where nothing writes the list.
           members  in work, on proto: private names of a class its own; a class of closures built in the language's order; the statics' order; members over others of another kind.
           seek, conj   open: the searches as one walk; the one form of a loop's test. Each to land on its own.
           tell     dropped: src/optimize/quiet-receivers.js of the other lane is the same rule, further along.

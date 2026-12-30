@@ -12885,6 +12885,22 @@ Contact 52848477925 at `9c790c502` (Xeon 6975P-C, Node 24, paired medians of jz 
 - Row 12: havlak, the two fannkuch and bounce, past the bar. Then: arrays another is copied into keep words where the copy encodes them; holes nobody can tell; the escape log growing with its loop.
 - Row 14: gathers of plain arrays filled by a spread, 2,400 operators short of the words' form (test/data-forms.json `seq/spread`).
 
+## The names landing: a function's local is its own over all the modules of a program (2026-12-30)
+
+One commit on `1d1b7117a`: `62780da00` (src/prepare/state.js, entry.js, handlers.js, src/debug.js; test/module-locals-population.js new, test/imports.js).
+
+**An old silent fault, in 1.0.3 and 1.0.4 too, of programs of several modules** (147). A local is spelled by the number of its function and what the compiler knows of it is kept by that name: its layout, whether one of its sources is unseen, its sites in the summary. The modules a program imports are prepared ahead of it, and the program's own preparation opened that working set anew, so its numbers began again: a local of the program's third function was the imported third's. Two classes of the same fields, each the first of its module, ran one's methods; `Object.keys(o).length` of a dictionary was 3 for 1. By a bisection of main, since 26a225870 of 21 September.
+
+**How it was found.** Every class and scope grid of this lane was of one module. The first one asked in two, the bases of `members` with the base imported, had a class without a constructor answer with its base's members: a regression of our own of 26 December (f4b1a2455, never released), and behind it the older fault. 256 pairs of small two-module programs: 20 wrong in 1.0.4 and on main, none now. Another module is a place too: a grid is asked with its parts in two.
+
+**The cure is the working set's life**: opened by the first module prepared, dropped with the compile (`openPrepState`). **The check** (src/debug.js `assertPrepared`, armed) holds each spelled name to one declaring function; with the cure undone it refuses all 256 pairs where 20 answered wrongly, which is what an invariant is for: the fault stood unseen in the 236.
+
+Found beside it and not cured (148): `new RegExp(LIST.join('|'))` is compiled from the list as first written. In an imported module every way of changing the list is missed, in the program's own text 14 of 20: the census of writes knows a few forms of writing and runs over the entry's text alone. Dropping the fold is no cure (a pattern made at run time costs 104 ms for 4 and nine times the bytes); the list will be proven unwritten by the reads allowed, over the program's whole graph.
+
+The corpus: 115 cases, none moved, size 2,398,458, speed 5,202,875.
+
+Checks: landing check 52845663824; the core armed at three levels and the generated suite, 18 jobs of 52845676773; the compiler built with it by itself passes the new file, test/classes.js and test/resolve.js (that job is red by a file I named that is none of the hosted suite's).
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
