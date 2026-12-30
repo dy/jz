@@ -46,6 +46,8 @@ const rare = (n) => n[0] === 'call' ? RARE.has(n[1]) || n.some((c, i) => i > 1 &
   : n[0] !== 'if' && n[0] !== 'block' && n[0] !== 'loop' && n[0] !== 'try_table' && n.some((c, i) => i > 0 && isArr(c) && rare(c))
 /** Whether `c` is the runtime's kind of test, of addresses, lengths and tags: the program's own are of its Numbers, or of what it knows. */
 const asks = (c) => INVERSE.has(c[0]) || c[0] === 'i32.eqz' || c[0] === 'i64.eqz'
+/** Whether `c` asks the escape log's word (optimize/quiet-receivers.js), past which a store seldom has anything to tell. */
+const told = (c) => c[0] === 'i32.lt_u' && isArr(c[2]) && c[2][0] === 'global.get' && c[2][1] === '$__quiet'
 export const HINT = '@metadata.code.branch_hint'
 
 /** The condition `c` in a form V8 does not turn round; `c` itself where it has none. */
@@ -102,7 +104,7 @@ export function coldArms(ast, { hints = false } = {}) {
       }
     }
     if (!says) return
-    if (!a && !b && asks(test)) { a = rare(n[t]); b = e > 0 && rare(n[e]) }
+    if (!a && !b && asks(test)) { a = told(test) || rare(n[t]); b = e > 0 && rare(n[e]) }
     // (in front of the `if` itself, past its condition: the instruction the hint is of)
     if (a !== b) n.splice(t, 0, [HINT, a ? '"\\00"' : '"\\01"'])
   }

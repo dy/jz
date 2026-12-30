@@ -26,6 +26,7 @@ import { guardTables } from './guard-tables.js'
 import { poolFloatConstants } from './pool-floats.js'
 import { orderGlobals } from './order-globals.js'
 import { coldArms } from './cold-arms.js'
+import { quietReceivers } from './quiet-receivers.js'
 import { selectBits, laneExtremes } from './select-bits.js'
 import { unsignedDivision } from './unsigned-div.js'
 import { unrollTrips } from './unroll-trips.js'
@@ -868,6 +869,7 @@ export const TAIL = [
   // (a round's lane extremes relaxed, tested once, the engine asked once a call; without relaxed SIMD by the
   // pseudo-operators, the processor asked)
   ['relaxExtremes', (t, cfg, x) => { if (!x.noSimd) t.time('relaxExtremes', () => relaxExtremes(t.m, cfg.relaxedSimd === true)) }],
+  ['quietReceivers', (t) => { t.time('quietReceivers', () => quietReceivers(t.m, DBG_INVARIANTS)) }],
   ['orderGlobals', (t) => { t.time('orderGlobals', () => orderGlobals(t.m)) }],
   ['hoistVectorConsts', (t) => { t.time('hoistVectorConsts', () => hoistVectorConsts(t.m)) }],
   // (each spelling of a condition the engine places by: what reads conditions has read them)

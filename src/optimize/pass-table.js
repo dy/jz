@@ -249,7 +249,8 @@ export const PASSES = [
   P('splitFuncs', 'tail', '+splitFuncs', { after: [['inlineTiny', 'which would splice a single-caller arm back']] }),
   P('packRawLanes', 'tail', '+packRawLanes', { after: [['splitFuncs', 'each copy of a vector loop where it will run'], ['loopPasses', 'the same']], takes: 'noSimd' }),
   P('relaxExtremes', 'tail', '+relaxExtremes', { after: [['splitFuncs', 'each vector loop where it will run'], ['loopPasses', 'the same']], takes: 'noSimd' }),
-  P('orderGlobals', 'tail', '', { after: [['poolFloats', 'the globals it makes, the most a float program has'], ['splitFuncs', 'a copy\'s uses are uses'], ['watOptimize', 'the size tier\'s pool of repeated literals']] }),
+  P('quietReceivers', 'tail', '+quietReceivers', { after: [['inlineTiny', 'every write of the log\'s bounds, those of the helpers it splices among them'], ['splitFuncs', 'a copy\'s stores are stores']] }),
+  P('orderGlobals', 'tail', '', { after: [['quietReceivers', 'the word it keeps, read at every store'], ['poolFloats', 'the globals it makes, the most a float program has'], ['splitFuncs', 'a copy\'s uses are uses'], ['watOptimize', 'the size tier\'s pool of repeated literals']] }),
   P('hoistVectorConsts', 'tail', '+hoistVectorConsts', { after: [['splitFuncs', 'each vector loop where it will run'], ['loopPasses', 'the same'], ['packRawLanes', 'the vector constants it leaves'], ['relaxExtremes', 'the same']] }),
   P('coldArms', 'tail', '+coldArms', { last: true, takes: 'hints', why: 'the spelling of a condition, after all that read them and watr, which folds it back to the shorter one the engine turns round' }),
 ]

@@ -297,6 +297,7 @@ const TESTS = [
   'low-bits',
   'pair-tests',
   'cold-arms',
+  'quiet-receivers',
   'carry-keys',
   'array-view',
   'param-defaults',
