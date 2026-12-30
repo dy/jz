@@ -298,6 +298,7 @@ const TESTS = [
   'pair-tests',
   'cold-arms',
   'quiet-receivers',
+  'word-params',
   'carry-keys',
   'array-view',
   'param-defaults',

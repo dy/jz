@@ -66,6 +66,7 @@ import { holdAtoms } from './held-atoms.js'
 import { strengthReduceLoopDivMod } from '../loop-divmod.js'
 import { jamLoopItems } from '../loop-jam.js'
 import { forwardConditions } from './forward-conditions.js'
+import { wordParams } from './word-params.js'
 import { unswitchLoops } from './unswitch-loops.js'
 import { reciprocalLoopDivisors } from './reciprocal-loops.js'
 import { splitLoopKinds } from './kind-split.js'
@@ -341,6 +342,9 @@ export default function plan(ast, profiler, summarize) {
     // loop under `<` (`>` stepping down), a copy for each way the step can point.
     () => sweep('unitWalks', unitWalks),
     () => sweep('guardConstants', guardConstants),
+    // A function that calls itself and indexes by a Number nothing bounds: a copy that takes it as a word. After the
+    // inliners, whose splices put the indexes in it; ahead of the loops' copies, which then have a word to start from.
+    () => { if (ctx.transform.optimize.wordParams === true) resweep('wordParams', () => wordParams(ast)) },
     // A loop reading the units of a name that may hold a string: a copy where it holds one, over a name
     // of a string's kind; then a unit read to be compared, read as its code. Ahead of the loop forms,
     // which take the scan the codes leave (`s.charCodeAt(i)` under its counter's bound).

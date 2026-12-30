@@ -491,6 +491,8 @@ function defineOwnProbe() {
 // the summary cannot name, so every such site is one call and the schema-id
 // compares exist once per member rather than once per site.
 const DISPATCH = CLASS_T + 'dispatch' + CLASS_T
+/** Whether the function `name` is a dispatcher: it hands on what it is handed, and stays where a call names no class. */
+export const isDispatcher = (name) => name.startsWith(DISPATCH)
 const dispatcherName = (key, use) => DISPATCH + keyName(key) + (use === 'call' ? '' : CLASS_T + use)
 /** The dispatcher of a member's calls with `count` arguments, taken each in a parameter, or in one array (-1, a
  *  spread among them). How many there are is part of the call: a rest parameter, a builtin's method and a host's
