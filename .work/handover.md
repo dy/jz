@@ -3948,7 +3948,8 @@ Every unmerged head of the lane is in tools/own/branches-2026-12-23.bundle (15 h
           same     landed after quiet: an equality with one side a Number, null or undefined is decided where it stands.
           acc      landed after same: an accessor and a static block are functions to every pass that asks; a name declared for a function or a builtin is that one.
           scopes   landed after acc: what a function that is lowered anew declares, takes or catches is its own.
-          opened   next, on scopes: a program compiled with its prototypes as objects is told so, with the expression that asks for it (advisory `open-model`).
+          opened   landed after scopes: a program compiled with its prototypes as objects is told so (advisory `open-model`).
+          costs    landed with scopes: CI's slices time the test files, scripts/suite-costs.mjs writes the table they are cut by.
           proto    in work, on opened: a prototype handed on as a value is the object it is; a name of one and a descriptor written out are folded.
           seek, conj   open: the searches as one walk; the one form of a loop's test. Each to land on its own.
           tell     dropped: src/optimize/quiet-receivers.js of the other lane is the same rule, further along.

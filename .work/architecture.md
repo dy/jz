@@ -12729,6 +12729,22 @@ Against Node, each program alone: names 480, parameters 220, tests of an instanc
 
 The battery of the acc landing before it: test 52726961528 (its `claims` apart), self-compile 52726961408, test262 52726961466, bench 52726961480 (its evidence of Porffor apart).
 
+## The opened landing: a program compiled with its prototypes as objects is told so (2026-12-30)
+
+One commit, the integrator's, on `62e235dc8`: `a1a3ca6ca` (branch `opened`): src/{compiler,ctx,session}.js, src/prepare/handlers.js, jzify/{index,transform}.js, scripts/self.js, test/kernel-target.js; README.md, CONTRIBUTING.md; 104 lines in, 39 out. Tests: test/warnings.js.
+
+What the closed model of classes refuses is compiled again with prototypes as objects (src/compiler.js `compileInProcess`): the answers are right, the module several times larger and slower, and nothing said that it had happened. A regression stood on main through several landings that way: the scripts of the held-out lane whose constructor functions stand in a function's body, two to sixty times slower, seen by the contact alone (the ctor landing cured it). The advisory `open-model` names the expression that asks, with the refusal's words, its line, column and file; the command line prints it. One function opens a compilation's classes for the native compiler and the hosted one (src/session.js `openClasses`), what the compilation given up had advised is forgotten (`dropWarnings`), and what the closed model settles once every module is read is told where the program first asks it.
+
+`_open: false` holds a program to the closed model through the hosted compiler too, whose host compiled again whatever was refused: a population that asks for the closed model has it on every leg.
+
+No case of the corpus is compiled in the open model, and none moves by a byte. The landing check 52722084918, the core armed 52722093113.
+
+With the landing before it went `costs` (`62e235dc8`): the core and the generated suite are cut over machines by test/native-costs.json, which was of 17 November and had no time for 52 of the core's files (54 on WASI), 22 of the generated suite's. Every slice of a battery now prints what its files took (`--costs`), and scripts/suite-costs.mjs writes the table from two batteries of different commits, telling the cost of a file from the speed of its machine by the files two slices share (test/_jobs.js `costsOf`, the least squares of the logarithms). Tried on made-up runs of known costs first: the heaviest of seven slices over their mean 1.75 by the table of November, 1.63 by one run (refused), 1.18 by two, 1.16 by the costs themselves. The table is written after two batteries that carry it.
+
+The held-out lane's contact at `62e235dc8` (run 52738592942, on the scopes and costs landings): a geomean of 0.9100 of V8's time where the contact before, at `fffb6dc4a`, read 0.9226; five of the 29 past 1.5: havlak 3.12, the two fannkuchredux 2.46 and 2.00, cd 1.70, towers 1.67. Every module has the bytes it had at that contact but fasta-node-3 (4 fewer): the difference is the runner's, not a gain.
+
+The battery of the landing before it, scopes and costs: test 52738543519 (its `claims` apart), self-compile 52738543575, test262 52738543539, bench 52738543580 (its evidence of Porffor apart).
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
