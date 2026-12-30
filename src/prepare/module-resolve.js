@@ -16,7 +16,7 @@ import { shadowsBuiltin } from './closure-lift.js'
 import { stringValue } from './const-fold.js'
 import { patternItems } from './destructure.js'
 import { staticString } from './literals.js'
-import { isDeclared, resolveScope } from './scope.js'
+import { boundTo, isDeclared, resolveScope } from './scope.js'
 import { NS_CTORS, builtinMemberKey, scopes } from './state.js'
 
 
@@ -160,8 +160,7 @@ export function namespaceMemberAssigns(pattern, rhsRaw) {
  *  guard: an alias carries no storage, so `name = …` must error, not miscompile. */
 export function builtinAliasKeyOf(name) {
   if (typeof name !== 'string') return null
-  const key = scopes.length && isDeclared(name) ? resolveScope(name) : ctx.scope.chain[name]
-  return builtinMemberKey(key)
+  return builtinMemberKey(boundTo(name))
 }
 
 // --- `'()'` call-handler helpers --------------------------------------------

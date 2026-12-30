@@ -24,7 +24,7 @@ import { lowerIteratorPattern, hasArrayPattern } from '../iterator-pattern.js'
 import { addSource, ctx, declGlobal, emitArity, err, here, holds, modKey, modOf, scopeKey, setFeature, warn } from '../ctx.js'
 import { INTRINSIC_ARITY } from '../builtin-signatures.js'
 import { createFunction } from '../function.js'
-import { BUILTIN_MEMBER, CLASS_OF, copyLoc, markSource, MUTATE_OPS, PARAM_DEFAULT, PARAM_KIND, PARAM_NAME, PARAM_PATTERN, REFS_THROUGH_ARROWS, T, TYPEOF, accessorOf, argList, isAccessorSlot, alwaysReturns, blockList, classifyParam, isBlockBody, cloneNode, collectAllBoundNames, collectParamNames, extractParams, handlerArgs, hasOptionalChain, isBrand, isSpread, placedArgs, refsName, regexGroups, some, walkAst, withLoc, isArrayIndexKey, nodeEqual } from '../ast.js'
+import { BUILTIN_MEMBER, CLASS_OF, copyLoc, markSource, MUTATE_OPS, PARAM_DEFAULT, PARAM_KIND, PARAM_NAME, PARAM_PATTERN, REFS_THROUGH_ARROWS, T, TYPEOF, accessorOf, argList, isAccessorSlot, alwaysReturns, blockList, classifyParam, isBlockBody, cloneNode, collectAllBoundNames, collectParamNames, extractParams, handlerArgs, hasOptionalChain, isBrand, isSpread, placedArgs, refsName, regexGroups, some, walkAst, withLoc, isArrayIndexKey, nodeEqual, ungroup } from '../ast.js'
 import { ARRAY_METHODS, K, MAP_METHODS, PROTO_NAMES, SET_METHODS, TYPED_MEMBERS } from '../summary/kind.js'
 import { HOST_GLOBALS, isNamedCallee, COLLECTION_CTORS, CTORS, hasModule, includeForArrayAccess, includeForArrayLiteral, includeForCallableValue, includeForGenericMethod, includeForNamedCall, includeForNumericCoercion, includeForObjectLiteral, includeForObjectPattern, includeForOp, includeForProperty, includeForRuntimeCtor, includeForStringOnly, includeForStringValue, includeMods, includeModule } from '../autoload.js'
 import { censusShapedNode } from '../kind.js'
@@ -50,7 +50,7 @@ import { addHostImport, hostCallee, hostMeta, hostNames, hostNamespace } from '.
 import { INTRINSIC_CALLEES, builtinAliasKeyOf, bundledSource, foldImportMetaResolve, foldNamespaceIntrospection, importMetaUrl, isBundledModule, isImportMeta, isImportMetaProp, moduleAstFor, namespaceMemberAliases, namespaceMemberAssigns, namespaceModOf, recordModuleInitFacts, resolveImportMeta } from './module-resolve.js'
 import { bindSchema, censusUnknownInitDecl, objLiteralSid } from './schema.js'
 import { importEdge, namespaceValue } from './module-eval.js'
-import { bindingNames, blockDeclNames, bodyCapturesName, declareGlobal, inlineArrayLen, isDeclared, namesAny, popScope, prescanBlockDecls, pushScope, resolveScope } from './scope.js'
+import { bindTo, bindingNames, blockDeclNames, bodyCapturesName, boundTo, declareGlobal, inlineArrayLen, isDeclared, namesAny, popScope, prescanBlockDecls, pushScope, resolveScope } from './scope.js'
 import { CONSTANTS, ERR_CLASS_SET, F64_CONSTANTS, GLOBALS, INSTANCEOF_ALLOW, NS_CTORS, NS_OBJECTS, SIMD_NS, STATIC_CONSTS, arrowWrites, assignedStaticGlobals, builtinMemberKey, freshPrepareId, funcLocalNames, funcValueNames, mutatedArrayNames, ownerStack, prepState, promiseRecvNames, renameSerial, scopes, staticConstScopes, withResolversRecvNames, BUILTIN_FNS, GLOBAL_TYPEOF, builtinGlobalOf, builtinValueMessage, heldName, hostGlobalName } from './state.js'
 
 
@@ -289,7 +289,7 @@ function prepNode(node) {
       // (or a leaked private name). Reject with intent, not "not in scope".
       if (node[0] === '#') err(`private name '${node}' not supported — jz has no class-based private fields (no #field declarations, no #field in obj brand checks); use a plain property with a naming convention instead, e.g. this._${node.slice(1)}`)
       // Block locals shadow module imports/globals, even when the local keeps the same name.
-      if (scopes.length && isDeclared(node)) return sourceBuiltin(keyValue(resolveScope(node), node))
+      if (scopes.length && isDeclared(node)) return scopedRead(node)
       // A user top-level binding (`let Math = …`) shadows a same-named builtin
       // namespace seeded into the scope chain (`Math → math`). Resolve to the
       // user global, not the builtin. (Mangled globals drop their original name
@@ -380,12 +380,6 @@ function prepNode(node) {
 
 /** Whether an expression is a member reference, plain or optional. */
 const isMemberRef = (n) => Array.isArray(n) && (n[0] === '.' || n[0] === '?.' || n[0] === '?.[]' || n[0] === '[]' && n.length === 3)
-
-// Grouping preserves both a reference's identity and an expression's value.
-function ungroup(node) {
-  while (Array.isArray(node) && node[0] === '()' && node.length === 2) node = node[1]
-  return node
-}
 
 /** The one literal `Object.assign(lit, lit…)` makes: the target's entries, then each source's, as
  *  they evaluate and as they are stored (a later source's key keeps the place its first store
@@ -2308,9 +2302,6 @@ function bindingWritten(name) {
  *  variable seeded with the member. */
 const registerMemberAlias = (name, key) => !bindingWritten(name) && registerBuiltinAlias(name, key)
 
-// `name` reads as the function `fn` from here on, through the chain every import alias resolves through.
-const registerFnAlias = (name, fn) => { ctx.scope.chain[name] = fn }
-
 /** A function of the target a program names bare (`parseInt`, `Symbol`, `isNaN`): a callee of
  *  the table, or a global whose module serves it as a function. Brings its module in. */
 const namesTargetFn = (name) => {
@@ -2353,7 +2344,7 @@ const aliasKey = (name) => ctx.scope.root[name] ?? name
 // lowers to a conversion arrow. Ordinary locals keep their own binding.
 const primitiveCtorOf = name => {
   if (typeof name !== 'string') return null
-  const held = heldName(scopes.length && isDeclared(name) ? resolveScope(name) : ctx.scope.chain[name])
+  const held = heldName(boundTo(name))
   const ctor = PRIMITIVE_CTORS.has(held) ? held : PRIMITIVE_CTORS.has(name) ? name : null
   return ctor && !shadowsBuiltin(name) ? ctor : null
 }
@@ -2374,10 +2365,24 @@ const isTargetFnRecv = (obj) => {
     !!ns && emitArity(ctx.core.emit[ns + '.' + obj[2]], ns + '.' + obj[2]) > 0
 }
 
-/** Bind `name` to builtin emit key `key` at the current scope (module
- *  `scope.chain` at depth 0, block scope otherwise) instead of declaring a
- *  real global/local — mirrors the `const alias = fn` function-alias fast
- *  path in `prepDecl`. `includeForCallableValue` is pre-armed exactly when the
+/** The builtin a declaration's `name` holds, bound to `init`, a builtin's own name or one that holds it: the key of a
+ *  constructor, a namespace, a member or a function of the target; null where the name needs storage. Asked by the scan
+ *  ahead of a list and by the declaration: what a function above it reads is then what it makes. */
+function builtinHeldBy(op, name, init) {
+  const ctor = op === 'const' ? primitiveCtorOf(init) : null
+  if (ctor && !bindingWritten(name)) return aliasKey(ctor)
+  const ns = namespaceNamed(init)
+  if (ns) {
+    if (op === 'const' && bindingWritten(name)) err(constantStore(name))
+    return modKey(ns)   // (a store to a `let` of one is refused where it stands)
+  }
+  const held = boundTo(init) ?? init, key = builtinMemberKey(held) ?? (!shadowsBuiltin(init) && namesTargetFn(held) ? held : null)
+  return key !== null && bindingWritten(name) ? null : key
+}
+
+/** Bind `name` to builtin emit key `key` where it is declared (scope.js bindTo)
+ *  instead of declaring a real global/local — mirrors the `const alias = fn`
+ *  function-alias fast path in `prepDecl`. `includeForCallableValue` is pre-armed exactly when the
  *  '.' handler would arm it (arity > 0), so an incidental first-class use
  *  (`let g = sin` elsewhere) still finds closure support wired up. */
 function registerBuiltinAlias(name, key) {
@@ -2406,13 +2411,8 @@ function registerBuiltinAlias(name, key) {
     err(`'${name}' aliases builtin '${key}' and cannot be exported directly — export a wrapping function instead`)
   }
   if (emitArity(ctx.core.emit[key], key) > 0) includeForCallableValue()
-  if (prepState.depth === 0) {
-    ctx.scope.chain[name] = key
-  } else {
-    const fnNames = funcLocalNames[funcLocalNames.length - 1]
-    if (fnNames) fnNames.add(name)
-    if (scopes.length > 0) scopes[scopes.length - 1].set(name, key)
-  }
+  if (prepState.depth > 0) funcLocalNames[funcLocalNames.length - 1]?.add(name)
+  bindTo(name, key)
   return true
 }
 
@@ -2466,27 +2466,25 @@ function preRegisterBuiltinAliases(stmts) {
   // The functions this list declares (`function f` arrives as `const f = arrow`):
   // lifted at their own statement, later than this scan, so an alias of one
   // (`const a = f; const b = a`, esbuild's `var main_default = f`) binds to the
-  // name the lift will register.
-  const blockFuncs = new Set()
+  // name the lift will register. (One that reads its receiver stays a closure: defFunc.)
+  const blockFuncs = new Map()   // name → body
   for (const stmt of stmts) {
     const decl = Array.isArray(stmt) && stmt[0] === 'export' ? stmt[1] : stmt
     if (!Array.isArray(decl)) continue
-    if ((decl[0] === 'function' || decl[0] === 'function*') && typeof decl[1] === 'string') blockFuncs.add(decl[1])
+    if ((decl[0] === 'function' || decl[0] === 'function*') && typeof decl[1] === 'string') blockFuncs.set(decl[1], null)
     if (decl[0] === 'const') for (const i of decl.slice(1))
-      if (Array.isArray(i) && i[0] === '=' && typeof i[1] === 'string' && Array.isArray(i[2]) && (i[2][0] === '=>' || i[2][0] === 'function')) blockFuncs.add(i[1])
+      if (Array.isArray(i) && i[0] === '=' && typeof i[1] === 'string' && Array.isArray(i[2]) && (i[2][0] === '=>' || i[2][0] === 'function')) blockFuncs.set(i[1], i[2][0] === '=>' ? i[2][2] : null)
   }
-  const namesFunc = (name) => typeof name === 'string' && (hasFunc(name) || blockFuncs.has(name))
-  // Bare identifier `name` names an as-yet-unshadowed builtin namespace — null
-  // when `name` is shadowed (by this block, an outer scope, a function, or a
-  // user global) or names no namespace.
-  const builtinModOf = (name) => blockDeclared.has(name) ? null : namespaceNamed(name)
-  // The module a member of `name` reads from (`Number.EPSILON`, `{ sin } = Math`), under the same shadows.
-  const recvModOf = (name) => blockDeclared.has(name) ? null : memberRecvMod(name)
+  const namesFunc = (name) => typeof name === 'string' && (hasFunc(name) || blockFuncs.has(name) && !receives(blockFuncs.get(name)))
+  // (a name this list declares, and no builtin's as far as the scan has come)
+  const own = (name) => blockDeclared.has(name) && (boundTo(name) ?? name) === name
+  // The module a member of `name` reads from (`Number.EPSILON`, `{ sin } = Math`).
+  const recvModOf = (name) => own(name) ? null : memberRecvMod(name)
   for (const stmt of stmts) {
     if (!Array.isArray(stmt) || (stmt[0] !== 'let' && stmt[0] !== 'const')) continue
     for (const i of stmt.slice(1)) {
       if (!Array.isArray(i) || i[0] !== '=') continue
-      const [, name, init] = i
+      const name = i[1], init = ungroup(i[2])
       // A module constant's string is known before any sibling function body
       // reads it: a hoisted function's template or RegExp folds over it as it
       // does over a `var` assigned ahead (`const left = "cat"`, `var left` once).
@@ -2499,21 +2497,15 @@ function preRegisterBuiltinAliases(stmts) {
         // A function alias (`const alias = fn`, `fn` a top-level or imported
         // function; prepDecl's fast path) binds here, ahead of the sibling
         // function bodies that call it: jzify lists those bodies first.
-        const fn = typeof init === 'string' ? (namesFunc(init) ? init : namesFunc(ctx.scope.chain[init]) ? ctx.scope.chain[init] : null) : null
-        if (fn) ctx.scope.chain[name] = fn
-        const primitive = !(blockDeclared.has(init) && PRIMITIVE_CTORS.has(init)) && primitiveCtorOf(init)
-        if (!fn && primitive) registerBuiltinAlias(name, aliasKey(primitive))
-        // A builtin namespace bound to a name (`const N = Number`, stdlib's
-        // number/ctor) is the namespace: `N.NEGATIVE_INFINITY`, `new N(1)`; a
-        // constant bound to a builtin alias (`const fl = floor` after
-        // `const floor = Math.floor`, esbuild's `var main_default = floor`) is
-        // that alias.
-        const mod = fn ? null : builtinModOf(init)
-        if (mod) ctx.scope.chain[name] = modKey(mod)
-        const key = fn || mod || typeof init !== 'string' ? null : ctx.scope.chain[init]
-        if (typeof key === 'string' && key.includes('.') && ctx.core.emit[key] != null) registerBuiltinAlias(name, key)
+        const held = typeof init === 'string' ? boundTo(init) : null, fn = namesFunc(init) ? init : namesFunc(held) ? held : null
+        if (fn) { bindTo(name, fn); continue }
       }
-      if (isDestructPattern(name) && typeof init === 'string') {
+      // A name bound to a builtin's (`const N = Number`: `N.NEGATIVE_INFINITY`, `new N(1)`), or to one that holds it
+      // (`const fl = floor` after `const floor = Math.floor`, esbuild's `var main_default = floor`), is that builtin.
+      if (typeof name === 'string' && typeof init === 'string') {
+        const key = own(init) ? null : builtinHeldBy(stmt[0], name, init)
+        if (key !== null) registerBuiltinAlias(name, key)
+      } else if (isDestructPattern(name) && typeof init === 'string') {
         const mod = recvModOf(init)
         if (mod) {
           const aliases = namespaceMemberAliases(name, mod)
@@ -2588,8 +2580,11 @@ function prepDecl(op, ...inits) {
       continue
     }
     let [, name, init] = i
-    const primitive = op === 'const' && typeof name === 'string' && primitiveCtorOf(init)
-    if (primitive && !bindingWritten(name) && registerBuiltinAlias(name, aliasKey(primitive))) continue
+    // A name bound to a builtin (`const M = Math`, `const N = M`, `const P = parseInt`) holds the builtin's key in place
+    // of storage: there is no runtime namespace object to box, and `M.sqrt` then resolves through the scope
+    // (namespaceModOf) as `Math.sqrt` does.
+    const bare = ungroup(init), key = typeof name === 'string' && typeof bare === 'string' ? builtinHeldBy(op, name, bare) : null
+    if (key !== null && registerBuiltinAlias(name, key)) continue
     const staticStr = op === 'const' ? staticStringExpr(init) : null
     const staticArr = op === 'const' ? staticStringArrayValues(init) : null
     // A binding of a function literal holds a function in the literal's own
@@ -2599,24 +2594,15 @@ function prepDecl(op, ...inits) {
       const top = scopes[scopes.length - 1], key = !top ? name : top.has(name) ? top.get(name) : null
       if (key != null) funcValueNames[funcValueNames.length - 1]?.add(key)
     }
-    // A name bound to a builtin namespace (`const M = Math`, `const N = M`) holds the
-    // namespace's key in place of storage: there is no runtime namespace object to box,
-    // and `M.sqrt` then resolves through the scope (namespaceModOf) as `Math.sqrt` does.
-    // registerBuiltinAlias scope-routes: the chain at module level, the block scope inside
-    // functions. A destructure of one (`const { sin, PI } = Math`) aliases each member.
-    const ns = namespaceNamed(init)
-    if (ns && typeof name === 'string') {
-      if (op === 'const' && bindingWritten(name)) err(constantStore(name))
-      if (registerBuiltinAlias(name, modKey(ns))) continue
-    }
-    const recv = isDestructPattern(name) ? memberRecvMod(init) : null
+    // A destructure of a namespace (`const { sin, PI } = Math`) aliases each member.
+    const recv = isDestructPattern(name) ? memberRecvMod(bare) : null
     const aliases = recv ? namespaceMemberAliases(name, recv) : null
     if (aliases) {
       // A written target needs storage: declare each member on its own, and
       // the plain declaration settles alias or variable per name.
       if (aliases.some(([target]) => bindingWritten(target))) {
         const split = prepDecl(op, ...aliases.map(([target, key]) =>
-          ['=', target, ['.', init, key.slice(key.indexOf('.') + 1)]]))
+          ['=', target, ['.', bare, key.slice(key.indexOf('.') + 1)]]))
         if (split) rest.push(...split.slice(1))
         continue
       }
@@ -2647,7 +2633,7 @@ function prepDecl(op, ...inits) {
       if (memberKey && registerMemberAlias(name, memberKey)) continue
       // `const g = f`, `f` a function the module holds (a name, or a member of
       // an imported namespace, `vec4.normalize`) and `g` never written: `g`
-      // reads as `f` through the import alias's own table (`scope.chain`), so
+      // reads as `f` where it is declared (scope.js bindTo), so
       // a call through it is a direct call and a value use of it is the
       // function itself; an export of it re-exports the function, as
       // `export { f as g }` would. A stored closure pointer made every such
@@ -2660,12 +2646,8 @@ function prepDecl(op, ...inits) {
       // keeps its storage and is no alias.
       if (op === 'const' && prepState.depth === 0 && typeof normed === 'string' && normed !== name && hasFunc(normed) && !ctx.scope.early.has(name)) {
         if (name in ctx.funcs.exports) ctx.funcs.exports[name] = normed
-        registerFnAlias(name, normed); continue
+        bindTo(name, normed); continue
       }
-      // `const P = parseInt`, a function of the target named bare, through any names
-      // (`const Q = P`): the name is that function, as an alias of a member is.
-      if (typeof normed === 'string' && normed !== name && typeof init === 'string' && !shadowsBuiltin(init)
-          && namesTargetFn(normed) && registerBuiltinAlias(name, normed)) continue
     }
 
     if (isDestructPattern(name)) {
@@ -3061,7 +3043,7 @@ const programFunc = (name) => !(scopes.length && isDeclared(name)) && (prepState
 const PLACES = {
   there: (base, link) => typeof base === 'string'
     ? programFunc(base) || link[0] !== '?.()' && staticMember(base, link[0] === '?.' ? link[2] : staticStringExpr(link[2]))
-    : link[0] === '?.()' && Array.isArray(base) && base[0] === '.' && servedCallee(base[1], base[2]),
+    : link[0] === '?.()' && Array.isArray(base) && base[0] === '.' && (servedCallee(base[1], base[2]) || isTargetFnRecv(base)),
   keyOf: (member) => member[0] === '.' ? member[2] : staticStringExpr(member[2]),
   builtin: (name) => { includeForProperty(name); return anyMethod(name) },
   accessor: (name) => ctx.transform.accessorNames?.has(name) === true || ctx.transform.literalAccessorNames?.has(name) === true || ctx.transform.jzify?.definesAccessors?.() === true,
@@ -3093,7 +3075,7 @@ function resolveCallee(callee, args) {
     const bound = local ? null : ctx.scope.chain[callee], resolved = local ? null : scopeKey(callee)
     if (local) {
       includeForCallableValue()
-      return sourceBuiltin(keyValue(resolveScope(callee), callee))
+      return scopedRead(callee)
     }
     if (resolved?.includes('.')) return sourceBuiltin(resolved)
     if (bound && hasFunc(bound)) return bound
@@ -3432,6 +3414,14 @@ export function definer(callee, args) {
   if (name == null) ctx.transform.heldAny = true
   else (ctx.transform.heldNames ??= new Set()).add(name)
   return objects('__o_define')
+}
+
+/** What a name declared in a scope open here reads as. A block's of the module's own code keeps its spelling, and may
+ *  stand for a function or a builtin its declaration names further on: that declaration has to know of this read. */
+function scopedRead(name) {
+  const key = resolveScope(name)
+  if (key === name) ctx.scope.early.add(name)
+  return sourceBuiltin(keyValue(key, name))
 }
 
 // Resolve protocol-aware builtins only after ordinary lexical/namespace

@@ -1,6 +1,6 @@
 // `const g = f`, `f` a function the module holds and `g` never written, reads
 // as `f`: a call through it is a direct call, a value use of it is the function
-// (src/prepare/handlers.js registerFnAlias). A written alias, and an exported
+// (src/prepare/scope.js bindTo). A written alias, and an exported
 // one, keep their storage.
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'

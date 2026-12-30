@@ -1,4 +1,4 @@
-import { ASSIGN_OPS, paramsAt, some, regexGroups } from './ast.js'
+import { ASSIGN_OPS, paramsAt, some, regexGroups, ungroup } from './ast.js'
 import { ctx, err } from './ctx.js'
 import { asciiPart, isSpace, lineEnd } from './unicode.js'
 
@@ -1391,7 +1391,6 @@ const hasUnseparatedBareClassFields = (node, members, source) => {
   return false
 }
 
-const ungroup = (node) => { while (isNode(node) && node[0] === '()' && node.length === 2) node = node[1]; return node }
 const isFunction = (node) => isNode(node) && (node[0] === 'function' || node[0] === 'function*' || node[0] === 'async' && isFunction(node[1]))
 
 /** ContainsArguments (ECMA-262 15.7.4): `arguments` read in `node`, an arrow's body and a computed name of a class or a

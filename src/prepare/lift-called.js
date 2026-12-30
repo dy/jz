@@ -42,7 +42,7 @@
  *
  * @module prepare/lift-called
  */
-import { argList, extractParams, collectAllBoundNames, isBlockBody, refsName, setCallArgs, siteArgs } from '../ast.js'
+import { argList, extractParams, collectAllBoundNames, isBlockBody, refsName, setCallArgs, siteArgs, ungroup } from '../ast.js'
 import { liftedName } from '../function.js'
 import { bindingsOf, find, within, SELF } from './bindings.js'
 import { inlinableLambdaBody, hoistableLambdaBody } from '../compile/plan/inline.js'
@@ -118,7 +118,7 @@ export function liftCalled(ast) {
   // or of a builtin's (`const m = Math`) are what the compiler resolves by the binding, and an
   // argument is no binding of them: the function that reads one stays a closure. Anything else is
   // a value.
-  const initOf = (b) => inits.get(b.scope)?.get(b.name)
+  const initOf = (b) => ungroup(inits.get(b.scope)?.get(b.name))
   const ownMath = root.some(s => isArr(s) && s[0] === 'import' && refsName(s, 'Math'))
   const written0 = (r) => {
     const init = initOf(r.to)

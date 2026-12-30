@@ -11,8 +11,8 @@ import { walkAst, nodeKey } from '../ast.js'
 import { includeForStringValue } from '../autoload.js'
 import { ctx } from '../ctx.js'
 import { MUTATING_ARRAY_METHODS, stringValue } from './const-fold.js'
-import { isDeclared, resolveScope } from './scope.js'
-import { STATIC_ARRAYS, STATIC_STRINGS, mutatedArrayNames, scopes, staticConstScopes } from './state.js'
+import { boundTo } from './scope.js'
+import { STATIC_ARRAYS, STATIC_STRINGS, mutatedArrayNames, staticConstScopes } from './state.js'
 
 // Operators that end in `=` without assigning.
 const EQ_LIKE_OPS = new Set(['==', '===', '!=', '!==', '<=', '>='])
@@ -191,7 +191,7 @@ export function staticString(value) {
 }
 
 function lookupStaticString(name) {
-  const resolved = scopes.length && isDeclared(name) ? resolveScope(name) : (ctx.scope.chain[name] || name)
+  const resolved = boundTo(name) || name
   for (let i = staticConstScopes.length - 1; i >= 0; i--) {
     const v = staticConstScopes[i][STATIC_STRINGS]?.get(resolved)
     if (v != null) return v
@@ -200,7 +200,7 @@ function lookupStaticString(name) {
 }
 
 function lookupStaticStringArray(name) {
-  const resolved = scopes.length && isDeclared(name) ? resolveScope(name) : (ctx.scope.chain[name] || name)
+  const resolved = boundTo(name) || name
   for (let i = staticConstScopes.length - 1; i >= 0; i--) {
     const v = staticConstScopes[i][STATIC_ARRAYS]?.get(resolved)
     if (v) return v

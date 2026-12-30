@@ -1,4 +1,5 @@
-// What a function declares, takes and is called on is that function's own, in every form the source spells one.
+// What a function declares, takes and is called on is that function's own, in every form the source spells one; and a name
+// a block or a function declares for a function or a builtin is that one, wherever it is read.
 import test from 'tst'
 import { everyPair, population, sampled } from './_population.js'
 
@@ -79,5 +80,50 @@ const ask = (label, all, configs, chunk) => {
   population(label, all.filter(p => !open(p)), { configs, opts: { _open: false }, own, chunk })
   population(label + ', open', all.filter(open), { configs, own, chunk })
 }
+// A name declared for something that has a name already: the declaration, and what R stands for.
+const NAMED = {
+  'a function': 'const R = P', 'a function by another name': 'const S = P; const R = S', 'a function in one declaration': 'const S = P, R = S', 'a function grouped': 'const R = (P)',
+  'a function past a comma': 'const R = (0, P)', 'a function chosen': 'const R = true ? P : Q', 'a function by a let': 'let R = P', 'a function, then another': 'let R = Q; R = P',
+  'a member': 'const R = Math.sqrt', 'a member grouped': 'const R = (Math.sqrt)', 'a member past a comma': 'const R = (0, Math.sqrt)', 'a member, then another': 'let R = Math.abs; R = Math.sqrt',
+  'a member of a namespace held': 'const N = Math, R = N.sqrt', "a pattern's member": 'const { sqrt: R } = Math', "a pattern's member by a let": 'let { sqrt: R } = Math',
+  'a constructor': 'const R = Number', 'a builtin function': 'const R = parseInt', 'a builtin function grouped': 'const R = (parseInt)', 'a builtin function by another name': 'const S = parseInt; const R = S',
+  'a function of its own': 'function R(x) { return x + 7 }',
+}
+const USED = {
+  'a call': 'R(25)', 'two calls': 'R(R(25))', 'its type': 'typeof R', 'an optional call': 'R?.(25)', 'a call by `call`': 'R.call(null, 25)', 'a call by `apply`': 'R.apply(null, [25])',
+  'an argument': 'give(R, 25)', 'an element': '[P, R][1](25)', 'a field': '({ R }).R(25)', 'a test': 'R ? 1 : 2', 'a comparison': 'R === P',
+}
+// (jz holds no function object for a builtin function, and `Number` as a value is an arrow over the conversion)
+const NO_VALUE = new Set(['a builtin function', 'a builtin function grouped', 'a builtin function by another name']), NAMED_USES = new Set(['a call', 'two calls', 'its type'])
+const NO_METHODS = new Set(['a constructor']), METHODS = new Set(['a call by `call`', 'a call by `apply`'])
+// Where the use stands beside the declaration.
+const READ = {
+  'after it': (d, e) => `${d}\nv = ${e}`,
+  'in a closure after it': (d, e) => `${d}\nconst g = () => ${e}\nv = g()`,
+  'in a closure above it': (d, e) => `const g = () => ${e}\n${d}\nv = g()`,
+  'in a hoisted function': (d, e) => `function g() { return ${e} }\n${d}\nv = g()`,
+  'in a closure that outlives the block': (d, e) => `${d}\nkept = () => ${e}`,
+  'in a block of it': (d, e) => `${d}\n{ v = ${e} }`,
+  "in a block of a closure above it": (d, e) => `const g = () => { { return ${e} } }\n${d}\nif (one === 1) { v = g() }`,
+  'in a loop of it': (d, e) => `${d}\nfor (let i = 0; i < 2; i++) v = ${e}`,
+}
+const BLOCKS = {
+  braces: (b) => `{ ${b} }`, 'an else': (b) => `if (one === 0) v = 9; else { ${b} }`, 'a try': (b) => `try { ${b} } catch (e) { v = 'caught' }`, 'a finally': (b) => `try { v = 3 } finally { ${b} }`,
+  'a catch': (b) => `try { throw 1 } catch (e) { ${b} }`, 'a label': (b) => `out: { ${b} }`, 'a case': (b) => `switch (one) { case 1: { ${b} } }`, 'a loop': (b) => `for (let j = 0; j < 2; j++) { ${b} }`,
+}
+const AROUND = { nothing: ['', "'-'"], 'a number of the name': ['let R = 7', 'R'], 'a function of the name': ['const R = (x) => x * 10', 'R(3)'], 'a member of the name': ['const R = Math.abs', 'R(-3)'] }
+const LEVEL = {
+  'the module': (b, e) => `${b}\nexport let f = (n) => ${e}`,
+  'a function': (b, e) => `export let f = (n) => { ${b}\nreturn ${e} }`,
+}
+const names = everyPair(Object.entries(NAMED).flatMap(([named, d], n) => Object.entries(USED).flatMap(([used, e], u) => Object.entries(READ).flatMap(([read, at], r) =>
+  Object.entries(AROUND).flatMap(([around, [ahead, beside]], a) => Object.entries(LEVEL).flatMap(([level, within], l) => {
+    if (NO_VALUE.has(named) && !NAMED_USES.has(used) || NO_METHODS.has(named) && METHODS.has(used)) return []
+    const [block, of] = Object.entries(BLOCKS)[(n + u + r + a + l) % 8]
+    return [{ name: `${used} of a name for ${named}, ${read}, in ${block} of ${level} beside ${around}`, sides: [named, used, read, block, level, around], args: [[1]],
+      src: `const P = (x) => x + 1, Q = (x) => x - 1, give = (h, x) => h(x)\n` + within(`let v = 0, kept = null\nconst one = 1\n${ahead}\n${of(at(d, e))}`, `[kept ? kept() : v, ${beside}].join()`) }]
+  }))))))
+test(sampled('a name declared for a function or a builtin is that one, wherever it is read'), () =>
+  population('names', names, { configs: [2, 0], opts: { _open: false }, own: ['P', 'Q', 'R', 'S', 'N', 'give', 'v', 'kept', 'one'], chunk: 40 }))
 test(sampled("a function's vars are its own, in every form of one"), () => ask('forms', forms, [2], 32))
 test(sampled("a function's arguments and receiver are its own, in every form of one"), () => ask('calls', called, [2, 0], 15))

@@ -34,8 +34,9 @@ const isNamespaceAliasScoped = name => {
   return modOf(key) != null || typeof key === 'string' && key !== name &&
     (GLOBAL_TYPEOF[key] === 'function' || isNamedCallee(key) || !!builtinMemberKey(key))
 }
+// (a name a scope open here declares is that scope's, whatever the module binds to it)
 export const shadowsBuiltin = name => typeof name === 'string' &&
-  ((scopes.length && isDeclared(name) && !isNamespaceAliasScoped(name)) || hasFunc(name) || hasFunc(ctx.scope.chain[name]) ||
+  (scopes.length && isDeclared(name) ? !isNamespaceAliasScoped(name) : hasFunc(name) || hasFunc(ctx.scope.chain[name]) ||
     ctx.scope.userGlobals?.has?.(name) || ctx.scope.userGlobals?.has?.(ctx.scope.chain[name]) ||
     ctx.module.imports.some(i => i[3]?.[1] === `$${name}`))
 // A local bound to a function literal in any active arrow scope (the nested-

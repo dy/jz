@@ -13,7 +13,7 @@
  *
  * @module prepare/conditionals
  */
-import { T, argList, cloneNode, commaList, some } from '../ast.js'
+import { T, argList, cloneNode, commaList, some, ungroup } from '../ast.js'
 import { PTR, holds } from '../ctx.js'
 import { HELD_METHOD, HOST_FIELD } from '../function.js'
 import { BOOL_OPS, NUMBER_OPS } from '../summary/kind.js'
@@ -24,7 +24,6 @@ const PLAIN = new Map([['?.', '.'], ['?.[]', '[]'], ['?.()', '()']])
 const PRIMITIVE = new Set([...NUMBER_OPS, ...BOOL_OPS, '+', 'typeof', 'void', '`'])
 const isMember = (n) => Array.isArray(n) && (n[0] === '.' || n[0] === '[]' && n.length === 3)
 const isLink = (n) => isMember(n) || Array.isArray(n) && (PLAIN.has(n[0]) || n[0] === '()' && n.length > 2)
-const ungroup = (n) => { while (Array.isArray(n) && n[0] === '()' && n.length === 2) n = n[1]; return n }
 const missing = (e) => ['==', e, [null, null]]
 /** The local that holds an expression, evaluated ahead (`held`). */
 const local = (e, held, name = `${T}d`) => { const t = name + freshPrepareId(); holds(t, e); held.push(['=', t, e]); return t }

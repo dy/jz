@@ -84,6 +84,8 @@
 - A function called in place inside a generator, a getter or a setter reads that function's names, not a module's binding of the same name.
 - A getter's or a setter's `var` is its own, and so are a static block's and those of a function in a parameter's default: `get v() { var s = this.k; s++; return s }` wrote the `s` of the function around it.
 - What a static block declares is its own: a `const` in one was refused where the module had one of its name, a `let` or a function stored over it. A labelled block that is all of a static block or of a constructor compiles.
+- A constant of a block at the module's top that stands for a function or a builtin (`{ const sq = Math.sqrt; … }`, in an `if`, a `try` or a static block) is that one; it was refused as not in scope. So was `const read = parseInt` read by a closure above it.
+- A name for a builtin function that is stored over later (`let read = parseInt; if (x) read = (s) => 7`) is refused, with what to write instead: the store was lost, and the builtin called.
 - `arguments` in a getter or a setter is that call's own; it was the enclosing function's. `{ arguments }` and `{ [arguments[0]]: 1 }` compile.
 - What a getter, a setter or a generator of an object literal stores to its `this` is no field of the class whose constructor makes the literal, and its `super` is not that class's base.
 - `parseInt` of a number reads its text in the radix asked (`parseInt(10, 2)` was 10 for 2); of an array, `null` or `undefined`, its string.

@@ -620,6 +620,9 @@ const someNode = (node, pred, stop) => {
   return false
 }
 
+/** A parenthesized expression's own node: grouping preserves both a reference's identity and an expression's value. */
+export const ungroup = (node) => { while (Array.isArray(node) && node[0] === '()' && node.length === 2) node = node[1]; return node }
+
 const isArrowNode = node => node[0] === '=>'
 /** A node that opens a function body: a declaration, an arrow, or a class. */
 export const isFunctionNode = node => Array.isArray(node) && (node[0] === 'function' || node[0] === '=>' || node[0] === 'class')

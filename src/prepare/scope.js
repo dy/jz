@@ -25,6 +25,14 @@ export function isDeclared(name) {
   return scopes.some(s => s.has(name))
 }
 
+/** What `name` is bound to where it is read: in the scopes open there, else in the module's chain
+ *  (undefined where neither gives it another spelling). */
+export const boundTo = (name) => scopes.length && isDeclared(name) ? resolveScope(name) : ctx.scope.chain[name]
+
+/** `name` reads as `key` from here on, where it is declared: in the block or the function open here,
+ *  else in the module, through the chain every import resolves through. */
+export const bindTo = (name, key) => { if (scopes.length) scopes[scopes.length - 1].set(name, key); else ctx.scope.chain[name] = key }
+
 /** The names a block declares, in the scope just pushed, before its statements are
  *  read: a closure standing ahead of a declaration captures the block's binding, not
  *  an outer one of the name (`let x = 100; { let f = () => x; let x = 5; f() }` is 5).

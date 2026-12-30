@@ -69,6 +69,8 @@ test('builtin names: a namespace alias is the namespace beside a binding of its 
   ['an alias of Math beside a function math', `const M = Math\nfunction math(x) { return -x * x }\nexport let f = (x) => [M.sqrt(x), M.max(x, 2), M.PI, math(x)].join('|')`, 16],
   ['an alias of JSON beside an object json', `const J = JSON\nconst json = { stringify: 1 }\nexport let f = (x) => [J.stringify([x]), json.stringify].join('|')`, 16],
   ['a destructure of Math beside a variable math', `const { sqrt, max } = Math\nlet math = 3\nexport let f = (x) => [sqrt(x), max(x, math)].join('|')`, 16],
+  ['an alias of a function\'s beside a binding of the alias\'s name', `let M = 7\nconst g = (x) => { const M = Math; return M.sqrt(x) }\nexport let f = (x) => [g(x), M].join('|')`, 16],
+  ['a member called by an optional link', `export let f = (x) => [Math.sqrt?.(x), Math?.max?.(x, 2), (Math.min)?.(x, 2)].join('|')`, 16],
 ], SWEEP))
 
 // A function declaration stands above the module's statements, its body prepared before
@@ -85,6 +87,20 @@ test('builtin names: a name a function declaration reads holds the builtin decla
   ['members destructured off Number', `const { MAX_VALUE, isInteger } = Number\nexport let f = (x) => isInteger(x) ? MAX_VALUE : x`, 16],
   ['members destructured off Number, renamed', `const { MAX_SAFE_INTEGER, isFinite: fin } = Number\nfunction g(x) { return fin(x) ? MAX_SAFE_INTEGER : -1 }\nexport let f = (x) => [g(x), g(1 / 0)].join('|')`, 16],
 ], SWEEP))
+
+// A name holds a builtin and no value only where nothing stores to it: the store was lost, and the builtin called on.
+test('builtin names: a name bound to a builtin and stored over later is the last stored', () => {
+  agree([
+    ['a member', `export let f = (x) => { let R = Math.abs; if (x) R = (v) => 7; return R(-2) }`, 1],
+    ['a member, a module\'s', `let R = Math.abs\nexport let f = (x) => { if (x) R = (v) => 7; return R(-2) }`, 1],
+    ['a constructor', `export let f = (x) => { let R = Number; if (x) R = (v) => 7; return R('2') }`, 1],
+  ], levels(0, 2))
+  // (jz holds no function object for one of these: the name's first value is refused)
+  for (const src of [`export let f = (x) => { let R = parseInt; if (x) R = (v) => 7; return R('2') }`,
+    `let R = parseInt\nexport let f = (x) => { R = (v) => 7; return R('2') }`,
+    `let v = 0\n{ let R = parseInt; if (v === 0) R = (x) => 7; v = R('2') }\nexport let f = (x) => v`])
+    throws(() => jz(src).exports.f(1), /'parseInt' as a value is not supported/, src)
+})
 
 // jz calls its own function where a builtin's member is named, so a store over one was ignored: it is refused where it
 // would run (jzify/index.js sealBuiltins). A polyfill's guard stores nothing over a member jz has.
