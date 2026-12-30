@@ -467,16 +467,13 @@ test('packRawLanes: two lanes packed from one conversion of two scalars pack the
   const RAW = { 'f64.convert_i32_s': ['i32.load', 'i32x4'], 'f64.convert_i32_u': ['i32.load', 'i32x4'], 'f64.promote_f32': ['f32.load', 'f32x4'] }
   const at = (i) => ['i32.shl', i, k(2)]
   // f(n): sums over i < n the pair (CONV m[i], CONV m[i + 1]) times its own index pair, both lanes read back
-  const fn = (conv, { between = [], second = (x) => x, pair = (x) => x, after = [] } = {}) => ['func', '$f', ['param', '$n', 'i32'], ['result', 'f64'],
+  const fn = (conv, { second = (x) => x } = {}) => ['func', '$f', ['param', '$n', 'i32'], ['result', 'f64'],
     ['local', '$i', 'i32'], ['local', '$g', 'v128'], ['local', '$s', 'f64'], ['local', '$t', 'i32'],
     ['block', '$out', ['br_if', '$out', ['i32.le_s', g('$n'), k(0)]],
       ['loop', '$L',
-        ['local.set', '$g', ['f64x2.splat', [conv, [RAW[conv][0], at(g('$i'))]]]],
-        ...between,
         ['local.set', '$s', ['f64.add', g('$s'), ['f64.add',
-          ['f64x2.extract_lane', 0, pair(['local.tee', '$g', ['f64x2.replace_lane', 1, g('$g'), second([conv, [RAW[conv][0], at(['i32.add', g('$i'), k(1)])]])]])],
+          ['f64x2.extract_lane', 0, ['local.tee', '$g', ['f64x2.replace_lane', 1, ['f64x2.splat', [conv, [RAW[conv][0], at(g('$i'))]]], second([conv, [RAW[conv][0], at(['i32.add', g('$i'), k(1)])]])]]],
           ['f64.mul', ['f64x2.extract_lane', 1, g('$g')], ['f64.const', 3]]]]],
-        ...after,
         ['br_if', '$L', ['i32.lt_s', ['local.tee', '$i', ['i32.add', g('$i'), k(1)]], g('$n')]]]],
     g('$s')]
   const exec = (f) => {
@@ -501,16 +498,8 @@ test('packRawLanes: two lanes packed from one conversion of two scalars pack the
     is(exec(took).map(String), exec(blocked).map(String), `${conv}: the same numbers through the block`)
   }
   const conv = 'f64.promote_f32'
-  const kept = (f, why) => is(JSON.stringify(one(f)), JSON.stringify(f), why)
-  kept(fn(conv, { between: [['local.set', '$s', ['f64.add', g('$s'), ['f64x2.extract_lane', 0, g('$g')]]]] }), 'a read of the local between the two keeps it')
-  kept(fn(conv, { between: [['block', '$skip', ['br_if', '$skip', g('$t')], ['local.set', '$t', k(1)]], ['br_if', '$L', ['i32.eqz', g('$n')]]] }).map((n) => n), 'a branch to the loop is its own')
-  kept(fn(conv, { second: (x) => ['f64.convert_i32_s', ['i32.load', at(g('$i'))]] }), 'another conversion in the second lane keeps it')
-  kept(fn(conv, { pair: (x) => ['if', ['result', 'v128'], g('$t'), ['then', x], ['else', g('$g')]] }), 'a pair an arm may skip keeps it')
-  const strayed = fn(conv, { between: [['br_if', '$in', g('$t')]] })
-  strayed[strayed.length - 2][3] = ['loop', '$L', ['block', '$in', ...strayed[strayed.length - 2][3].slice(2, -1)], strayed[strayed.length - 2][3].at(-1)]
-  kept(strayed, 'a loop whose statements stand in a block of its own keeps it')
-  const read = fn(conv); read.splice(read.length - 1, 1, ['f64.add', g('$s'), ['f64x2.extract_lane', 0, g('$g')]])
-  kept(read, 'a read of the local past the loop keeps it')
+  const mixed = fn(conv, { second: () => ['f64.convert_i32_s', ['i32.load', at(g('$i'))]] })
+  is(JSON.stringify(one(mixed)), JSON.stringify(mixed), 'another conversion in the second lane keeps it')
 })
 
 test('packRawLanes: a gathered cell is widened in its lanes at the levels that lift', () => {

@@ -4,14 +4,15 @@
 // inner counter, a row's index, a weight read by them) stays a register of its own, one for the strip; the rest
 // take lanes. An inner loop is left alike where its test reads only such values: one branch. Where a pass has a test
 // of its own (`if (x * x + y * y > 4) break`) the passes leave apart: the loop runs on while one of them is in it,
-// under a mask of those that are, and what a pass takes out of it is kept as it stood when that pass left. An `if` that
+// under a mask of those that are, and what a pass takes out of it is kept as it stood when that pass left. A loop in an
+// arm some passes do not take opens under the mask of those that do, and does not where none does. An `if` that
 // holds a loop, or an element's place, a call or a long arm, is a branch of the strip's, where its test is one value for every pass.
 //
 //   Outer-loop vectorization: Nuzman and Zaks, "Outer-loop vectorization: revisited for short SIMD architectures",
 //   PACT 2008. What passes share and where they part: Karrenberg and Hack, "Whole-function vectorization", CGO 2011.
 import { walkAst } from '../../ast.js'
 import { isLong } from './cost-model.js'
-import { readTest } from './addr-model.js'
+import { laneAccess, readTest } from './addr-model.js'
 import { LOAD_OPS, STORE_OPS } from './lane-tables.js'
 import { isArr } from './node-utils.js'
 
@@ -32,7 +33,7 @@ export const setsIn = (n) => { const out = new Set(); walkAst(n, { enter: c => {
 
 /**
  * The nest of the flat pass `list` of a loop whose counters `moves` tells, or null where it holds a loop lanes
- * do not run: one that some passes do not come to, or one that stores. `{ shared, stale, loops, forks }`: `shared`, the locals one
+ * do not run: one that stores. `{ shared, stale, loops, forks }`: `shared`, the locals one
  * register holds for the strip, `stale` those of them the passes leave a loop apart with, whose register is past it no pass's own; `loops`, each loop of the list → `{ parts, carried, after, most }`, whether the passes leave it
  * apart, the locals in lanes a later trip reads, those read past it, and the most trips it runs, or Infinity; `forks`, each `if` of one test for the strip → the locals
  * in lanes read past it. A shared local read past a loop the passes leave apart has a
@@ -40,33 +41,39 @@ export const setsIn = (n) => { const out = new Set(); walkAst(n, { enter: c => {
  */
 export function nestOf(list, moves, types, fresh) {
   const varying = new Set(), loops = new Map(), forks = new Map()
-  const varies = (n) => some(n, c => c[0] === 'local.get' && (moves(c[1]) || varying.has(c[1])))
+  const varies = (n) => some(n, c => c[0] === 'local.get' ? moves(c[1]) || varying.has(c[1]) : c[0] === 'rows')
   let ok = true, grew = true
   const add = (name) => { if (!varying.has(name)) { varying.add(name); grew = true } }
-  // (what an arm sets is each pass's own, one register no branch of the strip's sets)
+  // (whether what the arm `arm` sets `name` to is read in it alone, and past that: one value for the passes that take it)
+  const kept = new Map(), own = (arm, name) => {
+    let of = kept.get(arm)
+    if (!of) kept.set(arm, of = new Map())
+    if (!of.has(name)) of.set(name, laneAccess(arm.slice(1), name, null) !== 'read' && !outside(list, arm, name))
+    return of.get(name)
+  }
+  // (`arm`: the innermost some passes take and others do not. What it sets is each pass's own where another reads it)
   const spread = (list, arm, about) => {
     for (const s of list) {
       if (!isArr(s)) continue
-      if (s[0] === 'local.set') { if (arm || varies(s[2])) add(s[1]) }
+      if (s[0] === 'local.set') { if (varies(s[2]) || arm && !own(arm, s[1])) add(s[1]) }
       else if (s[0] === 'if') {
         const fork = !arm && !varies(s[1])
         if (fork) forks.set(s, new Set()); else forks.delete(s)
-        for (const a of armsOf(s)) spread(a, !fork, about)
+        for (const a of armsOf(s)) spread(a, fork ? null : a, about)
       }
       else if (isLoop(s)) {
-        if (arm) ok = false
         loops.set(s, { parts: s.some(e => isArr(e) && e[0] === 'exit' && varies(e[1])), carried: new Set(), after: new Set() })
-        spread(s, false, s)
+        spread(s, arm, s)
       } else if (about && STORE_OPS[s[0]]) ok = false
     }
   }
-  const settle = () => { for (grew = true; grew && ok;) { grew = false; spread(list, false, null) } return ok }
+  const settle = () => { for (grew = true; grew && ok;) { grew = false; spread(list, null, null) } return ok }
   if (!settle()) return null
   // (`about`: the loop whose trip `list` is; `fork`: the `if` whose arm it is)
   const partings = (own, about, fork) => {
     for (let i = 0; i < own.length; i++) {
       const s = own[i]
-      if (forks.has(s)) for (const a of armsOf(s)) partings(a, about, s)
+      if (isArr(s) && s[0] === 'if' && (forks.has(s) || armsOf(s).some(hasLoop))) for (const a of armsOf(s)) partings(a, about, s)
       if (!isLoop(s)) continue
       partings(s, s, null)
       if (!loops.get(s).parts) continue
@@ -157,8 +164,11 @@ const readsFirst = (loop, name, after) => {
   seq(loop, false)
   return hit
 }
-/** Whether a loop the passes leave apart reads a place of each pass's own, which one that has left has no more. */
+/** Whether a loop the passes leave apart reads elements side by side, one of which a pass that has left has no more.
+ *  (One at a place of its own a pass that has left reads at the first bytes of memory.) */
 export const strays = (nest, places) => {
-  for (const [loop, { parts }] of nest.loops) if (parts && some(loop, n => LOAD_OPS[n[0]] && places.get(n)?.kind !== 'still')) return true
+  for (const [loop, { parts }] of nest.loops) if (parts && some(loop, n => { const p = LOAD_OPS[n[0]] ? places.get(n) : null; return p && p.kind !== 'still' && !(p.kind === 'each' && p.off <= FAR) })) return true
   return false
 }
+// (an offset past which the first bytes of memory may not reach)
+export const FAR = 0xff00

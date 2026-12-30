@@ -1,6 +1,7 @@
 import { cloneNode, walkAst } from '../../ast.js'
 import { leavesTo, writtenLocals } from '../../ir.js'
 import { isI32Const, readsBeforeWrite } from './addr-model.js'
+import { pairCost } from './cost-model.js'
 import { isArr } from './node-utils.js'
 import { runOf, stripBlock } from './scaffold.js'
 import { mathKernel } from '../effects.js'
@@ -395,5 +396,5 @@ export function tryPairIterations(node, fnLocals, freshIdRef, op, outsideReads, 
     ...bumps,
     ['br', pl]]]
   stripBlock(paired, iv.name, iv.type === 'f64' ? null : widthBound, 2)
-  return { wrapper: ['block', ...preamble.map(cloneNode), paired, node], newLocalDecls: decls, inductions: pixelIVs.map(p => p.name) }
+  return { wrapper: ['block', ...preamble.map(cloneNode), paired, node], newLocalDecls: decls, inductions: pixelIVs.map(p => p.name), cost: pairCost(obody, loop) }
 }

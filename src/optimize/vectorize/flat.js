@@ -19,7 +19,7 @@ import { findBodyStart } from '../../ir.js'
 import { mathKernel } from '../effects.js'
 import { readsBeforeWrite } from './addr-model.js'
 import { LOAD_OPS, PPC_CALL2, STORE_OPS } from './lane-tables.js'
-import { isArr } from './node-utils.js'
+import { isArr, looped } from './node-utils.js'
 import { hulled } from './values.js'
 
 // operators a pass of independent iterations may hold: arithmetic, reads, choices
@@ -219,8 +219,7 @@ export function flatten(body, types, fresh, pure = null, from = new Map()) {
       if (!exit(['local.get', name]) || !by.other.every(x => statement(x, own, seen))) return false
     }
     if (!ends || !exits) return false
-    if (loop.cold === true) own.cold = true
-    list.push(own)
+    list.push(looped(loop, own))
     return true
   }
   const out = []

@@ -3,7 +3,7 @@
 // that does to the strip's end, and the strips go on from there.
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
-import { levels } from './_matrix.js'
+import { levels, onKernel } from './_matrix.js'
 import { agree, oracle, run, wat, jzWat } from './util.js'
 
 const scans = (src, optimize = 3) => /__again/.test(wat(src, { optimize }))
@@ -206,6 +206,43 @@ export let f = (at, n, m) => { a.fill(2); b.fill(2); if (at >= 0) { a[at] = m; i
     const built = builds(src)
     for (const at of [-1, 0, 7, 15, 16, 40, 79]) for (const n of [0, 1, 16, 17, 47, 80]) check(built, [at, n, m], `${name} of ${ctor} (${at}, ${n})`)
   }
+})
+
+// (rows longer than the passes the strips ever step aside for, 256 at once: marked throughout, nowhere, in runs that
+// open and close, thinning out; bounds at and beside the ends of a strip and of the passes run aside)
+const ASIDE_ROWS = [['none', 'false'], ['every', 'true'], ['one in two', 'i % 2 === 0'], ['one in nine', 'i % 9 === 4'], ['a run, then none', 'i < 700'], ['none, then a run', 'i > 700'], ['runs', '(i >> 7) % 3 === 0'], ['thinning', 'i % (1 + (i >> 5)) === 0']]
+test('idle passes: strips step aside where most passes act, and are tried again', () => {
+  const LOOPS = [
+    ['a bin', 'for (let i = 0; i < n; i++) if (a[i] < m) c[k[i]]++'],
+    ['a bound that is reached', 'for (let i = 0; i <= n - 1; i++) if (a[i] < m) c[k[i]] += i'],
+    ['a bound beside the counter', 'for (let i = 0; i + 1 < n; i++) if (a[i + 1] < m) c[k[i]] += i'],
+    ['down', 'for (let i = n - 1; i >= 0; i--) if (a[i] < m) c[k[i]] += i'],
+    ['a way out', 'for (let i = 0; i < n; i++) if (a[i] < m) { c[k[i]]++; if (c[k[i]] > 90) break }'],
+    ['the element read next', 'for (let i = 0; i < n; i++) if (a[i] < m) { c[k[i]]++; if (i + 3 < n) a[i + 3] = (i & 4) === 0 ? 0 : 9 }'],
+  ]
+  let aside = 0
+  for (const [ctor, m] of [['Uint8Array', 5], ['Int32Array', 5], ['Float64Array', 5.5]]) for (const [name, loop] of LOOPS) {
+    const src = `const N = 2100, a = new ${ctor}(N), k = new Int32Array(N), c = new Int32Array(256)
+const set = (row) => { for (let i = 0; i < N; i++) { k[i] = ((i * 37) >> 3) & 255; a[i] = ${ASIDE_ROWS.map(([, on], r) => `row === ${r} ? (${on} ? 0 : 9)`).join(' : ')} : 9 } c.fill(0) }
+const pass = (n, m) => { ${loop} }
+export let f = (row, n, m) => { set(row); pass(n, m); let h = 0; for (let i = 0; i < 256; i++) h = (h * 31 + c[i]) | 0; for (let i = 0; i < N; i++) h = (h * 31 + a[i]) | 0; return h }`
+    if (/i32\.popcnt/.test(wat(src, { optimize: 'speed' }))) aside++
+    const built = builds(src)
+    for (let row = 0; row < ASIDE_ROWS.length; row++) for (const n of [0, 3, 16, 17, 255, 256, 257, 271, 273, 1000, 2099, 2100]) check(built, [row, n, m], `${name} of ${ctor}, ${ASIDE_ROWS[row][0]}, ${n}`)
+  }
+  if (!onKernel()) ok(aside >= 6, `${aside} of 18 loops step aside`)
+})
+
+test('idle passes: a strip that asks nothing the passes change is no strip', () => {
+  // six planes no pass moves, and what is inside them acts: every strip would be left at its first pass
+  const src = `const N = 400, x = new Float64Array(N), out = new Int32Array(N), p = new Float64Array(6)
+export let f = (n, at) => { for (let i = 0; i < 6; i++) p[i] = i - at; for (let i = 0; i < N; i++) { x[i] = i * 0.5; out[i] = 0 }
+  let c = 0
+  for (let i = 0; i < n; i++) { if (p[0] > 0) continue; if (p[5] < 0) continue; out[c] = i; c++; x[c] = x[i] * 0.5 }
+  let h = c; for (let i = 0; i < N; i++) h = h * 7 % 100003 + out[i] + x[i]; return h }`
+  ok(!scans(src, 'speed'), 'planes that stand through the loop')
+  const built = builds(src)
+  for (const n of [0, 1, 17, 400]) for (const at of [-1, 0, 2, 5, 6]) check(built, [n, at], `${n} beside ${at}`)
 })
 
 // A Number every pass compares its words with is compared in the words' own lanes: at any value a Number has.

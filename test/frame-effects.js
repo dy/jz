@@ -2721,9 +2721,10 @@ test('frame effects: a conversion that makes a builtin\'s text keeps nothing', (
     export let g = () => text(any(-1))`
   for (const made of ['[i, i + 1]', '/a+/', "new Error('e' + i)", 'new Map([[i, 1]])']) for (const optimize of levels(2, 3, 'size', 'speed')) {
     const src = program(made), { exports: m, memory } = jz(src, { optimize }), want = oracle(src)
-    is(m.f(5), want.f(5), `${made} at ${optimize}`)
+    is(m.f(2000), want.f(2000), `${made} at ${optimize}`)
+    // (what the first passes grow is room the later ones use again)
     const size = memory.buffer.byteLength
     is([m.f(5000), m.g()], [want.f(5000), 'own'], `${made}, five thousand passes at ${optimize}`)
-    if (!stressed()) ok(memory.buffer.byteLength - size <= 2 << 20, `${made} at ${optimize}: five thousand passes of 4 KB grow ${memory.buffer.byteLength - size} bytes`)
+    if (!stressed()) is(memory.buffer.byteLength - size, 0, `${made} at ${optimize}: five thousand passes of 4 KB grow nothing`)
   }
 })

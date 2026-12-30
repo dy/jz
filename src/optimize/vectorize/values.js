@@ -11,7 +11,7 @@ import { immediate } from '../rules.js'
 import { constNum, isI32Const, isLocalGet, laneAccess } from './addr-model.js'
 import { PURE } from './hoist-splats.js'
 import { wordsOf } from './state.js'
-import { f64PosInf, isArr } from './node-utils.js'
+import { f64PosInf, isArr, looped } from './node-utils.js'
 
 export const COMPARE = /^([if](?:32|64))\.(eq|ne|[lg][te])(_[su])?$/
 export const FLIP = { eq: 'eq', ne: 'ne', lt: 'gt', le: 'ge', gt: 'lt', ge: 'le' }
@@ -94,7 +94,7 @@ export const asCells = (n) => {
   const order = n.length === 3 && (cellOf(n[1]) || cellOf(n[2])) ? CELL_ORDER[n[0]] : null, a = order && numberOf(n[1]), b = a && numberOf(n[2])
   if (b) return [order, asCells(a), asCells(b)]
   const out = n.map(asCells)
-  return out.some((c, i) => c !== n[i]) ? hulled(n, out) : n
+  return out.some((c, i) => c !== n[i]) ? n[0] === 'loop' ? looped(n, out) : hulled(n, out) : n
 }
 /** A choice as `[then, else, condition]`, a `select` or an `if` of values, or null. */
 export const choiceOf = (e) => !isArr(e) ? null : e[0] === 'select' && e.length === 4 ? [e[1], e[2], e[3]]
@@ -174,6 +174,7 @@ export function facts({ defs, alike }, types, consts, count = () => null) {
     if (op === 'global.get') return null
     if (op === 'select') return typeOf(e[1]) ?? typeOf(e[2])
     if (op === 'if') return e[1][1]
+    if (op === 'rows') return typeOf(e[1])
     if (op === 'call') return e[1] === '$__to_int32' ? 'i32' : 'f64'
     return COMPARE.test(op) || op.endsWith('.eqz') ? 'i32' : op.slice(0, 3)
   }
@@ -212,6 +213,7 @@ export function facts({ defs, alike }, types, consts, count = () => null) {
       return k != null ? k === k ? span(k, k, Number.isInteger(k)) : null : wordsOf().has(e[1]) ? LOCAL_WORD : null
     }
     if (COMPARE.test(op) || op.endsWith('.eqz')) return span(0, 1)
+    if (op === 'rows') return e.slice(1).map(x => wide(x, range(x, v))).reduce(union)
     const p = choiceOf(e)
     if (p) {
       const w = conversion(e)
@@ -301,7 +303,7 @@ export function facts({ defs, alike }, types, consts, count = () => null) {
     if (!whole53(range(e, v))) return false
     if (constValue(e) != null || f === 'convert_i32_s' || f === 'convert_i32_u') return true
     if (op === 'local.get') { const c = find(e[1], v); return c ? exactCell(c) : invariant(e) }
-    if (SUM[f] || f === 'neg' || f === 'floor' || f === 'ceil' || f === 'trunc' || f === 'nearest') return e.slice(1).every(x => exact(x, v))
+    if (op === 'rows' || SUM[f] || f === 'neg' || f === 'floor' || f === 'ceil' || f === 'trunc' || f === 'nearest') return e.slice(1).every(x => exact(x, v))
     const p = choiceOf(e)
     return !!p && exact(p[0], under(v, p[2], true)) && exact(p[1], under(v, p[2], false))
   }
@@ -445,7 +447,7 @@ export function settled(list, F, from, outside) {
         walkAst(s, { enter: n => { if (n[0] === 'local.set') own.add(n[1]) } })
         const base = env, blur = () => { for (const name of own) env = bind(name, unknown(), env) }
         blur()
-        out.push(['loop', ...run(s)])
+        out.push(looped(s, ['loop', ...run(s)]))
         env = base
         blur()
       } else if (s[0] === 'exit') {
@@ -463,7 +465,7 @@ export function settled(list, F, from, outside) {
     for (const s of out) walkAst(s, { enter: n => { if (n[0] === 'local.get') read.add(n[1]) } })
     more = false
     const kept = (list) => list.filter(s => { const k = s[0] !== 'local.set' || read.has(s[1]) || outside?.has(s[1]); if (!k) more = true; return k })
-      .map(s => s[0] === 'if' ? ['if', s[1], ...s.slice(2).map(a => [a[0], ...kept(a.slice(1))])] : s[0] === 'loop' ? ['loop', ...kept(s.slice(1))] : s)
+      .map(s => s[0] === 'if' ? ['if', s[1], ...s.slice(2).map(a => [a[0], ...kept(a.slice(1))])] : s[0] === 'loop' ? looped(s, ['loop', ...kept(s.slice(1))]) : s)
       .filter(s => s[0] !== 'if' || s.slice(2).some(a => a.length > 1))
     out = kept(out)
   }

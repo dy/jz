@@ -78,7 +78,7 @@ export const HEADER_STORE_FREE = new Set(['f64.store', 'f32.store', 'i64.store',
  *  down in lanes, steps back from no pointer.) */
 export const headerStore = (n) => {
   const m = memop(n), a = m && m.addr
-  if (isArr(a) && isArr(a[1]) && a[1][0] === 'i32.add' && a[1].some(x => isArr(x) && (x[0] === 'i32.shl' || x[0] === 'i32.mul'))) return false
+  if (isArr(a) && isArr(a[1]) && a[1][0] === 'i32.add' && a[1].some(x => isArr(x) && (x[0] === 'i32.shl' || x[0] === 'i32.mul' || x[0] === 'i32.sub'))) return false
   const k = isArr(a) && a.length === 3 ? wordOf(a[2]) : null
   const at = k == null ? null : a[0] === 'i32.sub' ? m.off - k : a[0] === 'i32.add' && k < 0 ? m.off + k : null
   return at != null && at < 0 && at + m.bytes > -8

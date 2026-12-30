@@ -2,6 +2,13 @@ import { walkAst } from '../../ast.js'
 
 export const isArr = n => Array.isArray(n)   // wrap, not alias: jz self-compile rejects a builtin used as a first-class value
 
+/** `to`, the loop `from` written again: how often it runs (`cold`) and the trips an entry makes (`trips`, cost-model.js) are still what they were. */
+export const looped = (from, to) => {
+  if (from.cold === true) to.cold = true
+  if (from.trips > 0) to.trips = from.trips
+  return to
+}
+
 export const forEachLocalDef = (roots, visit) => {
   const enter = n => {
     if (isArr(n) && (n[0] === 'local.set' || n[0] === 'local.tee') && typeof n[1] === 'string')

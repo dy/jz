@@ -29,7 +29,7 @@ import { selectBits, laneExtremes } from './select-bits.js'
 import { unsignedDivision } from './unsigned-div.js'
 import { unrollTrips } from './unroll-trips.js'
 import { unrollRounds } from './unroll-rounds.js'
-import { packOperands, packPairs } from './pack-pairs.js'
+import { packOperands } from './pack-operands.js'
 import { hoistVectorConsts } from './vectorize/hoist-consts.js'
 import { packRawLanes } from './vectorize/pack-raw.js'
 import { truncChoice } from './trunc-choice.js'
@@ -809,8 +809,6 @@ export const TAIL = [
   ['narrowFlagLocals', (t) => { for (const n of t.m) narrowFlagLocals(n) }],
   // (again, over what the optimizer's propagation brought together: a byte bound to a name beside the bytes after it)
   ['joinReads', (t) => { for (const n of t.m) joinReads(n) }],
-  // (two statements over adjacent Numbers, as the optimizer leaves them: one over two lanes)
-  ['packPairs', (t, cfg, x) => { if (!x.noSimd) t.time('packPairs', () => packPairs(t.m)) }],
   // (an element load under a guard takes the word a store or a load under that guard left: the walk's guard facts; a
   // test one of them settled goes; then a checked word's test against an integral literal compares words)
   ['forwardChecked', (t, cfg, x) => { t.time('forwardChecked', () => {

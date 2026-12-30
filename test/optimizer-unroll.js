@@ -362,7 +362,8 @@ test('fixed Float64Array internal params scalar-replace unrolled slots', () => {
       return out[0]
     }
   `
-  const wat = compile(src, { wat: true, optimize: { watr: false, sourceInline: false } })
+  // (no lanes over the sixteen stores: the slots are counted one by one)
+  const wat = compile(src, { wat: true, optimize: { watr: false, sourceInline: false, slp: false } })
   const useWat = wat.match(/\(func \$use[\s\S]*?^  \)/m)?.[0] || ''
   is((useWat.match(/\(loop\b/g) || []).length, 0)
   is((useWat.match(/f64\.load\b/g) || []).length, 32)
@@ -371,7 +372,7 @@ test('fixed Float64Array internal params scalar-replace unrolled slots', () => {
   is(run(src).main(), 6)
 })
 
-test('fixed Float64Array callsites scalar-replace across exported caller and SIMD dot pairs', () => {
+test('fixed Float64Array callsites scalar-replace across exported caller', () => {
   const src = `
     const multiplyMany = (a, b, out, iters) => {
       for (let n = 0; n < iters; n++) {
@@ -422,12 +423,13 @@ test('fixed Float64Array callsites scalar-replace across exported caller and SIM
   // Inspect jz's sourceInline + cross-function scalar replacement. Run watr's
   // inlining out — otherwise `inlineOnce` reshapes `$main` and confuses the
   // function-boundary regex below.
-  const wat = compile(src, { wat: true, optimize: { level: 2, watr: false } })   // (level 2's pairs; the speed tier's hoist is asked below)
+  const wat = compile(src, { wat: true, optimize: { level: 2, watr: false } })   // (the speed tier's hoist is asked below)
   const mainWat = wat.match(/\(func \$main[\s\S]*?^  \)/m)?.[0] || ''
   ok(!/\(call \$multiplyMany\b/.test(mainWat), 'fixed typed-array callee should inline into exported caller')
   ok(!/\$__alloc\b/.test(mainWat), 'cross-function scalar replacement should remove fixed typed-array allocations')
   ok(!/f64\.(?:load|store)\b/.test(mainWat), 'cross-function scalar replacement should keep mat4 arrays in locals')
-  ok(/f64x2\./.test(mainWat), 'straight-line f64 dot pairs should vectorize with f64x2')
+  // (dots of numbers held in locals: set into lanes and read out of them they ran 1.4 times longer on an Apple M4)
+  ok(!/f64x2\./.test(mainWat), 'sums of locals stay scalar')
   ok(/\(loop\b/.test(mainWat), 'dynamic mat4 loop must remain, not collapse to a closed form')
   const { main } = run(src)
   almost(main(0), refMain(0), 1e-9)
@@ -436,18 +438,14 @@ test('fixed Float64Array callsites scalar-replace across exported caller and SIM
 
   // At the speed/relaxedFloat tier the OUTER-loop-invariant partial products are hoisted
   // out of the n-loop (rust/LLVM's mat4-prologue trick — only a[0],a[5],b[0],b[5] mutate,
-  // so most of each a[r]·b[c] dot is constant across iterations). Each unrolled dot then
-  // has < DOT_UNROLL accumulate steps, so it stays scalar instead of f64x2 — measured ~1.9×
-  // faster than the pack/extract SIMD form, beating rust-wasm. The reassociation (invariant
-  // terms summed first) is ULP-level, so it is gated to speed; the level-2 path above keeps
-  // the bit-exact f64x2 dot pairs.
+  // so most of each a[r]·b[c] dot is constant across iterations). The reassociation (invariant
+  // terms summed first) is ULP-level, so it is gated to speed.
   // (The partials' local is a name of the split after it: the products the n-loop keeps are counted, 23 without the hoist.)
   const speedWat = compile(src, { wat: true, optimize: { level: 'speed', watr: false, coalesceLocals: false } })
   const products = wat => loopCount(findFunc(parseWat(wat), '$main'), n => n[0] === 'f64.mul')
   is(products(speedWat), 9, 'speed tier hoists loop-invariant dot partials out of the n-loop')
   // (a precision trade, not an engine feature: an engine without relaxed SIMD keeps it)
   is(products(compile(src, { wat: true, optimize: { level: 'speed', watr: false, coalesceLocals: false, relaxedSimd: false } })), 9, 'relaxedSimd:false keeps the hoist')
-  ok(!/f64x2\./.test(speedWat.match(/\(func \$main[\s\S]*?^  \)/m)?.[0] || speedWat), 'hoisted dots drop the f64x2 pack/extract')
   const speed = run(src, { optimize: 'speed' })
   almost(speed.main(0), refMain(0), 1e-9)
   almost(speed.main(5), refMain(5), 1e-9)

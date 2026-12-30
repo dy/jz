@@ -92,7 +92,8 @@ const NAN = '$__rnan', NEG_ZERO = '$__rnz'
 const isTree = (n) => isArr(n) && EXACT.has(n[0]) && n.length === 3
 const local = (n) => isArr(n) && (n[0] === 'local.get' || n[0] === 'local.set' || n[0] === 'local.tee')
 const stores = (h) => h.indexOf('store') >= 0 || h.indexOf('atomic') >= 0 || h.startsWith('memory.')
-const control = (h) => LABELLED.has(h) || h.startsWith('call') || h.startsWith('br') || h.startsWith('return') ||
+// (an `if` neither branches nor calls but where its arms do: what it reads and writes is the arms' own)
+const control = (h) => LABELLED.has(h) && h !== 'if' || h.startsWith('call') || h.startsWith('br') || h.startsWith('return') ||
   h.startsWith('throw') || h === 'rethrow' || h === 'delegate' || h === 'unreachable' || h.startsWith('table.') ||
   h.endsWith('.set') && h !== 'local.set'
 
@@ -232,7 +233,7 @@ function relaxLoop(loop, names, relaxed) {
         if (first >= 0) sum(set, pend)
         continue
       }
-      if (!f.parent || t.control || t.stores || !here || !moves) break
+      if (!f.parent || t.control || t.stores || some(T, n => n[0] === 'if') || !here || !moves) break
       if (first < 0) first = out.length
       const root = whole ?? names.v128()
       trees.push({ root, tree: T })

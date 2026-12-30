@@ -31,11 +31,14 @@ const registers = (n) => !isArr(n) || (n[0].startsWith('local.') || PURE.test(n[
 const loops = (n) => isArr(n) && (n[0] === 'loop' || n.some(loops))
 const goes = (n, label) => isArr(n) && ((n[0] === 'br' || n[0] === 'br_if') && n[1] === label || n.some(c => goes(c, label)))
 const reads = (n) => isArr(n) && (!!LOAD_OPS[n[0]] || n.some(reads))
+/** 1 where the condition `c` holds for an element in its array, -1 where it does not, 0 where it asks another thing:
+ *  a length, unlike a limit of the source's own, is compared without its sign, and is no constant. */
+const within = (c) => c[0] === 'i32.eqz' && isArr(c[1]) ? -within(c[1]) : (c[0] === 'i32.lt_u' || c[0] === 'i32.ge_u') && !isI32Const(c[2]) && c[2][0] !== 'global.get' ? c[0] === 'i32.lt_u' ? 1 : -1 : 0
 
 /**
  * The statements `body` of a pass as what it asks before it acts: `{ list, last, works }`, `hit` set where a pass may act.
  * It may act more seldom than it says (a part of a condition the lanes cannot hold is left out), never more often.
- * Null where a pass acts whatever it finds, or an act is a value of registers alone: the loop as written chooses it
+ * Null where a pass acts whatever it finds, or wherever the element it stores is in its array, or an act is a value of registers alone: the loop as written chooses it
  * without a branch, and a strip that asks costs more than one that acts. `last`: a local read past the loop every pass
  * sets, which the last one leaves; `works`: some act does not leave the loop; `parts`: some condition has several, of
  * which `first` asks the first alone. `outside`: the locals read past the loop; `pure`: the functions a call of one
@@ -69,7 +72,7 @@ export function askingOf(body, hit, outside, pure, first = false) {
     return n.some(c => acts(c, within))
   }
   let works = false, parts = false, light = false
-  const flag = () => ['local.set', hit, ['i32.const', 1]]
+  const flag = () => ['local.set', hit, ['i32.const', 1]], flags = (list) => list.some(x => isArr(x) && x[0] === 'local.set' && x[1] === hit)
   // What the condition `c` holds only where it does, and whether that is the whole of it; null where the lanes hold no part
   const part = (c) => {
     const both = c[0] === 'if' && c.length === 5 && c[1][0] === 'result' && c[3].length === 2 && c[4].length === 2
@@ -100,7 +103,8 @@ export function askingOf(body, hit, outside, pure, first = false) {
         const p = part(skips.c)
         if (!p) return null
         const own = !p.whole || acts(['then', ...skips.own]) ? arm(skips.own, null, p.whole) : skips.own
-        const other = acts(['else', ...skips.other], [label]) ? arm(skips.other, label, true) : skips.other
+        const other = acts(['else', ...skips.other], [label]) ? arm(skips.other, label, true) : skips.other, way = within(p.c)
+        if (way && flags(way > 0 ? own : other)) return null
         out.push(['if', p.c, ['then', ...own], ['else', ...other]])
         return out
       }
@@ -121,8 +125,8 @@ export function askingOf(body, hit, outside, pure, first = false) {
       if (!leaves && s[2][0] !== 'then') return null
       const past = rest.some(reads), sides = [yes, no].map(own => acts(['then', ...own]) ? arm(own, null, p.whole && !past) : own)
       if (!p.whole) sides[0] = [flag()]
-      const sure = sides.map(own => own.some(x => isArr(x) && x[0] === 'local.set' && x[1] === hit))
-      if (sure[0] && sure[1]) return null
+      const sure = sides.map(flags), way = within(p.c)
+      if (sure[0] && sure[1] || way && sure[way > 0 ? 0 : 1]) return null
       if (!past) { out.push(['if', p.c, ['then', ...sides[0]], ['else', ...sides[1]]]); continue }
       // What the pass reads past here it reads where it did not act: an act before may be what keeps it in its array
       const on = ask(rest, label)

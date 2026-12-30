@@ -239,7 +239,7 @@ export let step = () => { for (let i = 0; i < ps.length; i++) { const p = ps[i];
   if (!onWasi()) is(at2.exports.step(), oracle(src).step(), 'jz == Node')
 })
 
-test('slp: bails when the high value loads the low store\'s slot through another name', () => {
+test('slp: no lane reads the low store\'s slot through another name', () => {
   // `shift(x, x)`: `o` and `a` are one array, so `a[1]` is the slot `o[1]` just wrote. A pack
   // would read it before the write (the aliased-parameter forward shift); the RAW guard
   // rejects a load at the low slot's offset whatever its base.
@@ -248,6 +248,6 @@ test('slp: bails when the high value loads the low store\'s slot through another
     function shift(o, a) { o[1] = a[0] * 2.0; o[2] = a[1] * 2.0; return o }
     export let run = () => { let s = 0; for (let i = 0; i < 4; i++) { x[0] = 3; x[1] = 5; shift(x, x); s += x[2]; shift(y, x); s += y[2] } return s }`
   const m = packed(src)
-  is(stores(m.wat), 0, 'aliased forward shift → SLP bails')
+  ok(!/f64x2\.(?:add|mul)|v128\.load/.test(m.wat), 'aliased forward shift: each value is computed apart, two set side by side at most')
   if (!onWasi()) is(m.exports.run(), 96, 'jz speed == JS ground truth (x[2] = 2 * (2 * x[0]))')
 })

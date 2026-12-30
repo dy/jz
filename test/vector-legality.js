@@ -148,6 +148,19 @@ export let f = () => { for (let i = 0; i < 64; i++) { o[i] = i * 3; if ((i & 1) 
 
 // A lane narrower than the scalar's word: a byte or 16-bit lane shifts by its count modulo
 // its width, the word by it modulo 32; a product of two unsigned bytes overflows a 16-bit lane.
+// (one question of the lanes, whether some pass takes the arm, asked ahead of each: a word, kept as one)
+test('vector legality: two arms behind one test', () => {
+  const arms = (test) => `const a = new Float64Array(33), b = new Float64Array(33), c = new Float64Array(33)
+const g = (m) => { for (let i = 0; i < 33; i++) { const on = ${test}; if (on) b[i] = Math.log(a[i] + 9); if (on) c[i] = Math.exp(a[i] * 0.125); if (on) a[i] = Math.log(c[i] + b[i]) } }
+export let f = (m) => { for (let i = 0; i < 33; i++) a[i] = (i * 7) % 13 - 4.75
+  g(m)
+  let h = 0; for (let i = 0; i < 33; i++) h = (h * 31 + a[i] + b[i] * 3 + c[i] * 5) % 1000003; return h }`
+  for (const test of ['a[i] > m', 'a[i] !== m', '!(a[i] > m)']) {
+    agree(`arms where ${test}`, arms(test), [1.25])
+    for (const optimize of levels(2, 3)) if (optimize) is(compile(arms(test), { optimize, wat: true }).match(/v128\.any_true/g)?.length, 1, `${test} is asked once at ${optimize}`)
+  }
+})
+
 test('vector legality: narrow', () => {
   agree("S-u8 shl 8", `const a = new Uint8Array(64), b = new Uint8Array(64)
 export let f = () => { for (let k = 0; k < 64; k++) a[k] = k * 7 + 3
@@ -284,6 +297,13 @@ export let f = () => {
   
   let h = 0; for (let i = 0; i < 256; i++) h = (Math.imul(h, 31) + out[i]) | 0; return h
 }`)
+  // an index each pass's inner loop sets at two places: every one of its values is in one array, which the rows stored
+  // may be another of, or the same
+  const ring = `const ring = (out, seed, w) => { for (let i = 0; i < w; i++) { const a = i * 0.031 - 1; let x = a, m = 0, n = 0
+    while (n < 20) { x = x * 0.5 + seed[m] * a; m += 2; if (m >= 14) m = 0; x += seed[m + 1]; if (x > 3) break; n++ } out[i] = x + n } }
+export let f = (w, same) => { const seed = new Float64Array(64), out = new Float64Array(64); for (let i = 0; i < 64; i++) { seed[i] = (i * 7 % 5 - 2) * 0.375; out[i] = 0 }
+  ring(same ? seed : out, seed, w); let h = 0; for (let i = 0; i < 64; i++) h = h * 1.0625 + out[i] - seed[i] * 0.5; return h }`
+  for (const same of [0, 1]) for (const w of [0, 3, 14, 64]) agree(`an index set at two places, ${same ? 'one array' : 'two arrays'}`, ring, [w, same])
 })
 
 // The RGBA box sums (reroll.js): a statement after the four stores or between the taps
@@ -675,7 +695,7 @@ export let f = () => {
   let h = 0; for (let i = 0; i < 64; i++) h = h * 1.25 + out[i]; return h }`)
 })
 
-// The straight-line packer (dot-slp.js): the sign of a zero sum, a load the low store may write
+// Dots side by side (optimize/vectorize/abreast.js): the sign of a zero sum, a load the low store may write
 // through another index or name, a dot reading the first's output, an accumulator read past the
 // pair, a kept addend or lane pair rewritten between pairs, an addend that calls, the hoist's
 // reorder of a product of the sum itself and of a -0 reset.

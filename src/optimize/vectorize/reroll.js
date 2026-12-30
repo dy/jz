@@ -6,7 +6,7 @@
 //   statements side by side, found from their stores back.
 import { byCounter, difference, index } from '../address.js'
 import { setsIn } from './nest.js'
-import { isArr } from './node-utils.js'
+import { isArr, looped } from './node-utils.js'
 import { BYTES, hulled } from './values.js'
 
 const holds = (s) => isArr(s) && (s[0] === 'if' || s[0] === 'loop')
@@ -132,7 +132,7 @@ export function rerolled(list, { places, alike, sets, defs }, types, iv, lane, a
     if (p) of.set(to, p)
     return p || to.some((c, i) => c !== n[i]) ? hulled(n, to) : n
   }
-  const once = (list) => list.flatMap(s => !isArr(s) ? [s] : owner.has(s) ? owner.get(s) ? [] : [first(s)] : s[0] === 'loop' ? [once(s)] : s[0] === 'if' ? [[s[0], s[1], ...s.slice(2).map(once)]] : [s])
+  const once = (list) => list.flatMap(s => !isArr(s) ? [s] : owner.has(s) ? owner.get(s) ? [] : [first(s)] : s[0] === 'loop' ? [looped(s, once(s))] : s[0] === 'if' ? [[s[0], s[1], ...s.slice(2).map(once)]] : [s])
   const out = once(list)
   // What the copies share reads no local of theirs, the first's neither: a lane of it is each copy's
   const apart = (n) => !isArr(n) || (n[0] === 'local.get' ? !copy.has(n[1]) : owner.has(n) || n.every(apart))

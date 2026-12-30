@@ -106,6 +106,7 @@ test('address: what two accesses may touch', () => {
   ok(!mayAlias(addressOf(['f64.load', g('$a')], root), addressOf(['f64.store', ['i32.add', g('$b'), shl(g('$i'), 3)], ['f64.const', 0]], root), roots), 'two buffers the plan proved apart')
   ok(headerStore(['i64.store', ['i32.sub', g('$p'), k(12)], ['i64.const', 0]]) && !headerStore(['f64.store', ['i32.add', g('$ks'), ['i32.sub', g('$top'), k(8)]], g('$v')]),
     'a store stepping back from a pointer, not a stack\'s top less a slot')
+  ok(!headerStore(['v128.store', ['i32.sub', ['i32.add', g('$b'), ['i32.sub', k(79), g('$x')]], k(15)], g('$v')]), 'nor a row of bytes walked down')
 })
 
 // D6 and D8: a store on the sum a slot is remembered at forgets it where their bytes meet,

@@ -990,9 +990,9 @@ function hoistLoopGuards(fn, bodyStart, invarianceOf, fx) {
 // What a run takes: a subtree holding a HARD_OP, out of any loop; plain arithmetic out of a loop
 // that holds no vector code, from a loop nested in another in the runs before the lane lifts, and
 // from every loop with `everyLoop`, the run after them (pass-table.js `hoistInvariantLoop.post`).
-// The lifts read the arithmetic in place: an unrolled dot's `acc += a * b` steps are the pattern
-// of its pair lift and of the relaxed tier's regrouping of its invariant terms
-// (vectorize/dot-slp.js), and a product moved into a local first is a term neither matches.
+// The lifts read the arithmetic in place: an unrolled dot's `acc += a * b` steps are the terms the
+// relaxed tier adds up ahead of the loop where they stand in it (standing-terms.js), and a product
+// moved into a local first is no such term.
 export function hoistInvariantLoop(fn, { freshTypedGlobals = null, presentTypedGlobals = null, typedGlobalBytes = null, viewGlobals = null, effects = NO_MODULE } = {}, everyLoop = false) {
   const bodyStart = findBodyStart(fn)
   if (bodyStart < 0) return

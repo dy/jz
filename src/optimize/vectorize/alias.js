@@ -101,15 +101,21 @@ function memorySites(loop, at = null, wrote = new Map()) {
  *  computing what an earlier one does, which a recognizer reads as a base of its own. `pre`: a
  *  local the preamble writes once, by a statement of its own, to its value there; `preWritten`:
  *  every local the preamble writes. `steps`: a local every pass writes once, by a constant or an
- *  invariant, moves by it (not one an arm steps, the place `n` of `if (c) a[n++] = x`). `written`: every local the loop writes. */
+ *  invariant, moves by it (not one an arm steps, the place `n` of `if (c) a[n++] = x`). `written`: every local the loop
+ *  writes. `ways`: a local it sets at several places ahead of every read, to each of its values. */
 function addressFacts(node, loop, fnLocals) {
-  const defs = new Map(), body = loop.slice(2), count = new Map(), held = new Map(), steps = new Map()
+  const defs = new Map(), body = loop.slice(2), count = new Map(), held = new Map(), steps = new Map(), ways = new Map()
   const sure = new Set()
   for (const s of body) if (isArr(s)) walkAst(s, { enter: n => { if (n[0] === 'then' || n[0] === 'else' || n[0] === 'loop') return false; sure.add(n) } })
   const isWrite = n => (n[0] === 'local.set' || n[0] === 'local.tee') && typeof n[1] === 'string' && n.length === 3
   walkAst(loop, { enter: n => { if (isWrite(n)) count.set(n[1], (count.get(n[1]) || 0) + 1) } })
   walkAst(loop, { enter: n => {
-    if (!isWrite(n) || count.get(n[1]) !== 1 || fnLocals.get(n[1]) !== 'i32') return
+    if (!isWrite(n) || fnLocals.get(n[1]) !== 'i32') return
+    if (count.get(n[1]) !== 1) {
+      if (!ways.has(n[1])) ways.set(n[1], laneAccess(body, n[1]) === 'write' ? [] : null)
+      ways.get(n[1])?.push(n[2])
+      return
+    }
     const st = readStep(['local.set', n[1], n[2]])
     if (st && sure.has(n) && st.type === 'i32' && (st.by != null ? true : st.op === 'i32.add' && !count.has(st.amount[1]))) steps.set(n[1], st.by != null ? ['i32.const', st.by] : st.amount)
     else if (laneAccess(body, n[1]) === 'write') defs.set(n[1], n[2])
@@ -126,7 +132,7 @@ function addressFacts(node, loop, fnLocals) {
     else held.set(key, c[1])
   }
   for (const [name, k] of preCount) if (k !== 1) pre.delete(name)
-  return { defs, copies, pre, preWritten: new Set(preCount.keys()), steps, written: new Set(count.keys()) }
+  return { defs, copies, pre, preWritten: new Set(preCount.keys()), steps, ways, written: new Set(count.keys()) }
 }
 
 // The passes from which a strip reads the ends of the ranges it needs apart: their test is a dozen
@@ -156,7 +162,7 @@ export function gateStrips(r, node, fnLocals, distinct, pointerOf, globals, fres
   const loop = node.find(c => isArr(c) && c[0] === 'loop')
   const wrote = new Map(), sites = loop ? memorySites(loop, r.sites, wrote) : []
   if (!sites.some(s => s.store)) return r
-  const { defs, copies, pre, preWritten, steps, written } = addressFacts(node, loop, fnLocals)
+  const { defs, copies, pre, preWritten, steps, ways, written } = addressFacts(node, loop, fnLocals)
   // (what a loop inside the pass sets, by a name of its own at each: superword.js placesOf)
   for (const name of r.moving ?? []) written.add(name)
   for (const [local, g] of globals ?? []) if (!copies.has(local) && !written.has(local)) copies.set(local, g)
@@ -200,19 +206,21 @@ export function gateStrips(r, node, fnLocals, distinct, pointerOf, globals, fres
     return leaf(a) && !invariant(b) ? a : leaf(b) && !invariant(a) ? b : null
   }
   // The pointer an address is an offset of, where no operand of it moves (`t[0]`, an element
-  // address set ahead of the loop): the address itself, or the one operand of its sum that is
-  // a pointer neither the loop nor its preamble writes, past the definitions of its
-  // temporaries there; the other operand reads no pointer. Its site is in that array as a
+  // address set ahead of the loop) or by no one step (`t[k]`, k each pass's own): the address itself, or the one
+  // operand of its sum that is a pointer neither the loop nor its preamble writes, past the definitions of its
+  // temporaries there, all of them where one is set at several places; the other operand reads no pointer. Its site is in that array as a
   // moving one is: an access the program runs is within the bounds of its own.
   const pointer = x => isLocalGet(x) && !written.has(x[1]) && !preWritten.has(x[1]) && pointerOf(x[1])
   const defOf = n => isArr(n) && n[0] === 'local.tee' && n.length === 3 ? n[2]
     : isLocalGet(n) ? defs.get(n[1]) ?? (!written.has(n[1]) ? pre.get(n[1]) : undefined) : undefined
-  const readsPointer = (n, depth = 0) => {
+  const waysOf = n => isLocalGet(n) ? ways.get(n[1]) : null
+  const readsPointer = (n, seen = new Set()) => {
     let hit = false
     walkAst(n, { enter: c => {
-      if (hit || !isLocalGet(c)) return
-      const d = defOf(c)
-      if (d === undefined ? pointerOf(c[1]) : depth >= 8 || readsPointer(d, depth + 1)) hit = true
+      if (hit || !isLocalGet(c) || seen.has(c[1])) return
+      seen.add(c[1])
+      const d = defOf(c), all = d === undefined ? waysOf(c) : [d]
+      if (all ? all.some(d => readsPointer(d, seen)) : pointerOf(c[1])) hit = true
     } })
     return hit
   }
@@ -220,6 +228,8 @@ export function gateStrips(r, node, fnLocals, distinct, pointerOf, globals, fres
     let n = addr, k = depth
     for (let d; k < 8 && !pointer(n) && (d = defOf(n)) !== undefined; k++) n = d
     if (pointer(n)) return n[1]
+    const all = k < 8 ? waysOf(n) : null
+    if (all) { const p = pointerAt(all[0], k + 1); return p && all.every(d => pointerAt(d, k + 1) === p) ? p : null }
     if (k >= 8 || !isArr(n) || n[0] !== 'i32.add' || n.length !== 3) return null
     const a = pointerAt(n[1], k + 1), b = pointerAt(n[2], k + 1)
     return a && !b && !readsPointer(n[2]) ? a : b && !a && !readsPointer(n[1]) ? b : null
@@ -232,7 +242,7 @@ export function gateStrips(r, node, fnLocals, distinct, pointerOf, globals, fres
     const base = baseOf(s.ptr, copies)
     s.same = key(base)
     // (a pointer: two are one array or two)
-    s.base = isLocalGet(base) && pointerOf(base[1]) ? base[1] : base == null && s.motion === 0 ? pointerAt(s.ptr) : null
+    s.base = isLocalGet(base) && pointerOf(base[1]) ? base[1] : base == null && (s.motion === 0 || s.motion == null) ? pointerAt(s.ptr) : null
     // bytes an iteration, where they are one number
     s.step = s.motion === 0 ? 0 : null
     if (s.motion === 1) {

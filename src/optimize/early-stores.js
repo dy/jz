@@ -199,9 +199,9 @@ const sink = (ctx) => {
     }
     if (at < 0 || !crossed && (many || !ctx.distinct.size)) continue
     if (many) {
-      // never between two stores of adjacent slots, one statement over two lanes to the pair
-      // pass (optimize/pack-pairs.js) once each takes its value: a kernel that reads its
-      // operands first, gl-matrix's `multiply(out, a, b)`, keeps them read where its pairs pack
+      // never between two stores of adjacent slots, statements abreast to the lanes
+      // (optimize/vectorize/abreast.js) once each takes its value: a kernel that reads its
+      // operands first, gl-matrix's `multiply(out, a, b)`, keeps them read where its rows pack
       let to = at
       for (let e = storeAfter(list, to, counts); e > 0;) {
         to = unitStart(list, e, counts)

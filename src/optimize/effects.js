@@ -26,7 +26,7 @@ import { isMemWrite } from 'watr/optimize'
 import { DBG_INVARIANTS } from '../debug.js'
 import { leftLabels } from '../ir.js'
 import { globalBaseAliases, memGlobal } from './globals.js'
-import { HEADER_STORE_FREE, headerStore } from './address.js'
+import { HEADER_STORE_FREE, headerStore, memop } from './address.js'
 import { INDIRECT } from './op-sets.js'
 import { isStartLoop } from '../function.js'
 
@@ -120,6 +120,13 @@ const QUIET = new Set(['pure', 'header'])
  *  escape had kept. */
 const FRAME_STATE = new Set(['$__esc', '$__esc_low', '$__base', '$__enumc_epoch'])
 
+// Whether `fn` steps the local `p` (a row's walk, its place and not the pointer the allocator gave).
+const steps = (fn, p) => {
+  const own = (n) => isArr(n) && n[0] === 'local.get' && n[1] === p[1]
+  const walk = (n) => isArr(n) && ((n[0] === 'local.set' || n[0] === 'local.tee') && n[1] === p[1] && isArr(n[2]) && (n[2][0] === 'i32.add' || n[2][0] === 'i32.sub') && n[2].some(own) || n.some(walk))
+  return isArr(p) && p[0] === 'local.get' && walk(fn)
+}
+
 /**
  * Solve the effects of `funcs` (func nodes; one with an `import` child is an import).
  * `imports`: the module's import nodes (their functions' result types); `callsNothing`: the
@@ -154,7 +161,7 @@ export function solveEffects(funcs, { imports = null, callsNothing = null, later
   for (let i = 0; i < names.length; i++) ids.set(names[i], i)
   const gIds = new Map(), tIds = new Map(), afterStart = new Set()
   const own = [], edges = [], leaves = new Uint8Array(names.length)
-  let flags = 0, sets = null, calls = null, stores = null, leaving = false
+  let flags = 0, sets = null, calls = null, stores = null, wides = null, leaving = false
   const scan = (n) => {
     const op = n[0]
     if (op === 'global.set' && typeof n[1] === 'string') (sets ??= new Set()).add(n[1])
@@ -172,15 +179,16 @@ export function solveEffects(funcs, { imports = null, callsNothing = null, later
       if (op.includes('.store')) (stores ??= []).push(n)
       else flags |= MEM
       if (!HEADER_STORE_FREE.has(op)) flags |= HDR
-      else if (DBG_INVARIANTS && headerStore(n)) throw Error(`effects: a wide store may write a header word: ${JSON.stringify(n).slice(0, 160)}`)
+      else if (DBG_INVARIANTS && headerStore(n)) (wides ??= []).push(n)
     }
     for (let i = 1; i < n.length; i++) if (isArr(n[i])) scan(n[i])
   }
   for (let f = 0; f < names.length; f++) {
     const fn = bodies.get(names[f])
-    flags = 0; sets = null; calls = null; stores = null; leaving = false
+    flags = 0; sets = null; calls = null; stores = null; wides = null; leaving = false
     if (mark?.(fn)) flags |= MARK
     for (let i = 2; i < fn.length; i++) if (isArr(fn[i])) scan(fn[i])
+    for (const n of wides ?? []) if (!steps(fn, memop(n).addr[1])) throw Error(`effects: a wide store may write a header word: ${JSON.stringify(n).slice(0, 160)}`)
     const typed = new Set()
     if (stores && !(flags & MEM)) {
       const aliases = globalBaseAliases(fn)

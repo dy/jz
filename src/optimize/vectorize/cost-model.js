@@ -96,16 +96,37 @@ const isFloat = (op) => /^f(32|64)\./.test(op)
 const isLanes = (op) => /^(v128|[if]\d+x\d+)\./.test(op)
 const own = (table, key) => Object.hasOwn(table, key) ? table[key] : undefined
 const NONE = new Map()
+// What a loop over the bits of a mask costs beside its rounds: no core foretells how many it makes, nor learns it before
+// the mask has come out of the lanes; and what a round does waits for that mask, where a pass of the loop as written
+// runs beside the ones about it. (A word a pass below a limit adds to a bin, in strips of four, cycles a strip where one
+// in four is below, half, seven in eight: 14, 29 and 35 on an Apple M4, 19, 23 and 22 on an EPYC 7763; the loop as
+// written 13, 38 and 9, and 28, 47 and 19. Two elements exchanged where the place one names is further on: 1.10 to 1.44
+// of the loop's time on the M4, 0.58 to 0.83 on three x64, over data a core has learnt 1.5 to 1.7 and 0.85 to 1.35.)
+const ROUNDS = 3 * MISS, LATE = 1.5
 // The data the branches of a pass see, by how often the dearer arm is the one taken: never, by one pass
 // in four, or by any pass, no core foretelling which.
 const NEVER = 0, SOME = 0.25, ANY = 1
+// (and by nearly every pass, which a core foretells: what a strip may lose on by far)
+const MOST = 2
 // What a value made of the counter by stays: like the pass before's, but for a few passes of a row. An element read
 // is any, and so is what a product of words or their bits mix.
 const CALM = /^(?:(?:f32|f64|f32x4|f64x2)\.(?!load|store)\w+|i(?:8|16|32|64)(?:x\d+)?\.(?:const|splat|add|sub|shl|neg|abs|eqz?|ne|[lg][te](?:_[su])?|(?:wrap|extend|narrow|trunc|relaxed_trunc|extract_lane|replace_lane)\w*|(?:min|max)_[su]|shuffle|(?:all|any)_true|and|or)|v128\.(?:const|and|or|not|andnot|bitselect|any_true)|select|if|then|else|result|local\.tee|global\.get|call)$/
+/** The block `n` with what a branch to its end passes over (a `continue`) as the arm of an `if`, which it is. */
+const forked = (n) => {
+  const label = n[1], skips = (s) => isArr(s) && s[1] === label && s.length === 2 && s[0] === 'br'
+  if (typeof label !== 'string' || label[0] !== '$') return n
+  for (let i = 2; i < n.length - 1; i++) {
+    const s = n[i], leaves = isArr(s) && s[0] === 'br_if' && s[1] === label && s.length === 3
+    if (!leaves && !(isArr(s) && s[0] === 'if' && isArr(s[2]) && s[2][0] === 'then' && skips(s[2].at(-1)))) continue
+    const rest = forked(['block', label, ...n.slice(i + 1)]).slice(2)
+    return [...n.slice(0, i), leaves ? ['if', s[2], ['then'], ['else', ...rest]] : ['if', s[1], s[2], ['else', ...s[3]?.slice(1) ?? [], ...rest]]]
+  }
+  return n
+}
 /** The label of a loop over the bits of a strip's condition, a round for each pass it holds in (superword.js). */
 export const BITS = '$__bits'
-/** That loop, where the arms of the `if` `n` are it alone. */
-const bitsIn = (n) => { const arm = n[2], loop = n.length === 3 && isArr(arm) && arm[0] === 'then' && arm.length === 2 ? arm[1] : null; return loop?.[0] === 'loop' && typeof loop[1] === 'string' && loop[1].startsWith(BITS) ? loop : null }
+/** That loop, where the arms of the `if` `n` are it alone, or the strips' way out ahead of it. */
+const bitsIn = (n) => { const arm = n[2], loop = n.length === 3 && isArr(arm) && arm[0] === 'then' ? arm.at(-1) : null; return loop?.[0] === 'loop' && typeof loop[1] === 'string' && loop[1].startsWith(BITS) ? loop : null }
 /** Whether a branch asks for a strip's every pass at once: the arm runs where one of them takes it. */
 const asksAll = (n) => isArr(n) && (/_true$/.test(n[0]) || n[0] === 'i32.eqz' && asksAll(n[1]))
 const ORDER = /^[if](?:32|64)\.[lg][te](?:_[su])?$/
@@ -122,6 +143,8 @@ const counted = (n, into) => { walkAst(n, { enter: c => { if (c[0] === 'local.se
  */
 function cycles(nodes, often, lanes, by, bare = false) {
   // (`spent`: cycles nothing else starts in, a call's or a missed branch's)
+  const data = often, missed = data === MOST ? 0 : Math.min(1, 2 * often)
+  often = Math.min(1, often)
   // (`arms`: those open about the node; `erratic`: those of them no core foretells)
   let int = 0, lane = 0, all = 0, spent = 0, next = 0, arms = 0, erratic = 0
   const onInt = (k) => { int += k; all += k }, onLane = (k) => { lane += k; all += k }
@@ -190,18 +213,18 @@ function cycles(nodes, often, lanes, by, bare = false) {
     // (a loop inside the pass, by the trips it is taken to make: nothing starts beside them, and a value of the
     // trip is none of what follows)
     if (op === 'loop') {
-      spent += TRIPS * tripOf(n, often, lanes, bare)
+      spent += tripsOf(n) * tripOf(n, data, lanes, bare)
       walkAst(n, { enter: c => { if (c[0] === 'local.set' || c[0] === 'local.tee') held.set(c[1], next++) } })
       return next++
     }
     if (op === 'exit' || op === 'br_if') { onInt(1); visit(n[n.length - 1]); return next++ }
+    if (op === 'block') { for (const s of forked(n)) visit(s); return next++ }
     if (op === 'if') {
       onInt(1)
       const rounds = bitsIn(n)
       if (rounds) {
-        // (how many rounds no core foretells, one branch a strip)
         visit(n[1])
-        spent += often * lanes * tripOf(rounds, often, 1, bare) + 2 * MISS * Math.min(1, 2 * often)
+        spent += often * lanes * tripOf(rounds, data, 1, bare) * LATE + ROUNDS * Math.min(1, 2 * often)
         walkAst(rounds, { enter: c => { if (c[0] === 'local.set' || c[0] === 'local.tee') held.set(c[1], next++) } })
         return next++
       }
@@ -233,7 +256,8 @@ function cycles(nodes, often, lanes, by, bare = false) {
       if (ends.length > 1 && ends[1][1] < ends[0][1]) ends.reverse()
       const share = !foretold && n.some(asksAll) ? 1 - (1 - often) ** lanes : often, [less, more] = [ends[0][0], (ends[1] ?? ends[0])[0]]
       ;[int, lane, all, spent] = less.map((x, i) => x + (more[i] - x) * share)
-      if (!foretold) spent += MISS * Math.min(1, 2 * often)
+      // (one inside another's arm is come to by half the passes)
+      if (!foretold) spent += MISS * missed / 2 ** erratic
       return next++
     }
     const dot = typeof op === 'string' ? op.indexOf('.') : -1, name = dot < 0 ? op : op.slice(dot + 1)
@@ -280,13 +304,17 @@ function cycles(nodes, often, lanes, by, bare = false) {
   for (const n of nodes) visit(n)
   return sum()
 }
-// The trips a loop inside a pass is taken to make, whatever its test: enough that its trip is most of the pass.
+// The trips a loop inside a pass is taken to make where its bound does not say: enough that its trip is most of the pass.
 const TRIPS = 12
-/** The loops a lift was taken for, each to what a trip of it costs: those past its last strip run as written. */
+const tripsOf = (loop) => loop.trips ?? TRIPS
+/** Notes that an entry of `loop` makes `trips` trips: `sure`, no other number; else at most. */
+export const counts = (loop, trips, sure) => { if (sure || trips < TRIPS) loop.trips = Math.max(1, trips) }
+/** The loops a lift was taken for, each to what a trip of it costs: those past its last strip run in the narrower strips
+ *  beside it (`rest`, passCost), or as written. */
 const tripCost = new WeakMap()
-export const takes = (loop, { cost, lanes }) => {
-  const over = TRIPS % lanes
-  tripCost.set(loop, over ? ((TRIPS - over) * cost + over * tripOf(loop, SOME, 1, false)) / TRIPS : cost)
+export const takes = (loop, { cost, lanes, rest }) => {
+  const trips = tripsOf(loop), over = trips % lanes, short = rest ? over - over % rest.lanes : 0, left = over - short
+  tripCost.set(loop, ((trips - over) * cost + (short ? short * rest.cost : 0) + (left ? left * tripOf(loop, SOME, 1, false) : 0)) / trips)
 }
 /** The cycles of a trip of the loop `n`: what it has to do, or what it waits for from the one before. */
 const tripOf = (n, often, lanes, bare) => {
@@ -299,25 +327,27 @@ const tripOf = (n, often, lanes, bare) => {
  * not counted), the one running the most passes at a time, its body's time over those
  * passes. A loop runs as many passes at a time as a strip's counter steps there
  * (scaffold.js `strips`), one where it steps none. A lift
- * with no loop of its own (a bulk copy) costs nothing a pass. `work`: of that, what a core has to do.
+ * with no loop of its own (a bulk copy) costs nothing a pass. `work`: of that, what a core has to do; `rest`: the
+ * narrower strips beside them, which run what they leave, or null.
  */
 export function passCost(r, scalarLoop) {
   const ivs = new Set()
   walkAst(r.wrapper, { enter: n => { const at = strips.get(n); if (at) ivs.add(at.iv) } })
-  let best = null
+  let best = null, rest = null
   const visit = (n) => {
     if (!isArr(n) || n === scalarLoop) return
     if (n[0] === 'loop') {
       let w = 1
       for (let i = 2; i < n.length; i++) { const st = readStep(n[i]); if (st && st.by && ivs.has(st.name)) w = Math.max(w, Math.abs(st.by)) }
       const cost = time(n.slice(2), w, NONE) / w, work = tasks(n.slice(2), w, NONE) / w
-      if (!best || w > best.w || (w === best.w && cost < best.cost)) best = { w, cost, work }
+      if (!best || w > best.w || (w === best.w && cost < best.cost)) { if (best?.w > 1 && best.w < w) rest = best; best = { w, cost, work } }
+      else if (w > 1 && w < best.w && !(rest?.w > w)) rest = { w, cost }
       return
     }
     for (let i = 1; i < n.length; i++) visit(n[i])
   }
   visit(r.wrapper)
-  return best ? { cost: best.cost, work: best.work, lanes: best.w } : { cost: 0, work: 0, lanes: 1 }
+  return best ? { cost: best.cost, work: best.work, lanes: best.w, rest: rest && { cost: rest.cost, lanes: rest.w } } : { cost: 0, work: 0, lanes: 1, rest: null }
 }
 
 // The cycles an op keeps its reader waiting: 3 for a float's or a load, more for a division, 1 for an integer's.
@@ -336,6 +366,7 @@ const STALL = 12
  * keeps it waiting as often as it runs.)
  */
 function chain(nodes, often, lanes, by) {
+  often = Math.min(1, often)
   const depth = new Map(), none = -Infinity
   let loads = false, writes = false
   for (const s of nodes) walkAst(s, { enter: n => {
@@ -412,6 +443,7 @@ function chain(nodes, often, lanes, by) {
       return d
     }
     let last = none, d = none
+    if (op === 'block') n = forked(n)
     for (let i = 1; i < n.length; i++) { last = at(n[i], armed); d = Math.max(d, last) }
     return op === 'call' ? d + (own(CALLS, n[1]) ?? CALL) : op === 'select' ? d + 1 : typeof op !== 'string' || !op.includes('.') ? last : d + latencyOf(op)
   }
@@ -439,6 +471,17 @@ const tasks = (nodes, lanes, by) => between(often => cycles(nodes, often, lanes,
 const over = (nodes, lanes, by) => (often) => Math.max(cycles(nodes, often, lanes, by) + LOOP, chain(nodes, often, lanes, by))
 const time = (nodes, lanes, by) => between(over(nodes, lanes, by))
 
+/** What a pass of `body` costs where the loop `inner` in it runs beside the next pass's, scalars both (pair-iterations.js):
+ *  a trip of the two waits no longer than one of either. */
+export const pairCost = (body, inner) => {
+  const trip = inner.slice(typeof inner[1] === 'string' ? 2 : 1), was = tripCost.get(inner)
+  const cost = between(often => {
+    tripCost.set(inner, Math.max(2 * cycles(trip, often, 1, NONE) + LOOP, chain(trip, often, 1, NONE)) / 2)
+    return over(body, 1, NONE)(often)
+  })
+  if (was == null) tripCost.delete(inner); else tripCost.set(inner, was)
+  return cost
+}
 /** What a pass costs where a strip of `lanes` passes runs `lifted`. (`by`, here and below: the counters.) */
 export const stripCost = (lifted, lanes, by) => time(lifted, lanes, by) / lanes
 /** The cycles a pass of `body` saves in a strip of `lanes`. */
@@ -448,8 +491,16 @@ export const saving = (body, lifted, lanes, by) => time(body, 1, by) - stripCost
 // 0.90 on an EPYC 9V45 and 1.03 on a Xeon 8370C; a log curve of three exponentials and six divisions a pixel 0.91
 // on an EPYC 7763, 0.93 on a Xeon 6975P-C, 1.05 on the M4 and 1.19 on an EPYC 9V74.)
 const GAIN = 0.95
-/** Whether `lifted`, `lanes` passes of `body` at a time, is the cheaper: where not, its lowering declines. */
-export const isProfitable = (body, lifted, lanes, by) => stripCost(lifted, lanes, by) < time(body, 1, by) * GAIN
+/** What a float sum in another order than the loop's is weighed by, against the loop as written or in its order: its
+ *  rounding is worth a quarter of the time. (An n-body's energies told a sum of forty terms apart at the third digit
+ *  after 4,000 steps, for 0.83 of the time on an Apple M4.) */
+export const REORDER = 4 / 3
+/** Whether `lifted`, `lanes` passes of `body` at a time, is the cheaper: where not, its lowering declines. `worth`: what
+ *  its cost is weighed by. */
+export const isProfitable = (body, lifted, lanes, by, worth = 1) => stripCost(lifted, lanes, by) * worth < time(body, 1, by) * GAIN
+/** Whether the statements `packed` are the cheaper for the straight line `line`, which no pass follows (abreast.js);
+ *  `waits`: the loads among them that read what several stores wrote. */
+export const isWorthLine = (line, packed, waits) => waits * STALL + between(often => cycles(packed, often, 1, null)) < between(often => cycles(line, often, 1, null)) * GAIN
 // What a strip that ends in its passes one by one has to save: most of what it holds is the loop's own work over again,
 // for each pass, a run of a few passes has none of its strips, and what the lanes hand them goes through a register at a
 // time. (On an Apple M4, by what the model puts them at: a scattered store of a root at 0.55 ran 0.60 to 0.64 of the
@@ -460,30 +511,38 @@ export const isProfitable = (body, lifted, lanes, by) => stripCost(lifted, lanes
 // points inside its image 1.2, buddhabrot's orbits of a few points each 1.15).
 const APART_GAIN = 0.88
 /** Whether `lifted` is, its passes' own work past the lanes in it. */
-export const isWorthTail = (body, lifted, lanes, by) => {
+export const isWorthTail = (body, lifted, lanes, by, worth, aside) => {
   const own = over(body, 1, by), strip = over(lifted, lanes, by)
-  return [NEVER, SOME, ANY].every(often => strip(often) <= own(often) * lanes) && between(strip) / lanes < between(own) * APART_GAIN
+  // (strips that step aside where most passes act cost them what asking now and then does)
+  const ratio = (often) => aside && often >= ANY ? 1 + (strip(NEVER) + AGAIN) / ASIDE / own(often) : strip(often) / lanes / own(often)
+  const [a, b, c, most] = [NEVER, SOME, ANY, MOST].map(ratio)
+  return Math.max(a, b, aside ? 0 : c) <= 1 && most <= WORST && Math.cbrt(a * b * c) < APART_GAIN
 }
 // What the strips take to be left and opened again: a branch no core foretold, their splats and the pass they start at.
 const AGAIN = 2 * MISS + 4
+/** The most passes run as written ahead of strips that open again. Where many act the strips step aside for the rest of
+ *  one, then for `GROWS` more bits' worth of passes each time over: there they are a small part of the time. */
+export const ASIDE = 256, GROWS = (lanes) => lanes < 8 ? 2 : 1
 /**
  * What a pass costs where strips of `lanes` passes run `lifted`, which asks whether one of them acts, and the loop as
- * written, `body`, the passes from the first that does: `{ mean, pays }`, against a pass of that loop. `works`: some act
- * does not leave the loop: weighed over passes that never act, one in four, and all; else over passes that do not.
+ * written, `body`, the passes from the first that does: `{ mean, pays }`, against a pass of that loop, its arms taken
+ * never, by one pass in four and by any. `works`: some act does not leave the loop: as many passes act; else none.
  */
 export const idleCost = (body, lifted, lanes, by, works) => {
-  const own = over(body, 1, by), none = own(NEVER), asked = over(lifted, lanes, by)(NEVER)
+  const own = over(body, 1, by), none = own(NEVER), asked = over(lifted, lanes, by)
   const strip = (often) => {
-    const acts = 1 - (1 - often) ** lanes, first = often ? (1 - often) / often - lanes * (1 - often) ** lanes / acts : 0
-    return (asked + acts * (AGAIN + (lanes - first) * none)) / lanes + own(often) - none
+    if (!works || !often) return asked(often) / lanes
+    // (of a strip that acts the passes ahead of the `first` that does are stepped over; the strips step aside where a
+    // quarter or more act)
+    const acts = 1 - (1 - often) ** lanes, first = (1 - often) / often - lanes * (1 - often) ** lanes / acts
+    const over = (1 / acts - 1) * lanes + first, rest = often < ANY ? lanes - first : ASIDE
+    return (asked(often) / acts + AGAIN + rest * none) / (over + rest) + own(often) - none
   }
-  const kinds = works ? [NEVER, SOME, ANY] : [NEVER], ratio = kinds.map(often => strip(often) / own(often))
-  const mean = ratio.reduce((a, b) => a * b, 1) ** (1 / kinds.length)
+  const kinds = [NEVER, SOME, ANY], ratio = kinds.map(often => strip(often) / own(often))
+  const mean = Math.cbrt(ratio.reduce((a, b) => a * b, 1))
   return { mean, pays: mean < APART_GAIN && ratio.every(r => r <= WORST) }
 }
-// What it may lose where passes act as they please: with a walk of five elements for an act the strips ran 0.08 of the
-// loop's time over bytes that never act, 0.94 where one in 16 does, and at worst 1.21 where every one does (Apple M4,
-// by the model 1.12); with an act of one sum, which the loop as written does without a branch, 1.55 (1.22).
+// What strips may lose over data they are not for.
 const WORST = 1.15
 /** Whether a lift of the whole of `loop` at `cost` a pass is cheaper than its pass with the loops inside it lifted, each
  *  at its own. */
@@ -517,10 +576,12 @@ const LIGHTER = 0.9
 // four outside its table took the scalar loop no longer. Weighed as missed, a torus's gathers in lanes ran 1.18
 // to 1.39 of the loop's time on an EPYC 9V45)
 const bare = (nodes, by) => cycles(nodes, NEVER, 1, by, true)
+/** Whether `lifted` loses over none of the three kinds of data. */
+const noDearer = (body, lifted, lanes, by) => { const own = over(body, 1, by), strip = over(lifted, lanes, by); return [NEVER, SOME, ANY].every(often => strip(often) <= own(often) * lanes) }
 /** Whether `lifted` keeps the pass waiting no longer than `body` does and has less to do: a fold in the
  *  loop's own order waits for its adds either way, and what it saves goes to the loops around it, whose
  *  next row a core starts while this one's adds are still coming in. An address that steps with the counter
  *  and the branch back are no saving: the loop as written sheds both, its passes run in rounds off a pointer
  *  (a sum of loads 0.91 to 1.26 of that loop's time in lanes, a sum beside its squares 1.09 to 1.43, a complex
  *  product 0.88 to 0.97, a product of sums 0.87 to 0.96, on an Apple M4). */
-export const isLighter = (body, lifted, lanes, by) => stripCost(lifted, lanes, by) <= time(body, 1, by) && bare(lifted, by) < bare(body, by) * lanes * LIGHTER
+export const isLighter = (body, lifted, lanes, by) => noDearer(body, lifted, lanes, by) && bare(lifted, by) < bare(body, by) * lanes * LIGHTER

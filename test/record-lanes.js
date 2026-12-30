@@ -45,7 +45,7 @@ test('record lanes: two fields of a record beside a stride-1 read lift, as Node 
       s0 += t * x + y * y; s1 += t * y - x * x; s2 += x * y - b`)
   const want = oracle(src).main()
   for (const optimize of LEVELS) isSum(run(src, { optimize }).main(), want, optimize, `${name(optimize)}: as Node`)
-  for (const optimize of ownedLevels(true, 'speed')) ok(shuffles(src, optimize) >= 2, `${name(optimize)}: two fields, two shuffles`)
+  for (const optimize of ownedLevels(true, 'speed')) ok(shuffles(src, optimize) + gathers(src, optimize) >= 2, `${name(optimize)}: two fields, each sorted into lanes`)
 })
 
 test('record lanes: a field of records of three, four and eight', () => {
@@ -65,7 +65,7 @@ ${fit(2, 2, `const a = b1(t) * pts[(o + i) * 2], c = b2(t) * pts[(o + i) * 2 + 1
       s0 += a * a; s1 += a * c; s2 += c * c`)}`
   const want = oracle(src).main()
   for (const optimize of LEVELS) isSum(run(src, { optimize }).main(), want, optimize, `${name(optimize)}: as Node`)
-  for (const optimize of ownedLevels(true, 'speed')) ok(shuffles(src, optimize) >= 2, `${name(optimize)}: two fields, two shuffles`)
+  for (const optimize of ownedLevels(true, 'speed')) ok(shuffles(src, optimize) + gathers(src, optimize) >= 2, `${name(optimize)}: two fields, each sorted into lanes`)
 })
 
 // An index local written twice in a pass is each write's own value, one read ahead of its write the pass before's. A

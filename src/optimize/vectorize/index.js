@@ -21,7 +21,8 @@ import { DBG_INVARIANTS } from '../../debug.js'
 import { findBodyStart, writtenLocals } from '../../ir.js'
 import { walkAst } from '../../ast.js'
 import { canonicalizeCounters } from './counter-run.js'
-import { hoistReductionInvariantsIn, slpPairsIn } from './dot-slp.js'
+import { gatherStanding } from '../standing-terms.js'
+import { packLines } from './abreast.js'
 import { hoistStripSplats } from './hoist-splats.js'
 import { tryMemCopyFill } from './memcpy.js'
 import { forEachLocalDef, isArr } from './node-utils.js'
@@ -31,7 +32,7 @@ import { countsSigned, legal, localsHold } from './legality.js'
 import { constNum, isI32Const } from './addr-model.js'
 import { gateWaits, widenWaits, writesUnder } from './alias.js'
 import { canonicalizeIfBr, describeLoop, foldVecIdentities, matchBlockLoop, normalizeTransparentBlocks, stripScaffold, strips, writeOut } from './scaffold.js'
-import { beatsInner, passCost, takes } from './cost-model.js'
+import { REORDER, beatsInner, counts, passCost, takes } from './cost-model.js'
 import { STORE_OPS } from './lane-tables.js'
 import { armVectorizer, disarmVectorizer, vecState } from './state.js'
 import { tryIdle, tryMap } from './superword.js'
@@ -168,15 +169,8 @@ export function vectorizeLaneLocal(fn, opts = {}) {
   // false positive here would needlessly block watr's inlineOnce on a non-SIMD fn.
   let simdFired = false
 
-  // Hoist loop-invariant partial products out of unrolled dot reductions (rust/LLVM's
-  // mat4 prologue trick). Reassociates the float sum, so tied to the relaxedFloat tier;
-  // runs BEFORE the dot-pair vectorizer so a hoisted dot drops below DOT_UNROLL steps
-  // and stays scalar (faster here than the pack/extract SIMD form — see the lab).
-  if (relaxedFloat) hoistReductionInvariantsIn(fn, fnLocals, freshIdRef, newLocalDeclsAll)
-  // Unified SLP packer (dot-sequence tier, then element-store tier) — see slpPairsIn.
-  // (a fused dot pair is both: the relaxed opcode and its one rounding)
-  slpPairsIn(fn, fnLocals, freshIdRef, newLocalDeclsAll, relaxedFloat && relaxedSimd, slp && !typedView)
-  if (newLocalDeclsAll.length) simdFired = true
+  // The products of a sum that stand in its loop, added up once ahead of it
+  if (relaxedFloat) gatherStanding(fn, (tag, type) => { const name = `$__${tag}${freshIdRef.next++}`; fnLocals.set(name, type); newLocalDeclsAll.push(['local', name, type]); return name })
 
   // The locals live out of the loop at the end of `chain` ([parent, idx]
   // pairs from the body root down): read along the continuation before a
@@ -217,7 +211,7 @@ export function vectorizeLaneLocal(fn, opts = {}) {
       const [parent, idx] = chain[d]
       const arm = exact && parent[0] === 'if' && isArr(parent[idx]) && (parent[idx][0] === 'then' || parent[idx][0] === 'else')
       if (!arm) for (let i = idx + 1; i < parent.length; i++) scan(parent[i], kills)
-      if (parent[0] === 'loop') for (let i = 1; i < parent.length; i++) scan(parent[i], new Set(kills))
+      if (parent[0] === 'loop') { const next = new Set(kills); for (let i = 1; i < parent.length; i++) scan(parent[i], exact ? next : new Set(kills)) }
     }
     return live
   }
@@ -241,6 +235,13 @@ export function vectorizeLaneLocal(fn, opts = {}) {
     if (bl?.incVar !== name || bl.dir === -1 || x?.type !== 'i32' || !x.signed || x.rel !== '<' || x.shift) return null
     const lo = entryOf(name, [...chain, [desc.blockNode, desc.blockNode.indexOf(desc.loopNode)]])
     return lo == null ? null : { name, lo, hi: Math.max(lo, isI32Const(x.bound) ? constNum(x.bound) - 1 : 0x7ffffffe) }
+  }
+
+  // The branches that leave the loop `desc`.
+  const waysOut = ({ loopNode, blockLabel }) => {
+    let ways = 0
+    walkAst(loopNode, { enter: n => { if ((n[0] === 'br' || n[0] === 'br_if') && n[1] === blockLabel || n[0] === 'br_table' || n[0] === 'return') ways++ } })
+    return ways
   }
 
   // Walk body recursively, inner loops first (post-order). A loop's lift waits until every
@@ -327,6 +328,8 @@ export function vectorizeLaneLocal(fn, opts = {}) {
       // A strip wider than every entry's trips (the emitter's `trips`, loop-model.js) never
       // runs: such a lift is bytes for nothing (a remainder loop of at most four passes).
       const lifts = [], trips = desc?.facts?.trips
+      // (its one way out the test of a bound that is a constant: that many, no fewer)
+      if (trips != null) counts(desc.loopNode, trips, desc.facts.boundConst != null && waysOut(desc) === 1)
       const runs = (x) => { let ok = true; if (trips != null) walkAst(x.wrapper, { enter: n => { const at = strips.get(n); if (at && at.lanes > trips) ok = false } }); return ok }
       const take = (name, x, over = node) => {
         if (!x) return
@@ -335,10 +338,10 @@ export function vectorizeLaneLocal(fn, opts = {}) {
         if (!y) { if (site != null) refused ??= !localsHold(x, over, liveAfter) ? 'local' : !countsSigned(x, over) ? 'count' : 'alias'; return }
         y.lowering = name
         y.over = over
-        // (a float sum in another order than the loop's is worth its rounding where it saves a quarter)
-        const { cost, work, lanes } = passCost(y, over.find(c => isArr(c) && c[0] === 'loop'))
-        y.cost = cost * (x.reordered ? 4 / 3 : 1)
+        const { cost, work, lanes, rest } = passCost(y, over.find(c => isArr(c) && c[0] === 'loop')), worth = x.reordered ? REORDER : 1
+        y.cost = cost * worth
         y.lanes = lanes
+        y.rest = rest && { cost: rest.cost * worth, lanes: rest.lanes }
         y.work = work
         y.size = irSize(y.wrapper)
         lifts.push(y)
@@ -374,7 +377,12 @@ export function vectorizeLaneLocal(fn, opts = {}) {
       for (const y of lifts) if (!r || y.cost < r.cost || y.cost === r.cost && (y.work < r.work || y.work === r.work && y.size < r.size)) r = y
       // Strips that ask which passes act, the loop as written beside them (idle.js): they lift no pass's work, so they
       // are asked where no lowering lifts the loop. They keep the order of every access.
-      if (!r) {
+      const op = r && !r.nest ? null : itemsOf(desc)
+      let paired = !op || inner.length ? null : tryPairIterations(node, fnLocals, freshIdRef, op, liveAfter, pairIterations)
+      if (paired && r && r.cost <= paired.cost) paired = null
+      paired &&= legal(paired, node, liveAfter, env)
+      if (paired) r = null
+      else if (!r) {
         r = of(tryIdle(getBlRun(), fnLocals, freshIdRef, { pure: pureFuncMap, consts: constLocals, singles: () => singles ??= singleLocals(fn), count: () => countOf(desc, bl, here), trips, outside: liveAfter }))
         if (r && !(localsHold(r, node, liveAfter) && countsSigned(r, node))) r = null
       }
@@ -390,11 +398,6 @@ export function vectorizeLaneLocal(fn, opts = {}) {
       // The strips' end, where their scaffold set one (stripScaffold), ahead of them: of a block
       // with a preamble, its last statement, cloned with it.
       if (r?.scaffold?.decls.length) r = { ...r, wrapper: r.scaffold.setup.length ? ['block', ...r.scaffold.setup, r.wrapper] : r.wrapper, newLocalDecls: [...r.scaffold.decls, ...r.newLocalDecls] }
-      // Not a lane lift: two items' inner loops run side by side (pair-iterations.js). Which
-      // locals are live past the loop it asks of the scan its legality reads: a local every
-      // item sets on both arms of an `if` before reading it (an inlined helper's early return)
-      // is not.
-      const op = r ? null : itemsOf(desc), paired = !op || inner.length ? null : legal(tryPairIterations(node, fnLocals, freshIdRef, op, liveAfter, pairIterations), node, liveAfter, env)
       // --why-not-simd: a canonical loop-shaped candidate that no SIMD pass took.
       // Reported BEFORE the scalar strength-reduce fallback (which fires on most
       // affine loops and would otherwise mask "didn't vectorize"). Diagnostic only.
@@ -456,7 +459,6 @@ export function vectorizeLaneLocal(fn, opts = {}) {
     if (r.widen) for (const edit of r.widen) edit()
     newLocalDeclsAll.push(...r.newLocalDecls)
   }
-  disarmVectorizer()
   // Apply the deferred scalar fallback innermost-first (push order), skipping candidates
   // inside any SIMD-consumed subtree (see the mark above), plus a same-slot check for
   // wrappers that replaced the candidate node itself.
@@ -465,6 +467,16 @@ export function vectorizeLaneLocal(fn, opts = {}) {
     const r = tryStrengthReduceIV(bl, fnLocals, freshIdRef)
     if (r) { parent[idx] = r.wrapper; newLocalDeclsAll.push(...r.newLocalDecls) }
   }
+
+  // What the loops leave of straight lines that do one thing to several elements side by side.
+  if (slp) {
+    const lines = []
+    for (const [, name, type] of newLocalDeclsAll) fnLocals.set(name, type)
+    packLines(fn, bodyStart, { types: fnLocals, fresh: freshIdRef, decls: lines, consts: constLocals, singles: () => singles ??= singleLocals(fn), live: (chain) => liveOutOf(chain, true), pointer: (name) => env.pointerOf()(name), views: typedView, skip: srConsumed })
+    if (lines.length) simdFired = true
+    newLocalDeclsAll.push(...lines)
+  }
+  disarmVectorizer()
 
   if (newLocalDeclsAll.length) {
     // Sibling loops (and the straight-line dot pass) can each lift the SAME source

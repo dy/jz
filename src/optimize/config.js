@@ -67,7 +67,7 @@ for (const n of HOT_PASSES) if (!PASS_NAMES.includes(n) && !TUNING_KEYS.includes
 const ALL_ON = Object.freeze(Object.fromEntries(PASS_NAMES.map(n => [n, true])))
 const ALL_OFF = Object.freeze(Object.fromEntries(PASS_NAMES.map(n => [n, false])))
 // Default (level 2) preset body — shared with 'fast' below, which derives from it.
-const L3_PRESET = Object.freeze({ ...ALL_ON, packRawLanes: true, hoistConstantPool: false, poolFloats: true, selectBits: true, maskOperands: true, searchLoops: true, carryStores: true, sinkStores: true, keepLocations: true, skipLatches: true, guardExtremes: true, relaxExtremes: true, joinExitTests: true, stillLoads: true, pairTests: true, shortAnds: true, testedChoices: true, unrollTrips: true, unrollRounds: true, packPairs: true, hoistVectorConsts: true, leadGathers: true, pointerExits: true, jumpPointers: true, ringLaps: true, earlyStores: true, leadChains: true, issueOrder: true, jamItems: true, arrayMinCap: 4, tableLoad: 2, reduceUnroll: true, relaxedFloat: true, relaxedSimd: true, inlineFns: true, inlineTiny: true, rotateLoops: true, watrLicm: true, watrLsr: true, watrProfile: 'speed', watrGuard: false, carryKeys: true, selectArmUpdates: true, wordTruncation: 'add' })
+const L3_PRESET = Object.freeze({ ...ALL_ON, packRawLanes: true, hoistConstantPool: false, poolFloats: true, selectBits: true, maskOperands: true, searchLoops: true, carryStores: true, sinkStores: true, keepLocations: true, skipLatches: true, guardExtremes: true, relaxExtremes: true, joinExitTests: true, stillLoads: true, pairTests: true, shortAnds: true, testedChoices: true, unrollTrips: true, unrollRounds: true, packOperands: true, hoistVectorConsts: true, leadGathers: true, pointerExits: true, jumpPointers: true, ringLaps: true, earlyStores: true, leadChains: true, issueOrder: true, jamItems: true, arrayMinCap: 4, tableLoad: 2, reduceUnroll: true, relaxedFloat: true, relaxedSimd: true, inlineFns: true, inlineTiny: true, rotateLoops: true, watrLicm: true, watrLsr: true, watrProfile: 'speed', watrGuard: false, carryKeys: true, selectArmUpdates: true, wordTruncation: 'add' })
 const L2_PRESET = Object.freeze({ ...ALL_ON, packRawLanes: true, nestedSmallConstForUnroll: 'auto', splitScratch: false, boolConvertToSelect: false, watrIfset: true, speculateSchemaBranches: false, recursionLoops: false, recursionUnroll: false, unswitchStringRepLoop: false, selectArmUpdates: false, guardedUpdate: false, typedDecode: false, inlinePush: false, watrProfile: 'speed', inlinePtrOffsetFast: false, guardedToInt32: false, splitFuncs: false, loopPasses: false, pairIterations: false, copySmallStates: false })
 
 // The level off: no pass but the sharing of slots among the compiler's own temporaries, which
@@ -209,15 +209,13 @@ const LEVEL_PRESETS = Object.freeze({
   // relaxedFloat (public, `optimize: { relaxedFloat }`): every rewrite whose float answer
   // may differ from JavaScript's in its last bits: a sum or product reduced in lanes
   // (vectorize/folds.js, and with reduceUnroll in several accumulators), f32 lanes for f64
-  // math over f32 data, pmax/pmin's sign of a zero, hoisted invariant terms of a dot, a
-  // fused multiply-add, and constant chains carried as rationals (prepare/pre-eval.js:
+  // math over f32 data, pmax/pmin's sign of a zero, the standing products of a sum added
+  // ahead of its loop (standing-terms.js), and constant chains carried as rationals (prepare/pre-eval.js:
   // `rationalConst` defaults to it). On at 'speed' only; off, a level keeps JavaScript's
   // float results (the bench lane `jz-exact` is 'speed' with it off).
-  // relaxedSimd: the engine runs relaxed SIMD (Safari only behind a flag). With
-  // relaxedFloat, f64x2 dot-pairs fold to f64x2.relaxed_madd (single fused VFMADD, one
-  // rounding); a lane truncation a word test holds takes i32x4.relaxed_trunc, the
-  // saturating one's answer there. Off (`optimize: { relaxedSimd: false }`), each takes
-  // its standard form: mul then add, trunc_sat. speed-only.
+  // relaxedSimd: the engine runs relaxed SIMD (Safari only behind a flag). A lane
+  // truncation a word test holds takes i32x4.relaxed_trunc, the saturating one's answer
+  // there. Off (`optimize: { relaxedSimd: false }`), it takes trunc_sat. speed-only.
   speed: L3_PRESET,
 })
 
