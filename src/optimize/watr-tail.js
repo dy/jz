@@ -49,6 +49,7 @@ import { pairTests } from './pair-tests.js'
 import { shortAnds } from './short-ands.js'
 import { relaxExtremes } from './relaxed-extremes.js'
 import { foldTestedChoices, foldCheckedCompares } from './tested-choices.js'
+import { branchChoices } from './branch-choices.js'
 import { carryStores } from './carry-stores.js'
 import { pointerExits } from './pointer-exits.js'
 import { jumpPointers } from './jump-pointers.js'
@@ -842,6 +843,8 @@ export const TAIL = [
   ['shareQuotients', (t) => { t.time('shareQuotients', () => shareQuotients(t.m)) }],
   // (a test of a float select of literals is a test of its condition)
   ['testedChoices', (t) => { t.time('testedChoices', () => foldTestedChoices(t.m)) }],
+  // (a word of three answers and more, its tests by how one pair stands)
+  ['branchChoices', (t) => { t.time('branchChoices', () => branchChoices(t.m)) }],
   ['selectBits', (t, cfg, x) => { t.time('selectBits', () => selectBits(t.m, { simd: !x.noSimd })) }],
   ['searchLoops', (t) => { t.time('searchLoops', () => searchLoops(t.m)) }],
   // (where the round uses it)

@@ -231,6 +231,7 @@ export const PASSES = [
   P('selectArms', 'tail', 'selectArms', { after: [['truncChoice', 'the arms the truncations brought together']] }),
   P('shareQuotients', 'tail', 'shareQuotients', { after: [['selectArms', 'the selects the arms became']] }),
   P('testedChoices', 'tail', '+testedChoices'),
+  P('branchChoices', 'tail', '+branchChoices', { after: [['watOptimize', 'the comparator inlined where its word is read'], ['selectArms', 'the selects the arms became'], ['testedChoices', 'a choice of two answers is its condition']] }),
   P('selectBits', 'tail', '+selectBits', {
     after: [['truncChoice', 'the passes that read a float select as one'], ['selectArms', 'the same'], ['testedChoices', 'the same']], takes: 'noSimd' }),
   P('searchLoops', 'tail', '+searchLoops', { after: [['watOptimize', 'its own passes would fold the scan\'s blocks back']] }),

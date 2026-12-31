@@ -212,6 +212,7 @@ export const TUNING_KEYS = [
   'pairTests',                // tests of one shape joined by | or & run two to a vector (optimize/pair-tests.js, speed tier)
   'shortAnds',                // an `and` of two tests whose second grew float tests in the forwarding runs it where the first holds (optimize/short-ands.js, speed tier)
   'testedChoices',            // a test of a choice between literals against a literal is the choice between its answers (optimize/tested-choices.js, speed tier)
+  'branchChoices',            // a choice among literals only tests read, a comparator's word, branches where each answer leads (optimize/branch-choices.js, speed tier)
   'unrollTrips',              // an innermost loop of 4 to 16 iterations known at compile time is its body written out (optimize/unroll-trips.js, speed tier)
   'unrollRounds',             // an innermost loop that counts to a bound its entry knows runs in rounds of four under one test (optimize/unroll-rounds.js, speed tier)
   'packOperands',             // the operands of a sum written out over adjacent Numbers are the lanes of one vector (optimize/pack-operands.js, speed tier)

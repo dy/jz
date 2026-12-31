@@ -297,6 +297,7 @@ const TESTS = [
   'walk-callbacks', 'receivers', 'defined-accessors', 'open-model', 'host-handles', 'host-names', 'wide-bigint', 'regex-runtime',
   'low-bits',
   'pair-tests',
+  'branch-choices',
   'cold-arms',
   'quiet-receivers',
   'word-params',
