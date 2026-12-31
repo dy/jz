@@ -245,8 +245,10 @@ export const PASSES = [
   P('unsignedDivision', 'tail', 'unsignedDivision', { after: [['inlineTiny', 'every division, the inlined helpers\' among them']],
     makes: 'ranges', why: 'the intervals it solves a function to, which its renames keep: valid until a step after it rewrites a value' }),
   P('constBases', 'tail', 'constBases', { after: [['inlineTiny', 'the inliner\'s constant arguments'], ['unsignedDivision', 'the passes that read an address as written, and its solves']], takes: 'ranges' }),
+  P('wordReads', 'tail', '+wordReads', {
+    after: [['forwardChecked', 'a cell\'s second read, which a guard of the first settles, as the choice it is written as'], ['selectBits', 'the passes that read a float choice as one'], ['inlineTiny', 'the locals of what it splices']] }),
   P('poolFloats', 'tail', '+poolFloats', {
-    after: [['forwardChecked', 'the float literals the passes before it read as constants'], ['guardExtremes', 'a running extreme\'s canonicalization reads its NaN as a literal'], ['pairTests', 'the same'], ['constBases', 'the same']] }),
+    after: [['forwardChecked', 'the float literals the passes before it read as constants'], ['wordReads', 'the same'], ['guardExtremes', 'a running extreme\'s canonicalization reads its NaN as a literal'], ['pairTests', 'the same'], ['constBases', 'the same']] }),
   P('loopPasses', 'tail', '+loopPasses', { after: [['inlineTiny', 'an inliner would splice a pass back into the function that runs once']], takes: 'userFuncs' }),
   P('splitFuncs', 'tail', '+splitFuncs', { after: [['inlineTiny', 'which would splice a single-caller arm back']] }),
   P('packRawLanes', 'tail', '+packRawLanes', { after: [['splitFuncs', 'each copy of a vector loop where it will run'], ['loopPasses', 'the same']], takes: 'noSimd' }),

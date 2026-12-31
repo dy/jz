@@ -298,6 +298,7 @@ const TESTS = [
   'low-bits',
   'pair-tests',
   'branch-choices',
+  'word-reads',
   'cold-arms',
   'quiet-receivers',
   'word-params',

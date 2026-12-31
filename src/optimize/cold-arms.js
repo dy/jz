@@ -37,12 +37,13 @@ const INVERSE = new Map(['i32', 'i64'].flatMap((t) => [['eq', 'ne'], ['lt_s', 'g
 /** Whether a statement never ends: a throw, a trap, or an operation on one's value. */
 const never = (n) => n === 'unreachable' || isArr(n) && (n[0] === 'unreachable' || n[0] === 'throw' || n[0] === 'throw_ref' ||
   n[0] !== 'if' && n[0] !== 'block' && n[0] !== 'loop' && n[0] !== 'try_table' && n.some((c, i) => i > 0 && isArr(c) && never(c)))
-const leaves = (arm) => arm !== undefined && arm.some((c, i) => i > 0 && never(c))
+/** Whether an arm of statements never ends. */
+export const leaves = (arm) => arm !== undefined && arm.some((c, i) => i > 0 && never(c))
 
 // What the emitter calls past a test of its own that almost never holds.
 const RARE = new Set(['$__ptr_offset_fwd', '$__esc_put', '$__esc_put_elem', '$__esc_elem', '$__frame_outer', '$__root', '$__memgrow', '$__arr_set_idx_ptr', '$__arr_set_num', '$__arr_set_num_word', '$__word_value', '$__word_number', '$__word_key', '$__word_slot'])
 /** Whether an arm calls one of them each time it runs. */
-const rare = (n) => n[0] === 'call' ? RARE.has(n[1]) || n.some((c, i) => i > 1 && isArr(c) && rare(c))
+export const rare = (n) => n[0] === 'call' ? RARE.has(n[1]) || n.some((c, i) => i > 1 && isArr(c) && rare(c))
   : n[0] !== 'if' && n[0] !== 'block' && n[0] !== 'loop' && n[0] !== 'try_table' && n.some((c, i) => i > 0 && isArr(c) && rare(c))
 /** Whether `c` is the runtime's kind of test, of addresses, lengths and tags: the program's own are of its Numbers, or of what it knows. */
 const asks = (c) => INVERSE.has(c[0]) || c[0] === 'i32.eqz' || c[0] === 'i64.eqz'

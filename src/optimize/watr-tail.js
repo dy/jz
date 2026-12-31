@@ -50,6 +50,7 @@ import { shortAnds } from './short-ands.js'
 import { relaxExtremes } from './relaxed-extremes.js'
 import { foldTestedChoices, foldCheckedCompares } from './tested-choices.js'
 import { branchChoices } from './branch-choices.js'
+import { wordReads } from './word-reads.js'
 import { carryStores } from './carry-stores.js'
 import { pointerExits } from './pointer-exits.js'
 import { jumpPointers } from './jump-pointers.js'
@@ -865,6 +866,7 @@ export const TAIL = [
   // (the intervals it solves hold for the step after it: a renamed division keeps its value)
   ['unsignedDivision', (t, cfg, x) => { x.ranges = new Map(); t.time('unsignedDivision', () => unsignedDivision(t.m, x.ranges)) }],
   ['constBases', (t, cfg, x) => { t.time('constBases', () => constBases(t.m, x.ranges)) }],
+  ['wordReads', (t) => { t.time('wordReads', () => wordReads(t.m)) }],
   ['poolFloats', (t) => { t.time('poolFloatConstants', () => poolFloatConstants(t.m)) }],
   ['loopPasses', (t) => { t.time('loopPasses', () => loopPasses(t.m, { user: t.user })) }],
   ['splitFuncs', (t, cfg) => { t.time('splitFuncs', () => splitFuncs(t.m, { fnMin: cfg.splitFn, fnTo: cfg.splitTo, armMin: cfg.splitArm })) }],
