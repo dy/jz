@@ -331,6 +331,7 @@ export let at = (i) => v[i]`
     .flatMap(fn => { const out = []; const visit = (n) => { if (!Array.isArray(n)) return; if (n[0] === 'loop' && !JSON.stringify(n.slice(1)).includes('["loop"')) out.push(JSON.stringify(n)); n.forEach(visit) }; visit(fn); return out })
   const best = (loops) => loops.some(l => l.includes('"f64.mul"') && !l.includes('"f64.store"') && !l.includes('"f64.ne"') && !LANES.test(l))
   ok(best(inner({ ...ON, unrollRounds: false })), 'a loop of it stores nothing and normalizes nothing')
+  ok(best(inner(2)), 'at the default level too')
   ok(!best(inner({ ...OFF, unrollRounds: false })), 'with the pass off, none')
   ok(!inner(ON).some(l => LANES.test(l)), 'and no loop of it runs in lanes')
 })

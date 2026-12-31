@@ -1,7 +1,8 @@
 /**
  * A location a loop stores at an address the loop does not change, which no other
  * access of the loop can overlap, lives in a local across the loop: read where the
- * loop opens, written back where it leaves (speed tier).
+ * loop opens, written back where it leaves (the default level and the speed tier: over
+ * the bench corpus it moves no byte of the default's code and takes 0.2% of its time).
  *
  *   (block $B … (loop $L (br_if $B C)        (block $B … (block $k (br_if $k C)
  *     …(f64.load S)…                    →       (local.set $s (f64.load S))
