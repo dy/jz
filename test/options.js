@@ -230,6 +230,12 @@ test('options: why reports declined loops to the warnings callback', () => {
   const seen = []
   compile(DEP, { why: true, warnings: w => seen.push(w.code) })
   ok(seen.some(c => c === 'simd-why-not' || c === 'rewind-why-not'), seen.join(','))
+  // (a recurrence written out two passes a round is told as the loop it was, once)
+  for (const src of [DEP, DEP.replace('a[i] = a[i - 1] + 1', '{ const p = a[i - 1]; a[i] = p + 1 }')]) {
+    const told = []
+    compile(src, { why: true, warnings: w => { if (w.code === 'simd-why-not') told.push(w.message) } })
+    ok(told.length === 1 && /^f: loop #1 not vectorized/.test(told[0]), src + told.join())
+  }
   const quiet = []
   compile(DEP, { warnings: w => quiet.push(w.code) })
   ok(!quiet.some(c => c === 'simd-why-not' || c === 'rewind-why-not'), 'declined loops stay unreported without why')

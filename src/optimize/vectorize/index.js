@@ -417,10 +417,11 @@ export function vectorizeLaneLocal(fn, opts = {}) {
       // The strips' end, where their scaffold set one (stripScaffold), ahead of them: of a block
       // with a preamble, its last statement, cloned with it.
       if (r?.scaffold?.decls.length) r = { ...r, wrapper: r.scaffold.setup.length ? ['block', ...r.scaffold.setup, r.wrapper] : r.wrapper, newLocalDecls: [...r.scaffold.decls, ...r.newLocalDecls] }
-      // --why-not-simd: a canonical loop-shaped candidate that no SIMD pass took.
+      // --why-not-simd: a counted loop that no SIMD pass took, of the scaffold or as the
+      // emitter tells it (a recurrence written out two passes a round).
       // Reported BEFORE the scalar strength-reduce fallback (which fires on most
       // affine loops and would otherwise mask "didn't vectorize"). Diagnostic only.
-      if (!r && vecState.whyNotActive && (canonical || op)) {
+      if (!r && vecState.whyNotActive && (canonical || op || desc?.facts)) {
         whyNotN++
         warn?.('simd-why-not',
           `${fnName.replace(/^\$/, '')}: loop #${whyNotN} not vectorized — ${vecState.whyNotReason || 'no SIMD-liftable shape (loop-carried dependency, non-affine address, or unsupported control flow)'}`,
