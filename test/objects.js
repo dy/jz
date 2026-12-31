@@ -3369,3 +3369,10 @@ test('objects: literals whose names are indices beside a read of one by name', (
 export let f = (x = 4) => [one({ 1: 5 }), ({ 1: x })[1], [{ y: x, z: 1 }, { 2: x }, { 0: x }].map(o => Object.keys(o).join() + JSON.stringify(o)).join()]`
   for (const optimize of levels(0, 2, 3)) is(jz(src, { optimize }).exports.f(), oracle(src).f(), `at ${optimize}`)
 })
+
+// (a box of the compiler's own, whose first key was so named, was read through)
+test('objects: a first key named `__inner__` is a key', () => {
+  const src = `const o = { __inner__: [5, 6], x: 1 }
+export let f = () => { const n = o.length, a = o[0]; o[0] = 9; return [a, n, o.x, o[0], JSON.stringify(o)].join() }`
+  for (const optimize of levels(0, 2, 3)) is(jz(src, { optimize }).exports.f(), oracle(src).f(), `at ${optimize}`)
+})

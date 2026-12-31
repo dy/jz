@@ -36,7 +36,7 @@ for (const optimize of levels(0, 2, 3, 'size'))
 
 // A module binding whose keys a function adds later is the object itself, its
 // added keys where any object's go (its own property table): a box standing in
-// for it listed `__inner__` among its keys, answered `in` before the store,
+// for it once listed a key of its own among them, answered `in` before the store,
 // serialized the box and gave an alias taken before the box its bare object.
 const grownSrc = `let st = {}
 let alias = st

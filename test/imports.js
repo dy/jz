@@ -926,10 +926,9 @@ test('nested module imports do not stack prefixes', () => {
 // Cross-module array resize
 
 test('cross-module: importer `.length = 0` between owner pushes keeps one array', () => {
-  // `.length =` on a global used to be recorded as a schema PROPERTY write,
-  // auto-boxing the binding (['__inner__','length']): element reads then
-  // deref'd the box while the resize path persisted the raw array ptr into
-  // the global — a read/write protocol split that read garbage (62) here.
+  // `.length =` on a global was once recorded as a PROPERTY of a box made for
+  // the binding: element reads then went through the box while the resize path
+  // stored the raw array into the global, and read garbage (62) here.
   const mods = { './state.js': 'export const arr = [7]\nexport let ownerPush = (v) => { arr.push(v); return 0 }\nexport let readLen = () => arr.length' }
   const { exports } = jz(`
     import { arr, ownerPush, readLen } from './state.js'

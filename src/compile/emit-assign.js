@@ -857,19 +857,7 @@ function emitElementStore(arr, idx, val, node) {
       asI64(emit(arr)), emitIndex(idx), taggedValueExpr(), ['i32.const', valueDomain]], 'f64')
   }
 
-  // 6. Boxed schema array — payload pointer is stored at the receiver's payload offset.
-  if (typeof arr === 'string' && ctx.schema.isBoxed?.(arr)) {
-    const arrVT = lookupValType(arr) || VAL.OBJECT
-    const storeNumeric = (keyNode, receiver = asF64(emit(arr))) => {
-      const offset = ptrOffsetIR(receiver, arrVT)
-      return storeArrayPayload(typed(['f64.load', offset], 'f64'), keyNode, stored(arr, valueExpr),
-        ptr => ['f64.store', offset, ptr])
-    }
-    if (useRuntimeKeyDispatch) return dispatchByKeyKind(arr, keyExpr, valueExpr, storeNumeric)
-    return typed(storeNumeric(keyExpr), 'f64')
-  }
-
-  // 6b. A receiver that is an array where it is present (`params.memory`,
+  // 6. A receiver that is an array where it is present (`params.memory`,
   //     held or not yet) with a proven index: a nullish one throws as the
   //     store would, a present one stores as a known array.
   if (typeof arr === 'string' && valTypeOf(arr) == null && numericKey && ctx.func.localReps?.get(arr)?.presentVal === VAL.ARRAY && !ctx.func.boxed?.has(arr) && !ctx.transform.optimize?.leanRuntime) {

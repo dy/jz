@@ -3153,17 +3153,6 @@ export default (ctx) => {
       if (bufR) return typed(['f64.convert_i32_s', ['local.get', `$${bufR.len}`]], 'f64')
     }
 
-    // Boxed object: delegate .length and .prop to inner value or schema
-    if (typeof obj === 'string' && ctx.schema.isBoxed(obj)) {
-      if (prop === 'length') {
-        const inner = ctx.schema.emitInner(obj)
-        return typed(['f64.convert_i32_s', ['call', '$__len', ['i64.reinterpret_f64', inner]]], 'f64')
-      }
-      const idx = ctx.schema.slotOf(obj, prop)
-      if (idx >= 0) return emitSchemaSlotRead(emit(obj), idx, slotWordAt(obj, prop),
-        ctx.schema.slotBits(ctx.schema.idOf(obj), prop))
-    }
-
     if (prop === 'length') {
       // Literal-size fold: `new T(<int literal>)` bindings never resize (JS
       // TypedArrays have no growth op), so a binding whose EVERY def in this
@@ -3317,8 +3306,7 @@ export default (ctx) => {
     // alone), so its reads keep their own lowering.
     const receiver = emit(obj)
     const oneShape = receiver?.type === 'f64' && receiver.ptrKind == null &&
-      (typeof obj === 'string' ? !ctx.schema.isBoxed(obj)
-        : (obj[0] === '[]' || obj[0] === '.') && ctx.summary?.at(ctx.func.current).mayBeNullishExpr(obj) === false)
+      (typeof obj === 'string' || (obj[0] === '[]' || obj[0] === '.') && ctx.summary?.at(ctx.func.current).mayBeNullishExpr(obj) === false)
     if (oneShape) {
       const sid = ctx.summary?.at(ctx.func.current).objectSidOfExpr(obj)
       if (sid != null && ctx.schema.list[sid]?.includes(prop)) {

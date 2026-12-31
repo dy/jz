@@ -9,12 +9,12 @@ import { positionArgs, storedValue } from '../../bridge.js'
 import { DATA_VIEW_FLAG, i64Hex, oobNanIR, OBJECT_SCHEMA_HI_MASK, objectSchemaGuardHex } from '../../../layout.js'
 import { K, tagOf, tagsOf, paramOf, isNullable, hasTag, UNKNOWN } from '../../summary/index.js'
 import { bitOf, isDataView, isTypedArray, kindBeside, oneKind } from '../../summary/kind.js'
-import { T, ACCESSOR_GET, BUILTIN_MEMBER, commaList, isLeaf, isReassigned, callNode } from '../../ast.js'
+import { ACCESSOR_GET, BUILTIN_MEMBER, commaList, isLeaf, isReassigned, callNode } from '../../ast.js'
 import { RESOLVED_PROP_MODULES, includeForRuntimeKeyIteration, includeModule } from '../../autoload.js'
 import { BOX_TAG0 } from '../../../layout.js'
 import { LAYOUT, PTR, ctx, err, strictCode, inc, setLinkDemand, warnDeopt, holds, exprText } from '../../ctx.js'
 import {
-  BOXED_MUTATORS, MAX_CLOSURE_ARITY, NULL_NAN, TRUE_NAN, UNDEF_NAN, allocPtr, asF64, asI32, asI64, block64, boolBoxIR, behind, boxedPtrTypeEq, cloneIR, dispatchByPtrType, isBoolAtom, isNullish, isNumberIR, mintsBigint, ptrOffsetIR, ptrTypeEq, reconstructArgsWithSpreads, taggedBigint, temp, tempI32, tempI64, throwTypeErrorIR, typed, undefExpr, usesDynProps, lenWord, storeLen,
+  MAX_CLOSURE_ARITY, NULL_NAN, TRUE_NAN, UNDEF_NAN, allocPtr, asF64, asI32, asI64, block64, boolBoxIR, behind, boxedPtrTypeEq, cloneIR, dispatchByPtrType, isBoolAtom, isNullish, isNumberIR, mintsBigint, ptrTypeEq, reconstructArgsWithSpreads, taggedBigint, temp, tempI32, tempI64, throwTypeErrorIR, typed, undefExpr, usesDynProps, lenWord, storeLen,
 } from '../../ir.js'
 import { censusMaybeUndefined, valTypeOf } from '../../kind.js'
 import { hostResultAs, methodValType } from '../../kind-traits.js'
@@ -263,33 +263,6 @@ const LEADING_STRATEGIES = [tryFlatObjectMethod, tryConcatBufCharCodeAt, tryChar
 // `{ obj, method, parsed, vt, callMethod }` so each strategy is a named
 // function in TYPED_STRATEGIES, same first-match-wins contract as
 // LEADING_STRATEGIES. The last entry (external fallback) is total.
-
-// 5. Boxed object: delegate method to inner value (slot 0)
-function tryBoxedDelegate({ obj, method, callMethod }) {
-  if (typeof obj === 'string' && ctx.schema.isBoxed?.(obj) && !ctx.summary?.memberMayBeOwn(method)
-      && !ctx.schema.list[ctx.schema.idOf(obj)]?.includes(method)) {
-    const innerVt = repOf(obj)?.val
-    const innerEmitter = builtinMethod(method, innerVt) || builtinMethod(method)
-    if (innerEmitter) {
-      const innerName = `${obj}${T}inner`
-      if (!ctx.func.locals.has(innerName)) ctx.func.locals.set(innerName, 'f64')
-      const boxBase = tempI32('bb')
-      // Load current inner value from boxed object's slot 0 (may have been updated by prior mutations)
-      // Boxed handle is OBJECT-kind, never ARRAY — skip forwarding.
-      const loadInner = [
-        ['local.set', `$${boxBase}`, ptrOffsetIR(asF64(emit(obj)), lookupValType(obj) || VAL.OBJECT)],
-        ['local.set', `$${innerName}`, ctx.abi.object.ops.load(['local.get', `$${boxBase}`], 0)]]
-      const result = callMethod(innerName, innerEmitter)
-      // Mutating methods may reallocate; writeback inner value to boxed slot
-      if (BOXED_MUTATORS.has(method)) {
-        const wb = ctx.abi.object.ops.store(['local.get', `$${boxBase}`], 0, ['local.get', `$${innerName}`])
-        return block64(...loadInner, asF64(result), wb)
-      }
-      // Non-mutating: just load inner and call
-      return block64(...loadInner, asF64(result))
-    }
-  }
-}
 
 // Date discrimination for flat-key fallbacks. ToPrimitive, runtime-type and
 // generic Date-only paths all need the same aux test when the static kind is
@@ -937,7 +910,7 @@ function externalMethodFallback({ obj, method, parsed, leg = false }) {
 }
 
 const TYPED_STRATEGIES = [
-  tryBoxedDelegate, trySchemaClosureCall, trySidecarToPrimitive, tryStaticDispatch, tryRuntimePtrTypeFork,
+  trySchemaClosureCall, trySidecarToPrimitive, tryStaticDispatch, tryRuntimePtrTypeFork,
   tryRuntimeNumberMethod, tryGenericEmitter, tryDynamicPropCall,
   externalMethodFallback,
 ]

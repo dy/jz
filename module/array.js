@@ -1498,16 +1498,6 @@ export default (ctx) => {
           ['then', dynLoad(objExpr, ['local.get', `$${keyTmp}`])],
           ['else', numericLoad(['local.get', `$${keyTmp}`])]]], 'f64')
     }
-    // Boxed object: string keys address the box, numeric keys address the inner array.
-    if (typeof arr === 'string' && ctx.schema.isBoxed?.(arr)) {
-      const inner = ctx.schema.emitInner(arr)
-      if (keyType === VAL.STRING) return typed(dynLoad(asF64(emit(arr)), asF64(emit(idx))), 'f64')
-      inc('__arr_idx')
-      if (useRuntimeKeyDispatch)
-        return emitDynamicKeyDispatch(asF64(emit(arr)), keyExpr =>
-          ['call', '$__arr_idx', asI64(inner), keyIndex(typed(keyExpr, 'f64'))])
-      return typed(['call', '$__arr_idx', asI64(inner), vi()], 'f64')
-    }
     // HASH receiver with runtime string key: probe the HASH directly via
     // __hash_get_local. Mirrors the literal-key path above but defers the
     // hash computation to runtime. Non-string keys (known-numeric, or the

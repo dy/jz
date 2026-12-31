@@ -1,14 +1,13 @@
 /**
- * Schema subsystem — object property layout registration, lookup, boxing.
+ * Schema subsystem — object property layout registration and lookup.
  *
- * Owns: register, find, isBoxed, emitInner on ctx.schema.
+ * Owns: register, idOf, slotOf on ctx.schema.
  * Used by: core.js (property dispatch), object.js (literals), prepare.js (tracking).
  *
  * @module schema
  */
 
-import { typed, asF64, asI64, canonicalNumberIR, fromI64, rawBigInt, unboxBigInt } from '../src/ir.js'
-import { emit } from '../src/bridge.js'
+import { typed, asI64, canonicalNumberIR, fromI64, rawBigInt, unboxBigInt } from '../src/ir.js'
 import { BIGINT, K, NUMBER, NULL_BITS, tagOf } from '../src/summary/kind.js'
 import { VAL, lookupValType, repOf } from '../src/reps.js'
 import { ctx, inc, declGlobal } from '../src/ctx.js'
@@ -362,18 +361,6 @@ export function initSchema(ctx) {
     return id != null ? ctx.schema.list[id] : null
   }
 
-  /** Check if variable has a boxed schema (slot 0 = __inner__). */
-  ctx.schema.isBoxed = (varName) => {
-    const id = ctx.schema.idOf(varName)
-    return id != null && ctx.schema.list[id]?.[0] === '__inner__'
-  }
-
-  /** Emit code to load the inner value (slot 0) of a boxed variable. */
-  ctx.schema.emitInner = (varName) => {
-    inc('__ptr_offset')
-    return typed(['f64.load', ['call', '$__ptr_offset', ['i64.reinterpret_f64', asF64(emit(varName))]]], 'f64')
-  }
-
   /** Find property index by variable schema or structural subtyping.
    *  Returns -1 to signal "use dynamic lookup" in four cases:
    *    1. Variable has precise schema but schema lacks the property
@@ -386,8 +373,8 @@ export function initSchema(ctx) {
    *  `ctx.schema.find(...)` on the statically-untyped `ctx.schema` receiver, and
    *  `find` collides with `Array.prototype.find` — the method-call dispatcher
    *  hijacks it into a bogus array `find` (predicate scan), returning null. Every
-   *  schema-slot property read then mis-resolved through jz.wasm (e.g. a boxed
-   *  `Object.assign(arr, {p}); arr.p`). A non-builtin name dispatches correctly.
+   *  schema-slot property read then mis-resolved through jz.wasm. A non-builtin
+   *  name dispatches correctly.
    *  Mirrors the abi string `concat`→`cat` rename for the same root cause. */
   ctx.schema.slotOf = (varName, prop) => {
     // A branch-local guarded schema UNION may not have one sid, but if every
