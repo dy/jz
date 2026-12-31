@@ -9,7 +9,7 @@
 
 import { ctx } from '../../ctx.js'
 import { withCurrentFunction, withTypedElems } from '../flow-state.js'
-import { isBlockBody, alwaysReturns, hasBareReturn, returnExprs, walkAst, isReassigned, callNode, siteArgs } from '../../ast.js'
+import { isBlockBody, alwaysLeaves, hasBareReturn, returnExprs, walkAst, isReassigned, callNode, siteArgs } from '../../ast.js'
 import { analyzeBody, analyzeValueFacts, reanalyzeBody, clearBodyFacts } from '../analyze.js'
 import { exprType, typedStaticLen } from '../../type.js'
 import { ctorFromElemAux, DATA_VIEW_FLAG, TYPED_ELEM_ANY_VIEW_FLAG } from '../../../layout.js'
@@ -220,7 +220,7 @@ export function narrowI32Results(funcs, paramReps) {
       if (func.sig.results[0] === 'i32' || func.sig.results[0] === 'v128') continue
       if (!numericResult(func)) continue
       const body = func.body
-      if (isBlockBody(body) && (!alwaysReturns(body) || hasBareReturn(body))) continue
+      if (isBlockBody(body) && (!alwaysLeaves(body) || hasBareReturn(body))) continue
       const exprs = returnExprs(body)
       if (!exprs.length) continue
       let r = evalTails(func, body, exprs)
@@ -327,7 +327,7 @@ export function narrowPointerResults(funcs, paramReps, calledInside) {
     // An export no site calls has only the host as a caller, whose wrapper would rebox the offset: no gain.
     if (isExported(func) && !calledInside.has(func.name)) continue
     const isBlock = isBlockBody(func.body)
-    if (isBlock && (!alwaysReturns(func.body) || hasBareReturn(func.body))) continue
+    if (isBlock && (!alwaysLeaves(func.body) || hasBareReturn(func.body))) continue
     const k = ctx.summary.resultOf(func.name)
     if (isNullable(k)) continue
     if (PTR_RESULT_KINDS_NOAUX.has(func.valResult)) {
@@ -397,7 +397,7 @@ export function narrowReturnArrayElemSets(paramReps, addressTaken) {
     for (const func of targets) {
       if (func[field] != null) continue
       const isBlock = isBlockBody(func.body)
-      if (isBlock && !alwaysReturns(func.body)) continue
+      if (isBlock && !alwaysLeaves(func.body)) continue
       const exprs = returnExprs(func.body)
       if (!exprs.length) continue
       const facts = analyzeValueFacts(func.body)

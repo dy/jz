@@ -22,7 +22,7 @@ import { lowerIteratorPattern, hasArrayPattern } from '../iterator-pattern.js'
 import { addSource, ctx, declGlobal, emitArity, err, here, holds, modKey, modOf, scopeKey, setFeature, warn } from '../ctx.js'
 import { INTRINSIC_ARITY } from '../builtin-signatures.js'
 import { createFunction } from '../function.js'
-import { BUILTIN_MEMBER, CLASS_OF, copyLoc, markSource, MUTATE_OPS, PARAM_DEFAULT, PARAM_KIND, PARAM_NAME, PARAM_PATTERN, REFS_THROUGH_ARROWS, T, TYPEOF, accessorOf, argList, isAccessorSlot, alwaysReturns, blockList, classifyParam, isBlockBody, cloneNode, collectAllBoundNames, collectParamNames, extractParams, handlerArgs, hasOptionalChain, isBrand, isNullishLit, isSpread, isUndefinedLiteral, placedArgs, refsName, regexGroups, some, walkAst, withLoc, isArrayIndexKey, nodeEqual, ungroup } from '../ast.js'
+import { BUILTIN_MEMBER, CLASS_OF, copyLoc, markSource, MUTATE_OPS, PARAM_DEFAULT, PARAM_KIND, PARAM_NAME, PARAM_PATTERN, REFS_THROUGH_ARROWS, T, TYPEOF, accessorOf, argList, isAccessorSlot, alwaysLeaves, blockList, classifyParam, isBlockBody, cloneNode, collectAllBoundNames, collectParamNames, extractParams, handlerArgs, hasOptionalChain, isBrand, isNullishLit, isSpread, isUndefinedLiteral, placedArgs, refsName, regexGroups, some, walkAst, withLoc, isArrayIndexKey, nodeEqual, ungroup } from '../ast.js'
 import { ARRAY_METHODS, K, MAP_METHODS, PROTO_NAMES, SET_METHODS, TYPED_MEMBERS } from '../summary/kind.js'
 import { isRegExp } from '../regex-syntax.js'
 import { HOST_GLOBALS, isNamedCallee, COLLECTION_CTORS, CTORS, hasModule, includeForArrayAccess, includeForArrayLiteral, includeForCallableValue, includeForGenericMethod, includeForNamedCall, includeForNumericCoercion, includeForObjectLiteral, includeForObjectPattern, includeForOp, includeForProperty, includeForRuntimeCtor, includeForStringOnly, includeForStringValue, includeMods, includeModule } from '../autoload.js'
@@ -3169,7 +3169,7 @@ function detectResults(body) {
   const arity = returnArity(body)
   if (arity > 1 && arity <= MAX_MULTI) return Array(arity).fill('f64')
   // Falling through produces undefined, which needs the ordinary value ABI.
-  if (Array.isArray(body) && body[0] === '{}' && alwaysReturns(body)) {
+  if (Array.isArray(body) && body[0] === '{}' && alwaysLeaves(body)) {
     const rets = []
     collectReturns(body, rets)
     if (rets.length) {

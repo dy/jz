@@ -16,7 +16,7 @@
  * @module jzify/es5
  */
 
-import { MUTATE_OPS, alwaysReturns, collectParamNames, descriptorProps, extractParams, handlerArgs, literalString, nodeEqual, paramsAt, some, stmtList, withLoc } from '../src/ast.js'
+import { MUTATE_OPS, alwaysLeaves, collectParamNames, descriptorProps, extractParams, handlerArgs, literalString, nodeEqual, paramsAt, some, stmtList, withLoc } from '../src/ast.js'
 import { binds, identifiers, occurs, rename, renameThis, spells, usesThis } from '../src/prepare/rename.js'
 import { usesArguments } from './arguments.js'
 import { FN_BOUNDARY_OPS } from './generators.js'
@@ -266,7 +266,7 @@ const makesObject = (list) => {
     const from = list.findIndex(st => Array.isArray(st) && st.includes(writes[0]) || st === writes[0])
     return writes.length === 1 && writes[0][0] === '=' && from >= 0 && from < at && isObject(writes[0][2], from)
   }
-  return alwaysReturns(bodyOf(list)) && list.every((st, at) => returned(st).every(v => isObject(v, at)))
+  return alwaysLeaves(bodyOf(list)) && list.every((st, at) => returned(st).every(v => isObject(v, at)))
 }
 
 const ERRORS = new Set(['Error', 'TypeError', 'RangeError', 'SyntaxError', 'ReferenceError', 'EvalError', 'URIError'])

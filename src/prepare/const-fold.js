@@ -1,12 +1,12 @@
 /**
  * Dead-code and constant-folding predicates shared by the statement-sequence and
  * conditional handlers: boolean-negation stripping, dead-postfix/unreachable-code
- * removal, and literal truthiness (litTruth/alwaysTruthy/alwaysFalsy).
+ * removal, and literal truthiness (alwaysTruthy/alwaysFalsy).
  *
  * @module prepare/const-fold
  */
 
-import { alwaysLeaves, refsAny, REFS_THROUGH_ARROWS } from '../ast.js'
+import { alwaysLeaves, literalTruth, refsAny, REFS_THROUGH_ARROWS } from '../ast.js'
 
 
 
@@ -21,12 +21,12 @@ export const stripBoolNot = c => {
 export const dropDeadPostfix = s => Array.isArray(s) && s[0] === 'postfix' ? s[1] : s
 // Constant-condition `if` at STATEMENT level folds to its live arm (dual of the
 // '?:' emitter's literal-condition fold, but at prep — the proper level: the dead
-// arm's code never reaches analysis/emission at all). `litTruth` is deliberately
+// arm's code never reaches analysis/emission at all). `literalTruth` is deliberately
 // literal-only, so a host-capability probe (`typeof WebAssembly === 'undefined'`,
 // folded by resolveTypeof under spec §13.5.3) is the canonical trigger.
 export const foldConstIf = (s) => {
   if (!Array.isArray(s) || s[0] !== 'if') return s
-  const t = litTruth(s[1])
+  const t = literalTruth(s[1])
   return t === true ? s[2] : t === false ? (s[3] ?? null) : s
 }
 // Unreachable-tail pruning: statements after one that always leaves (a return,
@@ -74,13 +74,11 @@ export const stringValue = node => Array.isArray(node) && node[0] == null && typ
 // (`x || typeof g === 'undefined' || g.member`) and left-associativity buries
 // it one level deep, where emit's literal-LHS fold never looks. Dropping the
 // dead tail at prep keeps its host-global reads out of the import section.
-const litTruth = n => Array.isArray(n) && n.length === 2 && n[0] == null ? !!n[1]
-  : Array.isArray(n) && n[0] === 'str' && typeof n[1] === 'string' ? !!n[1] : null
-export const alwaysTruthy = (n) => litTruth(n) ?? (Array.isArray(n) &&
+export const alwaysTruthy = (n) => literalTruth(n) ?? (Array.isArray(n) &&
   (n[0] === '||' ? alwaysTruthy(n[1]) || alwaysTruthy(n[2])
     : n[0] === '&&' && alwaysTruthy(n[1]) && alwaysTruthy(n[2])))
 export const alwaysFalsy = (n) => {
-  const l = litTruth(n)
+  const l = literalTruth(n)
   return l != null ? !l : Array.isArray(n) &&
     (n[0] === '&&' ? alwaysFalsy(n[1]) || alwaysFalsy(n[2])
       : n[0] === '||' && alwaysFalsy(n[1]) && alwaysFalsy(n[2]))

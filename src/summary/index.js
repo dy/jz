@@ -61,7 +61,7 @@
 import { SPAN_BINARY, spanBinary } from './span.js'
 import { NR_NONE, nrPoint, nrInts, nrReals, nrValue, nrJoin, nrEqual, nrBinary, nrUnary, nrMath, nrReal, nrHull } from './num-range.js'
 import { powRuntime } from '../prepare/math-kernel.js'
-import { MUTATE_OPS, FLIPPED, NEGATED, EXACT_MATH, extractParams, isBrand, returnExprs, isBlockBody, lazyWrite, ACCESSOR_GET, ACCESSOR_SET, BIND, CLASS_T, TYPEOF, isNumberGuard, typeofPredicate, canonicalKeyOrder, schemaKey, isArrayIndexKey, layoutView, ENUM_DATA, isTdzDecl, spreadExclusions, some, onEveryPath, REFS_THROUGH_ARROWS, STATIC_BASE, T as SEP, nodeEqual, hasOwnContinue, isSpread, siteArgs, regexGroups } from '../ast.js'
+import { MUTATE_OPS, FLIPPED, NEGATED, EXACT_MATH, extractParams, isBrand, returnExprs, isBlockBody, lazyWrite, ACCESSOR_GET, ACCESSOR_SET, BIND, CLASS_T, TYPEOF, isNumberGuard, typeofPredicate, canonicalKeyOrder, schemaKey, isArrayIndexKey, layoutView, ENUM_DATA, isTdzDecl, spreadExclusions, some, onEveryPath, REFS_THROUGH_ARROWS, STATIC_BASE, T as SEP, nodeEqual, hasOwnContinue, isSpread, siteArgs, regexGroups, alwaysLeaves, breaksTo, eachAnswer } from '../ast.js'
 import { encodeTypedElemAux, TYPED_ELEM_CODE, TYPED_ELEM_VIEW_FLAG, TYPED_ELEM_ANY_VIEW_FLAG, ctorFromElemAux, intElemSpan, TYPED_ELEM_BIGINT_FLAG, DATA_VIEW_FLAG, PTR } from '../../layout.js'
 import { ITER_RECORD_KEYS } from '../std/iter-helpers.js'
 import { PROMISE_KEYS } from '../std/async.js'
@@ -155,17 +155,17 @@ const memberBefore = (a, b) => typeof a === typeof b ? a < b : typeof a === 'num
  *  releases the solver's arena (scripts/self.js checkpointPhase). */
 export function summarize(ast, options) {
   const { registerLayouts = null, checkpoint = null } = options
-  let byCalls = true, numericEntries = options.numericEntries ?? []
-  // A solve that finds one of its assumptions not to hold (every function reached by its calls, the entries of the
-  // earlier list Numbers) answers nothing: it runs again without it.
+  let byCalls = true, byCallsNot = [], numericEntries = options.numericEntries ?? []
+  // A solve that finds one of its assumptions not to hold (a declaration assigned by the calls that run first, the
+  // entries of the earlier list Numbers) answers nothing: it runs again without it.
   const solve = discover => {
     for (;;) {
-      const run = () => solveSummary(ast, { ...options, discover, byCalls, numericEntries })
+      const run = () => solveSummary(ast, { ...options, discover, byCalls, byCallsNot, numericEntries })
       // (first, armed: what the walks of the solve published note is asked of its readers)
       const found = DBG_INVARIANTS && numericEntries.length ? entriesFound(numericEntries, list =>
-        solveSummary(ast, { ...options, discover, byCalls, numericEntries: list, onLose: null, onOpen: null }).numericEntries) : null
+        solveSummary(ast, { ...options, discover, byCalls, byCallsNot, numericEntries: list, onLose: null, onOpen: null }).numericEntries) : null
       const solved = checkpoint ? checkpoint(run) : run()
-      if (solved.refuted) byCalls = false
+      if (solved.refuted) { byCalls = byCallsNot.length === 0; byCallsNot = solved.refuted }   // (the second time, all of them)
       else if (solved.strayed) numericEntries = []
       else { if (found !== null) assertEntries(found, numericEntries, solved.numericEntries); return solved }
     }
@@ -209,7 +209,7 @@ const ONE_OF = new Set(['||', '&&', '??', '?', '?:', ','])
 // The operators besides `=` and `,` whose value is one of two operands' (a choice's two arms).
 const OPERAND_VALUE = new Set(['||', '&&', '??', '?:'])
 
-function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null, funcs, schemas, brandOf, classes, accessorNames = null, accessors = null, hidden = null, exported, answers = exported, imports, hostGlobals = [], moduleGlobals = new Map(), constString = () => null, constStrings = () => null, onLose = null, onOpen = null, discover = false, liftedProp = () => null, guardedClone = () => null, isConst = () => true, hasMethod = () => false, conversions = true, patternGroups = false, resizable = false, byCalls = true, numericEntries = [] }) {
+function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null, funcs, schemas, brandOf, classes, accessorNames = null, accessors = null, hidden = null, exported, answers = exported, imports, hostGlobals = [], moduleGlobals = new Map(), constString = () => null, constStrings = () => null, onLose = null, onOpen = null, discover = false, liftedProp = () => null, guardedClone = () => null, isConst = () => true, hasMethod = () => false, conversions = true, patternGroups = false, resizable = false, byCalls = true, byCallsNot = [], numericEntries = [] }) {
   // Numeric entry contracts restart the kind solve. Report its final losses,
   // not the discarded unknown-parameter solve's intermediate escapes, and the
   // arrays its final lengths open.
@@ -5555,28 +5555,32 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
       }
       for (const top of tops) bareTop(top)
       for (const name of hostGlobals) candidates.delete(name)
+      for (const name of byCallsNot) candidates.delete(name)
       const members = candidates.size ? memberFunctions() : null
-      if (members && !conversions && !IMPLICIT_CALLS.some(name => members.names.has(name))) {
+      if (members && !conversions && !IMPLICIT_CALLS.some(name => members.kept.has(name))) {
         const entries = [...unnamed, ...members.accessors]
         for (const f of funcs) if (exportedNames.has(f.name) || f.sig.dispatcher) entries.push(f.name)
-        const proven = assignedByCalls({ tops, funcs: funcByName, candidates, entries, isBinding: (name) => nameKeys.has(name), userMethods: members.names,
-          onMember: (recv, scope) => { byCallsMembers.push(recv, scope); return true } })
+        const { proven, entered } = assignedByCalls({ tops, funcs: funcByName, candidates, entries, isBinding: (name) => nameKeys.has(name), kept: members.kept,
+          onMember: (callee, scope, unassigned) => { byCallsMembers.push(callee, scope, unassigned) } })
         for (const name of proven) { assignedModule.add(name); byCallsProven.add(name) }
+        byCallsEntered = entered
       }
     }
     return assignedModule
   }
-  // The member names under which the program may keep a function (a literal's
-  // keys, a member a store names, a class's methods), and its accessors: what
-  // a property's read or store runs, which no call names. Null where an
-  // accessor is not a closure or a function the walk can follow.
+  // What the program keeps under each member name it writes (a literal's keys,
+  // a member a store names, a class's methods), and its accessors: what a
+  // property's read or store runs, which no call names. Null where an accessor
+  // is not a closure or a function the walk can follow.
   const memberFunctions = () => {
-    const names = new Set(), found = []
-    if (accessors) for (const name of accessors.keys()) names.add(name)
-    if (classes) for (const e of classes.values()) for (const m of e.methods.keys()) names.add(m)
+    const kept = new Map(), found = []
+    const keep = (name, value) => { const had = kept.get(name); if (had) had.push(value); else kept.set(name, [value]) }
+    if (accessors) for (const name of accessors.keys()) keep(name, null)
+    if (classes) for (const e of classes.values()) for (const [m, fn] of e.methods) keep(m, fn)
     let open = false
     const noteMember = (key, value) => {
-      names.add(key)
+      while (Array.isArray(value) && value[0] === '=') value = value[2]
+      eachAnswer(value, v => keep(key, v))
       if (!key.endsWith(ACCESSOR_GET) && !key.endsWith(ACCESSOR_SET)) return
       if (Array.isArray(value) && value[0] === '=>' || typeof value === 'string' && funcByName.has(value)) found.push(value)
       else open = true
@@ -5589,9 +5593,12 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
     }
     for (const top of tops) scan(top)
     for (const f of funcs) { scan(f.body); if (f.defaults) for (const d of Object.values(f.defaults)) scan(d) }
-    return open ? null : { names, accessors: found }
+    return open ? null : { kept, accessors: found }
   }
-  const byCallsProven = new Set(), byCallsMembers = []   // the declarations proved so, and the receivers [node, scope] of the member calls the proof took for builtins'
+  // The declarations proved so; the member calls met where a declaration may still be unassigned, each its callee, the
+  // function or closure it stands in and those declarations; and with which unassigned each function was entered.
+  const byCallsProven = new Set(), byCallsMembers = []
+  let byCallsEntered = null
   const bare = (name) => {
     if (current === null) return moduleAssigned().has(name) ? K.NONE : ABSENT
     let names = assignedFirst.get(current)
@@ -6421,13 +6428,13 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
         markFilled(n, i)
         noteDefinite(n, i); stmt(n[i])
         const st = n[i]
-        if (exits(st)) break
+        if (alwaysLeaves(st)) break
         // (one that reads through a receiver held only missing on every path through it throws: missingReads)
         let throws = false
         if (missingCount !== from) { missingFrom = from; throws = onEveryPath(st, missingSince) }
         if (throws || throwing.size) noteThrowing(st, throws)
         // (past a ladder of guards that leave, a switch's clauses, none of its tests held; what a later one writes is not what an earlier one tested)
-        for (let g = st; Array.isArray(g) && g[0] === 'if' && exits(g[2]); g = g[3]) { proves(g[1], false); if (g[3] != null) rewritten(g[3]) }
+        for (let g = st; Array.isArray(g) && g[0] === 'if' && alwaysLeaves(g[2]); g = g[3]) { proves(g[1], false); if (g[3] != null) rewritten(g[3]) }
       }
       unwind(mark)
       return
@@ -6948,19 +6955,6 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
     if (typeof subject === 'string') refineName(subject, mask)
     else if (pathProofs) refineKey(pathKey(subject), mask)
   }
-  /** The statement leaves its list: a return, throw, break or continue; a block ending in one; an
-   *  `if` both of whose branches do; a `try` whose block and every catch do (or whose finally does). */
-  const exits = (st) => {
-    if (!Array.isArray(st)) return false
-    const op = st[0]
-    if (op === 'return' || op === 'throw' || op === 'break' || op === 'continue') return true
-    if (op === '{}' && isBlock(st)) { const list = Array.isArray(st[1]) && st[1][0] === ';' ? st[1] : st; return exits(list[list.length - 1]) }
-    if (op === ';') return exits(st[st.length - 1])
-    if (op === 'if') return st[3] != null && exits(st[2]) && exits(st[3])
-    if (op === 'catch') return exits(st[1]) && exits(st[3])
-    if (op === 'finally') return exits(st[2]) || exits(st[1])
-    return false
-  }
   // A conditional's exit join (the `if` statement above): the keys its arms
   // assign, a name's kind as the walk reads it here, an arm's exit kinds (null
   // when the arm leaves), the flow state at the conditional's entry restored
@@ -6970,12 +6964,6 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
   // solve's allocations only as a whole: a visit must not allocate).
   // Whether a break names a labeled block's label (a loop's label: no), once per node.
   const labelBreaksOf = new Map()   // labeled statement → whether a break leaves it
-  const breaksTo = (n, label) => {
-    if (!Array.isArray(n) || n[0] === '=>') return false
-    if (n[0] === 'break' && n[1] === label) return true
-    for (let i = 1; i < n.length; i++) if (breaksTo(n[i], label)) return true
-    return false
-  }
   const labelBreaks = (n) => {
     let b = labelBreaksOf.get(n)
     if (b === undefined) labelBreaksOf.set(n, b = !(Array.isArray(n[2]) && (n[2][0] === 'for' || n[2][0] === 'while')) && breaksTo(n[2], n[1]))
@@ -7049,7 +7037,7 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
   }
   const masksEnd = (keys, base) => { for (let i = 0; i < keys.length; i++) if (flowStack[base + i] !== undefined) refined.delete(keys[i]) }
   // an arm's exits for `keys` pushed on the exit stack: their base, or -1 when the arm leaves
-  const armExit = (arm, keys) => { stmt(arm); if (!keys || exits(arm)) return -1; const base = exitStack.length; for (const key of keys) exitStack.push(exitOf(key)); return base }
+  const armExit = (arm, keys) => { stmt(arm); if (!keys || alwaysLeaves(arm)) return -1; const base = exitStack.length; for (const key of keys) exitStack.push(exitOf(key)); return base }
   // A loop's exit: a name it assigns holds what it held at the loop's entry
   // (no iteration) or what an iteration assigned; the statements after the
   // loop read that join. Assignments on a loop path note their kinds in the
@@ -7183,7 +7171,7 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
     if (isBlock(body)) {
       stmt(body)
       // A body that can fall through returns undefined.
-      if (!exits(body)) raiseResult(key, NULLISH)
+      if (!alwaysLeaves(body)) raiseResult(key, NULLISH)
     } else raiseResult(key, expr(body))
     current = null
     reset()
@@ -8365,22 +8353,31 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
   queryFacts.scalarFields = scalarFields
   if (reportLose) for (const loss of losses) reportLose(...loss)
   if (reportOpen) for (const open of opens) reportOpen(...open)
-  // Each member call the proof took for a builtin's has a receiver that holds
-  // none of the program's functions: no object, dictionary or function.
-  const byCallsBuiltins = () => {
+  // Of the declarations proved assigned by the calls that run first, those a member call may find otherwise: by the
+  // kinds settled, its callee may be a function the proof did not enter with the declaration unassigned. A receiver
+  // that holds none of the program's functions (no object, dictionary or function) runs a builtin's method; a callee
+  // of no known kind may be any function that escaped, or one kept under a key only the run knows.
+  const byCallsRefuted = () => {
     const owner = bitOf(K.OBJECT) | bitOf(K.HASH) | bitOf(K.CLOSURE) | bitOf(K.DATE) | bitOf(K.REGEX)   // ANY sets every tag
-    for (let i = 0; i < byCallsMembers.length; i += 2) {
-      const node = byCallsMembers[i], at = byCallsMembers[i + 1]
-      const scope = at === null ? MODULE : typeof at === 'string' ? at : closures.get(at)
-      if (scope === undefined) return false
-      const k = queries.at(scope).kindOfExpr(node)
-      if ((k & owner) !== 0 || tagsOf(k) === 0) return false
+    const out = new Set(), entered = new Map()
+    for (const [fn, names] of byCallsEntered) entered.set(typeof fn === 'string' ? fn : closures.get(fn), names)
+    const runs = (id, names) => { const had = entered.get(id); for (const x of names) if (byCallsProven.has(x) && !had?.has(x)) out.add(x) }
+    for (let i = 0; i < byCallsMembers.length; i += 3) {
+      const callee = byCallsMembers[i], at = byCallsMembers[i + 1], names = byCallsMembers[i + 2]
+      const scope = at === null ? MODULE : typeof at === 'string' ? at : closures.get(at), view = scope === undefined ? null : queries.at(scope)
+      const recv = view === null ? ANY : view.kindOfExpr(callee[1])
+      if ((recv & owner) === 0 && tagsOf(recv) !== 0) continue
+      const fn = view === null || tagsOf(recv) === 0 ? ANY : view.kindOfExpr(callee)
+      if (tagOf(core(fn)) === K.CLOSURE && paramOf(fn) !== UNKNOWN) for (const id of membersOf(paramOf(fn))) runs(id, names)
+      else if (hasTag(fn, K.CLOSURE) || tagsOf(fn) === 0) { for (const id of escaped) runs(id, names); for (const id of underKeys) runs(id, names) }
     }
-    return true
+    return [...out]
   }
-  // A declaration proved assigned by the calls that run first holds only
-  // where the host can call none of the program's functions but its exports.
-  if (byCallsProven.size && (hostClosures.size || !byCallsBuiltins())) return { refuted: true }
+  // (nor can the host call any of the program's functions but its exports)
+  if (byCallsProven.size) {
+    const refuted = hostClosures.size ? [...byCallsProven] : byCallsRefuted()
+    if (refuted.length) return { refuted }
+  }
   // Data alone, nothing of the solver: `publish` builds the readers over it.
   return {
     facts: queryFacts, unnamedLayouts: [...unnamed.values()], numericEntries: seeded.map(key => seedable.get(key)),

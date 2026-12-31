@@ -561,6 +561,8 @@
 - `for (k in d)` lists the keys the table has: in a loop or a callback whose rounds make other values it could list those of the round before, or what a round had written over them (24 for a sum of 48, silently, at every optimized level of 1.0.3 and 1.0.4), and so without optimization from one call of the host to the next.
 - `x[at + ((j + k) | 0)]` of a typed array is undefined where the word wrapped and `at` stands near -2^31: with the optimizer on it read the element at the sum.
 - watr 5.13.13: the branch hints stand ahead of the code, where the proposal has them, and a module with more than some 120,000 bytes of hints compiles.
+- A loop's step that reads a name a `continue` went past the assignment of reads it as it was: `for (…; s += v) { if (c) continue; v = i }` read 0 for undefined, or for a parameter's argument, at every level of 1.0.3 and 1.0.4.
+- A function kept under a key only the run knows (`o[k] = read`, a literal's computed key, `Object.fromEntries`) and called by its name reads a module variable that has no value yet as undefined: it read 0.
 
 ## 1.0.4
 

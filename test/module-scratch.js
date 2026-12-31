@@ -129,6 +129,10 @@ const calledOver = {
     [['f', 1], ['f', 8], ['f', -2]]],
   'a store in one arm after the call': ['const S = [0]\nfunction deep(v, d) { S[0] = v; if (d > 0) return deep(S[0] + d, d - 1); return S[0] }\nexport let f = (x, c) => { S[0] = x; deep(S[0], 2); if (c > 0) S[0] = 7; return S[0] }',
     [['f', 1, 0], ['f', 2, 1], ['f', -5, 0]]],
+  'a round reads what the call of the round before stored': ['const S = [0]\nfunction deep(v, d) { S[0] = v; if (d > 0) return deep(S[0] + d, d - 1); return S[0] }\nexport let f = (x, n) => { let s = 0; S[0] = x; for (let i = 0; i < n; i++) { s = s * 3 + S[0]; s += deep(i, 2) } return s }',
+    [['f', 100, 3], ['f', 7, 5], ['f', -2, 1]]],
+  'the call in the loop\'s step': ['const S = [0]\nfunction deep(v, d) { S[0] = v; if (d > 0) return deep(S[0] + d, d - 1); return S[0] }\nexport let f = (x, n) => { let s = 0; S[0] = x; for (let i = 0; i < n; deep(i++, 2)) s = s * 3 + S[0]; return s }',
+    [['f', 100, 3], ['f', 7, 5], ['f', -2, 1]]],
 }
 
 test('module scratch: a call that writes the array between, the stores after it are what a read holds', () => {

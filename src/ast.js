@@ -889,24 +889,35 @@ const collectReturnExprs = (node, out) => {
   for (let i = 1; i < node.length; i++) collectReturnExprs(node[i], out)
 }
 
-export const alwaysReturns = (n) => {
+/** A literal's truth, or null. */
+export const literalTruth = (n) => !Array.isArray(n) || n.length !== 2 ? null
+  : n[0] == null || n[0] === 'bool' && typeof n[1] === 'number' || n[0] === 'str' && typeof n[1] === 'string' ? !!n[1] : null
+
+/** Whether a `break` in `n` ends the statement `n` is the body of: the one labeled `label`, or, for null, a loop by a
+ *  `break` without a label (a nested loop's and a `switch`'s are their own). */
+export const breaksTo = (n, label) => {
   if (!Array.isArray(n)) return false
   const op = n[0]
-  if (op === '=>') return false
-  if (op === 'return' || op === 'throw') return true
-  if (op === '{}' || op === ';') return alwaysReturns(n[n.length - 1])
-  if (op === 'if') return n.length >= 4 && alwaysReturns(n[2]) && alwaysReturns(n[3])
+  if (op === 'break') return n[1] == label
+  if (op === '=>' || label === null && (op === 'for' || op === 'while' || op === 'do' || op === 'switch')) return false
+  for (let i = 1; i < n.length; i++) if (breaksTo(n[i], label)) return true
   return false
 }
 
-/** Whether `n` never completes normally: it ends in a return, throw, break or continue. */
+/** Whether `n` never completes normally: it ends in a return, a throw, a `break` or a `continue`, or in a loop that
+ *  neither a test nor a `break` ends (`for (;;) { … return c }`). A function's body that does never falls through. */
 export const alwaysLeaves = (n) => {
   if (!Array.isArray(n)) return false
   const op = n[0]
-  if (op === 'break' || op === 'continue') return true
+  if (op === 'return' || op === 'throw' || op === 'break' || op === 'continue') return true
   if (op === '{}' || op === ';') return alwaysLeaves(n[n.length - 1])
-  if (op === 'if') return n.length >= 4 && alwaysLeaves(n[2]) && alwaysLeaves(n[3])
-  return alwaysReturns(n)
+  if (op === 'if') return n.length > 3 && alwaysLeaves(n[2]) && alwaysLeaves(n[3])
+  if (op === 'catch') return alwaysLeaves(n[1]) && alwaysLeaves(n[3])
+  if (op === 'finally') return alwaysLeaves(n[1]) || alwaysLeaves(n[2])
+  if (op === 'label') return alwaysLeaves(n[2]) && !breaksTo(n[2], n[1])
+  if (op === 'while') return literalTruth(n[1]) === true && !breaksTo(n[2], null)
+  if (op === 'do') return literalTruth(n[2]) === true && !breaksTo(n[1], null)
+  return op === 'for' && n.length === 5 && (n[2] == null || literalTruth(n[2]) === true) && !breaksTo(n[4], null)
 }
 
 export const hasBareReturn = (n) => {

@@ -32,7 +32,7 @@
  * @module compile/plan/guard-views
  */
 import { ctx } from '../../ctx.js'
-import { T, isReassigned, collectParamNames, alwaysReturns } from '../../ast.js'
+import { T, isReassigned, collectParamNames, alwaysLeaves } from '../../ast.js'
 import { collectBindings } from './common.js'
 import { invalidateRewrittenBody, invalidateLocalsCache } from '../analyze/body-facts.js'
 import { freshId } from '../../ir.js'
@@ -88,7 +88,7 @@ const knownTyped = (view, name) => {
 /** Bind the views the guard at `list[at]` proves; the number bound. */
 const bindViews = (list, at, fn) => {
   const guard = list[at]
-  if (!isArr(guard) || guard[0] !== 'if' || guard.length !== 3 || !alwaysReturns(guard[2])) return 0
+  if (!isArr(guard) || guard[0] !== 'if' || guard.length !== 3 || !alwaysLeaves(guard[2])) return 0
   let bound = 0
   for (const [name, ctor] of proven(guard[1], false, new Map())) {
     if (ctor == null || !fn.names.has(name) || isReassigned(fn.body, name) || knownTyped(fn.view, name)) continue

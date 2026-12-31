@@ -49,6 +49,24 @@ const programs = [
   ['a loop test that assigns', `let k = 0
     const next = () => { k = k + 1; return k <= 3 ? k : -1 }
     export const f = () => { let v, s = 0; while ((v = next()) > 0) s += v; return s + v }`, [], ['v']],
+  // A loop no test ends is left by its breaks, a block by the breaks to it, a `do` past its first round.
+  ['an endless loop left behind the assignment', `export const f = (n) => { let t, s = 0; for (;;) { s++; if (s > n) { t = s; break } } return t * 2 }`, [3], ['t']],
+  ['an endless loop left ahead of it', `export const f = (n) => { let t, s = 0; for (;;) { if (s > n) break; t = s++ } return t === undefined ? -1 : t }`, [-1], []],
+  ['an endless loop left by a return', `export const f = (n) => { let t, s = 0; while (true) { if (s > n) { t = s; break } if (s < 0) return s; s++ } return t }`, [3], ['t']],
+  ['a labeled block left behind it and ahead of it', `export const f = (n) => { let t, u; out: { t = 1; if (n > 1) break out; u = 2 } return t + (u === undefined ? 5 : u) }`, [3], ['t']],
+  ['a do', `export const f = (n) => { let t, s = 0; do { t = s++ } while (s < n); return t }`, [3], ['t']],
+  ['a do its break leaves', `export const f = (c) => { let t; do { if (c === 1) break; t = 5 } while (c === 1); return t === undefined ? -1 : t }`, [1], []],
+  ['a do whose test reads past a continue', `export const f = (c) => { let t, s = 0, r = ''; do { if (c === 1) continue; t = s } while ((r += String(t)) !== '' && ++s < 3); return r }`, [1], []],
+  ['a loop\'s step past a continue', `export const f = (c) => { let t, r = ''; for (let i = 0; i < 3; r += String(t), i++) { if (i === c) continue; t = i } return r }`, [0], []],
+  ['a loop\'s step past every way there', `export const f = (c) => { let t, r = 0; for (let i = 0; i < 3; r += t, i++) { if (i === c) { t = 7; continue } t = i } return r }`, [0], ['t']],
+  ['a try and its handler', `const bad = (c) => { if (c > 0) throw new Error('x'); return 1 }
+    export const f = (c) => { let t; try { t = bad(c) } catch (e) { t = 2 } return t }`, [1], ['t']],
+  ['a cleanup', `const bad = (c) => { if (c > 0) throw new Error('x'); return 1 }
+    export const f = (c) => { let t, r = 0; try { r = bad(c) } catch (e) { r = 2 } finally { t = r + 1 } return t }`, [1], ['t']],
+  ['a handler reads what the block had not come to', `const bad = (c) => { if (c > 0) throw new Error('x'); return 1 }
+    export const f = (c) => { let t; try { bad(c); t = 1; bad(1 - c) } catch (e) { return t === undefined ? -1 : t } return t }`, [1], []],
+  ['the argument of an optional call', `const K = [null, { m: (x) => x + 1 }]
+    export const f = (c) => { let t; K[c]?.m(t = 5); return t === undefined ? -1 : t }`, [0], []],
 ]
 
 const source = name => name.replace(/[^A-Za-z0-9_$].*$/, '')
@@ -98,6 +116,14 @@ const params = [
     export const f = (x) => g(x) + g(x, 5)`, [3], false],
   ['assigned in one arm', `const g = (a, b) => { if (a > 1) b = a; return b === undefined ? -1 : b }
     export const f = (x) => g(x) + g(0, 4)`, [3], false],
+  ['a do its break leaves', `const g = (a, b) => { do { if (a === 1) break; b = 5 } while (a === 1); return b }
+    export const f = (x) => g(1, x) * 10 + g(0, x)`, [3], false],
+  ['the test of a do reads it past a continue', `const g = (a, b) => { let s = ''; do { if (a === 1) continue; b = 5 } while ((s += b) === ''); return s }
+    export const f = (x) => g(1, x) + g(0, x)`, [3], false],
+  ['a loop\'s step reads it past a continue', `const g = (a, b) => { let s = ''; for (let i = 0; i < 2; s += b, i++) { if (a === 1) continue; b = i } return s }
+    export const f = (x) => g(1, x) + g(0, x)`, [3], false],
+  ['a do that assigns it first', `const g = (a, b) => { let s = 0; do { b = a - s; s += 2 } while (s < b); return b }
+    export const f = (x) => g(x, 'y') + g(x)`, [9], true],
 ]
 
 test('definite assignment: a parameter its body assigns before every read holds what is assigned', () => {
@@ -238,6 +264,28 @@ const modules = [
   ['the host keeps a reader', `let idx
     export let mk = () => () => idx
     export let f = (x) => { idx = x; return x }`, 'idx', true],
+  // A function kept under a member's name runs where the member is called (`kept`): what the member may hold
+  // beside is asked once its kind is known (summary/index.js byCallsRefuted).
+  ['a hook kept on a function, called past the assignment', `let idx, cur
+    const read = (s) => { idx = 0; cur = s; read.enter?.(); return read.space() + idx }
+    read.space = () => { while (cur.charCodeAt(idx) <= 32) idx++; return cur.charCodeAt(idx) }
+    const base = read.space
+    read.space = () => { for (;;) { const c = base(); if (c === 59) { idx++; continue } return c } }
+    read.enter = () => { }
+    export let f = (x) => read('  ; a') + x`, 'idx', false],
+  ['a hook called ahead of it', `let idx
+    const read = () => { const r = read.enter(); idx = 5; return r + String(idx) }
+    read.enter = () => String(idx)
+    export let f = (x) => read() + x`, 'idx', true],
+  ['a function kept under a key of the run', `let idx
+    const read = () => String(idx), o = {}, K = ['m', 'n']
+    export let f = (x) => { o[K[x - 1]] = read; const r = o.m(); idx = 5; return r + String(idx) }`, 'idx', true],
+  ['under a literal\'s computed key', `let idx
+    const read = () => String(idx), K = ['m', 'n']
+    export let f = (x) => { const o = { [K[x - 1]]: read }, r = o.m(); idx = 5; return r + String(idx) }`, 'idx', true],
+  ['in what Object.fromEntries makes', `let idx
+    const read = () => String(idx)
+    export let f = (x) => { const o = Object.fromEntries([['m', read]]), r = o.m(); idx = x; return r + String(idx) }`, 'idx', true],
   ['a method of a value of unknown kind before the assignment', `let idx
     const box = { read: () => idx }
     const pick = (o) => o.read()

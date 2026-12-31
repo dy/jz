@@ -412,6 +412,7 @@ const TESTS = [
   'accessor-reach-population',
   'run-ways-population',
   'scopes-population',
+  'definite-assign-population',
   'maker-copies-population',
   'prototype-values-population',
   'implicit-code-population',

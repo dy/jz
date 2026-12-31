@@ -41,7 +41,7 @@
  */
 
 import { ctx } from '../../ctx.js'
-import { T, MUTATE_OPS, COMPARE_OPS, RELATIONAL_OPS, FLIPPED, TRY, numberGuard, hasOwnContinue, some, walkAst, stmtList, cloneNode, noted, extractParams, collectParamName, collectParamNames, nodeEqual, callNode, alwaysReturns } from '../../ast.js'
+import { T, MUTATE_OPS, COMPARE_OPS, RELATIONAL_OPS, FLIPPED, TRY, numberGuard, hasOwnContinue, some, walkAst, stmtList, cloneNode, noted, extractParams, collectParamName, collectParamNames, nodeEqual, callNode, alwaysLeaves } from '../../ast.js'
 import { frameNode, frameRoots } from '../../function.js'
 import { closureCensus } from '../loop-model.js'
 import { freshId } from '../../ir.js'
@@ -733,8 +733,8 @@ function wordStart(node, parent, idx, live, captured, view, numberOf) {
  * A cursor stepped by a name (`ix += strideX`) walks its array one element at a
  * time when the name is 1, the stride nearly every caller passes: the loop is
  * versioned on it, `if (sx === 1 && sy === 1) L[1] else L`, and the unit copy
- * reads like any other. Not where the same test, on an arm that leaves the
- * function, already stands ahead of the loop: there it cannot hold.
+ * reads like any other. Not where the same test, on an arm that leaves,
+ * already stands ahead of the loop: there it cannot hold.
  */
 function versionUnitStride(node, parent, idx, captured) {
   const body = node[4]
@@ -754,7 +754,7 @@ function versionUnitStride(node, parent, idx, captured) {
   const key = [...names].sort().join()
   if (Array.isArray(parent) && parent[0] === ';') for (let j = 1; j < idx; j++) {
     const st = parent[j]
-    if (Array.isArray(st) && st[0] === 'if' && [...guarded(st[1]).entries()].filter(([, v]) => v === 1).map(([n]) => n).sort().join() === key && alwaysReturns(st[2])) return false
+    if (Array.isArray(st) && st[0] === 'if' && [...guarded(st[1]).entries()].filter(([, v]) => v === 1).map(([n]) => n).sort().join() === key && alwaysLeaves(st[2])) return false
   }
   const consts = new Map([...names].map(n => [n, 1]))
   const unit = substitute(cloneNode(node), consts)

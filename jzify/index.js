@@ -29,7 +29,7 @@ import { createArgumentsLowering } from './arguments.js'
 import { HELD, MAKER, ASKED, UNTOLD, createTransform, bindGenerators } from './transform.js'
 import { createGeneratorLowering, closesOnReturn, FN_BOUNDARY_OPS } from './generators.js'
 import { isResourceDecl } from './using.js'
-import { ACCESSOR_GET, ACCESSOR_SET, alwaysReturns, bodyAt, collectParamNames, extractParams, literalString, MUTATE_OPS, paramsAt, REFS_IN_EXPR, refsName, rewriteChildren, some, withLoc } from '../src/ast.js'
+import { ACCESSOR_GET, ACCESSOR_SET, alwaysLeaves, bodyAt, collectParamNames, extractParams, literalString, MUTATE_OPS, paramsAt, REFS_IN_EXPR, refsName, rewriteChildren, some, withLoc } from '../src/ast.js'
 import { ctx, err } from '../src/ctx.js'
 import { NS_CTORS, hostGlobalName } from '../src/prepare/state.js'
 import { HOST_GLOBALS } from '../src/autoload.js'
@@ -224,7 +224,7 @@ const functionOf = (name) => {
 }
 const declaredFunction = (name) => functionOf(name) !== null
 // `new` of it makes an instance a call does not: it reads `this`, or some way through it returns nothing.
-const makes = (f) => usesThis(f[2]) || usesThis(f[3]) || !alwaysReturns(f[3])
+const makes = (f) => usesThis(f[2]) || usesThis(f[3]) || !alwaysLeaves(f[3])
 const makesInstance = (name) => { const f = functionOf(name); return f !== null && makes(f) }
 // Whether some name `new` stands before is given such a function by a variable (`var F = function () { return this }`).
 const constructsHeld = (ast) => {

@@ -13,7 +13,7 @@
 
 import { ctx } from '../../ctx.js'
 import {
-  returnExprs, alwaysReturns, hasBareReturn, isBlockBody, callArgs, ASSIGN_OPS, MUTATE_OPS, refsName, carriesName, REFS_THROUGH_ARROWS, walkAst, isReassigned, collectAssignedNames,
+  returnExprs, alwaysLeaves, hasBareReturn, isBlockBody, callArgs, ASSIGN_OPS, MUTATE_OPS, refsName, carriesName, REFS_THROUGH_ARROWS, walkAst, isReassigned, collectAssignedNames,
 } from '../../ast.js'
 import {
   staticArrayElems, staticArrayLen, hull, typedValueLiteral, typedValueExprRange,
@@ -612,7 +612,7 @@ export function inferTypedValueRanges(storeRanges) {
       if (locals.has(f === moduleFrame ? null : f)) return
       visiting.add(f)
       const results = f === moduleFrame || tagOf(ctx.summary.resultOf(f.name)) !== K.TYPED ||
-        isBlockBody(f.body) && (!alwaysReturns(f.body) || hasBareReturn(f.body)) ? [] : returnExprs(f.body)
+        isBlockBody(f.body) && (!alwaysLeaves(f.body) || hasBareReturn(f.body)) ? [] : returnExprs(f.body)
       const resultName = results.length && typeof results[0] === 'string' && results.every(r => r === results[0]) ? results[0] : null
       const ranges = new Map(), ctors = new Map(), poisoned = new Set(), freshDefs = new Set(), inherited = new Set()
       const scope = f === moduleFrame ? moduleScope : ctx.summary.at(f.sig)

@@ -57,7 +57,7 @@
  *
  * @module normalize
  */
-import { MUTATE_OPS, RELATIONAL_OPS, EQUALITY_OPS, FLIPPED, NEGATED, REFS_THROUGH_ARROWS, T, noted, copyLoc, collectAssignedNames, collectParamName, extractParams, isReassigned, refsName } from './ast.js'
+import { MUTATE_OPS, RELATIONAL_OPS, EQUALITY_OPS, FLIPPED, NEGATED, REFS_THROUGH_ARROWS, T, noted, copyLoc, collectAssignedNames, collectParamName, extractParams, isReassigned, literalTruth, refsName } from './ast.js'
 import { constNumExpr } from './static.js'
 import { ctx } from './ctx.js'
 import { K, tagOf, NULL_BITS } from './summary/kind.js'
@@ -76,9 +76,6 @@ const note = (from, to) => { rewrites++; return noted(from, to) }
 const isArr = Array.isArray
 /** A number literal's value, or null. */
 const num = (n) => isArr(n) && n.length === 2 && n[0] == null && typeof n[1] === 'number' ? n[1] : null
-/** A literal's truth, or null. */
-const truth = (n) => !isArr(n) ? null : n[0] === 'bool' ? (typeof n[1] === 'number' ? !!n[1] : null)
-  : n.length === 2 && n[0] == null ? !!n[1] : null
 const mentions = (n, x) => refsName(n, x, REFS_THROUGH_ARROWS)
 const hasArrow = (n) => isArr(n) && (n[0] === '=>' || n.some((c, i) => i > 0 && hasArrow(c)))
 const same = (a, b) => {
@@ -247,7 +244,7 @@ export function normalize(node, isNumber, valueOf = () => null, isReal = isNumbe
   }
   const loop = (n) => {
     const [at, body] = n[0] === 'for' ? [2, 4] : [1, 2]
-    if (n[at] == null || truth(n[at]) === true) { const c = leadingBreak(n[body]); if (c) n[at] = not(c) }
+    if (n[at] == null || literalTruth(n[at]) === true) { const c = leadingBreak(n[body]); if (c) n[at] = not(c) }
     // (a countdown in a `for`'s test, from its own declaration, wherever the loop stands)
     const down = n[0] === 'for' && n[3] == null && n[1] != null ? stepTest(n[2]) : null
     if (down) countdown(n, n[1], down)
@@ -259,7 +256,7 @@ export function normalize(node, isNumber, valueOf = () => null, isReal = isNumbe
   }
 
   /** A statement in the one form: a step its normal step; a do-while (under its labels)
-   *  `while (c) B` where its test holds on entry over the literals `prev` declares, else
+   *  `while (c) B` where its test is true, or holds on entry over the literals `prev` declares, else
    *  `let F = true; while (F || c) { F = false; B }`, a flag no stage reads as one: the
    *  analyses take it for the loop it is (a countdown `c` in its arm keeps its range,
    *  analyze-scans.js stampCountdowns). A `continue` reaches the test of either. */
@@ -269,7 +266,7 @@ export function normalize(node, isNumber, valueOf = () => null, isReal = isNumbe
     if (!isArr(d) || d[0] !== 'do' || d.length !== 3) return steps(s)
     rewrites++
     const [, body, c] = d, F = `${T}do${doFlags++}`
-    const low = prev !== undefined && holds(c, prev) ? copyLoc(d, ['while', c, body])
+    const low = literalTruth(c) === true || prev !== undefined && holds(c, prev) ? copyLoc(d, ['while', c, body])
       : [';', ['let', ['=', F, [null, true]]], copyLoc(d, ['while', ['||', F, c], ['{}', [';', ['=', F, [null, false]], body]]])]
     if (!holder) return low
     holder[2] = low
