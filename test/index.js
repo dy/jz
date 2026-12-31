@@ -394,6 +394,7 @@ const TESTS = [
   'handler-population',
   'reset-population',
   'map-population',
+  'method-chains-population',
   'start-population',
   'store-population',
   'durable-join-population',

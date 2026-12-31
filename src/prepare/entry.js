@@ -38,7 +38,6 @@ import { TIMER_NAMES, includeForCallableValue, includeForTimerRuntime, includeMo
 import { T, MUTATE_OPS } from '../ast.js'
 import { MAP_METHODS, SET_METHODS } from '../summary/kind.js'
 import { defineValueExports, definer, prep, prepareText } from './handlers.js'
-import { fuseSparseMapReads } from './sparse-map.js'
 import { openPrepState, prepState } from './state.js'
 import { splitReassigned } from './split-bindings.js'
 import { splitLives } from './split-lives.js'
@@ -200,7 +199,6 @@ export default function prepare(node) {
   // import would cycle (autoload imports every module via module/index.js).
   ctx.module.include = includeModule
   includeModule('core')
-  fuseSparseMapReads(node)  // AST-level fusion; needs pre-resolution shape
   let ast = prepareText(node)
   settleModules(prep)
   defineValueExports()

@@ -2850,3 +2850,16 @@ test('push: a name follows the array it moved, and no other', () => {
     for (let i = 0; i < count; i++) is([1, 6, 40, 700].map(n => got[`f${i}`](n)), [1, 6, 40, 700].map(n => want[`f${i}`](n)), `f${i}, O${optimize}, ${marks.length} own`)
   }
 })
+
+// A list made by `map` is one of its own: what the loop behind it stores into the array it was made of is not in it.
+test('map: a copy read while the loop writes over what it was made of', () => {
+  const src = `export const smoothed = () => { const a = [5, 3, 8, 1]; const old = a.map((x) => x); for (let j = 0; j < a.length; j++) a[j] = old[j] + old[(j + 3) % 4]; return a.join() }
+    export const same = () => { const a = [1, 2]; const b = a.map((x) => [x]); for (let j = 0; j < b.length; j++) if (b[j] !== b[j]) return 'another'; return 'one' }
+    export const past = () => { const a = [1, 2]; const b = a.map((x) => x * 2); for (let j = 0; j < 3; j++) if (j > 1) return String(b[j]) }
+    export const named = () => { let k = 2, s = 0; const a = [1, 2]; const b = a.map((x) => x * k); for (let j = 0; j < b.length; j++) { s = s * 10 + b[j]; k = 5 } return s }`
+  const want = oracle(src)
+  for (const optimize of levels(0, 1, 2, 'size', 'speed')) {
+    const got = jz(src, { optimize }).exports
+    for (const name of Object.keys(want)) is(got[name](), want[name](), `${name} O${optimize}`)
+  }
+})
