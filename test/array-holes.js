@@ -544,3 +544,28 @@ test('array holes: the literal a function returns keeps its elision a hole', () 
     for (const name of Object.keys(host)) is(wasm[name](), host[name](), `${name}() at ${JSON.stringify(optimize)}`)
   }
 })
+
+// A key that rises from 0 by steps names no property (src/summary/index.js `noteStoreIndex`): the store
+// leaves the array's reads as elements, holes among them. One that grows by a product may pass every
+// index, and what it stored past them is read back by its name.
+test('array holes: a store under a count that rises keeps the holes and files no property', () => {
+  runCases(`class Row { constructor(k) { this.k = k } }
+    const read = (x) => x === undefined ? 1000 : x === null ? 5000 : typeof x === 'object' ? x.k : x.length ?? x
+    const total = (a, n) => { let s = 0; for (let i = 0; i < n; i++) s += read(a[i]); return s + (a[-1] === undefined ? 0 : 0.5) }
+    export const rows = (n, gap) => { const a = []; for (let i = 0; i < n; i++) if (i % gap !== 2) a[i] = new Row(i); return [total(a, n + 1), a.length, Object.keys(a).length] }
+    export const until = (n) => { const a = []; let k = 0; while (k * k < n) { a[k] = 'w' + k; k++ } return [total(a, k + 1), a.length, Object.keys(a).length] }
+    export const own = (n) => { const a = []; let k = 2; for (let i = 0; i < n; i++) { a[k] = i; k = k * k } return [a[4294967296], Object.keys(a).length, a.length] }
+    export const either = (n, w) => { const a = [], b = [7]; let c = 5; if (w) c = a; else c = b; let k = 2; for (let i = 0; i < n; i++) { c[k] = i; k = k * k } return [a[4294967296], b[4294967296], Object.keys(a).length, a.length, b.length] }
+    const put = (a, k, v) => { a[k] = v }
+    export const shared = (n) => { const a = [], b = []; for (let i = 0; i < n; i++) put(a, i, i); put(b, n - 9, 4); put(b, n / 4, 6); return [a[1], b[-4], b[1.25], Object.keys(b).length, a.length, b.length] }`,
+  [['rows', [9, 4]], ['rows', [9, 20]], ['until', [20]], ['own', [6]], ['own', [4]], ['either', [6, true]], ['either', [6, false]], ['shared', [5]]])
+})
+
+test('array holes: a merge of two arrays that change places reads their cells as elements', () => {
+  const src = `class Row { constructor(k, w) { this.k = k; this.w = w } }
+    const make = (n) => { const a = []; for (let i = 0; i < n; i++) a.push(new Row(i * 7 % 13, i)); return a }
+    const merge = (from, to, mid, hi) => { let i = 0, j = mid, k = 0; while (i < mid && j < hi) { if (from[i].k <= from[j].k) { to[k] = from[i]; i++ } else { to[k] = from[j]; j++ } k++ } return k }
+    export const f = (n) => { let a = make(n), b = a.slice(), s = 0; for (let w = 0; w < 5; w++) { s = s * 31 % 1000003 + merge(a, b, n >> 1, n); const t = a; a = b; b = t } return s * 1000 + a[1].w }`
+  runCases(src, [['f', [12]], ['f', [31]]])
+  is(compile(src, { optimize: 'speed', wat: true }).includes('$__arr_prop'), false, 'no read asks for a property')
+})

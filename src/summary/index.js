@@ -993,6 +993,17 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
     keepProof(indexKeys, indexRefused, n, held)
     keepProof(risingKeys, risingRefused, n, !held && ik === NUMBER && rises(idx))
   }
+  // (the stores a walk found at such a key and a later one of the round did not: what the first filed as an element alone
+  // is a property's too, from the next round on)
+  const risingLost = new Set()
+  /** Note the key of the store `n`; whether it rises, and so names no property (the emitter writes none under it). */
+  const noteStoreIndex = (n, idx, ik) => {
+    const rose = risingKeys.has(n)
+    noteIndex(n, idx, ik)
+    const rising = risingKeys.has(n)
+    if (rose && !rising && !risingLost.has(n)) { risingLost.add(n); changed = true }
+    return rising && !risingLost.has(n)
+  }
   /** Whether a Number's expression is whole and never below 0, by its form: a literal an array may have an element at
    *  (`whole0`), a name every store of which is such an expression or a step up (`storeBits`), its step, a sum, a product or
    *  a remainder of them, what `&` with a word from 0 leaves (`word0`), `>>>` of one, and one a version's guard holds inside
@@ -2283,9 +2294,10 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
     raiseElem(arr, k, false, false, false, nums)
   }
   // `nums`: the numbers the stored value can be (storedNums), null where unbounded.
-  const raiseEntry = (arr, ik, k, idx, nums = null, shape = null) => {
+  // `rising`: the key names no property for all that its span is not known (`noteStoreIndex`).
+  const raiseEntry = (arr, ik, k, idx, nums = null, shape = null, rising = false) => {
     const t = tagOf(ik), r = ik === NUMBER ? spanOf(idx, current, true) : null
-    if (r && r[0] >= 0 && r[1] < 0xffffffff) raiseElem(arr, k, false, false, false, nums, shape)
+    if (rising || r && r[0] >= 0 && r[1] < 0xffffffff) raiseElem(arr, k, false, false, false, nums, shape)
     else if (ik === NUMBER) raiseNumeric(arr, k, nums)
     else if (t === K.STRING) raiseWild(arr, k)
     else if (t !== K.NONE) { raiseElem(arr, k); raiseWild(arr, k) }
@@ -5349,7 +5361,7 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
       const ik = expr(idx)
       if (mayName(ik) && !markListed(recv, idx, v)) markWild(recv, v)
       if (ik !== K.NONE && hasTag(recv, K.TYPED) && !typedElementKey(idx, ik === NUMBER)) raise(elems, typedPropsCellOf(recv), v)
-      if (t === K.ARRAY) { noteIndex(target, idx, ik); if (paramOf(recv) !== UNKNOWN) { storeAt(recv, idx, typeof target[1] === 'string' ? target[1] : null, target); raiseEntry(recv, ik, v, idx, hasTag(v, K.NUMBER) ? nums() : NR_NONE, op === '=' && hasTag(v, K.TYPED) ? typedShapeOf(current ?? MODULE, value) : null) } else escape(v) }
+      if (t === K.ARRAY) { const rising = noteStoreIndex(target, idx, ik); if (paramOf(recv) !== UNKNOWN) { storeAt(recv, idx, typeof target[1] === 'string' ? target[1] : null, target); raiseEntry(recv, ik, v, idx, hasTag(v, K.NUMBER) ? nums() : NR_NONE, op === '=' && hasTag(v, K.TYPED) ? typedShapeOf(current ?? MODULE, value) : null, rising) } else escape(v) }
       else if (t === K.HASH) { if (paramOf(recv) !== UNKNOWN) raiseWild(recv, v); else escape(v) }
       else if (dictOrObject(recv)) storeWildThrough(recv, ik, v)
       // a function's property under a computed name: any of its names may hold it
