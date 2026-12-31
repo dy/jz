@@ -314,7 +314,9 @@ const unitCodesIn = (body, view, frame) => {
     if (typeof n === 'string') {
       if (!cands.has(n)) return n
       if (pos === TEST) return ['>=', encode(n), lit(0)]
-      if (pos === VALUE) valued.add(n)
+      // (a name that stands alone as a statement is read by nobody: `x ??= y` of one never nullish leaves it)
+      if (pos === STMT) return lit(0)
+      valued.add(n)
       return n
     }
     if (!Array.isArray(n) || n[0] == null || n[0] === 'str' || n[0] === '=>') return n

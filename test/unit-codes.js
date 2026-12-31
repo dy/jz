@@ -347,3 +347,11 @@ test('unit codes: a string local in a function an object holds reads its units',
   const text = wat(srcs['a closure a function returns'], { optimize: { level: 2, watr: false } }), at = text.search(/\(func \$[^\s()]*closure\d+/)
   ok(at >= 0 && /\(local\.set \$s\S*\$cclen\s+\((?!local\.get \$s\S*\$cclen)/.test(text.slice(at)), 'its length is read once, where the body declares the string')
 })
+
+// `c ??= v` of a text that is never nullish leaves `c` alone as a statement. Held as its code, the binding is declared
+// under the code's name, and the mention nobody reads named one that was gone.
+test('unit codes: a name that stands alone as a statement', () => {
+  const src = `export let f = (n) => { let c = n ? 'a' : 'b'; c ??= 'z'; for (c; n > 1; c) n--; if (n) c; n && c; return (c === 'a') + ',' + n }`
+  const host = oracle(src)
+  for (const optimize of levels(0, 2, 3, 'size')) for (const n of [0, 1, 4]) is(run(src, { optimize }).f(n), host.f(n), `f(${n}) at ${optimize}`)
+})
