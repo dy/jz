@@ -143,7 +143,8 @@ function foldOf(list, name, types, outside) {
     if (is(e)) return []
     if (!isArr(e)) return null
     const canon = type[0] === 'f' && e[0] === 'select' ? matchCanonSelect(e, type) : null
-    if (canon && running(canon.val)) {
+    // (another constant in a NaN's place, `s = s !== s ? 0 : s`, is a value the passes after it add to)
+    if (canon && String(canon.C[1]).toLowerCase().includes('nan') && running(canon.val)) {
       if (fold.canon && !nodeEqual(fold.canon, canon.C)) return null
       fold.canon = canon.C
       return taken(canon.val)

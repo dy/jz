@@ -4194,6 +4194,23 @@ test('vectorize: min/max reduction tail correct for non-multiple N (no overshoot
   }
 })
 
+// A NaN stays one through every sum after it, so a fold writes the one NaN past its strips. Another constant put in
+// a NaN's place is no such step: the passes after it add to that constant.
+test('vectorize: a fold that starts again where it meets a NaN answers as the loop written does', () => {
+  const FORMS = {
+    'by a conditional': 's = s + a[j]; s = s !== s ? 0 : s', 'by a name of the round': 'const t = s + a[j]; s = t !== t ? 0 : t', 'by an if': 's += a[j]; if (s !== s) s = 0',
+    'by isNaN': 's += a[j]; if (isNaN(s)) s = 0', 'a product': 'const t = s * a[j]; s = t !== t ? 1 : t', 'in an element': 'const t = v[1] + a[j]; v[1] = t !== t ? 0 : t', 'to the one NaN': 'const t = s + a[j]; s = t !== t ? NaN : t' }
+  for (const [name, body] of Object.entries(FORMS)) for (const make of ['new Float64Array(n)', 'new Float32Array(n)', 'Array(n).fill(0)']) {
+    const src = `const mk = (n) => ${make}
+export let f = (n, at) => { const a = mk(n), v = mk(4); for (let i = 0; i < n; i++) a[i] = i % 5 + 1; if (at < n) a[at] = NaN; let s = 1; for (let j = 0; j < n; j++) { ${body} } return s + v[1] * 1000 }`
+    const want = oracle(src).f
+    for (const optimize of levels(2, 'speed')) {
+      const got = jz(src, { optimize }).exports.f
+      for (const [n, at] of [[20, 7], [33, 0], [33, 32], [40, 100], [64, 30]]) is(got(n, at), want(n, at), `${name}, ${make}, a NaN at ${at} of ${n}, at ${optimize}`)
+    }
+  }
+})
+
 test('vectorize: Math.max reduction propagates a NaN element through the canon merge', () => {
   const src = `
     export const main = () => {
