@@ -47,8 +47,11 @@
  "jessie/parse.space$36": {
   "arr_prop?": 1
  },
- "jessie/parse.step$66": {
+ "jessie/parse.step": {
   "is_str_key?": 1
+ },
+ "jessie/parse.step$66": {
+  "is_str_key?": 3
  },
  "jsonroundtrip/main": {
   "is_str_key?": 4
