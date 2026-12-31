@@ -20,6 +20,8 @@
 // So is the work of the speed build's pass (scripts/work.mjs, the operators it executes but the free ones,
 // counted where wabt is installed): one that runs a tenth more is red. jessie once ran 1.23 and threescene
 // 1.36 of theirs, 1.34 to 1.51 of the time on x64, for 766 and 115 bytes more.
+// Both hold one program: a case whose own text is another here (jessie is subscript's parser, watr is watr:
+// a pin that moves is another program) is told with what it takes over the base's, and held to nothing.
 //
 //   node scripts/bench-bytes.mjs [--base=<ref>] [--cases=a,b]   the report (--cases: those alone, the base not cached)
 //   node scripts/bench-bytes.mjs --base-rows [--base=<ref>]     the base's hashes into the cache, nothing else
@@ -38,6 +40,10 @@ const args = process.argv.slice(2)
 const only = args.find(a => a.startsWith('--cases='))?.slice(8).split(',')
 
 const cases = dir => readdirSync(join(dir, 'bench')).sort().filter(id => id !== 'jz' && existsSync(join(dir, 'bench', id, `${id}.js`)) && (!only || only.includes(id)))
+
+// A case's whole program, its modules' texts whatever directory they stand in.
+const digest = s => createHash('sha1').update(s).digest('hex').slice(0, 12)
+const programOf = (compileJzAt, c, dir) => compileJzAt(c, {}, (code, { modules }) => digest([code, ...Object.values(modules)].map(t => digest(t.replaceAll(dir, ''))).sort().join()))
 
 // (each build's one pass: the memory it wrote in `row.memory`; `run`: level 2's too, and each tier's checksum in `row.answers`)
 async function hash(dir, ids, run = false) {
@@ -58,10 +64,11 @@ async function hash(dir, ids, run = false) {
     const row = { id, memory: {} }, c = { id, js: join(dir, 'bench', id, `${id}.js`) }
     if (run) row.answers = {}
     const failed = e => `ERR ${String(e.message).split('\n')[0].slice(0, 100)}`
+    try { row.program = programOf(compileJzAt, c, dir) } catch (e) { row.program = failed(e) }
     for (const level of ['size', 'speed']) {
       let w
       try { w = compileJzAt(c, { level }) } catch (e) { row[level] = failed(e); continue }
-      row[level] = `${w.length}:${createHash('sha1').update(w).digest('hex').slice(0, 12)}`
+      row[level] = `${w.length}:${digest(w)}`
       if (answer(row, level, w) && level === 'speed' && counts) try { row.work = (await workOf(w, dir, tmp)).paid } catch (e) { row.work = failed(e) }
     }
     if (run) try { answer(row, 2, compileJzAt(c, { level: 2 })) } catch (e) { row.answers[2] = failed(e) }
@@ -92,7 +99,7 @@ const git = (...a) => {
 const baseRef = () => args.find(a => a.startsWith('--base='))?.slice(7) || git('merge-base', 'HEAD', 'main')
 // The base commit's rows: from the cache, else hashed in a copy of its tree.
 async function baseRows(ref) {
-  const sha = git('rev-parse', ref), cache = join(tmpdir(), `jz-bench-work-${sha}.jsonl`)
+  const sha = git('rev-parse', ref), cache = join(tmpdir(), `jz-bench-rows-${sha}.jsonl`)
   if (existsSync(cache) && !only) return { sha, cached: true, rows: new Map(readFileSync(cache, 'utf8').trim().split('\n').map(l => JSON.parse(l)).map(r => [r.id, r])) }
   const dir = copyOfTree(sha, root, 'jz-bench-base-')
   try {
@@ -104,6 +111,7 @@ async function baseRows(ref) {
 
 const bytes = s => Number(String(s).split(':')[0])
 const err = s => String(s).startsWith('ERR')
+const oneProgram = (was, now) => was?.program === now.program
 
 // Two corpora's rows (id to { size, speed }, each `<bytes>:<hash>` or `ERR ...`): the cases
 // that moved, those that no longer compile, the byte sums of the cases both compile, a line each.
@@ -154,7 +162,7 @@ export function tiersApart(here) {
  *  (`row.memory`: a tier to the bytes one pass wrote), a line each; a build that did not run is none. */
 export function memoryGrown(base, here) {
   const lines = [], MB = 1 << 20
-  for (const [id, row] of here) for (const level of ['size', 'speed']) {
+  for (const [id, row] of here) if (oneProgram(base.get(id), row)) for (const level of ['size', 'speed']) {
     const was = base.get(id)?.memory?.[level], now = row.memory?.[level]
     if (was != null && now > was * 1.25 && now > was + MB) lines.push(`${id}: a pass at ${level} writes ${(now / MB).toFixed(1)} MB of memory, the base's ${(was / MB).toFixed(1)}`)
   }
@@ -167,7 +175,18 @@ export function workGrown(base, here) {
   const lines = []
   for (const [id, row] of here) {
     const was = base.get(id)?.work, now = row.work
-    if (was > 0 && now > was * 1.1) lines.push(`${id}: a pass at speed runs ${now} operators, ${(now / was).toFixed(3)} of the base's ${was}`)
+    if (oneProgram(base.get(id), row) && was > 0 && now > was * 1.1) lines.push(`${id}: a pass at speed runs ${now} operators, ${(now / was).toFixed(3)} of the base's ${was}`)
+  }
+  return lines
+}
+
+/** The cases whose program is another than the base's (`row.program`), a line each with its operators over the base's:
+ *  two programs' memory and operators say nothing of the compiler. */
+export function otherPrograms(base, here) {
+  const lines = []
+  for (const [id, row] of here) {
+    const was = base.get(id)
+    if (was && !oneProgram(was, row)) lines.push(`${id}: another program than the base's${was.work > 0 && row.work > 0 ? `, ${(row.work / was.work).toFixed(3)} of its operators` : ''}`)
   }
   return lines
 }
@@ -204,7 +223,7 @@ else if (process.argv[1] === fileURLToPath(import.meta.url) && args.includes('--
   console.log(`  ${here.size} cases run at size, level 2 and speed: ${apart.length} with tiers apart, ${grown.length} in more memory than the base's`)
   console.log(ratios.length ? `  the operators of ${ratios.length} at speed, over the base's: ${Math.exp(ratios.reduce((s, r) => s + Math.log(r), 0) / ratios.length).toFixed(4)} (geomean), ${worked.length} past a tenth more`
     : '  no operators counted: wasm2wat and wat2wasm (wabt) are not installed')
-  for (const l of lines) console.log(`  ${l}`)
+  for (const l of [...lines, ...otherPrograms(base, here)]) console.log(`  ${l}`)
   for (const l of past) console.log(`  ${l}`)
   for (const l of apart) console.log(`  ${l}`)
   for (const l of grown) console.log(`  ${l}`)
