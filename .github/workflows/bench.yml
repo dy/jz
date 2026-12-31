@@ -495,15 +495,15 @@ jobs:
           W2C2_BIN: ${{ runner.temp }}/w2c2/w2c2/build/w2c2
         run: |
           export PATH="$RUNNER_TEMP/wabt-1.0.41/bin:$PATH"
-          node bench/bench.mjs --targets=jz-w2c,jz-w2c2 --cases=biquad,wordcount,treesum --json="$RUNNER_TEMP/native-smoke.json" || exit 1
+          node bench/bench.mjs --targets=jz-w2c,jz-w2c2 --cases=raytrace,wordcount,treesum --json="$RUNNER_TEMP/native-smoke.json" || exit 1
           # nqueens (whose printed double takes the digits' multiply of three words) and tokenizer
-          # have functions of several results, which only WABT supports.
-          node bench/bench.mjs --targets=jz-w2c --cases=nqueens,tokenizer --json="$RUNNER_TEMP/native-multivalue-smoke.json" || exit 1
+          # have functions of several results, biquad runs in lanes: only WABT supports either.
+          node bench/bench.mjs --targets=jz-w2c --cases=nqueens,tokenizer,biquad --json="$RUNNER_TEMP/native-wabt-smoke.json" || exit 1
           node -e '
             let bad = [];
             for (const [file, ids, targets] of [
-              ["native-smoke.json", ["biquad", "wordcount", "treesum"], ["jz-w2c", "jz-w2c2"]],
-              ["native-multivalue-smoke.json", ["nqueens", "tokenizer"], ["jz-w2c"]],
+              ["native-smoke.json", ["raytrace", "wordcount", "treesum"], ["jz-w2c", "jz-w2c2"]],
+              ["native-wabt-smoke.json", ["nqueens", "tokenizer", "biquad"], ["jz-w2c"]],
             ]) {
               const r = JSON.parse(require("fs").readFileSync(process.env.RUNNER_TEMP + "/" + file, "utf8"));
               for (const id of ids) for (const tid of targets) {
@@ -514,7 +514,7 @@ jobs:
               }
             }
             if (bad.length) { console.error("native-lane smoke FAILED:\n" + bad.join("\n")); process.exit(1); }
-            console.log("native-lane smoke OK — both translators match checksums; WABT also passes multi-value returns");
+            console.log("native-lane smoke OK — both translators match checksums; WABT also passes multi-value returns and lanes");
           '
       # The two lanes of the float comparison: jz's speed build at JavaScript's floats must
       # answer the reference; C with -ffast-math must build and run (where the relaxation
