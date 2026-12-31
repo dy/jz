@@ -538,7 +538,9 @@ export const registerReach = () => {
  * frame lowered says nothing of its rounds, a log no frame reads is opened (the heap's top the base,
  * so no frame inside empties it as an outermost one does), and the lowest receiver the log lost
  * (`$__root_lost`) is one its own rounds told of. The records nest as the loops do (`$__lrec`, the
- * innermost): a loop opens in its own round, those inside it closed.
+ * innermost): a loop opens in its own round, those inside it closed. The outermost's stands below the
+ * heap's start, one at a time as it is: a call that opens a loop and keeps what the loop made keeps no
+ * record under it.
  *
  * A loop that releases (LOOP.RELEASES) gives back what its rounds made since its mark (FROM) and no
  * escape reached: where the flag stands at or above the mark, every escape since wrote into memory
@@ -564,18 +566,22 @@ export const registerReach = () => {
  */
 const WALK_WORTH = 256, WALK_SLACK = 2 * 1024 * 1024
 export const registerLoops = () => {
-  const { PREV, KIND, BASE, IBASE, HELD, ESC, LOST, LOW, EPOCH, FROM, WINDOW, MARK, THRESHOLD, BYTES } = LOOP_RECORD
+  const { PREV, KIND, BASE, IBASE, HELD, ESC, LOST, LOW, EPOCH, FROM, WINDOW, MARK, THRESHOLD, BYTES, OUTER } = LOOP_RECORD
   const g = (name) => `(global.get $__${name})`, set = (name, v) => `(global.set $__${name} ${v})`
   const at = (o) => `(i32.load offset=${o} (local.get $rec))`, put = (o, v) => `(i32.store offset=${o} (local.get $rec) ${v})`
   const lower = (name, v) => `(if (i32.lt_u ${v} ${g(name)}) (then ${set(name, v)}))`
-  // (realized after emission, which tells whether the program catches: with no handler no frame hands its flag over)
+  // (realized after emission, which tells what its loops do: a question every one answers alike is not asked)
+  const some = (bits) => [...ctx.plans.loopKinds].some(k => k & bits), every = (bits) => [...ctx.plans.loopKinds].every(k => k & bits)
+  const where = (bits, kind, body) => !some(bits) ? '' : every(bits) ? body : `(if (i32.and ${kind} (i32.const ${bits})) (then ${body}))`
+  const SCOPED = LOOP.RELEASES | LOOP.LOGS
+  // (and whether it catches: with no handler no frame hands its flag over)
   const low = () => ctx.plans.catches && ctx.scope.globals.has('__esc_low')
   ctx.core.stdlib['__loop_open'] = () => `(func $__loop_open (param $kind i32) (param $win i32) (result i32)
     (local $rec i32)
-    (local.set $rec (call $__alloc (i32.const ${BYTES})))
-    ${put(PREV, g('lrec'))} ${put(KIND, '(local.get $kind)')}
+    (local.set $rec (if (result i32) ${g('lrec')} (then (call $__alloc (i32.const ${BYTES}))) (else (i32.sub ${g('heap_start')} (i32.const ${OUTER})))))
+    ${put(PREV, g('lrec'))} ${[LOOP.RELEASES, SCOPED].some(bits => some(bits) && !every(bits)) ? put(KIND, '(local.get $kind)') : ''}
     ${set('lrec', '(local.get $rec)')}
-    (if (i32.and (local.get $kind) (i32.const ${LOOP.RELEASES | LOOP.LOGS})) (then
+    ${where(SCOPED, '(local.get $kind)', `
       ${put(BASE, g('base'))} ${put(IBASE, g('ibase'))} ${put(HELD, g('esc_held'))} ${put(ESC, g('esc'))} ${put(LOST, g('root_lost'))}
       (if (i32.eq ${g('base')} (i32.const -1))
         (then (call $__root_reset) ${set('base', g('heap'))}))
@@ -583,11 +589,12 @@ export const registerLoops = () => {
       ${low() ? `${put(LOW, g('esc_low'))} ${set('esc_low', '(i32.const -1)')}` : ''}
       ${set('esc_held', '(i32.const -1)')}
       ${set('esc', '(i32.const -1)')}
-      ${set('root_lost', '(i32.const -1)')}))
-    ${put(EPOCH, g('gc_epoch'))} ${put(FROM, g('heap'))} ${put(WINDOW, `(i32.const ${RELEASE_BYTES})`)} ${put(MARK, g('heap'))}
-    ;; (no threshold where nothing compacts; one past the address space is its end)
+      ${set('root_lost', '(i32.const -1)')}`)}
+    ${put(EPOCH, g('gc_epoch'))} ${put(FROM, g('heap'))} ${put(WINDOW, `(i32.const ${RELEASE_BYTES})`)}
+    ;; (no threshold where the loop does not compact; one past the address space is its end)
+    ${some(LOOP.COMPACTS) ? `${put(MARK, g('heap'))}
     (local.set $win (select (i32.add ${g('heap')} (local.get $win)) (i32.const -8) (i32.and (local.get $kind) (i32.const ${LOOP.COMPACTS}))))
-    ${put(THRESHOLD, `(select (i32.const -8) (local.get $win) (i32.lt_u (local.get $win) ${g('heap')}))`)}
+    ${put(THRESHOLD, `(select (i32.const -8) (local.get $win) (i32.lt_u (local.get $win) ${g('heap')}))`)}` : ''}
     (local.get $rec))`
   // The rounds since the mark given back, as far as no escape reached them.
   ctx.core.stdlib['__loop_give'] = () => `(func $__loop_give (param $rec i32)
@@ -614,10 +621,10 @@ export const registerLoops = () => {
   // be told of it for ever).
   ctx.core.stdlib['__loop_next'] = () => `(func $__loop_next (param $rec i32) (param $kind i32) (result i32)
     (local $t i32) (local $r i32)
-    (local.set $t ${at(THRESHOLD)})
-    ${ctx.plans.loopReleases ? `(if (i32.and (i32.and (local.get $kind) ${at(KIND)}) (i32.const ${LOOP.RELEASES})) (then
+    (local.set $t ${some(LOOP.COMPACTS) ? at(THRESHOLD) : '(i32.const -8)'})
+    ${where(LOOP.RELEASES, at(KIND), `(if (i32.and (local.get $kind) (i32.const ${LOOP.RELEASES})) (then
       (local.set $r (i32.add ${at(FROM)} ${at(WINDOW)}))
-      (if (i32.and (i32.ge_u (local.get $r) ${at(FROM)}) (i32.lt_u (local.get $r) (local.get $t))) (then (local.set $t (local.get $r))))))` : ''}
+      (if (i32.and (i32.ge_u (local.get $r) ${at(FROM)}) (i32.lt_u (local.get $r) (local.get $t))) (then (local.set $t (local.get $r))))))`)}
     (i32.or (i32.and (local.get $t) (i32.const -8)) (i32.const ${DUE.OPEN})))`
   // `hold`: the round is about to leave. It opens nothing and asks no walk (what it leaves is the loop's result; the loop's
   // end asks its own, optimize/loop-compact.js), and releases nothing where what the round before made is carried out of
@@ -628,12 +635,12 @@ export const registerLoops = () => {
       (if (local.get $hold) (then (return (i32.const -8))))
       (return (call $__loop_next (call $__loop_open (local.get $kind) (local.get $win)) (local.get $kind)))))
     (local.set $rec ${g('lrec')})
-    ${ctx.plans.loopReleases ? `(if (i32.and (i32.and (i32.and (local.get $kind) ${at(KIND)}) (i32.const ${LOOP.RELEASES})) (i32.or (i32.eqz (local.get $hold)) (i32.eqz (i32.and (local.get $kind) (i32.const ${LOOP.KEEPS}))))) (then
+    ${where(LOOP.RELEASES, at(KIND), `(if (i32.and (i32.and (local.get $kind) (i32.const ${LOOP.RELEASES})) (i32.or (i32.eqz (local.get $hold)) (i32.eqz (i32.and (local.get $kind) (i32.const ${LOOP.KEEPS}))))) (then
       (if (i32.ne ${at(EPOCH)} ${g('gc_epoch')})
         (then ${put(EPOCH, g('gc_epoch'))} ${put(FROM, g('heap'))} (if (i32.gt_u ${g('heap')} ${g('ibase')}) (then ${set('ibase', g('heap'))})))
-        (else (if (i32.gt_u (i32.sub ${g('heap')} ${at(FROM)}) ${at(WINDOW)}) (then (call $__loop_give (local.get $rec))))))))` : ''}
+        (else (if (i32.gt_u (i32.sub ${g('heap')} ${at(FROM)}) ${at(WINDOW)}) (then (call $__loop_give (local.get $rec))))))))`)}
     (if (local.get $hold) (then (return (i32.const ${-8 | DUE.OPEN}))))
-    (if (i32.gt_u ${g('heap')} ${at(THRESHOLD)}) (then (return (i32.const ${DUE.OPEN | DUE.WALK}))))
+    ${some(LOOP.COMPACTS) ? `(if (i32.gt_u ${g('heap')} ${at(THRESHOLD)}) (then (return (i32.const ${DUE.OPEN | DUE.WALK}))))` : ''}
     (call $__loop_next (local.get $rec) (local.get $kind)))`
   // An open loop's end, or a return or a branch out of it: the lowest of the flag, of what the loop's releases took and of
   // the flag it found put back into the flag (through the held lowest: link reads that as no lowering); the held lowest, the
@@ -645,20 +652,21 @@ export const registerLoops = () => {
     (if (i32.eqz (i32.and (local.get $due) (i32.const ${DUE.OPEN}))) (then (return)))
     (local.set $rec ${g('lrec')})
     ${set('lrec', at(PREV))}
-    (if (i32.and ${at(KIND)} (i32.const ${LOOP.RELEASES | LOOP.LOGS})) (then
+    ${where(SCOPED, at(KIND), `
       ${lower('esc_held', at(ESC))}
       ${lower('esc', g('esc_held'))}
       ${set('esc_held', at(HELD))}
       ${set('base', at(BASE))}
       ${set('ibase', at(IBASE))}
       ${low() ? lower('esc_low', at(LOW)) : ''}
-      ${lower('root_lost', at(LOST))}))
+      ${lower('root_lost', at(LOST))}`)}
     (if (i32.eq ${g('heap')} (i32.add (local.get $rec) (i32.const ${BYTES}))) (then ${set('heap', '(local.get $rec)')})))`
   // The loops an exception left, closed by the handler that took it: those whose records lie past `held`, the one open as
-  // its `try` began. The host closes so what a call that threw left open inside a call of its own (interop.js `leave`): the
-  // heap as that call began stands below its records, and past every one opened before.
-  ctx.core.stdlib['__loop_left'] = `(func $__loop_left (export "__jz_unwind") (param $top i32)
-    (call $__loop_unwind (i32.sub (local.get $top) (i32.const 1))))`
+  // its `try` began. The host closes so what a call of its own that threw left open (interop.js `leave`): it asks the one
+  // open as that call begins, past which there is none.
+  ctx.core.stdlib['__loop_left'] = `(func $__loop_left (export "__jz_unwind") (param $held i32) (result i32)
+    (call $__loop_unwind (local.get $held))
+    ${g('lrec')})`
   ctx.core.stdlib['__loop_unwind'] = `(func $__loop_unwind (param $held i32)
     (block $done (loop $next
       (br_if $done (i32.le_u ${g('lrec')} (local.get $held)))
@@ -687,7 +695,7 @@ export const REACH_DEPS = {
   __loop_open: ['__alloc', '__root_reset'],
   __loop_give: () => ['__survive', ...(ctx.plans.logSites ? ['__root_drop'] : [])],
   __loop_next: [],
-  __loop_due: () => ['__loop_open', ...(ctx.plans.loopReleases ? ['__loop_give'] : []), '__loop_next'],
+  __loop_due: () => ['__loop_open', ...([...ctx.plans.loopKinds].some(k => k & LOOP.RELEASES) ? ['__loop_give'] : []), '__loop_next'],
   __loop_close: [],
   __loop_unwind: ['__loop_close'],
   __loop_left: ['__loop_unwind'],

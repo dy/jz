@@ -1599,7 +1599,8 @@ export const wrap = (src, state) => {
   // saved and cleared around the call, optimize/arena-rewind.js); a call that
   // threw releases nothing. `__jz_base` sets the outermost frame's mark and
   // answers the mark of a frame running around this call, or all ones. The loops a
-  // call that threw left open are closed (`__jz_unwind`), what they told kept for those around the call.
+  // call that threw left open, past the one open as it began (`mark.loop`), are closed
+  // (`__jz_unwind`, which answers the one open), what they told kept for those around the call.
   // JZ_DEBUG_POISON=1: a release overwrites what it frees, as a rewound frame does.
   const POISON = typeof process !== 'undefined' && process.env?.JZ_DEBUG_POISON === '1'
   const NO_MARK = -1 >>> 0
@@ -1653,14 +1654,15 @@ export const wrap = (src, state) => {
   // the outermost call over: what it handed the host settles the floor
   const done = (returned, handed) => { mem.busy = false; mem.above = Infinity; mem.held = false; settle(returned, handed) }
   const running = () => depth === 0 && (depth = 1) === 1 && (mem.busy = true) && ((mem.above = 0), (mem.held = false), true)
-  const ran = (threw) => { depth = 0; if (threw && setBase) setBase(-1); done(!threw, mem.held) }
+  const ran = (threw) => { depth = 0; if (threw && unwind) unwind(0); if (threw && setBase) setBase(-1); done(!threw, mem.held) }
   const enter = (flag) => {
     // no frame of the module runs around the first call: a mark a call that threw left behind goes
     if (setBase && depth === 0) setBase(-1)
     if (depth === 0) { mem.above = 0; mem.held = false }   // any view or closure decoded during the call counts
+    const loop = unwind && depth > 0 ? unwind(-1) : 0
     depth++
     mem.busy = true
-    const mark = { top: mem.top(), kept: mem.kept, esc: flag && esc ? esc.value >>> 0 : 0, base: null }
+    const mark = { top: mem.top(), kept: mem.kept, esc: flag && esc ? esc.value >>> 0 : 0, base: null, loop }
     mem.kept = false
     if (flag && esc) esc.value = -1
     // the outermost frame's mark is this call's where none runs around it; an older one stays
@@ -1685,7 +1687,7 @@ export const wrap = (src, state) => {
   // The heap back to `top`: a list of keys the module's caches name may lie in what goes, so their epoch moves.
   const giveBack = (top) => { mem.setTop(top); if (lists) lists.value = lists.value + 1 | 0 }
   const leave = (mark, release, flag, returned) => {
-    if (unwind && !returned) unwind(mark.top | 0)
+    if (unwind && !returned) unwind(mark.loop)
     const escaped = flag && (!esc || (esc.value >>> 0) < mark.top || !returned), held = mark.held === true
     if (release && !mem.kept && !escaped && !held) {
       if (POISON && mem.top() > mark.top) new Uint8Array(mem.buffer, mark.top, mem.top() - mark.top).fill(255)

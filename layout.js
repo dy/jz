@@ -16,8 +16,9 @@ export const DUE = { OPEN: 1, WALK: 2, ENDED: 4 }
 /** What a loop does at its due: RELEASES its rounds by the escape flag; LOGS, its compaction walks from the escape
  *  log; COMPACTS what it keeps (optimize/loop-compact.js); KEEPS, the round that leaves releases nothing. */
 export const LOOP = { RELEASES: 1, LOGS: 2, COMPACTS: 4, KEEPS: 8 }
-/** A loop's record (bytes): the state it set aside, its marks, and where each is asked next. */
-export const LOOP_RECORD = { PREV: 0, KIND: 4, BASE: 8, IBASE: 12, HELD: 16, ESC: 20, LOST: 24, LOW: 28, EPOCH: 32, FROM: 36, WINDOW: 40, MARK: 44, THRESHOLD: 48, BYTES: 56 }
+/** A loop's record (bytes): the state it set aside, its marks, and where each is asked next. The outermost loop's stands
+ *  OUTER bytes below the heap's start (wat/assemble/optimize-module.js), one inside another's on the heap. */
+export const LOOP_RECORD = { PREV: 0, KIND: 4, BASE: 8, IBASE: 12, HELD: 16, ESC: 20, LOST: 24, LOW: 28, EPOCH: 32, FROM: 36, WINDOW: 40, MARK: 44, THRESHOLD: 48, BYTES: 56, OUTER: 64 }
 /** What the rounds of a loop that compacts make before it opens; of one that only releases, and between two releases. */
 export const LOOP_OPENS = 1 << 19, RELEASE_BYTES = 1 << 16
 

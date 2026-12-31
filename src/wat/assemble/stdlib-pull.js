@@ -19,7 +19,7 @@ import { dataAlign, dataPush, dataLen, strPoolLen } from '../../static-data.js'
 import { MEM_OPS, findBodyStart } from '../../ir.js'
 import { catchErrorFunc } from '../../ir/sentinels.js'
 import { errorCodeOf, errorCodesIn } from '../../../err-codes.js'
-import { DYN_CACHE_EMPTY, LOOP } from '../../../layout.js'
+import { DYN_CACHE_EMPTY, LOOP, LOOP_RECORD } from '../../../layout.js'
 import { installHelperCounters, instrumentHelperCounter } from '../../helper-counters.js'
 import { ROOT_LOG_BYTES } from '../../../module/core/reach.js'
 import { compactOn, gcTableBytes, declarePin, declareSites, stubLogBytes } from '../../../module/core/compact.js'
@@ -669,7 +669,7 @@ export function pullStdlib(sec) {
     // segment that overflows its own memory. The heap grows past this on demand via
     // __memgrow. (Shared memory loads literals via memory.init into allocated space, so
     // its initial size isn't pinned by the data length.)
-    const dataPages = ctx.memory.shared ? 0 : Math.ceil(dataLen() / 65536)
+    const dataPages = ctx.memory.shared ? 0 : Math.ceil((dataLen() + (ctx.core.includes.has('__loop_open') ? 2 * LOOP_RECORD.OUTER : 0)) / 65536)
     const pages = Math.max(ctx.memory.pages || 1, dataPages)
     const max = ctx.memory.max || 0   // 0 = no maximum (unbounded growth)
     if (max && pages > max) err(`Static data needs ${pages} initial pages, exceeding memory.maximum (${max})`)

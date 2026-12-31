@@ -644,7 +644,7 @@ function durableLoopArrays(init, cond, step, body) {
  */
 const loopState = (kind, compacts) => {
   inc('__loop_due'); inc('__loop_close')
-  if (kind & LOOP.RELEASES) ctx.plans.loopReleases = true
+  ctx.plans.loopKinds.add(kind | (compacts ? LOOP.COMPACTS : 0))
   const seldom = ctx.plans.seldomEntered?.has(ctx.func.current) && ctx.func.stack.filter(f => f.loop || f.repeats).length === 1
   const due = tempI32('lpd'), opens = seldom || compacts && compactSlack() < 2 * LOOP_OPENS ? -8 : compacts ? LOOP_OPENS : RELEASE_BYTES
   // the state each of its statements is tagged with: its local, and how many it tagged

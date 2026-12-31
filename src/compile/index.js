@@ -432,7 +432,7 @@ export function assemble(ast, profiler) {
     const logged = ctx.plans.logLoops = new WeakSet()
     ctx.plans.compactLoopLabels = null
     ctx.plans.logSites = false
-    ctx.plans.loopReleases = false   // whether a loop releases its rounds (emit/control-flow.js loopState)
+    ctx.plans.loopKinds = new Set()   // what the program's loops do at their due (emit/control-flow.js loopState)
     // Loops whose iterations are released by the escape flag and the walk
     // from its log (emit/control-flow.js loopState): where the walk runs.
     const releases = ctx.plans.releaseLoops = reachOn() && !ctx.memory.shared && ctx.transform.optimize?.iterationRelease !== false ? new WeakSet() : null

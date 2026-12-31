@@ -25,7 +25,7 @@ import {
 } from '../../optimize/index.js'
 import { stage, on } from '../../optimize/pass-table.js'
 import { dataLen, dataBytes } from '../../static-data.js'
-import { HEAP } from '../../../layout.js'
+import { HEAP, LOOP_RECORD } from '../../../layout.js'
 import { appendLateStdlib } from './stdlib-pull.js'
 import { insertLoopRewinds } from '../../optimize/loop-rewind.js'
 import { insertLoopCompacts } from '../../optimize/loop-compact.js'
@@ -250,12 +250,13 @@ export function optimizeModule(sec, profiler) {
     effects: () => effects ??= lazyEffects(() => t('effects', () => solveEffects(ms.funcs(), { imports, callsNothing, later }))),
   }
   for (let i = 0; i < MODULE_STEPS.length; i++) if (on(MODULE_STEPS[i], cfg)) MODULE[i][1](sec, cfg, facts, ms)
-  const dataEnd = dataLen()
+  // (the outermost loop's record stands between the data and the heap: module/core/reach.js `__loop_open`)
+  const dataEnd = dataLen(), outer = ctx.core.includes.has('__loop_open') ? LOOP_RECORD.OUTER : 0
   // Past HEAP.PTR_ADDR the static data covers the cell the host's allocator keeps its
   // pointer in when the module exports no heap of its own (interop.js), and a host
   // allocation overwrites the data's last word: 1024 bytes of it, the exponentials'
   // table alone, lost its last entry's tail to the first memory.Float64Array.
-  if (dataEnd > HEAP.PTR_ADDR && !ctx.memory.shared) {
+  if (dataEnd > (outer ? HEAP.START - outer : HEAP.PTR_ADDR) && !ctx.memory.shared) {
     // 64-byte heap-base alignment: the compiler's own vectorizer emits v128
     // stream loads/stores, and a heap base that isn't 64-byte aligned makes
     // every such access straddle cache lines on memory-bound kernels — a real,
@@ -266,7 +267,7 @@ export function optimizeModule(sec, profiler) {
     // Past the data's end, never at it: an empty array of the data's own may end there, and its
     // pointer would be the first mark (module/core.js __alloc_hdr).
     // Cost: ≤64 bytes of memory per module, zero code bytes.
-    const heapBase = (dataEnd + 64) & ~63
+    const heapBase = (dataEnd + outer + 64) & ~63
     // Non-shared memory always carries a $__heap global — start it past the
     // static data so the bump allocator never overwrites a literal. `__heap_reset`
     // seeds to the same data end (its runtime value is overwritten by `__start`'s

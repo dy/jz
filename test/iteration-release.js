@@ -361,16 +361,19 @@ test('iteration release: the loops an exception left open are closed where it is
     export let f = (n) => { const s = 'abcdef;gh', kept = [], into = []; let cs = 0
       for (let r = 0; r < n; r++) { try { cs = (cs + risky(into, s, r % 80)) | 0 } catch (x) { kept.push([r, x.message]) } cs = (cs + hash(parse(s))) | 0 }
       ${CHURN}; for (const k of kept) cs = (cs + k[0] + k[1].length) | 0; for (const k of into) cs = (cs * 31 + hash(k)) | 0; return cs + kept.length + junk.length }`, ns)
-  const nested = PARSE + `const into = []
-    export const inner = (k) => { for (let i = 0; i < 60; i++) { const ast = parse('abcdef;gh'); if (i % 7 === 0) into.push(ast); if (i === k) throw new Error('at ' + i) } return into.length }
-    export const f = (n) => { const s = 'xyz;', kept = []; let cs = 0
-      for (let r = 0; r < n; r++) { const ast = parse(s); if (r % 3 === 0) kept.push(ast); cs = (cs + again(r % 80) + hash(ast)) | 0 }
-      ${CHURN}; for (const k of kept) cs = (cs * 31 + hash(k)) | 0; for (const k of into) cs = (cs * 31 + hash(k)) | 0; return cs + kept.length + junk.length }`
-  for (const level of levels(0, 2, 3, 'size', 'speed')) for (const open of level ? [false, true] : [false]) {
-    const again = (k) => { try { return m.exports.inner(k) } catch (e) { return e.message.length } }
-    const m = jz(`import { again } from 'host'\n` + nested, { optimize: open ? { level, compactSlack: 4096 } : level, imports: { host: { again } } })
-    const host = oracle(`const again = (k) => { try { return inner(k) } catch (e) { return e.message.length } }\n` + nested)
-    for (const n of ns) is(m.exports.f(n), host.f(n), `${level}${open ? ', open' : ''}: the host's own call, f(${n})`)
+  // (the host called as a round begins, the heap where the loop opened, and past what the round made)
+  for (const [first, last] of [['again(r % 80)', '0'], ['0', 'again(r % 80)']]) {
+    const nested = PARSE + `const into = []
+      export const inner = (k) => { for (let i = 0; i < 60; i++) { const ast = parse('abcdef;gh'); if (i % 7 === 0) into.push(ast); if (i === k) throw new Error('at ' + i) } return into.length }
+      export const f = (n) => { const s = 'xyz;', kept = []; let cs = 0
+        for (let r = 0; r < n; r++) { cs = (cs + ${first}) | 0; const ast = parse(s); if (r % 3 === 0) kept.push(ast); cs = (cs + ${last} + hash(ast)) | 0 }
+        ${CHURN}; for (const k of kept) cs = (cs * 31 + hash(k)) | 0; for (const k of into) cs = (cs * 31 + hash(k)) | 0; return cs + kept.length + junk.length }`
+    for (const level of levels(0, 2, 3, 'size', 'speed')) for (const open of level ? [false, true] : [false]) {
+      const again = (k) => { try { return m.exports.inner(k) } catch (e) { return e.message.length } }
+      const m = jz(`import { again } from 'host'\n` + nested, { optimize: open ? { level, compactSlack: 4096 } : level, imports: { host: { again } } })
+      const host = oracle(`const again = (k) => { try { return inner(k) } catch (e) { return e.message.length } }\n` + nested)
+      for (const n of ns) is(m.exports.f(n), host.f(n), `${level}${open ? ', open' : ''}: the host's own call, f(${n})`)
+    }
   }
 })
 
@@ -549,6 +552,25 @@ test('iteration release: the first rounds of a loop entered seldom go with the r
     }
     is(grown(40), grown(1), `${what} at ${optimize}: forty rounds in the memory of one`)
   }
+})
+
+// A loop's specialized copy that meets what it did not assume leaves for the loop as written, whose round a dispatch
+// enters ahead of its release. A site that asks no release of a record that has one due would be told of it for ever.
+test('iteration release: a loop left from its specialized copy ends, its release past the dispatch', () => {
+  agree(`class Bag {}
+    class List {
+      constructor() { this.items = null; this.hi = 0 }
+      add(v) {
+        if (this.items === null) this.items = new Array(10)
+        else if (this.hi >= this.items.length) { const more = new Array(2 * this.items.length); for (let i = 0; i < this.hi; i++) more[i] = this.items[i]; this.items = more }
+        this.items[this.hi] = v; this.hi += 1
+      }
+    }
+    class Finder {
+      constructor() { this.other = new List() }
+      run(size) { this.head = new Array(size); this.nodes = new Array(size); for (let i = 0; i < size; i++) this.other.add(new Bag()); this.head[0] = 0 }
+    }
+    export let f = (n) => { let s = 0; for (let i = 0; i < 5; i++) { const w = new Finder(); w.run(n); s += w.other.hi + w.head.length } return s }`, [1, 40, 3000])
 })
 
 // A round that assigns a binding in a loop of a constant count assigns it on every way through: its first round runs.
