@@ -656,11 +656,22 @@ test('rec-unroll: a recurrence storing an expression carries it, a Math call not
     for (const n of [0, 1, 2, 3, 4, 5, 8, 13, 60]) { is(on(n), host(n), `n=${n}`); is(on(n), off(n), `n=${n} on = off`) }
   }
   if (onKernel()) return
-  const src = `export let f=(n)=>{ const u=new Float64Array(70), x=new Float64Array(70); for(let k=0;k<70;k++)x[k]=k; for(let j=1;j<n;j++){ const d=x[j]-x[j-1]; u[j]=u[j-1]+Math.sqrt(d*d+1) } return u[n-1] }`
-  compileInProcess(src, { optimize: 'speed' })
-  let carried = false
-  walkAst(ctx.funcs.list.find(f => f.name === 'f').body, { enter: n => { if ((n[0] === 'let' || n[0] === 'const') && n.slice(1).some(d => Array.isArray(d) && typeof d[1] === 'string' && d[1].startsWith('u' + T) && /rec\d+$/.test(d[1]))) carried = true } })
-  ok(carried, 'the previous cell is a carried local')
+  // (a round of one statement, in braces or not, and a loop that is the whole round of another are asked as any)
+  for (const loop of [
+    'for(let j=1;j<n;j++){ const d=x[j]-x[j-1]; u[j]=u[j-1]+Math.sqrt(d*d+1) }',
+    'for(let j=1;j<n;j++){ u[j]=u[j-1]+x[j] }',
+    'for(let j=1;j<n;j++) u[j]=u[j-1]+x[j]',
+    'for(let i=0;i<n;i++) for(let j=1;j<n;j++) u[j]=u[j-1]*0.5+x[j]',
+    'if (n > 2) for(let j=1;j<n;j++) u[j]=u[j-1]+x[j]; else x[0] = n',
+  ]) {
+    const src = `export let f=(n)=>{ const u=new Float64Array(70), x=new Float64Array(70); for(let k=0;k<70;k++)x[k]=k; ${loop}; return u[n-1]+x[0] }`
+    compileInProcess(src, { optimize: 'speed' })
+    let carried = false
+    walkAst(ctx.funcs.list.find(f => f.name === 'f').body, { enter: n => { if ((n[0] === 'let' || n[0] === 'const') && n.slice(1).some(d => Array.isArray(d) && typeof d[1] === 'string' && d[1].startsWith('u' + T) && /rec\d+$/.test(d[1]))) carried = true } })
+    ok(carried, `the previous cell is a carried local: ${loop}`)
+    const host = oracle(src).f, on = recOn(src)
+    for (const n of [1, 2, 3, 4, 5, 8, 13, 60]) is(on(n), host(n), `${loop} n=${n}`)
+  }
 })
 
 test('rec-unroll: bails (ON==OFF) on non-unit step / aliasing index / call in body, pairs a body with a break', () => {

@@ -144,8 +144,10 @@ function tryCarry(stmt, cm, view) {
   if (!isArr(stmt) || stmt.cold) return null
   const L = normalizeLoop(stmt)
   if (!L || L.kind !== 'for') return null
-  const body = L.body
-  if (!isArr(body) || body[0] !== ';') return null
+  const round = isArr(L.body) && L.body[0] === '{}' && L.body.length === 2 ? L.body[1] : L.body
+  if (!isArr(round)) return null
+  // (a body of one statement is a list of one)
+  const body = round[0] === ';' ? round : [';', round]
   const iv = unitIncVar(L.step)
   if (!iv) return null
 
