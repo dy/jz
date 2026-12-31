@@ -163,7 +163,9 @@ export function analyzeSchemaSlotIntCertain(ast, opts) {
         // `undefined` inits are writes of the slots the constructor's stores reach
         const sid = ctx.schema.register(parsed.names, parsed.brand)
         // (a frame field's TDZ value is no write: its binding's steps are)
-        for (let i = 0; i < parsed.values.length; i++) if (!isTdzValue(parsed.values[i])) observeSlot(sid, i, level(v?.[i]))
+        // The slots stand in the layout's order, which a key that is a number makes another than the text's.
+        const slots = ctx.schema.list[sid]
+        for (let i = 0; i < parsed.values.length; i++) if (!isTdzValue(parsed.values[i])) observeSlot(sid, slots.indexOf(parsed.names[i]), level(v?.[i]))
         continue
       }
       // A receiver of no known layout is a hazard of the field's name (collectSlotWriteHazards).

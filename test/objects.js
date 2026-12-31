@@ -3375,3 +3375,15 @@ test('objects: a first key named `__inner__` is a key', () => {
 export let f = () => { const n = o.length, a = o[0]; o[0] = 9; return [a, n, o.x, o[0], JSON.stringify(o)].join() }`
   for (const optimize of levels(0, 2, 3)) is(jz(src, { optimize }).exports.f(), oracle(src).f(), `at ${optimize}`)
 })
+
+// An object's slots stand in the order its keys are listed in, the numbers ahead (ECMA-262 10.1.11.1), which is not the
+// text's. A member read right off a literal took the slot of its place in the text, and which fields hold whole numbers
+// was filed by that place.
+test('objects: a key that is a number behind the names', () => {
+  for (const src of [
+    `const rec = (x) => ({ K: x, L: 'a' + x, 5: 7 })
+export let f = () => [({ K: 1, L: 'abcdefgh', 5: 7 }).L.length, ({ K: { b: 2, a: 1, 0: 3 }, 5: 7 }).K.a, ({ K: 1, 3: 4, L: 2 })?.L, rec(4).L, rec(5).K].join()`,
+    `const rec = (x) => ({ K: x + 0.25, 5: 3 })
+export let f = () => { let s = 0, t = 0; for (const r of [rec(1), rec(2)]) { s += r.K % 1; t += Math.floor(r.K) } return [s, t].join() }`,
+  ]) for (const optimize of levels(0, 2, 3)) is(jz(src, { optimize }).exports.f(), oracle(src).f(), `at ${optimize} of ${src}`)
+})

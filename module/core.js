@@ -25,14 +25,14 @@ import print from 'watr/print'
 import { typed, asF64, asI32, asI64, NULL_NAN, UNDEF_NAN, TOMB_NAN, FALSE_NAN, TRUE_NAN, temp, tempI32, usesDynProps, ptrOffsetIR, ptrTypeEq, boxedPtrTypeEq, isNullish, isMissing, isUndef, valKindToPtr, undefExpr, cloneIR, boxBigInt, unboxBigInt, rawBigInt, taggedBigint, behind, flatSlotRead, throwTypeErrorIR, throwCodeIR, valueTruthyIR, numberNanIR, numberCarrierIR, lenWord, capWord, payloadEqWat, wideBig } from '../src/ir.js'
 import { emit, storedValue, deps, general, wat } from '../src/bridge.js'
 import { valTypeOf } from '../src/kind.js'
-import { ACCESSOR_GET, COMPARE_OPS, isBrand, isArrayIndexKey, callNode } from '../src/ast.js'
+import { ACCESSOR_GET, COMPARE_OPS, isArrayIndexKey, callNode } from '../src/ast.js'
 import { TO_PRIMITIVE_METHODS, mayLackAccessor, owningTags } from '../src/member-uses.js'
 import { PROMISE_KEYS } from '../src/std/async.js'
 import { classAccessor, classMethodValue, classHasMember, noOwnProps } from '../src/compile/emit/class-dispatch.js'
 import { copyReceiverFacts, isPresentArrayElement, typeofKind } from '../src/compile/emit/shared.js'
 import { typeofOperand } from '../src/compile/emit/method-presence.js'
 import { restViewLength } from '../src/compile/rest-view.js'
-import { inlineArraySid, inlineArrayUnion } from '../src/static.js'
+import { inlineArraySid, inlineArrayUnion, staticObjectProps } from '../src/static.js'
 import { packedI32, structInline } from '../src/abi/index.js'
 import { VAL, lookupValType, repOf, keptLen } from '../src/reps.js'
 import { ctx, err, inc, warnDeopt, exprText, PTR, LAYOUT, HEAP, FORWARDING_MASK, emitArity, followForwardingWat, declGlobal, registerGetter, setLinkDemand } from '../src/ctx.js'
@@ -2396,66 +2396,16 @@ export default (ctx) => {
     })
   }
 
-  // Walk an AST expression that may resolve to an OBJECT literal at compile
-  // time. Returns the literal `['{}', ...]` node, or null. Handles direct
-  // literals and `.prop` chains over them. Spread props are unsupported —
-  // they shift slot positions and would need their own resolution.
-  function literalAst(obj) {
-    if (Array.isArray(obj) && obj[0] === '{}') {
-      // Bail on spreads — they change effective slot ordering.
-      const props = obj.slice(1)
-      const flat = props.length === 1 && Array.isArray(props[0]) && props[0][0] === ','
-        ? props[0].slice(1) : props
-      for (const p of flat) if (Array.isArray(p) && p[0] === '...') return null
-      return obj
-    }
-    if (Array.isArray(obj) && obj[0] === '.' && typeof obj[2] === 'string') {
-      const inner = literalAst(obj[1])
-      if (!inner) return null
-      const innerProps = inner.slice(1)
-      const innerFlat = innerProps.length === 1 && Array.isArray(innerProps[0]) && innerProps[0][0] === ','
-        ? innerProps[0].slice(1) : innerProps
-      for (const p of innerFlat) {
-        if (Array.isArray(p) && p[0] === ':' && p[1] === obj[2]) return literalAst(p[2])
-      }
-    }
-    return null
+  // The object literal an expression is as it stands, or as a member of another's (`{ a: { b: 1 } }.a`), taken
+  // apart (static.js staticObjectProps); null where it is none, or one with a key only the run knows.
+  const literalOf = (e) => {
+    if (!Array.isArray(e)) return null
+    if (e[0] === '{}') return staticObjectProps(e.slice(1))
+    const outer = e[0] === '.' ? literalOf(e[1]) : null
+    return outer && literalOf(outer.values[outer.names.lastIndexOf(e[2])])
   }
-
-  // Slot index of `prop` within a literal-resolved expression, or -1.
-  function literalSlot(obj, prop) {
-    const lit = literalAst(obj)
-    if (!lit) return -1
-    const props = lit.slice(1)
-    const flat = props.length === 1 && Array.isArray(props[0]) && props[0][0] === ','
-      ? props[0].slice(1) : props
-    for (let i = 0; i < flat.length; i++) {
-      const p = flat[i]
-      if (Array.isArray(p) && p[0] === ':' && p[1] === prop) return i
-    }
-    return -1
-  }
-
-  // schemaId of a literal-resolved expression (literalSlot's own sibling),
-  // or null. `literalAst` bails on any spread source, so this always mirrors
-  // module/object.js's plain (non-spread) `litId = ctx.schema.register(names)`
-  // in the SAME source order — and since this fast path only ever fires for
-  // an ANONYMOUS literal (this file's own comment above literalAst: the
-  // varName-bound `let o = {a:1}; o.a` case already resolves via
-  // ctx.schema.idOf), `takeLiteralTarget()` is null at that literal's real
-  // construction, so `schemaId` there is ALWAYS `litId` too — no merge-schema
-  // branch to reproduce. The literal fast path asks its slots' form of it.
-  function literalSid(obj) {
-    const lit = literalAst(obj)
-    if (!lit) return null
-    const props = lit.slice(1)
-    const flat = props.length === 1 && Array.isArray(props[0]) && props[0][0] === ','
-      ? props[0].slice(1) : props
-    const names = []
-    let brand = null
-    for (const p of flat) if (Array.isArray(p) && p[0] === ':') { if (isBrand(p[1])) brand = p[1]; else names.push(p[1]) }
-    return ctx.schema.register(names, brand)
-  }
+  /** The layout of the literal an expression is so, or null. */
+  const literalSid = (e) => { const lit = literalOf(e); return lit && ctx.schema.register(lit.names, lit.brand) }
 
   // An unknown chain can carry a host object through aliases, helpers, and
   // imported results. Keep that branch only when the program has a host-object
@@ -2555,17 +2505,10 @@ export default (ctx) => {
   function emitPropAccess(va, obj, prop) {
     va = numberCarrierIR(obj, va)
     if (typeof prop === 'string') { const record = recordRead(va, obj, prop); if (record) return record }
-    // Anonymous-literal fast path: when `obj` resolves at compile time to an
-    // object literal `{...}` (either directly, or through a `.prop` chain
-    // walked back to one), use the literal's slot index instead of falling
-    // through to `__dyn_get_expr`. Fresh OBJECT literals carry no off-16
-    // propsPtr so the dispatcher reads NULL_NAN. The varName-bound path
-    // (`let o = {a:1}; o.a`) already works via `ctx.schema.idOf(varName)`;
-    // this extends the same shape resolution to `({a:1}).a` and chains like
-    // `({a:{b:1}}).a.b` where the receiver is anonymous. Spread sources
-    // (`{...x}`) shift slot ordering and would need their own resolution.
-    const slot = literalSlot(obj, prop)
-    if (slot >= 0) return emitSchemaSlotRead(va, slot, 0, ctx.schema.slotBits(literalSid(obj), prop), obj)
+    // A literal read where it stands: the slot its layout has `prop` in, which is not the place the text has it in
+    // where a key is a number (canonicalKeyOrder).
+    const lit = literalSid(obj), own = lit == null ? -1 : ctx.schema.list[lit].indexOf(prop)
+    if (own >= 0) return emitSchemaSlotRead(va, own, 0, ctx.schema.slotBits(lit, prop), obj)
     // Receiver IR is an unboxed OBJECT pointer carrying its own schema (a
     // structInline element cell, a narrowed local): resolve the field's fixed
     // slot directly from `ptrAux`: it never falls to the dyn dispatcher.

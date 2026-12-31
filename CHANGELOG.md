@@ -191,6 +191,7 @@
 - `const { K, L } = { ...o, K: 1, L: 2 }` reads its own fields where `o` is a parameter: garbage at level 2 and above. A variable first given an object with a spread, then a plain one, is read as each stands.
 - `Object.create(proto, properties)` gives the object the properties: given by a name they were dropped without a word.
 - An object whose first key is `__inner__` is an object: its length, its elements and its methods were those of the value under that key.
+- An object literal with a number among its keys behind a name (`{ gain: 0.5, 5: 3 }`): a member read right off it (`({ … }).gain`) was another's, and `gain` passed for a whole number, so `r.gain % 1` was 0 and `Math.floor` left it as it was.
 - A local named `pool`, `record` or `group` beside `const [a, b] = xs`, `read` or `next` beside `new RegExp(text)`, is the program's: the names of the modules jz brings in for those were read in its place, and the program refused.
 - `new RegExp('a**')` throws the SyntaxError where it runs: it made an expression. The set operations of the flag `v` (`[[a-d]&&[b-z]]`) and the flag `d` are refused in `new RegExp` too: the first matched another text, the second gave no `indices`.
 - `'ab'.repeat(-1)`, `repeat(Infinity)`, a pad or a repeat past a string's length, and `new Float32Array(n)` of a negative or unaddressable length throw a RangeError a `catch` sees: they made a broken string or trapped.
