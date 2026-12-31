@@ -95,6 +95,7 @@
 import { T, NONE, OP_NUM, intern, text, walk, node, str, num, push, clone, insertAfter, remove, fromWat } from '../ir/tape.js'
 import { T as MARK } from '../ast.js'
 import { hostName } from '../function.js'
+import { LOOP as DOES } from '../../layout.js'
 
 // JZ_DEBUG_POISON=1: a rewound frame overwrites what it frees, so a pointer
 // kept into it reads all ones where it would read what the freed block held
@@ -143,7 +144,7 @@ const HEAP_GLOBALS = new Set(['$__heap', '$__heap_end', '$__heap_end64', '$__hea
   '$__ic_found_slot', '$__ic_found_hi', '$__dyn_get_cache_off', '$__dyn_get_cache_props', '$__enumc_epoch', '$__coll_order_n', '$__find_b', '$__find_h', '$__coll_i', '$__esc', '$__base', '$__esc_low',
   '$__jbuf', '$__jstack', '$__jscap', '$__jpos', '$__jcap', '$__jgap', '$__jgaplen', '$__jdepth', '$__jsp', '$__jpstr', '$__jplen', '$__jppos', '$__jp_err',
   '$__closure_spill', '$math.rng_state', '$math.rng_seeded',
-  '$__roots', '$__rootn', '$__root_hi', '$__root_lost', '$__root_held', '$__rootl', '$__ink', '$__r_mark', '$__r_top', '$__r_bits', '$__r_sp', '$__r_lim', '$__r_end', '$__ibase', '$__gc_epoch', '$__esc_held',
+  '$__roots', '$__rootn', '$__root_hi', '$__root_lost', '$__root_held', '$__rootl', '$__ink', '$__r_mark', '$__r_top', '$__r_bits', '$__r_sp', '$__r_lim', '$__r_end', '$__r_cost', '$__lrec', '$__ibase', '$__gc_epoch', '$__esc_held',
   // the reset's log (module/core/durable-log.js; who lowers the flag for each writer, CENSUS_SITED), the table it saved last and the field it was asked last
   '$__durable_arr_seen', '$__durable_arr_log', '$__durable_tbl_last', '$__durable_obj_last',
   // the park lane's cursors (module/core.js): scratch above the heap a phase checkpoint writes and reads back at once
@@ -217,14 +218,14 @@ const LOWERS = new Set(['$__esc_at', '$__esc_val', '$__esc_elem', '$__esc_cell',
 // The log of what the escapes wrote into and the walk from it as a frame
 // returns (module/core/reach.js): kernels of the protocol itself, whose
 // stores go into the log and into scratch above the heap.
-const REACH = /^\$__(root|root_reset|root_drop|survive|reach_\w+|gc_\w+|compact|iter_release|iter_take|iter_leave|log_open|log_close)$/
+const REACH = /^\$__(root|root_reset|root_drop|survive|reach_\w+|gc_\w+|compact|loop_\w+)$/
 const SURVIVE = '$__survive', ROOTN = '$__rootn', ROOTS = '$__roots', ROOT_RESET = '$__root_reset', ROOT_DROP = '$__root_drop'
 // The lowest the flag stood at since the outermost reading frame was entered:
 // a handler's flag (compile/emit/statements.js).
 const ESC_LOW = '$__esc_low'
-// The lowest flag the releases of a loop took over (module/core/reach.js `__iter_take`).
+// The lowest flag the releases of a loop took over (module/core/reach.js `__loop_give`).
 const ESC_HELD = '$__esc_held'
-// Below it a receiver is logged too while a loop releases its iterations (module/core/reach.js `__iter_release`).
+// Below it a receiver is logged too while a loop that gives memory back is open (module/core/reach.js `__loop_open`).
 const IBASE = '$__ibase'
 // What asks of a stored value whether a running call made it: no lowering itself.
 const ASKS = '$__esc_new'
@@ -232,18 +233,12 @@ const ASKS = '$__esc_new'
 const PARK_SAFE = '$__park_safe'
 /** An array's growth, and the move of its dynamic properties it calls (module/array.js relocateWat, maybeDynMoveIR). */
 const GROWTH = /^\$__arr_grow/, MOVES_PROPS = '$__dyn_move'
-/** A loop's release of an iteration (module/core/reach.js, emit/control-flow.js iterationRelease): its frame reads the flag too. */
-const ITER_RELEASE = '$__iter_release'
-/** The release that takes the flag over, and the loop's end that puts the lowest it took back: they write the flag
- *  where the loop's frame keeps its writes (reached from a reader with it); where it drops them, they go. */
-const ITER_TAKE = '$__iter_take', ITER_LEAVE = '$__iter_leave'
-const ITER_TAKES = new Set([ITER_TAKE, ITER_LEAVE])
-/** A compacting loop's scope of the log (module/core/reach.js `__log_open`, emit/control-flow.js
- *  logScope): its walk reads the log, so what the function holding it reaches keeps its lowerings
- *  (a reader of the log), and the scope writes the flag as a released loop's end does. It reads no
- *  frame's flag: a release of iterations in a function no reader of the flag reaches stays inert, as
- *  it is with no reader at all. */
-const LOG_OPEN = '$__log_open', LOG_CLOSE = '$__log_close'
+/** A loop's state as it runs (module/core/reach.js, emit/control-flow.js loopState): the call past its due, whose second
+ *  argument says what the loop does (layout.js LOOP), and the calls that close it. An open loop that releases its rounds or
+ *  compacts from the log reads the flag, whatever frame is around it: what its function reaches keeps its lowerings,
+ *  and the kernels their writes of the flag. */
+const LOOP_DUE = '$__loop_due', LOOP_CLOSE = '$__loop_close', LOOP_UNWIND = '$__loop_unwind'
+const LOOP_CALLS = new Set([LOOP_DUE, LOOP_CLOSE, LOOP_UNWIND])
 /** The checkpoint's other helpers before its verdict, and the heap's marks: they read and set the protocol's globals, no escape. */
 const PARK_CALLS = /^\$__(park_(mark|enter|low_enter|base_enter|worth|end)|durable_state|heap_since|heap_mark|heap_large|esc_get)$/
 // What asks of a frame's result whether the frame made it (module/core.js).
@@ -316,10 +311,15 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
   const eachBody = (f, fn) => { for (let c = bodyStart(f); c !== NONE; c = T.next[c]) walk(c, fn) }
   const opText = (id) => T.syms[T.op[id]]
   // A write of the flag that lowers nothing: the flag cleared, or put back to the
-  // lowest a released loop took over from it (module/core/reach.js `__iter_leave`),
+  // lowest a loop took over from it (module/core/reach.js `__loop_close`),
   // no lower than the loop's own escapes, flagged where they run, made it.
   // (`-1` a number where the emitter built it, an atom where WAT text did: the runtime's kernels)
-  const allOnes = (v) => v !== NONE && opText(v) === 'i32.const' && T.a[v] !== NONE && (T.op[T.a[v]] === OP_NUM ? T.imm[T.a[v]] === -1 : text(T.a[v]) === '-1')
+  const constOf = (v) => v === NONE || opText(v) !== 'i32.const' || T.a[v] === NONE ? null : T.op[T.a[v]] === OP_NUM ? T.imm[T.a[v]] : +text(T.a[v])
+  const allOnes = (v) => constOf(v) === -1
+  // What the loop of a call past its due does (layout.js LOOP). At the size tier one that only releases takes the walk
+  // for no scope of its own (two kilobytes): it gives back where a frame that reads the flag is around it, and elsewhere
+  // keeps what it made and loses its state (`unstate`).
+  const doesAt = (id) => constOf(T.next[T.next[T.a[id]]]), idles = optimize?.rewindGuard === false
   const clearsFlag = (id) => {
     const v = T.next[T.a[id]]
     return v !== NONE && (allOnes(v) || opText(v) === 'global.get' && text(T.a[v]) === ESC_HELD)
@@ -596,11 +596,16 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
         const callee = text(T.a[id])
         if (callee === '$__alloc' || callee === '$__alloc_hdr' || callee === '$__alloc_hdr_n') rec.allocs = true
         if (LOWERS.has(callee)) { if (!LOWERS.has(name)) { rec.lowers = rec.sinks = true; if (rec.censused) rec.ownFlag = true } return }
-        if (ITER_TAKES.has(callee)) { rec.calls.add(callee); return }
-        if (callee === LOG_OPEN || callee === LOG_CLOSE) { if (callee === LOG_OPEN) rec.logReader = true; rec.calls.add(callee); return }
+        if (LOOP_CALLS.has(callee)) {
+          if (callee === LOOP_DUE) { const does = doesAt(id); if (does & (DOES.RELEASES | DOES.LOGS)) { if (idles && !(does & DOES.COMPACTS)) rec.eases = true; else rec.reader = true } }
+          rec.calls.add(callee)
+          return
+        }
+        // (the kernels of it call one another, and their writes of the flag stay where a reader calls them)
+        if (name.startsWith('$__loop_') && callee.startsWith('$__loop_')) { rec.calls.add(callee); return }
         if (callee !== null && REACH.test(callee)) return
         // the checkpoint's helpers write the flag: reached from their caller, a reader, so their writes stay
-        if (callee === PARK_SAFE || callee === ITER_RELEASE || PARK_CALLS.test(callee)) { if (callee === PARK_SAFE || callee === ITER_RELEASE) rec.reader = true; rec.calls.add(callee); return }
+        if (callee === PARK_SAFE || PARK_CALLS.test(callee)) { if (callee === PARK_SAFE) rec.reader = true; rec.calls.add(callee); return }
         if (callee === null || callee === ASKS || callee === MADE || ARENA_SAFE.includes(callee) || CENSUS_SITED.test(callee)) return
         // jz's own interop imports (`$__ext_*`, interop.js) that read hand the
         // host nothing; one that calls the host or sets a property of its
@@ -1383,9 +1388,8 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
   // holds a protocol of its own, or a place no parent is known of. A place on a path that only
   // throws is entered for none, where the frame has another.
   const PROG = 1, INSIDE = 2
-  const holdsProtocol = (rec) => rec.reader || rec.logReader || rec.refs || rec.calls.has(ITER_TAKE) || rec.calls.has(ITER_LEAVE)
   const placed = (rec) => {
-    if (holdsProtocol(rec)) return null
+    if (rec.refs || rec.calls.has(PARK_SAFE)) return null
     // (the parents as `guarded` fills them, before anything of the function is rewritten)
     guarded(rec, bodyStart(rec.f))
     const stmts = new Map(), arms = new Map(), places = []
@@ -1421,24 +1425,14 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
   // So is one whose places all stand where a call may pass them by (an arm, past a way out), and
   // whose every call is a round's of a loop that gives its rounds back (`rounds`): the loop frees
   // what a few of the calls made, where the frame was carried by all of them.
-  // A function holding a protocol of its own (a released loop, a scope of the log) reads the base
-  // some frame set: it takes none only where one always stands around it (`within`).
+  // A loop of the function's own that gives memory back asks for no frame: open, it is the scope of the
+  // flag and of its log, whatever stands around it (module/core/reach.js `__loop_open`).
   // Of the frames that may take none, all are taken for such until one is found a place: what
   // calls itself, or another round a cycle, makes nothing by that call alone.
-  // The loops that give memory back as they run: a release stands in its loop, a compaction in a
-  // loop of its own around the one it serves (optimize/loop-compact.js).
-  const callers = new Map(), giving = new Set(), GIVES = new Set([ITER_TAKE, ITER_RELEASE, '$__gc_begin'])
+  // The loops that give memory back as they run: a release stands in its loop, what its site does past
+  // its due in a loop of its own around the one it serves (optimize/loop-compact.js).
+  const callers = new Map(), giving = new Set()
   const loopOf = (id) => { let n = up[id]; while (n >= 0 && T.op[n] !== LOOP) n = up[n]; return n >= 0 ? n : NONE }
-  // The functions no code of the module calls but from inside a frame that sets the base as it is entered.
-  const within = () => {
-    const tops = new Set(frames.filter(fr => fr.cond && !placeless.has(fr.name) && holdsProtocol(fr.rec)).map(fr => fr.name))
-    const s = new Set([...callers.keys()].filter(n => info.has(n) && !exported.has(n) && !hosted.has(n) && !table.has(n)))
-    for (let fell = true; fell;) {
-      fell = false
-      for (const n of s) for (const c of callers.get(n)) if (!tops.has(c) && !s.has(c)) { s.delete(n); fell = true; break }
-    }
-    return s
-  }
   // Whether every call of a function stands in a loop that gives back its rounds, the innermost around it, or in a
   // function of which the same holds. A cycle of calls has no such loop.
   const rounds = new Map()
@@ -1470,22 +1464,21 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
       const rec = info.get(name)
       if (rec === undefined) continue
       for (const c of rec.calls) { live.add(c); (callers.get(c) ?? callers.set(c, new Set()).get(c)).add(name) }
-      if (rec.reader || rec.logReader || rec.calls.has(ITER_TAKE)) eachBody(rec.f, (id) => {
-        if (T.op[id] === CALL && GIVES.has(text(T.a[id]))) { guarded(rec, bodyStart(rec.f)); giving.add(loopOf(id)) }
+      if (rec.calls.has(LOOP_DUE)) eachBody(rec.f, (id) => {
+        if (T.op[id] === CALL && text(T.a[id]) === LOOP_DUE && !(idles && !(doesAt(id) & DOES.COMPACTS))) { guarded(rec, bodyStart(rec.f)); giving.add(loopOf(id)) }
       })
     }
     for (const fr of open) placeless.add(fr.name)
     for (let fell = true; fell;) {
       fell = false
-      const inside = within()
       leavings.clear(); keptAt.clear()   // (what a call leaves may have changed)
-      for (const fr of open) if (inside.has(fr.name) && inRounds(fr.name)) passing.add(fr.name)
+      for (const fr of open) if (inRounds(fr.name)) passing.add(fr.name)
       for (const fr of open) {
         if (!placeless.has(fr.name)) continue
         const passes = passing.has(fr.name)
-        let has = holdsProtocol(fr.rec) && !inside.has(fr.name), noted = false, hands = false
+        let has = false, noted = false, hands = false
         fr.spares = false
-        if (!has) eachBody(fr.f, (id) => {
+        eachBody(fr.f, (id) => {
           if (has) return false
           if (notesAhead(id)) noted = true
           else if (makesAt(fr.rec, id)) { if (spared(fr.rec, id)) { fr.spares = true; if (keptAt.get(id) === BACK) hands = true } else if (passes && guarded(fr.rec, id)) fr.spares = true; else has = true }
@@ -1747,28 +1740,69 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
     for (const n of entry) { insertAfter(f, at, n); at = n }
     if (esave != null) { flagged.add(name); readers.add(name); report?.(name, 'kept on a call that runs an escape: ' + (conditional.get?.(name) ?? rec.tapeFlagWhy)) }
   } })
-  // The flag is read by the conditional frames rewound here, through the
-  // host by the conditional exports it releases, and by a phase checkpoint
-  // (`readers`): every function they can reach keeps its writes; elsewhere they go.
-  for (const [name, rec] of info) if (rec.reader) readers.add(name)
-  const reachOf = (from) => {
-    const reached = new Set(), work = heapless ? [] : [...from]
-    let viaTable = false
-    while (work.length) {
-      const n = work.pop()
-      if (reached.has(n)) continue
-      reached.add(n)
-      const r = info.get(n)
-      if (!r) continue
-      for (const c of r.calls) work.push(c)
-      if (r.resolved) for (const t of r.targets) work.push(t)
-      else if (r.indirect && !viaTable) { viaTable = true; for (const t of table) work.push(t) }
-    }
-    return reached
+  // A loop's state as it was emitted (emit/control-flow.js loopState): `(if past its due (then (local.set due (call
+  // __loop_due …))))`, the local's name, or null.
+  const dueAt = (id) => {
+    if (T.op[id] !== IF) return null
+    let then = NONE, n = 0
+    for (let c = T.a[id]; c !== NONE; c = T.next[c]) { n++; if (T.op[c] === THEN) then = c }
+    const s = n === 2 && then !== NONE ? T.a[then] : NONE
+    if (s === NONE || T.next[s] !== NONE || T.op[s] !== LOCAL_SET) return null
+    const v = T.next[T.a[s]]
+    return v !== NONE && T.op[v] === CALL && text(T.a[v]) === LOOP_DUE && !(doesAt(v) & DOES.COMPACTS) ? text(T.a[s]) : null
   }
-  // what the readers of the flag reach, and with the scopes of the log what keeps its lowerings
-  const logReaders = [...info].filter(([, rec]) => rec.logReader).map(([name]) => name)
-  const reached = reachOf(readers), logged = logReaders.length ? reachOf([...readers, ...logReaders]) : reached
+  // The local of the loop a statement closes (a call, under the question of its bit or not), or null.
+  const closeAt = (id) => {
+    let c = id
+    if (T.op[id] === IF) {
+      const then = T.next[T.a[id]]
+      if (then === NONE || T.op[then] !== THEN || T.next[then] !== NONE || T.a[then] === NONE || T.next[T.a[then]] !== NONE) return null
+      c = T.a[then]
+    }
+    if (T.op[c] !== CALL || text(T.a[c]) !== LOOP_CLOSE) return null
+    const v = T.next[T.a[c]]
+    return v !== NONE && T.op[v] === LOCAL_GET ? text(T.a[v]) : null
+  }
+  // Whether every loop of a function that only releases stands as emitted, so its state can go whole.
+  const stated = (rec) => {
+    let calls = 0, whole = 0
+    eachBody(rec.f, (id) => { if (dueAt(id) !== null) whole++; if (T.op[id] === CALL && text(T.a[id]) === LOOP_DUE && !(doesAt(id) & DOES.COMPACTS)) calls++ })
+    return calls === whole
+  }
+  const unstate = (rec) => {
+    const dues = new Set()
+    eachBody(rec.f, (id) => { const due = dueAt(id); if (due !== null) dues.add(due) })
+    walk(rec.f, (id, parent) => {
+      if (parent === NONE) return
+      if (dueAt(id) !== null || dues.has(closeAt(id))) { remove(parent, id); return false }
+    })
+  }
+  // The flag is read by the conditional frames rewound here, through the
+  // host by the conditional exports it releases, by a loop that gives memory back
+  // as it runs and by a phase checkpoint (`readers`): every function they can reach keeps its writes; elsewhere they go.
+  for (const [name, rec] of info) if (rec.reader || rec.eases && !stated(rec)) readers.add(name)
+  const reached = new Set(), work = heapless ? [] : [...readers]
+  for (let viaTable = false; work.length;) {
+    const n = work.pop()
+    if (reached.has(n)) continue
+    reached.add(n)
+    const r = info.get(n)
+    if (!r) continue
+    for (const c of r.calls) work.push(c)
+    if (r.resolved) for (const t of r.targets) work.push(t)
+    else if (r.indirect && !viaTable) { viaTable = true; for (const t of table) work.push(t) }
+  }
+  phase(() => {
+    const idle = [...info].filter(([name, rec]) => rec.eases && !reached.has(name))
+    for (const [, rec] of idle) unstate(rec)
+    // where none is left, nothing is open for a handler or the host to close
+    const KERNELS = /^\$__loop_/, calls = (rec, callee) => { let any = false; eachBody(rec.f, (id) => { if (any) return false; if (T.op[id] === CALL && text(T.a[id]) === callee) any = true }); return any }
+    if (!idle.length || [...info].some(([name, rec]) => !KERNELS.test(name) && rec.calls.has(LOOP_DUE) && calls(rec, LOOP_DUE))) return
+    for (const [name, rec] of info) if (!KERNELS.test(name) && rec.calls.has(LOOP_UNWIND)) walk(rec.f, (id, parent) => {
+      if (parent !== NONE && T.op[id] === CALL && text(T.a[id]) === LOOP_UNWIND) { remove(parent, id); return false }
+    })
+    for (let f = T.a[root]; f !== NONE; f = T.next[f]) if (T.op[f] === FUNC && text(T.a[f]) === '$__loop_left') { remove(root, f); break }
+  })
   const lowersFlag = (id) => id !== NONE && (T.op[id] === GLOBAL_SET ? text(T.a[id]) === '$__esc' : T.op[id] === CALL && LOWERS.has(text(T.a[id])))
   const setsLocal = (id) => { let sets = false; walk(id, (n) => { if (sets) return false; if (T.op[n] === LOCAL_SET || T.op[n] === LOCAL_TEE) sets = true }); return sets }
   // `(if test (then lowerings…))`: an if whose only work is to lower the flag.
@@ -1818,7 +1852,7 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
   phase(() => { for (let f = T.a[root]; f !== NONE; f = T.next[f]) {
     if (T.op[f] !== FUNC) continue
     const name = text(T.a[f]), rec = name === null ? null : info.get(name)
-    if (!logged.has(name)) {
+    if (!reached.has(name)) {
       if (LOWERS.has(name)) continue
       const marks = []
       walk(f, (id, parent) => {
@@ -1836,9 +1870,6 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
         // a mark moved for a check that goes with it
         if (T.op[id] === IF && marksOnly(id)) { remove(parent, id); return false }
         if (T.op[id] === GLOBAL_SET && text(T.a[id]) === '$__esc') { remove(parent, id); return false }
-        // a loop's take-over of a flag no reader reads: the release alone, nothing to put back
-        if (T.op[id] === CALL && text(T.a[id]) === ITER_TAKE) { T.sym[T.a[id]] = intern(ITER_RELEASE); return }
-        if (T.op[id] === CALL && text(T.a[id]) === ITER_LEAVE) { remove(parent, id); return false }
         // a lowering by a value: the value stays where reading it sets a local
         if (T.op[id] === CALL && LOWERS.has(text(T.a[id]))) {
           const value = T.next[T.a[id]]
@@ -1863,15 +1894,6 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
       }
       continue
     }
-    // Reached by a scope of the log alone: a release of its iterations reads a flag no reader around it
-    // reads, and gives back nothing, as where no reader reaches it and the base it asks is a constant
-    // (link/sections.js keeps `$__base` mutable for the scope's writes): its take-over a read of the
-    // heap's top, the loop's end handing nothing back.
-    if (!reached.has(name)) walk(f, (id, parent) => {
-      if (parent === NONE) return
-      if (T.op[id] === CALL && (text(T.a[id]) === ITER_TAKE || text(T.a[id]) === ITER_RELEASE)) { const top = heapGet(); T.op[id] = T.op[top]; T.a[id] = T.a[top]; return false }
-      if (T.op[id] === CALL && text(T.a[id]) === ITER_LEAVE) { remove(parent, id); return false }
-    })
     if (!rec) continue
     if (rec.flagAt.length) {
       const up = new Map()
@@ -1897,7 +1919,7 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
   }
   // The log the module makes as it starts (wat/assemble/stdlib-pull.js) goes
   // where no frame walks from it.
-  if (rewrite && !(reach && !heapless && (readers.size || logReaders.length))) for (let f = T.a[root]; f !== NONE; f = T.next[f]) {
+  if (rewrite && !(reach && !heapless && readers.size)) for (let f = T.a[root]; f !== NONE; f = T.next[f]) {
     if (T.op[f] !== FUNC || text(T.a[f]) !== '$__start') continue
     walk(f, (id, parent) => { if (parent !== NONE && T.op[id] === GLOBAL_SET && text(T.a[id]) === ROOTS) { remove(parent, id); return false } })
   }

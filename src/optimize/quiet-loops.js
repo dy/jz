@@ -4,15 +4,13 @@
  * The frame census (compile/analyze/frame-effects.js) gives a loop whose
  * iteration allocates and lets something escape a compaction of what it keeps
  * (`allocLoops`, optimize/loop-compact.js) and, where the frame flags its
- * escapes, a release of each iteration by the flag (`releaseLoops`,
- * emit/control-flow.js iterationRelease). It reads the source, before
+ * escapes, a release of its iterations by the flag (`releaseLoops`,
+ * emit/control-flow.js loopState). It reads the source, before
  * anything is emitted: an object literal allocates there, though the emitter
  * may write it into the cells its element had (emit-assign.js
  * tryStructInlineReplaceStore, `ps[i] = { x, y }`), and a helper a call reaches
- * allocates there, though the body it was emitted to does not. Each of an
- * iteration's machinery is paid on every iteration (the compaction's test of
- * the heap at the loop's top, the release's test of the compaction epoch and
- * of the heap), and a compacting loop's site rebinds every root it forwards,
+ * allocates there, though the body it was emitted to does not. The test of the
+ * heap at the loop's top is paid on every iteration, and a compacting loop's site rebinds every root it forwards,
  * which keeps a receiver's forward hop in the loop (optimize/forward-hops.js).
  *
  * Here, once every function is emitted and before the runtime is pulled and
@@ -25,18 +23,19 @@
  * Dropping a loop's machinery is sound whatever the loop does: a compaction
  * and a release only give memory back, and a loop that never gives back
  * keeps what it made until the frame around it, the loop around it or the
- * host does. A release is dropped whole or not at all: its marks before the
- * loop, its test at the top, and the floor it puts back where the loop ends,
- * returns or breaks (`$__ibase`, the flag it took over) are one protocol, each
- * node tagged with the release it belongs to as it is emitted; where a node
- * of it is missing or a read of its locals stands outside it, it stays.
+ * host does. A loop's state is dropped whole or not at all: where it is asked first,
+ * set before the loop, its test at the top, and its close where the loop ends,
+ * returns or breaks are one protocol, each node tagged with the state it
+ * belongs to as it is emitted; where a node of it is missing or a read of its
+ * local stands outside it, it stays.
  *
  * What may move the heap's top up, read off the code as emitted: a write of
  * `$__heap` (an allocation in line, or a restore: either way counted), a call
  * of the allocator or of a function whose body may (a fixpoint over the call
  * graph, the program's functions as emitted and the runtime's templates as
  * written), any indirect call, a call of an import (the host may allocate in
- * the module's memory as it hands a value back, or call an export that does),
+ * the module's memory as it hands a value back, or call an export that does;
+ * the clock, the seed and the runtime's own that answer a number do neither),
  * and any callee of which nothing is known. A call that never returns (a
  * throw helper, or one `unreachable` follows: optimize/arena-rewind.js
  * neverReturns) allocates only on a path that leaves by an exception, and so
@@ -59,10 +58,7 @@ const ALLOCATORS = new Set(['$__alloc', '$__alloc_hdr', '$__alloc_hdr_n'])
 // per container. No compaction or release could give that back: a loop that
 // allocates nothing else carries neither (a loop whose stores are in bounds
 // saves its arrays once ahead of itself, emit/control-flow.js).
-const LOGS = new Set(['$__durable_arr_snap', '$__durable_obj_snap', '$__durable_tbl_snap', '$__durable_words_snap',
-  // a compacting loop's record of the state it set aside, and its end, which gives the record back (core/reach.js): the loop
-  // inside, asked itself, keeps its scope or loses it
-  '$__log_open', '$__log_close'])
+const LOGS = new Set(['$__durable_arr_snap', '$__durable_obj_snap', '$__durable_tbl_snap', '$__durable_words_snap'])
 const HANDLERS = new Set(['try', 'try_table', 'catch', 'catch_all', 'catch_ref', 'catch_all_ref', 'delegate'])
 const DIRECT = new Set(['call', 'return_call'])
 const TEXT_HANDLER = /\((?:try|try_table|catch|catch_all|delegate)\b/
@@ -100,14 +96,14 @@ const hasHandler = (n) => {
 /** What `n` does to the heap's top by itself: `raises` where it may move it
  *  up on a path that returns, `thrown` where on a path a call that never
  *  returns leaves by; `calls` the functions it calls on paths that return,
- *  `throws` those on paths that leave. Nodes a release tags (`iterRelease`)
- *  are its protocol's, which only gives back. */
+ *  `throws` those on paths that leave. The nodes of a loop's
+ *  state (`loopState`) are its protocol's, which only gives back. */
 function scan(n, out = { raises: false, thrown: false, calls: new Set(), throws: new Set() }, leaving = false) {
   if (!isArr(n)) return out
   const doomed = leaving ? 0 : doomedTo(n)
   for (let i = 1; i < n.length; i++) {
     const c = n[i]
-    if (!isArr(c) || c.iterRelease) continue
+    if (!isArr(c) || c.loopState) continue
     const op = c[0]
     let leaves = leaving || i <= doomed
     if (DIRECT.has(op) && typeof c[1] === 'string' && !LOGS.has(c[1])) {
@@ -127,16 +123,22 @@ function scan(n, out = { raises: false, thrown: false, calls: new Set(), throws:
  *  answers strictly: what it catches returns). Asked by name, answered once.
  *  The program's imports and the runtime's templates (`stdlib`, a text or a
  *  thunk by name) answer for what the module does not hold yet. */
-function heapRaisers(sec, { imports: programImports, stdlib }) {
+function heapRaisers(sec, { imports: programImports, stdlib, keepsNothing, callsNothing }) {
   const ir = new Map()
   for (const list of [sec.funcs, sec.start]) for (const f of list) if (isArr(f) && f[0] === 'func' && typeof f[1] === 'string') ir.set(f[1], f)
-  const imports = new Set()
+  // An import that makes nothing: one the program names by a builtin of no argument (`performance.now`,
+  // prepare/host-functions.js), and the runtime's own (`callsNothing`) but where its answer may be any value,
+  // which crosses as the i64 of its bits.
+  const makesNothing = (d) => keepsNothing.has(d[1]) && !d[1].startsWith('$__ext_') &&
+    !(callsNothing.has(d[1]) && d.some(p => isArr(p) && p[0] === 'result' && p[1] === 'i64'))
+  const imports = new Set(), quiet = new Set()
   for (const list of [sec.imports, programImports]) for (const imp of list ?? [])
-    if (isArr(imp)) for (const d of imp) if (isArr(d) && d[0] === 'func' && typeof d[1] === 'string') imports.add(d[1])
-  const RAISES = { handles: false, raises: true, thrown: false, calls: new Set(), throws: new Set() }
+    if (isArr(imp)) for (const d of imp) if (isArr(d) && d[0] === 'func' && typeof d[1] === 'string') (makesNothing(d) ? quiet : imports).add(d[1])
+  const RAISES = { handles: false, raises: true, thrown: false, calls: new Set(), throws: new Set() }, NOTHING = { ...RAISES, raises: false }
   const facts = new Map()   // name → { handles, raises, thrown, calls, throws }
   const factsOf = (name) => {
     if (ALLOCATORS.has(name) || imports.has(name)) return RAISES
+    if (quiet.has(name)) return NOTHING
     const f = ir.get(name)
     if (f) return { handles: hasHandler(f), ...scan(f) }
     const v = stdlib[name.slice(1)]
@@ -188,32 +190,33 @@ function heapRaisers(sec, { imports: programImports, stdlib }) {
   }
 }
 
-/** The release a loop's top belongs to (emit/control-flow.js iterationRelease): its first tagged child. */
-const releaseOf = (loop) => {
-  for (let i = 2; i < loop.length; i++) { const c = loop[i]; if (isArr(c) && c.iterRelease && typeof c.iterRelease === 'object') return c.iterRelease }
-  return null
-}
+/** The release at a loop's top (emit/control-flow.js loopState), or -1. By its shape, `if (heap > due) due = __loop_due(due, …)`:
+ *  a pass that writes a copy of the loop anew keeps that and no tag. `due` is the loop's own: one its rounds set besides
+ *  is that of a loop unrolled inside it. */
+export const releaseAt = (loop) => loop.findIndex((c, i) => {
+  if (i < 2 || !isArr(c) || c[0] !== 'if' || !isArr(c[2]) || c[2][0] !== 'then') return false
+  const w = c[2][1]
+  return isArr(w) && w[0] === 'local.set' && isArr(w[2]) && w[2][0] === 'call' && w[2][1] === '$__loop_due' && !loop.some(p => isArr(p) && p[0] === 'local.set' && p[1] === w[1])
+})
 
-/** Take a release out of `fn` whole: every node tagged with it, where each
- *  one it tagged is found and no read or write of its locals stands outside
- *  them. Otherwise nothing changes. A compacting loop's scope of the log the
- *  same way, by its own tag (`key`). */
-function dropRelease(fn, rel, key = 'iterRelease') {
-  const found = [], names = new Set(rel.locals)
+/** Take a loop's state out of `fn` whole: every node tagged with it, where each
+ *  one it tagged is found and no read or write of its local stands outside
+ *  them. Otherwise nothing changes. */
+function dropState(fn, state) {
+  const found = []
   let stray = false
   const visit = (n) => {
     for (let i = 1; i < n.length && !stray; i++) {
       const c = n[i]
       if (!isArr(c)) continue
-      if (c[key] === rel) { found.push([n, c]); continue }
-      if ((c[0] === 'local.get' || c[0] === 'local.set' || c[0] === 'local.tee') && names.has(c[1])) { stray = true; return }
+      if (c.loopState === state) { found.push([n, c]); continue }
+      if ((c[0] === 'local.get' || c[0] === 'local.set' || c[0] === 'local.tee') && c[1] === state.due) { stray = true; return }
       visit(c)
     }
   }
   visit(fn)
-  if (stray || found.length !== rel.count) return false
+  if (stray || found.length !== state.count) return
   for (const [parent, c] of found) { const at = parent.indexOf(c); if (at > 0) parent.splice(at, 1) }
-  return true
 }
 
 /**
@@ -224,8 +227,8 @@ function dropRelease(fn, rel, key = 'iterRelease') {
  */
 export function quietLoops(sec, facts) {
   const compacts = facts.compactLoopLabels, includes = facts.includes
-  // (a release includes its kernel as it is emitted: none, and no compaction, asks nothing)
-  if (!compacts?.size && !includes.has('__iter_release') && !includes.has('__iter_take')) return
+  // (a loop's state includes its kernels as it is emitted: none asks nothing)
+  if (!compacts?.size && !includes.has('__loop_due')) return
   // candidates: each loop the census gave a compaction or a release
   const loops = []
   for (const list of [sec.funcs, sec.start]) for (const fn of list) {
@@ -236,8 +239,8 @@ export function quietLoops(sec, facts) {
         const c = n[i]
         if (!isArr(c)) continue
         if (c[0] === 'loop') {
-          const compact = !!labels && typeof c[1] === 'string' && labels.has(c[1]), rel = releaseOf(c)
-          if (compact || rel) loops.push({ fn, loop: c, compact, rel })
+          const compact = !!labels && typeof c[1] === 'string' && labels.has(c[1])
+          if (compact || c.stateOf) loops.push({ fn, loop: c, compact })
         }
         visit(c)
       }
@@ -248,7 +251,7 @@ export function quietLoops(sec, facts) {
   const heap = heapRaisers(sec, facts)
   for (const l of loops) { l.scan = scan(l.loop); l.handles = hasHandler(l.loop) }
   heap.reach(loops.flatMap(l => [...l.scan.calls, ...l.scan.throws]))
-  for (const { fn, loop, compact, rel, scan: s, handles } of loops) {
+  for (const { fn, loop, compact, scan: s, handles } of loops) {
     // a throw leaves a loop with no handler in it: only the paths that return count there
     if (handles ? s.raises || s.thrown || [...s.calls, ...s.throws].some(c => heap.raises(c, false))
       : s.raises || [...s.calls].some(c => heap.raises(c, true))) continue
@@ -256,10 +259,8 @@ export function quietLoops(sec, facts) {
       const own = compacts.get(fn[1])
       own.labels.delete(loop[1])
       if (!own.labels.size) compacts.delete(fn[1])
-      // and the scope of the log its walk would have read (emit/control-flow.js logScope)
-      if (loop.logScopeOf) dropRelease(fn, loop.logScopeOf, 'logScope')
     }
-    if (rel) dropRelease(fn, rel)
+    if (loop.stateOf) dropState(fn, loop.stateOf)
   }
 }
 
@@ -271,13 +272,13 @@ export function quietLoops(sec, facts) {
  * copy, though the loop it copies does: the copy's iterations pay no release
  * test, and no compaction or rewind goes in around it (loop-compact.js,
  * loop-rewind.js: the loops answered, which this returns). Only the test the copy carries
- * at its top goes: the release's marks before the loop and its floor after it
+ * at its top goes: the state set before the loop and its close after it
  * are the loop as written's too, and a test only gives memory back.
  * Facts: quietLoops', and the loops the census gave a rewind (`rewindLoopLabels`).
  */
 export function quietOptimizedLoops(sec, facts) {
   const compacts = facts.compactLoopLabels, rewinds = facts.rewindLoopLabels
-  if (!compacts?.size && !rewinds?.size && !facts.includes.has('__iter_take')) return null
+  if (!compacts?.size && !rewinds?.size && !facts.includes.has('__loop_due')) return null
   const loops = []
   for (const list of [sec.funcs, sec.start]) for (const fn of list) {
     if (!isArr(fn) || fn[0] !== 'func' || typeof fn[1] !== 'string') continue
@@ -288,7 +289,7 @@ export function quietOptimizedLoops(sec, facts) {
         if (!isArr(c)) continue
         if (c[0] === 'loop' && typeof c[1] === 'string' && COPY.test(c[1])) {
           const base = c[1].replace(COPY, '')
-          if (compact?.has(base) || rewind?.has(base) || releaseOf(c)) loops.push(c)
+          if (compact?.has(base) || rewind?.has(base) || releaseAt(c) > 0) loops.push(c)
         }
         visit(c)
       }
@@ -304,7 +305,8 @@ export function quietOptimizedLoops(sec, facts) {
     if (handles ? s.raises || s.thrown || [...s.calls, ...s.throws].some(c => heap.raises(c, false))
       : s.raises || [...s.calls].some(c => heap.raises(c, true))) continue
     quiet.add(loop)
-    for (let i = loop.length - 1; i >= 2; i--) if (isArr(loop[i]) && loop[i].iterRelease) loop.splice(i, 1)
+    const at = releaseAt(loop)
+    if (at > 0) loop.splice(at, 1)
   }
   return quiet
 }

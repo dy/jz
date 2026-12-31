@@ -6,13 +6,14 @@
 
 import { compactOn } from '../../../module/core/compact.js'
 import { reachOn } from '../../../module/core/reach.js'
-import { TYPED_ELEM_VIEW_FLAG, TYPED_ELEM_ANY_VIEW_FLAG } from '../../../layout.js'
+import { compactSlack } from '../../../module/core/stub-log.js'
+import { DUE, LOOP, LOOP_OPENS, RELEASE_BYTES, TYPED_ELEM_VIEW_FLAG, TYPED_ELEM_ANY_VIEW_FLAG } from '../../../layout.js'
 import { enumKeys } from '../../../module/schema.js'
 import {
   T, MUTATE_OPS, constLiteralHoistable, hasLabeledContinueTo, hasOwnBreakOrContinue, hasOwnContinue, isConstLiteral, isReassigned, collectBareRefs, some, walkAst,
 isArrayIndexKey, RELATIONAL_OPS, nodeKey, callNode,
 } from '../../ast.js'
-import { HEAP, LAYOUT, ctx, err, inc, getFactStore } from '../../ctx.js'
+import { LAYOUT, ctx, err, inc, getFactStore } from '../../ctx.js'
 import {
   asF64, asI32, freshId, isBoundName, isGlobal, isInPieces, isLit, isNullish, litVal, ptrOffsetIR, readVar, temp, tempI32, tempI64, truthyIR, typed, undefExpr,
 } from '../../ir.js'
@@ -620,112 +621,51 @@ function durableLoopArrays(init, cond, step, body) {
 }
 
 /**
- * The release of a loop's iterations by the escape flag (compile/analyze/
- * frame-effects.js `releasable`, module/core/reach.js `__iter_release`). The
- * heap's top as the loop begins is the first iteration's mark; while the
- * loop runs a receiver below the mark is logged as one older than every frame
- * reading the flag is; each iteration's start gives back what the one before
- * it made and no escape reached, once the iterations since the mark made
- * more than RELEASE_BYTES (a walk costs its log and a bit per word: an
- * iteration of a few objects pays one comparison). A compaction moves what a
- * mark names and empties the log (`$__gc_epoch` counts them): the release
- * after one keeps all and starts a mark of its own. The epoch is asked past
- * the comparison, not before it: an iteration pays the one comparison, and a
- * compaction that left the heap below the mark wraps it, so the mark it moved
- * is let go at once; one that left the heap less than RELEASE_BYTES above it
- * is let go once the iterations made that much, before any release reads the
- * stale mark. The loop's end, and a return or a branch out of it, put the
- * log's floor back.
+ * What a loop that gives memory back as it runs keeps: one local, `due`, the heap address past which
+ * it acts (module/core/reach.js `__loop_due`, layout.js DUE, LOOP). Two things a loop may do there:
  *
- * The flag the releases of a function's outermost released loop read is the
- * iterations' own: each such release clears it once it has read it
- * (`__iter_take`), so an escape one iteration made (a cache filled once)
- * leaves the next ones free to give their memory back. What the clearings
- * took is kept for the frame around the loop, the lowest, in
- * `$__esc_held` (all ones while none took anything), which the loop saves as
- * it begins and its end, or a branch out of it, hands back with the lowest
- * put back into the flag (`__iter_leave`); in a program that catches, a
- * clearing hands what it took to `$__esc_low` as a frame hands its flag (a
- * handler reads there what an exception left behind). A released loop inside
- * another of the function reads the flag the outer one's release cleared and
- * clears nothing: the outer release reads what its escapes left, and the
- * inner loop carries no state of the take-over, in its body or around it.
+ * - release its rounds by the escape flag (compile/analyze/frame-effects.js `releasable`): what they
+ *   made and no escape reached goes back;
+ * - compact what they keep in place (optimize/loop-compact.js), from the function's locals and, where a
+ *   round stores into heap blocks, the escape log (frame-effects.js logLoops).
+ *
+ * Both need the escapes the loop's own rounds ran, told from those before it, so an open loop is the
+ * scope of the flag and of its log: its record, on the heap, holds what it found. A loop opens once
+ * its rounds made more than RELEASE_BYTES, LOOP_OPENS where it compacts, and most never do: those pay
+ * a comparison a round, an addition as they begin and a test as they end. A build whose slack is
+ * smaller (a test's, a compaction at every chance) opens at its first round. Its `due` is an address
+ * there too: a compaction's writes of the local come after the passes that fold constants, and a zero
+ * folded the close after the loop away, the loop's record then the innermost for whatever ran next.
+ *
+ * The loop's end, and a return or a branch out of it, close an open one (`__loop_close`); a handler
+ * closes what an exception left open (emit/statements.js baseHeld).
  */
-const RELEASE_BYTES = 65536   // the iterations a release takes back together: a walk per 64 KiB they made, at most
-const iterationRelease = (take) => {
-  inc(take ? '__iter_take' : '__iter_release')
-  if (take) inc('__iter_leave')
-  const mark = tempI32('irm'), was = tempI32('irb'), epoch = tempI32('ire'), held = take ? tempI32('ies') : null
-  // the release each of its statements is tagged with: its locals, and how many it tagged
-  const rel = { locals: [mark, was, epoch, held].filter(n => n !== null).map(n => `$${n}`), count: 0 }
-  ;(ctx.func.releases ??= new Map()).set(was, rel)
-  const top = () => ctx.memory.shared ? ['i32.load', ['i32.const', HEAP.PTR_ADDR]] : ['global.get', '$__heap']
-  const raise = () => ['if', ['i32.gt_u', ['local.get', `$${mark}`], ['global.get', '$__ibase']], ['then', ['global.set', '$__ibase', ['local.get', `$${mark}`]]]]
+const loopState = (kind, compacts) => {
+  inc('__loop_due'); inc('__loop_close')
+  if (kind & LOOP.RELEASES) ctx.plans.loopReleases = true
+  const due = tempI32('lpd'), opens = !compacts ? RELEASE_BYTES : compactSlack() < 2 * LOOP_OPENS ? -8 : LOOP_OPENS
+  // the state each of its statements is tagged with: its local, and how many it tagged
+  const state = { due: `$${due}`, kind, count: 0 }
+  ;(ctx.func.loopStates ??= new Map()).set(due, state)
+  const heap = ['global.get', '$__heap'], held = ['local.get', `$${due}`]
   return {
-    pre: [['local.set', `$${mark}`, top()], ['local.set', `$${was}`, ['global.get', '$__ibase']], raise(),
-      ['local.set', `$${epoch}`, ['global.get', '$__gc_epoch']],
-      ...(take ? [['local.set', `$${held}`, ['global.get', '$__esc_held']], ['global.set', '$__esc_held', ['i32.const', -1]]] : [])].map(n => releasing(n, rel)),
-    top: releasing(['if', ['i32.gt_u', ['i32.sub', top(), ['local.get', `$${mark}`]], ['i32.const', RELEASE_BYTES]],
-      ['then', ['if', ['i32.ne', ['local.get', `$${epoch}`], ['global.get', '$__gc_epoch']],
-        ['then', ['local.set', `$${epoch}`, ['global.get', '$__gc_epoch']], ['local.set', `$${mark}`, top()], raise()],
-        ['else', ['local.set', `$${mark}`, ['call', take ? '$__iter_take' : '$__iter_release', ['local.get', `$${mark}`]]]]]]], rel),
-    post: logFloor(was, held),
-    cleanup: ['#logFloor', was, held],
+    state,
+    pre: ofState(['local.set', `$${due}`, ['i32.add', heap, ['i32.const', opens]]], state),
+    top: kind & LOOP.RELEASES ? ofState(['if', ['i32.gt_u', heap, held], ['then',
+      ['local.set', `$${due}`, ['call', '$__loop_due', held, ['i32.const', kind], ['i32.const', 0], ['i32.const', 0]]]]], state) : null,
+    post: loopClose(due),
+    cleanup: ['#loopClose', due],
   }
 }
-/**
- * The scope of the escape log a compacting loop reads (optimize/loop-compact.js, module/core/
- * reach.js `__log_open`): its compaction walks from every receiver older than the loop that a store
- * gave a value of its iterations, which its locals may name no longer. As the loop begins it raises
- * the log's floor to the heap's top and starts its own count of what the log loses (`$__root_lost`:
- * a store before the floor stored no value of the loop's, so a receiver lost then asks none of its
- * compactions to decline). That is all most loops need, and a short loop in a function called often
- * (a walk up a tree's parents) pays no call. Where the flag stands in a way its compaction would
- * decline for, though nothing the loop did made it so (no frame reads it, so no log is kept; it, or
- * the lowest a release took of it, at zero), the loop sets the whole state aside in a record and
- * starts its own (`__log_open`), as every loop does where a call is shorter than the test (the size
- * tier). Its end, and a return or a branch out of it, put back what it found.
- */
-const logScope = () => {
-  inc('__log_open'); inc('__log_close')
-  const inline = !!ctx.transform.optimize?.inlineDynCalls, aside = tempI32('lsa'), floor = inline ? tempI32('lsf') : null, lost = inline ? tempI32('lsl') : null
-  // the scope its statements are tagged with: its locals, and how many it tagged
-  const rec = { locals: [aside, floor, lost].filter(n => n !== null).map(n => `$${n}`), count: 0 }
-  ;(ctx.func.logScopes ??= new Map()).set(aside, rec)
-  const top = ctx.memory.shared ? ['i32.load', ['i32.const', HEAP.PTR_ADDR]] : ['global.get', '$__heap']
-  const open = ['local.set', `$${aside}`, ['call', '$__log_open']]
-  const blocked = ['i32.or', ['i32.eq', ['global.get', '$__base'], ['i32.const', -1]],
-    ['i32.or', ['i32.eqz', ['global.get', '$__esc']], ['i32.eqz', ['global.get', '$__esc_held']]]]
-  return {
-    pre: [scoping(!inline ? open : ['if', blocked, ['then', open], ['else', ['local.set', `$${aside}`, ['i32.const', 0]],
-      ['local.set', `$${floor}`, ['global.get', '$__ibase']], ['global.set', '$__ibase', top],
-      ['local.set', `$${lost}`, ['global.get', '$__root_lost']], ['global.set', '$__root_lost', ['i32.const', -1]]]], rec)],
-    post: logClose(aside, floor, lost),
-    cleanup: ['#logClose', aside, floor, lost],
-    rec,
-  }
+/** An open loop closed: in line only the question whether it opened (a call at the size tier, which asks it itself). */
+const loopClose = (due) => {
+  const held = ['local.get', `$${due}`], close = ['call', '$__loop_close', held]
+  return ofState(ctx.transform.optimize?.inlineDynCalls ? ['if', ['i32.and', held, ['i32.const', DUE.OPEN]], ['then', close]] : close, ctx.func.loopStates?.get(due))
 }
-const logClose = (aside, floor, lost) => {
-  const close = ['call', '$__log_close', ['local.get', `$${aside}`]]
-  return scoping(floor == null ? close : ['if', ['local.get', `$${aside}`], ['then', close], ['else',
-    ['if', ['i32.lt_u', ['local.get', `$${lost}`], ['global.get', '$__root_lost']], ['then', ['global.set', '$__root_lost', ['local.get', `$${lost}`]]]],
-    ['global.set', '$__ibase', ['local.get', `$${floor}`]]]], ctx.func.logScopes?.get(aside))
-}
-/** A statement of a log scope, tagged with the scope it belongs to: a loop that allocates nothing as
- *  emitted loses every one of them with its compaction (optimize/quiet-loops.js), a program that
- *  allocates nothing has no heap to read and the stdlib's pull takes them out (wat/assemble/stdlib-pull.js),
- *  as each takes a release's. */
-const scoping = (n, rec) => { if (rec) rec.count++; n.logScope = rec ?? true; return n }
-/** The loop's end, or a return or a branch out of it: the log's floor put back,
- *  and where the loop takes the flag over, the lowest it took (iterationRelease). */
-const logFloor = (was, held) => releasing(held == null ? ['global.set', '$__ibase', ['local.get', `$${was}`]]
-  : ['block', ['global.set', '$__ibase', ['local.get', `$${was}`]], ['call', '$__iter_leave', ['local.get', `$${held}`]]], ctx.func.releases?.get(was))
-/** A statement of the release protocol, tagged with the release it belongs to:
- *  a loop that allocates nothing as emitted has nothing to release, and loses
- *  every one of them (optimize/quiet-loops.js); a program that allocates
- *  nothing has no heap to release, and the stdlib's pull takes them out
- *  (wat/assemble/stdlib-pull.js). */
-export const releasing = (n, rel) => { if (rel) rel.count++; n.iterRelease = rel ?? true; return n }
+/** A statement of a loop's state, tagged with it: a loop that allocates nothing as emitted has nothing to
+ *  give back and loses every one of them (optimize/quiet-loops.js); in a program that allocates nothing
+ *  the stdlib's pull takes them out (wat/assemble/stdlib-pull.js). */
+const ofState = (n, state) => { if (state) state.count++; n.loopState = state ?? true; return n }
 
 export const controlFlowOps = {
   // === Control flow ===
@@ -850,7 +790,7 @@ export const controlFlowOps = {
     const cold = body?.cold === true
     // Don't unroll a loop that is the target of a `continue <label>` — unrolling would lose the
     // continue edge. (Plain loops with no labeled-continue still unroll.) Nor
-    // one whose iterations are released (iterationRelease): each copy would
+    // one whose iterations are released (loopState): each copy would
     // keep what the one before it made.
     if (!entered && !labeledContinue && !cold && !ctx.plans.releaseLoops?.has(body) && (!ctx.transform.optimize || ctx.transform.optimize.smallConstForUnroll !== false)) {
       const unrolled = unrollSmallConstFor(init, cond, step, body)
@@ -1506,25 +1446,18 @@ export const controlFlowOps = {
     const bodyRefs = counterRefinements(facts)
     if (condForLoop) extractRefinements(condForLoop, bodyRefs, true)
     for (const [name, fact] of initRefs) bodyRefs.set(name, bodyRefs.has(name) ? { ...bodyRefs.get(name), ...fact } : fact)
-    // An iteration released by the escape flag: a return or a branch out of
-    // the loop puts the log's floor back, as the loop's end does.
-    // The function's outermost released loop takes the flag over at its releases; one inside it does not.
-    const release = ctx.plans.releaseLoops?.has(bodyNode0) && !ctx.memory.atomic ? iterationRelease(ctx.func.releaseDepth === 0) : null
-    // A loop whose iterations keep some of what they allocate compacts it in place (below), and its
-    // compaction reads the escape log: the loop is the log's scope (logScope), closed as a release is.
+    // A loop whose rounds are released by the escape flag, and one whose rounds keep some of what they
+    // allocate, which it compacts in place (below): the state both keep (loopState), closed by a return
+    // or a branch out of the loop as by its end.
     const rewound = ctx.plans.rewindLoops?.has(bodyNode0) && !ctx.memory.atomic && (!ctx.transform.optimize || ctx.transform.optimize.arenaRewind !== false)
     const compacting = !rewound && ctx.plans.compactLoops?.has(bodyNode0) && compactOn() && ctx.transform.optimize?.loopCompact !== false && reachOn()
     // (where its iteration stores into no heap block, frame-effects.js logLoops, its locals and cells name all it keeps)
-    const scope = compacting && ctx.plans.logLoops?.has(bodyNode0) ? logScope() : null
+    // (a binding that carries the last iteration's value out of the loop, frame-effects.js carriedBindings, keeps it: LOOP.KEEPS)
+    const late = !!condForLoop && !!ctx.plans.releaseAfterTest?.has(bodyNode0)
+    const kind = (ctx.plans.releaseLoops?.has(bodyNode0) && !ctx.memory.atomic ? LOOP.RELEASES | (late ? LOOP.KEEPS : 0) : 0) | (compacting && ctx.plans.logLoops?.has(bodyNode0) ? LOOP.LOGS : 0)
+    const held = kind || compacting ? loopState(kind, compacting) : null
     const bodyOf = () => withRefinements(bodyRefs, body, () => withRefinements(savedRefs, body, () => emitVoid(body)))
-    const releasedBody = () => {
-      ctx.func.releaseDepth++
-      try { return withFinallyStack((ctx.func.finallyStack || []).concat([{ cleanup: release.cleanup, depth: ctx.func.stack.length - 1 }]), bodyOf) }
-      finally { ctx.func.releaseDepth-- }
-    }
-    const inner = release ? releasedBody : bodyOf
-    const scopedBody = () => withFinallyStack((ctx.func.finallyStack || []).concat([{ cleanup: scope.cleanup, depth: ctx.func.stack.length - 1 }]), inner)
-    const emitLoopBody = scope ? scopedBody : inner
+    const emitLoopBody = held ? () => withFinallyStack((ctx.func.finallyStack || []).concat([{ cleanup: held.cleanup, depth: ctx.func.stack.length - 1 }]), bodyOf) : bodyOf
     const loopBody = []
     if (condForLoop) loopBody.push(['br_if', brk, ['i32.eqz',
       withRefinements(initRefs, condForLoop, () => withRefinements(testRefinements(facts), condForLoop, () => toBool(condForLoop)))]])
@@ -1537,19 +1470,16 @@ export const controlFlowOps = {
     }
     if (step) loopBody.push(...withRefinements(initRefs, step, () => emitVoid(step)))
     loopBody.push(['br', loop])
-    if (release || scope) loopBody.unshift(...untoldSites(bodyNode0))
-    // A binding that carries the last iteration's value out of the loop
-    // (frame-effects.js carriedBindings) keeps it: its release follows the
-    // test, so the iteration that fails it releases nothing.
-    if (scope) result.push(...scope.pre)
-    if (release) {
-      if (condForLoop && ctx.plans.releaseAfterTest?.has(bodyNode0)) loopBody.splice(1, 0, release.top)
-      else loopBody.unshift(release.top)
-      result.push(...release.pre)
+    if (kind) loopBody.unshift(...untoldSites(bodyNode0))
+    // The release of a loop whose last value is carried out follows the test, so the iteration that fails it releases nothing.
+    if (held?.top) {
+      if (late) loopBody.splice(1, 0, held.top)
+      else loopBody.unshift(held.top)
     }
+    if (held) result.push(held.pre)
     const loopBlockNode = ['block', brk, ['loop', loop, ...loopBody]]
-    // (the loop names its scope, which quiet-loops takes out with its compaction)
-    if (scope) loopBlockNode[2].logScopeOf = scope.rec
+    // (the loop names its state, which quiet-loops takes out)
+    if (held) loopBlockNode[2].stateOf = held.state
     // (`cold` on the IR too: the vectorizer leaves a cold loop; `checkedTwin` is specialize's mark)
     if (cold) { loopBlockNode.checkedTwin = true; walkAst(loopBlockNode, { enter: n => { if (n[0] === 'loop') { n.checkedTwin = true; n.cold = true } } }) }
     if (frame.boundsMotion) loopBlockNode[2].boundsOwner = frame.loop
@@ -1568,26 +1498,23 @@ export const controlFlowOps = {
     if (rewound) (ctx.func.loopRewinds ??= new Set()).add(loop)
     // An iteration that allocates and keeps some of it: the loop compacts what
     // it keeps in place once that piles up (optimize/loop-compact.js), the
-    // function's locals and the log of its scope its roots (active-function.js
-    // publishLoopRewinds, logScope). Without the log (`arenaReach` off) no walk
+    // function's locals and the log of its rounds its roots (active-function.js
+    // publishLoopRewinds, loopState). Without the log (`arenaReach` off) no walk
     // could name the older memory its iterations wrote into: the loop keeps all.
-    else if (compacting) { (ctx.func.loopCompacts ??= new Set()).add(loop); if (scope) (ctx.func.loopLogs ??= new Set()).add(loop) }
+    else if (compacting) (ctx.func.loopCompacts ??= new Map()).set(loop, held.state)
     // The lowering link hands this loop's facts to the optimizer (src/ir/control.js):
     // `plan` the facts, `lowering` the WAT names of its counter and guard, which a rename
     // of this block's locals keeps current (freshenUnrolledScalarBindings).
     ctx.plans.loweringLinks.set(loopBlockNode, { plan: facts, lowering: { ivName: counterName, guardName }, loc: bodyNode0?.loc })
     result.push(loopBlockNode)
-    if (release) result.push(release.post)
-    if (scope) result.push(scope.post)
+    if (held) result.push(held.post)
     return result.length === 1 ? result[0] : result
     })
   },
 
   'while': (cond, body) => controlFlowOps['for'](null, cond, null, body),
-  // a released loop's floor put back where a return or a branch leaves it (iterationRelease)
-  '#logFloor': (was, held) => typed(logFloor(was, held), 'void'),
-  // a compacting loop's scope of the log closed where a return or a branch leaves it (logScope)
-  '#logClose': (aside, floor, lost) => typed(logClose(aside, floor, lost), 'void'),
+  // a loop's state closed where a return or a branch leaves it (loopState)
+  '#loopClose': (due) => typed(loopClose(due), 'void'),
   'label': (name, body) => {
     const brk = `$label${freshId(ctx)}`
     return withControlFrame({ label: name, brk }, () =>

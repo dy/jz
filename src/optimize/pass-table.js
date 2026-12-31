@@ -127,7 +127,7 @@ export const PASSES = [
   P('narrowWrappedWords', 'func', 'intNarrow wrappedWords', { after: [['narrowInts', 'a wide integer read only for its low word']], makes: 'wrapped', drops: 'loweringLinks cold' }),
   P('refoldMemargs', 'func', 'intNarrow wrappedWords', { after: [['narrowWrappedWords', 'the addresses it narrowed']], takes: 'wrapped', reads: 'rest0' }),
   P('combineGuards', 'func', 'intNarrow combineGuards', { after: [['narrowInts', 'over the integers: the guards of the copies']], takes: 'copies', reads: 'irange presentNumRead', lost: 'irange presentNumRead' }),
-  P('wideAccumulator', 'func', '+wideAccumulator', { after: [['narrowInts', 'stronger signed-word proofs run first']], drops: 'irange iterRelease' }),
+  P('wideAccumulator', 'func', '+wideAccumulator', { after: [['narrowInts', 'stronger signed-word proofs run first']], drops: 'irange loopState' }),
   P('narrowFloat32', 'func', 'narrowFloat32', { after: [['vectorizeLaneLocal', 'after the lane lift'], ['devirtFnArrays', 'and the devirtualizations, whose marks its copied nodes keep'], ['devirtSchemaReads', 'the same'], ['narrowInts', 'single-precision locals after the integer registers']], reads: 'irange presentNumRead', drops: 'loweringLinks presentNumRead', lost: 'irange presentNumRead' }),
   P('recursionLoops', 'func', '+recursionLoops', { after: [['narrowInts', 'a sum of words is an i32.add only as narrowed']] }),
   P('recursionUnroll', 'func', '+recursionUnroll', {
@@ -147,7 +147,7 @@ export const PASSES = [
   // the integer pass its locals. Plain arithmetic moves out of the loops after them.
   P('splitLoopPrivateScratch', 'func', '+splitScratch hoistInvariantLoop', {
     after: [['specializeLoops', 'its copies read the loop as written'], ['narrowInts', 'the versions take the narrowed types']],
-    takes: 'freshTypedGlobals effects', reads: 'mem', lost: 'mem', drops: 'schemaSid loweringLinks irange unsigned presentNumRead wrapSafe iterRelease elemKey dvProp wordOf checkedTwin cold checkedNumRead provenWord boundsSnapshot dvObject boundsOwner' }),
+    takes: 'freshTypedGlobals effects', reads: 'mem', lost: 'mem', drops: 'schemaSid loweringLinks irange unsigned presentNumRead wrapSafe loopState elemKey dvProp wordOf checkedTwin cold checkedNumRead provenWord boundsSnapshot dvObject boundsOwner' }),
   P('hoistInvariantLoop.post', 'func', 'hoistInvariantLoop', {
     after: [['vectorizeLaneLocal', 'plain arithmetic out of every loop, once the lifts have read it in place'], ['specializeLoops', 'its copies speculate on the values a loop reads'],
       ['wideAccumulator', 'its accumulator reads the loop as written'], ['splitLoopPrivateScratch', 'its moved invariants ride the LICM once more']],
@@ -160,7 +160,7 @@ export const PASSES = [
   P('clearIcSites', 'module', '', { after: [['devirtSchemaReads', 'the sites it made']], takes: 'icSite' }),
   P('quietCopies', 'module', '', {
     after: [['specializeLoops', 'a copy that allocates nothing as optimized']],
-    takes: 'compactLoopLabels rewindLoopLabels includes imports stdlib', reads: 'iterRelease', makes: 'quietLoops', drops: 'iterRelease', lost: 'iterRelease' }),
+    takes: 'compactLoopLabels rewindLoopLabels includes imports stdlib callsNothing keepsNothing', reads: 'loopState', makes: 'quietLoops', drops: 'loopState', lost: 'loopState' }),
   P('loopRewinds', 'module', '', {
     after: [['vectorizeLaneLocal', 'a loop it lifted is a node the rewinds never see'], ['quietCopies', 'no rewind around a quiet copy']],
     takes: 'rewindLoopLabels shared globals quietLoops' }),

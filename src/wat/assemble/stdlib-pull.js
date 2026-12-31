@@ -19,7 +19,7 @@ import { dataAlign, dataPush, dataLen, strPoolLen } from '../../static-data.js'
 import { MEM_OPS, findBodyStart } from '../../ir.js'
 import { catchErrorFunc } from '../../ir/sentinels.js'
 import { errorCodeOf, errorCodesIn } from '../../../err-codes.js'
-import { DYN_CACHE_EMPTY } from '../../../layout.js'
+import { DYN_CACHE_EMPTY, LOOP } from '../../../layout.js'
 import { installHelperCounters, instrumentHelperCounter } from '../../helper-counters.js'
 import { ROOT_LOG_BYTES } from '../../../module/core/reach.js'
 import { compactOn, gcTableBytes, declarePin, declareSites, stubLogBytes } from '../../../module/core/compact.js'
@@ -231,7 +231,7 @@ export function pullStdlib(sec) {
   // calls never enters this set — so allocator, memory, and exports reflect real use.
   // First, a loop that allocates nothing as emitted loses the compaction and the
   // release the census gave it (optimize/quiet-loops.js), and with them what they call.
-  quietLoops(sec, { compactLoopLabels: ctx.plans.compactLoopLabels, includes: ctx.core.includes, imports: ctx.module.imports, stdlib: ctx.core.stdlib })
+  quietLoops(sec, { compactLoopLabels: ctx.plans.compactLoopLabels, includes: ctx.core.includes, imports: ctx.module.imports, stdlib: ctx.core.stdlib, keepsNothing: ctx.module.keepsNothing, callsNothing: ctx.module.callsNothing })
   let reachable = reachableStdlib(sec)
   const realize = (n) => { const v = ctx.core.stdlib[n]; try { return typeof v === 'function' ? v() : v } catch { return '' } }
 
@@ -262,12 +262,12 @@ export function pullStdlib(sec) {
   let needsAlloc = strPoolLen() > 0 || ALLOC_FUNCS.some(a => reachable.has(a)) ||
     // shared memory memory.init's the static region into __alloc'd space at start
     !!(ctx.memory.shared && dataLen() > 0)
-  // A loop's release of its iterations (emit/control-flow.js iterationRelease), and a compacting
-  // loop's scope of the log (logScope), in a program that allocates nothing: no heap, nothing to release.
-  if (!needsAlloc && (reachable.has('__iter_release') || reachable.has('__iter_take') || reachable.has('__log_open'))) {
-    const strip = (node) => { for (let i = node.length - 1; i > 0; i--) { const c = node[i]; if (!Array.isArray(c)) continue; if (c.iterRelease || c.logScope) node.splice(i, 1); else strip(c) } }
+  // What a loop that gives memory back keeps (emit/control-flow.js loopState), in a program that
+  // allocates nothing: no heap, nothing to give back.
+  if (!needsAlloc && reachable.has('__loop_close')) {
+    const strip = (node) => { for (let i = node.length - 1; i > 0; i--) { const c = node[i]; if (!Array.isArray(c)) continue; if (c.loopState) node.splice(i, 1); else strip(c) } }
     for (const f of sec.funcs) strip(f)
-    for (const name of ['__iter_release', '__iter_take', '__iter_leave', '__log_open', '__log_close']) ctx.core.includes.delete(name)
+    for (const name of [...ctx.core.includes]) if (name.startsWith('__loop_')) ctx.core.includes.delete(name)
     reachable = reachableStdlib(sec)
   }
   // No allocator, no heap and no mark to rewind to: gone before a helper
@@ -324,11 +324,14 @@ export function pullStdlib(sec) {
   // no frame asks.
   if (needsAlloc && ctx.transform.optimize?.arenaRewind !== false && ctx.core.stdlib['__made'] != null) inc('__made')
   if (pullCompact()) { declarePin(); inc('__compact'); resolveIncludes() }
+  // An export the host calls inside a call of its own, and that throws, leaves its loops open: the host has
+  // them closed (interop.js `leave`), where the module calls the host at all.
+  if (reachable.has('__loop_close') && (hostOps || sec.imports.some(n => n[0] === 'import' && n[3]?.[0] === 'func'))) { inc('__loop_left'); resolveIncludes() }
   // A loop that compacts what it keeps (optimize/loop-compact.js) calls the kernel's halves itself.
   if (needsAlloc && compactOn() && ctx.plans.compactLoopLabels?.size && ctx.core.stdlib['__gc_begin'] != null) {
     // whether a loop site walks from the escape log: its scope still stands where quiet-loops left the loop its compaction
-    ctx.plans.logSites = [...ctx.plans.compactLoopLabels.values()].some(o => [...(o.logs ?? [])].some(l => o.labels.has(l)))
-    declareSites(); inc('__gc_begin', '__gc_walk', '__gc_move', '__gc_mark', '__gc_cell', '__gc_fwd', '__gc_fwd_raw', '__mkptr', '__gc_stub', '__gc_thresh', '__gc_end'); resolveIncludes()
+    ctx.plans.logSites = [...ctx.plans.compactLoopLabels.values()].some(o => [...o.labels.values()].some(s => s.kind & LOOP.LOGS))
+    declareSites(); inc('__gc_begin', '__gc_walk', '__gc_move', '__gc_mark', '__gc_cell', '__gc_fwd', '__gc_fwd_raw', '__mkptr', '__gc_stub', '__gc_end', '__loop_due', '__loop_paced', '__loop_later'); resolveIncludes()
     // the stub log's table, made as the module starts, below every mark (module/core/compact.js)
     let start = sec.start.find(n => Array.isArray(n) && n[0] === 'func' && n[1] === '$__start')
     if (!start) sec.start.push(start = ['func', '$__start'], ['start', '$__start'])
@@ -469,7 +472,7 @@ export function pullStdlib(sec) {
         const startFn = sec.start.find(n => Array.isArray(n) && n[0] === 'func' && n[1] === '$__start')
         const SNAP_PROTOCOL = new Set(['__heap', '__heap_reset', '__heap_start', '__symbol_id',
           '__dyn_get_cache_off', '__dyn_get_cache_props', '__durable_fwd_buf', '__durable_fwd_n', '__durable_fwd_cap',
-          '__durable_arr_seen', '__durable_arr_log', '__durable_tbl_last', '__durable_obj_last', '__gsnap_base', '__esc', '__base', '__esc_low', '__esc_held', '__rootn', '__root_hi', '__root_lost', '__root_held', '__rootl'])
+          '__durable_arr_seen', '__durable_arr_log', '__durable_tbl_last', '__durable_obj_last', '__gsnap_base', '__esc', '__base', '__esc_low', '__esc_held', '__lrec', '__rootn', '__root_hi', '__root_lost', '__root_held', '__rootl'])
         const runtimeWritten = new Set()
         const scanSet = (node) => {
           if (node[0] === 'global.set' && typeof node[1] === 'string' && node[1][0] === '$') runtimeWritten.add(node[1].slice(1))

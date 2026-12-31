@@ -1,6 +1,6 @@
 // A population of the memory method: programs whose loops make, keep, replace and drop values while
 // the module's memory is rewound, released and compacted under them (optimize/arena-rewind.js,
-// emit/control-flow.js iterationRelease and logScope, optimize/loop-compact.js, module/core/compact.js,
+// emit/control-flow.js loopState, optimize/loop-compact.js, module/core/compact.js,
 // module/core/reach.js), each answering what Node answers. A program is a small module: a loop
 // function `run`, an export `f(n)` that calls it and reads back what it kept, and an export `g()`
 // called after it that allocates before it reads what the module still holds, so what a walk freed

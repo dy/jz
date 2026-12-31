@@ -31,8 +31,7 @@ export function createActiveFunction({
   return {
     current: sig,
     loopRewinds: null,    // labels of this function's loops granted a per-iteration rewind (emit/control-flow.js), published under its WAT name once emitted (publishLoopRewinds)
-    loopCompacts: null,   // the labels of its loops that compact what they keep in place (optimize/loop-compact.js), published beside
-    loopLogs: null,       // those of them whose walk takes the escape log as roots (emit/control-flow.js logScope)
+    loopCompacts: null,   // the labels of its loops that compact what they keep in place (optimize/loop-compact.js), each with the state it keeps (emit/control-flow.js loopState), published beside
     body,
     exported: !!exported,
     atModuleScope: !!moduleScope,
@@ -64,9 +63,7 @@ export function createActiveFunction({
     stack: [],
     uniq,                // the number of the next name it mints (enterActiveFunction)
     inTry: false,
-    releaseDepth: 0,     // released loops around the code being emitted (emit/control-flow.js iterationRelease)
-    releases: null,      // each release of its loops by the local its floor is kept in (emit/control-flow.js iterationRelease)
-    logScopes: null,     // each compacting loop's scope of the log by the local its record is kept in (emit/control-flow.js logScope)
+    loopStates: null,    // what each loop that gives memory back keeps, by its local (emit/control-flow.js loopState)
     declInit: null,      // the initializer a declarator emits next (emit/dispatch.js): a typed constructor takes the plan's marks off it, `noFill` (plan/read-buffers.js) and `own` (plan/guard-views.js)
     arrowBinding: null,  // the binding whose initializer, an arrow, is emitted next: closure.make's `self`
     finallyStack: null,
@@ -222,5 +219,5 @@ export function publishLoopRewinds(ctx, name, inBits) {
   }
   const cells = [], bits = inBits()
   for (const [nm, cell] of ctx.func.boxed ?? []) cells.push([`$${cell}`, ctx.func.cellTypes?.has(nm) || bits?.has(`$${nm}`) ? 0 : 1])
-  ;(ctx.plans.compactLoopLabels ??= new Map()).set(`$${name}`, { labels: new Set(compacts), raw, cells, bits, logs: new Set(ctx.func.loopLogs ?? []) })
+  ;(ctx.plans.compactLoopLabels ??= new Map()).set(`$${name}`, { labels: compacts, raw, cells, bits })
 }

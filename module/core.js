@@ -47,7 +47,7 @@ import { registerF16 } from './core/f16.js'
 import { registerErrorClasses, throwCodeWat, throwCodeName, requireReceiverWat, throwHelperName } from './core/error-object.js'
 import { registerDurableLog } from './core/durable-log.js'
 import { symbolFork } from './symbol.js'
-import { registerReach, registerIterRelease, reachOn, belowLog, REACH_DEPS } from './core/reach.js'
+import { registerReach, registerLoops, reachOn, belowLog, REACH_DEPS } from './core/reach.js'
 import { registerCompact, COMPACT_DEPS, compactOn, declarePin } from './core/compact.js'
 import { hasExternalIngress, mayHoldHostValue } from '../src/compile/func-exports.js'
 import { arrayRecordSlot } from '../src/compile/array-records.js'
@@ -831,7 +831,7 @@ export default (ctx) => {
       (then (return (i32.const 0))))
     (i32.ge_u (i32.wrap_i64 (local.get $b)) (local.get $mark)))`
   registerReach()
-  registerIterRelease()
+  registerLoops()
 
   // True iff a NaN-boxed value is a non-primitive (heap object) — tag is neither
   // ATOM (null/undefined/boolean/symbol), STRING or BIGINT. A genuine f64 Number is

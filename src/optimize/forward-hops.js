@@ -68,9 +68,9 @@ const BOX = new Set(['f64', 'i64'])
 // The runtime calls that move a block only on a loop's cold paths: a push's or
 // an index store's growth (a Number key's too, `__arr_set_num`, which grows the
 // array or stores the property the key names, and its read, `__arr_prop`, the property a
-// Number no index names), the iteration's release past its budget, a durable array's first
+// Number no index names), the loop's release past what it is due at, a durable array's first
 // save of a round.
-const COLD = new Set(['$__arr_room', '$__arr_grow', '$__arr_grow_known', '$__arr_set_idx_ptr', '$__arr_set_num', '$__arr_set_num_word', '$__arr_prop', '$__iter_release', '$__iter_take', '$__durable_arr_snap'])
+const COLD = new Set(['$__arr_room', '$__arr_grow', '$__arr_grow_known', '$__arr_set_idx_ptr', '$__arr_set_num', '$__arr_set_num_word', '$__arr_prop', '$__loop_due', '$__durable_arr_snap'])
 const COPY = new Set(['i32.wrap_i64', 'i64.reinterpret_f64', 'f64.reinterpret_i64'])
 const BRANCHES = new Set(['br', 'br_if', 'br_table'])
 

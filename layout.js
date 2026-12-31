@@ -9,6 +9,18 @@
 /** Bump-allocator cells in linear memory / globals. */
 export const HEAP = { PTR_ADDR: 1020, START: 1024 }
 
+/** A loop that gives memory back as it runs keeps one local, `due`: the heap address past which it acts
+ *  (compile/emit/control-flow.js loopState, module/core/reach.js `__loop_due`). Its low bits, free as the
+ *  heap is a multiple of eight: OPEN, the loop has a record; WALK, it compacts now; ENDED, it leaves. */
+export const DUE = { OPEN: 1, WALK: 2, ENDED: 4 }
+/** What a loop does at its due: RELEASES its rounds by the escape flag; LOGS, its compaction walks from the escape
+ *  log; COMPACTS what it keeps (optimize/loop-compact.js); KEEPS, the round that leaves releases nothing. */
+export const LOOP = { RELEASES: 1, LOGS: 2, COMPACTS: 4, KEEPS: 8 }
+/** A loop's record (bytes): the state it set aside, its marks, and where each is asked next. */
+export const LOOP_RECORD = { PREV: 0, KIND: 4, BASE: 8, IBASE: 12, HELD: 16, ESC: 20, LOST: 24, LOW: 28, EPOCH: 32, FROM: 36, WINDOW: 40, MARK: 44, THRESHOLD: 48, BYTES: 56 }
+/** What the rounds of a loop that compacts make before it opens; of one that only releases, and between two releases. */
+export const LOOP_OPENS = 1 << 20, RELEASE_BYTES = 1 << 16
+
 /** NaN-box bit layout (i64 carrier). */
 export const LAYOUT = {
   TAG_SHIFT: 47,

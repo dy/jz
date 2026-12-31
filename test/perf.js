@@ -2119,7 +2119,9 @@ const parserFixture = `export let f = (s) => {
 // no closure is left, and `s[i]` on the unknown `s`, read in f itself, links the
 // tagged typed-array index and the BigInt compare beside the string's: 23229 (as
 // measured at 3b77af761) -> 24744, the scan about 7 times faster on an M4.
-golden('closure-heavy parser', parserFixture, 24744)
+// Its loops release their rounds by a state of their own (module/core/reach.js registerLoops): their kernels
+// and the walk from the log, which the link had dropped, stay in the module: 24744 -> 27270.
+golden('closure-heavy parser', parserFixture, 27270)
 test('closure-heavy parser: behavior behind the size pin', () => {
   const { f } = jz(parserFixture).exports
   for (const [input, expected] of [['', 0], ['0', 0], ['123', 123], ['x12-y3', 123], ['😀१२3', 3]])

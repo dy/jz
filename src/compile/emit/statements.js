@@ -4,7 +4,7 @@
  * @module compile/emit/statements
  */
 
-import { ctx, err } from '../../ctx.js'
+import { ctx, err, inc } from '../../ctx.js'
 import {
   materializeErrorIR, asParamType, bitsOf, taggedBigint, asPtrOffset, behind, block64, carrierF64Narrow, numberCarrierIR, freshId, nullableBoolBoxIR, tcoTailRewrite, temp, tempI32, tempI64, typed, undefExpr,
 } from '../../ir.js'
@@ -184,11 +184,19 @@ const flagCaught = () => !ctx.plans.escapeFlag ? []
 // optimize/arena-rewind.js), as it stood where a `try` began and as a handler
 // puts it back: a frame the exception left skipped the epilogue that would
 // have, and a mark left standing past its frame makes every later frame one
-// inside another, which keeps whole what it would give back in part.
+// inside another, which keeps whole what it would give back in part. And the
+// loops the exception left open, closed (module/core/reach.js `__loop_unwind`):
+// the innermost open as the `try` began is so again.
 const baseHeld = () => {
   if (!ctx.plans.escapeFlag || !ctx.scope.globals.has('__base')) return { save: [], back: [] }
-  const held = tempI32('tb')
-  return { save: [['local.set', `$${held}`, ['global.get', '$__base']]], back: [['global.set', '$__base', ['local.get', `$${held}`]]] }
+  const held = tempI32('tb'), loops = ctx.scope.globals.has('__lrec') ? tempI32('tl') : null
+  if (loops) inc('__loop_unwind')
+  // (tagged as the loops' own statements are, emit/control-flow.js ofState: gone from a program that allocates nothing)
+  const ofLoops = (n) => { n.loopState = true; return n }
+  return {
+    save: [['local.set', `$${held}`, ['global.get', '$__base']], ...(loops ? [ofLoops(['local.set', `$${loops}`, ['global.get', '$__lrec']])] : [])],
+    back: [...(loops ? [ofLoops(['call', '$__loop_unwind', ['local.get', `$${loops}`]])] : []), ['global.set', '$__base', ['local.get', `$${held}`]]],
+  }
 }
 
 export const statementOps = {

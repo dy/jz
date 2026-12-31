@@ -5,7 +5,7 @@
 // One pass makes a decoder's frame: four channels of 4,096 samples and the record
 // that holds them, 66 KB. A thousand passes that keep only the last are 64 MB where
 // each pass's memory stays, and a few passes' worth where it goes as the next
-// begins (emit/control-flow.js iterationRelease, the frame's restore, the JS host's
+// begins (emit/control-flow.js loopState, the frame's restore, the JS host's
 // compaction). A cell is one way of writing that loop (SHAPES) at one level on one
 // host; its measure is what a call of a thousand passes grows the memory by on a
 // fresh instance, the same on every machine.

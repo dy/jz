@@ -1173,7 +1173,7 @@ export const wrap = (src, state) => {
       if (typeof exports[name] === 'function') Object.defineProperty(exports, name, { get: exports[name], enumerable: true, configurable: false })
     return exports
   }
-  const esc = realInst.exports.__jz_esc, setBase = realInst.exports.__jz_base, survive = realInst.exports.__jz_survive, lists = realInst.exports.__jz_enumc
+  const esc = realInst.exports.__jz_esc, setBase = realInst.exports.__jz_base, survive = realInst.exports.__jz_survive, lists = realInst.exports.__jz_enumc, unwind = realInst.exports.__jz_unwind
   const compact = realInst.exports.__jz_compact, pinGlobal = realInst.exports.__jz_pin, cost = realInst.exports.__jz_g_cost, viewed = realInst.exports.__jz_viewed
   const mem = state?.mem ?? bind(src)
   // The module's pin (module/core/compact.js `__jz_pin`): the heap below the
@@ -1598,7 +1598,8 @@ export const wrap = (src, state) => {
   // (`flag`) releases only where none wrote below the mark (the escape flag,
   // saved and cleared around the call, optimize/arena-rewind.js); a call that
   // threw releases nothing. `__jz_base` sets the outermost frame's mark and
-  // answers the mark of a frame running around this call, or all ones.
+  // answers the mark of a frame running around this call, or all ones. The loops a
+  // call that threw left open are closed (`__jz_unwind`), what they told kept for those around the call.
   // JZ_DEBUG_POISON=1: a release overwrites what it frees, as a rewound frame does.
   const POISON = typeof process !== 'undefined' && process.env?.JZ_DEBUG_POISON === '1'
   const NO_MARK = -1 >>> 0
@@ -1684,6 +1685,7 @@ export const wrap = (src, state) => {
   // The heap back to `top`: a list of keys the module's caches name may lie in what goes, so their epoch moves.
   const giveBack = (top) => { mem.setTop(top); if (lists) lists.value = lists.value + 1 | 0 }
   const leave = (mark, release, flag, returned) => {
+    if (unwind && !returned) unwind(mark.top | 0)
     const escaped = flag && (!esc || (esc.value >>> 0) < mark.top || !returned), held = mark.held === true
     if (release && !mem.kept && !escaped && !held) {
       if (POISON && mem.top() > mark.top) new Uint8Array(mem.buffer, mark.top, mem.top() - mark.top).fill(255)

@@ -77,7 +77,7 @@ import { numericArraysOn } from '../../src/compile/numeric-arrays.js'
 import { buildsOn } from '../../src/compile/string-builder.js'
 import { ctx, PTR, LAYOUT, HEAP, FORWARDING_MASK, declGlobal } from '../../src/ctx.js'
 import { TOMB_NAN, wideBig } from '../../src/ir.js'
-import { nanPrefixHex, nanPrefixMaskHex, ssoBitI64Hex, STR_HCACHE_BIT, STR_CAP_BIT, ARRAY_RAW, byteRoomWat } from '../../layout.js'
+import { nanPrefixHex, nanPrefixMaskHex, ssoBitI64Hex, STR_HCACHE_BIT, STR_CAP_BIT, ARRAY_RAW, LOOP_RECORD, byteRoomWat } from '../../layout.js'
 import { collectionLaneBytes } from '../collection/upsert.js'
 import { ordEntriesWat, ordUsedAddrWat, ordStrideWat } from '../collection/ordered.js'
 import { compactOn, sitesOn, stubEntries, stubLogBytes, declarePin, declareSites, stubLogIR, COST_CAP, compactSlack, PRESSURE_SLACK, MARGIN, DBG_COMPACT } from './stub-log.js'
@@ -399,14 +399,28 @@ export const registerCompact = () => {
     (if (i64.gt_u (local.get $t) (i64.const 0xFFFFFFFF)) (then (local.set $t (i64.const 0xFFFFFFFF))))
     (i32.wrap_i64 (local.get $t)))`
 
+  // What a loop's site does past its compaction (optimize/loop-compact.js), in the loop's record (module/core/reach.js
+  // `__loop_open`): the threshold of its next walk and, for its next entry, the window; or, declined (the kernel has no
+  // room, a checkpoint holds parked data, the stub log overflowed), a slack later, never past the memory's end.
+  ctx.core.stdlib['__loop_paced'] = `(func $__loop_paced (param $cap1 i32) (result i32)
+    (local $rec i32)
+    (local.set $rec (global.get $__lrec))
+    (i32.store offset=${LOOP_RECORD.THRESHOLD} (local.get $rec) (call $__gc_thresh (i32.load offset=${LOOP_RECORD.MARK} (local.get $rec)) (global.get $__g_cost) (local.get $cap1) (i32.load offset=${LOOP_RECORD.THRESHOLD} (local.get $rec))))
+    (i32.sub (i32.load offset=${LOOP_RECORD.THRESHOLD} (local.get $rec)) (i32.load offset=${LOOP_RECORD.MARK} (local.get $rec))))`
+  ctx.core.stdlib['__loop_later'] = `(func $__loop_later
+    (local $t i32)
+    (local.set $t (i32.add (global.get $__heap) (i32.const ${compactSlack()})))
+    (i32.store offset=${LOOP_RECORD.THRESHOLD} (global.get $__lrec) (select (local.get $t) (i32.const -8) (i32.gt_u (local.get $t) (global.get $__heap)))))`
+
   // Whether a site loop's end walks (optimize/loop-compact.js): the memory
   // above its mark holds the slack and half the loop's window, and the window
   // says the last walk freed most of what it saw (a yield of 1 puts it at twice
   // the walk and the slack; up to sixteen times the walk is a builder's).
-  ctx.core.stdlib['__gc_end'] = `(func $__gc_end (param $mark i32) (param $thresh i32) (result i32)
-    (local $above i32) (local $window i32)
+  ctx.core.stdlib['__gc_end'] = `(func $__gc_end (result i32)
+    (local $mark i32) (local $above i32) (local $window i32)
+    (local.set $mark (i32.load offset=${LOOP_RECORD.MARK} (global.get $__lrec)))
     (local.set $above (i32.sub (global.get $__heap) (local.get $mark)))
-    (local.set $window (i32.sub (local.get $thresh) (local.get $mark)))
+    (local.set $window (i32.sub (i32.load offset=${LOOP_RECORD.THRESHOLD} (global.get $__lrec)) (local.get $mark)))
     (i32.and (i32.and
       (i32.gt_u (local.get $above) (i32.const ${compactSlack()}))
       (i32.gt_u (local.get $above) (i32.shr_u (local.get $window) (i32.const 1))))
@@ -1073,7 +1087,7 @@ export const registerCompact = () => {
   //
   // `log`: 0 for the host's and a phase checkpoint's compaction, 1 for a loop site, 2 for a loop
   // site that walks from the escape log as well (optimize/loop-compact.js; module/core/reach.js
-  // `__log_open`). A store of a value the loop made into memory older than its floor is a way into
+  // `__loop_open`). A store of a value the loop made into memory older than its floor is a way into
   // what the move slides, and nothing below the floor is walked but what the roots reach: the
   // receiver a loop took from a record and then dropped, which only a caller still holds, kept a
   // pointer into the freed run (a pass rewriting a tree in place, its tee filed into a store node it
@@ -1253,7 +1267,7 @@ export const registerCompact = () => {
         (if (global.get $__roots) (then (memory.fill (global.get $__roots) (i32.const 0) (i32.const ${ROOT_LOG_BYTES}))))` : ''].join(' ')
     if (ctx.plans.logSites && has('__rootn')) resets.push(`(if (global.get $__g_logged) (then (call $__gc_log_lay (local.get $dst))) (else ${full}))`)
     else if (full.trim()) resets.push(full)
-    // a loop releasing its iterations walks from a mark the move left behind (module/core/reach.js `__iter_release`)
+    // a loop releasing its iterations walks from a mark the move left behind (module/core/reach.js `__loop_due`)
     if (has('__gc_epoch')) resets.push(`(global.set $__gc_epoch (i32.add (global.get $__gc_epoch) (i32.const 1)))`)
     if (has('__jbuf')) resets.push(`(global.set $__jbuf (i32.const 0)) (global.set $__jcap (i32.const 0))`)
     if (has('__jstack')) resets.push(`(global.set $__jstack (i32.const 0))`)
@@ -1476,6 +1490,8 @@ export const COMPACT_DEPS = {
   __gc_stub: [],
   __gc_thresh: [],
   __gc_end: [],
+  __loop_paced: ['__gc_thresh'],
+  __loop_later: [],
   __gc_rekey_dyn: ['__gc_rehash', '__gc_box', '__gc_room', '__gc_fwd_raw', '__gc_was', '__map_hash'],
   __gc_keep: [],
   __gc_row: [],

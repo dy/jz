@@ -36,7 +36,7 @@ import { hoistForwardHops } from '../../optimize/forward-hops.js'
 import { disarmVectorizer } from '../../optimize/vectorize/state.js'
 import { adviseSimdLoops } from '../../compile/plan/advise.js'
 import { compactSlack } from '../../../module/core/stub-log.js'
-const COMPACT_KERNELS = ['$__gc_begin', '$__gc_walk', '$__gc_move', '$__gc_thresh']
+const COMPACT_KERNELS = ['$__gc_begin', '$__gc_walk', '$__gc_move', '$__gc_end', '$__loop_due', '$__loop_next', '$__loop_paced', '$__loop_later']
 
 // The vectorizer's module state starts each compile disarmed (optimize/vectorize/state.js).
 registerResetHook(disarmVectorizer)
@@ -53,7 +53,7 @@ export const passFacts = (cfg) => ({
   hasBigint: ctx.plans.bigint,
   funcCount: ctx.funcs.list.length, fewFuncs: ctx.funcs.list.length <= 64,
   exports: ctx.funcs.exports,
-  imports: ctx.module.imports, callsNothing: ctx.module.callsNothing,
+  imports: ctx.module.imports, callsNothing: ctx.module.callsNothing, keepsNothing: ctx.module.keepsNothing,
   f16: ctx.linkDemand.f16, typedView: ctx.linkDemand.typedView,
   resizable: ctx.features.resizable,
   // the memory and the module's bindings

@@ -115,7 +115,7 @@ test('string build: a module binding appended call after call, among calls that 
   agrees(src, calls)
 })
 
-// A loop that gives each round's memory back (emit/control-flow.js iterationRelease) around a
+// A loop that gives each round's memory back (emit/control-flow.js loopState) around a
 // build made before it. Where the append comes first in a round, the buffer ends the heap the
 // release left and grows where it lies, below the round's mark: the walk from the log keeps it
 // to its end (module/core/reach.js `__reach_in`).

@@ -4,7 +4,8 @@
  * before the loop) cannot restore the heap pointer at its start as a rewind
  * loop does (optimize/loop-rewind.js): what it kept would go with its
  * temporaries. Here the loop keeps what its roots reach, and no more: at the
- * top of an iteration, once the memory above the loop's mark holds twice
+ * top of an iteration, once the memory above the open loop's mark (module/core/reach.js
+ * `__loop_open`) holds twice
  * what the last compaction walked and megabytes besides, the kernel of
  * module/core/compact.js runs with the function's locals as roots beside the
  * module's globals, every local forwarded before the move. `s = x + s` and
@@ -31,8 +32,8 @@
  * they may spell any block's box (ir/tag.js bitLocals). And the receivers the escape log names below
  * the floor (`__gc_begin`): memory older than the loop that a store gave a value
  * of its iterations, which no local may name by the time it walks (a record the
- * loop took the receiver from and deleted; a caller alone holds it). The loop
- * is the log's scope (emit/control-flow.js logScope), and a site whose log
+ * loop took the receiver from and deleted; a caller alone holds it). The open loop
+ * is the log's scope (emit/control-flow.js loopState), and a site whose log
  * cannot name every such receiver declines. Live by a backward pass over
  * the function's structured code, expressions included (a `local.set` kills,
  * a read brings in, a branch brings in what is live past its target, a loop
@@ -58,30 +59,35 @@
  * the slack and half its window (\`__gc_end\`).
  *
  * Placed like the per-iteration rewind: after the lane vectorizer and the
- * loop passes, the loop found in its own function by its label. The marker
- * locals (`$<mark>lrcN`, `$<mark>lrcNth`) carry the mark and the threshold,
- * and a global of the site (`$__g_winN`) the window its last walk computed,
- * which its next entry takes up; link treats the kernels as the protocol's own
- * (optimize/arena-rewind.js). A caller's local across a spliced site names
- * memory below the floor, and reaches above it only through a logged stub.
-
+ * loop passes, the loop found in its own function by its label. The loop's own
+ * local (`due`, emit/control-flow.js loopState) carries where it acts next, its
+ * record the mark and the threshold, and a global of the site (`$__g_winN`) the
+ * window its last walk computed, which its next entry takes up; link treats the
+ * kernels as the protocol's own (optimize/arena-rewind.js). A caller's local across
+ * a spliced site names memory below the floor, and reaches above it only through a
+ * logged stub.
  *
- * A loop whose iterations are released as well (emit/control-flow.js iterationRelease) asks the
- * compaction epoch past one comparison of the heap with its mark, and afresh: the site's kernels
- * are calls a later pass puts in the function, which the effects' solve (optimize/effects.js) takes
- * as `later`, and promoteGlobals asks the function's own row of it, so the epoch is never a local
- * read as the function is entered (it was, and a release after a compaction of the loop's own
- * walked the log the move had emptied and freed what an escape before it had kept,
- * test/iteration-release.js). The escape log names addresses the move changed: the move leaves it
- * full (`__gc_move`), so the frames around the loop, and around a phase's compaction, keep all
- * rather than read an empty log as nothing escaped and release what the move kept (an escape
- * before the loop's last walk, the round that leaves or its end walk, logged nothing after it).
+ * A loop whose iterations are released as well asks its release where it leaves for
+ * the compaction, one comparison a round for both. Its release stands past its test
+ * where the round before may carry its value out of the loop (LOOP.KEEPS): the test asked
+ * again out there says whether this round leaves; where it may not be asked twice the
+ * release stays where it stands, and the round after it leaves for the walk it found due.
+ * A release after a compaction starts at a mark of its own: the epoch the compaction moves
+ * is asked in the kernel, no local of the loop's (it was, and a release after a compaction
+ * of the loop's own walked the log the move had emptied and freed what an escape before
+ * it had kept, test/iteration-release.js). The escape log names addresses the move
+ * changed: the move leaves it full (`__gc_move`), so the frames around the loop, and
+ * around a phase's compaction, keep all rather than read an empty log as nothing escaped
+ * and release what the move kept (an escape before the loop's last walk, the round that
+ * leaves or its end walk, logged nothing after it).
  *
  * @module optimize/loop-compact
  */
 import { T as MARK } from '../ast.js'
+import { DUE, LOOP, LOOP_RECORD } from '../../layout.js'
 import { bitLocals, cloneIR, localsWritten } from '../ir.js'
 import { liveSeq } from './liveness.js'
+import { releaseAt } from './quiet-loops.js'
 import { scalarOp } from './op-sets.js'
 
 const HEADER = new Set(['export', 'param', 'result', 'local'])
@@ -129,13 +135,13 @@ const NONE = new Set()
 
 /**
  * @param funcs  emitted function arrays
- * @param owners Map of function name (`$name`) → { labels: Set of loop labels, raw: [[`$local`, tag, aux]…] }
+ * @param owners Map of function name (`$name`) → { labels: Map of loop label → its state (emit/control-flow.js loopState), raw: [[`$local`, tag, aux]…] }
  * @param facts  the memory (shared, its maximum in pages), the module's globals, the loops that
- *               allocate nothing as optimized (quietOptimizedLoops) and the build's slack in bytes
+ *               allocate nothing as optimized (quietOptimizedLoops)
  * @returns the names of the sites' window globals (i32, the slack to begin with), none where no
  *          compaction went in
  */
-export function insertLoopCompacts(funcs, owners, { shared, memoryMax, globals, quietLoops, compactSlack }) {
+export function insertLoopCompacts(funcs, owners, { shared, memoryMax, globals, quietLoops }) {
   const windows = []
   if (!owners?.size || shared || !globals.has('__heap')) return windows
   // the memory's cap in bytes, as an i32: its declared maximum, else the address space
@@ -190,16 +196,7 @@ export function insertLoopCompacts(funcs, owners, { shared, memoryMax, globals, 
     }
     // what a compaction does, outside the loop: the loop's top tests the
     // heap against the threshold and leaves for it, and re-enters after.
-    // `leaves`, the loop's own exit test where it opens the loop and changes
-    // nothing: past the threshold on the round that is about to leave, the
-    // kernel is asked from the heap's top, which it declines (what the round
-    // leaves is its result; a loop around, or the host past the call, takes
-    // what is garbage of it), where a walk then kept all it saw. A loop with
-    // an end (`ends`) walks that round only where its end would, by
-    // `__gc_end` on the window it has; declined, the threshold passes every
-    // address, so the end that follows does not ask again on a window the
-    // decline made.
-    const compaction = (mark, thresh, win, read, leaves, ends, logged) => {
+    const compaction = (due, win, read, logged) => {
       const marks = [], fwds = []
       const derived = new Set()
       for (const n of read) for (const s of sources.get(n) ?? []) if (f64Set.has(s) || cellSet.has(s)) derived.add(s)
@@ -227,23 +224,14 @@ export function insertLoopCompacts(funcs, owners, { shared, memoryMax, globals, 
         marks.push(['call', '$__gc_cell', ['local.get', name], ['i32.const', wide]])
         fwds.push(['local.set', name, ['call', '$__gc_fwd_raw', ['local.get', name]]])
       }
-      // declined (the kernel has no room, a checkpoint holds parked data, the
-      // stub log overflowed): asked again a slack later, or never past the end
-      const later = ['i32.add', ['global.get', '$__heap'], ['i32.const', compactSlack]]
-      let floor = ['local.get', mark], next = ['select', later, ['i32.const', -1], ['i32.gt_u', later, ['global.get', '$__heap']]]
-      if (leaves) {
-        floor = ['select', ['global.get', '$__heap'], floor, ends
-          ? ['if', ['result', 'i32'], cloneIR(leaves), ['then', ['i32.eqz', ['call', '$__gc_end', ['local.get', mark], ['local.get', thresh]]]], ['else', ['i32.const', 0]]]
-          : cloneIR(leaves)]
-        next = ['select', ['i32.const', -1], next, cloneIR(leaves)]
-      }
-      return ['if', ['call', '$__gc_begin', floor, ['i32.const', logged ? 2 : 1]],
-        ['then', ...marks, ['call', '$__gc_walk'], ...fwds, ['drop', ['call', '$__gc_move']],
-          ['local.set', thresh, ['call', '$__gc_thresh', ['local.get', mark], ['global.get', '$__g_cost'], ['i32.const', cap - 1], ['local.get', thresh]]],
-          ['global.set', win, ['i32.sub', ['local.get', thresh], ['local.get', mark]]]],
-        ['else', ['local.set', thresh, next]]]
+      const record = ['global.get', '$__lrec'], held = ['local.get', due]
+      return [
+        ['if', ['call', '$__gc_begin', ['i32.load', `offset=${LOOP_RECORD.MARK}`, record], ['i32.const', logged ? 2 : 1]],
+          ['then', ...marks, ['call', '$__gc_walk'], ...fwds, ['drop', ['call', '$__gc_move']], ['global.set', win, ['call', '$__loop_paced', ['i32.const', cap - 1]]]],
+          ['else', ['call', '$__loop_later']]],
+        ['local.set', due, ['i32.or', ['i32.and', held, ['i32.const', DUE.ENDED]], ['call', '$__loop_next', record]]]]
     }
-    const locals = [], done = new Set()
+    const done = new Set()
     // the locals live at each site loop's top, before any site reads them
     const liveAt = new Map(), all = new Set([...params, ...f64Locals, ...raws.map(([n]) => n), ...cellSet])
     // A site loop's own test: the first \`br_if\` among its statements that
@@ -280,22 +268,25 @@ export function insertLoopCompacts(funcs, owners, { shared, memoryMax, globals, 
           done.add(loopNode)
           const win = `$__g_win${id}`
           windows.push(win.slice(1))
-          const mark = `$${MARK}lrc${id}`, thresh = `$${MARK}lrc${id}th`, out = `$${MARK}lrc${id}out`, again = `$${MARK}lrc${id}again`, exit = `$${MARK}lrc${id}exit`, ended = `$${MARK}lrc${id}end`, endBlock = `$${MARK}lrc${id}ends`
+          const { due, kind } = own.labels.get(written(loopNode[1])), held = ['local.get', due]
+          const out = `$${MARK}lrc${id}out`, again = `$${MARK}lrc${id}again`, exit = `$${MARK}lrc${id}exit`, endBlock = `$${MARK}lrc${id}ends`
           id++
-          locals.push(['local', mark, 'i32'], ['local', thresh, 'i32'])
-          // The loop keeps no call of the kernel in its body (a call in a loop
+          // The loop keeps no call of a kernel in its body (a call in a loop
           // keeps every load in it from leaving the loop): its top leaves for
-          // the compaction past the threshold, and the loop around re-enters
-          // it at the same iteration after. Its own label stays inside and its
-          // break block, with whatever follows the loop in it, around.
+          // what is due, and the loop around re-enters it at the same iteration
+          // after. Its own label stays inside and its break block, with whatever
+          // follows the loop in it, around.
           //   block $exit
           //     loop $again
-          //       block $out  loop $L  (br_if $out past?) body…  end  (br $exit)  end
-          //       compaction  (br $again)
-          // and with an end, the loop's test leaves for a block in $out that sets
-          // $end, and the compaction runs if the end is worth a walk, then leaves:
-          //       block $out  block $ends  loop $L … (br_if $ends test) …  end  (br $exit)  end  ($end = 1)  end
-          //       (if (!$end || __gc_end) compaction)  (br_if $brk $end)  (br $again)
+          //       block $out  loop $L  (br_if $out past due?) body…  end  (br $exit)  end
+          //       due = __loop_due(due…)  (if due says walk: the compaction)  (br $again)
+          // and with an end, the loop's test leaves for a block in $out: a loop never opened, and
+          // one whose end is not worth a walk (`__gc_end`), leaves at once; the rest go through the
+          // compaction once more, then leave:
+          //       block $out  block $ends  loop $L … (br_if $ends test) …  end  (br $exit)  end
+          //         (br_if $brk never opened, or the end not worth it)  due = ENDED and WALK  end
+          //       (if (due not ENDED) due = __loop_due(due…))  (if due says walk: the compaction)
+          //       (br_if $brk due says ENDED)  (br $again)
           const top = liveAt.get(loopNode) ?? all
           // The loop's end: what it made since its last compaction stays below
           // whatever runs after it, a later loop's floor among them, which never
@@ -313,47 +304,36 @@ export function insertLoopCompacts(funcs, owners, { shared, memoryMax, globals, 
           const sets = past && localsWritten(loopNode)
           const ends = past && [...past].every(x => top.has(x) || !sets.has(x))
           if (ends) {
-            locals.push(['local', ended, 'i32'])
             // the test keeps its shape (a later pass reads a loop's exit as a \`br_if\`), to a block of its own
             loopNode[loopNode.indexOf(test)] = ['br_if', endBlock, test[2]]
           }
-          const leaves = leavingTest(loopNode)
-          loopNode.splice(2, 0, ['br_if', out, ['i32.gt_u', ['global.get', '$__heap'], ['local.get', thresh]]])
-          // (a loop whose iteration stores into heap blocks walks from the escape log too: its scope's, logScope)
-          const walk = compaction(mark, thresh, win, top, leaves, ends, own.logs?.has(written(loopNode[1])))
-          const around = ends
-            ? ['block', exit, ['loop', again,
-              ['block', out, ['block', endBlock, loopNode, ['br', exit]], ['local.set', ended, ['i32.const', 1]]],
-              ['if', ['i32.or', ['i32.eqz', ['local.get', ended]], ['call', '$__gc_end', ['local.get', mark], ['local.get', thresh]]], ['then', walk]],
-              ['br_if', brk[1], ['local.get', ended]],
-              ['br', again]]]
-            : ['block', exit, ['loop', again, ['block', out, loopNode, ['br', exit]], walk, ['br', again]]]
+          // the loop's release (emit/control-flow.js loopState) where it stands, out of the body with the compaction where it may be
+          const at = releaseAt(loopNode)
+          if (at > 0) loopNode.splice(at, 1)
+          const leaves = leavingTest(loopNode), stays = at > 0 && !!(kind & LOOP.KEEPS) && leaves === null
+          // (a release found nowhere goes on where it is, and the site asks none)
+          const act = (hold) => ['local.set', due, ['call', '$__loop_due', held, ['i32.const', (at > 0 ? kind : kind & ~LOOP.RELEASES) | LOOP.COMPACTS], ['global.get', win], hold]]
+          if (stays) loopNode.splice(at, 0, ['if', ['i32.gt_u', ['global.get', '$__heap'], held], ['then', act(['i32.const', 0])]])
+          loopNode.splice(2, 0, ['br_if', out, stays ? ['i32.and', held, ['i32.const', DUE.WALK]] : ['i32.gt_u', ['global.get', '$__heap'], held]])
+          const asked = stays ? null : act(leaves ? cloneIR(leaves) : ['i32.const', 0])
+          // (a loop whose iteration stores into heap blocks walks from the escape log too)
+          const walk = ['if', ['i32.and', held, ['i32.const', DUE.WALK]], ['then', ...compaction(due, win, top, !!(kind & LOOP.LOGS))]]
+          const body = !ends ? [['block', out, loopNode, ['br', exit]], asked, walk]
+            : [['block', out, ['block', endBlock, loopNode, ['br', exit]],
+                ['br_if', brk[1], ['i32.eqz', ['i32.and', held, ['i32.const', DUE.OPEN]]]],
+                ['br_if', brk[1], ['i32.eqz', ['call', '$__gc_end']]],
+                ['local.set', due, ['i32.const', DUE.OPEN | DUE.WALK | DUE.ENDED]]],
+              asked && ['if', ['i32.eqz', ['i32.and', held, ['i32.const', DUE.ENDED]]], ['then', asked]],
+              walk,
+              ['br_if', brk[1], ['i32.and', held, ['i32.const', DUE.ENDED]]]]
+          const around = ['block', exit, ['loop', again, ...body.filter(Boolean), ['br', again]]]
           if (n === loopNode) list[i] = around
           else n.splice(n.indexOf(loopNode), 1, around)
-          // The entry: the mark, and the threshold the site's window past it:
-          // the slack before the site's first walk, which is what the kernel's
-          // rule gives before a walk (the pressure rule's own floor is the same),
-          // then the window its last walk computed (`$__g_win`, a global the
-          // site writes as it walks: the compaction's own state, which no frame
-          // around the loop takes for a value it keeps, optimize/arena-rewind.js
-          // GC_STATE), so a loop entered again goes on at the pace it had and
-          // does not take its first walk again (`__gc_thresh`, a yield of 1 for
-          // a threshold still a slack past the mark). A wrapped sum only asks a
-          // compaction early, which sets the threshold properly. No store here:
-          // a store to a global at the entry cost a parser five percent.
-          const entry = [['local.set', mark, ['global.get', '$__heap']],
-            ['local.set', thresh, ['i32.add', ['local.get', mark], ['global.get', win]]]]
-          if (ends) entry.push(['local.set', ended, ['i32.const', 0]])
-          list.splice(i, 0, ...entry)
-          // past them, at the loop: the walk goes on with the statement after it (a second loop)
-          i += entry.length
         }
         visit(n, 1)
       }
     }
     visit(fn, 1)
-    if (!locals.length) continue
-    fn.splice(body, 0, ...locals)
   }
   return windows
 }

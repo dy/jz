@@ -454,7 +454,7 @@ export function splitFuncs(module, { fnMin = SPLIT_FN, fnTo = Math.min(SPLIT_TO,
 
 /** The compaction's kernels (module/core/compact.js): a loop's compaction site roots its own
  *  function's locals, so the statements around one stay in that function. */
-const COMPACTS = new Set(['$__gc_begin', '$__gc_walk', '$__gc_move', '$__gc_thresh'])
+const COMPACTS = new Set(['$__gc_begin', '$__gc_walk', '$__gc_move', '$__loop_paced'])
 
 /**
  * Each pass of a loop that runs a loop, a function of its own, in a function that runs once

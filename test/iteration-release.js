@@ -1,6 +1,6 @@
 // A loop whose escapes the frame flags gives back each iteration's memory at
-// the next one's start (emit/control-flow.js iterationRelease, module/core/
-// reach.js `__iter_release`): where the flag says no escape reached older
+// the next one's start (emit/control-flow.js loopState, module/core/
+// reach.js `__loop_give`): where the flag says no escape reached older
 // storage the heap goes back to the iteration's mark, else the walk from the
 // log keeps what the escapes reached. A loop storing what an iteration made
 // into a binding declared outside it, or into what such a binding holds,
@@ -12,15 +12,17 @@ import { instantiate } from '../index.js'
 import { levels, onKernel, stressed } from './_matrix.js'
 import { oracle, run, jz, compile, funcWat } from './util.js'
 import parseWat from 'watr/parse'
+import { LOOP } from '../layout.js'
 
+// (a loop opens past a megabyte of its rounds, and at its first round where a compaction's slack is a page: `open`)
 const agree = (src, ns = [1, 7, 200]) => {
-  for (const optimize of levels(0, 2, 3, 'size', 'speed')) {
-    const m = run(src, { optimize }), host = oracle(src)
-    for (const n of ns) is(m.f(n), host.f(n), `${optimize}: f(${n})`)
+  for (const level of levels(0, 2, 3, 'size', 'speed')) for (const open of level ? [false, true] : [false]) {
+    const m = run(src, { optimize: open ? { level, compactSlack: 4096 } : level }), host = oracle(src)
+    for (const n of ns) is(m.f(n), host.f(n), `${level}${open ? ', open' : ''}: f(${n})`)
   }
 }
-// a release, or one that takes the flag over (the function's outermost released loop)
-const releases = (src) => (compile(src, { optimize: 'speed', wat: true }).match(/call \$__iter_(release|take)\b/g) || []).length
+// the loops that release their rounds: the calls past a loop's due whose second argument says so (layout.js LOOP)
+const releases = (src, opts = {}) => [...compile(src, { ...opts, optimize: { level: 'speed', watr: false }, wat: true }).matchAll(/\(call \$__loop_due\s*\(local\.get \S+\)\s*\(i32\.const (\d+)\)/g)].filter(m => m[1] & LOOP.RELEASES).length
 // what the loop kept is read after this overwrites what it gave back
 const CHURN = `const junk = []; for (let k = 0; k < 3000; k++) junk.push([k, k + 1, k + 2])`
 // more than a release takes back at once (control-flow.js RELEASE_BYTES)
@@ -39,7 +41,29 @@ test('iteration release: a parser loop runs in the memory of one parse', () => {
   ok(releases(src) > 0, 'the loop releases its iterations')
   const grown = (n) => { const inst = jz(src, { optimize: 'speed' }), s = inst.exports.make(), at = inst.memory.buffer.byteLength; inst.exports.f(n, s); return inst.memory.buffer.byteLength - at }
   // (under the stress form every round walks, and the walk's scratch above the heap grows the memory)
-  if (!stressed()) is(grown(1000), grown(1), 'a thousand parses grow what one does')
+  if (!stressed()) is(grown(1000), grown(50), 'a thousand parses grow what fifty do')
+})
+
+// A loop that only releases needs the walk (two kilobytes): at the size tier it gives back where a frame reads the flag,
+// and in a module with none it leaves no trace. The clock and the seed make nothing a loop could give back.
+test('iteration release: at the size tier a loop no frame reads for carries no state', () => {
+  const HEADED = `import { log } from 'host'\n` + PARSE
+  const bare = HEADED + `export let main = (n) => { let cs = 0; for (let r = 0; r < n; r++) { const ast = parse('abcdef;gh'); cs = (cs * 31 + hash(ast)) | 0 } log(cs) }`
+  const caught = HEADED + `export let main = (n) => { let cs = 0; for (let r = 0; r < n; r++) { try { const ast = parse('abcdef;gh'); if (r % 5 === 2) throw ast; cs = (cs * 31 + hash(ast)) | 0 } catch (x) { cs = (cs + x.length) | 0 } } log(cs) }`
+  const framed = HEADED + `const g = (n, out) => { let cs = 0; for (let r = 0; r < n; r++) { const ast = parse('abcdef;gh'); if (r === 3) out.v = ast; cs = (cs * 31 + hash(ast)) | 0 } return cs }
+    export let main = (n) => { let cs = 0; for (let r = 0; r < 3; r++) { const out = { v: null }; cs = (cs * 31 + g(n, out) + hash(out.v ?? [])) | 0 } log(cs) }`
+  const clocked = HEADED.replace('import', `import { now } from 'performance'\nimport`) + `export let main = (n) => { let cs = 0; for (let r = 0; r < n; r++) { const t0 = now(); cs = (cs + (now() >= t0 ? r : 0)) | 0 } log(cs) }`
+  for (const [what, src, size, speed] of [['no frame', bare, false, true], ['no frame, a handler', caught, false, true], ['a frame around', framed, true, true], ['a clock alone', clocked, false, false]]) {
+    const out = [], imports = { host: { log: (v) => { out.push(v) } }, performance: { now: () => out.length } }
+    for (const [optimize, state] of [['size', size], ['speed', speed]]) {
+      const opts = { optimize, imports, alloc: false }
+      is(/\$__loop_(due|close|unwind|left)\b/.test(compile(src, { ...opts, wat: true })), state, `${what}, ${optimize}: ${state ? 'a loop of its own' : 'no state'}`)
+      jz(src, opts).exports.main(300)
+    }
+    oracle(src.replace(/import \{ (\w+) \} from '\w+'/g, (_, n) => n === 'log' ? 'const log = (v) => { globalThis.__logged = v }' : 'const now = () => 0')).main(300)
+    is(out, [globalThis.__logged, globalThis.__logged], `${what}: what the host logs`)
+  }
+  delete globalThis.__logged
 })
 
 // The memory a call of `f` grows, on a fresh instance; `host` the functions a declared import takes.
@@ -56,9 +80,13 @@ test('iteration release: a binding the next iteration replaces before reading ca
     export let f = (n, s = make()) => { let ast = null, cs = 0; for (let r = 0; r < n; r++) { ast = parse(s); cs = (cs + hash(ast)) | 0 } ${CHURN}; return cs + hash(ast) + junk.length }`
   agree(src, [1, 7, 40])
   ok(releases(src) > 0, 'the loop releases its iterations')
+  // a test that calls the runtime is not asked twice: the release stays behind it (optimize/loop-compact.js)
+  const called = PARSE + `export let f = (n) => { let s = 'abcdef;gh', ast = null, cs = 0; for (let r = 0.5; r % 1000.5 < n; r++) { ast = parse(s); cs = (cs * 31 + hash(ast)) | 0 } ${CHURN}; return cs + hash(ast) + junk.length }`
+  agree(called, [1, 7, 300])
+  ok(releases(called) > 0, 'the loop behind a called test releases its iterations')
   const grown = (n) => { const inst = jz(src, { optimize: 'speed' }), s = inst.exports.make(), at = inst.memory.buffer.byteLength; inst.exports.f(n, s); return inst.memory.buffer.byteLength - at }
   // (the memory's growth is the policy's: under the stress form every round walks, a thousand parses five minutes)
-  if (!stressed()) for (const n of [50, 1000]) is(grown(n), grown(1), `${n} parses grow what one does, where a compaction lets twice its slack pile up`)
+  if (!stressed()) is(grown(1000), grown(50), 'a thousand parses grow what fifty do, where a compaction lets twice its slack pile up')
   // each a binding an iteration may read, or leave holding the one before, so its loop keeps all
   const keeps = [
     `let prev = null, ast = null; for (let r = 0; r < n; r++) { prev = ast; ast = parse(s) } ${CHURN}; return hash(ast) + (prev ? hash(prev) : 0)`,
@@ -81,28 +109,30 @@ test('iteration release: an escape one iteration made leaves the next ones free 
       return cs }`
   const host = { host: { keep: () => 0 } }
   for (const n of [1, 9, 200]) is(instantiate(new WebAssembly.Module(compile(src, { optimize: 'speed', imports: host })), { imports: host }).exports.f(n), n * 7 + n * (n - 1) / 2, `f(${n})`)
-  ok(/call \$__iter_take\b/.test(compile(src, { optimize: 'speed', wat: true, imports: host })), 'the loop releases its iterations, taking the flag over')
-  // the walk keeps the first iteration, and a release takes back 64 KiB of
-  // iterations together (control-flow.js RELEASE_BYTES): past a few iterations
-  // the memory stops growing. Two iterations stay below that, which a WASI
-  // build's one page, doubling, tells apart where the JS host's 17 do not.
+  ok(releases(src, { imports: host }) > 0, 'the loop releases its iterations')
+  // what the rounds make before the loop opens stays (a megabyte, layout.js LOOP_OPENS; 64 KiB where nothing
+  // compacts), the walk keeps the first iteration, and a release takes back 64 KiB together (RELEASE_BYTES):
+  // past them the memory stops growing
   const grown = grownBy(src, { imports: host }, host)
-  is(grown(200), grown(20), 'two hundred iterations grow what twenty do')
+  is(grown(1000), grown(50), 'a thousand iterations grow what fifty do')
 })
 
-test('iteration release: a released loop inside another takes nothing over, and its escapes reach the outer release', () => {
-  // The outermost released loop of a function takes the flag over at its releases
-  // (module/core/reach.js `__iter_take`); one inside it clears nothing, so neither
-  // its body nor its entry and end, which run in the outer loop's body, hold
-  // any state of the take-over: the perf corpus's slice kernel, whose inner loop
-  // copies `a[o + i]` on a receiver of no known kind (`o + i` may concatenate)
+test('iteration release: a loop inside another keeps a state of its own, and its escapes reach the outer release', () => {
+  // a loop's rounds pay one comparison and hold one local of it, whatever it does past its due (emit/control-flow.js
+  // loopState): the perf corpus's slice kernel, whose inner loop copies `a[o + i]` on a receiver of no known kind
+  // (`o + i` may concatenate), calls no kernel of it but past that test, and closes it past the one of its bit
   const kernel = `export let f = (a, offs, m, n) => { for (let b = 0; b < m; b = b + 1) { const o = offs[b]; for (let i = 0; i < n; i = i + 1) { a[o + i] = a[o + i] } } }`
-  const inLoops = (n, inLoop = false) => !Array.isArray(n) ? inLoop && (n === '$__esc_held' || n === '$__iter_leave')
-    : n.some(c => inLoops(c, inLoop || n[0] === 'loop'))
-  for (const optimize of levels(2, 3, 'speed')) {
-    const wat = compile(kernel, { optimize, wat: true })
-    ok(/call \$__iter_take/.test(wat) && /call \$__iter_release/.test(wat), `${optimize}: the outer loop takes the flag over, the inner one releases`)
-    ok(!inLoops(parseWat(wat)), `${optimize}: no loop holds the take-over's state`)
+  const KERNEL = /^\$__loop_(due|close)$/, bare = []
+  const visit = (n, past) => {
+    if (!Array.isArray(n)) return
+    if (n[0] === 'call' && KERNEL.test(n[1]) && !past) bare.push(n[1])
+    for (let i = 1; i < n.length; i++) visit(n[i], past || n[0] === 'if' && Array.isArray(n[i]) && n[i][0] === 'then' || n[0] === 'loop' && /lrc\d+again$/.test(n[1]))
+  }
+  for (const level of levels(2, 3, 'speed')) {
+    const text = compile(kernel, { optimize: { level, watr: false }, wat: true })
+    ok(text.includes('call $__loop_due') && text.includes('call $__loop_close'), `${level}: the loops give back what they make`)
+    for (const f of parseWat(text)) if (Array.isArray(f) && f[0] === 'func' && !f[1].startsWith('$__')) visit(f, false)
+    is(bare, [], `${level}: every one past a test`)
   }
   // the inner iterations store fresh keys into a parameter's table: the inner
   // releases and the outer one keep them, and the reads after the churn find them
@@ -111,21 +141,16 @@ test('iteration release: a released loop inside another takes nothing over, and 
       const a = [], offs = []
       for (let b = 0; b < m; b++) offs.push(b % 2 ? 'k' + b + '_' : b * n)
       tag(a, offs, m, n)
-      const junk = []; for (let q = 0; q < 40000; q++) junk.push([q, q])
+      const junk = []; for (let q = 0; q < ${stressed() ? 3000 : 40000}; q++) junk.push([q, q])
       let h = 0; for (let b = 1; b < m; b += 2) for (let i = 0; i < n; i += 7) h = (h * 31 + a['k' + b + '_' + i]) | 0
       return h + junk.length + a.length }`
   const host = oracle(src)
   for (const optimize of levels(0, 2, 3, 'size', 'speed')) {
     const m = run(src, { optimize })
-    for (const [b, n] of [[1, 10], [4, 3000], [6, 5000]]) is(m.f(b, n), host.f(b, n), `${optimize}: f(${b}, ${n})`)
+    for (const [b, n] of stressed() ? [[1, 10], [4, 64], [6, 200]] : [[1, 10], [4, 3000], [6, 5000]]) is(m.f(b, n), host.f(b, n), `${optimize}: f(${b}, ${n})`)
   }
-  // where no frame reads the flag (test/perf.js's closure-heavy parser), link drops
-  // its writes and the take-over with them: the release alone stays, and folds away.
-  // A loop whose compaction reads the escape log is a reader (emit/control-flow.js logScope:
-  // its iteration may store into a block older than it, which no local of its may name by
-  // the time it walks). The parser over a parameter of no known kind is one: its
-  // `c.charCodeAt(0)` may run any closure stored under that name. Over a string it calls
-  // nothing that stores into a heap block, and takes nothing over.
+  // a parser made of closures (test/perf.js), over a string and over a parameter of no known kind, whose
+  // `c.charCodeAt(0)` may run any closure stored under that name
   const parser = (input) => `export let f = (text) => {
     const s = ${input}
     let i = 0, n = s.length
@@ -136,8 +161,6 @@ test('iteration release: a released loop inside another takes nothing over, and 
     while (i < n) { let c = next(); if (isDigit(c)) total = total * 10 + (c.charCodeAt(0) - 48) }
     return total
   }`
-  for (const optimize of levels(2, 3, 'speed'))
-    ok(!/\$__(iter_take|esc_held)\b/.test(compile(parser('String(text)'), { optimize, wat: true })), `${optimize}: a loop no reader reaches takes nothing over`)
   for (const input of ['String(text)', 'text']) agree(parser(input), ['a1b22c333 ', '7', ''])
 })
 
@@ -175,7 +198,7 @@ test('iteration release: a loop calling a function of the program stays a loop t
       return report[0] + report[1] + report[2] }`
   agree(src, [1, 8, 3000])
   const grown = grownBy(src)
-  ok(grown(20000) <= 4 * 2 * 20000 * 8, `eleven iterations of 320 KB grow ${grown(20000)} bytes, not eleven times that`)
+  ok(grown(100000) <= 4 * 2 * 100000 * 8, `eleven iterations of 1.6 MB grow ${grown(100000)} bytes, not eleven times that`)
 })
 
 // A decoder made per call, its method filing a cell of its own, and a wrapper that tests
@@ -234,7 +257,7 @@ test('iteration release: a jump of a loop inside the body is that loop\'s, and t
     agree(src, [1, 7])
     if (stressed()) continue
     const grown = grownBy(src)
-    is(grown(1000), grown(10), `${shape}: a thousand decodes grow what ten do`)
+    is(grown(1000), grown(40), `${shape}: a thousand decodes grow what forty do`)
   }
   // a jump that names a label is the labelled loop's, and a `continue` of the loop itself ends
   // its round: the last iteration assigns nothing, and what the one before stored is read after
@@ -325,6 +348,30 @@ test('iteration release: a return, a throw or a branch out of a released loop le
   agree(src)
 })
 
+// What an exception leaves open the handler closes (module/core/reach.js `__loop_unwind`), as the host does
+// for a call of its own that threw inside another (interop.js `leave`): what those loops told of is told to
+// the loops around, whose next release would take what they stored.
+test('iteration release: the loops an exception left open are closed where it is caught', () => {
+  // (under the stress form every round walks what the ones before kept)
+  const ns = stressed() ? [1, 7] : [1, 7, 90]
+  const RISKY = `const risky = (into, s, k) => { for (let i = 0; i < 60; i++) { const ast = parse(s); if (i % 7 === 0) into.push(ast); if (i === k) throw new Error('at ' + i) } return into.length }`
+  agree(PARSE + RISKY + `
+    export let f = (n) => { const s = 'abcdef;gh', kept = [], into = []; let cs = 0
+      for (let r = 0; r < n; r++) { try { cs = (cs + risky(into, s, r % 80)) | 0 } catch (x) { kept.push([r, x.message]) } cs = (cs + hash(parse(s))) | 0 }
+      ${CHURN}; for (const k of kept) cs = (cs + k[0] + k[1].length) | 0; for (const k of into) cs = (cs * 31 + hash(k)) | 0; return cs + kept.length + junk.length }`, ns)
+  const nested = PARSE + `const into = []
+    export const inner = (k) => { for (let i = 0; i < 60; i++) { const ast = parse('abcdef;gh'); if (i % 7 === 0) into.push(ast); if (i === k) throw new Error('at ' + i) } return into.length }
+    export const f = (n) => { const s = 'xyz;', kept = []; let cs = 0
+      for (let r = 0; r < n; r++) { const ast = parse(s); if (r % 3 === 0) kept.push(ast); cs = (cs + again(r % 80) + hash(ast)) | 0 }
+      ${CHURN}; for (const k of kept) cs = (cs * 31 + hash(k)) | 0; for (const k of into) cs = (cs * 31 + hash(k)) | 0; return cs + kept.length + junk.length }`
+  for (const level of levels(0, 2, 3, 'size', 'speed')) for (const open of level ? [false, true] : [false]) {
+    const again = (k) => { try { return m.exports.inner(k) } catch (e) { return e.message.length } }
+    const m = jz(`import { again } from 'host'\n` + nested, { optimize: open ? { level, compactSlack: 4096 } : level, imports: { host: { again } } })
+    const host = oracle(`const again = (k) => { try { return inner(k) } catch (e) { return e.message.length } }\n` + nested)
+    for (const n of ns) is(m.exports.f(n), host.f(n), `${level}${open ? ', open' : ''}: the host's own call, f(${n})`)
+  }
+})
+
 test('iteration release: a release after a compaction of the loop\'s own starts a mark of its own', () => {
   // The loop compacts what it keeps (optimize/loop-compact.js) and releases its
   // iterations: a compaction moves what the escapes before it reached, empties
@@ -376,7 +423,7 @@ test('iteration release: a loop that allocates nothing as emitted carries no com
   const steps = parseWat(text).filter(n => Array.isArray(n) && n[0] === 'func' && /^\$step(\$|$)/.test(n[1]))
   const body = JSON.stringify(steps)
   ok(steps.length > 0 && !/"call","\$__alloc/.test(body), 'the step allocates nothing as emitted')
-  ok(!/"call","\$__(gc_begin|iter_release|iter_take)"|"\$__ibase"|"\$__gc_epoch"/.test(body), 'its loops test neither the compaction\'s threshold nor the release\'s')
+  ok(!/"call","\$__(gc_begin|loop_\w+)"/.test(body), 'its loops test neither the compaction\'s threshold nor the release\'s')
   // and the receiver's forward hop leaves them (optimize/forward-hops.js): a compaction's forward rebound it
   // (every step function's: `find` reads a node's operands, from its second entry)
   const loops = steps.flatMap(f => find(f, n => n[0] === 'loop' && find(n.slice(1), m => m[0] === 'loop').length === 0))
@@ -401,7 +448,7 @@ test('iteration release: a loop whose one allocation is the reset log\'s save ca
   if (onKernel()) return  // the kernel leg's WAT differs; the in-process leg owns the shape
   const text = compile(src, { optimize: { level: 'speed', watr: false }, wat: true })
   const steps = parseWat(text).filter(n => Array.isArray(n) && n[0] === 'func' && /^\$step(\$|$)/.test(n[1]))
-  ok(steps.length > 0 && !/"call","\$__(gc_begin|iter_release|iter_take)"|"\$__ibase"|"\$__gc_epoch"/.test(JSON.stringify(steps)), 'its loops test neither the compaction\'s threshold nor the release\'s')
+  ok(steps.length > 0 && !/"call","\$__(gc_begin|loop_\w+)"/.test(JSON.stringify(steps)), 'its loops test neither the compaction\'s threshold nor the release\'s')
 })
 
 // What a sequence makes ahead of its own throw is made on the way out of the

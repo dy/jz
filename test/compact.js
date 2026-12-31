@@ -486,10 +486,10 @@ console.log(JSON.stringify([exports.f(40000, 8), instance.exports.__g_runs.value
   ok(runs <= 6, `eight entries of the builder walk ${runs} times`)
 })
 
-// What stood before a loop does not keep it from compacting (emit/control-flow.js logScope): it raises
-// the log's floor in line, and sets the flag aside in a record (module/core/reach.js `__log_open`)
-// only where no frame read it, or something handed to the host had it at zero (`taken`: and a release
-// of the loop around took it over). Each loop here walks from the log, and what it found is back as it
+// What stood before a loop does not keep it from compacting (emit/control-flow.js loopState): it sets the
+// flag and its log aside in a record as it opens (module/core/reach.js `__loop_open`), where no frame read
+// it, where something handed to the host had it at zero, or a release of the loop around took it over
+// (`taken`). Each loop here walks from the log, and what it found is back as it
 // ends, by its test or by a throw.
 const FILL = `const fill = (table, n, depth) => { if (depth > 0) return fill(table, n, depth - 1); let s = ''; for (let i = 0; i < n; i++) { s = (i % 10) + s; const o = table.get(i); if (o) { o.v = ['x' + i]; table.delete(i) } } return s.length }
   const table = (os) => { const t = new Map(); for (let i = 0; i < os.length; i++) t.set(i * 7, os[i]); return t }
@@ -520,14 +520,21 @@ test('compact: a loop that walks from the log sets aside what stood before it', 
   }
 })
 
-// A loop that ends soon calls no kernel for its scope: a walk up a list, in a method called often.
-test('compact: a loop asks for a scope of its own only where its compaction would decline', () => {
+// A loop that ends soon opens nothing: walks up a list in a method called often, whose paths are garbage
+// the loop around may take, leave the memory a build whose loops give nothing back leaves.
+test('compact: a loop whose rounds make little keeps no record', () => {
   if (!counted()) return
-  const text = String(compile(`class Node { constructor() { this.up = this } find() { const path = []; let n = this; while (n !== n.up) { path.push(n); n = n.up } for (const p of path) p.up = n; return n } }
-    export const f = (k) => { const all = []; for (let i = 0; i < k; i++) { const n = new Node(); if (i % 5) n.up = all[i - 1]; all.push(n) } let s = 0; for (const n of all) s += all.indexOf(n.find()); return s }`, { optimize: 2, wat: true }))
-  const opens = [...text.matchAll(/\(call \$__log_open\)/g)].map(m => text.slice(0, m.index).replace(/\((local\.set|local\.tee) \$[^\s()]+\s*$/, ''))
-  ok(opens.length > 0, 'a loop walks from the log')
-  ok(opens.every(t => /\(then\s*$/.test(t)), 'every one past a test')
+  const src = `class Node { constructor() { this.up = this } find() { const path = []; let n = this; while (n !== n.up) { path.push(n); n = n.up } for (const p of path) p.up = n; return n } }
+    const all = []
+    export const f = (k) => { for (let i = 0; i < k; i++) { const n = new Node(); if (i % 5) n.up = all[i - 1]; all.push(n) } let s = 0; for (const n of all) s += all.indexOf(n.find()); return s }`
+  const kept = [{}, { loopCompact: false, iterationRelease: false }].map(o => {
+    const { exports, memory } = jz(src, { optimize: { level: 2, ...o } }), host = oracle(src)
+    is(exports.f(500), host.f(500), 'f(500)')
+    const used = memory.used
+    is(exports.f(500), host.f(500), 'f(500) again')
+    return memory.used - used
+  })
+  is(kept[0], kept[1], 'a call leaves what one of a build whose loops give nothing back does')
 })
 
 // A loop's walk empties nothing a frame around it reads: the log of what its
@@ -767,7 +774,7 @@ test('compact: a full stub log declines a compaction above a stub it lost, not e
   const src = `let state = []
     const work = (n) => { state = []; for (let i = 0; i < n; i++) state.push([i, i + 1]); return state.length }
     export const f = (rounds) => { let t = 0; for (let r = 0; r < rounds; r++) t += work(4000) + state[r % 4000][1]; return t }`
-  const want = oracle(src), { exports, memory } = jz(src, { optimize: { compactStubs: 4 } })
+  const want = oracle(src), { exports, memory } = jz(src, { optimize: { compactStubs: 4, compactSlack: 1 << 20 } })
   is(exports.f(300), want.f(300), 'f(300)')
   ok(memory.buffer.byteLength <= 16 * 1024 * 1024, `300 rounds through a log of four stay within 16 MB (${memory.buffer.byteLength >> 10} KB)`)
 })

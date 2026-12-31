@@ -274,7 +274,7 @@ export function releaseSection(root, { releasable, flagged: conditional, rewound
     push(f, set('local.set', '$was', get('global.get', '$__base')))
     if (declared.has('$__root_reset') || declared.has('$__esc_low') || declared.has('$__stubn') || declared.has('$__ibase')) {
       // no frame read the flag: the log of what the escapes write into starts empty, the lowest flag clear,
-      // the stub log empty (module/core/compact.js), no loop's floor raised (module/core/reach.js `__iter_release`)
+      // the stub log empty (module/core/compact.js), no loop's floor raised (module/core/reach.js `__loop_open`)
       const none = node(intern('i32.eq')); push(none, get('local.get', '$was')); push(push(none, node(intern('i32.const'))), num(-1))
       const iff = push(f, node(intern('if'))); push(iff, none)
       const then = push(iff, node(intern('then')))

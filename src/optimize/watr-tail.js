@@ -74,8 +74,8 @@ import { ERR, errorCodeLiteral } from '../../err-codes.js'
 // until late data stripping; inlining would leave untracked raw addresses.
 // The arena rewind's cold paths (optimize/arena-rewind.js): a frame's release
 // and the outermost frame's entry, which every conditional frame would carry,
-// and a loop's release that takes the flag over (module/core/reach.js
-// `__iter_take`), which a loop's cold arm calls once per 64 KiB its iterations made.
+// and what a loop that gives memory back does past its due and as it ends open
+// (module/core/reach.js `__loop_due`, `__loop_close`), once per 64 KiB its rounds made.
 // ToNumber (module/number.js `__to_num`, some 1,200 nodes): spliced into a
 // sole caller it grows the module (4 bytes at size, 12 at speed, in most of
 // the bench cases that link it).
@@ -86,7 +86,7 @@ import { ERR, errorCodeLiteral } from '../../err-codes.js'
 // `new Array(n)` of a program it is the loop the function keeps out of its caller.
 const OUT_OF_LINE = ['$__arr_holes', '$__rem_div', '$__len_tail', '$__length_tail', '$__length.value_tail', '$__typed_idx_tail',
   '$__typed_idx_tagged_tail', '$__arr_typed_set_idx_tail', '$__arr_typed_obj_set_idx_tail', '$__typed_set_idx_tagged_tail',
-  '$__str_eq_tail', '$__rec_set_tail', '$__static_str', '$__frame_give', '$__frame_outer', '$__frame_late', '$__iter_take', '$__log_open', '$__log_close', '$__to_num', '$__ink_note']
+  '$__str_eq_tail', '$__rec_set_tail', '$__static_str', '$__frame_give', '$__frame_outer', '$__frame_late', '$__loop_open', '$__loop_give', '$__loop_next', '$__loop_due', '$__loop_close', '$__loop_unwind', '$__loop_paced', '$__loop_later', '$__to_num', '$__ink_note']
 
 /**
  * Compute the watr optimizer options for a resolved jz `optimize` config (see

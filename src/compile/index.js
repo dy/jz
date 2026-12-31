@@ -410,18 +410,19 @@ export function assemble(ast, profiler) {
     const loops = ctx.plans.rewindLoops = new WeakSet()
     ctx.plans.rewindLoopLabels = null
     const compacts = ctx.plans.compactLoops = new WeakSet()
-    // Those of them whose walk needs the escape log (frame-effects.js logLoops, emit/control-flow.js logScope).
+    // Those of them whose walk needs the escape log (frame-effects.js logLoops, emit/control-flow.js loopState).
     const logged = ctx.plans.logLoops = new WeakSet()
     ctx.plans.compactLoopLabels = null
     ctx.plans.logSites = false
+    ctx.plans.loopReleases = false   // whether a loop releases its rounds (emit/control-flow.js loopState)
     // Loops whose iterations are released by the escape flag and the walk
-    // from its log (emit/control-flow.js iterationRelease): where the walk runs.
+    // from its log (emit/control-flow.js loopState): where the walk runs.
     const releases = ctx.plans.releaseLoops = reachOn() && !ctx.memory.shared && ctx.transform.optimize?.iterationRelease !== false ? new WeakSet() : null
     // Those of them whose release stands after the loop's test: a binding carries the last iteration's value out.
     const afterTest = ctx.plans.releaseAfterTest = new WeakSet()
-    // Whether a handler may catch what a released iteration throws: one reads the flag the frames it
-    // left handed over (emit/statements.js flagCaught), so a release hands over the flag it clears
-    // (module/core/reach.js `__iter_take`).
+    // Whether a handler may catch what a loop's round throws: one reads the lowest flag the frames it left
+    // handed over (emit/statements.js flagCaught), which an open loop keeps for its own rounds
+    // (module/core/reach.js `__loop_open`).
     ctx.plans.catches = !!releases && [ast, ...(ctx.module.moduleInits ?? []), ...ctx.funcs.list.map(f => f.body)]
       .some(r => r != null && some(r, n => n[0] === 'catch' || n[0] === 'finally', { skipArrow: false }))
     let released = false, compacting = false
@@ -493,23 +494,19 @@ export function assemble(ast, profiler) {
     // frame returns (module/core/reach.js): the frame's mark and the heap's
     // top, the bits of the blocks met, the stack's pointer and the memory's
     // end, the highest end reached.
-    for (const g of ['__roots', '__rootn', '__root_hi', '__r_mark', '__r_top', '__r_bits', '__r_sp', '__r_lim', '__r_end']) declGlobal(g, 'i32', 0)
+    for (const g of ['__roots', '__rootn', '__root_hi', '__r_mark', '__r_top', '__r_bits', '__r_sp', '__r_lim', '__r_end', '__r_cost']) declGlobal(g, 'i32', 0)
     declGlobal('__rootl', 'i64', 0)
-    // the lowest receiver the log could not take since the innermost compacting loop's scope
+    // the lowest receiver the log could not take since the innermost loop
     // opened, all ones while it lost none (module/core/reach.js `__root`)
     declGlobal('__root_lost', 'i32', -1)
     // the entries a full log holds, which it takes more of while they are fewer than its count
     declGlobal('__root_held', 'i32', 0)
-    // Below it, while a loop releases its iterations, a receiver is logged
-    // too: the walk from a loop's mark needs every way into what the
-    // iteration made. And the count of compactions, which move what a mark
-    // names and empty the log (module/core/compact.js). And the lowest flag the
-    // releases of the outermost released loop running took over (all ones while
-    // none took anything), which the loop's end puts back (module/core/reach.js
-    // `__iter_take`, `__iter_leave`).
-    // A compacting loop's scope of the log (emit/control-flow.js logScope) raises the same floor and
-    // holds the flag it takes over in the same global.
-    if (released || compacting && reachOn() && compactOn()) { declGlobal('__ibase', 'i32', 0); declGlobal('__gc_epoch', 'i32', 0); declGlobal('__esc_held', 'i32', -1) }
+    // What the loops that give memory back as they run keep (module/core/reach.js `__loop_due`): the
+    // innermost open one's record; the floor below which a receiver is logged too, the walk from a loop's
+    // mark needing every way into what its rounds made; the lowest flag its releases took over (all ones
+    // while none took anything), which its end puts back; the count of compactions, which move what a mark
+    // names.
+    if (released || compacting && reachOn() && compactOn()) { for (const g of ['__lrec', '__ibase', '__gc_epoch']) declGlobal(g, 'i32', 0); declGlobal('__esc_held', 'i32', -1) }
     // The highest address among the keys the tables took as new entries (module/core.js `__ink_note`)
     // since a site last asked: a store whose key may be a string a running call made reads it against
     // `__base` and clears it (emit/dispatch.js keyNoted).

@@ -1224,7 +1224,7 @@ function mayCutIteration(n, own = true) {
  *  statement of the body every iteration runs, before which nothing of the
  *  iteration reads it, the assigned value included. A value the iteration
  *  stores there is dead at the next iteration's start, so the release there
- *  (emit/control-flow.js iterationRelease, placed after the test so the last
+ *  (emit/control-flow.js loopState, placed after the test so the last
  *  iteration's value outlives the loop) may take it. Only where the test
  *  allocates nothing (what it made before that release would go with it) and
  *  no `try` of the function stands around the loop (an exception thrown
@@ -1444,7 +1444,7 @@ function arrowsIn(n, found) {
  * rewind proofs; planning and pre-rewrite analysis need only function facts.
  */
 /** Whether a loop's iterations may be released by the escape flag
- *  (emit/control-flow.js iterationRelease): judged as a frame is, every
+ *  (emit/control-flow.js loopState): judged as a frame is, every
  *  escape of its own is a site of the function's, flagged where it runs. A
  *  store into a binding of the function declared outside the loop, or into
  *  what such a binding holds, is no escape of the frame's, so no flag would
@@ -1584,7 +1584,7 @@ export function transitiveFrameEffects(funcs, roots = null, loops = true) {
       f.allocLoops.add(body)
       // and released at the next one's start by the escape flag where every
       // escape the iteration can run is one of the frame's sites, flagged
-      // where it runs (emit/control-flow.js iterationRelease); after the
+      // where it runs (emit/control-flow.js loopState); after the
       // loop's test where a binding carries what the next iteration replaces
       const it = releasable(o, iteration, body)
       if (it) { f.releaseLoops.add(body); if (it.carriedStores) f.releaseAfterTest.add(body) }
@@ -1594,7 +1594,7 @@ export function transitiveFrameEffects(funcs, roots = null, loops = true) {
   // are where a compile's memory goes
   facts.closureLoops = new Set(); facts.closureAllocLoops = new Set()
   for (const o of closureOwn.values()) for (const { body, own: l } of o.loops ?? []) if (allocating(l)) (rewindable(l) ? facts.closureLoops : facts.closureAllocLoops).add(body)
-  // The compacting loops whose walk needs the escape log (emit/control-flow.js logScope): those whose
+  // The compacting loops whose walk needs the escape log (emit/control-flow.js loopState): those whose
   // iteration, or code it may run, stores into a heap block, which its locals may name no longer by the
   // time it walks. A store into a binding's cell or a module binding writes what the walk's roots name
   // (the cells and the globals, optimize/loop-compact.js); an escape at no site, or code the census

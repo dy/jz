@@ -4,6 +4,7 @@
 // the frame. An escape lowers the escape flag, where it runs, to the address
 // it wrote into, and a frame restores when the flag stands at or above its own
 // mark: what was written into is the frame's own, and goes with it.
+import { LOOP } from '../layout.js'
 import test from 'tst'
 import { is, ok, throws } from 'tst/assert.js'
 import { resetTape, fromWat, toWat } from '../src/ir/tape.js'
@@ -1312,6 +1313,9 @@ const alloc = ['call', '$__alloc', ['i32.const', 8]]
 const garbage = [['drop', alloc], ['i32.const', 0]]
 // The heap pointer: a module without one has no allocator, and the pass rewinds nothing.
 const HEAP = ['global', '$__heap', ['mut', 'i32'], ['i32.const', 1024]]
+// a loop's call past its due (module/core/reach.js `__loop_due`), of one that releases its rounds (layout.js LOOP)
+const DUE = ['call', '$__loop_due', ['i32.const', 0], ['i32.const', LOOP.RELEASES], ['i32.const', 0], ['i32.const', 0]]
+const DUE_FUNC = ['func', '$__loop_due', ...['$due', '$kind', '$win', '$hold'].map(n => ['param', n, 'i32']), ['result', 'i32'], ['local.get', '$due']]
 
 test('arena rewind on the tape: the unsafe set vetoes a candidate and every caller of an unsafe function', () => {
   const m = ['module', HEAP,
@@ -2357,7 +2361,7 @@ test('frame effects: a frame enters where it first has work', () => {
     both: 'top',         // a store in an arm that runs on: the program's, as often as the data has it
     skip: 'top',         // and past a branch
     hang: '0/3/2/1',     // past an arm that throws two barriers' notes and an arm that makes: by the kernel, the later two and the return testing the mark
-    many: 'top',         // a store in a loop
+    many: 'none',        // a store in a loop, all of it kept: the little a call loses is a round's of the loop around
     leaf: '1/0/0/0',     // an arm that returns
     mixed: '1/0/0/0',    // past the entry, the program's place in one arm of two
     wide: 'top',         // the function's last statement too long to copy
@@ -2524,7 +2528,7 @@ test('arena rewind on the tape: a frame with no place of its own takes none', ()
     $direct: [['drop', call('$leaf')], ['drop', alloc], c],
     $byTable: [['drop', ['call_indirect', ['param', 'i32'], ['result', 'i32'], c, ['i32.const', 0]]], c],   // the table holds a function that leaves what it made
     $shown: [['drop', call('$leaf')], c],             // the host's: it releases by the frame
-    $looped: [['drop', ['call', '$__iter_take', ['i32.const', 0]]], ['drop', call('$leaf')], ['call', '$__iter_leave', ['i32.const', 0]], c],   // a released loop's protocol
+    $looped: [['drop', DUE], ['drop', call('$leaf')], ['call', '$__loop_close', c], c],   // a loop that gives memory back: a scope of its own
     $bare: [['drop', alloc], c],                      // no frame, in the table
     $throws: [E, ['if', c, ['then', ['drop', alloc], ['unreachable']]], c],   // makes what it throws, and that alone
     $overThrows: [['drop', call('$throws')], c],
@@ -2538,7 +2542,7 @@ test('arena rewind on the tape: a frame with no place of its own takes none', ()
       ['global', '$__esc', ['mut', 'i32'], ['i32.const', -1]], ['global', '$__base', ['mut', 'i32'], ['i32.const', -1]],
       ['global', '$__tab', ['mut', 'i32'], ['i32.const', 0]],
       ['table', '$t', 2, 'funcref'], ['elem', ['i32.const', 0], 'func', ...table],
-      ['func', '$__iter_take', ['param', '$mark', 'i32'], ['result', 'i32'], ['local.get', '$mark']], ['func', '$__iter_leave', ['param', '$held', 'i32']],
+      DUE_FUNC, ['func', '$__loop_close', ['param', '$due', 'i32']],
       ['func', '$__arr_prop', ['result', 'i32'], alloc], ['func', '$__arr_set_idx_ptr', ['result', 'i32'], alloc],
       ...names.map(n => fn(n, ...FUNCS[n]))]
     const out = onTape(m, root => arenaRewind(root, { rewindable: new Map(frames.map(n => [n, 'i32'])), asked: new Set(['$asks', '$relay']), heapAddr: null,
@@ -2547,7 +2551,7 @@ test('arena rewind on the tape: a frame with no place of its own takes none', ()
     return { framed: (name) => /heap_save/.test(src(out.find(n => n[1] === name))), why }
   }
   const WANT = { $leaf: true, $asks: true, $through: false, $above: false, $round: false, $overAsked: true, $relay: false, $overRelay: false,
-    $noted: true, $direct: true, $byTable: true, $shown: true, $looped: true,
+    $noted: true, $direct: true, $byTable: true, $shown: true, $looped: false,
     $throws: false, $overThrows: false, $caught: true, $byKey: false, $grown: true }
   for (const [tier, opts] of [['', {}], [' at the size tier', { optimize: { rewindGuard: false } }]]) {
     const { framed, why } = run(Object.keys(FUNCS), ['$bare', '$leaf'], opts)
@@ -2591,7 +2595,7 @@ test('arena rewind on the tape: a function that keeps or hands back all it makes
     const names = Object.keys(funcs)
     const m = ['module', HEAP,
       ['global', '$__esc', ['mut', 'i32'], ['i32.const', -1]], ['global', '$__base', ['mut', 'i32'], ['i32.const', -1]], ['global', '$__tab', ['mut', 'i32'], ['i32.const', 0]],
-      ['func', '$__iter_take', ['param', '$mark', 'i32'], ['result', 'i32'], ['local.get', '$mark']],
+      DUE_FUNC,
       ['func', '$plainly', ['param', '$v', 'i32'], ['result', 'i32'], ['local.get', '$v']],
       ['func', '$keeper', ['param', '$to', 'i32'], ['param', '$v', 'i32'], ['result', 'i32'], ['i32.store', ['local.get', '$to'], ['local.get', '$v']], ['i32.const', 0]],
       ['func', '$rarely', ['param', '$to', 'i32'], ['param', '$v', 'i32'], ['result', 'i32'], ['if', ['local.get', '$to'], ['then', ['i32.store', ['local.get', '$to'], ['local.get', '$v']]]], ['i32.const', 0]],
@@ -2603,14 +2607,17 @@ test('arena rewind on the tape: a function that keeps or hands back all it makes
   for (const [tier, opts] of [['', {}], [' at the size tier', { optimize: { rewindGuard: false } }]]) {
     const framed = run(FUNCS, opts)
     for (const name in WANT) is(framed(name), WANT[name], `${name}${tier}`)
-    // Garbage an arm makes: a loop that gives its rounds back frees it where every call is one of its rounds'. The frame around
-    // the loop sets the base its release reads; a call from anywhere else, or a place on every call, and the function has its own.
-    const rare = [E, when(['drop', alloc]), c], take = ['drop', ['call', '$__iter_take', ['i32.const', 0]]]
-    const loop = (...body) => ['loop', '$l', take, ...body, ['br_if', '$l', c]]
+    // Garbage an arm makes: a loop that gives its rounds back frees it where every call is one of its rounds', whatever frame
+    // stands around the loop; a call from anywhere else, or a place on every call, and the function has its own.
+    // At the size tier a loop that only releases is no such loop (arena-rewind.js `idles`): it gives back by a frame around it.
+    const rare = [E, when(['drop', alloc]), c]
+    for (const [does, gives] of [[LOOP.RELEASES | LOOP.COMPACTS, true], [LOOP.RELEASES, !tier]]) {
+    const loop = (...body) => ['loop', '$l', ['drop', DUE.with(3, ['i32.const', does])], ...body, ['br_if', '$l', c]]
     const rounds = run({ $main: [E, loop(['drop', call('$rare')], ['drop', call('$through')], ['drop', call('$always')], ['drop', call('$both')]), ['drop', call('$both')], ['drop', call('$inner')], ['loop', '$k', ['drop', call('$plain')], ['br_if', '$k', c]], c],
       $rare: rare, $through: [['drop', call('$under')], c], $under: rare, $always: [E, ['drop', alloc], c], $both: rare, $plain: rare,
       $inner: [loop(['drop', call('$deep')]), c], $deep: rare }, opts)
-    for (const [name, want] of Object.entries({ $main: true, $rare: false, $through: false, $under: false, $always: true, $both: true, $plain: true, $inner: false, $deep: false })) is(rounds(name), want, `rounds: ${name}${tier}`)
+    for (const [name, want] of Object.entries({ $main: true, $rare: !gives, $through: false, $under: !gives, $always: true, $both: true, $plain: true, $inner: false, $deep: !gives })) is(rounds(name), want, `rounds: ${name}${tier}, the loop's kind ${does}`)
+    }
   }
 })
 
