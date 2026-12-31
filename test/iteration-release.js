@@ -9,7 +9,7 @@
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
 import { instantiate } from '../index.js'
-import { levels, onKernel, stressed } from './_matrix.js'
+import { levels, onKernel, onWasi, stressed } from './_matrix.js'
 import { oracle, run, jz, compile, funcWat } from './util.js'
 import parseWat from 'watr/parse'
 import { LOOP } from '../layout.js'
@@ -47,6 +47,7 @@ test('iteration release: a parser loop runs in the memory of one parse', () => {
 // A loop that only releases needs the walk (two kilobytes): at the size tier it gives back where a frame reads the flag,
 // and in a module with none it leaves no trace. The clock and the seed make nothing a loop could give back.
 test('iteration release: at the size tier a loop no frame reads for carries no state', () => {
+  if (onWasi()) return  // `length` of what a handler caught asks the host
   const HEADED = `import { log } from 'host'\n` + PARSE
   const bare = HEADED + `export let main = (n) => { let cs = 0; for (let r = 0; r < n; r++) { const ast = parse('abcdef;gh'); cs = (cs * 31 + hash(ast)) | 0 } log(cs) }`
   const caught = HEADED + `export let main = (n) => { let cs = 0; for (let r = 0; r < n; r++) { try { const ast = parse('abcdef;gh'); if (r % 5 === 2) throw ast; cs = (cs * 31 + hash(ast)) | 0 } catch (x) { cs = (cs + x.length) | 0 } } log(cs) }`
