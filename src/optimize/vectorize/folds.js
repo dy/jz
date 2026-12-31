@@ -8,12 +8,13 @@
 //
 // `foldsOf` reads the folds off the flat pass (flat.js): what a statement makes of the local's running value,
 // as the terms it takes in there. superword.js strips them.
-import { nodeEqual, walkAst } from '../../ast.js'
-import { isLocalGet } from './addr-model.js'
+import { nodeEqual, nodeKey, walkAst } from '../../ast.js'
+import { memop } from '../address.js'
+import { isLocalGet, laneAccess } from './addr-model.js'
 import { matchCanonSelect } from './idioms.js'
 import { STORE_OPS, LOAD_OPS } from './lane-tables.js'
-import { isArr } from './node-utils.js'
-import { COMPARE, FLIP, bare, choiceOf } from './values.js'
+import { isArr, looped } from './node-utils.js'
+import { COMPARE, FLIP, bare, choiceOf, hulled } from './values.js'
 import { ATOM, atomNanHex } from '../../../layout.js'
 
 const HOLE_NAN = atomNanHex(ATOM.UNDEF)
@@ -39,6 +40,59 @@ const number = (n) => {
     : isArr(t) && t[0] === 'f64.ne' && nodeEqual(t[1], t[2]) ? t[1] : null
   return of && nodeEqual(x, of) ? number(x) : n
 }
+
+/**
+ * The flat pass `list` with each element it folds into in place (`v[i] += a[j]`, over `j`) held in a local: one no
+ * pass moves (`moves`, the locals the loop writes), read by every pass before the pass stores it. `{ list, loads,
+ * stores, names }`: the locals set from memory ahead of the strips and stored past them, or null for none. The strips
+ * then touch it at neither end of a pass, so none of the loop's other accesses may be of it, over all it runs: what
+ * alias.js gateStrips asks of a store that stays in one place. A store some passes alone make (`if (a[j] > v[i]) v[i] =
+ * a[j]`) is made past the strips whatever they found, of an element every pass reads; not where the memory is `shared`.
+ * `from`: the accesses each of the list's stands for.
+ */
+export function cellsOf(list, moves, types, fresh, from, shared) {
+  // the locals a pass sets once, first thing it does, to what no pass moves
+  const still = new Map(), sets = new Map()
+  for (const s of list) walkAst(s, { enter: n => { if (n[0] === 'local.set') sets.set(n[1], (sets.get(n[1]) ?? 0) + 1) } })
+  const stays = (n) => !isArr(n) || !LOAD_OPS[n[0]] && n[0] !== 'call' && (n[0] === 'local.get' ? still.has(n[1]) || !moves(n[1]) && !sets.has(n[1]) : n.every(stays))
+  for (const s of list) if (s[0] === 'local.set' && sets.get(s[1]) === 1 && laneAccess(list, s[1], null) === 'write' && stays(s[2])) still.set(s[1], s[2])
+  const open = (n) => !isArr(n) ? n : n[0] === 'local.get' && still.has(n[1]) ? open(still.get(n[1])) : n.map(open)
+  const loads = [], stores = [], names = new Set()
+  const places = new Map()
+  for (const s of list) walkAst(s, { enter: n => {
+    const T = /^(i32|i64|f32|f64)\.store$/.exec(n[0])?.[1], m = T && memop(n)
+    if (!m || !stays(m.addr)) return
+    const addr = open(m.addr), key = nodeKey([m.off, addr])
+    if (!places.has(key)) places.set(key, { T, off: m.off, addr })
+  } })
+  for (const { T, off, addr } of places.values()) {
+    const name = `$__cell${fresh.next++}`
+    let whole = true
+    const held = (n) => {
+      if (!isArr(n)) return n
+      const out = n.map(held), m = (LOAD_OPS[n[0]] || STORE_OPS[n[0]]) && memop(n)
+      if (m && m.off === off && stays(m.addr) && nodeEqual(open(m.addr), addr)) {
+        if (n[0] !== `${T}.${m.store ? 'store' : 'load'}`) whole = false
+        return m.store ? ['local.set', name, out[m.ai + 1]] : ['local.get', name]
+      }
+      if (out.every((c, i) => c === n[i])) return n
+      if (from.has(n)) from.set(out, from.get(n))
+      return n[0] === 'loop' ? looped(n, out) : hulled(n, out)
+    }
+    const next = list.map(held)
+    if (!whole || !next.some(s => surely(s, name, shared)) || laneAccess(next, name, null) !== 'read') continue
+    list = next
+    types.set(name, T)
+    names.add(name)
+    const at = off ? [`offset=${off}`, addr] : [addr]
+    loads.push(['local.set', name, [`${T}.load`, ...at]])
+    stores.push([`${T}.store`, ...at, ['local.get', name]])
+  }
+  return names.size ? { list, loads, stores, names } : null
+}
+// Whether every pass that runs the statement `n` reads the local `name` or writes it (`stores`: writes it), in no arm.
+const surely = (n, name, stores) => isArr(n) && ((n[0] === 'local.set' || !stores && n[0] === 'local.get') && n[1] === name ||
+  n[0] !== 'then' && n[0] !== 'else' && n[0] !== 'loop' && n.some(c => surely(c, name, stores)))
 
 /**
  * The folds of the flat pass `list` over the locals `carried` from pass to pass: `{ folds, terms, held }`.

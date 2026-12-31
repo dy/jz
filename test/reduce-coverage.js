@@ -3,7 +3,7 @@
 //
 // A reduction is one loop-carried value fed by each element: a sum, a count, an extreme. Each of
 // FORMS writes one (the sum by its spellings, taken from its accumulator, of a neighbour, under a
-// condition, two in a loop, through a callback), over each of KINDS, the arrays a program holds:
+// condition, two in a loop, through a callback, kept in an array's element), over each of KINDS, the arrays a program holds:
 // a plain array of fractions, a plain array of integers, a Float64Array, an Int32Array, a
 // Uint8Array. At level 2 and at 'speed' a program's mark is V where its kernel adds a vector load
 // to the module (the same program with an empty kernel the measure), `.` where it adds none, `!`
@@ -57,6 +57,8 @@ const FORMS = {
   'sum of squares': `let s = 0; ${UP} s += a[i] * a[i]; return s`,
   'sum of magnitudes': `let s = 0; ${UP} s += Math.abs(a[i]); return s`,
   'sum and sum of squares': `let s = 0, t = 0; ${UP} { s += a[i]; t += a[i] * a[i] } return s * 3 + t`,
+  'sum in an element': `const t = new Float64Array(2); ${UP} t[1] += a[i]; return t[0] + t[1]`,
+  'max in an element by a test': `const t = new Float64Array(2); ${UP} if (a[i] > t[1]) t[1] = a[i]; return t[1]`,
   'sum where': `let s = 0; ${UP} if (a[i] > 1) s += a[i]; return s`,
   'count where': `let n = 0; ${UP} if (a[i] > 1) n++; return n`,
   'max': `let m = -Infinity; ${UP} m = Math.max(m, a[i]); return m`,

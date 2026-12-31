@@ -15,6 +15,8 @@
   "sum of squares": {"2":".V.VV","speed":"VVVVV"},
   "sum of magnitudes": {"2":".V.VV","speed":"VVVVV"},
   "sum and sum of squares": {"2":".V.VV","speed":"VVVVV"},
+  "sum in an element": {"2":".V.VV","speed":"VVVVV"},
+  "max in an element by a test": {"2":"...VV","speed":"VVVVV"},
   "sum where": {"2":"...VV","speed":"VVVVV"},
   "count where": {"2":"VVVVV","speed":"VVVVV"},
   "max": {"2":"VVVVV","speed":"VVVVV"},

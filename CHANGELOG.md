@@ -25,6 +25,7 @@
 - In a program whose prototypes are values, a member is looked up in the object and up its prototypes by one function of the module: a method of a prototype is called in 36 ns where it took 164, and `new C()` takes 0.4 µs where it took 2.2.
 - A `,`, `?:`, `&&` or `||` whose value nobody reads compiles as the statements it stands for: a minified loop is the code of the one written out.
 - Loops that sum, multiply, count or take an extreme run in lanes in more shapes: beside the stores of the same loop, several at once over arrays of different kinds, under conditions, read back to front, through indices, or inside a nested `forEach`; and the short end of a row runs in lanes too.
+- A sum or an extreme kept in an element of a typed array (`v[i] += a[j] * b[j]`, `if (a[j] > v[i]) v[i] = a[j]`) runs in lanes: a matrix by a formula times a vector in 2.2 ms where it took 7.4 (M4 Max).
 - A loop that copies or clears up to 16 elements of a typed array takes 0.26 to 0.79 of its time on an EPYC 9V74 and 9V45: it was a call of `memory.copy` or `memory.fill` at every length, and is one from 512 bytes (256 for bytes cleared).
 - A row of a plain array shifted in place (`a[i] = a[i + 1]`, `a[i] = a[i - 1]` counting down) runs in lanes from 24 elements: 0.35 to 0.52 of the time at 64 to 256 (M4 Max).
 - A store to a `const` is refused wherever it stands: in a function declared above it, by a pattern, in a loop's head, after an `await` or a `yield`. Those were kept without a word.

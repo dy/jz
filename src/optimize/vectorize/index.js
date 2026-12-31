@@ -100,7 +100,8 @@ function storesApart(node, iv) {
 //   multiAcc, relaxedFloat, relaxedSimd, whyNot, pureFuncMap;
 // and the facts of the compile it reads: `links` (each emitted loop's block → what the
 // emitter proved of it, src/ir/control.js), `typedView` (a typed view of another's
-// buffer exists, which the store pairing does not model), `settled` (whether no code
+// buffer exists, which the store pairing does not model), `shared` (another thread may write the
+// memory: a store some passes make is made by those alone), `settled` (whether no code
 // writes a global after start, optimize/globals.js settledGlobal), `fresh` (the globals each of
 // which holds a typed array of its own, compile/plan/literals.js), `warn` (the advisory sink)
 // and `verdicts`, where a warnings sink asks: each source loop's verdict by its body's position
@@ -109,7 +110,7 @@ function storesApart(node, iv) {
 export function vectorizeLaneLocal(fn, opts = {}) {
   const { multiAcc = false, relaxedFloat = false, relaxedSimd = false, whyNot = false,
     pureFuncMap = null, slp = false, crPow = false,
-    pairIterations = false, unrollTrips = false, links = null, typedView = false, warn = null, settled = null, fresh = null, verdicts = null } = opts
+    pairIterations = false, unrollTrips = false, links = null, typedView = false, shared = false, warn = null, settled = null, fresh = null, verdicts = null } = opts
   if (!isArr(fn) || fn[0] !== 'func') return
   const bodyStart = findBodyStart(fn)
   if (bodyStart < 0) return
@@ -361,7 +362,7 @@ export function vectorizeLaneLocal(fn, opts = {}) {
         }
         return null
       }
-      const map = (over) => tryMap(over, fnLocals, freshIdRef, { pure: pureFuncMap, consts: constLocals, singles: () => singles ??= singleLocals(fn), count: () => countOf(desc, bl, here), wide: multiAcc, trips, starts })
+      const map = (over) => tryMap(over, fnLocals, freshIdRef, { pure: pureFuncMap, consts: constLocals, singles: () => singles ??= singleLocals(fn), count: () => countOf(desc, bl, here), wide: multiAcc, trips, starts, shared })
       take('tryMap', of(map(getBlRun())))
       // One bulk move of the loop's elements: of every run, or of one long enough for it, a shorter one the lanes' just
       // taken (the speed tier's, `beside`) or the loop's. (`n`: how many it moves, where its start and its end are constants.)

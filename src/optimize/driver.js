@@ -89,7 +89,7 @@ export const RUN = [
       crPow: cfg.crPow === true,
       pairIterations: cfg.pairIterations === true,
       unrollTrips: cfg.unrollTrips === true,
-      links: facts.loweringLinks, typedView: !!facts.typedView, warn: facts.warn, verdicts: facts.loopVerdicts,
+      links: facts.loweringLinks, typedView: !!facts.typedView, shared: !!facts.shared, warn: facts.warn, verdicts: facts.loopVerdicts,
       // (or one this function sets nowhere, nor what it calls: a copy of it equals it throughout too)
       settled: (g) => settledGlobal(g, facts) || typeof fn[1] === 'string' && facts.effects?.sets(fn[1], g) === false, fresh: facts.freshTypedGlobals ?? null,
     }) && typeof fn[1] === 'string') facts.vectorized?.add(fn[1])

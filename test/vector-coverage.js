@@ -1,6 +1,6 @@
 // Vector coverage gate: which of the alias battery's loops a lift takes, as a table that only grows.
 //
-// Each loop reads and writes arrays that may be one array: the 28 kernels `(d, s, n)` of
+// Each loop reads and writes arrays that may be one array: the 32 kernels `(d, s, n)` of
 // test/_vector-alias.js over five element types, `d` and `s` two views of one buffer made three
 // ways. At level 2 and at 'speed' a program's mark is V where its kernel adds a v128 instruction
 // to the module (the same program with an empty kernel the measure), c where it adds a bulk copy

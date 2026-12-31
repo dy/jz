@@ -26,5 +26,9 @@
   "fill": {"2":"VVVVVVVVVVVVVVV","speed":"VVVVVVVVVVVVVVV"},
   "wrap": {"2":"VVVVVVVVVVVVVVV","speed":"VVVVVVVVVVVVVVV"},
   "tenth": {"2":"VVVVVVVVVVVVVVV","speed":"VVVVVVVVVVVVVVV"},
-  "third": {"2":"VVVVVVVVVVVVVVV","speed":"VVVVVVVVVVVVVVV"}
+  "third": {"2":"VVVVVVVVVVVVVVV","speed":"VVVVVVVVVVVVVVV"},
+  "into": {"2":"------VVV------","speed":"VVV---VVV------"},
+  "intoTwo": {"2":"------VVV------","speed":"VVV---VVV------"},
+  "intoMost": {"2":"------VVV------","speed":"VVV---VVV------"},
+  "intoBeside": {"2":"------VVV------","speed":"VVV---VVV------"}
 }

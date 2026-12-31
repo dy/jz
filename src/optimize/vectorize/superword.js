@@ -35,7 +35,7 @@ import { ASIDE, BITS, BRIEF, GROWS, PACK, REORDER, SHORT, UNZIP, bounds, farArm,
 import { flatten } from './flat.js'
 import { askingOf, partings } from './idle.js'
 import { branches, hasLoop, nestOf, setsIn, strays } from './nest.js'
-import { NEUTRAL, foldsOf, neutral } from './folds.js'
+import { NEUTRAL, cellsOf, foldsOf, neutral } from './folds.js'
 import { matchCanonSelect, matchMagnitude } from './idioms.js'
 import { LOAD_OPS, PPC_CALL2, STORE_OPS } from './lane-tables.js'
 import { rerolled } from './reroll.js'
@@ -2312,7 +2312,7 @@ const standing = (bl) => {
  * a value every pass sets, which the loop as written lands, the last pass left to it. `trips`: the most
  * passes an entry runs, where that is known. `starts(name)`: the constant a local holds as the loop is entered, or null.
  */
-export function tryMap(loop, fnLocals, fresh, { pure = null, consts = null, singles = () => NONE, count = undefined, wide = false, trips = null, starts = () => null } = {}) {
+export function tryMap(loop, fnLocals, fresh, { pure = null, consts = null, singles = () => NONE, count = undefined, wide = false, trips = null, starts = () => null, shared = false } = {}) {
   if (!loop || loop.hasGlobalSet || !steady(loop.bound, loop.writes)) return null
   // (a local the loop writes with another and as it, read as that one)
   const twins = joined(loop), [ahead, bl] = standing(twins?.bl ?? loop)
@@ -2323,6 +2323,12 @@ export function tryMap(loop, fnLocals, fresh, { pure = null, consts = null, sing
   const own = { loop, bl, twins: twins?.pairs ?? [], ahead, list, types, from, fresh, fnLocals, consts, singles, count, wide, trips, starts, moves: (name) => name === bl.incVar || !!bl.ivs?.some(k => k.name === name) }
   const nest = branches(list) ? nestOf(list, own.moves, types, fresh) : null
   if (hasLoop(list)) return nest ? lifted(own, nest) : refusedFor('nest')
+  // (an element every pass folds into, held in a local through the strips)
+  const cells = cellsOf(list, name => own.moves(name) || bl.writes.has(name), types, fresh, from, shared)
+  if (cells) {
+    const held = lifted({ ...own, bl: { ...bl, writes: new Set([...bl.writes, ...cells.names]) }, list: cells.list, ahead: [...ahead, ...cells.loads], past: cells.stores }, null)
+    if (held) return { ...held, newLocalDecls: [...held.newLocalDecls, ...[...cells.names].map(name => ['local', name, types.get(name)])] }
+  }
   return (nest?.forks.size ? lifted(own, nest) : null) ?? lifted(own, null)
 }
 /** The one strip of the pass `list` of a loop of `m` passes over the local `lane`, a line of statements read as one
@@ -2364,7 +2370,7 @@ const opens = (s, at, bl, cap, atEntry, tests = []) => {
 }
 /** The lift tryMap returns of its flat pass, what its passes share told by `nest`, `tail` run pass by pass past the lanes (tailOf). */
 function lifted(own, nest, tail = NONE) {
-  const { loop, bl, twins, ahead, list: pass, types, from, fresh, fnLocals, consts, singles, count, wide, trips, starts, moves } = own
+  const { loop, bl, twins, ahead, past: after = [], list: pass, types, from, fresh, fnLocals, consts, singles, count, wide, trips, starts, moves } = own
   const list = tail.size ? pass.filter(s => !tail.has(s)) : pass, shared = nest?.shared ?? NONE, at = placesOf(list, localsOf(list, bl, shared), bl, nest)
   if (!at) return null
   // The lift with more of the pass past the lanes: the statements `more`, what sets the locals `names`
@@ -2446,7 +2452,8 @@ function lifted(own, nest, tail = NONE) {
   }
   // (every element read back to front, and nothing but folds that take them in any order)
   if (!stores && !serial && !tail.size && [...at.places.values()].every(p => p.kind === 'back' || p.kind === 'still') && [...at.places.values()].some(p => p.kind === 'back')) ways[0].mirrored = true
-  const paysOff = ({ N, s, cost, aside }) => (s.ordered ? isLighter : tail.size ? isWorthTail : isProfitable)(pass, s.body, N, by, worthOf(s), aside) && (!short || isWorthRun(pass, cost, by))
+  // (the element a strip reads and stores again, and the test it stands behind, are an entry's cost: lighter alone does not pay it)
+  const paysOff = ({ N, s, cost, aside }) => (s.ordered && !after.length ? isLighter : tail.size ? isWorthTail : isProfitable)(pass, s.body, N, by, worthOf(s), aside) && (!short || isWorthRun(pass, cost, by))
   const gathers = [...at.places.values()].some(p => p.kind === 'each')
   let best = null
   const tried = new Map()
@@ -2494,7 +2501,7 @@ function lifted(own, nest, tail = NONE) {
       ...ivs.map(({ name, step }) => ['local.set', name, ['i32.add', get(name), laneStep(step, N)]]),
       ['local.set', iv, ['i32.add', get(iv), i32(N)]]], bl.dir)
     decls.push(['local', limit, 'i32'], ...s.decls)
-    const strips = [...ahead.map(cloneNode), ...s.init, strip, ...s.land, ...twins.map(([b, a]) => ['local.set', b, get(a)])], tests = [...s.exactly].map(exact)
+    const strips = [...ahead.map(cloneNode), ...s.init, strip, ...s.land, ...after.map(cloneNode), ...twins.map(([b, a]) => ['local.set', b, get(a)])], tests = [...s.exactly].map(exact)
     for (const [b, a] of twins) if (starts(a) == null || !Object.is(starts(a), starts(b))) tests.push(sameBits(types.get(a), get(a), get(b)))
     opens(s, at, bl, cap, atEntry, tests)
     if (aside) {

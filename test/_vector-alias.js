@@ -41,6 +41,10 @@ export const KERN = {
   wrap: 'for (let i = 0; i < n; i++) d[i] = s[(i + 1) % n] + 1; return 0',
   tenth: 'for (let i = 0; i < n; i++) d[i] = s[i] * 0.1 + s[i]; return 0',
   third: 'for (let i = 0; i < n; i++) d[i] = s[i] / 3; return 0',
+  into: 'for (let i = 0; i < n; i++) d[2] += s[i]; return 0',
+  intoTwo: 'for (let i = 0; i < n; i++) { d[2] += s[i]; d[0] -= s[i] } return 0',
+  intoMost: 'for (let i = 0; i < n; i++) if (s[i] > d[2]) d[2] = s[i]; return 0',
+  intoBeside: 'for (let i = 0; i < n; i++) { d[i] = s[i] + 1; s[2] += d[i] } return 0',
 }
 // how the two views of one buffer are made (BASE the first element of `d`)
 export const VIEW = {
