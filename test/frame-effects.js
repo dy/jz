@@ -2199,9 +2199,10 @@ test('frame effects: the reset takes back a field stored again in a later round'
 // an arm past which only the function's tail runs (the arm runs a copy and leaves by it); no test stands anywhere.
 // The runtime's place, one in an arm that does nothing of the program's (an operation's slow path, a barrier's note
 // of a store outside it), enters in its arm by the kernel's call, and a return the paths meet ahead of tests the
-// mark. The frame keeps its top where the program's arm runs on into more of the body (a store it wrote and the
-// note at its head are the program's), where a place runs on every call, stands in a loop or under a handler, and
-// at the size tier.
+// mark. Where the program's arm runs on into more of the body (a store it wrote and the
+// note at its head are the program's), or a place stands in a loop or under a handler, the entry goes ahead of the
+// innermost statement every such path runs through: past an early return, or at the frame's top where nothing
+// leaves ahead of it. The frame keeps its top where a place runs on every call, and at the size tier.
 const LATE = `class Cell { constructor(v) { this.v = v; this.next = null } }
   const bag = { head: null, n: 0, sum: 0, last: null, items: [] }
   let kept = [], views = []
@@ -2298,6 +2299,20 @@ const LATE = `class Cell { constructor(v) { this.v = v; this.next = null } }
     try { if (i % 13 === 0) throw new RangeError('thirteen'); b.sum += risky(i) } catch (e) { b.n += e.message.length }
     return b.sum
   }
+  // past an early return, an arm that runs on into more than a tail, and a loop with such an arm
+  function turn(b, i) {
+    if (i % 4 === 0) return b.sum
+    let s = i
+    if (i % 3 === 0) { const c = new Cell(i); if (i % 2 === 0) { c.next = b.head; b.head = c } s += c.v }
+    for (let k = 0; k < i % 5; k++) s += k
+    return s + b.n
+  }
+  function spin(b, i) {
+    if (i % 4 === 0) return b.n
+    let s = i
+    for (let k = 0; k < i % 7; k++) { if (k % 3 === 1) { const c = new Cell(k), t = new Float64Array(k + 1); t[0] = k; if (i % 2 === 0) { c.next = b.head; b.head = c } s += t[0] + t.length } s += k }
+    return s + b.sum
+  }
   // a place under a handler
   const risky = (i) => { if (i % 11 === 0) throw new Error('eleven'); return i }
   function tried(b, i) {
@@ -2327,13 +2342,14 @@ const LATE = `class Cell { constructor(v) { this.v = v; this.next = null } }
       }
       if (i % 50 === 0) { list = new Link(i, list); s = (s + pair(list, some)) | 0 }
       if (i % 9 === 0) s = (s + note(bag, i) + loop(bag, i % 13) + chain(bag, i % 17) + far(bag, i) + rows(bag, i) + tried(bag, i) + via(bag, i)) | 0
+      if (i % 11 < 5) s = (s + turn(bag, i) + spin(bag, i)) | 0
     }
     return s + walk(bag)
   }
   // the receiver told with no test around it, in a function the host calls
   export let keep = (n) => { views.push(new Float64Array(n)); return views.length }
   // (a second site each: a function called from one place is written into it)
-  export let once = (i) => hang(bag, bag.items[i % 3], i) + step(bag, i) + link(bag, i) + add(bag, i) + note(bag, i) + loop(bag, i) + chain(bag, i) + far(bag, i) + rows(bag, i) + pair(list, some) + check(bag, i) + tried(bag, i) + via(bag, i) + strict(bag, i) + both(bag, i) + skip(bag, i) + many(bag, i) + leaf(bag, i) + mixed(bag, i) + wide(bag, i) + caught(bag, i)`
+  export let once = (i) => hang(bag, bag.items[i % 3], i) + step(bag, i) + link(bag, i) + add(bag, i) + note(bag, i) + loop(bag, i) + chain(bag, i) + far(bag, i) + rows(bag, i) + pair(list, some) + check(bag, i) + tried(bag, i) + via(bag, i) + turn(bag, i) + spin(bag, i) + strict(bag, i) + both(bag, i) + skip(bag, i) + many(bag, i) + leaf(bag, i) + mixed(bag, i) + wide(bag, i) + caught(bag, i)`
 // How a function's frame enters: 'none' with no flag to read, 'top', or the count of its entries written in line,
 // of the kernel's calls, of the entries behind the mark's test and of the returns that test the mark.
 const lateEntry = (text, name) => {
@@ -2351,7 +2367,7 @@ test('frame effects: a frame enters where it first has work', () => {
     add: 'top',          // a place on every call, past a store in an arm
     link: 'top',         // the program's arm runs on into more of the body
     note: 'top',         // so does one whose first place is its store's note
-    loop: 'top',         // a loop whose iterations are released
+    loop: 'top',         // a loop whose iterations are released: every call runs one of its two copies
     chain: 'top',        // a place in a loop
     far: '1/0/0/0',      // the body past an early return, a loop after the entry
     pair: '1/0/0/0',     // the body's first place inside an expression
@@ -2368,6 +2384,8 @@ test('frame effects: a frame enters where it first has work', () => {
     wide: 'top',         // the function's last statement too long to copy
     caught: 'top',       // an arm that throws under the function's own handler
     tried: 'top',        // a place under a handler
+    turn: '1/0/0/0',     // past an early return, ahead of an arm that runs on
+    spin: '1/0/0/0',     // and ahead of a loop with one
     keep: 'top',         // the receiver told on every call, ahead of the value
   }
   // (pair's last call a call: as rounds of a loop, optimize/recursion-loops.js, its places are one frame's)
@@ -2444,6 +2462,60 @@ test('frame effects: a frame the host calls enters late, keeps what it stored an
   ok(/^0\/\d+\/\d+\/1$/.test(lateEntry(text, 'arm')), 'and one in the arms a number of any kind sends it to')
 })
 
+// Past an early return, a place in a `try`: the entry stands ahead of the mark the `try` saves, not between it and the
+// handler, whose catch puts the mark back. There the frame the host called lost its own, and a cell made past the
+// catch and kept went with the frame.
+const LATE_CAUGHT = `class Cell { constructor(v) { this.v = v; this.next = null } }
+  const bag = { head: null, last: null, sum: 0 }
+  const risky = (i) => { if (i % 3 === 0) throw new Error('three'); return i }
+  function held(b, i) {
+    if (i % 4 === 0) return b.sum
+    let s = 0
+    try { const t = new Float64Array(i % 5 + 1); t[0] = i; s += t[0] + t.length + risky(i) } catch (e) { s += e.message.length }
+    const c = new Cell(i); c.next = b.head; b.head = c
+    for (let k = 0; k < i % 3; k++) s += k * i
+    return s + c.v
+  }
+  function ends(b, i) {
+    if (i % 4 === 0) return b.sum
+    let s = 0
+    for (let k = 0; k < 2; k++) {
+      try { const t = new Float64Array(i % 5 + 1); t[0] = i; s += t[0] + t.length; if (i % 5 === 0) continue; s += risky(i + k) } catch (e) { const d = new Cell(-i); d.next = b.last; b.last = d; s += e.message.length } finally { s += new Float64Array(i % 7 + 1).length }
+      const c = new Cell(i + k); c.next = b.head; b.head = c
+    }
+    return s + b.head.v
+  }
+  const walk = (c) => { let s = 0; for (let k = 0; c !== null && k < 100000; c = c.next, k++) s = (s * 31 + c.v) | 0; return s }
+  export let run = (n) => { let s = 0; for (let i = 1; i <= n; i++) { s = (s + held(bag, i)) | 0; if (i % 2) s = (s + ends(bag, i)) | 0 } return s + walk(bag.head) + walk(bag.last) }
+  export let holds = (i) => {
+    if (i % 4 === 0) return bag.sum
+    let s = 0
+    try { const t = new Float64Array(i % 5 + 1); t[0] = i; s += t[0] + t.length + risky(i) } catch (e) { s += i }
+    const c = new Cell(i); c.next = bag.head; bag.head = c
+    s += new Float64Array(i % 3 + 1).length
+    return s + c.v
+  }
+  export let end = (i) => {
+    if (i % 4 === 0) return bag.sum
+    let s = 0
+    try { try { const t = new Float64Array(i % 5 + 1); t[0] = i; s += t[0] + t.length + risky(i) } finally { s += new Float64Array(i % 7 + 1).length } } catch (e) { const d = new Cell(-i); d.next = bag.last; bag.last = d }
+    const c = new Cell(i); c.next = bag.head; bag.head = c
+    s += new Float64Array(i % 3 + 1).length
+    return s + bag.head.v
+  }
+  export let sum = () => walk(bag.head) + walk(bag.last)
+  export let once = (i) => held(bag, i) + ends(bag, i) + walk(bag.head) + walk(bag.last)`
+test('frame effects: a frame entered ahead of a try keeps what it stored past the catch', () => {
+  if (onKernel()) return
+  const ask = (m) => {
+    const got = []
+    for (let i = 1; i < 60; i++) got.push(m.holds(i), m.end(i), m.sum())
+    return [...got, m.run(500), m.once(9), m.once(10), m.run(77), m.sum()]
+  }
+  const want = ask(oracle(LATE_CAUGHT))
+  for (const optimize of levels(0, 1, 2, 3, 'size', 'speed')) is(ask(jz(LATE_CAUGHT, { optimize }).exports), want, `as Node's at ${optimize}`)
+})
+
 // The same rule on functions written by hand, the tape pass alone: each a conditional frame of two parameters.
 test('arena rewind on the tape: where a conditional frame enters', () => {
   const c = ['local.get', '$c'], d = ['local.get', '$d']
@@ -2470,8 +2542,8 @@ test('arena rewind on the tape: where a conditional frame enters', () => {
     ['the runtime\'s arm, then one that traps', [['if', c, ['then', G, N]], S, ['if', d, ['then', ['drop', alloc], ['unreachable']]], more, zero], '0/1/0/1'],
     ['the runtime\'s arm, then a place on every call', [['if', c, ['then', N]], S, ['drop', alloc], zero], 'top'],
     ['each arm of two the runtime\'s inside the program\'s arm, its place after', [['if', c, ['then', ['if', d, ['then', G], ['else', N]], S, ['drop', alloc]]], more, zero], 'top'],
-    ['an arm of the runtime\'s and one of the program\'s: entered either way', [['if', c, ['then', G], ['else', ...P]], more, zero], '1/1/0/0'],
-    ['each arm of two the runtime\'s, then the program\'s place: entered by then', [['if', c, ['then', G], ['else', N]], S, ['drop', alloc], more, zero], '0/2/0/0'],
+    ['an arm of the runtime\'s and one of the program\'s: entered either way, once ahead of both', [['if', c, ['then', G], ['else', ...P]], more, zero], 'top'],
+    ['each arm of two the runtime\'s, then the program\'s place: entered by then, once ahead of both', [['if', c, ['then', G], ['else', N]], S, ['drop', alloc], more, zero], 'top'],
     ['the program\'s store in an arm that runs on, the note at its head and a helper\'s call ahead', [['if', c, ['then', G, ...E]], more, zero], 'top'],
     ['the program\'s store in an arm the function\'s tail follows', [['if', c, ['then', G, ...E]], work, zero], '1/0/0/0'],
     ['an allocation alone in an arm that runs on: the program\'s', [['if', c, ['then', ['drop', alloc]]], ['if', d, ['then', N]], S, more, zero], 'top'],
@@ -2479,7 +2551,7 @@ test('arena rewind on the tape: where a conditional frame enters', () => {
     ['a helper\'s call beside a store to memory in one arm: the program\'s', [['if', c, ['then', G, ['i32.store', ['i32.const', 64], d]]], ['if', d, ['then', N]], S, more, zero], 'top'],
     ['past the entry, the program\'s place in one arm of two', [['if', c, ['then', ret(1)]], ...E, ['if', d, ['then', ['drop', alloc]], ['else', work]], more, zero], '1/0/0/0'],
     ['a branch past the runtime\'s arm', [['block', '$b', ['br_if', '$b', c], ['if', d, ['then', G, N]], S], more, zero], '0/1/0/1'],
-    ['a branch past two arms of the runtime\'s: entered or not where the block ends', [['block', '$b', ['br_if', '$b', c], ['if', d, ['then', G], ['else', N]], S], more, zero], '0/2/0/1'],
+    ['a branch past two arms of the runtime\'s: entered once ahead of both, or not, where the block ends', [['block', '$b', ['br_if', '$b', c], ['if', d, ['then', G], ['else', N]], S], more, zero], '1/0/0/1'],
     ['a branch past the program\'s store', [['block', '$b', ['br_if', '$b', c], G, ...E], more, zero], 'top'],
     ['past the entry, the program\'s place in one arm of two, the tail after', [['if', c, ['then', ret(1)]], ...E, ['if', d, ['then', ['drop', alloc]], ['else', work]], zero], '1/0/0/0', 1],
     ['a loop that passes the program\'s place on a turn, left ahead of it on a later one', [['block', '$b', ['br_if', '$b', c], ['if', d, ['then', G], ['else', N]], S, ['loop', '$l', ['br_if', '$b', d], ['drop', alloc], work, ['br', '$l']]], more, zero], 'top'],
@@ -2492,7 +2564,7 @@ test('arena rewind on the tape: where a conditional frame enters', () => {
     ['global', '$__esc', ['mut', 'i32'], ['i32.const', -1]], ['global', '$__base', ['mut', 'i32'], ['i32.const', -1]],
     ['global', '$__tab', ['mut', 'i32'], ['i32.const', 0]],
     ['func', '$__grow', ['result', 'i32'], alloc],
-    ['func', '$f', ['param', '$c', 'i32'], ['param', '$d', 'i32'], ['result', 'i32'], ...body]]
+    ['func', '$f', ['param', '$c', 'i32'], ['param', '$d', 'i32'], ['result', 'i32'], ['local', '$b0', 'i32'], ['local', '$b1', 'i32'], ...body]]
   const entry = (f) => {
     const s = src(f), count = (re) => (s.match(re) ?? []).length
     if (!/esc_save/.test(s)) return 'none'
@@ -2508,6 +2580,51 @@ test('arena rewind on the tape: where a conditional frame enters', () => {
     is(entry(f), want, what)
     if (returns !== undefined) is((src(f).match(/\["return"/g) ?? []).length, returns, `${what}: no copy of the tail where the paths may meet`)
     is(entry(run(body, { optimize: { rewindGuard: false } })), want === 'none' ? 'none' : 'top', `${what}, at the size tier`)
+  }
+  // Past a way out, a place whose own entry would meet a path that has not entered: the entry goes ahead of the
+  // innermost statement both paths run through. `path`: the statements the entry stands in, by their place in each
+  // sequence, the headers counted out.
+  const early = ['if', c, ['then', ret(1)]], P1 = ['if', d, ['then', ...P]]
+  const OUTWARD = [
+    ['an arm that runs on into more of the body', [early, work, P1, more, zero], '2'],
+    ['a branch past the program\'s place', [early, ['block', '$b', ['br_if', '$b', d], ...P], more, zero], '1'],
+    ['a block a value leaves early', [early, ['local.set', '$d', ['block', '$b', ['result', 'i32'], ['drop', ['br_if', '$b', zero, d]], ...P, ['i32.const', 2]]], more, zero], '1'],
+    ['an arm in a loop', [early, work, ['loop', '$l', P1, work, ['br_if', '$l', d]], zero], '2'],
+    ['a loop in a loop', [early, ['loop', '$k', work, ['loop', '$l', P1, work, ['br_if', '$l', d]], ['br_if', '$k', d]], zero], '1'],
+    ['a way out in the loop alone', [['loop', '$l', early, P1, work, ['br_if', '$l', d]], zero], 'top'],
+    ['a place under a handler', [early, ['block', '$h', ['try_table', ['catch_all', '$h'], ...P]], more, zero], '1/0'],
+    // (what a `try` writes: the mark saved ahead of its handler, and put back by the catch)
+    ['a place under a handler that puts a mark back', [early, ['block', '$o', ['local.set', '$b0', ['global.get', '$__base']],
+      ['block', '$h', ['try_table', ['catch_all', '$h'], ...P], ['br', '$o']], ['global.set', '$__base', ['local.get', '$b0']], work], more, zero], '1/0'],
+    ['the same with its block gone', [early, ['local.set', '$b0', ['global.get', '$__base']],
+      ['block', '$h', ['try_table', ['catch_all', '$h'], ...P], ret(2)], ['global.set', '$__base', ['local.get', '$b0']], work, more, zero], '1'],
+    ['an arm past the catch that puts it back', [early, ['local.set', '$b0', ['global.get', '$__base']],
+      ['block', '$h', ['try_table', ['catch_all', '$h'], work], ret(2)], ['global.set', '$__base', ['local.get', '$b0']], P1, more, zero], '4'],
+    ['a handler in a handler, each with its mark', [early, ['local.set', '$b0', ['global.get', '$__base']],
+      ['block', '$h', ['try_table', ['catch_all', '$h'], ['local.set', '$b1', ['global.get', '$__base']],
+        ['block', '$g', ['try_table', ['catch_all', '$g'], ...P], ret(3)], ['global.set', '$__base', ['local.get', '$b1']]], ret(2)], ['global.set', '$__base', ['local.get', '$b0']], work, more, zero], '1'],
+    ['a mark put back that no statement saves', [early, ['block', '$h', ['try_table', ['catch_all', '$h'], ...P], ret(2)], ['global.set', '$__base', ['local.get', '$b0']], more, zero], 'top'],
+    ['two ways out, the arm between them', [early, P1, ['if', d, ['then', ret(2)]], more, zero], '1'],
+    ['an arm of an arm, more after the inner one', [['if', c, ['then', ['if', d, ['then', ret(1)]], P1, work, ret(3)]], more, zero], '0/1/1'],
+    ['the runtime\'s arm ahead of the program\'s', [early, ['if', d, ['then', G, N]], S, P1, more, zero], '1/1/2 3'],   // (the kernel's entry: the flag, the base, the mark)
+  ]
+  // Every path through a statement enters: once ahead of it, not in each of its arms.
+  OUTWARD.push(
+    ['each arm of two the program\'s', [early, work, ['if', d, ['then', ...P], ['else', work, ...P]], more, zero], '2'],
+    ['an arm that returns, the other running on', [early, ['if', d, ['then', ...P, ret(2)], ['else', ...P]], more, zero], '1'],
+    ['two arms the program\'s, a way out ahead of one', [early, ['if', d, ['then', ...P, ret(2)], ['else', ['if', c, ['then', ret(3)]], ...P]], more, zero], '1/1/0 1/2/1'],
+    ['a block a path leaves for the statement after', [early, ['block', '$b', ['if', d, ['then', ['block', '$i', ['br_if', '$b', c], ...P, ret(2)]]], ...P, ret(3)], more, zero], '1/0/1/0/1 1/1'],
+  )
+  const headers = new Set(['param', 'result', 'local'])
+  const paths = (seq, at = []) => seq.filter(n => Array.isArray(n) && !headers.has(n[0])).flatMap((n, i) => {
+    const s = src(n), here = [...at, i]
+    if (/^\["local\.set","\$[^"]*heap_save0"/.test(s) || /^\["if",\["i32\.eqz",\["local\.get","\$[^"]*heap_save0"/.test(s)) return [here.join('/')]
+    return /heap_save0",\["global/.test(s) || /heap_save0",\["call/.test(s) ? paths(n.slice(1), here) : []
+  })
+  for (const [what, body, want] of OUTWARD) {
+    const f = run(body)
+    is(entry(f) === 'top' ? 'top' : paths(f.slice(2)).join(' '), want, `past a way out, ${what}`)
+    is(entry(run(body, { optimize: { rewindGuard: false } })), 'top', `past a way out, ${what}, at the size tier`)
   }
 })
 
