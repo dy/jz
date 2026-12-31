@@ -10,6 +10,10 @@ import { touched } from './touched.mjs'
 const file = process.argv[2]
 if (!file) { console.error('usage: run-jz-host.mjs <case.wasm>'); process.exit(2) }
 
+// JZ_BENCH_ROUNDS=1: the pages of memory written by each reading of the clock, a round's two
+// (scripts/heldout.mjs rounds). A run of its own: the readings are inside what is timed.
+const rounds = process.env.JZ_BENCH_ROUNDS ? [] : null
+let memory = null
 const module = await WebAssembly.compile(fs.readFileSync(file))
 const imports = {
   env: {
@@ -17,7 +21,7 @@ const imports = {
       console.log(`median_us=${medianUs} checksum=${checksum >>> 0} samples=${samples} stages=${stages} runs=${runs}`)
     },
   },
-  performance: { now: () => performance.now() },
+  performance: { now: () => { if (rounds && memory) rounds.push(touched(memory) / 65536); return performance.now() } },
 }
 
 // Absent graph modules still answer undefined. Runtime imports are wired by
@@ -28,7 +32,6 @@ for (const { module: m, name, kind } of WebAssembly.Module.imports(module)) {
   ;(imports[m] ??= {})[name] = () => undefined
 }
 // a pass is a fresh instance of the one compiled module: its code stays, its memory starts over
-let memory = null
 await passes(() => {
   const { exports, instance } = instantiate(module, { imports })
   if (typeof exports.main !== 'function') {
@@ -40,3 +43,4 @@ await passes(() => {
 })
 // JZ_BENCH_MEMORY=1: the bytes of memory the last pass wrote (scripts/bench-bytes.mjs)
 if (process.env.JZ_BENCH_MEMORY && memory) console.log(`memory=${touched(memory)}`)
+if (rounds) console.log(`rounds=${rounds.filter((_, i) => i % 2 === 1).join(',')}`)

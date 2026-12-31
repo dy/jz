@@ -15,6 +15,8 @@
 //               V8 passes the set's own check ('ok', or why not)
 //   rows        { lane: row } for every lane of LANES, a failure a row (RESULTS)
 //   paired      the paired rounds' ratios, as bench.mjs writes them
+//   jzPages     the 64 KB pages jz's lane has written after each timed round (from 2026-12-31;
+//               absent where it answered none): a row's memKb beside it is one pass's peak RSS
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'

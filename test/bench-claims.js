@@ -32,6 +32,7 @@ import { PORFFOR_RELEASE, PORFFOR_REV, porfforEvidenceMatches, porfforFloor } fr
 import { MEMORY_CASES, memoryFloor } from './_memory-floor.js'
 import { baseOf, CLAIM_CLASSES, CLAIM_EXCEPTIONS, CLAIM_RIVALS, CLAIM_UNMET, claimOf, CONTESTED_FLOOR, contenders, exceptionsOf, FAST_RIVALS, JIT_RIVALS, LANE_CMDS, LANE_FLAGS, laneAnswers, PARITY_EXEMPT, RIVAL_ROWS, SOURCE_SCOPE, unmetOf, WASM_BAND_TOL } from '../bench/claims.mjs'
 import { appendEntries, chainProblems, contactProblems, entryProblems, heldoutFigures, LANES, MANIFEST, RECORD, registrationProblem, registrationProblems, rowOf } from '../bench/heldout/lane.mjs'
+import { compileJzAt } from '../bench/_lib/compile.js'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 // The named rivals of the claim. Unlike test/bench.js's availability-filtered
@@ -949,6 +950,7 @@ test('heldout: the record job appends each run to main\'s record, chained, and l
     const benchOf = ps => JSON.stringify({ meta: { commit: registered.slice(0, 9), date: '2026-11-15 05:00 UTC', host: { platform: 'linux', arch: 'x64', cpu: 'fixture' }, versions: { node: 'v24.11.1', jz: '1.0.3' } },
       cases: Object.fromEntries(ps.map(p => [p.id, { ref: 1, targets: FIXTURE_RUN[p.id] ?? {} }])) })
     writeFileSync(bench, benchOf(measured))
+    writeFileSync(join(cases, 'rounds.json'), JSON.stringify({ 'fx-clbg-bitmap': [3, 5, 7, 9, 11] }))
     const publish = () => spawnSync(process.execPath, [join(work, 'scripts/heldout.mjs'), 'record', cases, bench, `--manifest=${FIXTURE}`, '--publish'], { cwd: work, encoding: 'utf8', env })
     const onMain = () => JSON.parse(execFileSync('git', ['--git-dir', origin, 'show', 'main:bench/heldout.json'], { encoding: 'utf8' })).entries
     const r = publish()
@@ -958,6 +960,7 @@ test('heldout: the record job appends each run to main\'s record, chained, and l
     ok(r.stdout.includes('fx-clbg-sloppy: registered, not measured: a script of sloppy mode') && r.stdout.includes('fx-clbg-forks: registered, not measured: it forks'), `which the run names, with why:\n${r.stdout}`)
     ok(first.every(e => e.contact === 'first' && e.registered === registered && e.compiler === registered), 'each a first contact of the compiler it was registered under')
     is(chainProblems(first).join('\n'), '', 'chained')
+    is(first.filter(e => e.jzPages).map(e => `${e.program} ${e.jzPages}`).join(), 'fx-clbg-bitmap 3,5,7,9,11', 'jz\'s pages after each round beside the rows of a program that has them')
     ok(!existsSync(join(work, 'bench/heldout.json')) && git(work, 'rev-parse', 'HEAD') === registered, 'the checkout stays as it was')
     const again = publish()
     is(again.status, 0, again.stdout + again.stderr)
@@ -974,6 +977,31 @@ test('heldout: the record job appends each run to main\'s record, chained, and l
     const stale = spawnSync(process.execPath, [join(work, 'scripts/heldout.mjs'), 'registered', cases, `--manifest=${FIXTURE}`], { cwd: work, encoding: 'utf8', env })
     is(stale.status, 1, stale.stdout + stale.stderr)
     ok(measured.every(p => stale.stdout.includes(`refused: ${p.id}:`)) && !/refused: fx-clbg-(sloppy|forks)/.test(stale.stdout), `every program measured is refused, no program marked not measured:\n${stale.stdout}`)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('heldout: the pages jz has written after each round tell what a round leaves from what it takes', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jz-heldout-rounds-'))
+  try {
+    // five timed rounds of 200,000 numbers each (1.6 MB, 24.4 pages of 64 KB), kept in a list or let go
+    const program = keep => `const kept = []
+      const round = (r) => { const a = []; for (let i = 0; i < 200000; i++) a.push(i * 1.5 + r); ${keep ? 'kept.push(a); ' : ''}return a[r] }
+      export const main = () => { let s = 0; for (let r = 0; r < 5; r++) { const t = performance.now(); s += round(r); if (performance.now() < t) s++ } return s + kept.length }`
+    const programs = { keeps: program(true), leaves: program(false), fails: 'export const main = () => { throw new Error("no") }' }
+    for (const [id, src] of Object.entries(programs)) {
+      const js = join(dir, 'build', id, `${id}.js`)
+      mkdirSync(dirname(js), { recursive: true })
+      writeFileSync(js, src)
+      writeFileSync(js.replace('.js', '-host.wasm'), compileJzAt({ id, js }, { level: 'speed' }))
+    }
+    mkdirSync(join(dir, 'cases'))
+    writeFileSync(join(dir, 'cases/index.json'), JSON.stringify({ programs: [...Object.keys(programs), 'unbuilt'].map(id => ({ id, driver: 'd' })) }))
+    const r = heldoutCli('rounds', join(dir, 'cases'), join(dir, 'build'))
+    is(r.status, 0, r.stdout + r.stderr)
+    const { keeps, leaves, ...none } = JSON.parse(readFileSync(join(dir, 'cases/rounds.json'), 'utf8'))
+    is([keeps.length, leaves.length, Object.keys(none).length], [5, 5, 0], 'a figure a round, none of a program that fails or was not built')
+    ok(keeps[4] - keeps[0] >= 4 * 24, `four rounds more keep four lists more: ${keeps}`)
+    ok(leaves[4] - leaves[1] < 5, `what it lets go stands still: ${leaves}`)
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 

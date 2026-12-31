@@ -11,6 +11,9 @@
 //                                                      manifest marks notMeasured does
 //   node scripts/heldout.mjs registered <cases>        exit 1 when a program not yet measured was registered under
 //                                                      a compiler that has changed since (a contact run refuses it)
+//   node scripts/heldout.mjs rounds <cases> <build>    the pages of memory jz has written after each timed round, of the
+//                                                      wasm bench.mjs measured; <cases>/rounds.json holds them (a leak
+//                                                      a round and one round's peak are one figure in the row's RSS)
 //   node scripts/heldout.mjs record <cases> <bench.json>   append each program's entry to the record (the workflow's
 //                                                      record job alone, on the latest main: --publish commits it)
 //
@@ -22,7 +25,7 @@
 // The workflow is the only writer of the record and the only place a program is fetched:
 // no step here is run by hand on a program of a set (the manifest's header says why).
 import { execFileSync, spawnSync } from 'node:child_process'
-import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -311,10 +314,24 @@ function registered(out) {
   return problems.length
 }
 
+// ── rounds: what jz's memory has grown to after each timed round, nothing of the program's kept ──
+function rounds(out, build) {
+  const index = readJson(join(out, 'index.json'), null) ?? die(`${out}: no index.json`), pages = {}
+  for (const p of index.programs.filter(p => p.driver && !p.notMeasured)) {
+    const wasm = join(build, p.id, `${p.id}-host.wasm`)
+    const r = !existsSync(wasm) ? null : spawnSync(process.execPath, [join(ROOT, 'bench/_lib/run-jz-host.mjs'), wasm],
+      { cwd: ROOT, encoding: 'utf8', timeout: 600_000, killSignal: 'SIGKILL', maxBuffer: 1 << 28, env: { ...process.env, JZ_BENCH_PASSES: 'first', JZ_BENCH_ROUNDS: '1' } })
+    const m = r?.status === 0 ? /^rounds=(\d+(?:,\d+)*)$/m.exec(r.stdout) : null
+    if (m) pages[p.id] = m[1].split(',').map(Number)
+    say(`${p.id}: ${m ? `${m[1]} pages after each round` : r ? 'no reading' : 'no wasm of jz\'s'}`)
+  }
+  writeFileSync(join(out, 'rounds.json'), JSON.stringify(pages, null, 2) + '\n')
+}
+
 // ── record ──
 function entriesFor(out, benchPath, record) {
   const index = readJson(join(out, 'index.json'), null) ?? die(`${out}: no index.json`)
-  const checks = readJson(join(out, 'check.json'), {})
+  const checks = readJson(join(out, 'check.json'), {}), pages = readJson(join(out, 'rounds.json'), {})
   const bench = JSON.parse(readFileSync(benchPath, 'utf8'))
   const compiler = execFileSync('git', ['rev-parse', bench.meta.commit], { cwd: ROOT, encoding: 'utf8' }).trim()
   const v = bench.meta.versions ?? {}
@@ -349,7 +366,7 @@ function entriesFor(out, benchPath, record) {
       ...(!seen.has(p.id) && reg.problem && { refused: reg.problem }),
       contact: seen.has(p.id) ? 'tuned' : 'first', run,
       oracle: { checksum: c?.ref ?? null, check },
-      rows, ...(c?.paired && { paired: c.paired }),
+      rows, ...(c?.paired && { paired: c.paired }), ...(pages[p.id] && { jzPages: pages[p.id] }),
     }
   })
 }
@@ -398,11 +415,12 @@ function publish(out, benchPath) {
   die(`${RECORD} not published: 3 push attempts rejected`)
 }
 
-const usage = 'usage: heldout.mjs fetch <dir> | generate <dir> <cases> | check <cases> <dir> | registered <cases> | record <cases> <bench.json> [--publish]'
+const usage = 'usage: heldout.mjs fetch <dir> | generate <dir> <cases> | check <cases> <dir> | registered <cases> | rounds <cases> <build> | record <cases> <bench.json> [--publish]'
 if (cmd === 'fetch' && args[0]) await fetchSets(resolve(args[0]))
 // (the fetched files by their real path: esbuild names a file by it, relative to the set's root)
 else if (cmd === 'generate' && args[1]) await generate(realpathSync(resolve(args[0])), resolve(args[1]))
 else if (cmd === 'check' && args[1]) process.exit(checkPrograms(resolve(args[0]), resolve(args[1])) ? 1 : 0)
 else if (cmd === 'registered' && args[0]) process.exit(registered(resolve(args[0])) ? 1 : 0)
+else if (cmd === 'rounds' && args[1]) rounds(resolve(args[0]), resolve(args[1]))
 else if (cmd === 'record' && args[1]) rest.includes('--publish') ? publish(resolve(args[0]), resolve(args[1])) : recordRun(resolve(args[0]), resolve(args[1]))
 else die(usage)

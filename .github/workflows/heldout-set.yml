@@ -129,6 +129,11 @@ jobs:
           JZ_BENCH_ORACLE: source
           JZ_BENCH_BUILD_DIR: ${{ runner.temp }}/heldout/build
         run: node bench/bench.mjs --targets=jz,jz-exact,v8,deno,bun,jsc,porf-native --paired=6 --no-web --json="$RUNNER_TEMP/heldout/bench.json"
+      # A figure beside the rows: where it fails, the measurement above stands without it.
+      - name: jz's memory after each round
+        if: steps.draw.outputs.go == 'true' && inputs.mode == 'contact'
+        continue-on-error: true
+        run: node scripts/heldout.mjs rounds "$RUNNER_TEMP/heldout/cases" "$RUNNER_TEMP/heldout/build"
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && steps.draw.outputs.go == 'true' }}
         with:
@@ -136,5 +141,6 @@ jobs:
           path: |
             ${{ runner.temp }}/heldout/cases/index.json
             ${{ runner.temp }}/heldout/cases/check.json
+            ${{ runner.temp }}/heldout/cases/rounds.json
             ${{ runner.temp }}/heldout/bench.json
           if-no-files-found: ignore
