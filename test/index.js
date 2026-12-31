@@ -352,6 +352,7 @@ const TESTS = [
   'vector-legality',
   'loop-forms',
   'loop-heads',
+  'loop-writes',
   'vector-dependence',
   'boxed-counters-population',
   'rules-population',
