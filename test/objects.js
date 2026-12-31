@@ -1510,6 +1510,31 @@ test('Object.entries: runtime dispatch — non-object receiver returns empty', (
   is(f(42), 0)
 })
 
+// `propertyIsEnumerable` (ECMA-262 20.1.3.4): an own key that a listing gives, called on the object or lent by its
+// prototype, by a name that holds it (as object-assign has it) or off a literal, on every kind of receiver.
+test('propertyIsEnumerable: own keys a listing gives, whoever lends the method', () => {
+  const src = `const lent = Object.prototype.propertyIsEnumerable, proto = Object.prototype, held = proto.propertyIsEnumerable, off = {}.propertyIsEnumerable
+    class A { #p = 1; constructor() { this.x = 1 } get y() { return this.#p } m() { return 1 } }
+    const ask = (o, k) => o.propertyIsEnumerable(k)
+    const say = (l) => l.map((b) => b ? 1 : 0).join('')
+    export let f = (k) => {
+      const o = { q: 1, 5: 2, get g() { return 3 }, u: undefined }, s = Symbol('t'), e = new Error('x'), h = (a) => a, xs = [1, 2], a = new A, u8 = new Uint8Array(3)
+      o[k + 'z'] = 1; o[s] = 2; e.code = 1; h.x = 1
+      const gone = { a: 1, b: 2 }; delete gone[k === 'q' ? 'a' : 'b']
+      return [
+        say([o.propertyIsEnumerable('q'), o.propertyIsEnumerable(k), o.propertyIsEnumerable(k + 'z'), o.propertyIsEnumerable('no'), o.propertyIsEnumerable(5), o.propertyIsEnumerable('5'), o.propertyIsEnumerable('g'), o.propertyIsEnumerable('u'), o.propertyIsEnumerable(s), o.propertyIsEnumerable(Symbol('t')), o.propertyIsEnumerable('toString'), o.propertyIsEnumerable()]),
+        say([Object.prototype.propertyIsEnumerable.call(o, k), lent.call(o, k), held.call(xs, 0), held.call(xs, 'length'), off.call(o, 'no'), {}.propertyIsEnumerable.call(o, 'q')]),
+        say([e.propertyIsEnumerable('message'), e.propertyIsEnumerable('code'), h.propertyIsEnumerable('x'), h.propertyIsEnumerable('name'), h.propertyIsEnumerable('length'), xs.propertyIsEnumerable(1), xs.propertyIsEnumerable(2), a.propertyIsEnumerable('x'), a.propertyIsEnumerable('y'), a.propertyIsEnumerable('m'), a.propertyIsEnumerable('#p'), u8.propertyIsEnumerable(1), u8.propertyIsEnumerable('length'), 'abc'.propertyIsEnumerable(1), 'abc'.propertyIsEnumerable('length')]),
+        say([ask(o, 'q'), ask(xs, 'length'), ask(5, 'a'), ask('ab', 0), ask(new Map, 'size'), ask(h, 'x'), ask(h, 'name'), ask(gone, 'a'), ask(gone, 'b')]),
+      ].join() }
+    export let own = () => { const o = { propertyIsEnumerable(k) { return k + 1 } }; return o.propertyIsEnumerable(6) }
+    export let none = (o) => { try { return ask(o === 1 ? null : { a: 1 }, 'a') ? 'has' : 'no' } catch (e) { return e instanceof TypeError ? 'TypeError' : 'another' } }`
+  for (const optimize of levels(0, 2, 3, 'size', 'speed')) {
+    const e = jz(src, { optimize }).exports, js = oracle(src)
+    is([e.f('q'), e.f('w'), e.own(), e.none(1), e.none(2)], [js.f('q'), js.f('w'), js.own(), js.none(1), js.none(2)], `at ${optimize}`)
+  }
+})
+
 // hasOwnProperty: literal and known-schema fold + runtime dispatch.
 
 test('hasOwnProperty: direct results keep boolean identity and own overrides', () => {

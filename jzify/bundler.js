@@ -131,7 +131,7 @@ const OBJECT_BUILTINS = new Set(['create', 'getPrototypeOf', 'getOwnPropertyName
 function objectBuiltinKey(node) {
   if (!Array.isArray(node) || node[0] !== '.') return null
   if (node[1] === 'Object' && OBJECT_BUILTINS.has(node[2])) return 'Object.' + node[2]
-  return isObjectHasOwnPropertyRef(node) ? 'Object.prototype.hasOwnProperty' : null
+  return isObjectKeyTestRef(node) ? 'Object.prototype.' + node[2] : null
 }
 
 // Does `node` contain a `()` call whose string callee satisfies `ok`?
@@ -173,8 +173,8 @@ function rewriteBundlerAliasesNode(node, aliases, interopBindings, alone) {
     }
     // `__hasOwnProp.call(o, k)` -> `o.hasOwnProperty(k)`.
     if (Array.isArray(callee) && callee[0] === '.' && callee[2] === 'call' && args.length >= 2 &&
-        typeof callee[1] === 'string' && aliases.get(callee[1]) === 'Object.prototype.hasOwnProperty')
-      return ['()', ['.', rec(args[0]), 'hasOwnProperty'], rec(args[1])]
+        typeof callee[1] === 'string' && aliases.get(callee[1])?.startsWith('Object.prototype.'))
+      return ['()', ['.', rec(args[0]), aliases.get(callee[1]).slice('Object.prototype.'.length)], rec(args[1])]
     // `(0, fn)(...)` comma-call resolving to an interop module read.
     const seqCall = commaZeroCall(callee, interopBindings)
     if (seqCall) return callOf(seqCall, args.map(rec))
@@ -318,8 +318,8 @@ export function canonicalizeObjectIdioms(node) {
   const toStringCall = objectPrototypeToStringCall(out)
   if (toStringCall) return ['()', '__object_toString', toStringCall.obj]
 
-  const hasOwnCall = objectHasOwnPropertyCall(out)
-  if (hasOwnCall) return ['()', ['.', hasOwnCall.obj, 'hasOwnProperty'], hasOwnCall.key]
+  const keyTest = objectKeyTestCall(out)
+  if (keyTest) return ['()', ['.', keyTest.obj, keyTest.test], keyTest.key]
 
   const mapString = arrayMapStringCallback(out)
   if (mapString) return mapString
@@ -393,14 +393,14 @@ function arrayMapStringCallback(node) {
   return ['()', callee, ['=>', 'value', ['()', 'String', 'value']]]
 }
 
-function objectHasOwnPropertyCall(node) {
+function objectKeyTestCall(node) {
   if (!Array.isArray(node) || node[0] !== '()') return null
   const callee = node[1]
   if (!Array.isArray(callee) || callee[0] !== '.' || callee[2] !== 'call') return null
-  if (!isObjectHasOwnPropertyRef(callee[1])) return null
+  if (!isObjectKeyTestRef(callee[1])) return null
   const args = handlerArgs(node.slice(2))
   if (args.length < 2) return null
-  return { obj: args[0], key: args[1] }
+  return { obj: args[0], key: args[1], test: callee[1][2] }
 }
 
 function objectPrototypeToStringCall(node) {
@@ -413,8 +413,9 @@ function objectPrototypeToStringCall(node) {
   return { obj: args[0] }
 }
 
-function isObjectHasOwnPropertyRef(node) {
-  if (!Array.isArray(node) || node[0] !== '.' || node[2] !== 'hasOwnProperty') return false
+const KEY_TESTS = new Set(['hasOwnProperty', 'propertyIsEnumerable'])
+function isObjectKeyTestRef(node) {
+  if (!Array.isArray(node) || node[0] !== '.' || !KEY_TESTS.has(node[2])) return false
   if (node[1] === 'Object') return true
   return Array.isArray(node[1]) && node[1][0] === '.' && node[1][1] === 'Object' && node[1][2] === 'prototype'
 }

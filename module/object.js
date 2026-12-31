@@ -557,6 +557,39 @@ export default (ctx) => {
   ctx.core.emit[`.${VAL.ARRAY}:hasOwnProperty`] = ctx.core.emit['.hasOwnProperty']
   ctx.core.emit[`.${VAL.STRING}:hasOwnProperty`] = stringHasOwn
   ctx.core.emit[`.${VAL.CLOSURE}:hasOwnProperty`] = ctx.core.emit['.hasOwnProperty']
+  // Object.prototype.propertyIsEnumerable(key) (ECMA-262 20.1.3.4): the key is among those the object lists of its
+  // own, a Symbol's too (__keys_own). A function lists none here: it has the key, and the key is none of those
+  // every function is made with (10.2.9, 10.2.10, 10.2.5), which no listing gives.
+  const FUNCTION_OWN = ['name', 'length', 'prototype']
+  ctx.core.emit['.propertyIsEnumerable'] = (obj, key) => {
+    if (key === undefined) key = [, undefined]
+    for (const m of ['collection', 'string', 'array']) ctx.module.include(m)
+    inc('__is_str_key', '__to_key', '__key_eq', '__len', '__ptr_offset', '__ptr_type')
+    const kind = typeof obj === 'string' ? lookupValType(obj) : valTypeOf(obj)
+    const o = temp('pe_o'), k = temp('pe_k'), list = temp('pe_l'), at = tempI32('pe_p'), i = tempI32('pe_i'), found = tempI32('pe_f')
+    const id = freshId(ctx), done = `$pe_done${id}`, next = `$pe_next${id}`
+    const bits = (n) => ['i64.reinterpret_f64', ['local.get', `$${n}`]], is = (b) => ['call', '$__key_eq', bits(k), b]
+    const listed = ['block', ['result', 'i32'],
+      ['local.set', `$${list}`, ctx.core.emit.__keys_own(o)],
+      ['local.set', `$${at}`, ['call', '$__ptr_offset', bits(list)]],
+      ['local.set', `$${i}`, ['call', '$__len', bits(list)]],
+      ['local.set', `$${found}`, ['i32.const', 0]],
+      ['block', done, ['loop', next,
+        ['br_if', done, ['i32.or', ['local.get', `$${found}`], ['i32.eqz', ['local.get', `$${i}`]]]],
+        ['local.set', `$${i}`, ['i32.sub', ['local.get', `$${i}`], ['i32.const', 1]]],
+        ['local.set', `$${found}`, is(['i64.load', ['i32.add', ['local.get', `$${at}`], ['i32.shl', ['local.get', `$${i}`], ['i32.const', 3]]]])],
+        ['br', next]]],
+      ['local.get', `$${found}`]]
+    const ofFunction = () => ['if', ['result', 'i32'], FUNCTION_OWN.map(n => is(asI64(emit(['str', n])))).reduce((a, b) => ['i32.or', a, b]),
+      ['then', ['i32.const', 0]], ['else', asI32(ctx.core.emit['in'](k, o, true))]]
+    return typed(['block', ['result', 'i32'],
+      ['local.set', `$${o}`, asF64(storedValue(obj))],
+      ['local.set', `$${k}`, asF64(storedValue(key))],
+      ['if', ['i32.eqz', ['call', '$__is_str_key', bits(k)]], ['then', ['local.set', `$${k}`, ['f64.reinterpret_i64', ['call', '$__to_key', bits(k)]]]]],
+      kind === VAL.CLOSURE ? ofFunction() : kind != null ? listed
+        : ['if', ['result', 'i32'], ptrTypeEq(['local.get', `$${o}`], PTR.CLOSURE), ['then', ofFunction()], ['else', listed]]], 'i32')
+  }
+  for (const kind of [VAL.HASH, VAL.OBJECT, VAL.ARRAY, VAL.STRING, VAL.CLOSURE]) ctx.core.emit[`.${kind}:propertyIsEnumerable`] = ctx.core.emit['.propertyIsEnumerable']
   // Object.hasOwn(o, k) — ES2022 static equivalent of o.hasOwnProperty(k).
   // Reuses the same own-property emitter; receiver-type variants above apply.
   ctx.core.emit['Object.hasOwn'] = (obj, key) => ctx.core.emit['.hasOwnProperty'](obj, key)

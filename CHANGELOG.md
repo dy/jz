@@ -12,6 +12,7 @@
 - An object that inherits reaches the host with what it inherits, live: its methods were left behind.
 - In a program whose prototypes are values, an Error's `name` and `message` are its class's where it has none of its own (`C.prototype.name = 'X'` in a function): it answered the builtin's. An object made from `Error.prototype` has its `toString`.
 - `C.name`, `this.constructor.name` and a method's `name`.
+- `o.propertyIsEnumerable(k)`, called on the object or lent (`propIsEnumerable.call(o, k)`).
 - `'toString' in o` in a program whose prototypes are values, a null prototype told apart, and `'constructor' in o` in every program: they answered false.
 - A class called without `new` throws the TypeError, and so does a store to its `prototype`.
 - "'x' is not in scope" names the function it was asked for in.

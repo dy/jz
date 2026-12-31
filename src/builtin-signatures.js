@@ -32,7 +32,7 @@ export const INTRINSIC_ARITY = {
   '.map': 3, '.filter': 3, '.reduce': 3, '.reduceRight': 3, '.forEach': 3,
   '.reverse': 1, '.toReversed': 1, '.sort': 2, '.toSorted': 2, '.flat': 2, '.flatMap': 3,
   '.indexOf': 3, '.lastIndexOf': 3, '.includes': 3, '.at': 2, '.slice': 3, '.subarray': 3, '.resize': 2,
-  '.join': 2, '.hasOwnProperty': 2, '.valueOf': 1, '.toString': 2,
+  '.join': 2, '.hasOwnProperty': 2, '.propertyIsEnumerable': 2, '.valueOf': 1, '.toString': 2,
   '.toFixed': 2, '.toExponential': 2, '.toPrecision': 2,
   '.normalize': 1, '.substring': 3, '.substr': 3, '.startsWith': 3, '.endsWith': 3,
   '.trim': 1, '.trimStart': 1, '.trimEnd': 1, '.repeat': 2, '.split': 3,

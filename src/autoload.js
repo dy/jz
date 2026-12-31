@@ -245,6 +245,7 @@ const GENERIC_METHOD_MODULES = dict({
   toPrecision: ['core', 'string', 'number'],
   toExponential: ['core', 'string', 'number'],
   hasOwnProperty: ['core', 'object', 'string', 'collection'],
+  propertyIsEnumerable: ['core', 'object', 'string', 'collection', 'array'],
 })
 
 export const CTORS = ['Float64Array','Float32Array','Float16Array','Int32Array','Uint32Array','Int16Array','Uint16Array','Int8Array','Uint8Array','Uint8ClampedArray','BigInt64Array','BigUint64Array','Set','Map','WeakSet','WeakMap','Date']

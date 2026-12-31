@@ -1023,7 +1023,8 @@ export const devirtGlobalCalls = (ast) => {
 // value of its choice, or a function of the target named bare or in a namespace (`Symbol`,
 // `String.fromCharCode`), to call or read a member of.
 const PROTO_NS = new Set(['Object', 'String', 'Array', 'Number', 'Boolean'])
-const HELD_OBJECT_METHODS = new Set(['toString', 'hasOwnProperty'])
+const KEY_TESTS = new Set(['hasOwnProperty', 'propertyIsEnumerable'])
+const HELD_OBJECT_METHODS = new Set(['toString', ...KEY_TESTS])
 const dotted = (e) => typeof e === 'string' ? e : Array.isArray(e) && e[0] === '.' && typeof e[2] === 'string' ? (r => r === null ? null : `${r}.${e[2]}`)(dotted(e[1])) : null
 // The namespaces of the target a name may hold whole (`var proto = Object.prototype;
 // proto.toString`, `var M = Math`): their members resolve as if named in place.
@@ -1115,7 +1116,7 @@ export const resolveHeldMethods = (ast) => {
       if (isSpread(given[0]) || by === 'apply' && isSpread(given[1])) return out
       const args = by === 'apply' && given.length > 1 ? [given[0], ['...', given[1]]] : given
       if (b.proto === 'Object' && b.method === 'toString' && args.length === 1) { includeForNamedCall('__object_toString'); changed = true; return callNode('__object_toString', args[0]) }
-      if (b.proto === 'Object' && b.method === 'hasOwnProperty' && args.length === 2) { includeForGenericMethod('hasOwnProperty'); changed = true; return callNode(['.', args[0], 'hasOwnProperty'], args[1]) }
+      if (b.proto === 'Object' && KEY_TESTS.has(b.method) && args.length === 2) { includeForGenericMethod(b.method); changed = true; return callNode(['.', args[0], b.method], args[1]) }
       if (b.proto !== undefined && b.proto !== 'Object' && args.length >= 1) { includeForGenericMethod(b.method); changed = true; return callNode(['.', args[0], b.method], ...args.slice(1)) }
       if (b.callee !== undefined && args.length >= 1) { includeForNamedCall(b.callee); changed = true; return callNode(calleeAst(b.callee), ...args.slice(1)) }
       return out
