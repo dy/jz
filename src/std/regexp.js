@@ -5,8 +5,8 @@
  * flags, that `__re_find` walks, backtracking as ECMA-262 22.2.2 does. The methods over it are the ones over any pattern
  * held as a value (module/regex/held.js), which ask here for the next match and its captures.
  *
- * As a literal's, a pattern has no `\p{…}`, no set operation of `v` and no group that changes the flags: it is told so by
- * a SyntaxError.
+ * As a literal's, a pattern has no `\p{…}`, no set operation of `v`, no flag `d` and no group that changes the flags: it is
+ * told so by a SyntaxError.
  *
  * @module std/regexp
  */
@@ -465,6 +465,7 @@ export let __re_new = (pattern, given) => {
   let sorted = ""
   for (let i = 0; i < 8; i++) if (asked.includes("dgimsuvy"[i])) sorted += "dgimsuvy"[i]
   if (sorted.length !== asked.length || sorted.includes("u") && sorted.includes("v")) throw new SyntaxError("Invalid flags supplied to RegExp constructor '" + asked + "'")
+  if (sorted.includes("d")) throw new SyntaxError("Invalid regular expression: /" + text + "/" + sorted + ": the flag 'd' is not supported")
   const key = sorted + "/" + text
   let base = known.get(key)
   if (base === undefined) { base = read(text, sorted); known.set(key, base); if (names.length > 0) { while (names.length < total) names.push(undefined); namesOf.set(base, names) } }

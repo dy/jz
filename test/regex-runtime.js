@@ -74,3 +74,14 @@ test('regex at run time: random patterns', () => {
     is(wrong.slice(0, 5), [], `at ${optimize}`)
   }
 })
+
+// A constant pattern is a literal's, compiled with the program; one the grammar has not is read at the run and throws there.
+test('regex at run time: a constant that is no pattern throws, as the same text of the run does', () => {
+  const rows = [['('], ['a**'], ['*'], ['[z-a]'], ['(?<a>)(?<a>)'], ['{', 'u'], ['[(]', 'v'], ['a', 'gg'], ['a', 'q'], ['a', 'uv'], ['(?<=a)*'],
+    ['\\k<b>(?<a>)'], ['a{2,1}'], ['(?<1>a)'], ['\\u{}', 'u'], ['\\u{110000}', 'u'], ['\\1', 'u'], ['\\a', 'u'], ['[\\d-z]', 'u'], ['(?a)'], ['(?-:a)'],
+    [')'], ['(?=a)*', 'u'], [']', 'u'], ['[a-]', 'v'], ['[a!!b]', 'v'], ['[a'], ['\\'], ['a'], ['[a\\&\\-]', 'v'], ['(?:a|b)+', 'g']]
+  const src = `const late = (s) => s === 'q' ? s : ''
+export let f = (s = 'x') => [${rows.map(([p, fl = '']) => `() => new RegExp(${JSON.stringify(p)}, '${fl}'), () => new RegExp(${JSON.stringify(p)} + late(s), '${fl}')`)}]
+  .map(make => { try { return String(make()) } catch (e) { return e.name } })`
+  for (const optimize of levels(0, 2)) is(said(jz(src, { optimize }).exports.f), said(oracle(src).f), `at ${optimize}`)
+})

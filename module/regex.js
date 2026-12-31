@@ -19,6 +19,7 @@ import { EMPTY_STRING, replacementHasPatterns, replaceWith } from './string.js'
 import { casesOf } from './regex/case.js'
 import { heldPatterns, MADE_SLOTS } from './regex/held.js'
 import { memberUses } from '../src/member-uses.js'
+import { setOfSets } from '../src/regex-syntax.js'
 import { REGEX_FLAG_PROPS } from '../src/evaluation-effects.js'
 import { K, core, hasTag, isNullable, tagOf } from '../src/summary/kind.js'
 
@@ -107,7 +108,7 @@ const PIPE = 124, STAR = 42, PLUS = 43, QUEST = 63, DOT = 46,
   LBRACE = 123, RBRACE = 125, CARET = 94, DOLLAR = 36,
   BSLASH = 92, DASH = 45, COLON = 58, EQUAL = 61, EXCL = 33, LT = 60, GT = 62
 
-let src, idx, groupNum, groupNames, groupCount, unicode
+let src, idx, groupNum, groupNames, groupCount, unicode, sets
 
 // Reset choreography: parseRegex() already resets this state at its own entry
 // (below) — required intra-compile, since one program can contain many regex
@@ -116,7 +117,7 @@ let src, idx, groupNum, groupNames, groupCount, unicode
 // session-boundary reset costs nothing and means a stale parse left mid-pattern
 // by a thrown SyntaxError in a PRIOR compile can never be read by code that
 // inspects this state before the next parseRegex() call runs.
-const resetRegexParseState = () => { src = undefined; idx = 0; groupNum = 0; groupNames = []; groupCount = 0; unicode = false }
+const resetRegexParseState = () => { src = undefined; idx = 0; groupNum = 0; groupNames = []; groupCount = 0; unicode = sets = false }
 registerResetHook(resetRegexParseState)
 
 const cur = () => src.charCodeAt(idx),
@@ -132,7 +133,8 @@ const readChar = () => {
 
 /** Parse regex pattern → AST */
 export const parseRegex = (pattern, flags = '') => {
-  src = pattern; idx = 0; groupNum = 0; groupNames = []; groupCount = regexGroups(pattern); unicode = flags.includes('u') || flags.includes('v')
+  src = pattern; idx = 0; groupNum = 0; groupNames = []; groupCount = regexGroups(pattern); sets = flags.includes('v'); unicode = sets || flags.includes('u')
+  if (flags.includes('d')) throw SyntaxError(`Regex: the flag 'd' of /${pattern}/${flags} is not supported: a match has no \`indices\``)
   let ast = parseAlt()
   if (!eof()) perr('Unexpected ' + peek())
   if (typeof ast === 'string') ast = ['seq', ast]
@@ -222,6 +224,7 @@ const parseAtom = () => {
 }
 
 const parseClass = () => {
+  if (sets && setOfSets(src, idx)) perr('a class of classes, of their operations (`&&`, `--`) or of texts (`\\q{…}`) is not supported: write the characters it holds, or alternatives')
   skip() // [
   const negated = cur() === CARET; if (negated) skip()
   const items = []

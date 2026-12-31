@@ -26,6 +26,7 @@ import { INTRINSIC_ARITY } from '../builtin-signatures.js'
 import { createFunction } from '../function.js'
 import { BUILTIN_MEMBER, CLASS_OF, copyLoc, markSource, MUTATE_OPS, PARAM_DEFAULT, PARAM_KIND, PARAM_NAME, PARAM_PATTERN, REFS_THROUGH_ARROWS, T, TYPEOF, accessorOf, argList, isAccessorSlot, alwaysReturns, blockList, classifyParam, isBlockBody, cloneNode, collectAllBoundNames, collectParamNames, extractParams, handlerArgs, hasOptionalChain, isBrand, isSpread, placedArgs, refsName, regexGroups, some, walkAst, withLoc, isArrayIndexKey, nodeEqual, ungroup } from '../ast.js'
 import { ARRAY_METHODS, K, MAP_METHODS, PROTO_NAMES, SET_METHODS, TYPED_MEMBERS } from '../summary/kind.js'
+import { isRegExp } from '../regex-syntax.js'
 import { HOST_GLOBALS, isNamedCallee, COLLECTION_CTORS, CTORS, hasModule, includeForArrayAccess, includeForArrayLiteral, includeForCallableValue, includeForGenericMethod, includeForNamedCall, includeForNumericCoercion, includeForObjectLiteral, includeForObjectPattern, includeForOp, includeForProperty, includeForRuntimeCtor, includeForStringOnly, includeForStringValue, includeMods, includeModule } from '../autoload.js'
 import { censusShapedNode } from '../kind.js'
 import { anyMethod } from '../kind/methods.js'
@@ -1763,10 +1764,11 @@ const handlers = {
       }
     }
 
-    // A pattern the program spells out is a literal's, compiled with it; one only the run knows is read there (src/std/regexp.js).
+    // A pattern the program spells out is a literal's, compiled with it; one only the run knows is read there
+    // (src/std/regexp.js), and so is a constant that is none, which throws.
     if (builtinCtor && name === 'RegExp') {
       const given = ctorArgs.filter(a => a != null), pattern = given.length ? staticStringExpr(given[0]) : '', flags = given.length > 1 ? staticStringExpr(given[1]) : ''
-      if (pattern != null && flags != null) return prep(['//', pattern, flags || undefined])
+      if (pattern != null && flags != null && isRegExp(pattern, flags)) return prep(['//', pattern, flags || undefined])
       if (ctx.features.regexGroups < MADE_GROUPS) setFeature('regexGroups', MADE_GROUPS)
       return ['()', prepareModule('jz:regexp', bundledSource('jz:regexp')).exports.get('__re_new'), given.length > 1 ? [',', ...given.map(prep)] : prepSole(given[0])]
     }

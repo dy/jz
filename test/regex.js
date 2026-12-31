@@ -923,6 +923,15 @@ test('regex: \p property escapes reject (both contexts)', () => {
   throws(() => jz(`export let f = () => /[\\p{L}]/.test("a") ? 1 : 0`), expected)
 })
 
+test('regex: the set operations of `v` and the flag `d` are refused, a class of characters under `v` is not', () => {
+  const said = (text) => onKernel() ? new SyntaxError() : text
+  for (const re of ["new RegExp('[[a-z]--[aeiou]]', 'v')", "new RegExp('[a--b]', 'v')"]) throws(() => jz(`export let f = () => ${re}.test("a")`), said(/class of classes/), re)
+  throws(() => jz(`export let f = () => new RegExp('a', 'dg').exec("a").index`), said(/flag 'd'/))
+  cases([
+    ['v: a range', '() => new RegExp("^[a-c]+$", "v").test("a-c")', false], ['v: sets of characters', '() => new RegExp("^[\\\\w\\\\s]+$", "v").test("a b")', true],
+  ])
+})
+
 test('regex: matchAll requires /g at compile time', () => {
   throws(() => jz(`export let f = () => "a1".matchAll(/\\d/).length`), /\/g flag/)
   is(jz(`export let f = () => "a1b2".matchAll(/\\d/g).length`).exports.f(), 2)
