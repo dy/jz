@@ -90,6 +90,22 @@ function storesApart(node, iv) {
   return stores && apart
 }
 
+// The statements ahead of the loop in the block of a specialized copy, none of which leaves by the block's own
+// label (the tests of its guards leave by another's, optimize/guards.js), moved ahead of the block: the scaffold
+// reads sets alone ahead of a loop.
+const COPY = /\.f\d+$/
+const names = (n, label) => isArr(n) && ((n[0] === 'br' || n[0] === 'br_if' || n[0] === 'br_table') && n.includes(label) || n.some(c => names(c, label)))
+function openPreambles(n, list, at) {
+  if (!isArr(n)) return
+  for (let i = 1; i < n.length; i++) openPreambles(n[i], n, i)
+  if (n[0] !== 'block' || typeof n[1] !== 'string' || !COPY.test(n[1]) || !LISTS.has(list[0])) return
+  const loop = n.length - 1, ahead = n.slice(2, loop)
+  if (!ahead.length || n[loop]?.[0] !== 'loop' || !ahead.every(s => isArr(s) && (s[0] === 'local.set' || s[0] === 'br_if')) || names(['block', ...ahead], n[1])) return
+  n.splice(2, ahead.length)
+  list[at] = ['block', ...ahead, n]
+}
+const LISTS = new Set(['func', 'block', 'loop', 'then', 'else'])
+
 // ---- Pass entry ------------------------------------------------------------
 
 /**
@@ -108,10 +124,13 @@ function storesApart(node, iv) {
 // and `verdicts`, where a warnings sink asks: each source loop's verdict by its body's position
 // (the link's `loc`), lifted where some copy of it lifted, else why the first copy asked was not
 // (compile/plan/advise.js adviseSimdLoops says it).
+// `copies`: the loops specializeLoops copied (their labels end in `.f1`, …) and no lift took before, once
+// the copies' tests stand ahead of them (guards.js): a read of a plain array, or at an index only the
+// run knows whole, holds a test the first walk finds in the loop.
 export function vectorizeLaneLocal(fn, opts = {}) {
   const { multiAcc = false, relaxedFloat = false, relaxedSimd = false, whyNot = false,
     pureFuncMap = null, slp = false, crPow = false,
-    pairIterations = false, unrollTrips = false, links = null, typedView = false, shared = false, warn = null, settled = null, fresh = null, verdicts = null } = opts
+    pairIterations = false, unrollTrips = false, links = null, typedView = false, shared = false, warn = null, settled = null, fresh = null, verdicts = null, copies = false } = opts
   if (!isArr(fn) || fn[0] !== 'func') return
   const bodyStart = findBodyStart(fn)
   if (bodyStart < 0) return
@@ -130,6 +149,9 @@ export function vectorizeLaneLocal(fn, opts = {}) {
   // Canonicalize the `if COND (then (br L))` break idiom to `br_if L COND` (watr's brif shape),
   // so the loop-scan recognizers see the branch form they were tuned against.
   canonicalizeIfBr(fn)
+
+  // (what a copy computes and tests ahead of its loop stands ahead of the loop's block)
+  if (copies) for (let i = bodyStart; i < fn.length; i++) openPreambles(fn[i], fn, i)
 
   // A distinct parameter retains its allocation identity only while unwritten
   // (a static one's entry write is the address every call passes, compile/emit-func.js).
@@ -163,7 +185,8 @@ export function vectorizeLaneLocal(fn, opts = {}) {
     for (const [k, c] of setCount) if (c !== 1) constLocals.delete(k)   // multiply-written → not invariant
   }
 
-  const freshIdRef = { next: 0 }
+  // (past the names the walk before this one gave)
+  const freshIdRef = { next: copies ? [...fnLocals.keys()].reduce((m, n) => Math.max(m, 1 + Number(/^\$__.*?(\d+)(\.f\d+)*$/.exec(n)?.[1] ?? -1)), 0) : 0 }
   const newLocalDeclsAll = []
   // Whether a REAL SIMD lift happened (as opposed to the scalar tryStrengthReduceIV
   // fallback below, which also populates newLocalDeclsAll with plain i32 locals) —
@@ -244,7 +267,7 @@ export function vectorizeLaneLocal(fn, opts = {}) {
       if (p.length) inner = inner.length ? inner.concat(p) : p
     }
     // (a cold loop runs for the values a guard rejected, compile/emit/control-flow.js: no lift)
-    if (node[0] === 'block' && !node.some(c => isArr(c) && c[0] === 'loop' && c.cold === true)) {
+    if (node[0] === 'block' && (!copies || COPY.test(node[1]) && node.lifted !== true) && !node.some(c => isArr(c) && c[0] === 'loop' && c.cold === true)) {
       if (vecState.whyNotActive) vecState.whyNotReason = null
       // Recognition layer: match the canonical (block (loop)) scaffold ONCE; the
       // inner-scaffold lifters (memcpy/map/reduce) consume the descriptor instead of
@@ -264,7 +287,8 @@ export function vectorizeLaneLocal(fn, opts = {}) {
       const link = links?.get(node), desc = describeLoop(node, link)
       // (the source loop's verdict, where a sink asks: the first refusal of a lift a lowering
       // built, and each lift's own refusals in vecState.reasons)
-      const site = verdicts && link?.loc != null ? link.loc : null
+      const site = verdicts && !copies && link?.loc != null ? link.loc : null
+      if (site != null) node.site = site
       let refused = null
       if (site != null) vecState.reasons = []
       const canonical = matchBlockLoop(node, { allowPreamble: true, allowInlinedLi: true }, desc)
@@ -400,6 +424,7 @@ export function vectorizeLaneLocal(fn, opts = {}) {
           `${fnName.replace(/^\$/, '')}: loop #${whyNotN} not vectorized — ${vecState.whyNotReason || 'no SIMD-liftable shape (loop-carried dependency, non-affine address, or unsupported control flow)'}`,
           { fn: `${fnName}#${whyNotN}` })
       }
+      if (r && copies && verdicts && node.site != null) verdicts.set(node.site, LIFTED)
       if (site != null) {
         if (r) liftedIn(node)
         else if (!verdicts.has(site)) {
@@ -415,7 +440,7 @@ export function vectorizeLaneLocal(fn, opts = {}) {
       if (paired) r = paired
       // (the acts of idle passes keep the lifts of their own loops)
       if (r) return idle ? [...inner, [parent, idx, node, r]] : [[parent, idx, node, r]]
-      if (canonical) {
+      if (canonical && !copies) {
         // Scalar IV strength-reduction is a non-SIMD fallback — DEFERRED to after the
         // whole walk. Applied eagerly here (post-order = innermost first) it rewrites an
         // inner reduction loop into its wrapper before the enclosing loop is asked, whose
@@ -447,7 +472,7 @@ export function vectorizeLaneLocal(fn, opts = {}) {
     // Mark the consumed subtree: the wrapper REUSES these nodes (scalar tail, and the
     // lane splats alias the original load nodes), so a deferred strength-reduce must
     // never rewrite inside them — it would mutate the lifted lanes through the alias.
-    walkAst(node, { enter: n => { srConsumed.add(n) } })
+    walkAst(node, { enter: n => { srConsumed.add(n); if (n[0] === 'block') n.lifted = true } })
     parent[idx] = r.wrapper
     if (r.widen) for (const edit of r.widen) edit()
     newLocalDeclsAll.push(...r.newLocalDecls)
@@ -462,7 +487,7 @@ export function vectorizeLaneLocal(fn, opts = {}) {
   }
 
   // What the loops leave of straight lines that do one thing to several elements side by side.
-  if (slp) {
+  if (slp && !copies) {
     const lines = []
     for (const [, name, type] of newLocalDeclsAll) fnLocals.set(name, type)
     packLines(fn, bodyStart, { types: fnLocals, fresh: freshIdRef, decls: lines, consts: constLocals, singles: () => singles ??= singleLocals(fn), live: (s) => liveAt([s]).get(s), pointer: (name) => env.pointerOf()(name), views: typedView, skip: srConsumed })
@@ -479,7 +504,10 @@ export function vectorizeLaneLocal(fn, opts = {}) {
     // SEQUENTIAL loops, where one shared scratch is correct (each writes its lanes
     // before reading). Declaring a local twice is invalid wasm ("duplicate local"),
     // so keep one decl per name (all dups are the identical `['local', name, 'v128']`).
-    fn.splice(bodyStart, 0, ...new Map(newLocalDeclsAll.map(d => [d[1], d])).values())
+    // (a copy's lanes may name one the lift of the loop as written made)
+    const decls = new Map(newLocalDeclsAll.map(d => [d[1], d]))
+    if (copies) for (let i = 2; i < bodyStart; i++) if (fn[i][0] === 'local') decls.delete(fn[i][1])
+    fn.splice(bodyStart, 0, ...decls.values())
   }
   return simdFired
 }

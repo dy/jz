@@ -28,6 +28,7 @@
 - Loops that sum, multiply, count or take an extreme run in lanes in more shapes: beside the stores of the same loop, several at once over arrays of different kinds, under conditions, read back to front, through indices, or inside a nested `forEach`; and the short end of a row runs in lanes too.
 - A sum or an extreme kept in an element of an array, typed or plain (`v[i] += a[j] * b[j]`, `if (a[j] > v[i]) v[i] = a[j]`), runs in lanes: a matrix by a formula times a vector in 2.2 ms where it took 7.4 (M4 Max).
 - A loop that copies or clears up to 16 elements of a typed array takes 0.26 to 0.79 of its time on an EPYC 9V74 and 9V45: it was a call of `memory.copy` or `memory.fill` at every length, and is one from 512 bytes (256 for bytes cleared).
+- A loop over plain arrays, or at an offset only the run knows whole (`o[j] = x[at + j] * 2`, `o[at + j] = x[j]`, a row of a matrix), runs in lanes: at 64 elements 0.14 ns an element where it took 1.31 (M4 Max).
 - A row of a plain array shifted in place (`a[i] = a[i + 1]`, `a[i] = a[i - 1]` counting down) runs in lanes from 24 elements: 0.35 to 0.52 of the time at 64 to 256 (M4 Max).
 - A store to a `const` is refused wherever it stands: in a function declared above it, by a pattern, in a loop's head, after an `await` or a `yield`. Those were kept without a word.
 - `for await (let c of xs)` inside a function has a `c` of its own; it wrote the one outside.

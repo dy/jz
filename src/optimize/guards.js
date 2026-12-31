@@ -19,6 +19,8 @@
 //     wrap, and a choice for each side it may pass). The wide integer answers
 //     the test itself, and where the test holds it lies within the array, its
 //     low half the index: a guard's test or a read's own, in a copy or not.
+//     Its sum is then one of the first two kinds (`data[r * cols + c]`, `cols`
+//     and the row's start numbers the copy found whole).
 //
 // A test that fails ahead of its read leaves earlier than the read would:
 // the loop as written decides the read then, as it does every read it runs.
@@ -56,6 +58,20 @@ const saturated = e => {
   side(I32_LEAST, 'i64.lt_s')
   return sides && e?.[0] === 'i32.wrap_i64' && e[1]?.[0] === 'local.tee' && e[1].length === 3 && e[1][1] === t ? { t, low: e } : null
 }
+// The same where the word is asked first whether it holds the integer, -1 where it does not (a plain array's
+// key, the emitter's): `(select (local.get $w) (i32.const -1) (local.get $fits))` past the statement
+// `(local.set $fits (i64.eq (i64.extend_i32_s (local.tee $w (i32.wrap_i64 $t))) (local.get $t)))`, its last
+// ahead of `end` in `list`.
+const chosen = e => e?.[0] === 'select' && e.length === 4 && e[1]?.[0] === 'local.get' && e[2]?.[0] === 'i32.const' && Number(e[2][1]) === -1 && e[3]?.[0] === 'local.get'
+const fitted = (e, list, end) => {
+  const w = e[1][1], fits = e[3][1]
+  let i = end - 1
+  while (i > 0 && !writesTo(list[i], w) && !writesTo(list[i], fits)) i--
+  const set = i > 0 && list[i][0] === 'local.set' && list[i][1] === fits ? list[i] : null, eq = set?.[2]
+  const word = eq?.[0] === 'i64.eq' && eq[1]?.[0] === 'i64.extend_i32_s' ? eq[1][1] : null, low = word?.[0] === 'local.tee' && word[1] === w ? word[2] : null
+  const of = low?.[0] === 'i32.wrap_i64' && (low[1]?.[0] === 'local.tee' || low[1]?.[0] === 'local.get') ? low[1][1] : null
+  return of != null && eq[2]?.[0] === 'local.get' && eq[2][1] === of ? { t: of, low: e[1], set, word } : null
+}
 
 // The reads of `x` in `n`, and whether `n` writes it.
 const readsOf = (n, x) => {
@@ -69,29 +85,31 @@ const writesTo = (n, x) => isArr(n) && (((n[0] === 'local.set' || n[0] === 'loca
 const RUN = new Set(['block', 'loop', 'then', 'else'])
 const below = (n, x) => n?.[0] === 'i32.lt_u' && n.length === 3 && n[1]?.[0] === 'local.get' && n[1][1] === x
 const leavesUnless = (n, holds) => n?.[0] === 'br_if' && n.length === 3 && n[2]?.[0] === 'i32.eqz' && holds(n[2][1])
+// (the value a write gives, past the statements of a block that ends in it)
+const valueOf = e => e?.[0] === 'block' && e.length > 2 && e[1]?.[0] === 'result' ? e[e.length - 1] : e
 /** The tests of saturated words in `fn`, each as a test of the wide integer.
- *  A word's write is read by what follows it in its run of statements, up to
- *  the next that writes the word: a loop's copy and the loop as written share
- *  the emitter's temps, each setting one before it reads it. A word qualifies
- *  where those are all its reads, and the saturated write's are the test and
- *  reads the test let through. The two tests answer alike against a word
+ *  A word's write, a statement or the test's own operand, is read by what
+ *  follows it in its run of statements, up to the next that writes the word: a
+ *  loop's copy and the loop as written share the emitter's temps, each setting
+ *  one before it reads it. A word qualifies where those are all its reads, and
+ *  the saturated write's are the test and reads the test let through. The two tests answer alike against a word
  *  below 2^31, as a length is (under a greater bound the greatest word passes
  *  where the wide integer it stands for may not): the bound is one by its
  *  form. Where the test held, the word is the wide integer's low half.
  *  Returns whether any test changed. */
 const widen = (fn, bodyStart) => {
-  const reads = new Map(), wideOf = new Map(), writes = new Map()
+  const reads = new Map(), words = new Set(), writes = new Map(), holder = new Map()
   const census = (n, up) => {
     if (n[0] === 'local.get') { reads.set(n[1], (reads.get(n[1]) ?? 0) + 1); return }
     if ((n[0] === 'local.set' || n[0] === 'local.tee') && n.length === 3) {
-      const s = saturated(n[2])
-      if (s) wideOf.set(n, s)
+      if (saturated(valueOf(n[2])) || chosen(valueOf(n[2]))) words.add(n[1])
       const at = writes.get(n[1])
       if (at) at.push({ d: n, up }); else writes.set(n[1], [{ d: n, up }])
     }
-    for (let i = 1; i < n.length; i++) if (isArr(n[i])) census(n[i], n)
+    for (let i = 1; i < n.length; i++) if (isArr(n[i])) { holder.set(n[i], n); census(n[i], n) }
   }
   for (let i = bodyStart; i < fn.length; i++) if (isArr(fn[i])) census(fn[i], fn)
+  const within = (n, st) => { for (; n; n = holder.get(n)) if (n === st) return true; return false }
   // A word with its top bit clear: a constant, a shift down, a narrow load, a
   // mask by one, a local every write of which is one.
   const length = (n, deep = 0) => {
@@ -105,31 +123,41 @@ const widen = (fn, bodyStart) => {
     return op === 'local.get' && !!writes.get(n[1])?.every(w => length(w.d[2], deep + 1))
   }
   let did = false
-  for (const x of new Set([...wideOf.keys()].map(d => d[1]))) {
-    // Each write's span, the statements that read it.
+  // Each write's span, the statements that read it; null where some read is in none.
+  const spansOf = (x) => {
     let claimed = 0
     const spans = new Map()
-    for (const { d, up } of writes.get(x)) {
-      if (d[0] !== 'local.set') { claimed = -1; break }
-      const from = up.indexOf(d) + 1
-      let to = from
+    for (const { d, up: over } of writes.get(x)) {
+      let up = over, from = 0
+      if (d[0] === 'local.set') from = up.indexOf(d) + 1
+      else {
+        // (a test's own operand: the statement the test stands in is the first to read the word, and writes it once)
+        let st = d
+        while (up && !RUN.has(up[0])) { st = up; up = holder.get(up) }
+        if (over[0] !== 'i32.lt_u' || over[1] !== d || readsOf(d, x) || writes.get(x).some(w => w.d !== d && within(w.d, st))) return null
+        up ??= fn
+        from = up.indexOf(st)
+      }
+      let to = d[0] === 'local.set' ? from : from + 1
       while (to < up.length && !writesTo(up[to], x)) to++
       for (let k = from; k < to; k++) claimed += readsOf(up[k], x)
       spans.set(d, { up, from, to })
     }
-    if (claimed !== (reads.get(x) ?? 0)) continue
-    for (const [d, { up, from, to }] of spans) {
-      const s = wideOf.get(d)
+    return claimed === (reads.get(x) ?? 0) ? spans : null
+  }
+  for (const x of words) {
+    for (const [d, { up, from, to }] of spansOf(x) ?? []) {
+      const e = valueOf(d[2]), s = saturated(e) ?? (!chosen(e) ? null : e !== d[2] ? fitted(e, d[2], d[2].length - 1) : fitted(e, up, d[0] === 'local.set' ? from - 1 : from))
       if (!s || writes.get(s.t).length !== 1) continue
       // The test, the first of the span's reads: in the bit a statement sets, or
       // where it decides (a branch's, a conditional's, a choice's).
       let test = null, bit = null
-      const find = n => isArr(n) ? below(n, x) ? n : n.reduce((at, c) => at ?? find(c), null) : null
+      const find = n => isArr(n) ? below(n, x) || n[0] === 'i32.lt_u' && n[1] === d ? n : n.reduce((at, c) => at ?? find(c), null) : null
       for (let i = from; i < to && !test; i++) {
         test = find(up[i])
         if (test && up[i][0] === 'local.set' && up[i][2] === test) { bit = up[i][1]; for (let k = i + 1; k < to; k++) if (writesTo(up[k], bit)) test = null; break }
       }
-      if (!test || !length(test[2])) continue
+      if (!test || d[0] === 'local.tee' && test[1] !== d || !length(test[2])) continue
       const tested = c => bit ? c?.[0] === 'local.get' && c[1] === bit : c === test
       // Whether each read of the word in `n` is one the test let through: `on`,
       // past a branch that leaves unless it held; the arm of a conditional it
@@ -147,9 +175,13 @@ const widen = (fn, bodyStart) => {
         return true
       }
       if (!through(['block', ...up.slice(from, to)], false)) continue
-      d[2] = s.low
+      // (nothing but the choice asks whether the word holds the integer: its statement gives the word alone)
+      const asked = s.set && spansOf(s.set[1])?.get(s.set)
+      if (asked && readsOf(['block', ...asked.up.slice(asked.from, asked.to)], s.set[1]) === 1) { s.set[1] = s.word[1]; s.set[2] = s.word[2] }
+      const run = valueOf(d[2]) === d[2] ? [] : d[2].slice(2, -1)
+      if (d[0] === 'local.set') { if (run.length) d[2][d[2].length - 1] = s.low; else d[2] = s.low }
       test[0] = 'i64.lt_u'
-      test[1] = ['local.get', s.t]
+      test[1] = d[0] === 'local.set' ? ['local.get', s.t] : ['block', ['result', 'i64'], ...run, ['local.set', x, s.low], ['local.get', s.t]]
       test[2] = ['i64.extend_i32_u', test[2]]
       did = true
     }
@@ -267,9 +299,11 @@ const combine = (loop, holder, tag, types) => {
     for (let i = 1; i < e.length; i++) { const v = plain(e[i], at); if (!v) return null; key += ' ' + v.key; moves = moves || v.moves }
     return { key: key + ')', moves }
   }
-  const linear = (e, at, deep = 0) => {
+  // `whole`: as the integer the expression is, not to 2^32. A word under an extension is then a local, the
+  // counter or a constant: a sum of words may have wrapped.
+  const linear = (e, at, deep = 0, whole = false) => {
     if (!isArr(e) || deep > 12) return null
-    const op = e[0]
+    const op = e[0], next = (n, from = at) => linear(n, from, deep + 1, whole)
     let r = null
     if (op === 'i32.const' || op === 'i64.const') {
       const bits = op === 'i64.const' ? constBits(e) : null
@@ -279,27 +313,36 @@ const combine = (loop, holder, tag, types) => {
       const x = e[1]
       if (!word(x)) return null
       if (x === counter) r = at === AHEAD ? null : { c: 0, a: 1, moves: false, terms: new Map() }
-      else if (still(x)) r = given.get(x) ?? (later.has(x) ? null : leaf(x, e, types.get(x), false))
-      else { const d = defOf(x, at); r = d ? (linear(d[2], d, deep + 1) ?? leaf(x + '@' + place.get(d), e, types.get(x), true)) : null }
+      else if (still(x)) r = (whole ? null : given.get(x)) ?? (later.has(x) ? null : leaf(x, e, types.get(x), false))
+      else { const d = defOf(x, at); r = d ? ((whole && types.get(x) === 'i32' ? wordOf(d[2], d, deep + 1) : next(d[2], d)) ?? leaf(x + '@' + place.get(d), e, types.get(x), true)) : null }
     } else if ((op === 'i32.add' || op === 'i32.sub' || op === 'i64.add' || op === 'i64.sub') && e.length === 3) {
-      const p = linear(e[1], at, deep + 1), q = p && linear(e[2], at, deep + 1)
+      const p = next(e[1]), q = p && next(e[2])
       r = q && sum(p, q, op.endsWith('add') ? 1 : -1)
     } else if ((op === 'i32.mul' || op === 'i64.mul') && e.length === 3) {
-      const p = linear(e[1], at, deep + 1), q = p && linear(e[2], at, deep + 1)
+      const p = next(e[1]), q = p && next(e[2])
       const k = q && (constant(p) ? p : constant(q) ? q : null)
       r = k && times(k === p ? q : p, k.c)
     } else if ((op === 'i32.shl' || op === 'i64.shl') && e.length === 3 && (e[2]?.[0] === 'i32.const' || e[2]?.[0] === 'i64.const')) {
-      const p = linear(e[1], at, deep + 1)
+      const p = next(e[1])
       r = p && times(p, 2 ** (Number(e[2][1]) & (op === 'i32.shl' ? 31 : 63)))
-    } else if ((op === 'i32.wrap_i64' || op === 'i64.extend_i32_s' || op === 'i64.extend_i32_u') && e.length === 2) r = linear(e[1], at, deep + 1)
-    // (a tee is the value it stores, where the index temp the emitter keeps is set)
-    else if (op === 'local.tee' && e.length === 3 && word(e[1])) r = linear(e[2], at, deep + 1)
+    } else if (whole && op === 'i64.extend_i32_s') r = wordOf(e[1], at, deep + 1)
+    else if (!whole && (op === 'i32.wrap_i64' || op === 'i64.extend_i32_s' || op === 'i64.extend_i32_u') && e.length === 2) r = next(e[1])
+    // (a tee is the value it stores, where the index temp the emitter keeps is set; a block the value it ends in)
+    else if (op === 'local.tee' && e.length === 3 && word(e[1])) r = next(e[2])
+    else if (valueOf(e) !== e) r = next(valueOf(e), valueOf(e))
     // (the sums are taken to 2^32, where an extension and a wrap are the value they take)
     if (!r && op !== 'local.get') {
       const v = plain(e, at), type = typeOf(e, types)
       r = v && type ? leaf(v.key, e, type, v.moves) : null
     }
     return r && small(r) ? r : null
+  }
+  // A word whose sum is the integer it holds: the counter, a constant, a local.
+  const wordOf = (e, at, deep) => {
+    const r = linear(e, at, deep, true)
+    if (!r) return null
+    const only = r.terms.size === 1 ? [...r.terms.values()][0] : null
+    return constant(r) || !r.c && (r.a === 1 && !r.terms.size || !r.a && only?.k === 1 && only.type === 'i32') ? r : null
   }
   // The sum as an i64, the counter at `j` (an i64 expression), plus `more`.
   const wide = (p, j, more = 0) => {
@@ -407,15 +450,16 @@ const combine = (loop, holder, tag, types) => {
   for (const by of guards) {
     let test = by[2][1]
     if (test?.[0] === 'local.get' && !still(test[1])) { const d = defOf(test[1], by); test = d ? d[2] : null }
-    if (test?.[0] !== 'i32.lt_u' || test.length !== 3) continue
-    const index = linear(test[1], by), length = index && linear(test[2], by)
+    const whole = test?.[0] === 'i64.lt_u' && test[2]?.[0] === 'i64.extend_i32_u'
+    if (!whole && test?.[0] !== 'i32.lt_u' || test.length !== 3) continue
+    const index = linear(test[1], by, 0, whole), length = index && linear(whole ? test[2][1] : test[2], by)
     if (!length) continue
-    read.push({ by, index, length, key: keyOf(less(index, 0)) + '<' + keyOf(length), c: index.c })
+    read.push({ by, index, length, whole, key: (whole ? 'w' : '') + keyOf(less(index, 0)) + '<' + keyOf(length), c: index.c })
   }
   if (!read.length) return false
 
   // A test that goes, or is rewritten, keeps the temps it tees: the loads after it read them.
-  const tees = (n, out) => { if (isArr(n)) { if (n[0] === 'local.tee' && n.length === 3) out.push(['local.set', n[1], n[2]]); else for (let i = 1; i < n.length; i++) tees(n[i], out) } return out }
+  const tees = (n, out) => { if (isArr(n)) { if (n[0] === 'local.tee' && n.length === 3) out.push(['local.set', n[1], n[2]]); else if (valueOf(n) !== n) for (let i = 2; i < n.length; i++) { if (n[i][0] === 'local.set') out.push(n[i]); else tees(n[i], out) } else for (let i = 1; i < n.length; i++) tees(n[i], out) } return out }
   const gone = by => { const keep = tees(by[2], []); by.length = 0; if (!keep.length) by.push('nop'); else if (keep.length === 1) by.push(...keep[0]); else by.push('block', ...keep) }
   // Ahead of the loop: the indices of no round, and the counter's.
   const ahead = new Map()
@@ -453,7 +497,7 @@ const combine = (loop, holder, tag, types) => {
   for (const { g, lo, hi, rest } of led.values()) {
     if (!rest.length) continue
     const base = less(g.index, 0)
-    const within = c => ['i32.lt_u', narrow(base, c), narrow(g.length)]
+    const within = c => g.whole ? ['i64.lt_u', wide(base, ['i64.extend_i32_s', ['local.get', counter]], c), wide(g.length, null)] : ['i32.lt_u', narrow(base, c), narrow(g.length)]
     const keep = tees(g.by[2], []), test = ['i32.eqz', lo === hi ? within(lo) : ['i32.and', within(lo), within(hi)]]
     if (keep.length) { const br = ['br_if', g.by[1], test]; g.by.length = 0; g.by.push('block', ...keep, br) } else g.by[2] = test
     for (const r of rest) gone(r.by)

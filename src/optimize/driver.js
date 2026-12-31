@@ -38,6 +38,27 @@ import { devirtSchemaReads, devirtConstFnArrayCalls } from './devirt.js'
 
 // Each step's pass, `(fn, cfg, facts, st)`: `st` is what a step hands the steps after it in this function.
 // (a list of pairs, as every stage's: pass-table.js `stage`)
+// The lanes of a function's loops, or those of the copies alone. Whether a loop took any.
+const lift = (fn, cfg, facts, copies) => {
+  const lifted = vectorizeLaneLocal(fn, {
+    copies,
+    multiAcc: cfg.reduceUnroll === true,
+    relaxedFloat: cfg.relaxedFloat === true,
+    relaxedSimd: cfg.relaxedSimd === true,
+    whyNot: cfg.whyNotSimd === true && !copies,
+    pureFuncMap: facts.pureFuncMap || null,
+    slp: cfg.slp !== false,  // SLP default-on
+    crPow: cfg.crPow === true,
+    pairIterations: cfg.pairIterations === true,
+    unrollTrips: cfg.unrollTrips === true,
+    links: facts.loweringLinks, typedView: !!facts.typedView, shared: !!facts.shared, warn: facts.warn, verdicts: facts.loopVerdicts,
+    // (or one this function sets nowhere, nor what it calls: a copy of it equals it throughout too)
+    settled: (g) => settledGlobal(g, facts) || typeof fn[1] === 'string' && facts.effects?.sets(fn[1], g) === false, fresh: facts.freshTypedGlobals ?? null,
+  })
+  if (lifted && typeof fn[1] === 'string') facts.vectorized?.add(fn[1])
+  return lifted
+}
+
 export const RUN = [
   ['holdWordNumbers', (fn) => holdWordNumbers(fn)],
   ['promoteCells', (fn) => promoteCells(fn)],
@@ -78,22 +99,7 @@ export const RUN = [
   // folds a private CLONE for the one context where the substituted argument is
   // independently proven numeric (a per-lane typed-array read) — that's the only
   // place this fold is sound.
-  ['vectorizeLaneLocal', (fn, cfg, facts) => {
-    if (vectorizeLaneLocal(fn, {
-      multiAcc: cfg.reduceUnroll === true,
-      relaxedFloat: cfg.relaxedFloat === true,
-      relaxedSimd: cfg.relaxedSimd === true,
-      whyNot: cfg.whyNotSimd === true,
-      pureFuncMap: facts.pureFuncMap || null,
-      slp: cfg.slp !== false,  // SLP default-on
-      crPow: cfg.crPow === true,
-      pairIterations: cfg.pairIterations === true,
-      unrollTrips: cfg.unrollTrips === true,
-      links: facts.loweringLinks, typedView: !!facts.typedView, shared: !!facts.shared, warn: facts.warn, verdicts: facts.loopVerdicts,
-      // (or one this function sets nowhere, nor what it calls: a copy of it equals it throughout too)
-      settled: (g) => settledGlobal(g, facts) || typeof fn[1] === 'string' && facts.effects?.sets(fn[1], g) === false, fresh: facts.freshTypedGlobals ?? null,
-    }) && typeof fn[1] === 'string') facts.vectorized?.add(fn[1])
-  }],
+  ['vectorizeLaneLocal', (fn, cfg, facts) => { lift(fn, cfg, facts, false) }],
   // The vectorizer emits `v128.load/store (i32.add base K)` for the unrolled
   // multi-accumulator reduction (a[i],a[i+2],a[i+4]…) and stencil/strided reads:
   // one fewer i32.add per accumulator per iteration in hot dot/sum-style reduction loops.
@@ -114,12 +120,14 @@ export const RUN = [
   ['narrowInts', (fn, cfg, facts, st) => narrowInts(fn, st.copies ?? null, cfg?.inlineToNum !== false, cfg?.wordTruncation ?? 'wide', st.plan ?? null)],
   // (a copy reads no missing value: a local and the number kept beside it are one there)
   ['mergeAliases', (fn, cfg, facts, st) => { if (st.copies) mergeAliases(fn, st.copies) }],
+  // Over the integers: the guards of the copies, where one test decides many.
+  ['combineGuards', (fn, cfg, facts, st) => { if (st.copies) combineGuards(fn) }],
   // A wide integer read only for its low word (an element offset) is that word;
   // the addresses it indexes take their constant parts into the memarg again.
   ['narrowWrappedWords', (fn, cfg, facts, st) => { st.wrapped = narrowWrappedWords(fn) }],
   ['refoldMemargs', (fn, cfg, facts, st) => { if (st.wrapped) refoldMemargs(fn) }],
-  // Over the integers: the guards of the copies, where one test decides many.
-  ['combineGuards', (fn, cfg, facts, st) => { if (st.copies) combineGuards(fn) }],
+  // The loops specializeLoops copied for the values their reads found, no test left in them: their lanes.
+  ['liftCopies', (fn, cfg, facts, st) => { if (st.copies && lift(fn, cfg, facts, true)) foldV128Memargs(fn) }],
   // Wide fallback copies otherwise hide both the vector loop scaffold and checked-access i32 certificates.
   ['wideAccumulator', (fn) => wideAccumulator(fn)],
   ['narrowFloat32', (fn) => narrowFloat32(fn)],
