@@ -376,16 +376,29 @@ function chain(nodes, often, lanes, by) {
   } })
   // Memory a pass before may have written: a word as the sum of what stood in the locals ahead of the first round,
   // `[bytes, name, factor, …]`, and each store by the sum it is at, the last first
-  const words = new Map(), stored = [], keeps = loads && writes
+  const words = new Map(), laneWords = new Map(), stored = [], keeps = loads && writes
   let fresh = 0, nth = 0
   const word = (n) => {
     if (n[0] === 'i32.const') return [Number(n[1])]
-    if (n[0] === 'local.get' || n[0] === 'local.tee') return words.get(n[1]) ?? [0, n[1], 1]
+    if (n[0] === 'local.get') return words.get(n[1]) ?? [0, n[1], 1]
+    if (n[0] === 'local.tee') return word(n[2])
+    if (n[0] === 'i32x4.extract_lane') return wordsOf(n[2])?.[Number(n[1])] ?? null
     if (n[0] === 'global.get') return [0, n[1], 1]
     const [a, b] = n[0] === 'i32.add' || n[0] === 'i32.sub' || n[0] === 'i32.shl' || n[0] === 'i32.mul' ? [word(n[1]), word(n[2])] : []
     if (!a || !b) return null
     if (n[0] === 'i32.add' || n[0] === 'i32.sub') return summed(a, b, n[0] === 'i32.add' ? 1 : -1)
     return b.length === 1 ? summed([0], a, n[0] === 'i32.shl' ? 2 ** (b[0] & 31) : b[0]) : null
+  }
+  // (the words of four lanes, or null: an address each pass takes out of one is the sum it was made of)
+  const wordsOf = (n) => {
+    if (n[0] === 'local.get') return laneWords.get(n[1]) ?? null
+    if (n[0] === 'local.tee') return wordsOf(n[2])
+    if (n[0] === 'i32x4.splat') { const w = word(n[1]); return w && [w, w, w, w] }
+    if (n[0] === 'v128.const') return n[1] === 'i32x4' ? n.slice(2).map(k => [Number(k)]) : null
+    if (n[0] === 'i32x4.shl') { const a = wordsOf(n[1]), b = word(n[2]); return a && b?.length === 1 ? a.map(w => w && summed([0], w, 2 ** (b[0] & 31))) : null }
+    if (n[0] !== 'i32x4.add' && n[0] !== 'i32x4.sub') return null
+    const a = wordsOf(n[1]), b = a && wordsOf(n[2])
+    return b ? a.map((w, i) => w && b[i] && summed(w, b[i], n[0] === 'i32x4.add' ? 1 : -1)) : null
   }
   const summed = (a, b, k) => {
     const out = [...a]
@@ -418,7 +431,7 @@ function chain(nodes, often, lanes, by) {
       const d = at(n[2], armed)
       const from = depth.get(n[1])
       depth.set(n[1], armed === 1 ? d : armed > 0 && d > from ? from + (d - from) * armed : from)
-      if (keeps) words.set(n[1], word(n[2]) ?? [0, ++fresh, 1])
+      if (keeps) { laneWords.set(n[1], wordsOf(n[2])); words.set(n[1], word(n[2]) ?? [0, ++fresh, 1]) }
       return d
     }
     if (keeps && isLoad(n)) {

@@ -146,7 +146,8 @@ export const RUN = [
   // One a dominating test settled goes.
   ['settledTests', (fn, cfg, facts) => numberValues(fn, SETTLED, facts.effects)],
   // (a location a loop stores at an address it does not change, overlapped by no other access: a local across the loop)
-  ['keepLocations', (fn, cfg, facts) => keepLocations(fn, facts)],
+  // (an element of an array held in a local through a loop is made the one NaN once, past it)
+  ['keepLocations', (fn, cfg, facts) => { const passed = keepLocations(fn, facts); if (passed && cfg.nanCanon !== false) stripDeadCanons(fn, null, passed) }],
   // Preserve source-unrolled SSA scratch before propagation sinks its single
   // definition into a local.tee. The transform is gated while it matures.
   ['splitLoopPrivateScratch', (fn, cfg, facts) => splitLoopPrivateScratch(fn, facts)],

@@ -86,7 +86,9 @@ const writesMemory = (n) => some(n, m => typeof m[0] === 'string' && (m[0].inclu
 const isWrite = (n) => (n[0] === 'local.set' || n[0] === 'local.tee') && typeof n[1] === 'string'
 
 /** Keep the fixed locations of every loop of `fn` in locals: `freshTypedGlobals` the module
- *  bindings that hold typed arrays of their own, `shared` whether other threads write the memory. */
+ *  bindings that hold typed arrays of their own, `shared` whether other threads write the memory.
+ *  Answers the locals of doubles every round of their loop writes before it can leave, each to the value it is
+ *  read as ahead of the loop, which nothing past the loop reads; null for none. */
 export function keepLocations(fn, { freshTypedGlobals = null, shared = false } = {}) {
   if (shared || !isArr(fn) || fn[0] !== 'func' || !some(fn, n => n[0] === 'loop')) return
   const bodyStart = findBodyStart(fn)
@@ -96,7 +98,7 @@ export function keepLocations(fn, { freshTypedGlobals = null, shared = false } =
   const types = new Map()
   for (let i = 2; i < bodyStart; i++) if (isArr(fn[i]) && (fn[i][0] === 'local' || fn[i][0] === 'param') && typeof fn[i][1] === 'string') types.set(fn[i][1], fn[i][2])
   const ctx = {
-    fn, distinct, types, rootOf: rootIn, refs: buildRefcount(fn), stepped: new Map(),
+    fn, distinct, types, rootOf: rootIn, refs: buildRefcount(fn), stepped: new Map(), passed: new Map(),
     fresh: (t) => { const name = `$__kp${id++}`; decls.push(['local', name, t]); return name },
     label: () => `$__kpb${blocks++}`,
   }
@@ -110,6 +112,7 @@ export function keepLocations(fn, { freshTypedGlobals = null, shared = false } =
   }
   walk(fn)
   if (decls.length) fn.splice(bodyStart, 0, ...decls)
+  return ctx.passed.size ? ctx.passed : null
 }
 
 /** Keep the locations of `loop`, child `at` of the statement list `list`: the statements the
@@ -186,8 +189,9 @@ function keepLoop(loop, list, at, ctx) {
     if (every.has(s.node)) g.every = true
   }
   const kept = []
+  // (the accesses of a location are of the same bytes: what tells one of them apart, a mark the others lost, tells all)
   for (const g of slots.values())
-    if (g.ok && g.store && g.every && sites.every(o => g.sites.includes(o) || g.sites.every(s => apart(s, o, loop, ctx)))) kept.push(g)
+    if (g.ok && g.store && g.every && sites.every(o => g.sites.includes(o) || g.sites.some(s => apart(s, o, loop, ctx)))) kept.push(g)
   if (!kept.length) return 0
   // What the loop carries already counts against the same registers: a local it writes whose
   // first access a round is a read (state the source or the plan holds in locals: loop-cells.js
@@ -238,7 +242,11 @@ function keepLoop(loop, list, at, ctx) {
     const rep = g.sites.find(x => x.node.mem != null) ?? g.sites[0]
     const local = ctx.fresh(g.type), n = rep.node, addr = rep.at
     const memarg = n.slice(1, rep.m.ai)
-    if (g.load) reads.push(['local.set', local, carry(n, [g.type + '.load', ...memarg, cloneIR(addr)])])
+    if (g.load) {
+      const ahead = carry(n, [g.type + '.load', ...memarg, cloneIR(addr)])
+      reads.push(['local.set', local, ahead])
+      if (g.type === 'f64' && g.sites.some(s => s.m.store && every.has(s.node))) ctx.passed.set(local, ahead)
+    }
     backs.push(carry(n, [g.type + '.store', ...memarg, cloneIR(addr), ['local.get', local]]))
     for (const s of g.sites) {
       const x = s.node, v = s.m.store ? x[s.m.ai + 1] : null, base = stagedBy(s.m.addr, ctx)

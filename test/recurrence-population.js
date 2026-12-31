@@ -85,3 +85,28 @@ export let f = (n) => { for (let i = 0; i < 16; i++) A[i] = i; s = 0; run(${para
 
 test(sampled("a recurrence's cell, written again in its round"), () => population('cells', cells, { configs: CONFIGS, own: ['A', 's', 'run'], chunk: 8 }))
 test(sampled("a recurrence's cell, written by another way"), () => population('others', others, { configs: CONFIGS, chunk: 1 }))
+
+// A round that steps one element of an array (`v[i] = v[i] * x + c[j]`): at speed the element lives in a local
+// through the loop, made the one NaN past it (src/optimize/keep-locations.js, nan-canon.js). A round that never
+// runs, or that leaves before its store, leaves the element what it was, a text or a hole of the values with it.
+const STEPS = {
+  'a sum of products': 'v[i] = v[i] * x + c[j]', 'a sum': 'v[i] += c[j]', 'a product': 'v[i] = c[j] * v[i]', 'a difference, turned': 'v[i] = c[j] - v[i]',
+  'two in a round': '{ v[i] = v[i] * x + c[j]; v[i] = v[i] - x }', 'a store alone': 'v[i] = c[j] * x', 'a copy': 'v[i] = c[j]', 'a copy, stepped': '{ v[i] = c[j]; v[i] = v[i] + x }',
+  'a magnitude': 'v[i] = Math.abs(v[i] - c[j])', 'an extreme': 'v[i] = Math.max(v[i], c[j])', 'a break after': '{ v[i] = v[i] * x + c[j]; if (c[j] > 40) break }',
+  'a break before': '{ if (c[j] > 4) break; v[i] = v[i] * x + c[j] }', 'under a test': '{ if (c[j] > 4) v[i] = v[i] * x + c[j] }', 'read by another': '{ v[i] = v[i] * x + c[j]; w[i] += v[i] }',
+}
+const HEADS = {
+  'counted': b => `for (let j = 0; j < n; j++) ${b}`, 'from where the caller says': b => `for (let j = k; j < n; j++) ${b}`, 'counted down': b => `for (let j = n - 1; j >= 0; j--) ${b}`,
+  'a while': b => `let j = 0; while (j < n) { ${b}; j++ }`, 'a do': b => `let j = 0; do { ${b}; j++ } while (j < n)`,
+}
+const HELD = { 'Numbers': '[1.5, 2.5, -0, 1e300]', 'values of every kind': "['str', undefined, null, 7]", 'values that convert': "[NaN, '7', true, 3]" }
+const TERMS = { 'small': '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 41, 42]', 'NaN and the infinities': '[NaN, 0.5, -0, 1e308, 1e308, 3, Infinity, -Infinity, 1, 1, 1, 1]' }
+const steps = Object.entries(STEPS).flatMap(([step, body]) => Object.entries(HEADS).flatMap(([head, loop]) => Object.entries(HELD).flatMap(([held, v], h) => Object.entries(TERMS).map(([terms, c]) => ({
+  name: `${step} | ${head} | ${held} | ${terms}`,
+  args: [0, 1, 3, 12].flatMap(n => [0, 1, 2, 3].map(i => [i, n, 1.25, head === 'from where the caller says' && n === 12 ? 5 : 0])),
+  src: `let v = [], w = [], c = []
+const run = (i, n, x, k) => { ${loop(body)} }
+const kind = (e) => typeof e === 'number' ? (1 / e === -Infinity ? 'n-0' : 'n' + e) : typeof e + e
+export let f = (i, n, x, k) => { v = ${v}; w = [0, 0, 0, 0]; c = ${c}; run(i, n, x, k); return kind(v[0]) + ' ' + kind(v[1]) + ' ' + kind(v[2]) + ' ' + kind(v[3]) + ' ' + w[i] }`,
+})))))
+test(sampled("an element a loop steps, what no round stores left as it was"), () => population('steps', steps, { configs: CONFIGS, own: ['v', 'w', 'c', 'run', 'kind'], chunk: 8 }))

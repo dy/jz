@@ -315,6 +315,26 @@ export let hist = (k) => z[k]
   is(asWritten.map(f => [f.loops, f.load, f.store]), [[2, 7, 6]], 'with the pass off, it reads and stores the two variables too')
 })
 
+// A polynomial evaluated into an element of a plain array (`v[i] = v[i] * x + c[j]`): each round waits for the one
+// before, 1.09 ns an element on an M4 Max with the element in a register, as a typed array's, and 3.6 through memory;
+// two rounds in lanes gained nothing (the lanes hold the terms, not the chain); the one NaN an array stores is made
+// once, past the loop.
+test('keep: an element of a plain array a loop steps, the one NaN made past it', () => {
+  const src = `const v = Array(40).fill(0), c = Array(40).fill(0)
+export let set = (n) => { for (let i = 0; i < n; i++) { v[i] = 0.5; c[i] = (i % 7) * 0.01 } }
+export let f = (n, x) => { for (let i = 0; i < n; i++) { v[i] = i; for (let j = 0; j < n; j++) v[i] = v[i] * x + c[j] } return v[3] }
+export let at = (i) => v[i]`
+  agrees(src, [['set', 40], ['f', 0, 0.5], ['f', 7, 0.5], ['at', 6], ['f', 40, 0.5], ['at', 39], ['f', 40, 1e300], ['at', 0], ['f', 40, NaN], ['at', 39]])
+  if (onKernel()) return
+  const LANES = /v128|[if]\d+x\d+\./
+  const inner = (optimize) => parse(src, optimize).filter(n => Array.isArray(n) && n[0] === 'func' && /^\$f/.test(String(n[1])))
+    .flatMap(fn => { const out = []; const visit = (n) => { if (!Array.isArray(n)) return; if (n[0] === 'loop' && !JSON.stringify(n.slice(1)).includes('["loop"')) out.push(JSON.stringify(n)); n.forEach(visit) }; visit(fn); return out })
+  const best = (loops) => loops.some(l => l.includes('"f64.mul"') && !l.includes('"f64.store"') && !l.includes('"f64.ne"') && !LANES.test(l))
+  ok(best(inner({ ...ON, unrollRounds: false })), 'a loop of it stores nothing and normalizes nothing')
+  ok(!best(inner({ ...OFF, unrollRounds: false })), 'with the pass off, none')
+  ok(!inner(ON).some(l => LANES.test(l)), 'and no loop of it runs in lanes')
+})
+
 // Where the variables or the elements are one another's: a variable another closure writes in the
 // loop, two arrays that are one, an index that moves over the state, a state array replaced.
 test('keep: state something else in the loop may write', () => {

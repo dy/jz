@@ -101,6 +101,10 @@ const canonValue = (n) => {
   if (n[0] === 'select' && isCanonSelect(n, null)) return n[2][2]
   return null
 }
+/** The value a canon over a local normalizes, `(select nan (local.get $t) (f64.ne $t $t))` past the statement that
+ *  sets `$t`, or null. (The last part of a canon's block form is one too: `parent` says.) */
+const canonLocal = (n, parent) => isArr(n) && n[0] === 'select' && isArr(n[2]) && n[2][0] === 'local.get' && isCanonSelect(n, n[2][1]) &&
+  !(isArr(parent) && parent[3] === n && canonValue(parent) != null) ? n[2] : null
 const isNaN_ = (n) => isArr(n) && n[0] === 'f64.const' && (n[1] === 'nan' || Number.isNaN(n[1]))
 const isGet = (n, t) => isArr(n) && n[0] === 'local.get' && n[1] === t
 const isCanonSelect = (s, t) => {
@@ -174,8 +178,10 @@ const firstLocalAt = (fn) => {
 }
 
 /** Drop the dead canons and miss tests of `fn`; with `among`, only those canons of
- *  that set, a later pass's own (optimize/typed-decode.js). */
-export function stripDeadCanons(fn, among = null) {
+ *  that set, a later pass's own (optimize/typed-decode.js). `passed`: locals every pass of
+ *  a loop writes, each to the value written ahead of it, which nothing past the loop reads
+ *  (optimize/keep-locations.js). */
+export function stripDeadCanons(fn, among = null, passed = null) {
   if (!isArr(fn) || fn[0] !== 'func') return false
   const reads = new Map()     // local → the sinks of its reads
   const readSites = new Map() // local → its reads: { sink, parent, idx, loops }
@@ -215,7 +221,7 @@ export function stripDeadCanons(fn, among = null) {
       const b = sinkOf(chain, chain.length - 1, miss, true)
       const lb = blindReads.get(node[1]); if (lb) lb.push(b); else blindReads.set(node[1], [b])
     }
-    if (canonValue(node) != null && parent) {
+    if (parent && (canonValue(node) ?? canonLocal(node, parent)) != null) {
       const s = sinkOf(chain, chain.length - 1, miss); const l = canons.get(node); if (l) l.push(s); else canons.set(node, [s])
       const p = canonLoops.get(node); if (p) p.push(loops.slice()); else canonLoops.set(node, [loops.slice()])
     }
@@ -296,6 +302,8 @@ export function stripDeadCanons(fn, among = null) {
     return false
   }
   for (let grew = true; grew;) { grew = false; for (const name of numbers) if ((writes.get(name) ?? []).some(v => !numeric(v))) { numbers.delete(name); grew = true } }
+  // (one that may hold a box from ahead of a loop alone: past the loop it is a pass's)
+  const settled = (name) => numbers.has(name) || !!passed?.has(name) && writes.get(name).every(v => v === passed.get(name) || numeric(v))
   const sunk = new Set(), wraps = new Map()
   // The flag of a loop whose locals may hold a box from ahead of it (`gated`), FREE where none
   // may, or null where it cannot say. A box from ahead stands in the list that holds the loop
@@ -354,7 +362,7 @@ export function stripDeadCanons(fn, among = null) {
     // (outside the canon's innermost loop: once per pass of a loop around it, or on another path)
     if (sites.some(site => around.some(l => site.loops.includes(l[l.length - 1])))) continue
     let flag = null
-    if ([...reach].some(name => !numbers.has(name))) {
+    if ([...reach].some(name => !settled(name))) {
       if (around.length !== 1) continue
       flag = flagOf(around[0][around[0].length - 1], reach, sites)
       if (!flag) continue
@@ -414,7 +422,7 @@ export function stripDeadCanons(fn, among = null) {
     const sinks = canons.get(n)
     if (sinks == null || among && !among.has(n) || !(sunk.has(n) || sinks.every(dead))) return n
     changed = true
-    return canonValue(n)
+    return canonValue(n) ?? n[2]
   }
   for (let i = 1; i < fn.length; i++) fn[i] = replace(fn[i])
   if (!changed || among) return changed
