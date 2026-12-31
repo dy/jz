@@ -166,16 +166,19 @@ jobs:
           bun-version: ${{ needs.plan.outputs.bun || 'latest' }}
       # Safari's engine: standalone JavaScriptCore shell via jsvu (→ ~/.jsvu/bin/jsc),
       # a measurement's at the build its plan pinned (→ ~/.jsvu/bin/jsc-<build>).
+      # jsvu itself runs on Node 24: under 26 it unpacks nothing and ends as if it had.
       - name: install jsc (JavaScriptCore)
         env:
           JSC: ${{ needs.plan.outputs.jsc }}
         run: |
           if [ -n "$JSC" ]; then
-            npx --yes jsvu --os=linux64 "javascriptcore@$JSC"
+            npx --yes --package=node@24 --package=jsvu jsvu --os=linux64 "javascriptcore@$JSC"
             "$HOME/.jsvu/bin/jsc-$JSC" -e 'print("jsc ready")' | grep -q 'jsc ready'
             echo "JSC_BIN=$HOME/.jsvu/bin/jsc-$JSC" >> "$GITHUB_ENV"
           else
-            npx --yes jsvu --engines=javascriptcore --os=linux64 || test -z "$BENCH_STRICT"
+            npx --yes --package=node@24 --package=jsvu jsvu --engines=javascriptcore --os=linux64 || true
+            "$HOME/.jsvu/bin/jsc" -e 'print("jsc ready")' | grep -q 'jsc ready' ||
+              { echo '::warning::no JavaScriptCore: its lane is left out'; test -z "$BENCH_STRICT"; }
           fi
           echo "$HOME/.jsvu/bin" >> "$GITHUB_PATH"
       # NumPy native-reference rows (python3 is preinstalled on ubuntu).

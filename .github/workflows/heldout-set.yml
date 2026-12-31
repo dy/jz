@@ -104,7 +104,8 @@ jobs:
         if: steps.draw.outputs.go == 'true' && inputs.mode == 'contact'
         run: |
           JSC=$(curl -fsSL https://webkitgtk.org/jsc-built-products/x86_64/release/LAST-IS | grep -o '^[0-9]*')
-          npx --yes jsvu --os=linux64 "javascriptcore@$JSC"
+          # on Node 24: under 26 jsvu unpacks nothing
+          npx --yes --package=node@24 --package=jsvu jsvu --os=linux64 "javascriptcore@$JSC"
           "$HOME/.jsvu/bin/jsc-$JSC" -e 'print("jsc ready")' | grep -q 'jsc ready'
           echo "JSC_BIN=$HOME/.jsvu/bin/jsc-$JSC" >> "$GITHUB_ENV"
       # The release bench.yml measures (alpha 25, c9af40c).
