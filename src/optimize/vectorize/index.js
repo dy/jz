@@ -323,9 +323,11 @@ export function vectorizeLaneLocal(fn, opts = {}) {
       // (counter-run.js) the loop is offered to them again, its rewrite kept with a lift of it.
       // A strip wider than every entry's trips (the emitter's `trips`, loop-model.js) never
       // runs: such a lift is bytes for nothing (a remainder loop of at most four passes).
-      const lifts = [], trips = desc?.facts?.trips
+      // (known of the loop the emitter built, and by it of the copies made of it)
+      if (desc?.facts?.trips != null) node.trips = { most: desc.facts.trips, all: desc.facts.boundConst != null }
+      const lifts = [], trips = desc && node.trips?.most
       // (its one way out the test of a bound that is a constant: that many, no fewer)
-      if (trips != null) counts(desc.loopNode, trips, desc.facts.boundConst != null && waysOut(desc) === 1)
+      if (trips != null) counts(desc.loopNode, trips, node.trips.all && waysOut(desc) === 1)
       const runs = (x) => { let ok = true; if (trips != null) walkAst(x.wrapper, { enter: n => { const at = strips.get(n); if (at && at.lanes > trips) ok = false } }); return ok }
       const take = (name, x, over = node) => {
         if (!x) return

@@ -132,6 +132,25 @@ export let f = (n) => { let s = n | 0, h = 0, o = 0
   return h * 100 + s * 10 + o }`, [7])
 })
 
+// How many passes a loop runs is known of a copy made of it for the values its reads found: three passes are no work for
+// lanes of two, which spend more on what stands ahead of a strip than the strip saves (69 ns a call as written, 78 so, M4 Max).
+test('vector legality: a copy of a loop of three passes stays scalar', () => {
+  if (belowOpt(3)) return
+  const noise = (k) => `const perm = new Uint8Array(512); for (let i = 0; i < 512; i++) perm[i] = i * 167 + 13
+export let f = (x, y, z) => { const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z); let m = Infinity
+  for (let gz = -1; gz <= 1; gz++) { const cz = iz + gz, pz = perm[cz & 255], qz = perm[cz + 13 & 255], sz = perm[cz + 97 & 255]
+    for (let gy = -1; gy <= 1; gy++) { const cy = iy + gy, py = perm[(cy & 255) + pz], qy = perm[(cy + 37 & 255) + qz], sy = perm[(cy + 53 & 255) + sz]
+      for (let gx = -${k}; gx <= ${k}; gx++) { const cx = ix + gx, rx = perm[(cx & 255) + py] / 256, ry = perm[(cx + 71 & 255) + qy] / 256, rz = perm[(cx + 23 & 255) + sy] / 256
+        const dx = cx + rx - x, dy = cy + ry - y, dz = cz + rz - z, d = dx * dx + dy * dy + dz * dz
+        if (d < m) m = d } } }
+  return m }`
+  const lanes = (k) => /[if]\d+x\d+\./.test(funcWat(compile(noise(k), { optimize: 'speed', wat: true }), 'f'))
+  ok(!lanes(1), 'three passes: as written')
+  ok(lanes(16), 'thirty-three: lanes')
+  agree('three', noise(1), [2.3, -1.7, 0.4])
+  agree('thirty-three', noise(16), [2.3, -1.7, 0.4])
+})
+
 test('vector legality: unsigned', () => {
   agree("U-copy memcpy", `const a = new Int32Array(256), b = new Int32Array(256)
 export let f = () => { for (let k = 0; k < 256; k++) { a[k] = k + 1; b[k] = 0 }

@@ -51,7 +51,8 @@ const lift = (fn, cfg, facts, copies) => {
     crPow: cfg.crPow === true,
     pairIterations: cfg.pairIterations === true,
     unrollTrips: cfg.unrollTrips === true,
-    links: facts.loweringLinks, typedView: !!facts.typedView, shared: !!facts.shared, warn: facts.warn, verdicts: facts.loopVerdicts,
+    // (a copy is no loop the emitter built: it is read off its own code)
+    links: copies ? null : facts.loweringLinks, typedView: !!facts.typedView, shared: !!facts.shared, warn: facts.warn, verdicts: facts.loopVerdicts,
     // (or one this function sets nowhere, nor what it calls: a copy of it equals it throughout too)
     settled: (g) => settledGlobal(g, facts) || typeof fn[1] === 'string' && facts.effects?.sets(fn[1], g) === false, fresh: facts.freshTypedGlobals ?? null,
   })
