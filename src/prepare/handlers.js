@@ -53,7 +53,7 @@ import { INTRINSIC_CALLEES, builtinAliasKeyOf, bundledSource, foldImportMetaReso
 import { bindSchema, censusUnknownInitDecl, objLiteralSid } from './schema.js'
 import { importEdge, namespaceValue } from './module-eval.js'
 import { bindTo, bindingNames, blockDeclNames, bodyCapturesName, boundTo, declareGlobal, inlineArrayLen, isDeclared, namesAny, popScope, prescanBlockDecls, pushScope, resolveScope } from './scope.js'
-import { CONSTANTS, ERR_CLASS_SET, F64_CONSTANTS, GLOBALS, INSTANCEOF_ALLOW, NS_CTORS, NS_OBJECTS, SIMD_NS, STATIC_CONSTS, arrowWrites, assignedStaticGlobals, builtinMemberKey, freshPrepareId, funcLocalNames, funcValueNames, mutatedArrayNames, openPrepState, ownerStack, prepState, promiseRecvNames, renameSerial, scopes, staticConstScopes, withResolversRecvNames, BUILTIN_FNS, GLOBAL_TYPEOF, builtinGlobalOf, builtinValueMessage, heldName, hostGlobalName } from './state.js'
+import { CONSTANTS, ERR_CLASS_SET, F64_CONSTANTS, GLOBALS, INSTANCEOF_ALLOW, NS_CTORS, NS_OBJECTS, SIMD_NS, STATIC_CONSTS, arrowWrites, assignedStaticGlobals, builtinMemberKey, freshPrepareId, funcLocalNames, funcValueNames, mutatedArrayNames, openPrepState, ownerStack, openText, prepState, promiseRecvNames, renameSerial, scopes, staticConstScopes, withResolversRecvNames, BUILTIN_FNS, GLOBAL_TYPEOF, builtinGlobalOf, builtinValueMessage, heldName, hostGlobalName } from './state.js'
 
 
 // Avoid materializing `node.slice(1)` at every recursive dispatch. Nearly all
@@ -1590,8 +1590,8 @@ const handlers = {
       // rather than JS's implicit global (documented subset divergence). Only
       // this structural write-only binder mints — a general write-legalization
       // in emit let undeclared READS resolve (test262 ReferenceError pins).
-      if (!isMemberTarget && !isDecl && typeof target === 'string'
-          && !isDeclared(target) && !hasFunc(target) && !ctx.scope.userGlobals?.has?.(target))
+      if (!isMemberTarget && !isDecl && typeof target === 'string' && boundTo(target) === undefined
+          && !moduleBinds(target) && !hasFunc(target) && !ctx.scope.userGlobals?.has?.(target))
         decls.push(['=', target, [null]])
       // Member targets AND assignment-form bare names (`for (k in o)`) assign
       // the existing binding — a `let` wrap shadowed the outer k, so after-loop
@@ -3434,6 +3434,17 @@ function sourceBuiltin(name) {
   return name
 }
 
+/** One module's text, the program's or an imported one's, to the statements it runs as it starts; its functions go to the
+ *  program's list. */
+export function prepareText(ast) {
+  ast = hoistIndexedConstLiterals(ast)
+  ctx.module.ast = ast
+  prepState.reassignedTopLevel = reassignedNames(ast)
+  prepState.functions = moduleFunctions(ast, prepState.reassignedTopLevel)
+  prepState.constants = blockDeclNames(ast, new Set(), 'const')
+  return prepStatement(ast)
+}
+
 function prepareModule(specifier, source) {
   includeModule('core')
   // Cycle detection
@@ -3475,7 +3486,7 @@ function prepareModule(specifier, source) {
   // the program's export table: the outermost caller's
   if (ctx.module.moduleStack.length === 1) ctx.module.rootExports = savedExports
   const savedFuncCount = ctx.funcs.list.length  // track new funcs from this module
-  const savedModulePrefix = ctx.module.currentPrefix
+  const savedModulePrefix = ctx.module.currentPrefix, savedAst = ctx.module.ast, closeText = openText()
   // The compiler's own runtime (`jz:` modules) is prepared under the
   // program's dialect but is not the program: the strict subset's spelling
   // rules apply to what the user wrote, never to the lowering they invoke.
@@ -3509,20 +3520,7 @@ function prepareModule(specifier, source) {
   ast = moduleCode(ast)
   // (a program's module takes the lift the entry takes, front.js: the functions its functions only call)
   if (!specifier.startsWith('jz:')) ast = liftCalled(ast)
-  ast = hoistIndexedConstLiterals(ast)
-  const savedDepth = prepState.depth; prepState.depth = 0
-  const savedReassigned = prepState.reassignedTopLevel, savedFunctions = prepState.functions, savedConstants = prepState.constants
-  prepState.reassignedTopLevel = reassignedNames(ast)
-  prepState.functions = moduleFunctions(ast, prepState.reassignedTopLevel)
-  prepState.constants = blockDeclNames(ast, new Set(), 'const')
-  const savedAst = ctx.module.ast
-  ctx.module.ast = ast
-  const moduleInit = prepStatement(ast)
-  ctx.module.ast = savedAst
-  prepState.reassignedTopLevel = savedReassigned
-  prepState.functions = savedFunctions
-  prepState.constants = savedConstants
-  prepState.depth = savedDepth
+  const moduleInit = prepareText(ast)
 
   // Collect exports: rename exported funcs with prefix. `moduleExports` is the
   // rename map (every binding of the module, by its local name); `exported` is
@@ -3706,7 +3704,9 @@ function prepareModule(specifier, source) {
     ctx.module.namespaces = savedNamespaces
     ctx.funcs.exports = savedExports
     ctx.module.currentPrefix = savedModulePrefix
+    ctx.module.ast = savedAst
     ctx.module.inStd = savedStd
+    closeText()
     ctx.module.moduleStack.pop()
   }
 }

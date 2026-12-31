@@ -37,10 +37,8 @@ import { TIMER_NAMES, includeForCallableValue, includeForTimerRuntime, includeMo
 import { T, MUTATE_OPS, walkAst } from '../ast.js'
 import { MAP_METHODS, SET_METHODS } from '../summary/kind.js'
 import { MUTATING_ARRAY_METHODS } from './const-fold.js'
-import { blockDeclNames } from './scope.js'
-import { defineValueExports, definer, prep, prepStatement } from './handlers.js'
-import { moduleFunctions, reassignedNames } from './ident-purity.js'
-import { hoistIndexedConstLiterals, seedStaticGlobalAssignments } from './literals.js'
+import { defineValueExports, definer, prep, prepareText } from './handlers.js'
+import { seedStaticGlobalAssignments } from './literals.js'
 import { fuseSparseMapReads } from './sparse-map.js'
 import { openPrepState, prepState } from './state.js'
 import { splitReassigned } from './split-bindings.js'
@@ -203,14 +201,9 @@ export default function prepare(node) {
   // import would cycle (autoload imports every module via module/index.js).
   ctx.module.include = includeModule
   includeModule('core')
-  ctx.module.ast = node
-  fuseSparseMapReads(node)  // AST-level fusion; needs pre-resolution shape — defined at end of file
+  fuseSparseMapReads(node)  // AST-level fusion; needs pre-resolution shape
   seedStaticGlobalAssignments(node)
-  node = hoistIndexedConstLiterals(node)
-  prepState.reassignedTopLevel = reassignedNames(node)
-  prepState.functions = moduleFunctions(node, prepState.reassignedTopLevel)
-  prepState.constants = blockDeclNames(node, new Set(), 'const')
-  let ast = prepStatement(node)
+  let ast = prepareText(node)
   settleModules(prep)
   defineValueExports()
   // A program that makes a resizable buffer (ctx.features.resizable) cannot tell

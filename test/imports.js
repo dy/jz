@@ -3,6 +3,9 @@ import test from 'tst'
 import { is, ok, throws, almost } from 'tst/assert.js'
 import { onWasi, adaptI64, levels, belowOpt, ownedLevels } from './_matrix.js'
 import { instantiate } from '../interop.js'
+import { parse } from '../src/parse.js'
+import { blockDeclNames } from '../src/prepare/scope.js'
+import { STD_SOURCES } from '../src/std/index.js'
 import { jz, compile, oracle } from './util.js'
 
 test('module renaming preserves AST operators that share a binding name', () => {
@@ -1452,6 +1455,38 @@ test('imports: a local of an imported function is not the program\'s local of on
     const want = new Function(`"use strict"; const g = (() => { ${made.replace('export ', '')}; return g })(); ${program.replace('export ', '')}; return f`)()(4)
     for (const optimize of levels(0, 1, 2, 3, 'speed', 'size'))
       is(jz(`import { g } from './a.js'\n${program}`, { optimize, modules: { './a.js': made } }).exports.f(4), want, `${label} at ${optimize}`)
+  }
+})
+// jz's own modules are brought in where a construct they serve stands, in the middle of a function too: the function's
+// names were read in the module's text (`pool` and `record` beside a list's pattern, `read` and `next` beside `new RegExp`
+// of a text), and the program refused.
+test('imports: a local is not a name of the module jz brings in beside it', () => {
+  for (const [spec, use, given] of [
+    ['jz:iter', 'const [a, b] = xs, r = a + b', '[1, 2]'], ['jz:iter', "const r = Object.groupBy(xs, (x) => x > 1 ? 'a' : 'b').a.length", 'h()'], ['jz:regexp', "const r = new RegExp('^' + xs[0] + '$').test('1')", '[1, 2]'],
+  ]) {
+    // (by turns a number, a text, a function)
+    const names = [...blockDeclNames(parse(STD_SOURCES[spec]))].filter(name => !name.startsWith('__')), value = (i) => [i, `'t${i}'`, `() => ${i}`][i % 3]
+    const src = `function* h() { yield 1; yield 2 }
+      const g = (xs) => { const ${names.map((name, i) => `${name} = ${value(i)}`).join(', ')}; ${use}; return [r, ${names.map((name, i) => i % 3 === 2 ? `${name}()` : name).join(', ')}].join() }
+      export const f = () => g(${given})`
+    const want = oracle(src).f()
+    for (const optimize of levels(0, 2)) is(jz(src, { optimize }).exports.f(), want, `${names.length} locals beside ${use}, O${optimize}`)
+  }
+})
+// A loop's head writes the variable it names, the module's too: `for (X in o)` made one of its own in every function of an
+// imported module, and in the program's where it stood above the declaration.
+test("imports: a loop's head that names the module's variable writes it", () => {
+  const places = {
+    'a function above': (declared, head) => `export function g(o) { ${head}; return X }\n${declared}`, 'a function below': (declared, head) => `${declared}\nexport function g(o) { ${head}; return X }`,
+    "a function's function": (declared, head) => `export const g = (o) => { const w = () => { ${head} }; w(); return X }\n${declared}`, 'the level': (declared, head) => `const o = { q: 1 }\n${declared}\n${head}\nexport const g = () => X`,
+  }
+  for (const declared of ["let X = 'none'", 'let X', 'var X', "export let X = 'none'"]) for (const [place, text] of Object.entries(places)) for (const head of ['for (X in o) ;', 'for (X of Object.keys(o)) ;']) {
+    const made = `${text(declared, head)}\nexport const h = () => X`, use = `export const f = () => [g({ a: 1, b: 2 }), h()].join()`
+    const whole = `${made.replace(/^export /gm, '')}\n${use}`, want = oracle(whole).f()
+    for (const optimize of levels(0, 2)) {
+      is(jz(whole, { optimize }).exports.f(), want, `${head} in ${place}, ${declared}, O${optimize}`)
+      is(jz(`import { g, h } from './a.js'\n${use}`, { optimize, modules: { './a.js': made } }).exports.f(), want, `${head} in ${place} of an imported module, ${declared}, O${optimize}`)
+    }
   }
 })
 test('imports: a class without a constructor over a base of another module answers with its own members', () => {

@@ -123,25 +123,31 @@ export let ownerStack     // arrow-nesting ids: [0] = module scope; '=>' pushes 
                    // renamed by prep, so reachable-same-name ⇒ same binding).
 export let renameSerial   // per-arrow mint counters for BindingId names (parallel to ownerStack)
 
-const resetPrepState = () => {
-  prepState.depth = 0
+// What one module's text is prepared in: the scopes open, what is known of the names in them, the numbers its locals are
+// minted by.
+const openStacks = (serial) => {
   scopes = []
   staticConstScopes = []
-  assignedStaticGlobals = new Set()
-  mutatedArrayNames = new Set()
   funcLocalNames = [new Set()]
   funcValueNames = [new Set()]
   arrowWrites = []
+  ownerStack = [0]
+  renameSerial = [serial]
+  prepState.depth = 0
+  prepState.binding = null
+}
+const resetPrepState = () => {
+  openStacks(0)
+  assignedStaticGlobals = new Set()
+  mutatedArrayNames = new Set()
   promiseRecvNames = new Set()
   withResolversRecvNames = new Set()
   prepState.reassignedTopLevel = new Set()
   prepState.functions = new Set()
-  prepState.constants = prepState.binding = null
+  prepState.constants = null
   assignSid = new Map()
   declInitUnknown = new Set()
-  ownerStack = [0]
   prepState.ownerUniq = 0
-  renameSerial = [0]
   prepState.typedCtorSites = []
   prepState.moduleDecls = new Map()
   prepState.moduleNames = new Map()
@@ -153,6 +159,30 @@ registerResetHook(() => { resetPrepState(); opened = false })
  *  alone wherever a fact is kept by name (ctx.schema.vars), so the numbers go on from one module to the next.
  *  (The hook alone does not do: the compiler compiled by itself failed on its first program without the call here.) */
 export const openPrepState = () => { if (!opened) { resetPrepState(); opened = true } }
+
+/** Opens what the text of a module met in the middle of another's is prepared in, and answers what puts the other back. An
+ *  import stands anywhere, and jz's own modules come in where a construct they serve does, inside a function: neither text
+ *  reads the other's scopes. (A name minted at a module's level is numbered through the program.) */
+export const openText = () => {
+  const outer = [scopes, staticConstScopes, funcLocalNames, funcValueNames, arrowWrites, ownerStack], serials = renameSerial
+  const { depth, binding, reassignedTopLevel, functions, constants } = prepState
+  openStacks(serials[0])
+  return () => {
+    serials[0] = renameSerial[0]
+    renameSerial = serials
+    scopes = outer[0]
+    staticConstScopes = outer[1]
+    funcLocalNames = outer[2]
+    funcValueNames = outer[3]
+    arrowWrites = outer[4]
+    ownerStack = outer[5]
+    prepState.depth = depth
+    prepState.binding = binding
+    prepState.reassignedTopLevel = reassignedTopLevel
+    prepState.functions = functions
+    prepState.constants = constants
+  }
+}
 
 export const freshPrepareId = () => freshEmitId(ctx)
 
