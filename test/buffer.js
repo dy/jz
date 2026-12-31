@@ -42,6 +42,9 @@ test('DataView arguments finish before offset and value conversion', () => {
   if (typeof DataView.prototype.setFloat16 === 'function') methods.push('setFloat16')
   for (const method of methods) {
     const bigint = method === 'setBigInt64'
+    // (read by the method's own getter: which bits a NaN is written as is the implementation's to choose,
+    // https://tc39.es/ecma262/#sec-numerictorawbytes; V8 14 writes setFloat16()'s with the sign set, 13 without)
+    const get = method.replace('set', 'get')
     const src = `export function f(offset,fail){let log='';const dv=new DataView(new ArrayBuffer(8));
       function step(letter,n){log+=letter;if(fail===n)throw n}
       function recv(){step('r',1);return dv}
@@ -51,7 +54,7 @@ test('DataView arguments finish before offset and value conversion', () => {
       function extra(){step('x',5);return 0}
       try{const result=recv().${method}(off(),val(),le(),extra());return[result,log,dv.getUint8(0)]}
       catch(e){return[e.name||e,log,dv.getUint8(0)]}}
-      export function missing(){const dv=new DataView(new ArrayBuffer(8));try{return[dv.${method}(),dv.getFloat64(0)]}catch(e){return e.name}}`
+      export function missing(){const dv=new DataView(new ArrayBuffer(8));try{return[dv.${method}(),dv.${get}(0)]}catch(e){return e.name}}`
     const want = oracle(src)
     for (const optimize of levels(0,1,2,3,'size')) {
       const got = jz(src, { optimize }).exports
