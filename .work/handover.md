@@ -3954,8 +3954,8 @@ Every unmerged head of the lane is in tools/own/branches-2026-12-23.bundle (15 h
           tier     landed after proto: the quick tier chosen anew by CI's times, the cost table of two runs, the script that writes it cured.
           names    landed after nests: a function's local is its own over all the modules of a program.
           run-keys landed after names: what the language calls by itself is found under a key only the run knows; dotprod and poly do every pass; Node 26 in CI.
-          parser   in work: the pin of subscript 10.9.2, the language's statements read by a reader of their own.
-          lists    next: a pattern joined of a list is folded only where nothing writes the list.
+          parser   landed after run-keys: the language is read by a grammar of jz's own over subscript's expression core, pinned at 10.9.3.
+          lists    in work, on parser: a constant is what nobody changes, kept by its binding; a list made by `map` read as it was made; a module met in a function prepared apart.
           members  in work, on proto: private names of a class its own; a class of closures built in the language's order; the statics' order; members over others of another kind.
           seek, conj   open: the searches as one walk; the one form of a loop's test. Each to land on its own.
           tell     dropped: src/optimize/quiet-receivers.js of the other lane is the same rule, further along.

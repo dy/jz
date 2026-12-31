@@ -12931,6 +12931,36 @@ Ten commits on `86d4b8d97` (`3db698e81`..`a76a469db`): 64 files, 554 lines in, 3
 
 Checks: landing check of `a76a469db`, red in the bench's operators of dotprod and poly alone; main's battery at it: test262, self-compile and the examples pass; `claims` waits for the reference run and the bench gate for Porffor's evidence at its current release, as before.
 
+## The parser landing: JavaScript is read by a grammar of jz's own over subscript's expression core (31 December 2026)
+
+Three commits on `e5d99b467`: `04a8ee588` (regular expressions: src/regex-syntax.js new, src/prepare/handlers.js, module/regex.js, src/std/regexp.js) and `aa42fb984` (the reader: src/grammar.js, src/tokens.js new, src/parse.js, src/early-errors.js out, the pin of subscript 10.9.3; test/grammar-population.js, test/_estree.js new); `d6c483e61` is CI's own (below).
+
+**What stood there guessed twice.** subscript's jessie is a permissive dialect by design. jz laid hooks over it for what the dialect does not have, and a second tokenizer over the text for the errors a compiler must tell, which decided again, on its own, where a regular expression, a block or a statement begins. Where the two guesses parted a valid program was refused, or read as another. Beside acorn over 6,189 files of 1,947 published packages: 6,123 read alike, 23 refused, 22 read otherwise; and 93 of the 4,452 invalid programs of the conformance suite were taken.
+
+**One pass, one answer.** src/grammar.js reads the statements, functions, classes and patterns by descent and leaves the operators to subscript's core (`subscript/parse` alone, the loop over a table of precedences); src/tokens.js reads each token where the grammar asks for it, so nothing decides twice what a `/` or a `{` is; an early error is asked where its construct is read, a name's scope among them. 2,154 lines for 3,101. The published files are read in 1.6 s of CPU for 11.5.
+
+**It is asked of others, not of itself.** test/grammar-population.js brings acorn's tree and jz's to one form (test/_estree.js) and asks both of 29,492 pairs of a statement and what follows it, of 61,760 programs a token or two away from valid ones, of the least program each of the reader's 188 refusals is earned by, and of the repository's own 1,457 sources; V8 settles what acorn gets wrong. Each refusal was taken out in turn and the test seen to fail. Beside the test: the published files, 6,170 read alike, 18 refused by both, 1 by choice (`import … with { type: 'json' }`); none of the invalid programs taken; about 11 million mutants with no difference but the listed refusals and faults of acorn's own.
+
+**Read wrongly without a word, in 1.0.3 and 1.0.4 too:** a `for` whose first part is empty and whose test stands on the next line (it never ran); `"\033[0m"` and `077` in a script; `` tag`a${"x"}b` `` (149, the text taken for a piece of the template); `for (var x = 1 in o)` (150). On main also `else;` with a statement below it, a block with `(` or `[` below it, a template over several lines in a file of Windows line ends. Refused though valid: a parameter named `undefined`, `1..toFixed(2)`, `import { if as x }`, a quote in a comment ahead of a division, and more: test/parser-bugs.js holds each.
+
+**subscript's core is one object a process.** Importing jz gave subscript's smaller dialects arrow functions, classes and statements, in the releases too. jz's operators and hooks stand in the core only while it reads (test/parser-bugs.js asks both orders of import).
+
+**What changes for a program.** A source with an import, an export, a top-level `await`, `import.meta` or a top-level `using` is a module, so strict code: `with`, `delete name`, `010`, a parameter's name given twice are refused there, as in every engine; main took them. Refused though valid, each by name: import attributes, HTML-like comments, a function as an `if`'s whole branch, and `undefined`, `NaN`, `Infinity` assigned to or bound otherwise than as a parameter. README says so.
+
+**Regular expressions** (151 to 153, silent in 1.0.3 and 1.0.4 too). The new reader takes the flags `d` and `v`, which the old one did not know, and so the compiler behind it was asked for the first time what it makes of them: set notation (`[[a-d]&&[b-z]]`) was read as a plain class, `d` gave no `indices`; `new RegExp` of a constant had let both through all along, and a constant that is no pattern (`'a**'`, `'[z-a]'`, flags `'gg'`) besides. The first two are refused by name, the third throws where it runs.
+
+The conformance runner no longer leaves out what named gaps of the old parser, and runs sloppy code (`noStrict`) as the script it is: 4,865 language tests pass for 4,763 and none fails; 14,750 are left out for 14,852; the 4,045 invalid programs it asks are refused as before, and the builtins' 1,070 pass as before. Of the census's 48,014 rows (24,007 language tests in a function and at the level) 2,561 went from refused to right and 98 from wrong to right.
+
+The corpus: 115 cases, one moved (`jessie`, which compiles subscript's own parser: the new pin, and with it two rows of test/silent-cliffs.json), size 2,398,833 bytes for 2,394,833, speed 5,213,305 for 5,200,288. The compiler built with itself: 39,554,218 bytes for 39,960,106. The 47 programs of the faults cured since 1.0.4 answer right.
+
+Two forms besides are one now: a program or a branch without a statement is an empty list and not the number zero (`;` alone had a start function at level 0), and a property named by a BigInt has its digits for a name in a pattern of the module's level too (it stopped the compiler).
+
+**CI's table (`d6c483e61`).** test/native-costs.json had no row for fourteen of the generated files, and the slices it cuts were as uneven as their machines: `generated (wasi) 2/4` was stopped at the hour with nothing failed, and took 39 minutes when run again. The table is written anew from three runs, and that leg is cut in five. (It moves no text of the compiler: the landing check ran without it.)
+
+Its first battery was red by two faults of the reader (the shared core, met by a test file that imports subscript's own dialect; an empty program's start function at level 0) and by the conformance runner's own wrapping of sloppy tests, which the local suites had not asked.
+
+Checks: landing check 52924866137 (6 of 6); test262 52924866204 (8 of 8); the compiler built with itself and its suite 52924866114 (13 of 13); examples-perf 52924866199 (3 of 3); test 52924866150, 38 of 39, the second attempt for the slice named above: `claims` is red until the reference dataset is new; bench 52924866146, 8 of 9: `gate rest` is red as on main, by the Porffor evidence line and by `biquad`'s lanes under w2c2, which has none.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
