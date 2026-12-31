@@ -209,10 +209,12 @@ export function gateStrips(r, node, fnLocals, distinct, pointerOf, globals, fres
   }
   // The pointer an address is an offset of, where no operand of it moves (`t[0]`, an element
   // address set ahead of the loop) or by no one step (`t[k]`, k each pass's own): the address itself, or the one
-  // operand of its sum that is a pointer neither the loop nor its preamble writes, past the definitions of its
-  // temporaries there, all of them where one is set at several places; the other operand reads no pointer. Its site is in that array as a
-  // moving one is: an access the program runs is within the bounds of its own.
-  const pointer = x => isLocalGet(x) && !written.has(x[1]) && !preWritten.has(x[1]) && pointerOf(x[1])
+  // operand of its sum that is a pointer the loop leaves alone, past the definitions of its
+  // temporaries, all of them where one is set at several places; the other operand reads no pointer. Its site is in that array as a
+  // moving one is: an access the program runs is within the bounds of its own. (`set`: read by an address the preamble
+  // makes, where a pointer the preamble writes may be another by the time the loop runs; read by the loop itself, a
+  // plain array's base there, it is the one the test reads.)
+  const pointer = (x, set) => isLocalGet(x) && !written.has(x[1]) && !(set && preWritten.has(x[1])) && pointerOf(x[1])
   const defOf = n => isArr(n) && n[0] === 'local.tee' && n.length === 3 ? n[2]
     : isLocalGet(n) ? defs.get(n[1]) ?? (!written.has(n[1]) ? pre.get(n[1]) : undefined) : undefined
   const waysOf = n => isLocalGet(n) ? ways.get(n[1]) : null
@@ -226,14 +228,14 @@ export function gateStrips(r, node, fnLocals, distinct, pointerOf, globals, fres
     } })
     return hit
   }
-  const pointerAt = (addr, depth = 0) => {
+  const pointerAt = (addr, depth = 0, set = false) => {
     let n = addr, k = depth
-    for (let d; k < 8 && !pointer(n) && (d = defOf(n)) !== undefined; k++) n = d
-    if (pointer(n)) return n[1]
+    for (let d; k < 8 && !pointer(n, set) && (d = defOf(n)) !== undefined; k++) { set ||= isLocalGet(n) && !defs.has(n[1]); n = d }
+    if (pointer(n, set)) return n[1]
     const all = k < 8 ? waysOf(n) : null
-    if (all) { const p = pointerAt(all[0], k + 1); return p && all.every(d => pointerAt(d, k + 1) === p) ? p : null }
+    if (all) { const p = pointerAt(all[0], k + 1, set); return p && all.every(d => pointerAt(d, k + 1, set) === p) ? p : null }
     if (k >= 8 || !isArr(n) || n[0] !== 'i32.add' || n.length !== 3) return null
-    const a = pointerAt(n[1], k + 1), b = pointerAt(n[2], k + 1)
+    const a = pointerAt(n[1], k + 1, set), b = pointerAt(n[2], k + 1, set)
     return a && !b && !readsPointer(n[2]) ? a : b && !a && !readsPointer(n[1]) ? b : null
   }
   const key = n => n && nodeKey(n)

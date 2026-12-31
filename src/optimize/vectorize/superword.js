@@ -1927,16 +1927,19 @@ function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial,
     for (const f of mixed) f.rounds = true
     return strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial, folding, inOrder, nest, spans, { apart, stop, mirrored, skip, asks })
   }
-  // (a fold in the loop's own order: a lane's terms after those of the lane before)
+  // (a fold in the loop's own order: a lane's terms after those of the lane before. A NaN stays one through the sums and
+  // the products after it, and is written as the one NaN past the strips)
   for (let k = 0; k < N && ordered.length; k++) {
     const L = bl.dir === -1 ? N - 1 - k : k
     for (const { fold, minus, v } of ordered) {
       const per = 16 / BYTES[fold.type], x = [`${SHAPE[fold.type]}.extract_lane`, L % per, cloneNode(v[Math.floor(L / per)])]
-      const s = [`${fold.type}.${minus ? 'sub' : fold.op}`, get(fold.name), x], c = fold.canon
+      const s = [`${fold.type}.${minus ? 'sub' : fold.op}`, get(fold.name), x]
       emit(['local.set', fold.name, s])
-      if (c) emit(['local.set', fold.name, ['select', cloneNode(c), get(fold.name), [`${fold.type}.ne`, get(fold.name), get(fold.name)]]])
     }
   }
+  // (where no strip ran, the local holds what the loop starts from, undefined in a NaN's bits among it)
+  let settles = false
+  for (const { name, type, canon } of new Set(ordered.map(o => o.fold))) if (canon) { settles = true; land.push(['local.set', name, ['select', cloneNode(canon), get(name), [`${type}.ne`, get(name), get(name)]]]) }
   const body = batched(spliced([top, main]), truncs)
   // (a truth told in an arm some strips jump over)
   for (const s of body) if (isArr(s) && s[0] === 'local.set') asking.delete(s[1])
@@ -1976,7 +1979,7 @@ function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial,
     land.push(['if', again.map(name => [types.get(name) + '.eq', get(name), [types.get(name) + '.const', 0]]).reduce((a, b) => ['i32.or', a, b]),
       ['then', ...from.map(([name, t]) => ['local.set', name, get(t)])]])
   }
-  return { body: [...heads, ...body], decls, init, land, bits, acting: spliced([acting]), over, opened, exactly, swept: [...swept], ordered: ordered.length > 0, turned }
+  return { body: [...heads, ...body], decls, init, land, bits, acting: spliced([acting]), over, opened, exactly, swept: [...swept], ordered: ordered.length > 0, settles, turned }
 }
 
 // what makes lanes, a splat aside (one value of a pass, hoisted past the strip: hoist-splats.js)
@@ -2320,13 +2323,15 @@ export function tryMap(loop, fnLocals, fresh, { pure = null, consts = null, sing
   if (!flat?.length) return null
   if (twins?.from.size) for (const [n, of] of from) from.set(n, of.map(e => twins.from.get(e) ?? e))
   const list = settled(flat, facts(localsOf(flat, bl), types, consts, count), from, bl.outsideReads)
-  const own = { loop, bl, twins: twins?.pairs ?? [], ahead, list, types, from, fresh, fnLocals, consts, singles, count, wide, trips, starts, moves: (name) => name === bl.incVar || !!bl.ivs?.some(k => k.name === name) }
+  const own = { loop, bl, dear: false, twins: twins?.pairs ?? [], ahead, list, types, from, fresh, fnLocals, consts, singles, count, wide, trips, starts, moves: (name) => name === bl.incVar || !!bl.ivs?.some(k => k.name === name) }
   const nest = branches(list) ? nestOf(list, own.moves, types, fresh) : null
   if (hasLoop(list)) return nest ? lifted(own, nest) : refusedFor('nest')
   // (an element every pass folds into, held in a local through the strips)
   const cells = cellsOf(list, name => own.moves(name) || bl.writes.has(name), types, fresh, from, shared)
   if (cells) {
-    const held = lifted({ ...own, bl: { ...bl, writes: new Set([...bl.writes, ...cells.names]) }, list: cells.list, ahead: [...ahead, ...cells.loads], past: cells.stores }, null)
+    const by = { ...own, bl: { ...bl, writes: new Set([...bl.writes, ...cells.names]) }, list: cells.list, ahead: [...ahead, ...cells.loads], past: cells.stores }, held = lifted(by, null)
+    // (left in memory, the element costs the same strips a load and a store a pass)
+    if (by.dear) return null
     if (held) return { ...held, held: cells.at, newLocalDecls: [...held.newLocalDecls, ...[...cells.names].map(name => ['local', name, types.get(name)])] }
   }
   return (nest?.forks.size ? lifted(own, nest) : null) ?? lifted(own, null)
@@ -2483,7 +2488,7 @@ function lifted(own, nest, tail = NONE) {
   if (bl.dir !== -1 && stores && !tail.size && !(!folds.size && !flags.size && !tails.size && !carried.size && beside(false))) beside(true)
   if (!best) return stuck ? past(NONE, carried) ?? refusedFor('carried') : null
   // (a local carried from pass to pass past the lanes is what they gain too little over)
-  if (!paysOff(best)) return refusedFor(own.chained ? 'carried' : 'cost', true)
+  if (!paysOff(best)) { own.dear = true; return refusedFor(own.chained ? 'carried' : 'cost', true) }
 
   const iv = bl.incVar, ivs = bl.ivs ?? [], { peel } = at
   const cap = peel.right.reduce((acc, b) => ['select', cloneNode(b), acc, ['i32.lt_s', cloneNode(b), cloneNode(acc)]], cloneNode(bl.bound))
@@ -2511,7 +2516,7 @@ function lifted(own, nest, tail = NONE) {
       return [['local.set', limit, simdBound(iv, cap, N, s.over ? 1 : 0, bl.dir)], ...shutWhere(tests, limit, loop), ...turns.rounds]
     }
     return [['local.set', limit, simdBound(iv, cap, N, tails.size || s.over ? 1 : 0, bl.dir)],
-      ...ahead.length || s.opened || tests.length || (wide && s.land.length) ? [['if', tests.reduce((a, b) => ['i32.and', a, b], stripOpen(iv, limit, bl.dir, N)), ['then', ...strips]]] : strips]
+      ...ahead.length || s.opened || s.settles || tests.length || (wide && s.land.length) ? [['if', tests.reduce((a, b) => ['i32.and', a, b], stripOpen(iv, limit, bl.dir, N)), ['then', ...strips]]] : strips]
   }
   // What a wide strip leaves of a row, and a short row whole, in strips a quarter as wide, where that is worth
   // accumulators of their own

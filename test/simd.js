@@ -2745,7 +2745,8 @@ export let isum = () => { let s = 0; for (let i = 0; i < ${n}; i++) s ${op} c[i]
   // (the xor: an accumulator that must be a word. The sum's is a float at this tier, the test below)
   // (each a local xored with a pair of cells the conversion made words)
   const accumulators = (text) => new Set([...text.matchAll(/\(local\.set (\S+)\s*\(v128\.xor\s*\(local\.get (\S+)\)\s*\(i32x4\.trunc_sat_f64x2_s_zero/g)].map(m => m[1] === m[2] ? m[1] : null)).size
-  is(accumulators(wat(program(64, '^='), { optimize: 'speed' })), 4, 'four accumulators at speed')
+  // (over more cells than are written out)
+  is(accumulators(wat(program(256, '^='), { optimize: 'speed' })), 4, 'four accumulators at speed')
   for (const optimize of ownedLevels(2)) is(accumulators(wat(program(64, '^='), { optimize })), 1, 'one at level 2, which unrolls no reduction')
   for (const op of ['+=', '^='])
     for (const n of [1, 2, 7, 8, 9, 15, 16, 17, 31, 32, 33, 64, 67]) {

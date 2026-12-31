@@ -58,6 +58,7 @@ const FORMS = {
   'sum of magnitudes': `let s = 0; ${UP} s += Math.abs(a[i]); return s`,
   'sum and sum of squares': `let s = 0, t = 0; ${UP} { s += a[i]; t += a[i] * a[i] } return s * 3 + t`,
   'sum in an element': `const t = new Float64Array(2); ${UP} t[1] += a[i]; return t[0] + t[1]`,
+  'sum in an array\'s element': `const t = a.map(() => 0), k = N & 3; ${UP} t[k] += a[i]; return t[k] + t[1]`,
   'max in an element by a test': `const t = new Float64Array(2); ${UP} if (a[i] > t[1]) t[1] = a[i]; return t[1]`,
   'sum where': `let s = 0; ${UP} if (a[i] > 1) s += a[i]; return s`,
   'count where': `let n = 0; ${UP} if (a[i] > 1) n++; return n`,

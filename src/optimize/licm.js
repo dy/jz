@@ -20,6 +20,7 @@ import { trapsOp, PURE_LICM_OPS } from './op-sets.js'
 import { addressOf, constOf, linear, mayAlias, memop, roots, wordOf } from './address.js'
 import { boundOf, fitsI32, intRanges } from './int-range.js'
 import { loopWrites } from './numbering.js'
+import { localGetCounts } from './vectorize/access.js'
 
 /**
  * Hoist `(call $__ptr_offset (local.get $X))` to a function-entry snapshot
@@ -981,6 +982,19 @@ function hoistLoopGuards(fn, bodyStart, invarianceOf, fx) {
   return present
 }
 
+// An address or a term of its sum held in a local nothing reads is its value: an access holds
+// its base for the accesses that share it, and one of `v[i] = v[i] + x` left with its read's local unread is
+// the address its write makes. One expression, so one local ahead of the loop, and one address
+// to every pass that asks whether the two are the same element.
+const bareAddresses = (fn, bodyStart) => {
+  let reads = null
+  const bare = (n, i) => {
+    while (Array.isArray(n[i]) && n[i][0] === 'local.tee' && n[i].length === 3 && !(reads ??= localGetCounts(fn)).has(n[i][1])) n[i] = n[i][2]
+    if (Array.isArray(n[i]) && n[i][0] === 'i32.add') for (let k = 1; k < n[i].length; k++) bare(n[i], k)
+  }
+  for (let i = bodyStart; i < fn.length; i++) if (Array.isArray(fn[i])) walkAst(fn[i], { enter: n => { if (n[0] === 'loop') { walkAst(n, { enter: c => { const m = memop(c); if (m) bare(c, m.ai) } }); return false } } })
+}
+
 // Watr owns traversal, private-local checks, extraction, deduplication and typing.
 // Facts: the module bindings that hold typed arrays of their own (`freshTypedGlobals`,
 // plan/literals.js), those of them made before any function runs (`presentTypedGlobals`), the bytes
@@ -996,6 +1010,7 @@ function hoistLoopGuards(fn, bodyStart, invarianceOf, fx) {
 export function hoistInvariantLoop(fn, { freshTypedGlobals = null, presentTypedGlobals = null, typedGlobalBytes = null, viewGlobals = null, effects = NO_MODULE } = {}, everyLoop = false) {
   const bodyStart = findBodyStart(fn)
   if (bodyStart < 0) return
+  bareAddresses(fn, bodyStart)
   const { distinct: distinctParams, rootOf: baseParamOf } = roots(fn, freshTypedGlobals)
   const stableHeaderNames = fn.stableHeaderNames || null
   const presentArrays = fn.presentArrays || null

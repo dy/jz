@@ -77,8 +77,8 @@ const plain = (s) => {
   if (!ASSIGN_OPS.has(s[0]) || !pure(s[2])) return false
   const t = s[1]
   if (typeof t === 'string') return true
-  if (s[0] !== '=' || !isArr(t)) return false
-  return t[0] === '.' ? typeof t[2] === 'string' && pure(t[1]) : t[0] === '[]' && t.length === 3 && pure(t[1]) && pure(t[2])
+  if (!isArr(t)) return false
+  return t[0] === '.' ? s[0] === '=' && typeof t[2] === 'string' && pure(t[1]) : t[0] === '[]' && t.length === 3 && pure(t[1]) && pure(t[2])
 }
 // A name, or a path of names below one: what reading it twice reads the same of.
 const path = (e) => typeof e === 'string' || (isArr(e) && e[0] === '.' && typeof e[2] === 'string' && path(e[1]))
@@ -99,7 +99,7 @@ const namesOf = (e, out) => { if (typeof e === 'string') out.add(e); else if (is
 const stepped = (n, out) => { if (isArr(n) && n[0] != null && n[0] !== 'str' && n[0] !== '=>') { if ((n[0] === '++' || n[0] === '--' || ASSIGN_OPS.has(n[0])) && typeof n[1] === 'string') out.add(n[1]); for (let i = 1; i < n.length; i++) stepped(n[i], out) } return out }
 // An index's key: its name, or the text of what it computes.
 const indexKey = (e) => typeof e === 'string' ? e : nodeKey(e)
-/** The element accesses of a statement: each `x[k]` node with whether the statement stores through it. */
+/** The element accesses of a statement: each `x[k]` node with whether the statement stores through it, and reads it for that (`x[k] += e`). */
 const accesses = (s, out) => {
   const walk = (n, stored) => {
     if (!isArr(n) || n[0] == null || n[0] === 'str') return
@@ -107,7 +107,7 @@ const accesses = (s, out) => {
     for (let i = 1, end = n[0] === '.' ? 2 : n.length; i < end; i++) walk(n[i], false)
   }
   if (s[0] === 'let' || s[0] === 'const') { for (let i = 1; i < s.length; i++) if (isArr(s[i])) walk(s[i][2], false) }
-  else { if (isArr(s[1])) { if (s[1][0] === '[]') { out.push({ node: s[1], stored: true }); walk(s[1][1], false); walk(s[1][2], false) } else walk(s[1], false) } walk(s[2], false) }
+  else { if (isArr(s[1])) { if (s[1][0] === '[]') { out.push({ node: s[1], stored: true, read: s[0] !== '=' }); walk(s[1][1], false); walk(s[1][2], false) } else walk(s[1], false) } walk(s[2], false) }
   return out
 }
 
@@ -125,10 +125,11 @@ const runIn = (list, from, to, view, held, counted, ahead = false) => {
   for (let i = from; i <= to; i++) {
     const acc = accesses(list[i], [])
     per.push(acc)
-    for (const { node } of acc) {
+    // (one element a statement steps is a run where the guard stands ahead of a loop, whose rounds share its test)
+    for (const { node, read } of acc) {
       if (!open(node)) continue
-      const key = nodeKey(node[1]), sp = spans.get(key)
-      if (sp) { sp.last = i; sp.count++ } else spans.set(key, { recv: node[1], first: i, last: i, count: 1 })
+      const key = nodeKey(node[1]), sp = spans.get(key), count = ahead && read ? 2 : 1
+      if (sp) { sp.last = i; sp.count += count } else spans.set(key, { recv: node[1], first: i, last: i, count })
     }
   }
   for (const [key, sp] of spans) {
@@ -388,10 +389,10 @@ export function elementRunCandidates() {
     for (let i = from; from && i < node.length && !found; i++) {
       const s = from === 4 && isArr(node[i]) && node[i][0] === '{}' ? node[i][1] : node[i]
       if (!plain(s)) { seen = null; continue }
-      for (const { node: n } of accesses(s, [])) {
+      for (const { node: n, read } of accesses(s, [])) {
         if (!(typeof n[2] === 'string' || computed(n[2])) || !path(n[1])) continue
         const key = nodeKey(n[1])
-        if ((seen ??= new Set()).has(key)) found = true; else seen.add(key)
+        if (read || (seen ??= new Set()).has(key)) found = true; else seen.add(key)
       }
     }
     for (let i = 1; i < node.length; i++) lists(node[i])

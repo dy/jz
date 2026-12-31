@@ -167,6 +167,12 @@ const LIFTED = {
   'an index in a name of the round': counted(`for (let i = 0; i < h; i++) { const j = k - i, t = a[i]; a[i] = a[j]; a[j] = t }`),
   'a second name of the array': counted(`for (let i = 0; i < h; i++) { const t = b[i]; a[i] = a[k - i]; a[k - i] = t }`, `const b = a`),
   'holes in it': counted(`for (let i = 0; i < h; i++) { const t = a[i]; a[i] = a[k - i]; a[k - i] = t }`, `a[n + 2] = 7`),
+  // (one element every round steps: read and stored by one statement, in either spelling)
+  'an element stepped by another array\'s': counted(`for (let i = 0; i < h; i++) a[k] += b[i] * 0.5`, `const b = a.slice()`),
+  'an element stepped by its own array\'s': counted(`for (let i = 0; i < h; i++) a[k] += a[i] * 0.5`),
+  'an element stepped, written out': counted(`for (let i = 0; i < h; i++) a[k] = a[k] + b[i] * 0.5`, `const b = a.slice()`),
+  'an element under a most': counted(`for (let i = 0; i < h; i++) a[k] = Math.max(a[k], b[i] - 3)`, `const b = a.slice()`),
+  'each element stepped by one': counted(`for (let i = 0; i < h; i++) a[i] += a[k]`),
   // (two counters that meet, each way of testing them; one beside the tested one; one that only holds a value)
   'two that meet': counted(`for (let i = k, j = h; i < j; i++, j--) { const t = a[i]; a[i] = a[j]; a[j] = t }`),
   'two that meet or cross on one': counted(`for (let i = k, j = h; i <= j; i++, j--) { const t = a[i]; a[i] = a[j]; a[j] = t + 1 }`),
@@ -219,8 +225,11 @@ test('element runs: a run in a counted loop is guarded once ahead of it; one who
   if (belowOpt(2)) return
   for (const name of ['a flip', 'a flip to an inclusive bound', 'a second name of the array', 'two that meet', 'two that meet or cross on one', 'two that meet, the far one first',
     'two that meet, the far one tested at or past', 'two that meet, declared outside a while', 'one that falls beside the counter', 'one that holds a value', 'a loop that falls', 'a loop that falls to its end',
-    'one shifted to the left, by an offset given', 'a cursor read as a value', 'two read after the loop', 'one stepped last in the body and read after']) is(lifts(LIFTED[name]), 1, `${name}: one guard ahead of the loop`)
+    'one shifted to the left, by an offset given', 'a cursor read as a value', 'two read after the loop', 'one stepped last in the body and read after',
+    'an element stepped by another array\'s', 'an element stepped by its own array\'s', 'an element stepped, written out', 'each element stepped by one']) is(lifts(LIFTED[name]), 1, `${name}: one guard ahead of the loop`)
   is(lifts(HEAD + left['indexes made of a loop\'s counters alone'][0] + '\n' + OVER('rev(a, a, 3); rev(b, a, Y[p] * 1)')), 1, 'indexes made of a loop\'s counters alone: one guard ahead of the loop')
+  // (a statement that steps an element outside a loop asks for itself: a guard of its own would spare it nothing)
+  is(guards(HEAD + `const bump = (a, i, x) => { a[i] += x }\n` + OVER('bump(a, X[p] * 1, 2)')), 0, 'one element stepped once: no guard')
   for (const name of ['one a closure reads', 'one a handler reads']) is(lifts(LIFTED[name]), 0, `${name}: no lift`)
   // an index held in a name the round declares once is what the name computes
   is(lifts(LIFTED['an index in a name of the round']), 1, 'an index in a name of the round: one guard ahead of the loop')
