@@ -26,8 +26,9 @@ test('array load cse: plain numeric elements survive writes to typed storage', (
     // The reads alone: no store forwarded, and `out` kept in memory (a static array
     // only constants index is registers, and so is a Float64Array's constant-index
     // element a loop stores numbers into, which leaves the plain reads to any CSE);
-    // nor shared once lowered, by the addresses the two arrays stand at (reuseLoads).
-    const text = wat(kernel, { optimize: { level: 2, loadCSE, forwardStores: false, staticScratch: false, vectorizeLaneLocal: false, promoteLoopFields: false, reuseLoads: false } })
+    // nor shared once lowered, by the addresses the two arrays stand at (reuseLoads), or held
+    // in locals through the loop (keepLocations).
+    const text = wat(kernel, { optimize: { level: 2, loadCSE, forwardStores: false, staticScratch: false, vectorizeLaneLocal: false, promoteLoopFields: false, reuseLoads: false, keepLocations: false } })
     const counts=[]
     walk(parseWat(funcWat(text, 'f$exp', 'f')),n=>{
       if(n[0]==='loop')counts.push((JSON.stringify(n).match(/f64\.load/g)||[]).length)
