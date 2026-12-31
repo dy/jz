@@ -97,6 +97,7 @@ export function scanInplaceStores(programFacts) {
     const facts = analyzeValueFacts(fn.body)
     const reps = paramReps?.get(fn.name)
     const paramIdx = new Map(fn.sig.params.map((p, k) => [p.name, k]))
+    const view = ctx.summary?.at(fn.sig)
 
     // Element info for an array-valued name: elem sid (if known) and whether
     // elements could be schema objects at all (typed/NUMBER/STRING elems can't).
@@ -135,7 +136,7 @@ export function scanInplaceStores(programFacts) {
     const poisonName = (name) => {
       const vt = facts.valTypes?.get(name) ?? (paramIdx.has(name) ? reps?.get(paramIdx.get(name))?.val : null)
       if (vt !== VAL.OBJECT) return
-      const sid = ctx.schema.vars?.get(name) ?? (paramIdx.has(name) ? reps?.get(paramIdx.get(name))?.schemaId : null)
+      const sid = view?.objectSidOfExpr(name) ?? (paramIdx.has(name) ? reps?.get(paramIdx.get(name))?.schemaId : null)
       if (sid != null) poisoned.add(sid)
       else { poisonAll = true; if (DBG) console.error('[inplace-poisonAll] OBJECT name', name, 'in', fn.name) }
     }

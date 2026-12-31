@@ -177,6 +177,9 @@
 - A computed key `{ [KEY]: 1 }` reads the parameter, the local, the loop's name or the caught value `KEY`: it took the value of a module's constant of that name. A function above a module's variable no longer reads another module's constant of its name.
 - A computed key that calls the program's own `String` or `Number` calls it.
 - `JSON.stringify(o, 'a')` ignores a replacer that is no function and no list, a constant's text too. Of a list, `null` names no key, the numbers name theirs, and an order the result could not keep is refused.
+- A module's variable that holds an object is read for what it holds after `+=`, `-=`, `++` and the other compound assignments: a field read off the sum trapped or answered garbage, and a store wrote over the text.
+- In an imported module, what a function above a variable's declaration assigns to it counts, and so does what any function assigns to a variable of a block: its readers went on by the first object's layout.
+- `const { K, L } = { ...o, K: 1, L: 2 }` reads its own fields where `o` is a parameter: garbage at level 2 and above. A variable first given an object with a spread, then a plain one, is read as each stands.
 - `Object.create(proto, properties)` gives the object the properties: given by a name they were dropped without a word.
 - An object whose first key is `__inner__` is an object: its length, its elements and its methods were those of the value under that key.
 - A local named `pool`, `record` or `group` beside `const [a, b] = xs`, `read` or `next` beside `new RegExp(text)`, is the program's: the names of the modules jz brings in for those were read in its place, and the program refused.

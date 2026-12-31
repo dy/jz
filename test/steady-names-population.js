@@ -25,7 +25,7 @@ const GIVEN = {
   'not at all': 'x', 'assigned': 'X = W', 'in a condition': 'if (x) X = W', 'in a condition not met': 'if (!x) X = W', 'in an arm not taken': 'x ? 0 : X = W', 'in a loop that does not run': 'for (; !x;) X = W',
   'behind a test': '!x && (X = W)', 'ahead of a throw': 'try { null.y.z; X = W } catch {}', 'in a switch': "switch (x) { case 'q': X = W }", 'by a pattern': '[X] = [W]', "by a pattern's default": '[X = W] = []',
   "by an object's pattern": '({ a: X } = { a: W })', 'by a shorthand': '({ X } = { X: W })', 'by a loop head': 'for (X of [W]) ;', 'by a loop over keys': 'for (X in { c: 1 }) ;', 'in a callback': '[1].forEach(() => { X = W })',
-  'by a logical assignment': 'X &&= W', 'by a nullish assignment': 'X ??= W', 'by a chain': 'let q = X = W',
+  'by a logical assignment': 'X &&= W', 'by a nullish assignment': 'X ??= W', 'by a chain': 'let q = X = W', 'by a compound assignment': 'X += W',
 }
 // what the name holds, changed
 const CHANGED = {

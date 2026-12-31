@@ -139,9 +139,7 @@ export const registerErrorClasses = () => {
   // Gate on the SCHEMA ID directly (`ctx.schema.idOf`), not `valTypeOf(node)
   // === VAL.OBJECT` (audit-#11): the two are usually redundant, but a truly
   // EMPTY `let o = {}` is the one binding shape where they can come apart —
-  // `ctx.schema.vars`/`idOf` (bound by prepare for a non-empty literal;
-  // by src/compile/analyze.js's dict-aware decl scan for an empty `{}` —
-  // see that file for why prepare itself can't safely bind that case) is a
+  // `idOf` (the summary's word) is a
   // durable, single-writer fact, while `.val` for this exact shape is ALSO
   // written by a second, independent, non-schema-aware body-fact pass
   // (compile/index.js's `bodyFacts.valTypes` loop) that can race/disagree and

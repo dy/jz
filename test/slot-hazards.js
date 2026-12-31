@@ -29,7 +29,6 @@ test('slot carriers: a slot answered for several layouts holds a value of any ki
   const s = facts.schema, slots = new Map([['n', 0]])
   s.idOf = () => null
   s.slotBits = (sid, prop) => prop === 'n' && sid === 1
-  s.poisoned = new Set(['record'])   // no layout of the name's own to fall back on
   for (const [schemaIds, expected] of [[[0, 2], 0], [[0, 1], -1], [[1, 1], -1], [[2], 0]]) {
     facts.func.refinements.set('record', { schemaIds, schemaSlots: slots })
     is(s.slotOf('record', 'n'), expected, `layouts ${schemaIds}`)
@@ -302,12 +301,10 @@ export let main = (n) => {
   is(run(src, { optimize: 2 }).main(4), 4 * (2 * 3.5 + 1), 'value exact')
 })
 
-// Structural slotOf closed-world hole: the old form checked slot-consistency
-// only among schemas CONTAINING the prop — an OBJECT receiver of a schema
-// LACKING it read (and WROTE) the foreign slot. Sound form: the prop must live
-// at the same slot in EVERY registered schema; unique-prop receivers keep the
-// runtime-guarded devirt (guardedSlotOf), everything else goes dynamic.
-test('slot-hazards: structural slotOf refuses schemas lacking the prop (read + write)', () => {
+// A field is read by its place only where the receiver's own layouts are known to have it there: once one that no
+// layout was known of was read by where the layouts that do name the field have it, and an object of another layout
+// read (and wrote) a foreign slot.
+test('slot-hazards: an object without the property reads undefined and takes a store beside its slots', () => {
   const src = `
 const mk = () => { const a = []; a.push({ x: 41, y: 2 }); return a }
 const other = () => { const b = []; b.push({ z: 3, w: 4, q: 5 }); return b }
@@ -328,29 +325,26 @@ export let main = () => {
   }
 })
 
-test('slot-hazards: all-schemas-share-the-slot keeps the structural fast path', () => {
-  // Both registered schemas carry `tag` at slot 0 — the closed-world condition
-  // holds, so the unresolved receiver reads the slot directly (values exact
-  // for both shapes through one binding).
+test('slot-hazards: a value of two layouts that have the field in one place is read there', () => {
   const src = `
 const mk = () => { const a = []; a.push({ tag: 7, u: 1 }); return a }
 const other = () => { const b = []; b.push({ tag: 9, v: 2 }); return b }
 const use = (ps) => ps[0].tag
 export let main = () => (use(mk()) * 10 + use(other())) | 0`
   for (const optimize of LEVELS)
-    is(run(src, { optimize }).main(), 79, `O${optimize}: shared-slot structural read exact`)
+    is(run(src, { optimize }).main(), 79, `O${optimize}: both layouts`)
+  ok(!/__dyn_get|__hash_get/.test(compile(src, { wat: true, optimize: 2 })), 'by its place')
 })
 
 // Cross-function bare-name binding collision (the kernel-fragility episodes'
-// TRUE root, three times manifested): ctx.schema.vars is module-global and
-// keyed by BARE NAME, so one function's `const site = {…}` literal used to
-// resolve ANOTHER function's same-named binding — a for-of binding, a param, a
-// non-literal decl — through the literal's layout: a RAW fixed-slot load at a
+// TRUE root, three times manifested): layouts were once kept in one table of
+// the program under BARE NAMES, so one function's `const site = {…}` literal
+// resolved ANOTHER function's same-named binding (a for-of binding, a param, a
+// non-literal decl) through the literal's layout: a RAW fixed-slot load at a
 // foreign offset, no guard, no dyn fallback, at EVERY optimize level (the
 // self-compile kernel's rest-spec read `site.callee` off the wrong slot when an
-// unrelated pass added a differently-ordered literal). prepare's binding
-// census now bars such names from the vars channel (per-function ValueReps
-// keep devirtualizing); reads fall to the guarded/dyn path.
+// unrelated pass added a differently-ordered literal). A layout is its
+// binding's, as the summary says it (module/schema.js idOf).
 test('slot-hazards: literal decl in one function must not type another function\'s for-of binding', () => {
   const src = `
 const use = (arr) => { let s = 0; for (const site of arr) s += site.callee; return s }
@@ -385,8 +379,8 @@ export let main = () => other() * 100 + use(mk())`
 })
 
 test('slot-hazards: unique-bound literal name keeps the vars-channel devirt', () => {
-  // No collision — a single-function literal binding still compiles `cfg.mode`
-  // through the schema slot (structural pin: no dyn dispatcher for the read).
+  // No collision: a single-function literal binding compiles `cfg.mode` through
+  // the schema slot (no dyn dispatcher for the read).
   const src = `
 export let main = () => { const cfg = { mode: 3, bias: 4 }; return cfg.mode + cfg.bias }`
   const wat = compile(src, { wat: true, optimize: 2 })
@@ -410,9 +404,8 @@ export let main = () => use() * 10 + other()`
 })
 
 test('slot-hazards: non-literal decl init + shaped reassignment reads the init value first', () => {
-  // The decl initializer is a shape source the `=`-consensus never saw — a
-  // later literal assignment must poison, not bind (pre-fix: before read the
-  // reassignment literal's slot → 59).
+  // The declaration's value is a source of the name's layout as the later
+  // assignment's literal is (once `before` read that literal's slot: 59).
   const src = `
 const mk = () => ({ x: 5, y: 2 })
 export let main = () => {
@@ -660,4 +653,22 @@ export let f = (n) => {
   for (const optimize of levels(0, 2, 3)) for (const n of [0, 7, 400]) is(run(src, { optimize }).f(n), js.f(n), `O${optimize} f(${n})`)
   const text = compile(src, { optimize: { level: 2, watr: false }, wat: true })
   ok(!/f64\.convert_i64_s/.test(funcWat(text, 'step')), 'the key needs no integrality test')
+})
+
+// A table of the program kept a layout by each name, of the literals `=` gave it: a sum and a step said nothing, a function
+// of an imported module above the declaration spoke of a name nobody read, a literal's spread was left out of its layout, or
+// left the literal out. What a name holds is the summary's to say (test/rebound-names-population.js asks every way).
+test('slot-hazards: a name given a value of another layout is read for what it holds', () => {
+  const rows = [
+    ['a sum', "let X = { K: 'a', L: 2 }\nconst w = () => { X += '!' }\nexport const f = () => { const a = X.K; w(); return a + ',' + X.K + ',' + X.length }"],
+    ['a step', "let X = { K: 'a', L: 2 }\nconst w = () => { X++ }\nexport const f = () => { w(); return X.K + ',' + X }"],
+    ['a function above it, in a module', "import { w, r } from './a.js'\nexport const f = () => { const a = r(); w(); return a + ',' + r() }", 'a,c',
+      { './a.js': "export function w() { X = { J: 1, K: 'c' } }\nexport const r = () => X.K\nlet X = { K: 'a', L: 2 }" }],
+    ['a variable of a block, in a module', "import { w, r } from './a.js'\nexport const f = () => { const a = r(); w(); return a + ',' + r() }", 'a,undefined',
+      { './a.js': "export let w, r\n{ let X = { K: 'a', L: 2 }; w = () => { X = 5 }; r = () => X.K }" }],
+    ['a pattern over a spread', "const g = (o) => { const { K, L } = { ...o, K: 1, L: 2 }; return K + ',' + L }\nexport const f = () => g({ x: 7, y: 8 }) + ';' + g({ L: 5, y: 8 })"],
+    ['a spread, then none', "let X\nconst r = () => X.K, mk = (n) => ({ M: n, K: 0 })\nX = { ...mk(3), K: 1 }\nconst a = r()\nX = { K: 5, L: 6 }\nexport const f = () => a + ',' + r()"],
+  ]
+  for (const [label, src, want, modules] of rows) for (const optimize of levels(0, 2, 'speed'))
+    is(run(src, { optimize, ...(modules && { modules }) }).f(), want ?? oracle(src).f(), `${label}, at ${optimize}`)
 })

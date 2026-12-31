@@ -1035,7 +1035,7 @@ test('summary: a module global is the join of every store; the declaration\'s cl
   compileInProcess(src)
   is(ctx.scope.globalTypedElem.get('mem'), 'new.Float64Array'); ok(ctx.scope.globalReps.get('mem').nullable)
   is(ctx.scope.globalValTypes.get('W'), 'number', 'a host parameter every read of which converts is a number')
-  is(ctx.schema.vars.get('P'), ctx.schema.list.findIndex(s => s.join() === 'x,y'))
+  is(ctx.summary.sidOf('P'), ctx.schema.list.findIndex(s => s.join() === 'x,y'))
   is(ctx.scope.globalValTypes.get('n'), 'number')
   const m2 = jz(src); m2.exports.init(3); is(m2.exports.at(0), 4)
 })

@@ -269,13 +269,12 @@ export function analyzeValTypes(body) {
         // A receiver past its member read's test (plan/scope.js devirtClassCalls) is the
         // receiver: a method's spliced `self` binds what the element or field read gives.
         const rhs = Array.isArray(a[2]) && a[2][0] === '()' && a[2][1] === '__present' && a[2].length === 3 ? a[2][2] : a[2]
-        // A direct empty-object initializer with property writes but no
-        // materialized schema is represented as HASH by object.js. Stamp the
+        // A direct empty-object initializer with property writes
+        // is represented as HASH by object.js. Stamp the
         // same kind before emission so allocation, reads, and writes agree.
-        const merged = ctx.schema.resolve?.(a[1])
         const emptyLit = Array.isArray(rhs) && rhs[0] === '{}' && rhs.length === 1
         const hasPropertyWrites = ctx.types.dynWriteVars?.has(a[1]) || ctx.types.literalWriteKeys?.get(a[1])?.size
-        const dict = emptyLit && hasPropertyWrites && !merged?.length
+        const dict = emptyLit && hasPropertyWrites
         const vt = dict ? VAL.HASH : valTypeOf(rhs)
         setVal(a[1])
         // a lean layout only for a dictionary the plan reads as one (module/object.js allocates it so)
@@ -314,10 +313,8 @@ export function analyzeValTypes(body) {
     }
     if (op === '=' && typeof node[1] === 'string' && (own === null || own.has(node[1]))) {
       walk(node[2])
-      const merged = ctx.schema.resolve?.(node[1])
       const hasPropertyWrites = ctx.types.dynWriteVars?.has(node[1]) || ctx.types.literalWriteKeys?.get(node[1])?.size
-      const dict = Array.isArray(node[2]) && node[2][0] === '{}' && node[2].length === 1 &&
-        hasPropertyWrites && !merged?.length
+      const dict = Array.isArray(node[2]) && node[2][0] === '{}' && node[2].length === 1 && hasPropertyWrites
       const vt = dict ? VAL.HASH : valTypeOf(node[2])
       setVal(node[1])
       if (dict && getVal(node[1]) === VAL.HASH && (ctx.transform.optFlags & OPTF.hashRmwFusion) && leanDictUse(node[1])) {

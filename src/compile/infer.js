@@ -216,7 +216,7 @@ export const inferParams = (body, candidates) =>
 //   • `inferParams` (above) seeds undecided params with its evidence.
 //   • The body-wide ctx-mutating pass (`analyzeValTypes`)
 //     walks the AST and writes directly to `ctx.func.localReps`; it also
-//     populates `ctx.func.typedElem`, `ctx.schema.vars`, regex tracking, etc.
+//     populates `ctx.func.typedElem`, regex tracking, etc.
 //     and stays in analyze.js where its helpers live.
 //
 // Callers in compile.js used to repeat the merge boilerplate at every emit

@@ -89,9 +89,8 @@ export function collectSlotWriteHazards(ast, opts) {
   const markDynPointsToAll = () => { hz.dynPointsTo = 'ALL' }
 
   // ——— union points-to (dyn-reach slice 2, parameter shape): a bare-name
-  // dyn-key receiver that's a function PARAMETER — sidOf's own fallbacks
-  // (curSids/repOf/ctx.schema.vars below) never bind a param name, so this
-  // was an automatic markDynPointsToAll before — resolves to the UNION of
+  // dyn-key receiver that's a function PARAMETER whose objects are of several
+  // layouts (sidOf below names one) resolves to the UNION of
   // schemas its call sites actually pass, instead of the whole-program 'ALL'
   // sentinel. Late-only (needs opts.callSites, mirroring opts.paramReps's own
   // late-only threading): the early pre-narrowing hazard pass stays exactly
@@ -236,8 +235,7 @@ export function collectSlotWriteHazards(ast, opts) {
     // through slotObjSids (module/schema.js's chainSid — shared walker, see
     // its doc comment) instead of requiring a bare string.
     if (typeof obj !== 'string') return ctx.schema.chainSid(obj, sidOf)
-    if (ctx.schema.poisoned?.has(obj)) return null
-    return curSids?.get(obj) ?? repOf(obj)?.schemaId ?? ctx.schema.vars.get(obj) ?? null
+    return curSids?.get(obj) ?? repOf(obj)?.schemaId ?? ctx.summary?.objectSidOfExpr(obj) ?? null
   }
   const kindOf = (obj) => typeof obj === 'string'
     ? (curParamVts?.get(obj) ?? repOf(obj)?.val ?? valTypeOf(obj))

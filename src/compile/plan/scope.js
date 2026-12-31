@@ -148,7 +148,7 @@ export function foldModuleConstants(ast) {
  *  stores another kind into is `any`, and a nullish store makes it nullable. A
  *  global assigned nowhere keeps the declaration's claim. A typed-array kind
  *  names its constructor (`let mem; init = n => { mem = new Float64Array(n) }`);
- *  a const bound to an object of one schema names the schema. A hash kind is
+ *  a layout is the summary's to say (module/schema.js idOf). A hash kind is
  *  claimed for the dictionaries alone (`settleDictGlobals`). An exported
  *  global keeps its kind: the host can
  *  store only a number through its export (src/summary). An array global's
@@ -198,10 +198,6 @@ export const moduleGlobalKinds = (summary) => {
       else ctx.scope.globalTypedElem?.delete(name)
       // (the declaration's length is the name's where nothing writes the name again)
       if (!ctx.scope.consts?.has(name) && summary.typedLenOf(name) == null) ctx.scope.globalTypedLen?.delete(name)
-    }
-    if (vt === VAL.OBJECT && ctx.scope.consts?.has(name) && !ctx.schema.vars.has(name) && !ctx.schema.poisoned?.has(name)) {
-      const sid = summary.sidOf(name)
-      if (sid != null) ctx.schema.vars.set(name, sid)
     }
   }
 }

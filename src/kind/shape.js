@@ -64,21 +64,13 @@ export function conditionalSpreadGroup(node) {
 /** A spread source's fixed layout (its key list), or null where its keys are
  *  known at run time only. A literal that merges the source (`merged`: more
  *  than its lone copy) takes no lost layout (summary/query.js spreadSidOfExpr).
- *  Before a summary exists the answer is the names in scope, and no emitter asks. */
+ *  Before a summary exists no name's layout is known, and no emitter asks. */
 export function spreadSchema(obj, site, merged = false) {
   if (ctx.summary) {
     const view = ctx.summary.at(ctx.func.current)
     if (view.emptySpreadOfExpr(obj, site)) return []
     const sid = view.spreadSidOfExpr(obj, site, merged)
     return sid == null ? null : ctx.schema.list[sid]
-  }
-  // A parameter's compile-time schema is an inferred/union guess (and is unbound
-  // during this body's analysis but bound by emit) — see resolveSchema in
-  // module/object.js. Treat params as unknown so the spread result is HASH-typed
-  // consistently across analyze and emit; otherwise reads misdispatch.
-  if (typeof obj === 'string') {
-    if (ctx.func.current?.params?.some(p => p.name === obj)) return null
-    return ctx.schema?.resolve?.(obj)
   }
   // Literal `new X(...)`/`X(...)` Error-constructor call — mirrors module/
   // object.js `resolveSchema`'s identical branch (.work/archive/todo.md §deletion-sweep

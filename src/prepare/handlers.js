@@ -31,10 +31,9 @@ import { anyMethod } from '../kind/methods.js'
 import { REJECT_IDENTS, constantStore, deletedBuiltin, rejectHandlers } from '../op-policy.js'
 import { recordGlobalRep } from '../compile/infer.js'
 import { definitelyAssigned } from '../summary/definite.js'
-import { staticObjectProps, staticPropertyKey } from '../static.js'
+import { objLiteralSchemaId, staticPropertyKey } from '../static.js'
 import { TYPED_ELEM_NAMES } from '../../layout.js'
 import { ERR_CLASS_NAMES } from '../../err-codes.js'
-import { errorCause } from '../kind/shape.js'
 import { hasFunc, isFuncValueLocal, isUnresolvableBareIdent, renameFunc, shadowsBuiltin } from './closure-lift.js'
 import { liftIIFEs } from './lift-iife.js'
 import { moduleCode } from './module-code.js'
@@ -48,7 +47,6 @@ import { chainParts, logicalAssign, steppedTarget } from './conditionals.js'
 import { bindConstants, hoistIndexedConstLiterals, keyOf, knownKey, staticString, staticStringExpr } from './literals.js'
 import { addHostImport, hostCallee, hostMeta, hostNames, hostNamespace } from './host-functions.js'
 import { INTRINSIC_CALLEES, builtinAliasKeyOf, bundledSource, foldImportMetaResolve, foldNamespaceIntrospection, importMetaUrl, isBundledModule, isImportMeta, isImportMetaProp, moduleAstFor, namespaceMemberAliases, namespaceMemberAssigns, namespaceModOf, recordModuleInitFacts, resolveImportMeta } from './module-resolve.js'
-import { bindSchema, censusUnknownInitDecl, objLiteralSid } from './schema.js'
 import { importEdge, namespaceValue } from './module-eval.js'
 import { bindTo, bindingNames, blockDeclNames, bodyCapturesName, boundTo, declareGlobal, inlineArrayLen, isDeclared, moduleBinds, namesAny, popScope, prescanBlockDecls, pushScope, resolveScope } from './scope.js'
 import { CONSTANTS, ERR_CLASS_SET, F64_CONSTANTS, GLOBALS, INSTANCEOF_ALLOW, NS_CTORS, NS_OBJECTS, SIMD_NS, arrowWrites, builtinMemberKey, freshPrepareId, funcLocalNames, funcValueNames, openPrepState, ownerStack, openText, prepState, promiseRecvNames, renameSerial, scopes, withResolversRecvNames, BUILTIN_FNS, GLOBAL_TYPEOF, builtinGlobalOf, builtinValueMessage, heldName, hostGlobalName } from './state.js'
@@ -521,9 +519,6 @@ const handlers = {
       const tmp = `${T}d${freshPrepareId()}`
       holds(tmp, normed)
       const decls = [['=', tmp, normed]]
-      // Propagate schema to temp so rest destructuring can resolve it
-      if (typeof normed === 'string' && ctx.schema.vars.has(normed))
-        ctx.schema.vars.set(tmp, ctx.schema.vars.get(normed))
       const stmts = []
       expandDestruct(lhs, tmp, stmts, decls, arrayLiteralItems(rhs)?.length)
       return prep([',', ['let', ...decls], ...stmts, tmp])
@@ -576,30 +571,9 @@ const handlers = {
     }
     const plhs = prep(lhs)
     const prhs = prep(rhs)
-    if (prepState.depth === 0 && typeof plhs === 'string' && ctx.scope.globals.has(plhs)) {
-      // First assignment fixes the global's representation + object schema.
-      if (!ctx.scope.globalReps?.has(plhs)) {
-        recordGlobalRep(plhs, prhs)
-        if (Array.isArray(prhs) && prhs[0] === '{}') {
-          const props = staticObjectProps(prhs.slice(1))
-          if (props) bindSchema(plhs, ctx.schema.register(props.names, props.brand))
-        } else bindSchema(plhs, null)
-      } else bindSchema(plhs, objLiteralSid(prhs))
-    }
-    // Object-literal assignment to a variable — e.g. a `var` that jzify hoisted
-    // into `let x; x = {…}`. Recording the schema lets the binding behave like
-    // `let x = {…}`: fixed-slot field access and for-in unroll. SOUNDNESS: the
-    // shape holds only while EVERY assignment to the name agrees — one literal
-    // shape, no other sources. Any disagreeing assignment (non-literal RHS such
-    // as a table/Map lookup, or a different-shape literal) unbinds and poisons
-    // the name; fixed-slot reads against one literal's layout would misread the
-    // other sources' objects (e.g. `.x` returning another shape's slot-0 value).
-    // Compile reads the END state, so the conflict check is order-insensitive.
-    else if (typeof plhs === 'string') {
-      // depth > 0: consensus/poison only — a function local never publishes
-      // into the module-global vars map (see bindSchema).
-      bindSchema(plhs, objLiteralSid(prhs), false)
-    }
+    // First assignment fixes the global's representation.
+    if (prepState.depth === 0 && typeof plhs === 'string' && ctx.scope.globals.has(plhs) && !ctx.scope.globalReps?.has(plhs))
+      recordGlobalRep(plhs, prhs)
     // Match the resolved import identity: prep has already renamed the
     // bundled helper, so comparing against its source spelling misses it.
     // promiseRecvNames/withResolversRecvNames (see their own declaration,
@@ -637,11 +611,6 @@ const handlers = {
         : ['{}', [';', declStmt, cHandler]]
       cParam = tmp
     }
-    // A plain catch param is a binding site of unknown shape (it holds whatever
-    // was thrown) that never passes through prepDecl — census it directly, or a
-    // same-named literal decl elsewhere would type it through the vars channel
-    // (pattern params census via their lowered destructuring decl).
-    if (typeof cParam === 'string') censusUnknownInitDecl(cParam)
     // prep(handler) ONCE — it has side effects (uniq++, scope pushes, includes), so
     // the no-finally catch branch must reuse `caught`, not re-prep (FE-3 fix).
     // The catch param is its OWN binding: without a scope frame + shadow rename,
@@ -1050,13 +1019,10 @@ const handlers = {
         // otherwise the call-site rest construction hits "Unknown op: [".
         includeForArrayLiteral()
         if (typeof c[PARAM_NAME] === 'string' && !fnScope.has(c[PARAM_NAME])) fnScope.set(c[PARAM_NAME], mintLocal(c[PARAM_NAME]))
-        censusUnknownInitDecl(pName(c[PARAM_NAME]))   // closure params: unknown-shape binding sites (see censusUnknownInitDecl)
         nextParams.push(typeof c[PARAM_NAME] === 'string' ? ['...', pName(c[PARAM_NAME])] : r)
       } else if (c[PARAM_KIND] === 'plain') {
-        censusUnknownInitDecl(pName(c[PARAM_NAME]))
         nextParams.push(pName(c[PARAM_NAME]))
       } else if (c[PARAM_KIND] === 'default') {
-        censusUnknownInitDecl(pName(c[PARAM_NAME]))
         nextParams.push(['=', pName(c[PARAM_NAME]), prep(c[PARAM_DEFAULT])])
       } else {
         const tmp = `${T}p${freshPrepareId()}`
@@ -1419,10 +1385,9 @@ const handlers = {
       // a block taken for an object would lose its statements here
       return err(`internal: \`${Array.isArray(p) ? p[0] : p}\` is no property of an object literal`)
     }
-    let prepped = items.map(prop)
-    const result = ['{}', ...prepped]
-    objLiteralSid(result)
-    return result
+    const literal = ['{}', ...items.map(prop)]
+    objLiteralSchemaId(literal)   // (the program's layouts are numbered in the order of its text)
+    return literal
   },
 
   // A captured for-head has three environments: the initial declaration,
@@ -2636,11 +2601,6 @@ function prepDecl(op, ...inits) {
           patRenames.set(n, declName)
         }
         declareGlobal(declName)
-        // Destructure targets hold source-prop values of unknown shape — census
-        // as non-literal binding sites (raw + module-prefixed key for depth-0
-        // globals; whichever spelling later consumers resolve through is barred).
-        censusUnknownInitDecl(declName)
-        if (prepState.depth === 0 && ctx.module.currentPrefix && typeof n === 'string') censusUnknownInitDecl(n)
         if (prepState.depth !== 0 && typeof declName === 'string' && fnNames) fnNames.add(declName)
       }
       if (patRenames.size) name = substPattern(name, patRenames)
@@ -2658,11 +2618,6 @@ function prepDecl(op, ...inits) {
       holds(tmp, normed)
       declareGlobal(tmp, false)
       rest.push(['=', tmp, normed])
-      // Propagate schema to temp so rest destructuring can resolve it
-      if (Array.isArray(normed) && normed[0] === '{}') {
-        const p = normed.slice(1).filter(p => Array.isArray(p) && p[0] === ':').map(p => p[1])
-        if (p.length) ctx.schema.vars.set(tmp, ctx.schema.register(p))
-      }
       expandDestruct(name, tmp, rest, null, inlineArrayLen(normed))
       continue
     }
@@ -2715,30 +2670,6 @@ function prepDecl(op, ...inits) {
         if (op === 'const') (ctx.scope.consts ??= new Set()).add(declName)
         recordGlobalRep(declName, normed)
       }
-      // Track object schemas (after prefix so schema is keyed to final name)
-      if (typeof declName === 'string' && Array.isArray(normed) && normed[0] === '{}' && normed.length > 1) {
-        const sid = objLiteralSid(normed)
-        if (sid != null) bindSchema(declName, sid)
-        else censusUnknownInitDecl(declName)
-      } else if (typeof declName === 'string' && Array.isArray(normed) && normed[0] === '()' &&
-                 typeof normed[1] === 'string' && ERR_CLASS_SET.has(normed[1]) && ctx.schema.errorSid) {
-        // `let e = new X(...)`/`X(...)` (one of the 7 built-in Error classes) —
-        // bind e's schemaId to that class's minted sid the same way an object
-        // LITERAL declaration binds one above. Without this, a bound Error
-        // variable's schema is invisible to every consumer that resolves a
-        // NAME's schema rather than re-inspecting its init expression —
-        // instanceof's tier-2 fold and module/object.js's spread/Object.assign
-        // source-schema check both only ever see the literal-call-shaped case.
-        // (one whose options only the run reads is of either layout, with a cause or without)
-        const caused = errorCause(normed)
-        if (caused !== null) bindSchema(declName, ctx.schema.errorSid(normed[1], caused))
-        else censusUnknownInitDecl(declName)
-      }
-      // Any other initializer: no shape claim. An empty `{}` is still the
-      // name's own mint (its layout is decided later: a dictionary, a box,
-      // the merged schema the literal adopts at construction), not a foreign
-      // object — censusUnknownInitDecl's `ownLiteral`.
-      else censusUnknownInitDecl(declName, Array.isArray(normed) && normed[0] === '{}' && normed.length === 1)
       // Module-scope variable → WASM global (mark as user-declared).
       if (prepState.depth === 0 && typeof declName === 'string') {
         if (ctx.scope.globals.has(declName)) err(`'${declName}' conflicts with a compiler internal — choose a different name`)

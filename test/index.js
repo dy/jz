@@ -422,6 +422,7 @@ const TESTS = [
   'module-locals-population',
   'steady-names',
   'steady-names-population',
+  'rebound-names-population',
   'object-keys-population',
   'instance-fields-population',
   'object-accessors-population',

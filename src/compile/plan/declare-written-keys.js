@@ -245,7 +245,6 @@ export const declareWrittenKeys = (ast) => {
 
   for (const [name, d] of defs) {
     if (d.other || !d.lits.length || dict.has(name)) continue
-    if (ctx.schema.poisoned?.has(name) || ctx.schema.unknownInit?.has(name)) continue
     const keys = writes.get(name)
     if (!keys) continue
     for (const [lit, own] of d.lits) {
@@ -260,14 +259,7 @@ export const declareWrittenKeys = (ast) => {
       own.push(...missing)
       changed = true
     }
-    // One layout for every value of the name: the bound schema the per-name
-    // slot paths read (ctx.schema.idOf), as prepare binds a declared literal
-    // (a binding prepare made keeps its order and gains the declared keys).
-    const layouts = new Set(d.lits.map(([, own]) => ctx.schema.register(own)))
-    if (layouts.size !== 1) continue
-    const bound = ctx.schema.vars.has(name) ? ctx.schema.list[ctx.schema.vars.get(name)] : null
-    const own = d.lits[0][1]
-    ctx.schema.vars.set(name, bound ? ctx.schema.register([...bound, ...own.filter(k => !bound.includes(k))]) : [...layouts][0])
+    for (const [, own] of d.lits) ctx.schema.register(own)
   }
   if (changed) invalidateProgramFactsCache(ast)
   return changed

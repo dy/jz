@@ -2568,8 +2568,7 @@ export default (ctx) => {
     if (slot >= 0) return emitSchemaSlotRead(va, slot, 0, ctx.schema.slotBits(literalSid(obj), prop), obj)
     // Receiver IR is an unboxed OBJECT pointer carrying its own schema (a
     // structInline element cell, a narrowed local): resolve the field's fixed
-    // slot directly from `ptrAux` — more precise than the structural
-    // `ctx.schema.slotOf(null, …)` and never falls to the dyn dispatcher.
+    // slot directly from `ptrAux`: it never falls to the dyn dispatcher.
     if (va?.ptrKind === VAL.OBJECT && va.ptrAux != null && typeof prop === 'string') {
       const sch = ctx.schema.list[va.ptrAux]
       const si = sch ? sch.indexOf(prop) : -1

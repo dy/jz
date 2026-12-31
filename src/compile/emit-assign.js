@@ -425,7 +425,7 @@ function tryInplaceReplaceStore(arr, idx, val) {
   // whole store is bare slot overwrites (the immutable-update idiom's floor:
   // spill values, N stores, done).
   if (aliasType === 'i32' && repOf(entry.alias)?.ptrKind === VAL.OBJECT
-      && (ctx.schema.vars.get(entry.alias) ?? repOf(entry.alias)?.schemaId) === sid) {
+      && repOf(entry.alias)?.schemaId === sid) {
     // The alias came from `arr[idx]`; an index nobody proved in-bounds reads
     // `undefined` past the length, which the raw pointer carries as 0. A
     // store through it would write address 0 and never extend the array: the
@@ -530,7 +530,7 @@ function tryStructInlineReplaceStore(arr, idx, val) {
   const alias = entry?.alias && typeof idx === 'string' && idx === entry.idx &&
     !ctx.func.boxed?.has(entry.alias) && ctx.func.locals.get(entry.alias) === 'i32' &&
     repOf(entry.alias)?.ptrKind === VAL.OBJECT &&
-    (ctx.schema.vars.get(entry.alias) ?? repOf(entry.alias)?.schemaId) === sid
+    repOf(entry.alias)?.schemaId === sid
     ? entry.alias : null
   const kT = tempI32('sik'), cT = tempI32('sic'), bT = tempI32('sib'), aT = tempI32('sia')
   const vTs = fields.map(() => packed ? tempI32('siv') : temp('siv'))
@@ -1231,7 +1231,7 @@ export function emitPropertyAssign(obj, prop, val, raw = false) {
   // Unboxed OBJECT-pointer receiver carrying its own schema on the value (ptrAux):
   // resolve the field slot directly, mirroring emitPropAccess (core.js). A param /
   // struct cell narrowed to an unboxed OBJECT ptr keeps its schema as `ptrAux`, not
-  // in ctx.schema.vars under the name — so schema.slotOf(name) misses and the write
+  // on the name — so schema.slotOf(name) misses and the write
   // would fall to __dyn_set (propsPtr) while the READ resolves the slot via ptrAux,
   // targeting different memory (write lost). Match the read. The slot is the
   // field's only home (module/collection.js buildObjectSchemaSetArm): a

@@ -149,20 +149,10 @@ export const declareUnseenKeys = (ast) => {
   }
   if (!finals.size) return false
 
-  const olds = new Map([...finals.keys()].map(n => [n, view.siteLayout(lits.get(n)[0])]))
   for (const [node, keys] of finals) {
     const at = new Map(node.slice(1).map(p => [entryKey(p), p]))
     node.splice(1, node.length - 1, ...keys.map(k => at.get(k) ?? [':', k, [, undefined]]))
     ctx.schema.register(keys)
-  }
-  // A name every literal of which now holds one layout is bound to it, as
-  // prepare binds a declared literal (module/object.js allocates the literal
-  // with the binding's layout, which the per-name slot paths read).
-  for (const [name, nodes] of bound) {
-    const keys = nodes.map(n => finals.get(n))
-    if (!keys[0] || keys.some(k => !k || k.join('\0') !== keys[0].join('\0'))) continue
-    if (!ctx.schema.vars.has(name) || ctx.schema.vars.get(name) !== olds.get(nodes[0])) continue
-    ctx.schema.vars.set(name, ctx.schema.register(keys[0]))
   }
   invalidateProgramFactsCache(ast)
   return true

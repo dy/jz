@@ -617,20 +617,6 @@ export function reset(proto, globals, bridge) {
     hiddenViews: false,    // enumeration may meet such a layout: the code constructs or catches an Error (module/schema.js enumViewsOn)
     promiseSid: null,      // the promise layout's id, once registered (module/schema.js hidePromise)
     enumerates: false,     // code the program lowers lists an object's keys (module/schema.js settleViews)
-    vars: new Map(),
-    poisoned: new Set(),   // names whose assignments disagree on shape (literal +
-                           //   non-literal, or two different literals). A poisoned
-                           //   name never (re)binds in schema.vars: fixed-slot reads
-                           //   against ONE literal's layout would misread the other
-                           //   sources' objects. Populated by prepare's bindSchema;
-                           //   end-of-prepare state is what compile reads, so the
-                           //   conflict is order-insensitive.
-    unknownInit: new Set(), // names with replacements or objects minted elsewhere (a parameter,
-                           //   a non-literal initializer, a catch or destructure
-                           //   binding — prepare's censusUnknownInitDecl). No plan
-                           //   step may give such a name a merged layout: its
-                           //   objects carry their own sid, and a slot store by a
-                           //   layout they do not have lands past their fields.
     register: null,
     find: null,
     regexSids: new Map(),   // schema id → [pattern, flags] for boxed RegExp instances

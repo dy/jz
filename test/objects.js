@@ -790,9 +790,8 @@ test('schema writes through aliases keep an existing dynamic sidecar coherent', 
   is(f(), 2)
 })
 
-// A name whose objects are minted elsewhere takes no merged layout
-// (ctx.schema.unknownInit; earlier prepare-time schema growth took a box
-// too): `const alias = ns.inner` replaced its box with the
+// A name whose objects are minted elsewhere takes no layout grown for the
+// name: `const alias = ns.inner` once replaced its box with the
 // inner object's pointer and `alias.f = b` then stored at the box's slot
 // offset into a 1-slot object; `Object.assign(o, {b, c})` on a parameter
 // slot-copied by the merged {b, c} into the caller's {a} object (`p.a` read
@@ -2264,14 +2263,14 @@ test('static literal: read-only literals keep the shared static instance', () =>
   is(f(), 16)
 })
 
-// schema shape-consensus (poisoning)
-// A variable's literal schema binds ONLY while every assignment agrees on that
-// one shape. A disagreeing assignment — non-literal source (table/Map lookup)
-// or different-shape literal, even in dead code — unbinds and poisons the name:
-// fixed-slot reads against one literal's layout would misread the other
-// sources' objects (the `.x` = foreign slot-0 class of bug, found via the
-// self-compile kernel where a dead-branch literal poisoned the reductions'
-// table entries and killed all reduce vectorization in jz.wasm).
+// one layout for a name
+// A variable is read by a literal's slots ONLY where every value it may hold
+// has that layout. Beside another source (a table's or a Map's element) or a
+// literal of another shape, even in dead code, fixed-slot reads against one
+// literal's layout would misread the other sources' objects (the `.x` =
+// foreign slot-0 class of bug, found via the self-compile kernel where a
+// dead-branch literal spoiled the reductions' table entries and killed all
+// reduce vectorization in jz.wasm).
 
 test('schema poison: dead-code literal must not fix slots for a table-sourced var', () => {
   const r = run(`

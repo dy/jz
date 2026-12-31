@@ -392,8 +392,7 @@ VT['.'] = (args) => {
   // Schema slot read: when `varName` has a bound schemaId and `.prop` resolves
   // to a slot whose VAL kind is monomorphic across program-wide observations,
   // return that kind. Lets `+`, `===`, method dispatch skip runtime str-key
-  // checks on numeric properties of known shapes. Precise-only — see
-  // ctx.schema.slotVT for why structural subtyping is intentionally off.
+  // checks on numeric properties of known shapes.
   if (ctx.schema?.slotVT) {
     const slotVT = ctx.schema.slotVT(args[0], args[1])
     if (slotVT) return slotVT

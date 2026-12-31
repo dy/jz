@@ -92,14 +92,9 @@ export default (ctx) => {
   // global-hash path (their off-16 belongs to neighboring static slots).
   ctx.core.emit['{}'] = (...rawProps) => {
     if (rawProps.length === 0) {
-      // Honor the literal target's merged schema (the keys the plan declares,
-      // declare-written-keys.js) so `let ctx = {}` followed by `ctx.meta = ...`
-      // allocates with the right cap: schema-slot writes past a default-cap
-      // alloc land out of bounds.
       const target = takeLiteralTarget()
-      const merged = target ? ctx.schema.resolve(target) : null
-      // Dictionary mode: a direct `{}` initializer with property writes but no
-      // materialized schema is a string-keyed dictionary, not a fixed record.
+      // Dictionary mode: a direct `{}` initializer with property writes
+      // is a string-keyed dictionary, not a fixed record.
       // Represent it as a real HASH so get/set uses one strict probe and RMW
       // fusion can hold a slot address. The direct target plus the two frozen
       // write censuses is physical allocation provenance; a broad flow kind is
@@ -116,7 +111,7 @@ export default (ctx) => {
       // the censuses decide only where the plan has no type for it.
       const planned = repOf(target)?.val
       const keyed = ctx.types.dynWriteVars?.has(target) || writtenAsRecord
-      if (target && !merged?.length && (isGlobal(target)
+      if (target && (isGlobal(target)
         ? ctx.scope.userGlobals?.has(target) ? ctx.scope.globalValTypes?.get(target) === VAL.HASH : keyed
         : planned === VAL.HASH || planned == null && keyed)) {
         ctx.module.include('collection')
@@ -144,19 +139,8 @@ export default (ctx) => {
       // Register the empty schema so schemaId always indexes a real schema.list
       // entry — __json_obj and dyn-get load keys via $__schema_tbl[sid] and would
       // crash on an unregistered id 0 (table left uninitialized when list empty).
-      const schemaId = merged ? ctx.schema.idOf(target) : ctx.schema.register([])
-      const cap = ctx.abi.object.ops.allocSlots(merged ? merged.length : 0)
-      const alloc = ['call', '$__alloc_hdr', ['i32.const', 0], ['i32.const', cap]]
-      if (!merged?.length) return mkPtrIR(PTR.OBJECT, schemaId, alloc)
-      // The merged fields exist before anything assigns them, and a field that
-      // was never assigned reads `undefined` (`if (!st.history) st.history = []`
-      // on a module `let st = {}`): the fresh slots hold the sentinel, not the
-      // allocator's zero, which a test for presence would take for a number.
-      const t = tempI32('ob')
-      return typed(['block', ['result', 'f64'],
-        ['local.set', `$${t}`, alloc],
-        ...merged.map((_, i) => ctx.abi.object.ops.store(['local.get', `$${t}`], i, undefExpr())),
-        mkPtrIR(PTR.OBJECT, schemaId, ['local.get', `$${t}`])], 'f64')
+      return mkPtrIR(PTR.OBJECT, ctx.schema.register([]),
+        ['call', '$__alloc_hdr', ['i32.const', 0], ['i32.const', ctx.abi.object.ops.allocSlots(0)]])
     }
 
     // Flatten comma-grouped props: [',', p1, p2] → [p1, p2]
@@ -177,23 +161,7 @@ export default (ctx) => {
       else if (p != null) err(`internal: \`${Array.isArray(p) ? p[0] : p}\` is no property of an object literal`)
     }
 
-    // Use the variable's planned schema if available (from declared-key planning),
-    // else register the literal's own schema. The merged schema is adopted only
-    // when it is a *superset* of the literal's own fields — a legitimate
-    // accumulation (`let o = {}; o.x = …`) always contains every literal key.
-    // A merged schema missing any literal field is a stale cross-function name
-    // collision (ctx.schema.vars is module-global, keyed by bare name): adopting
-    // it would size the alloc to the wrong schema and overflow the object's
-    // slots, corrupting adjacent heap. The literal is authoritative for its own
-    // shape, so re-bind the variable to it for precise same-function reads.
-    const litId = ctx.schema.register(names, brand)
-    let schemaId = litId
-    if (target) {
-      const merged = ctx.schema.resolve(target)
-      if (merged && names.every(n => merged.includes(n))) schemaId = ctx.schema.idOf(target)
-      // Replacements can change shape. Without a compatible merged layout,
-      // this allocation uses its literal schema; locals need no global binding.
-    }
+    const schemaId = ctx.schema.register(names, brand)
     const schema = ctx.schema.list[schemaId]
     const t = tempI32('obj')
 
@@ -202,11 +170,8 @@ export default (ctx) => {
     // the SAME id the write-hazard scan resolves for this exact literal shape,
     // so needsDynShadow's per-schema check agrees with dynPointsTo's granularity.
     const shadow = needsDynShadow(target, schemaId)
-    // When the literal adopts a superset/merged schema (schemaId !== litId), the
-    // field order in `schema` can differ from the literal's `names`, so each value
-    // must land at its named slot `schema.indexOf(name)` — a positional `slot = i`
-    // store would scatter values into the wrong (or another field's) slots.
-    const slotOf = schemaId === litId && schema.every((n, i) => n === names[i]) ? (i => i) : (i => schema.indexOf(names[i]))
+    // (a layout has its array-index keys first, wherever the text has them)
+    const slotOf = schema.every((n, i) => n === names[i]) ? (i => i) : (i => schema.indexOf(names[i]))
     // SOUNDNESS GATE: a static literal is one instance, so it stands where the literal
     // runs once (runsOnce: module scope, under no loop and in no inlined callback). One a
     // function or a loop evaluates again is a new object each time: `mk() === mk()` is
@@ -794,7 +759,7 @@ export default (ctx) => {
     if (enumView(tSchema) || resolveSchemas.some(s => !s || enumKeys(s).some(p => !tSchema.includes(p)))) return emitObjectAssignDynamic(target, sources)
     // Extern-write belt: cross-schema slot copies into the TARGET's sid below
     // (plan's hazard scan marks the same target when it resolves it).
-    const tSid = summarySid ?? (typeof target === 'string' ? (repOf(target)?.schemaId ?? ctx.schema.vars.get(target)) : null)
+    const tSid = summarySid ?? (typeof target === 'string' ? ctx.schema.idOf(target) : null)
     if (tSid != null) ctx.schema.externSlotSids?.add(tSid)
     const t = temp('at'), s = temp('as')
     const tBase = tempI32('tb'), sBase2 = tempI32('sb')
@@ -1121,9 +1086,9 @@ const hasOutOfSchemaWrites = (obj, schema) => {
 // (the same AST shape emitErrorInstanceof's tier-1 fold and `isErrorSchemaSource`
 // used to check) as carrying the physical Error schema, `['message','name']`
 // or that with a `cause` (src/kind/shape.js errorCallProps). A BOUND Error name
-// already resolves through `ctx.schema.resolve` below (its declaration-schema
-// binding, src/prepare/schema.js's `bindSchema`) with no help needed here;
-// this closes the one shape that binding doesn't cover — an Error constructed
+// already resolves through `ctx.schema.resolve` below (the summary's word)
+// with no help needed here; this closes the one shape that a name doesn't
+// cover — an Error constructed
 // and used inline, never given a name (`Object.assign(new TypeError('x'), …)`,
 // `Object.keys(new TypeError('x'))`) — which otherwise leaves `resolveSchema`
 // unknown and routes the copy through runtime enumeration.

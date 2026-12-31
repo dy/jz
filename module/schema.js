@@ -9,7 +9,7 @@
 
 import { typed, asI64, canonicalNumberIR, fromI64, rawBigInt, unboxBigInt } from '../src/ir.js'
 import { BIGINT, K, NUMBER, NULL_BITS, tagOf } from '../src/summary/kind.js'
-import { VAL, lookupValType, repOf } from '../src/reps.js'
+import { repOf } from '../src/reps.js'
 import { ctx, inc, declGlobal } from '../src/ctx.js'
 import { BRAND, isBrand, canonicalKeyOrder, isArrayIndexKey, schemaKey, layoutView, accessorOf, ACCESSOR_GET, ACCESSOR_SET } from '../src/ast.js'
 import { ERR_CLASS_NAMES, ERR_SCHEMA_PROPS, CAUSED_ERR_PROPS } from '../err-codes.js'
@@ -224,7 +224,7 @@ export const inheritingSids = (key) => {
 
 /** Initialize schema helpers on ctx. Called once per compilation from core module. */
 export function initSchema(ctx) {
-  // key → schemaId for O(1) dedupe; prop → [{id, slot}] for O(matches) structural find.
+  // key → schemaId for O(1) dedupe; prop → [{id, slot}], the layouts that have it.
   const byKey = new Map()
   const byProp = new Map()
   ctx.schema._byProp = byProp
@@ -333,26 +333,17 @@ export function initSchema(ctx) {
    *  recover compile-time schema-id semantics — see interop.js decodeThrown). */
   ctx.schema.errorSidEntries = () => errorClassBySid
 
-  /** schemaId for a variable name: ValueRep first, then module-level ctx.schema.vars.
-   *  Both paths exist because vars covers names without a per-function ValueRep
-   *  (prepare-phase rest/destructure tracking, module-level autoboxes).
-   *  Poisoned names (shape-disagreeing assignments, see prepare's
-   *  bindSchema) resolve to NO schema regardless of store: a fixed-slot
-   *  read against one literal's layout would misread the other sources. */
+  /** The one layout of every object a name holds, or none: what a branch's test left of it, the binding's rep,
+   *  the summary's word (a module's name has no rep). */
   ctx.schema.idOf = (name) => {
     // PROPERTY-KIND TRACING (§19/§20): a `.`-node receiver (`ctx.schema`, not
     // a bare name) chain-resolves through slotObjSids instead — see chainSid's
     // own doc comment above for the walk and its fail-closed discipline.
     if (typeof name !== 'string') return ctx.schema.chainSid(name, ctx.schema.idOf)
     // A branch-local runtime schema guard is stronger than durable flow facts:
-    // inside its fast arm even a deliberately-poisoned union binding has one
+    // inside its fast arm even a binding of several layouts has one
     // exact layout. The guarded slow arm retains the ordinary dynamic path.
-    const refined = ctx.func.refinements?.get(name)?.schemaId
-    if (refined != null) return refined
-    // The shared map holds prepare/module layouts. Specialized variants keep
-    // the source's binding names, so inferred local layouts belong only in reps.
-    return ctx.schema.poisoned?.has(name) ? undefined
-      : repOf(name)?.schemaId ?? ctx.schema.vars.get(name)
+    return ctx.func.refinements?.get(name)?.schemaId ?? repOf(name)?.schemaId ?? ctx.summary?.at(ctx.func.current).sidOf(name)
   }
 
   /** Resolve variable name to its schema props array, or null. */
@@ -361,13 +352,9 @@ export function initSchema(ctx) {
     return id != null ? ctx.schema.list[id] : null
   }
 
-  /** Find property index by variable schema or structural subtyping.
-   *  Returns -1 to signal "use dynamic lookup" in four cases:
-   *    1. Variable has precise schema but schema lacks the property
-   *    2. Receiver is a string variable, but its valType is unknown or not OBJECT
-   *    3. Receiver is not a string variable (varName == null) — no type evidence
-   *    4. Structural search finds the property at inconsistent offsets across schemas
-   *  Case 4 is a real ambiguity — the caller must route to runtime dispatch.
+  /** The slot of a property in every object a name holds, by the layouts it is known to have: a branch's, its one, or a
+   *  closed set of them that agree. -1 where none is known, one lacks the property, or two have it in different places:
+   *  the caller asks at run time.
    *
    *  Named `slotOf`, not `find`: under self-compile the compiler calls this as
    *  `ctx.schema.find(...)` on the statically-untyped `ctx.schema` receiver, and
@@ -403,51 +390,9 @@ export function initSchema(ctx) {
         if (slot != null) return slot
       }
     }
-    // Structural subtyping requires positive evidence the receiver is OBJECT.
-    // Without it (varName is null, or its valType is unknown / not OBJECT) we
-    // can match HASH/ARRAY/etc. values as if they had OBJECT layout, producing
-    // slot reads on unrelated memory. Funnel those through dynamic dispatch.
-    if (typeof varName !== 'string') return -1
-    // Poisoned names hold objects of KNOWN-disagreeing shapes; the structural
-    // closed-world bet (receiver is one of the schemas containing the prop) is
-    // exactly wrong for them — its other shapes may lack the prop while another
-    // value occupies the would-be slot. Always dynamic.
-    if (ctx.schema.poisoned?.has(varName)) return -1
-    const vt = lookupValType(varName)
-    if (vt !== VAL.OBJECT) return -1
-    // Structural subtyping — sound only under the FULL closed-world condition:
-    // the prop lives at the SAME slot in EVERY registered schema, so whatever
-    // sid this OBJECT receiver carries, the slot is right. Checking only the
-    // schemas that CONTAIN the prop (the old form) bet that no other schema's
-    // instance could flow here — wrong the moment two shapes share a binding:
-    // `p.x` on a {z,w,q} receiver read z (slot 0 of a foreign schema), and the
-    // write sibling `p.x = v` CORRUPTED z. Receivers with a genuinely unique
-    // prop still devirtualize via guardedSlotOf's runtime-guarded path.
-    const bucket = byProp.get(prop)
-    if (!bucket || bucket.length !== ctx.schema.list.length) return -1
-    const slot = bucket[0].slot
-    for (let i = 0; i < bucket.length; i++) if (bucket[i].slot !== slot || ctx.schema.slotBits(bucket[i].id, prop)) return -1
-    if (typeof process !== 'undefined' && process.env?.JZ_DBG_SLOTOF)
-      console.error('[slotof-structural]', varName, '.', prop, 'slot', slot, 'bucket', bucket.length, 'of', ctx.schema.list.length, 'schemas')
-    return slot
+    return -1
   }
 
-  /** Devirtualization guard for a receiver whose static type is fully unknown
-   *  (valTypeOf gives up entirely — no OBJECT proof at all, unlike `slotOf`'s
-   *  structural fallback which *requires* one). Returns `{sid, slot}` when
-   *  `prop` names a field on exactly ONE registered schema anywhere in the
-   *  program — the subscript dispatch-descriptor pattern (`d.op`/`d.l`/`d.word`)
-   *  and jz's own emit-table/IR-node reads under self-compile both flow through a
-   *  parameter or array element the static analysis never pins to VAL.OBJECT,
-   *  even though every value that ever reaches the read is, in practice, that
-   *  one schema. Unlike `slotOf`, the caller MUST runtime-guard the read (a
-   *  masked NaN-box compare proving tag==OBJECT && aux==sid at once — see
-   *  module/core.js's emitSchemaSlotGuarded) rather than trusting it
-   *  unconditionally: with no static OBJECT evidence, the receiver could
-   *  legitimately be anything, and the guard is what makes that safe. Two or
-   *  more distinct schemas sharing the name (bucket.length > 1) is left to
-   *  dynamic dispatch — a multi-way guard chases diminishing returns the
-   *  common case (a genuine program-wide-unique field name) doesn't need. */
   /** The {sid, slot} guards for `prop` over the member shapes of a receiver
    *  (summary shapesOfExpr): the shapes naming it, in set order. Null when no
    *  member names it or the set is too wide to test one by one. */
@@ -472,20 +417,15 @@ export function initSchema(ctx) {
     for (const sid of shapes) { const slot = ctx.schema.list[sid]?.indexOf(prop) ?? -1; if (slot < 0) return null; guards.push({ sid, slot }) }
     return guards
   }
+  /** The guard of a receiver nothing is known of (a parser's `d.op`, read off a parameter no analysis pins): `{sid, slot}`
+   *  where `prop` names a field of exactly one layout of the program, null otherwise. The value may be anything: the caller
+   *  tests it at run time (module/core.js emitSchemaSlotGuarded: tag and layout in one masked compare). */
   ctx.schema.guardedSlotOf = (prop) => {
     const bucket = byProp.get(prop)
     if (!bucket || bucket.length !== 1) return null
     return { sid: bucket[0].id, slot: bucket[0].slot }
   }
 
-  /** Resolve the monomorphic slot value-type for `varName.prop`, or null.
-   *  Precise path only: requires the variable to have a bound `schemaId`
-   *  (ValueRep or `ctx.schema.vars`). Structural-subtyping is intentionally
-   *  off — without per-call-site flow inference, structural agreement on a
-   *  slot can lead `analyzeValTypes` to bind locals as VAL.NUMBER (or other
-   *  kinds) when in fact the holder isn't an object of any registered
-   *  schema. That mistyping then routes downstream property accesses
-   *  through __hash_get instead of __dyn_get_any, growing the binary. */
   // Post-census belt for every slot-fact reader: a sid registered AFTER the
   // censuses ran (the JSON emitters, spread/assign merge — extern slot
   // writers) or hazarded by the write scan answers null/false even though the
@@ -521,6 +461,8 @@ export function initSchema(ctx) {
    *  branch-local refinement's multi-sid union. */
   ctx.schema.slotVTBySid = (id, prop) => id == null ? null : ctx.summary?.fieldVal(id, prop) ?? null
 
+  /** The one kind `varName.prop` holds, or null: of the layout the name is known to have (`idOf`), or of a branch's layouts
+   *  where they agree. */
   ctx.schema.slotVT = (varName, prop) => {
     const ids = ctx.func.refinements?.get(varName)?.schemaIds
     if (ids?.length) {
@@ -542,12 +484,7 @@ export function initSchema(ctx) {
    *  (ctx.types.writtenProps): the ctor drives raw typed loads/stores, so a
    *  single `o.twRe = somethingElse` anywhere must keep the dynamic path —
    *  object-literal initial values are not writes and don't poison. */
-  // `idOf` is a representation fact (this binding is a heap pointer of that
-  // schema); the summary's `sidOf` is a kind fact (every value reaching the
-  // binding has that shape, a parameter's arguments included). A slot's kind
-  // follows the kind fact, whichever way the binding is materialized.
-  ctx.schema.slotTypedCtorAt = (varName, prop) =>
-    ctx.schema.slotTypedCtorBySid(ctx.schema.idOf(varName) ?? ctx.summary?.at(ctx.func.current).sidOf(varName), prop)
+  ctx.schema.slotTypedCtorAt = (varName, prop) => ctx.schema.slotTypedCtorBySid(ctx.schema.idOf(varName), prop)
 
   /** Raw by-sid form for callers that resolve the receiver's schema themselves
    *  (narrow's per-caller localSids — live reps aren't trustworthy there). */

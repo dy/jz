@@ -80,13 +80,10 @@ export function analyzeSchemaSlotIntCertain(ast, opts) {
   // Receiver → sid, as the census's own frame resolves it (the walks below run
   // in frames of their own). `curSids` is the CURRENT body's local
   // element-alias map (late mode only): `const p = ps[i]` resolves p through
-  // ps's element schema. Precise-path rep/vars resolution is the fallback.
+  // ps's element schema. The one layout the summary gives the name is the fallback.
   let curSids = null
   const reps = ctx.func.localReps
-  const sidOfName = (obj) => {
-    if (ctx.schema.poisoned?.has(obj)) return undefined
-    return curSids?.get(obj) ?? reps?.get(obj)?.schemaId ?? ctx.schema.vars.get(obj)
-  }
+  const sidOfName = (obj) => curSids?.get(obj) ?? reps?.get(obj)?.schemaId ?? ctx.summary?.objectSidOfExpr(obj)
   // OPTIMISTIC slot-read resolver: the self-referential immutable-update
   // idiom (`ps[i] = { x: hitX ? p.x : nx, … }`) rebuilds a slot FROM a read
   // of the same slot, so a single pessimistic pass poisons every such field.
@@ -169,10 +166,7 @@ export function analyzeSchemaSlotIntCertain(ast, opts) {
         for (let i = 0; i < parsed.values.length; i++) if (!isTdzValue(parsed.values[i])) observeSlot(sid, i, level(v?.[i]))
         continue
       }
-      // Same precise-path resolution as ctx.schema.slotVT, no structural
-      // fallback (slot index could differ across schemas with the same prop).
-      // Poisoned names carry no schema (shape-disagreeing assignments);
-      // unresolvable receivers are hazard-poisoned (collectSlotWriteHazards).
+      // A receiver of no known layout is a hazard of the field's name (collectSlotWriteHazards).
       const sid = sidOfName(n[1][1]), prop = n[1][0] === '.' ? n[1][2] : n[1][2][1]
       const idx = sid == null ? -1 : ctx.schema.list[sid]?.indexOf(prop) ?? -1
       if (idx >= 0) observeSlot(sid, idx, level(v))

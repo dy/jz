@@ -223,7 +223,7 @@ function summaryInputs(ast, ids) {
     data({ params: f.sig?.params?.map(p => [p.name, p.rest, p.boundaryTyped]), dispatcher: f.sig?.dispatcher }),
     Object.entries(f.defaults ?? {}).map(([k, v]) => `${k}=${node(v)}`).join('&')].join('|'))
   return [node(ast), node(ctx.module.moduleInits), ...funcs,
-    data(ctx.schema.list), data(ctx.schema.list.map((_, sid) => ctx.schema.brandOf(sid))), data(ctx.schema.vars), data(ctx.schema.poisoned), data(ctx.schema.hidden),
+    data(ctx.schema.list), data(ctx.schema.list.map((_, sid) => ctx.schema.brandOf(sid))), data(ctx.schema.hidden),
     data(ctx.transform.classes), data(ctx.transform.literalAccessorNames),
     data(ctx.module.imports.filter(imp => imp[3]?.[0] === 'func').map(imp => imp[3][1])), data(ctx.module.hostImportValTypes),
     data(ctx.funcs.exports), data(ctx.funcs.names), data(ctx.funcs.multiProp), data([...ctx.scope.globals.keys()]),
@@ -272,7 +272,6 @@ export function assemble(ast, profiler) {
       answers: isProgramExport,   // the exports whose results the host takes; it reads a promise's value, by the runtime's own, where it holds the promise
       registerLayouts: discover ? registerLayouts : null,
       numericEntries,
-      boundSchema: (name) => ctx.schema.poisoned?.has(name) ? undefined : ctx.schema.vars.get(name),   // the binding's schema a declared literal is allocated with (module/object.js `{}`)
       imports: new Map(ctx.module.imports.filter(imp => imp[3]?.[0] === 'func').map(imp => imp[3][1].replace(/^\$/, '')).map(name => [name, ctx.module.hostImportValTypes.get(name) ?? null])),
       hostGlobals: Object.entries(ctx.funcs.exports).map(([name, v]) => v === true ? name : v).filter(v => typeof v === 'string'),
       // a function's property prepare lifted to a function of its own (`f.prop = arrow` at top level), unless the property is reassigned
@@ -299,12 +298,8 @@ export function assemble(ast, profiler) {
   }
   let built = null
   const nodeIds = DBG_INVARIANTS ? { of: new WeakMap(), next: 0 } : null
-  const summaryKey = () => {
-    const parts = [`${getFactStore().revision}|${ctx.schema.list.length}|${ctx.funcs.list.length}|${ctx.funcs.names.size}|${ctx.scope.globals.size}` +
-      `|${ctx.schema.poisoned?.size ?? 0}|${ctx.schema.hidden.size}|${ctx.transform.classes?.size ?? 0}|${ctx.module.imports.length}`]
-    for (const [name, sid] of ctx.schema.vars) parts.push('|', name, '=', sid)
-    return parts.join('')
-  }
+  const summaryKey = () => `${getFactStore().revision}|${ctx.schema.list.length}|${ctx.funcs.list.length}|${ctx.funcs.names.size}|${ctx.scope.globals.size}` +
+    `|${ctx.schema.hidden.size}|${ctx.transform.classes?.size ?? 0}|${ctx.module.imports.length}`
   // A discovered spread layout changes representation. Restart before
   // spending the demand pass on facts the new layout replaces.
   const summarizeProgram = () => {

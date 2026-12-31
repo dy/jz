@@ -325,15 +325,8 @@ const copyFunctions = (from, to, fns) => {
   for (const fn of fns) to.own.set(fn, fn === root.factory ? to.factory : fn === root.init ? to.init
     : fn.startsWith(root.factory + CLASS_T) ? to.factory + fn.slice(root.factory.length) : to.factory + CLASS_T + fn)
   for (const [fn, mine] of to.own) { name.set(fn, mine); if (its.has(fn)) name.set(its.get(fn), mine) }
-  // a binding of the instance's layout is one of the copy's
-  const bound = (n) => {
-    if (typeof n !== 'string' || schema.vars.get(n) !== sid) return n
-    const alias = n + T + own
-    schema.vars.set(alias, own)
-    return alias
-  }
   const renamed = (n) => {
-    if (!Array.isArray(n)) return bound(n)
+    if (!Array.isArray(n)) return n
     const op = n[0]
     if (op == null || op === 'str' || op === '//' || op === '`') return n
     if (op === ':') { if (n[1] === from.brand) n[1] = to.brand; n[2] = renamed(n[2]); return n }
@@ -346,9 +339,7 @@ const copyFunctions = (from, to, fns) => {
     const source = funcs.map.get(its.get(fn) ?? fn), origin = funcs.map.get(fn), key = to.own.get(fn)
     const copy = materializeVariant({ origin, key, name: key, kind: 'maker', body: ownClosures(cloneNode(source.body)), fallback: origin })
     copy.body = renamed(copy.body)
-    for (const p of copy.sig.params) p.name = bound(p.name)
-    if (source.defaults) copy.defaults = Object.fromEntries(Object.entries(source.defaults).map(([p, d]) => [bound(p), renamed(ownClosures(cloneNode(d)))]))
-    if (copy.rest) copy.rest = bound(copy.rest)
+    if (source.defaults) copy.defaults = Object.fromEntries(Object.entries(source.defaults).map(([p, d]) => [p, renamed(ownClosures(cloneNode(d)))]))
   }
   const of = (members) => members && new Map([...members].map(([m, fn]) => [m, to.own.get(fn) ?? fn]))
   to.methods = of(root.methods); to.members = of(root.members)
@@ -368,7 +359,6 @@ const layoutsAnew = () => {
   const kept = brands.flatMap((brand, i) => classes.has(brand) ? [[brand, schema.list[from + i], from + i]] : []), to = new Map()
   schema.takeBack(from)
   for (const [brand, keys, sid] of kept) to.set(sid, schema.register(keys, brand))
-  for (const [name, sid] of schema.vars) if (sid >= from) { if (to.has(sid)) schema.vars.set(name, to.get(sid)); else schema.vars.delete(name) }
 }
 
 /** The copies that turned out to be handed the same, one again: whether any two were. */

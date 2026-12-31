@@ -199,7 +199,7 @@ test('passes: dead code never changes retained-code bytes (no hidden auto-tuning
 
 test('passes: emission tier never writes durable analysis state (slice-4 exit grep)', () => {
   // Stage 2's finish line, held statically: emit and the module/ tier contain
-  // ZERO updateRep / schema.vars.set calls — discovery lives in plan passes,
+  // ZERO updateRep calls — discovery lives in plan passes,
   // emission products in transient channels (localValTypesOverlay, closureAux).
   // A static source check beats a runtime tripwire here: it needs no subset
   // support in the self-compile kernel (a Proxy-based guard broke the kernel
@@ -218,8 +218,7 @@ test('passes: emission tier never writes durable analysis state (slice-4 exit gr
   const offenders = []
   for (const p of files) {
     const src = readFileSync(p, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/[^\n]*/g, '$1')
-    for (const pat of [/\bupdateRep\s*\(/g, /schema\.vars\.set\s*\(/g])
-      if (pat.test(src)) offenders.push(`${p.slice(ROOT.length + 1)}: ${pat.source}`)
+    if (/\bupdateRep\s*\(/.test(src)) offenders.push(p.slice(ROOT.length + 1))
   }
   is(offenders.join(', '), '', `emission-tier durable writes: ${offenders.join('; ')}`)
 })

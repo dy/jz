@@ -209,7 +209,7 @@ const ONE_OF = new Set(['||', '&&', '??', '?', '?:', ','])
 // The operators besides `=` and `,` whose value is one of two operands' (a choice's two arms).
 const OPERAND_VALUE = new Set(['||', '&&', '??', '?:'])
 
-function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null, funcs, schemas, brandOf, boundSchema = () => undefined, classes, accessorNames = null, accessors = null, hidden = null, exported, answers = exported, imports, hostGlobals = [], moduleGlobals = new Map(), constString = () => null, constStrings = () => null, onLose = null, onOpen = null, discover = false, liftedProp = () => null, guardedClone = () => null, isConst = () => true, hasMethod = () => false, conversions = true, patternGroups = false, resizable = false, byCalls = true, numericEntries = [] }) {
+function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null, funcs, schemas, brandOf, classes, accessorNames = null, accessors = null, hidden = null, exported, answers = exported, imports, hostGlobals = [], moduleGlobals = new Map(), constString = () => null, constStrings = () => null, onLose = null, onOpen = null, discover = false, liftedProp = () => null, guardedClone = () => null, isConst = () => true, hasMethod = () => false, conversions = true, patternGroups = false, resizable = false, byCalls = true, numericEntries = [] }) {
   // Numeric entry contracts restart the kind solve. Report its final losses,
   // not the discarded unknown-parameter solve's intermediate escapes, and the
   // arrays its final lengths open.
@@ -5305,8 +5305,8 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
   const assignTo = (op, target, value, node) => {
     let v
     // A global the plan declares by its writes (a class's static field
-    // flattened to a module global) has no declaration for `literalInto`: the
-    // `{}` assigned to it is a dictionary where its computed-key stores say so.
+    // flattened to a module global) has no declaration: the `{}` assigned to
+    // it is a dictionary where its computed-key stores say so.
     if (op === '=') v = (typeof target === 'string' ? cursorOpen(target, value) ?? dictLiteral(target, value) : null) ?? (typeof target === 'string' && (Array.isArray(value) && value[0] === '.' || typeof value === 'string') ? mixedValue(value) : expr(value))
     else if (op === '+=') v = plus(expr(target), expr(value))
     else { const a = expr(target); v = value == null ? arith(op, a) : arith(op, a, expr(value)) }
@@ -5653,7 +5653,7 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
           if (current !== null && branch === 0 && Array.isArray(d[2]) && d[2][0] === '[' && literalCount(d[2]) >= 0 && keyOf(d[1]) !== null && buildsAlone(n, d, d[1])) ownBuilds.set(keyOf(d[1]), d[2])
           if (Array.isArray(d[2]) && d[2][0] == null && Number.isInteger(d[2][1])) ints.set(d[1], d[2][1])
         }
-        const dk = cursorOpen(d[1], d[2]) ?? (Array.isArray(d[2]) && d[2][0] === '.' || typeof d[2] === 'string' ? mixedValue(d[2]) : literalInto(d[1], d[2]))
+        const dk = cursorOpen(d[1], d[2]) ?? (Array.isArray(d[2]) && d[2][0] === '.' || typeof d[2] === 'string' ? mixedValue(d[2]) : dictLiteral(d[1], d[2]) ?? expr(d[2]))
         // (the value's numbers once its walk has ended: an element read's are the ones that walk found, readSpans)
         if (n[0] === 'const') {
           const r = rangeOf(d[2]), key = keyOf(d[1])
@@ -5678,30 +5678,14 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
       }
     }
   }
-  // A `{}` declared into a name is allocated as the runtime allocates it
-  // (module/object.js's `{}`): with the binding's schema when that holds every
-  // literal key (`let o = {}` then `o.a = 1` merges `a` into it), an empty one
-  // into a computed-key binding with no schema as a HASH, else as its own shape.
-  const literalShapes = new Map()   // `{}` node → its static shape, or null, read once
-  const literalShapeOf = (n) => { let shape = literalShapes.get(n); if (shape === undefined) literalShapes.set(n, shape = literalShape(n)); return shape }
-  const coversShape = (props, shape) => { for (const p of shape.props) if (!props.includes(p)) return false; return true }
-  // A `{}` assigned is one too, into a function's own binding (a closure's
-  // included) or a module's: one the module declares where dictionaries are all
+  // An empty `{}` given a name keys are written into is a HASH, as the runtime allocates it (module/object.js's `{}`):
+  // a function's own binding (a closure's included) or a module's, one the module declares where dictionaries are all
   // it holds (`dictGlobals`), one named by its writes alone at each such literal.
   const dictLiteral = (name, value) => {
     if (!emptyLit(value)) return null
     const key = keyOf(name)
-    if (key === null || !dictKeys.has(key) || !layoutless(name) || key === keyIn(MODULE, name) && !writtenGlobals.has(key) && !dictGlobals.has(name)) return null
+    if (key === null || !dictKeys.has(key) || key === keyIn(MODULE, name) && !writtenGlobals.has(key) && !dictGlobals.has(name)) return null
     return cellOf(value, K.HASH, K.NONE)
-  }
-  const literalInto = (name, value) => {
-    const shape = Array.isArray(value) && value[0] === '{}' ? literalShapeOf(value) : null
-    if (!shape) return expr(value)
-    const dict = dictLiteral(name, value)
-    if (dict !== null) return dict
-    const bound = boundSchema(name), props = bound == null ? null : schemas[bound]
-    if (props && coversShape(props, shape)) return staticLiteral(value, bound)
-    return expr(value)
   }
   // A pattern reads through its source: an object pattern's names read the
   // source's members (`const { sig = null } = o` binds `o.sig`, or the default
@@ -5751,7 +5735,6 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
     ((e[0] === '&&' || e[0] === '||' || e[0] === '??') && onlyBool(e[1]) && onlyBool(e[2])) || (e[0] === '=' && onlyBool(e[2])) ||
     (e[0] === '?:' && onlyBool(e[2]) && onlyBool(e[3])) || ((e[0] === ',' || e[0] === '()' && e.length === 2) && onlyBool(e[e.length - 1])))
   const emptyLit = (e) => Array.isArray(e) && e[0] === '{}' && e.length === 1
-  const layoutless = (name) => { const bound = boundSchema(name); return bound == null || !schemas[bound].length }
   const whole0 = (e) => { const k = literalInt(e); return k !== null && k >= 0 && k <= ARRAY_LENGTH_TOP }
   const RISING = new Set(['+', '*', '%', '&', '|', '>>>', 'postfix', '++'])
   const storeBitsOf = (e) => e === undefined ? 10 : (whole0(e) || typeof e === 'string' || Array.isArray(e) && RISING.has(e[0]) ? 0 : 8) | (boolish(e) ? 1 : 0) | (onlyBool(e) ? 0 : 2) | (emptyLit(e) || isNullishLit(e) ? 0 : 4)
@@ -5926,12 +5909,12 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
     }
   }
   current = null
-  // The module's own bindings that hold dictionaries alone (module/object.js `{}`): keys are written into them, no
-  // layout is bound to them, and an empty literal is all the program ever gives them, null and undefined apart. The
+  // The module's own bindings that hold dictionaries alone (module/object.js `{}`): keys are written into them, and
+  // an empty literal is all the program ever gives them, null and undefined apart. The
   // declaration alone does not say so: `let st = {}` given `{ x: 1 }` by a function holds that object, no table of keys.
   const dictGlobals = new Set()
   for (const [name, key] of declared.get(MODULE) ?? [])
-    if (dictKeys.has(key) && !writtenGlobals.has(key) && !(storeBits[key] & 4) && layoutless(name)) dictGlobals.add(name)
+    if (dictKeys.has(key) && !writtenGlobals.has(key) && !(storeBits[key] & 4)) dictGlobals.add(name)
   // The module bindings a function assigns. Any call may run that function, so
   // within a function's walk such a binding holds no straight-line fact and no
   // proof a guard gave, as one a closure assigns holds none (`closureAssigned`):

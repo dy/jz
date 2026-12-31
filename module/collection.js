@@ -3466,8 +3466,7 @@ export default (ctx) => {
     // layout, not fresh identity: another alias can grow the same object without
     // touching this name's write facts. Require both an exact binding schema and
     // the whole-program proof that every value definition is a direct literal.
-    const schemaBound = schemaId != null && ctx.schema.vars.get(obj) === schemaId &&
-      ctx.types.literalObjectVars?.has(obj)
+    const schemaBound = schemaId != null && ctx.types.literalObjectVars?.has(obj)
     const literalWrites = schema && ctx.types.literalWriteKeys?.get(obj)
     let hasOutOfSchemaWrite = false
     if (literalWrites) for (const prop of literalWrites) if (!schema.includes(prop)) {

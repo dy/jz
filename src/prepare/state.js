@@ -109,13 +109,6 @@ export let arrowWrites
 // at decl-processing time, right where funcValueNames gets its own entries.
 export let promiseRecvNames  // `.then`/`.catch`/`.finally` are function-valued
 export let withResolversRecvNames  // `.resolve`/`.reject` are function-valued
-export let assignSid      // name → agreed source schema across declarations and assignments
-export let declInitUnknown  // Set<name> — bindings whose value source the `=`-assignment consensus
-                     // never sees (explicit non-literal decl initializer, params, catch,
-                     // destructure targets). BindingId totality makes this a plain
-                     // per-binding fact — the old owner-scoped reachability + bar census
-                     // (bindSites/assignBindOwners) existed only because bare names could
-                     // collide across functions, which is now unrepresentable.
 export let ownerStack     // arrow-nesting ids: [0] = module scope; '=>' pushes a fresh id. A
                    // binding's owner is the arrow that declares it; an assignment can reach
                    // any binding whose owner id is on the assignment's stack (shadows are
@@ -144,8 +137,6 @@ const resetPrepState = () => {
   prepState.functions = new Set()
   prepState.constants = null
   prepState.steadyIn = null
-  assignSid = new Map()
-  declInitUnknown = new Set()
   prepState.ownerUniq = 0
   prepState.typedCtorSites = []
   prepState.moduleDecls = new Map()
@@ -155,7 +146,8 @@ let opened = false
 registerResetHook(() => { resetPrepState(); opened = false })
 /** Opens the working set of a program, by the first of its modules to be prepared: those it imports go ahead of it
  *  (prepareImports). A local's name is spelled by the number of its function (mintLocal) and stands for that function's
- *  alone wherever a fact is kept by name (ctx.schema.vars), so the numbers go on from one module to the next.
+ *  alone wherever a fact is kept by name (the summary's, joined over a name's bindings), so the numbers go on from one
+ *  module to the next.
  *  (The hook alone does not do: the compiler compiled by itself failed on its first program without the call here.) */
 export const openPrepState = () => { if (!opened) { resetPrepState(); opened = true } }
 /** Opens it with what the program's modules, as parsed, its own first, say of their lists and tables together. */
