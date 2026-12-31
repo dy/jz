@@ -331,12 +331,16 @@ export function versionableTypedNest(init, cond, step, body, locals, entry = nul
     if (!r || r.a && topExtent == null || r.slots.some(t => typeof t.e !== 'string' && someDeep(t.e, n => n === topIv))) return null
     const terms = r.slots.map(t => ({ ...t, kind: kindOf(t.e) }))
     if (r.a) terms.push({ e: topIv, k: r.a, kind: topExtent.ivKind })
-    return { terms, c: r.bConst }
+    return { terms, c: r.bConst, word: r.word }
   }
   // A nested level's access whose terms name what the round declared (`out[pb - k]`, `pb = j - 1`)
   // reads that arithmetic in its place, and one through a name the round declared as another (an
   // integral copy's alias of its storage, plan/integral-loops.js) reads that name: the round's names
   // do not exist where the nest's guard runs. (`as`: the receiver as the access reads it)
+  // (a term that is the word of a sum, `pb = (j - 1) | 0`, is the sum where it does not wrap: one name less a
+  // constant wraps below -2^31 alone, where no single term beside it brings the index back to the array)
+  const whole = (s, t, c) => s.word === undefined || s.word === 0 && t.k === 1 && s.terms.length === 1 && s.terms[0].k === 1 && s.c <= 0 && c.bConst <= 0 &&
+    Math.abs(c.a) + c.slots.reduce((sum, u) => u === t ? sum : sum + Math.abs(u.k), 0) <= 1
   const substSlots = (c, vals) => {
     const held = typeof c.recv === 'string' ? vals.get(c.recv) : undefined
     if (typeof held === 'string') c = { ...c, recv: held, as: c.as ?? c.recv }
@@ -348,7 +352,7 @@ export function versionableTypedNest(init, cond, step, body, locals, entry = nul
     let bConst = c.bConst
     for (const t of c.slots) {
       const s = t.wrap ? null : typeof t.e === 'string' ? (vals.has(t.e) ? termsOf(vals.get(t.e)) : null) : ofTop(t) ? termsOf(substVals(t.e, vals)) : null
-      if (s == null) { if (typeof t.e === 'string' ? vals.has(t.e) : ofTop(t)) return c; slots.push({ ...t }); continue }
+      if (s == null || !whole(s, t, c)) { if (typeof t.e === 'string' ? vals.has(t.e) : ofTop(t)) return c; slots.push({ ...t }); continue }
       bConst += t.k * s.c
       for (const u of s.terms) {
         const hit = typeof u.e === 'string' && slots.find(o => o.e === u.e && !o.wrap)
@@ -381,7 +385,7 @@ export function versionableTypedNest(init, cond, step, body, locals, entry = nul
     if (!L.top) {
       const recv = lengthRecv(L.bound)
       if (recv != null && ctx.summary?.at(ctx.func.current).mayBeNullishExpr(recv) !== false) return false
-      if (!L.rangeOnly && L.startC == null && (L.start = L.startE == null ? null : termsOf(L.startE)) == null) return false
+      if (!L.rangeOnly && L.startC == null && ((L.start = L.startE == null ? null : termsOf(L.startE)) == null || L.start.word !== undefined)) return false
       // (a stride's last value is the entry's: one the rounds move has none the guard knows, nor has one
       // whose stride they move, `for (d = 2; …; d++) for (i = 0; i < n; i += d)`: the last of a stride of
       // two may stop short of what a stride of three reaches)

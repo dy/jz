@@ -169,8 +169,12 @@ export function affineIdxOfIV(idx, iv, body, env) {
   // Each guard admits integer terms within ±2^31. Reassociation is valid
   // only while every intermediate is exact in Number arithmetic: a later
   // cancellation cannot recover low bits lost by an earlier wide product.
+  // `word`: what literals add to the word the form holds (undefined: it holds none). A word that
+  // wrapped is a whole number of 2^32 from its sum, which is 2^31 or more in size: with no more than
+  // this added the sum lies outside every array too (the longest holds under 2^31 - 8 elements).
   const exact = r => Number.isSafeInteger(Math.abs(r.bConst) + 2147483648 *
-    (Math.abs(r.a) + r.slots.reduce((sum, t) => sum + Math.abs(t.k), 0))) ? r : null
+    (Math.abs(r.a) + r.slots.reduce((sum, t) => sum + Math.abs(t.k), 0)))
+    && (r.word === undefined || r.word >= -8 && r.word <= 2147483647) ? r : null
   const slotEq = (p, q) => p === q || (typeof p !== 'string' && typeof q !== 'string' && nodeEqual(p, q))
   const addSlots = (A, B, s) => {
     const out = A.map(t => ({ k: t.k, e: t.e }))
@@ -224,27 +228,33 @@ export function affineIdxOfIV(idx, iv, body, env) {
     // The word of an index affine in the iv is the index: the guard proves the
     // index within [0, length) at the counter's extremes, so it fits i32 and
     // its ToInt32 is itself (plan/integral-loops.js takes a derived index as a word).
+    // So is one a literal scales or moves by little. One another term is added to is not: the
+    // sum lies inside the array where the word wrapped (`x[at + ((j + k) | 0)]`, `at` near -2^31).
     if (e.length === 3 && op === '|' && (intLiteralValue(y) === 0 || intLiteralValue(x) === 0)) {
       const t = aff(intLiteralValue(y) === 0 ? x : y)
-      if (t && (t.a !== 0 || t.slots.some(u => u.wrap))) return t
+      if (t && (t.a !== 0 || t.slots.some(u => u.wrap))) return { ...t, word: t.word !== undefined || t.slots.length > 0 || t.a !== 1 || t.bConst !== 0 ? 0 : undefined }
     }
     // (an `imul` of a word index (plan/integral-loops.js) is a product: of a
     // literal, a scaled form; of invariants, a slot the guard evaluates as the loop does)
-    if (op === '()' && e.length === 3 && x === 'math.imul' && Array.isArray(y) && y[0] === ',' && y.length === 3) return aff(['*', y[1], y[2]])
+    if (op === '()' && e.length === 3 && x === 'math.imul' && Array.isArray(y) && y[0] === ',' && y.length === 3) {
+      const t = aff(['*', y[1], y[2]])
+      return t && (t.a !== 0 || t.slots.some(u => u.k !== 1)) ? { ...t, word: 0 } : t
+    }
     if (e.length === 3 && op === '*') {
       const L = intLiteralValue(x) ?? intLiteralValue(y)
       if (L != null) {
         const t = aff(intLiteralValue(x) != null ? y : x)
-        if (t) return exact({ a: t.a * L, slots: t.slots.map(u => ({ ...u, k: u.k * L })), bConst: t.bConst * L })
+        if (t) return exact({ a: t.a * L, slots: t.slots.map(u => ({ ...u, k: u.k * L })), bConst: t.bConst * L, word: t.word === undefined ? undefined : t.word * L })
       }
       // fall through: a non-literal product (`y*w`) may still be an invariant slot
     }
     if (e.length === 3 && (op === '+' || op === '-')) {
-      const l = aff(x), r = aff(y)
-      if (l && r) {
+      const l = aff(x), r = aff(y), alone = (t, by) => t.word === undefined || by.a === 0 && by.slots.length === 0
+      if (l && r && alone(l, r) && alone(r, l)) {
         const s = op === '+' ? 1 : -1
+        const word = l.word !== undefined ? l.word + s * r.bConst : r.word !== undefined ? l.bConst + s * r.word : undefined
         // (any count of terms: `exact` bounds their sum, and the guard adds each once)
-        const t = exact({ a: l.a + s * r.a, slots: addSlots(l.slots, r.slots, s), bConst: l.bConst + s * r.bConst })
+        const t = exact({ a: l.a + s * r.a, slots: addSlots(l.slots, r.slots, s), bConst: l.bConst + s * r.bConst, word })
         if (t) return t
       }
       // fall through to the whole-expr slot
