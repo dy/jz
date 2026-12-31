@@ -1589,6 +1589,21 @@ test('method receivers: nullish rejection precedes ignored arguments', () => {
   }
 })
 
+test('hasOwnProperty: an array code outside has been handed, beside an object and an array with a member of the name', () => {
+  // (with JZ_DEBUG_INVARIANTS the summary's walks and its readers must agree on the call's kind)
+  for (const m of ['hasOwnProperty', 'propertyIsEnumerable']) {
+    const src = `const hit = (o, h) => h(o)
+      export let handed = (g) => { const x = [1, 2]; if (g) hit(x, g); return typeof x.${m}(1) + x.${m}(1) + x.${m}(7) }
+      export let beside = (g) => { const x = [1, 2], o = { ${m}(k) { return 'own' + k } }; if (g) hit(x, g); return x.${m}(1) + o.${m}(1) }`
+    const stored = `const put = (o) => { o.${m} = () => 'own' }; export let f = () => { const x = [1, 2]; put(x); return x.${m}(1) + String([3].${m}(0)) }`
+    for (const optimize of levels(0, 2, 3)) {
+      const got = jz(src, { optimize }).exports, want = oracle(src)
+      for (const name of ['handed', 'beside']) is(got[name](0), want[name](0), `${m} ${name} at ${optimize}`)
+      is(jz(stored, { optimize }).exports.f(), oracle(stored).f(), `${m} stored at ${optimize}`)
+    }
+  }
+})
+
 test('hasOwnProperty: present key on fixed-shape OBJECT folds to true', () => {
   const { f } = run(`export let f = () => {
     const x = {a: 1, b: 2}

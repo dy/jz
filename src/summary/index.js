@@ -4450,6 +4450,8 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
       }
       if (name === 'copyWithin') return recv
       if (name === 'join') return STRING
+      // (a method of Object.prototype no store of the program gives an own member of the name, whoever has the array)
+      if (OBJECT_PROTO_METHODS.has(name) && !builtinReceiverMayHaveOwn(t, name)) return builtinMethodResult(recv, name)
       // Any other name is a property beside the elements (a closure stored
       // there is called), an Object.prototype method, or undefined, whose
       // call throws: none reaches the elements.
