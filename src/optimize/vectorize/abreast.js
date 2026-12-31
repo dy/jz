@@ -34,8 +34,7 @@ const offset = (n) => { let k = 0, i = 1; for (; !isArr(n[i]); i++) if (n[i].sta
 
 /**
  * Pack the lines of the statement lists of `fn` from `start`. `types`: its locals, those made here added, `decls` theirs;
- * `live(chain)`: the locals read past the statement the chain of `[list, index]` ends in; `pointer(name)`: whether a local
- * holds an allocation's start; `views`: whether two arrays may be parts of one; `skip`: the nodes a loop's lift took.
+ * `live(statement)`: the locals read past it; `pointer(name)`: whether a local holds an allocation's start; `views`: whether two arrays may be parts of one; `skip`: the nodes a loop's lift took.
  */
 export function packLines(fn, start, { types, fresh, decls, consts, singles, live, pointer, views, skip }) {
   const walk = (list, from, chain) => {
@@ -71,7 +70,7 @@ export function packLines(fn, start, { types, fresh, decls, consts, singles, liv
       }
       return false
     }
-    const packed = packs(flat, own, marks, () => live([...chain, [list, to - 1]]), again, younger)
+    const packed = packs(flat, own, marks, () => live(list[to - 1]), again, younger)
     if (!packed) return to
     const out = [], { gone, keeps, strip, last } = packed
     for (let at = from, i = 0; at < to; at++) {

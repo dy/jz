@@ -20,6 +20,7 @@
 import { DBG_INVARIANTS } from '../../debug.js'
 import { findBodyStart, writtenLocals } from '../../ir.js'
 import { walkAst } from '../../ast.js'
+import { liveSeq } from '../liveness.js'
 import { canonicalizeCounters } from './counter-run.js'
 import { gatherStanding } from '../standing-terms.js'
 import { packLines } from './abreast.js'
@@ -173,48 +174,21 @@ export function vectorizeLaneLocal(fn, opts = {}) {
   // The products of a sum that stand in its loop, added up once ahead of it
   if (relaxedFloat) gatherStanding(fn, (tag, type) => { const name = `$__${tag}${freshIdRef.next++}`; fnLocals.set(name, type); newLocalDeclsAll.push(['local', name, type]); return name })
 
-  // The locals live out of the loop at the end of `chain` ([parent, idx]
-  // pairs from the body root down): read along the continuation before a
-  // write reaches them. Reads count from anywhere; a write kills only for
-  // the rest of its own straight line (a branch, block or loop body scans
-  // with its own copy of the kills, so a write one path may skip never
-  // kills past it); an enclosing loop's body is a continuation too (its
-  // back edge). `exact`, the scan the legality asks (legality.js): an `if`'s
-  // other arm is no continuation of the arm taken, and a write on both arms
-  // of an `if` kills past it. The recognizers' own declines read the coarser
-  // scan they were measured against, so no loop they decline today lifts; the
-  // pairing, a lift of no lane, reads the exact one.
-  function liveOutOf(chain, exact) {
-    const live = new Set()
-    const scan = (n, kills) => {
-      if (!isArr(n)) return
-      const op = n[0]
-      if (op === 'local.get') { if (typeof n[1] === 'string' && !kills.has(n[1])) live.add(n[1]); return }
-      if (op === 'local.set' || op === 'local.tee') {
-        for (let i = 2; i < n.length; i++) scan(n[i], kills)
-        if (typeof n[1] === 'string') kills.add(n[1])
-        return
-      }
-      if (op === 'if' && !exact) { scan(n[1], kills); scan(n[2], kills); for (let i = 3; i < n.length; i++) scan(n[i], new Set(kills)); return }
-      if (op === 'if') {
-        let i = 1
-        for (; i < n.length && !(isArr(n[i]) && (n[i][0] === 'then' || n[i][0] === 'else')); i++) scan(n[i], kills)
-        const arms = []
-        for (; i < n.length; i++) { const k = new Set(kills); for (let j = 1; j < n[i].length; j++) scan(n[i][j], k); arms.push(k) }
-        if (arms.length === 2) for (const x of arms[0]) if (arms[1].has(x)) kills.add(x)
-        return
-      }
-      if (op === 'block' || op === 'loop' || op === 'then' || op === 'else') { const k = new Set(kills); for (let i = 1; i < n.length; i++) scan(n[i], k); return }
-      for (let i = 1; i < n.length; i++) scan(n[i], kills)
+  // The locals live past each node of `asked`, by every way out of it (liveness.js), in the function as it stands.
+  const liveAt = (asked) => {
+    const past = new Map(asked.map(n => [n, null]))
+    liveSeq(['func', ...fn.slice(bodyStart)], new Set(), new Map(), new Map(), past)
+    return past
+  }
+  // Past the block of a loop: read once for them all, no lift in the function before the walk is done.
+  let past = null
+  const livePast = (node) => {
+    if (!past) {
+      const blocks = []
+      for (let i = bodyStart; i < fn.length; i++) walkAst(fn[i], { enter: n => { if (n[0] === 'block' && n.some(c => isArr(c) && c[0] === 'loop')) blocks.push(n) } })
+      past = liveAt(blocks)
     }
-    const kills = new Set()
-    for (let d = chain.length - 1; d >= 0; d--) {
-      const [parent, idx] = chain[d]
-      const arm = exact && parent[0] === 'if' && isArr(parent[idx]) && (parent[idx][0] === 'then' || parent[idx][0] === 'else')
-      if (!arm) for (let i = idx + 1; i < parent.length; i++) scan(parent[i], kills)
-      if (parent[0] === 'loop') { const next = new Set(kills); for (let i = 1; i < parent.length; i++) scan(parent[i], exact ? next : new Set(kills)) }
-    }
-    return live
+    return past.get(node)
   }
 
   // What `name` holds where the last node of `chain` is entered, read off the statements ahead of
@@ -301,12 +275,9 @@ export function vectorizeLaneLocal(fn, opts = {}) {
       // A lane-local the function reads outside this loop (`last = a[i]`
       // returned after it) is live out: the lift's v128 shadow never lands in
       // the scalar local, and the scalar tail runs only past the lanes. Every
-      // recognizer classifies through laneAccess with this set.
-      // Scanned on the first query: the scan reads the whole continuation, and
-      // most blocks never reach a recognizer that asks.
-      let live = null, exact = null
-      const outsideReads = { has: (name) => (live ??= liveOutOf(here, false)).has(name) }
-      const liveAfter = { has: (name) => (exact ??= liveOutOf(here, true)).has(name) }
+      // recognizer classifies through laneAccess with this set, and the legality.
+      // Read on the first query: most blocks never reach a recognizer that asks.
+      const outsideReads = { has: (name) => livePast(node).has(name) }
       if (bl) bl.outsideReads = outsideReads
       // The counter-run variant (secondary counters `k += step` beside the exit one), for
       // the general map, which gathers through them; the plain scaffold when it declines.
@@ -335,8 +306,8 @@ export function vectorizeLaneLocal(fn, opts = {}) {
       const take = (name, x, over = node) => {
         if (!x) return
         if (!runs(x)) { if (site != null) refused ??= 'trips'; return }
-        const y = legal(x, over, liveAfter, env)
-        if (!y) { if (site != null) refused ??= !localsHold(x, over, liveAfter) ? 'local' : !countsSigned(x, over) ? 'count' : 'alias'; return }
+        const y = legal(x, over, outsideReads, env)
+        if (!y) { if (site != null) refused ??= !localsHold(x, over, outsideReads) ? 'local' : !countsSigned(x, over) ? 'count' : 'alias'; return }
         y.lowering = name
         y.over = over
         const { cost, work, lanes, rest } = passCost(y, over.find(c => isArr(c) && c[0] === 'loop')), worth = x.reordered ? REORDER : 1
@@ -391,13 +362,13 @@ export function vectorizeLaneLocal(fn, opts = {}) {
       // Strips that ask which passes act, the loop as written beside them (idle.js): they lift no pass's work, so they
       // are asked where no lowering lifts the loop. They keep the order of every access.
       const op = r && !r.nest ? null : itemsOf(desc)
-      let paired = !op || inner.length ? null : tryPairIterations(node, fnLocals, freshIdRef, op, liveAfter, pairIterations)
+      let paired = !op || inner.length ? null : tryPairIterations(node, fnLocals, freshIdRef, op, outsideReads, pairIterations)
       if (paired && r && r.cost <= paired.cost) paired = null
-      paired &&= legal(paired, node, liveAfter, env)
+      paired &&= legal(paired, node, outsideReads, env)
       if (paired) r = null
       else if (!r) {
-        r = of(tryIdle(getBlRun(), fnLocals, freshIdRef, { pure: pureFuncMap, consts: constLocals, singles: () => singles ??= singleLocals(fn), count: () => countOf(desc, bl, here), trips, outside: liveAfter }))
-        if (r && !(localsHold(r, node, liveAfter) && countsSigned(r, node))) r = null
+        r = of(tryIdle(getBlRun(), fnLocals, freshIdRef, { pure: pureFuncMap, consts: constLocals, singles: () => singles ??= singleLocals(fn), count: () => countOf(desc, bl, here), trips, outside: outsideReads }))
+        if (r && !(localsHold(r, node, outsideReads) && countsSigned(r, node))) r = null
       }
       const idle = !!r?.idle
       const finished = (r) => {
@@ -432,7 +403,7 @@ export function vectorizeLaneLocal(fn, opts = {}) {
       if (site != null) {
         if (r) liftedIn(node)
         else if (!verdicts.has(site)) {
-          const reorder = !relaxedFloat && !!bl && reorders(() => of(map(getBlRun())), node, liveAfter, runs)
+          const reorder = !relaxedFloat && !!bl && reorders(() => of(map(getBlRun())), node, outsideReads, runs)
           verdicts.set(site, verdictOf(vecState.reasons, refused, reorder, node, bl?.incVar))
         }
         vecState.reasons = null
@@ -458,11 +429,11 @@ export function vectorizeLaneLocal(fn, opts = {}) {
   const liftedIn = (node) => walkAst(node, { enter: n => { if (n[0] === 'block') { const at = links.get(n)?.loc; if (at != null) verdicts.set(at, LIFTED) } } })
   // Whether a reduction refused only for the order its lanes would combine in lifts with relaxed
   // floats: asked again so, the ids it takes given back, so the output is the same.
-  const reorders = (lift, node, liveAfter, runs) => {
+  const reorders = (lift, node, outsideReads, runs) => {
     const ids = freshIdRef.next, { reasons } = vecState
     vecState.reasons = null
     vecState.relaxF32 = true
-    const x = lift(), yes = !!x && runs(x) && !!legal(x, node, liveAfter, env)
+    const x = lift(), yes = !!x && runs(x) && !!legal(x, node, outsideReads, env)
     vecState.relaxF32 = false
     vecState.reasons = reasons
     freshIdRef.next = ids
@@ -494,7 +465,7 @@ export function vectorizeLaneLocal(fn, opts = {}) {
   if (slp) {
     const lines = []
     for (const [, name, type] of newLocalDeclsAll) fnLocals.set(name, type)
-    packLines(fn, bodyStart, { types: fnLocals, fresh: freshIdRef, decls: lines, consts: constLocals, singles: () => singles ??= singleLocals(fn), live: (chain) => liveOutOf(chain, true), pointer: (name) => env.pointerOf()(name), views: typedView, skip: srConsumed })
+    packLines(fn, bodyStart, { types: fnLocals, fresh: freshIdRef, decls: lines, consts: constLocals, singles: () => singles ??= singleLocals(fn), live: (s) => liveAt([s]).get(s), pointer: (name) => env.pointerOf()(name), views: typedView, skip: srConsumed })
     if (lines.length) simdFired = true
     newLocalDeclsAll.push(...lines)
   }

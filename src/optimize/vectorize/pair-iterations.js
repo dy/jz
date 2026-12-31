@@ -185,7 +185,7 @@ const ahead = (pivType, n) => !isArr(n) ? n : n[0] === 'local.get' && pivType.ha
 
 /**
  * The paired loop for the loop over items `node`, matched as `op` (itemsOf), or null. `outsideReads` answers which
- * locals the function reads past the loop (the exact scan, index.js liveOutOf).
+ * locals the function reads past the loop (liveness.js).
  */
 export function tryPairIterations(node, fnLocals, freshIdRef, op, outsideReads, enabled) {
   if (!enabled || !op) return null

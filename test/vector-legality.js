@@ -84,6 +84,32 @@ test('vector legality: locals', () => {
 // A loop that leaves on `x >= 0 && x < n` (one unsigned compare) entered below zero runs
 // not once; a strip, counting signed, opens only where both ends are non-negative (memcpy, the
 // map, the ramp, the tone map, the passes asked, the pixel pair).
+// (a write past a way out of the block is none of that way's: `break out` lands after it with the value the lanes had)
+test('vector legality: a local read past every way out of the block its lanes are in', () => {
+  const ways = {
+    'left by a break': l => `out: { if (c) { ${l} break out } y = 5 }`,
+    'left by a break of a loop': l => `for (let k = 0; k < 3; k++) { if (c) { ${l} break } y = 5 }`,
+    'on to the next round': l => `for (let k = 0; k < 2; k++) { if (c) { ${l} continue } y = 5 }`,
+    'a break tested after': l => `out: { ${l} if (c) break out; y = 5 }`,
+    'a break in one arm': l => `out: { ${l} if (c) { if (n > 3) break out; y = 7 } else { y = 6 } y = y + 5 }`,
+    'two labels': l => `out: { mid: { if (c) { ${l} break mid } y = 5; break out } b[3] = 0 }`,
+    'a case that falls': l => `switch (c) { case 1: ${l} break; case 0: y = 4; default: y = y + 5 }`,
+    'thrown past': l => `try { ${l} if (c) throw 1; y = 5 } catch (e) { b[3] = 0 }`,
+    'both arms write': l => `${l} if (c) y = 5; else y = 6`,
+    'read by the round after': l => `for (let k = 0; k < 2; k++) { b[k + 60] = y; ${l} if (c) continue; y = 3 }`,
+  }
+  const loop = 'for (let i = 0; i < n; i++) { y = a[i] * 2; b[i] = y }'
+  const line = 'const p = a[1] * 2, q = a[2] * 2, r = a[3] * 2; y = a[0] * 2; b[0] = y; b[1] = p; b[2] = q; b[3] = r;'
+  for (const [name, way] of Object.entries(ways)) for (const T of ['Float64Array', 'Int32Array', 'Uint8Array']) for (const lanes of [loop, line]) {
+    const src = `const N = 64, a = new ${T}(N), b = new ${T}(N); for (let i = 0; i < N; i++) a[i] = i + 1
+export let f = (c, n) => { let y = 0
+  ${way(lanes)}
+  let s = 0; for (let i = 0; i < N; i++) s = s * 3 % 1009 + b[i]; return y * 10000 + s }`
+    const calls = [[1, 64], [1, 61], [1, 3], [0, 64]], ref = oracle(src).f, want = calls.map(c => ref(...c)).join()
+    for (const optimize of levels(2, 3)) { const { f } = jz(src, { optimize }).exports; is(calls.map(c => f(...c)).join(), want, `${name}, ${T}, ${lanes === loop ? 'a loop' : 'a line'}, at ${optimize}`) }
+  }
+})
+
 test('vector legality: unsigned', () => {
   agree("U-copy memcpy", `const a = new Int32Array(256), b = new Int32Array(256)
 export let f = () => { for (let k = 0; k < 256; k++) { a[k] = k + 1; b[k] = 0 }
