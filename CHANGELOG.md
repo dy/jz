@@ -177,6 +177,7 @@
 - A computed key `{ [KEY]: 1 }` reads the parameter, the local, the loop's name or the caught value `KEY`: it took the value of a module's constant of that name. A function above a module's variable no longer reads another module's constant of its name.
 - A computed key that calls the program's own `String` or `Number` calls it.
 - `JSON.stringify(o, 'a')` ignores a replacer that is no function and no list, a constant's text too. Of a list, `null` names no key, the numbers name theirs, and an order the result could not keep is refused.
+- `Object.create(proto, properties)` gives the object the properties: given by a name they were dropped without a word.
 - A local named `pool`, `record` or `group` beside `const [a, b] = xs`, `read` or `next` beside `new RegExp(text)`, is the program's: the names of the modules jz brings in for those were read in its place, and the program refused.
 - `new RegExp('a**')` throws the SyntaxError where it runs: it made an expression. The set operations of the flag `v` (`[[a-d]&&[b-z]]`) and the flag `d` are refused in `new RegExp` too: the first matched another text, the second gave no `indices`.
 - `'ab'.repeat(-1)`, `repeat(Infinity)`, a pad or a repeat past a string's length, and `new Float32Array(n)` of a negative or unaddressable length throw a RangeError a `catch` sees: they made a broken string or trapped.

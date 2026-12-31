@@ -22,7 +22,7 @@ import { lowerIteratorPattern, hasArrayPattern } from '../iterator-pattern.js'
 import { addSource, ctx, declGlobal, emitArity, err, here, holds, modKey, modOf, scopeKey, setFeature, warn } from '../ctx.js'
 import { INTRINSIC_ARITY } from '../builtin-signatures.js'
 import { createFunction } from '../function.js'
-import { BUILTIN_MEMBER, CLASS_OF, copyLoc, markSource, MUTATE_OPS, PARAM_DEFAULT, PARAM_KIND, PARAM_NAME, PARAM_PATTERN, REFS_THROUGH_ARROWS, T, TYPEOF, accessorOf, argList, isAccessorSlot, alwaysReturns, blockList, classifyParam, isBlockBody, cloneNode, collectAllBoundNames, collectParamNames, extractParams, handlerArgs, hasOptionalChain, isBrand, isSpread, placedArgs, refsName, regexGroups, some, walkAst, withLoc, isArrayIndexKey, nodeEqual, ungroup } from '../ast.js'
+import { BUILTIN_MEMBER, CLASS_OF, copyLoc, markSource, MUTATE_OPS, PARAM_DEFAULT, PARAM_KIND, PARAM_NAME, PARAM_PATTERN, REFS_THROUGH_ARROWS, T, TYPEOF, accessorOf, argList, isAccessorSlot, alwaysReturns, blockList, classifyParam, isBlockBody, cloneNode, collectAllBoundNames, collectParamNames, extractParams, handlerArgs, hasOptionalChain, isBrand, isNullishLit, isSpread, isUndefinedLiteral, placedArgs, refsName, regexGroups, some, walkAst, withLoc, isArrayIndexKey, nodeEqual, ungroup } from '../ast.js'
 import { ARRAY_METHODS, K, MAP_METHODS, PROTO_NAMES, SET_METHODS, TYPED_MEMBERS } from '../summary/kind.js'
 import { isRegExp } from '../regex-syntax.js'
 import { HOST_GLOBALS, isNamedCallee, COLLECTION_CTORS, CTORS, hasModule, includeForArrayAccess, includeForArrayLiteral, includeForCallableValue, includeForGenericMethod, includeForNamedCall, includeForNumericCoercion, includeForObjectLiteral, includeForObjectPattern, includeForOp, includeForProperty, includeForRuntimeCtor, includeForStringOnly, includeForStringValue, includeMods, includeModule } from '../autoload.js'
@@ -1264,12 +1264,18 @@ const handlers = {
       if (typeof preppedArgs[0] === 'string') (ctx.runtime.frozenVars ??= new Set()).add(preppedArgs[0])
       return preppedArgs[0]
     }
-    // `Object.create(null)` is an empty object with no prototype: the empty
-    // literal, which the runtime allocates the same way (module/object.js).
-    // As a literal it is what the analyses read a dictionary from (`NCLS[k] = …`
-    // on it is a keyed store, not a call result they cannot see through).
-    if (callee === 'Object.create' && preppedArgs.length === 1 && Array.isArray(preppedArgs[0]) && preppedArgs[0][0] == null && preppedArgs[0][1] == null)
-      return withLoc(['{}'], preppedArgs[0])
+    if (callee === 'Object.create') {
+      const [proto, properties] = handlerArgs(preppedArgs)
+      // A copy of the prototype (module/object.js) tells no member of the object's own from one of the prototype's, as
+      // the properties defined beside it ask.
+      if (properties !== undefined && !isUndefinedLiteral(properties))
+        err('`Object.create(proto, properties)` is not supported: create the object, then define its properties')
+      // `Object.create(null)` is an empty object with no prototype: the empty
+      // literal, which the runtime allocates the same way (module/object.js).
+      // As a literal it is what the analyses read a dictionary from (`NCLS[k] = …`
+      // on it is a keyed store, not a call result they cannot see through).
+      if (isNullishLit(proto)) return withLoc(['{}'], proto)
+    }
 
     return preppedArgs.length ? ['()', callee, ...preppedArgs] : ['()', callee, null]
   },

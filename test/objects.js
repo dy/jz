@@ -1935,6 +1935,14 @@ test('Object.create with array proto clones data', () => {
   is(f(), 60)
 })
 
+test('Object.create defines the properties given beside the prototype', () => {
+  const src = `const d = { b: { value: 2, enumerable: true } }, mk = (p, m) => Object.create(p, m)
+const o = mk({ a: 1 }, d), n = Object.create(null, { c: { value: 3, enumerable: true } }), u = Object.create({ a: 1 }, undefined)
+export let f = () => [o.a, o.b, Object.keys(o).join(), n.c, Object.keys(n).join(), u.a].join('|')`
+  is(run(src).f(), oracle(src).f())
+  throws(() => jz(src, { _open: false }), /`Object.create\(proto, properties\)` is not supported/)
+})
+
 // IIFE property access — `(function(){}).hasOwnProperty('caller')` used to
 // crash with "table index is out of bounds" because __dyn_get_expr_t returned
 // NULL_NAN for missing properties and call_indirect blindly used it as a table
