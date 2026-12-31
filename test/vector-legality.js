@@ -110,6 +110,28 @@ export let f = (c, n) => { let y = 0
   }
 })
 
+// A condition of a local set by what it held before (`s = s & 3`), of the pass or carried from the one before: asked
+// what keeps an access in its array, it is the set before that one.
+test('vector legality: a store under a flag made of itself', () => {
+  const flags = {
+    'a bit of an element': 's = x[i]; s = s & 3',
+    'the other answer': 's = x[i] > 3 ? 1 : 0; s = s ^ 1',
+    'three sets': 's = x[i]; s = s | 4; s = s & 6',
+    'twice in one': 's = x[i] & 7; s = (s & 1) ^ (s & 2)',
+    'of the counter': 's = i & 3; s = s & 1',
+    'turned each pass': 's = s ^ 1',
+    'lost once': 's = s & x[i]',
+    'not': 's = x[i] & 1; s = s === 0 ? 1 : 0',
+  }
+  for (const [name, flag] of Object.entries(flags)) for (const act of ['y[i] = x[i] + 1', '{ y[i] = x[i]; h = h + 1 }', 'y[o++] = x[i]', '{ y[o] = x[i]; y[o + 1] = -x[i]; o += 2 }'])
+    agree(`${name}, ${act}`, `const x = new Int32Array(64), y = new Int32Array(140)
+export let f = (n) => { let s = n | 0, h = 0, o = 0
+  for (let i = 0; i < 64; i++) x[i] = i * 7 % 13
+  for (let i = 0; i < 64; i++) { ${flag}; if (s) ${act} }
+  for (let i = 0; i < 140; i++) h = (h * 31 + y[i]) | 0
+  return h * 100 + s * 10 + o }`, [7])
+})
+
 test('vector legality: unsigned', () => {
   agree("U-copy memcpy", `const a = new Int32Array(256), b = new Int32Array(256)
 export let f = () => { for (let k = 0; k < 256; k++) { a[k] = k + 1; b[k] = 0 }

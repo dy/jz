@@ -1311,14 +1311,15 @@ function strip(N, list, at, F, bl, types, fresh, consts, singles, flags, serial,
   const readsCounter = (n) => isArr(n) && !LOAD_OPS[n[0]] && (n[0] === 'local.get' ? moves(n[1]) || counted.has(n[1]) : n.some(readsCounter))
   for (let grew = true; grew;) { grew = false; for (const [name, vs] of sets) if (!counted.has(name) && vs.some(readsCounter)) { counted.add(name); grew = true } }
   const armed = (v) => { for (let g = guardOf(v); g; g = g.up) if (!g.act) return true; return false }
-  const guards = (c) => {
+  const guards = (c, v = env) => {
     c = bare(c)
     if (!isArr(c) || isI32Const(c)) return false
     if (invariant(c) || readsCounter(c)) return true
-    if (c[0] === 'i32.and' || c[0] === 'i32.or' || c[0] === 'i32.xor' || c[0] === 'i32.eqz') return c.slice(1).some(guards)
-    if (c[0] === 'local.get') { const x = find(c[1]); return !!x && !x.of && !x.cond && !x.serial && guards(x.e) }
+    if (c[0] === 'i32.and' || c[0] === 'i32.or' || c[0] === 'i32.xor' || c[0] === 'i32.eqz') return c.slice(1).some(x => guards(x, v))
+    // (a local set by what it held before reads the set before, `s = s & x`)
+    if (c[0] === 'local.get') { const x = find(c[1], v); return !!x && !x.of && !x.cond && !x.serial && guards(x.e, x.env) }
     const p = choiceOf(c)
-    return !!p && p.some(guards)
+    return !!p && p.some(x => guards(x, v))
   }
   const touches = (n) => isArr(n) && (!!LOAD_OPS[n[0]] || !!STORE_OPS[n[0]] || n.some(touches))
   // What stands under a guard is read and stored for every pass of a strip, taken or not: the strips run where memory
