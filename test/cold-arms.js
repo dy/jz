@@ -85,6 +85,9 @@ const hintsOf = (bytes) => {
     p = end
   }
   if (meta == null) return null
+  // ("The branch hints section should appear only once in a module, and only before the code section.":
+  // github.com/WebAssembly/branch-hinting, proposals/branch-hinting/Overview.md, Design)
+  ok(meta < code, 'the hints stand ahead of the code')
   imported = WebAssembly.Module.imports(new WebAssembly.Module(bytes)).filter((i) => i.kind === 'function').length
   p = code
   const bodies = []

@@ -560,6 +560,7 @@
 - An array left empty (`rows = xs.filter(p)` that keeps none) and an empty typed array keep what the next function stores in them: it could be given back with that function's memory, and read as something else.
 - `for (k in d)` lists the keys the table has: in a loop or a callback whose rounds make other values it could list those of the round before, or what a round had written over them (24 for a sum of 48, silently, at every optimized level of 1.0.3 and 1.0.4), and so without optimization from one call of the host to the next.
 - `x[at + ((j + k) | 0)]` of a typed array is undefined where the word wrapped and `at` stands near -2^31: with the optimizer on it read the element at the sum.
+- watr 5.13.13: the branch hints stand ahead of the code, where the proposal has them, and a module with more than some 120,000 bytes of hints compiles.
 
 ## 1.0.4
 
