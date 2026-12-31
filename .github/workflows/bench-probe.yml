@@ -80,15 +80,16 @@ jobs:
         if: steps.machine.outputs.run
       - run: npm rebuild esbuild
         if: steps.machine.outputs.run
-      # The base compiler runs from its own checkout against this tree's
-      # installed dependencies; both builds are timed in alternating rounds.
+      # The base compiler runs from its own checkout, against this tree's installed
+      # dependencies where it pins the same; both builds are timed in alternating rounds.
       - name: check out the A/B base
         if: ${{ steps.machine.outputs.run && inputs.base != '' }}
         env:
           BASE: ${{ inputs.base }}
         run: |
           git worktree add "$RUNNER_TEMP/jz-base" "$BASE"
-          ln -s "$PWD/node_modules" "$RUNNER_TEMP/jz-base/node_modules"
+          if git diff --quiet "$BASE" HEAD -- package-lock.json; then ln -s "$PWD/node_modules" "$RUNNER_TEMP/jz-base/node_modules"
+          else (cd "$RUNNER_TEMP/jz-base" && npm ci --ignore-scripts && npm rebuild esbuild); fi
           echo "JZ_BASE_ROOT=$RUNNER_TEMP/jz-base" >> "$GITHUB_ENV"
       - uses: oven-sh/setup-bun@v2
         if: steps.machine.outputs.run
