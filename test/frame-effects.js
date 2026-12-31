@@ -596,7 +596,9 @@ test('frame effects: an escape that may not run on a call keeps the call that ru
 // made ahead of that return, by the function or by one it calls, or where the filing stands
 // under a test of its own: there a call may end holding what nothing reaches.
 test('frame effects: a frame that returns what it holds, or files what it builds, restores on no call', () => {
-  const drive = `export let g = (n) => { let s = 0; for (let i = 0; i < n; i++) s += f(i & 7); return s }`
+  // (`h` calls it outside any loop: a frame whose every call is a loop's round may leave the little an arm made to the loop)
+  const drive = `export let g = (n) => { let s = 0; for (let i = 0; i < n; i++) s += f(i & 7); return s }
+    export let h = (k) => f(k & 7) + f(k & 3)`
   const own = { optimize: { watr: false, sourceInline: false } }
   const keeps = [
     ['a memo over a module Map', `const made = new Map()
@@ -609,17 +611,17 @@ test('frame effects: a frame that returns what it holds, or files what it builds
       function f(k) { const t = [k, k]; let c = made.get(k); if (c !== undefined) return c.v + t.length; c = { v: k * 2, w: t }; made.set(k, c); return c.v }`],
     ['a function that makes a string called ahead of it', `const made = new Map(); const key = (k) => [k, 'k'].join('')
       function f(k) { const s = key(k); let c = made.get(s); if (c !== undefined) return c.v; c = { v: k * 2 }; made.set(s, c); return c.v }`],
-    ['a closure a binding holds called ahead of it', `const made = new Map(); let pick = (k) => [k, k].length
-      export let swap = () => { pick = (k) => [k].length }
-      function f(k) { const s = pick(k); let c = made.get(k); if (c !== undefined) return c.v + s; c = { v: k * 2 }; made.set(k, c); return c.v + s }`],
-    ['a function that calls a closure it is handed ahead of it', `const made = new Map(); let pick = (k) => [k, k].length
-      export let swap = () => { pick = (k) => [k].length }
+    ['a closure a binding holds called ahead of it', `const made = new Map(); let pick = (k) => [k, k]
+      export let swap = () => { pick = (k) => [k] }
+      function f(k) { const s = pick(k).length; let c = made.get(k); if (c !== undefined) return c.v + s; c = { v: k * 2 }; made.set(k, c); return c.v + s }`],
+    ['a function that calls a closure it is handed ahead of it', `const made = new Map(); let pick = (k) => [k, k]
+      export let swap = () => { pick = (k) => [k] }
       const fire = (h, k) => k > 100 ? fire(h, k - 100) : h(k)
-      function f(k) { const s = fire(pick, k); let c = made.get(k); if (c !== undefined) return c.v + s; c = { v: k * 2 }; made.set(k, c); return c.v + s }`],
+      function f(k) { const s = fire(pick, k).length; let c = made.get(k); if (c !== undefined) return c.v + s; c = { v: k * 2 }; made.set(k, c); return c.v + s }`],
     ['a store past the return into what may be the frame\'s own', `const made = new Map()
       function f(k) { let c = made.get(k); if (c !== undefined) return c.v; const t = { w: [] }; t.w.push([k]); return t.w.length + k }`],
     ['an escape with no address past the return', `const made = new Map(), fns = new Map()
-      function f(k) { let c = made.get(k); if (c !== undefined) return c.v; c = { v: k * 2 }; fns.set(k, () => c); return c.v }`],
+      function f(k) { let c = made.get(k); if (c !== undefined) return c.v; c = { v: k * 2 }; fns.set(k, () => c); const t = { w: [] }; t.w.push([k]); return c.v + t.w.length }`],
     ['the filing under a test of its own', `const made = new Map()
       function f(k) { let c = made.get(k); if (c !== undefined) return c.v; c = { v: k * 2, w: [k] }; if (k > 2) made.set(k, c); return c.v }`],
   ]
@@ -1306,14 +1308,16 @@ const src = (n) => JSON.stringify(n)
 // What the pass made of `$f`: a restore on the escape flag, a plain restore, or none.
 const mode = (s) => /esc_save/.test(s) ? 'flag' : /heap_save/.test(s) ? 'rewind' : 'none'
 const alloc = ['call', '$__alloc', ['i32.const', 8]]
+// What a frame gives back: a thing made and dropped (what is returned or stored is kept, and asks for no frame).
+const garbage = [['drop', alloc], ['i32.const', 0]]
 // The heap pointer: a module without one has no allocator, and the pass rewinds nothing.
 const HEAP = ['global', '$__heap', ['mut', 'i32'], ['i32.const', 1024]]
 
 test('arena rewind on the tape: the unsafe set vetoes a candidate and every caller of an unsafe function', () => {
   const m = ['module', HEAP,
     ['func', '$leak', ['result', 'i32'], alloc],
-    ['func', '$f', ['result', 'i32'], ['drop', ['call', '$leak']], alloc],
-    ['func', '$g', ['result', 'i32'], alloc],
+    ['func', '$f', ['result', 'i32'], ['drop', ['call', '$leak']], ...garbage],
+    ['func', '$g', ['result', 'i32'], ...garbage],
   ]
   const why = []
   const out = onTape(m, root => arenaRewind(root, { rewindable: new Map([['$leak', 'i32'], ['$f', 'i32'], ['$g', 'i32']]), heapAddr: null, unsafe: new Set(['$leak']), report: (n, r) => why.push(`${n}: ${r}`) }))
@@ -1326,7 +1330,7 @@ test('arena rewind on the tape: a user import vetoes, handed anything or nothing
   const m = (callee, args) => ['module', HEAP,
     ['import', '"env"', '"x"', ['func', callee, ['param', 'f64'], ['result', 'f64']]],
     ['import', '"env"', '"now"', ['func', '$__now', ['result', 'f64']]],
-    ['func', '$f', ['result', 'i32'], ['drop', ['call', callee, ...args]], ['drop', ['call', '$__now']], alloc],
+    ['func', '$f', ['result', 'i32'], ['drop', ['call', callee, ...args]], ['drop', ['call', '$__now']], ...garbage],
   ]
   const run = (callee, args) => /heap_save/.test(src(onTape(m(callee, args), root => arenaRewind(root, { rewindable: new Map([['$f', 'i32']]), heapAddr: null, keepsNothing: new Set(['$__now']) }))))
   ok(!run('$env.x', [['f64.const', 1]]), 'a user import with an argument may keep it')
@@ -1344,7 +1348,7 @@ test('arena rewind on the tape: a kernel storing through a module-wide table vet
     ['global', '$__fc0', 'f64', ['f64.const', 1.5]],
     ['global', '$__heap', ['mut', 'i32'], ['i32.const', 1024]],
     ['func', '$__k', ['param', '$p', 'i32'], ['result', 'i32'], ['local', '$t', 'i32'], ...kernel],
-    ['func', '$f', ['result', 'i32'], ['drop', ['call', '$__k', ['i32.const', 0]]], alloc],
+    ['func', '$f', ['result', 'i32'], ['drop', ['call', '$__k', ['i32.const', 0]]], ...garbage],
   ]
   const run = (kernel) => /heap_save/.test(src(onTape(m(kernel), root => arenaRewind(root, { rewindable: new Map([['$f', 'i32']]), heapAddr: null }))))
   ok(!run([['i32.store', ['global.get', '$__tab'], ['local.get', '$p']], ['i32.const', 0]]), 'a store through a global table')
@@ -1365,7 +1369,7 @@ test('arena rewind on the tape: array growth derives storage from its receiver, 
           held ? ['i64.extend_i32_u', ['global.get', '$__tab']] : ['local.get', '$p'],
           ['i32.load', ['global.get', '$__tab']]]],
         ['i32.store', ['i32.wrap_i64', ['i64.reinterpret_f64', ['local.get', '$q']]], ['i32.const', 1]], ['i32.const', 0]],
-      ['func', '$f', ['result', 'i32'], ['drop', ['call', '$__resize', ['i64.const', 0]]], alloc],
+      ['func', '$f', ['result', 'i32'], ['drop', ['call', '$__resize', ['i64.const', 0]]], ...garbage],
     ]
     const out = onTape(m, root => arenaRewind(root, { rewindable: new Map([['$f', 'i32']]), heapAddr: null }))
     is(/heap_save/.test(src(out)), !held, `${grow}: ${held ? 'table receiver retains' : 'table capacity releases'}`)
@@ -1378,7 +1382,7 @@ test('arena rewind on the tape: an escape in a branch of user code raises the fl
     ['import', '"env"', '"print"', ['func', '$__print', ['param', 'f64'], ['result', 'f64']]],
     ['global', '$__tab', ['mut', 'i32'], ['i32.const', 0]],
     ['func', '$__k', ['param', '$p', 'i32'], ['result', 'i32'], ['if', ['local.get', '$p'], ['then', ['global.set', '$__tab', ['local.get', '$p']]]], ['i32.const', 0]],
-    ['func', '$f', ['param', '$c', 'i32'], ['result', 'i32'], body, alloc],
+    ['func', '$f', ['param', '$c', 'i32'], ['result', 'i32'], body, ...garbage],
   ]
   const call = (callee) => ['drop', ['call', callee, callee === '$__k' ? ['local.get', '$c'] : ['f64.const', 1]]]
   const branch = (x) => ['if', ['local.get', '$c'], ['then', x]]
@@ -1444,7 +1448,7 @@ test('arena rewind on the tape: a lowering stays only where a frame or the host 
   const run = (body, opts = {}) => src(onTape(m(body), root => arenaRewind(root, { rewindable: new Map([['$f', 'i32']]), heapAddr: null, censused: new Set(['$f']), userGlobals: new Set(['__tab']),
     conditional: new Map([['$f', 'outer binding tab']]), ...opts }))[4])
   ok(!/"\$__esc"/.test(run([['i32.const', 0]])), 'a frame that allocates nothing restores nothing: the lowering goes')
-  ok(/"global.set","\$__esc",\["i32.const",0\]/.test(run([alloc])), 'a frame that restores by the flag keeps it')
+  ok(/"global.set","\$__esc",\["i32.const",0\]/.test(run(garbage)), 'a frame that restores by the flag keeps it')
   ok(/"global.set","\$__esc",\["i32.const",0\]/.test(run([['i32.const', 0]], { exportInner: new Map([['f', '$f']]) })), 'so does a function whose calls the host releases')
 })
 
@@ -1465,7 +1469,7 @@ test('arena rewind on the tape: the log made at start goes where no frame walks 
     const give = out.find(n => n[1] === '$__frame_give'), f = src(out.find(n => n[1] === '$f'))
     return [src(out.find(n => n[1] === '$__start')), /"call","\$__frame_give"/.test(f) && give && /"call","\$__survive"/.test(src(give)) ? f : '']
   }
-  const [kept, walked] = run([alloc])
+  const [kept, walked] = run(garbage)
   ok(/"global.set","\$__roots"/.test(kept) && walked !== '', 'a frame that walks keeps the log')
   const [gone] = run([['i32.const', 0]])
   ok(!/\$__roots/.test(gone) && /"global.set","\$__tab"/.test(gone), 'with no frame to walk the allocation goes, and the start keeps the rest')
@@ -1593,7 +1597,7 @@ test('arena rewind on the tape: a frame inside another finds the base at or belo
     ['func', '$__survive', ['param', '$mark', 'i32'], ['result', 'i32'], ['global.get', '$__heap']],
     ['func', '$__root_reset', ['global.set', '$__rootn', ['i32.const', 0]]],
     ['func', '$f', ['param', '$c', 'i32'], ['result', 'i32'],
-      ['if', ['local.get', '$c'], ['then', ['global.set', '$__esc', ['i32.const', 0]], ['global.set', '$__tab', ['local.get', '$c']]]], alloc],
+      ['if', ['local.get', '$c'], ['then', ['global.set', '$__esc', ['i32.const', 0]], ['global.set', '$__tab', ['local.get', '$c']]]], ...garbage],
   ]
   const f = src(onTape(m, root => arenaRewind(root, { rewindable: new Map([['$f', 'i32']]), heapAddr: null, censused: new Set(['$f']), userGlobals: new Set(['__tab']),
     conditional: new Map([['$f', 'outer binding tab']]) })).find(n => n[1] === '$f'))
@@ -2199,23 +2203,23 @@ const LATE = `class Cell { constructor(v) { this.v = v; this.next = null } }
   // makes nothing on most calls; keeps a cell on some, a scratch array on others
   function step(b, i) {
     if (i % 7 === 0) { const c = new Cell(i); c.next = b.head; b.head = c; b.n++ }
-    else if (i % 5 === 0) { const t = [i, i + 1, i + 2]; b.sum += t[0] + t[2] }
+    else if (i % 5 === 0) { const t = new Float64Array(i % 4 + 1); t[0] = i; b.sum += t[0] + t.length }
     else b.sum += i
     return b.sum
   }
   // a place on every call, past a store in an arm: the frame enters at its top
   function add(b, i) {
     if (i % 6 === 0) kept.push(null)
-    const c = new Cell(i); b.items.push(c); return b.items.length
+    const c = new Cell(i), t = new Float64Array(i % 3 + 1); b.items.push(c); b.sum += t.length; return b.items.length
   }
   function link(b, i) {
     const v = add(b, i), c = b.items[v - 1]
     if (i % 3 === 0) { const d = new Cell(-i); c.next = d; b.last = c }
-    if (i % 4 === 0) { const s = [c.v, i]; b.sum += s[0] - s[1] + 1 }
+    if (i % 4 === 0) { const s = new Float64Array(i % 3 + 1); s[0] = c.v; b.sum += s[0] - i + s.length }
     return v
   }
   // the receiver is told before the value is made: the frame has entered by then
-  function note(b, i) { if (i % 2 === 0) kept.push(i % 3 === 0 ? new Cell(i) : b.head); return kept.length }
+  function note(b, i) { if (i % 2 === 0) kept.push(i % 3 === 0 ? new Cell(new Float64Array(i % 4 + 1).length) : b.head); return kept.length }
   // a loop whose iterations are released
   function loop(b, n) { for (let i = 0; i < n; i++) if (i % 3 === 0) { const c = new Cell(i + n); if (i % 2 === 0) { c.next = b.head; b.head = c } else b.sum += c.v } return b.sum }
   // a place in a loop: scratch each turn, by a function that keeps a cell on some calls
@@ -2252,7 +2256,7 @@ const LATE = `class Cell { constructor(v) { this.v = v; this.next = null } }
   // an arm that ends in a throw, and one that runs on
   function check(b, i) {
     if (i % 97 === 0) throw new RangeError('ninety-seven')
-    if (i % 7 === 0) { const c = new Cell(-i); c.next = b.head; b.head = c }
+    if (i % 7 === 0) { const c = new Cell(-i); if (i % 2 === 0) { c.next = b.head; b.head = c } }
     return b.n
   }
   // an arm that runs on and whose place is a call of the program's function; one that throws what such a call made
@@ -2260,17 +2264,17 @@ const LATE = `class Cell { constructor(v) { this.v = v; this.next = null } }
   function via(b, i) { let s = b.sum; if (i % 3 === 0) s += make(b, i).v; return s }
   function strict(b, i) { if (i % 89 === 0) throw make(b, -i); return b.n }
   // the program's store in an arm that runs on, the note at its head: as often as the data has it
-  function both(b, i) { if (i % 2 === 0) kept.push(new Cell(i)); if (i % 97 === 0) throw new RangeError('ninety-seven'); return kept.length }
+  function both(b, i) { if (i % 2 === 0) kept.push(new Cell(new Float64Array(i % 4 + 1).length)); if (i % 97 === 0) throw new RangeError('ninety-seven'); return kept.length }
   // and past a branch
   function skip(b, i) { out: { if (i % 3 === 0) break out; kept.push(null); const t = new Float64Array(i % 4 + 1); b.sum += t.length } if (i % 95 === 0) throw new RangeError('ninety-five'); return kept.length }
   // an arm that throws, then two stores of an older cell, each barrier's note in an arm of the runtime's (an
-  // entry by the kernel in each, the second behind the mark's test), then an arm that makes one
-  function hang(b, cell, i) { if ((cell.v + i) % 89 === 0) throw new RangeError('eighty-nine'); cell.next = b.head; b.last = cell; if (i % 5 === 0) b.head = new Cell(i); return cell.v }
+  // entry by the kernel in each, the second behind the mark's test), then an arm that makes one and keeps it on some calls
+  function hang(b, cell, i) { if ((cell.v + i) % 89 === 0) throw new RangeError('eighty-nine'); cell.next = b.head; b.last = cell; if (i % 5 === 0) { const c = new Cell(i); if (i % 2 === 0) b.head = c; else b.sum += c.v } return cell.v }
   // a store in a loop
   function many(b, n) { for (let k = 0; k < n % 4; k++) kept.push(new Cell(k)); if (n % 91 === 0) throw new RangeError('ninety-one'); return kept.length }
   // an arm that returns, and more of the body than a tail past it
   function leaf(b, i) {
-    if (i % 6 === 0) { const c = new Cell(i); c.next = b.head; b.head = c; return b.n }
+    if (i % 6 === 0) { const c = new Cell(i); if (i % 4 === 0) { c.next = b.head; b.head = c } return b.n }
     let s = 0
     for (let k = 0; k < i % 3; k++) s += k
     return s + b.sum
@@ -2283,7 +2287,7 @@ const LATE = `class Cell { constructor(v) { this.v = v; this.next = null } }
     return b.items.length + t[0] + t.length
   }
   // the function's last statement too long for an arm to copy
-  function wide(b, i) { if (i % 6 === 0) { const c = new Cell(i); c.next = b.head; b.head = c } return b.n * 3 + b.sum * 5 + b.items.length * 7 + kept.length * 11 + 13 }
+  function wide(b, i) { if (i % 6 === 0) { const c = new Cell(i); if (i % 4 === 0) { c.next = b.head; b.head = c } } return b.n * 3 + b.sum * 5 + b.items.length * 7 + kept.length * 11 + 13 }
   // an arm that throws under the function's own handler
   function caught(b, i) {
     try { if (i % 13 === 0) throw new RangeError('thirteen'); b.sum += risky(i) } catch (e) { b.n += e.message.length }
@@ -2338,7 +2342,7 @@ const lateEntry = (text, name) => {
 test('frame effects: a frame enters where it first has work', () => {
   if (onKernel()) return
   const WANT = {
-    step: '1/0/0/0',     // the program's arm, then the function's tail: the arm leaves by a copy of it
+    step: '2/0/0/0',     // the program's arms, then the function's tail: each arm leaves by a copy of it (what one keeps, a store past the entry may still reach)
     add: 'top',          // a place on every call, past a store in an arm
     link: 'top',         // the program's arm runs on into more of the body
     note: 'top',         // so does one whose first place is its store's note
@@ -2372,7 +2376,7 @@ test('frame effects: a frame enters where it first has work', () => {
   const wat2 = compile(LATE, { wat: true, optimize: { level: 2, ...flags } })
   const count = (f, re) => (f.match(re) ?? []).length
   const step = funcWat(wat2, 'step')
-  is(count(step, /__frame_give/g), 1, 'the arm that entered gives back as it leaves')
+  is(count(step, /__frame_give/g), 2, 'an arm that entered gives back as it leaves')
   ok(!/__frame_give|heap_save0/.test(step.slice(step.lastIndexOf('(return'))), 'and the function\'s own end, reached with no frame, stays as written')
   const far = funcWat(wat2, 'far'), enters = far.search(/\(local\.set \$\S*heap_save0\s*\(global\.get \$__heap\)/)
   ok(enters > 0 && far.slice(0, enters).includes('(return') && !/local\.get \$\S*heap_save0|__frame_give/.test(far.slice(0, enters)), 'a return ahead of the entry leaves as written')
@@ -2555,6 +2559,94 @@ test('arena rewind on the tape: a frame with no place of its own takes none', ()
   }
 })
 
+test('arena rewind on the tape: a function that keeps or hands back all it makes takes no frame, and one that may lose some does', () => {
+  const c = ['local.get', '$c'], x = ['local.get', '$x'], call = (name, arg = c) => ['call', name, arg], store = (v, at = c) => ['i32.store', at, v], make = ['local.set', '$x', alloc]
+  const E = ['if', c, ['then', ['global.set', '$__esc', ['i32.const', 0]], ['global.set', '$__tab', c]]]   // what makes it a frame that restores by the flag
+  const when = (...body) => ['if', c, ['then', ...body]]
+  const FUNCS = {
+    $hands: [E, alloc],                                    // its result
+    $stores: [E, make, store(x), c],                       // in storage it was handed
+    $tagged: [E, make, ['i64.store', c, ['i64.or', ['i64.extend_i32_u', x], ['i64.const', 1]]], c],
+    $either: [E, make, ['if', c, ['then', store(x)], ['else', ['return', x]]], c],   // on both paths
+    $throwing: [E, make, when(['unreachable']), store(x), c],   // or the call does not end
+    $files: [E, make, ['drop', ['call', '$keeper', c, x]], c],   // by a function that stores it on every path
+    $passes: [E, ['drop', ['call', '$keeper', c, call('$hands')]], c],   // what a function handed back
+    $relays: [E, call('$hands')],
+    $filesRare: [E, make, ['drop', ['call', '$rarely', c, x]], c],   // by one that may not
+    $onlyWhen: [E, make, when(store(x)), c],               // on one path of two
+    $leaves: [E, make, when(['return', c]), store(x), c],  // past a return
+    $jumps: [E, make, ['block', '$b', ['br_if', '$b', c], store(x)], c],   // past a branch
+    $loops: [E, make, ['loop', '$l', store(x), ['br_if', '$l', c]], c],
+    $over: [E, make, ['local.set', '$x', ['i32.const', 0]], store(x), c],   // the local written again
+    $reads: [E, make, store(['i32.load', x]), c],          // what it held, not itself
+    $loses: [E, ['drop', call('$hands')], c],              // what a function handed back, dropped
+    $address: [E, make, store(c, x), c],                   // written into, and dropped
+    $two: [E, make, store(x), ['drop', alloc], c],         // one kept, one not
+    $before: [E, make, ['block', '$h', ['try_table', ['catch_all', '$h'], ['drop', call('$plainly')]]], store(x), c],   // a handler run in between
+    $under: [E, ['block', '$h', ['try_table', ['catch_all', '$h'], make, ['drop', call('$plainly')], store(x)]], c],   // a throw past the place goes on in the handler
+  }
+  const WANT = { $hands: false, $stores: false, $tagged: false, $either: false, $throwing: false, $files: false, $passes: false, $relays: false, $loops: false,
+    $before: false, $under: true, $filesRare: true, $onlyWhen: true, $leaves: true, $jumps: true, $over: true, $reads: true, $loses: true, $address: true, $two: true }
+  const run = (funcs, opts = {}) => {
+    const names = Object.keys(funcs)
+    const m = ['module', HEAP,
+      ['global', '$__esc', ['mut', 'i32'], ['i32.const', -1]], ['global', '$__base', ['mut', 'i32'], ['i32.const', -1]], ['global', '$__tab', ['mut', 'i32'], ['i32.const', 0]],
+      ['func', '$__iter_take', ['param', '$mark', 'i32'], ['result', 'i32'], ['local.get', '$mark']],
+      ['func', '$plainly', ['param', '$v', 'i32'], ['result', 'i32'], ['local.get', '$v']],
+      ['func', '$keeper', ['param', '$to', 'i32'], ['param', '$v', 'i32'], ['result', 'i32'], ['i32.store', ['local.get', '$to'], ['local.get', '$v']], ['i32.const', 0]],
+      ['func', '$rarely', ['param', '$to', 'i32'], ['param', '$v', 'i32'], ['result', 'i32'], ['if', ['local.get', '$to'], ['then', ['i32.store', ['local.get', '$to'], ['local.get', '$v']]]], ['i32.const', 0]],
+      ...names.map(n => ['func', n, ...(n === '$main' ? [['export', '"main"']] : []), ['param', '$c', 'i32'], ['result', 'i32'], ['local', '$x', 'i32'], ...funcs[n]])]
+    const out = onTape(m, root => arenaRewind(root, { rewindable: new Map(names.map(n => [n, 'i32'])), heapAddr: null, censused: new Set([...names, '$keeper', '$rarely']),
+      conditional: new Map(names.map(n => [n, 'outer binding tab'])), userGlobals: new Set(['__tab']), exported: new Set(['$main']), ...opts }))
+    return (name) => /heap_save/.test(src(out.find(n => n[1] === name)))
+  }
+  for (const [tier, opts] of [['', {}], [' at the size tier', { optimize: { rewindGuard: false } }]]) {
+    const framed = run(FUNCS, opts)
+    for (const name in WANT) is(framed(name), WANT[name], `${name}${tier}`)
+    // Garbage an arm makes: a loop that gives its rounds back frees it where every call is one of its rounds'. The frame around
+    // the loop sets the base its release reads; a call from anywhere else, or a place on every call, and the function has its own.
+    const rare = [E, when(['drop', alloc]), c], take = ['drop', ['call', '$__iter_take', ['i32.const', 0]]]
+    const loop = (...body) => ['loop', '$l', take, ...body, ['br_if', '$l', c]]
+    const rounds = run({ $main: [E, loop(['drop', call('$rare')], ['drop', call('$through')], ['drop', call('$always')], ['drop', call('$both')]), ['drop', call('$both')], ['drop', call('$inner')], ['loop', '$k', ['drop', call('$plain')], ['br_if', '$k', c]], c],
+      $rare: rare, $through: [['drop', call('$under')], c], $under: rare, $always: [E, ['drop', alloc], c], $both: rare, $plain: rare,
+      $inner: [loop(['drop', call('$deep')]), c], $deep: rare }, opts)
+    for (const [name, want] of Object.entries({ $main: true, $rare: false, $through: false, $under: false, $always: true, $both: true, $plain: true, $inner: false, $deep: false })) is(rounds(name), want, `rounds: ${name}${tier}`)
+  }
+})
+
+// Methods that keep what they make, called a round at a time and in a recursion, and one that leaves a little on a path few
+// of a loop's rounds take: a frame none of them takes, and what they left goes with the rounds.
+const KEEPS = `class Cell { constructor(k, v, n) { this.k = k; this.v = v; this.next = n } }
+  class Table {
+    constructor(n) { this.cells = new Array(n).fill(null); this.count = 0; this.log = null }
+    at(k) { let c = this.cells[k % this.cells.length]; while (c !== null && c.k !== k) c = c.next; return c }
+    put(k, v) { const c = this.at(k); if (c !== null) { c.v = v; return c } const i = k % this.cells.length; this.count++; return this.cells[i] = new Cell(k, v, this.cells[i]) }
+    need(k) { const c = this.at(k); return c === null ? this.put(k, new Cell(k, null, null)) : c }
+    trace(k, v) { if (k % 3 === 0) { const t = []; for (let i = 0; i < 4; i++) t.push(i + v); this.count += t.length - 4 } const c = new Cell(k, v, null); this.log = c; return this.count }
+    drop(k) { const i = k % this.cells.length; let c = this.cells[i], p = null; while (c !== null && c.k !== k) { p = c; c = c.next } if (c === null) return 0; if (p === null) this.cells[i] = c.next; else p.next = c.next; this.count--; return 1 }
+  }
+  const down = (t, d, i) => d === 0 ? t.need(i).k : down(t, d - 1, i) + t.put(i + d, d).v
+  export const run = (n) => {
+    const t = new Table(16); let s = 0
+    for (let i = 0; i < n; i++) { t.put(i % 90, i); s += t.need(i % 97 + 3).k + t.trace(i, s & 7) + t.drop((i * 7) % 90) + down(t, 3, i % 50) }
+    for (const list = [1, 2, 3], q = { n: 0 }; q.n < 3; q.n++) list.forEach((e) => { s += t.put(e + q.n, e).k })
+    for (const c of t.cells) for (let p = c; p !== null; p = p.next) s = (s * 31 + p.k + (typeof p.v === 'number' ? p.v : 1)) | 0
+    return s + t.log.k + t.count
+  }`
+test('frame effects: methods that keep what they make take no frame, and the rounds around them give back the little they lose', () => {
+  const want = oracle(KEEPS)
+  for (const optimize of levels(0, 1, 2, 3, 'size', 'speed')) {
+    const { exports: m, memory } = jz(KEEPS, { optimize })
+    for (const n of [7, 1000, 60000, 60000]) is(m.run(n), want.run(n), `run(${n}) at ${optimize}`)
+    if (optimize !== 0 && optimize !== 1 && optimize !== 'size' && !belowOpt(2)) ok(memory.buffer.byteLength <= 6 << 20, `${memory.buffer.byteLength} bytes at ${optimize}`)
+  }
+  if (onKernel()) return
+  const text = compile(KEEPS, { wat: true, optimize: { level: 'speed', watr: false, sourceInline: false, inlineFns: false } })
+  const names = [...text.matchAll(/\(func \$(Table[^\s()]*(?:put|need|trace|at|drop))[\s)]/g)].map(m => m[1])
+  ok(names.length >= 4, 'the methods stand: ' + names.join(' '))
+  is(names.filter(n => /esc_save|heap_save/.test(funcWat(text, n))), [], 'and none takes a frame')
+})
+
 // What a frame would give back, and what none could: over many calls the module's memory stands still either way.
 const SPARED = `class Disk { constructor(size) { this.size = size; this.next = null } }
   class Piles {
@@ -2685,7 +2777,7 @@ test('frame effects: a result the function found is asked nothing, and a functio
     rebound: 'asked', fresh: 'asked', orNew: 'asked', firstOf: 'asked', madeOf: 'asked', spareOf: 'asked', bufOf: 'asked', litOf: 'asked', method: 'asked',
     charOf: 'asked', keyed: 'asked', bigOf: 'asked', bigAt: 'asked', dflt: 'asked', rest: 'asked',
     relay: 'none', relay2: 'none',
-    chain: 'frame',      // a number, of callees that make
+    chain: 'none',       // a number, of callees that make: each gives back its own, in a loop inside `run`'s frame
   }
   // An address asked against the mark: a comparison whose second operand is the mark.
   const asksAddress = (f) => {

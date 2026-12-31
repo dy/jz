@@ -334,10 +334,10 @@ test('arena rewind on the tape: save at entry, restore around every return and t
   ok(same(out[4], m[4]), 'a function the records do not allow is untouched')
   const [shared] = onTape(m, root => arenaRewind(root, { rewindable: new Map([['$f', 'f64']]), heapAddr: 64 }))
   ok(same(shared[2][7], ['local.set', save, ['i32.load', ['i32.const', 64]]]), 'shared memory keeps the heap pointer in memory')
-  const commented = ['module', ['func', '$t', ['result', 'i32'], ';; header\n', ['local', '$x', 'i32'], ['call', '$__alloc', ['i32.const', 8]], ';; trailing\n']]
+  const commented = ['module', ['func', '$t', ['result', 'i32'], ';; header\n', ['local', '$x', 'i32'], ['i32.load', ['call', '$__alloc', ['i32.const', 8]]], ';; trailing\n']]
   const [c] = onTape(commented, root => arenaRewind(root, { rewindable: new Map([['$t', 'i32']]), heapAddr: null }))
   ok(same(c[1], ['func', '$t', ['result', 'i32'], ';; header\n', ['local', '$x', 'i32'], ['local', save, 'i32'], ['local', `$${MARK}arena_ret0`, 'i32'], ['local.set', save, ['global.get', '$__heap']],
-    ['local.set', `$${MARK}arena_ret0`, ['call', '$__alloc', ['i32.const', 8]]], ['global.set', '$__heap', ['local.get', save]], ['local.get', `$${MARK}arena_ret0`]]), 'comment atoms: transparent in the header, dropped after the last instruction')
+    ['local.set', `$${MARK}arena_ret0`, ['i32.load', ['call', '$__alloc', ['i32.const', 8]]]], ['global.set', '$__heap', ['local.get', save]], ['local.get', `$${MARK}arena_ret0`]]), 'comment atoms: transparent in the header, dropped after the last instruction')
 })
 
 test('arena rewind on the tape: a return inside another return operand runs cleanup', () => {

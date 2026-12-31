@@ -1133,9 +1133,11 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
   // than its own mark: in a caller that has made nothing yet that is older than the caller's
   // too, and nothing the caller could free (one asked for its result's age leaves what it made
   // to its caller, and is such a place; one with no place of its own, `placeless` below, makes
-  // nothing to leave).
-  // Four kinds of place give the frame nothing worth its carrying, and are none of its own
+  // nothing to leave, but for one that hands back what it made, `handing`).
+  // Five kinds of place give the frame nothing worth its carrying, and are none of its own
   // (`spared`):
+  // - one whose value the call keeps on every path past it, stored or handed back (`kept`): a
+  //   method that links a cell into a list, a maker (a call of it is a place of its caller's);
   // - one on a path that only ends in a throw or a trap (`if (top === null) throw new Error(…)`):
   //   the frame's end is not reached;
   // - the runtime's store into a container (an array, a record, a Map or a Set): what a growth
@@ -1144,8 +1146,8 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
   // - a record of what a store is about to change in a value the module's start made: the log's;
   // - the runtime's read by a key, its conversion to a number and its comparison: a primitive
   //   leaves a key's text at most, an object what its own getter or `valueOf` did.
-  const placeless = new Set()
-  const leavesMade = (c) => info.get(c)?.allocs === true && !placeless.has(c) && !(rewound.has(c) && !asked.has(c) && !numberResult.has(c))
+  const placeless = new Set(), handing = new Set()   // (`handing`: those of them that hand back what they made)
+  const leavesMade = (c) => info.get(c)?.allocs === true && (placeless.has(c) ? handing.has(c) : !(rewound.has(c) && !asked.has(c) && !numberResult.has(c)))
   let tableMakes = null
   const makesAt = (rec, id) => {
     const op = T.op[id]
@@ -1175,7 +1177,137 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
     }
   }
   const LEAVES_LITTLE = /^\$__((arr|hash|dyn|map|rec)_set\w*|set_add\w*|arr_(prop|room|push\w*|grow\w*)|durable_\w+_snap|dyn_(get|has)\w*|to_(num|prim_num|key)|cmp)$/
-  const spared = (rec, id) => callsDirect(T.op[id]) && LEAVES_LITTLE.test(text(T.a[id])) || doomed(rec, id)
+  // Whether what a place makes is kept wherever the call goes on from it: stored in memory, handed
+  // to a function that stores it, or the result. Read forward from the place, the locals that hold
+  // it told apart from what they held before (one local serves many values); an arm that keeps it
+  // decides for its own path alone, and a store past a branch out of its block or loop for none.
+  // What is made and kept hangs off something: off storage older than the frame, or off another
+  // thing made here, which is a place too. Where every place is kept, nothing the call makes is left
+  // to give back.
+  const KEPT = 1, BACK = 2, LOST = 3, OPEN = 4, GONE = 5   // stored, handed back, dropped, not known yet, the call's end not reached
+  const PASSES = /^(i(32|64)\.(or|and|add|wrap_i64|extend_i32_[us]|reinterpret_f64)|f64\.reinterpret_i64|select)$/
+  const HANDS_BACK = /^\$__(mkptr\w*|word_slot|ptr_offset\w*|arr_grow\w*|(hash|map)_set\w*|set_add\w*)$/
+  const STORES_ARG = /^\$__((arr|hash|ihash|dyn|map|rec)_set\w*|set_add\w*|arr_push\w*)$/
+  const ALLOCATOR = /^\$__alloc(_hdr(_n)?)?(_\d+)*$/   // (the copies of it for one kind and size among them)
+  const PARAM = intern('param')
+  const operands = (id) => { const out = []; for (let c = T.a[id]; c !== NONE; c = T.next[c]) if (T.op[c] >= 0 && T.op[c] !== RESULT) out.push(c); return out }
+  const lastOf = (id) => { const l = operands(id); return l.length ? l[l.length - 1] : NONE }
+  // The reader: `run` a sequence from a statement on, `past` an instruction whose operands were read
+  // up to one of them, `holds` whether an expression's value is the thing made or its address.
+  const handles = (rec) => { if (rec.handles === undefined) { rec.handles = false; eachBody(rec.f, (id) => { if (T.op[id] === TRY_TABLE || T.op[id] === TRY) rec.handles = true }) } return rec.handles }
+  const follower = (rec, seed, held) => {
+    const gone = handles(rec) ? LOST : GONE   // (a handler of its own may take the throw: the call goes on)
+    let jumps = new Set()   // the labels branched to since the reading began
+    const holds = (id) => {
+      if (id === NONE || T.op[id] < 0) return false
+      if (id === seed) return true
+      const op = T.op[id]
+      if (op === LOCAL_GET) return held.has(text(T.a[id]))
+      if (op === LOCAL_TEE) return holds(T.next[T.a[id]])
+      if (op === CALL) return HANDS_BACK.test(text(T.a[id]) ?? '') && operands(id).some(holds)
+      if (op === IF) return operands(id).some(c => (T.op[c] === THEN || T.op[c] === ELSE) && holds(lastOf(c)))
+      if (op === BLOCK) return holds(lastOf(id))
+      return PASSES.test(opText(id)) && operands(id).some(holds)
+    }
+    const run = (from) => {
+      for (let c = from; c !== NONE; c = T.next[c]) { if (T.op[c] < 0) continue; const s = visit(c); if (s !== OPEN) return s }
+      return OPEN
+    }
+    const arms = (parts) => {
+      const before = held, after = new Set(), ends = parts.map((c) => { held = new Set(before); const s = run(T.a[c]); if (s === OPEN) for (const n of held) after.add(n); return s })
+      if (parts.length < 2) { ends.push(OPEN); for (const n of before) after.add(n) }
+      held = after
+      return ends.includes(LOST) ? LOST : ends.includes(OPEN) ? OPEN : ends.includes(BACK) ? BACK : ends.includes(KEPT) ? KEPT : GONE
+    }
+    // a block or a loop read to its end, or to where the thing was kept
+    const scope = (id, s) => { const out = (s === KEPT || s === BACK) && jumps.size > 0 ? OPEN : s; jumps.delete(text(T.a[id])); return out }
+    // what an instruction does itself, its operands read
+    const effect = (id) => {
+      const op = T.op[id]
+      if (op === LOCAL_SET || op === LOCAL_TEE) { const n = text(T.a[id]); if (holds(T.next[T.a[id]])) held.add(n); else held.delete(n) }
+      else if (isStore(id)) { if (holds(lastOf(id))) return KEPT }
+      else if (callsDirect(op)) {
+        const c = text(T.a[id]), args = operands(id)
+        if (neverReturns(c, id)) return gone
+        if (STORES_ARG.test(c) ? args.slice(1).some(holds) : args.some((a, i) => holds(a) && keepsHanded(c, i))) return KEPT
+        if (op === RETURN_CALL) return LOST
+      }
+      else if (op === RETURN) return holds(T.a[id]) ? BACK : LOST
+      else if (TRAPS.has(op)) return gone
+      else if (BRANCHES.has(op)) jumps.add(text(T.a[id]))
+      return OPEN
+    }
+    const visit = (id) => {
+      const op = T.op[id]
+      if (op === BLOCK || op === LOOP) return scope(id, run(T.a[id]))
+      return past(id, NONE)
+    }
+    const past = (id, read) => {
+      const op = T.op[id]
+      if (SEQUENCE.has(op)) { const s = run(read === NONE ? T.a[id] : T.next[read]); return op === BLOCK || op === LOOP ? scope(id, s) : s }
+      let from = read === NONE ? T.a[id] : T.next[read]
+      const armed = read !== NONE && (T.op[read] === THEN || T.op[read] === ELSE), parts = []
+      if (!armed) for (; from !== NONE; from = T.next[from]) {
+        if (T.op[from] < 0 || T.op[from] === RESULT) continue
+        if (T.op[from] === THEN || T.op[from] === ELSE) { parts.push(from); continue }
+        const s = visit(from)
+        if (s !== OPEN) return s
+      }
+      return parts.length ? arms(parts) : effect(id)
+    }
+    return { run, past, holds }
+  }
+  // Whether every path of a call stores what it is handed at a parameter; one asked again as it is read does not.
+  const keepsArg = new Map()
+  const keepsHanded = (name, i) => {
+    const rec = info.get(name), key = name + ' ' + i
+    if (rec == null) return false
+    if (keepsArg.has(key)) return keepsArg.get(key)
+    keepsArg.set(key, false)
+    const params = []
+    for (let c = T.next[T.a[rec.f]]; c !== NONE && isHeader(c); c = T.next[c]) if (T.op[c] === PARAM) params.push(text(T.a[c]))
+    const answer = params[i] != null && follower(rec, NONE, new Set([params[i]])).run(bodyStart(rec.f)) === KEPT
+    keepsArg.set(key, answer)
+    return answer
+  }
+  const keptAt = new Map()
+  const kept = (rec, id) => {
+    const c = callsDirect(T.op[id]) ? text(T.a[id]) : null
+    if (c === null) return false
+    const left = ALLOCATOR.test(c) ? BACK : leavesBy(c)
+    if (left !== BACK) return left === KEPT
+    if (keptAt.has(id)) return keptAt.get(id) !== LOST
+    guarded(rec, bodyStart(rec.f))
+    const at = follower(rec, id, new Set())
+    let s = OPEN
+    for (let n = id; s === OPEN; ) {
+      const p = n < up.length ? up[n] : -2
+      if (p === -2 || p !== NONE && (T.op[p] === TRY_TABLE || T.op[p] === TRY)) s = LOST   // (a throw past the place goes on in its handler)
+      else if (p === NONE) { s = at.run(T.next[n]); if (s === OPEN) s = at.holds(lastOf(rec.f)) ? BACK : LOST }
+      else { s = at.past(p, n); n = p }
+    }
+    if (s === GONE) s = LOST   // (`doomed` answers for it)
+    keptAt.set(id, s)
+    return s !== LOST
+  }
+  // What a call of a function of the program leaves, but for what the rounds around its calls give back (`passing`):
+  // KEPT, nothing but what it stored; BACK, its value; LOST, more than that.
+  const leavings = new Map(), passing = new Set()
+  const leavesBy = (name) => {
+    if (leavings.has(name)) return leavings.get(name)
+    leavings.set(name, LOST)
+    const rec = info.get(name)
+    let left = rec == null || name.startsWith('$__') ? LOST : KEPT
+    if (left === KEPT) eachBody(rec.f, (id) => {
+      if (left === LOST) return false
+      if (!makesAt(rec, id) || passing.has(name) && !spared(rec, id) && guarded(rec, id)) return
+      if (!spared(rec, id)) left = LOST
+      else if (keptAt.get(id) === BACK) left = BACK
+    })
+    leavings.set(name, left)
+    return left
+  }
+  const spared = (rec, id) => callsDirect(T.op[id]) && LEAVES_LITTLE.test(text(T.a[id])) || doomed(rec, id) || kept(rec, id)
   // A lowering told ahead of the value it stands for: a store's receiver is noted before its
   // operand is made (`kept.push(new Float64Array(n))` lowers the flag to `kept`, then allocates),
   // so the frame has entered by then, as at a place. One that takes the value (`__esc_put…`)
@@ -1285,28 +1417,85 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
   // indexes by a key or compares a value no kind proves (its saved words stood live across its
   // calls, a disk's move between piles a fifth slower for them). The little such an arm leaves is
   // the frame's around it, the loop's or the host's to free. The host's own keep theirs (the host
-  // releases by it), as does a function holding a protocol of its own, left as it was.
+  // releases by it).
+  // So is one whose places all stand where a call may pass them by (an arm, past a way out), and
+  // whose every call is a round's of a loop that gives its rounds back (`rounds`): the loop frees
+  // what a few of the calls made, where the frame was carried by all of them.
+  // A function holding a protocol of its own (a released loop, a scope of the log) reads the base
+  // some frame set: it takes none only where one always stands around it (`within`).
   // Of the frames that may take none, all are taken for such until one is found a place: what
   // calls itself, or another round a cycle, makes nothing by that call alone.
+  // The loops that give memory back as they run: a release stands in its loop, a compaction in a
+  // loop of its own around the one it serves (optimize/loop-compact.js).
+  const callers = new Map(), giving = new Set(), GIVES = new Set([ITER_TAKE, ITER_RELEASE, '$__gc_begin'])
+  const loopOf = (id) => { let n = up[id]; while (n >= 0 && T.op[n] !== LOOP) n = up[n]; return n >= 0 ? n : NONE }
+  // The functions no code of the module calls but from inside a frame that sets the base as it is entered.
+  const within = () => {
+    const tops = new Set(frames.filter(fr => fr.cond && !placeless.has(fr.name) && holdsProtocol(fr.rec)).map(fr => fr.name))
+    const s = new Set([...callers.keys()].filter(n => info.has(n) && !exported.has(n) && !hosted.has(n) && !table.has(n)))
+    for (let fell = true; fell;) {
+      fell = false
+      for (const n of s) for (const c of callers.get(n)) if (!tops.has(c) && !s.has(c)) { s.delete(n); fell = true; break }
+    }
+    return s
+  }
+  // Whether every call of a function stands in a loop that gives back its rounds, the innermost around it, or in a
+  // function of which the same holds. A cycle of calls has no such loop.
+  const rounds = new Map()
+  const inRounds = (name) => {
+    if (rounds.has(name)) return rounds.get(name)
+    rounds.set(name, false)
+    let all = callers.has(name)
+    if (all) for (const c of callers.get(name)) {
+      const rec = info.get(c)
+      let bare = false   // a call of it here that no loop of this function is around
+      eachBody(rec.f, (id) => {
+        if (!all || !callsDirect(T.op[id]) || text(T.a[id]) !== name) return
+        guarded(rec, bodyStart(rec.f))
+        const n = loopOf(id)
+        if (n === NONE) bare = true
+        else if (!giving.has(n) && !giving.has(loopOf(n))) all = false
+      })
+      if (!all || bare && !inRounds(c)) { all = false; break }
+    }
+    rounds.set(name, all)
+    return all
+  }
   phase(() => {
-    const open = frames.filter(fr => !exported.has(fr.name) && !hosted.has(fr.name) && !holdsProtocol(fr.rec))
+    const open = frames.filter(fr => !exported.has(fr.name) && !hosted.has(fr.name) && !fr.rec.refs && !fr.rec.calls.has(PARK_SAFE))
+    // (of the functions some export, the module's start or its table reaches: the treeshake comes after)
+    const EXPORT = intern('export'), live = new Set(['$__start', ...exported, ...hosted, ...table])
+    for (const [name, rec] of info) for (let c = T.next[T.a[rec.f]]; c !== NONE && isHeader(c); c = T.next[c]) if (T.op[c] === EXPORT) live.add(name)
+    for (const name of live) {
+      const rec = info.get(name)
+      if (rec === undefined) continue
+      for (const c of rec.calls) { live.add(c); (callers.get(c) ?? callers.set(c, new Set()).get(c)).add(name) }
+      if (rec.reader || rec.logReader || rec.calls.has(ITER_TAKE)) eachBody(rec.f, (id) => {
+        if (T.op[id] === CALL && GIVES.has(text(T.a[id]))) { guarded(rec, bodyStart(rec.f)); giving.add(loopOf(id)) }
+      })
+    }
     for (const fr of open) placeless.add(fr.name)
     for (let fell = true; fell;) {
       fell = false
+      const inside = within()
+      leavings.clear(); keptAt.clear()   // (what a call leaves may have changed)
+      for (const fr of open) if (inside.has(fr.name) && inRounds(fr.name)) passing.add(fr.name)
       for (const fr of open) {
         if (!placeless.has(fr.name)) continue
-        let has = false, noted = false
+        const passes = passing.has(fr.name)
+        let has = holdsProtocol(fr.rec) && !inside.has(fr.name), noted = false, hands = false
         fr.spares = false
-        eachBody(fr.f, (id) => {
+        if (!has) eachBody(fr.f, (id) => {
           if (has) return false
           if (notesAhead(id)) noted = true
-          else if (makesAt(fr.rec, id)) { if (spared(fr.rec, id)) fr.spares = true; else has = true }
+          else if (makesAt(fr.rec, id)) { if (spared(fr.rec, id)) { fr.spares = true; if (keptAt.get(id) === BACK) hands = true } else if (passes && guarded(fr.rec, id)) fr.spares = true; else has = true }
         })
+        if (!has && hands && !handing.has(fr.name)) { handing.add(fr.name); tableMakes = null; fell = true }
         if (!has && (!noted || fr.spares)) continue
         placeless.delete(fr.name); tableMakes = null; fell = true
       }
     }
-    for (const fr of open) if (placeless.has(fr.name)) report?.(fr.name, fr.spares ? 'no place: what it makes is thrown, a container\'s, the log\'s or a conversion\'s' : 'no place: what it calls gives back all it made')
+    for (const fr of open) if (placeless.has(fr.name)) report?.(fr.name, fr.spares ? 'no place: what it makes is kept, thrown, a container\'s, the log\'s or a conversion\'s' : 'no place: what it calls gives back all it made')
   })
   // The frame's state at an instruction: not reached, not entered (0), entered on some paths
   // (1), entered with the runtime's places alone passed (2), entered with one of the program's
