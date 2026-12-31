@@ -42,7 +42,9 @@ concurrency:
 # where store-population alone holds a process 1,215 s. The hour is each job's limit.
 # Level 3, armed, cut in 5, had a slice of 48 to 60 min in each of five batteries (runs
 # 52631470085 to 52698888182: 145 to 175 the leg whole), the last stopped at the hour with
-# its every test passed: it is cut in 7.
+# its every test passed: it is cut in 7. The generated suite on WASI, cut in 4, had slices of
+# 30 to 50 min in run 52924866150 and one stopped at the hour with nothing failed, which
+# took 39 on another machine: 121 files of 20,525 recorded seconds, it is cut in 5.
 jobs:
   # The source checks, the examples' build and the public types: no suite leg.
   checks:
@@ -181,10 +183,11 @@ jobs:
           - { variant: default, slice: 3, slices: 5 }
           - { variant: default, slice: 4, slices: 5 }
           - { variant: default, slice: 5, slices: 5 }
-          - { variant: wasi, slice: 1, slices: 4 }
-          - { variant: wasi, slice: 2, slices: 4 }
-          - { variant: wasi, slice: 3, slices: 4 }
-          - { variant: wasi, slice: 4, slices: 4 }
+          - { variant: wasi, slice: 1, slices: 5 }
+          - { variant: wasi, slice: 2, slices: 5 }
+          - { variant: wasi, slice: 3, slices: 5 }
+          - { variant: wasi, slice: 4, slices: 5 }
+          - { variant: wasi, slice: 5, slices: 5 }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
