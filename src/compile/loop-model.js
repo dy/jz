@@ -116,7 +116,8 @@ export function loopHazards(cm, body) {
 // one under a label keeps it: a `continue` names it). A truthy result is an ARRAY of
 // replacement statements spliced in place, a block where the statement stood alone; a
 // falsy result keeps the statement unchanged. Children are rewritten first, so
-// a nested loop is transformed before the block that encloses it.
+// a nested loop is transformed before the block that encloses it; `tryStmt` takes
+// the statement as it stood in `body` second (a rewrite below it makes it a copy).
 const loneAt = (op) => op === 'for' ? 4 : op === 'while' || op === 'if' ? 2 : op === 'do' || op === '{}' ? 1 : 0
 export function rewriteBlocks(body, tryStmt) {
   // Copy a node only above a change: the tree keeps its identity where
@@ -135,14 +136,14 @@ export function rewriteBlocks(body, tryStmt) {
     if (n[0] !== ';') {
       const at = loneAt(n[0])
       for (let k = at; k > 0 && k < n.length && (k === at || n[0] === 'if'); k++) {
-        const c = n[k], r = Array.isArray(c) && c[0] !== ';' && c[0] !== '{}' ? tryStmt(c) : null
+        const c = n[k], r = Array.isArray(c) && c[0] !== ';' && c[0] !== '{}' ? tryStmt(c, node[k]) : null
         if (r) { if (n === node) n = node.slice(); n[k] = ['{}', [';', ...r]] }
       }
       return n
     }
     let out = null
     for (let k = 1; k < n.length; k++) {
-      const r = tryStmt(n[k])
+      const r = tryStmt(n[k], node[k])
       if (out) { if (r) out.push(...r); else out.push(n[k]) }
       else if (r) { out = n.slice(0, k); out.push(...r) }
     }

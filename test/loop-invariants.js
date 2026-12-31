@@ -56,9 +56,16 @@ test('loop invariants: the value moves out of every loop that leaves it alone', 
     for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { const c = a * a % 7 + 1; s += c * j }
     return s
   }\n`
-  agrees(src, 'f', SPECIALS.map(a => [a, 3]))
-  if (belowOpt(3)) return
-  ok(movedOut(funcWat(wat(src, { optimize: SPEED }), 'f'), '$__rem'))
+  // (a loop among other statements of the one around it, and one that is all of it)
+  const among = `export let f = (a, n) => {
+    let s = 0
+    for (let i = 0; i < n; i++) { s += i; for (let j = 0; j < n; j++) { const c = a * a % 7 + 1; s += c * j }; s -= 1 }
+    return s
+  }\n`
+  for (const text of [src, among]) {
+    agrees(text, 'f', SPECIALS.map(a => [a, 3]))
+    if (!belowOpt(3)) ok(movedOut(funcWat(wat(text, { optimize: SPEED }), 'f'), '$__rem'))
+  }
 })
 
 test('loop invariants: a value of an outer index stops at the inner loop', () => {

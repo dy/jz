@@ -107,18 +107,11 @@ export function hoistLoopInvariants() {
     // (a loop no element changes under, asked once a loop)
     const still = new Map()
     const stillLoop = (stmt) => { if (!still.has(stmt)) still.set(stmt, !some(stmt, n => stirs(view, n))); return still.get(stmt) }
-    const tryLoop = (stmt) => {
+    // (`was`: the loop as it stood ahead of the pass, its place the one it had)
+    const tryLoop = (stmt, was) => {
       const L = normalizeLoop(stmt)
       if (!L || stmt.cold) return null
-      // a loop that is another's whole body (`for (…) for (…) { … }`) is in no statement list: its moves first, into a block
-      if (LOOPS.has(L.body?.[0])) {
-        const inner = tryLoop(L.body)
-        if (inner) setBody(stmt, ['{}', [';', ...inner]])
-      }
-      return tryOwn(stmt)
-    }
-    const tryOwn = (stmt) => {
-      const L = normalizeLoop(stmt)
+      const place = at.get(was) ?? 0
       const hz = loopHazards(cm, [';', L.body, L.cond ?? [null, 0], ...(L.step ? [L.step] : []), ...(L.init ? [L.init] : [])])
       const moved = []
       const hoisted = new Set()
@@ -128,7 +121,7 @@ export function hoistLoopInvariants() {
         const moves = (d, k, held) => {
           if (!isArr(d) || d[0] !== '=' || typeof d[1] !== 'string') return false
           const x = d[1], e = d[2], reads = new Set(), names = pureNames(e, new Set(), reads)
-          const fixed = (y) => !hz.mutated(y) && !declaredIn(stmt, y) && steady(y, at.get(stmt) ?? 0)
+          const fixed = (y) => !hz.mutated(y) && !declaredIn(stmt, y) && steady(y, place)
           return !!names && (ops(e) >= 2 || reads.size > 0) && declared.get(x) === 1 && !writes.has(x) && !cm.has(x) &&
             [...names].every(y => (held.has(y) || fixed(y)) && number(y)) &&
             (!reads.size || stillLoop(stmt) && [...reads].every(r => fixed(r[1]) && number(r))) && !readBefore(list, k, x)
@@ -173,9 +166,6 @@ export function hoistLoopInvariants() {
 }
 // the declarations moved in the function under way
 let count = 0
-// `stmt`'s body replaced by `body`, in place
-const setBody = (stmt, body) => { stmt[stmt[0] === 'while' ? 2 : 4] = body }
-
 // (a name declared in the loop is a value of one pass)
 const declaredIn = (body, y) => {
   let found = false
