@@ -1158,11 +1158,11 @@ export function warnDeopt(code, message, meta = {}) {
 // Source positions. A node's `loc` indexes the text of every source of the
 // compile laid end to end: the program's from 0, then each bundled module's
 // past the one before (addSource). The compiler's own `jz:` modules and the
-// code it synthesizes carry none. The walks that can fault (jzify, prepare,
-// emit, the early errors) make a located node's position current while they
-// are inside it and restore the enclosing one after: a fault at a synthesized
-// node names the nearest written one around it, and between walks the active
-// function's body stands in.
+// code it synthesizes carry none. The parser names the place of its own faults;
+// the walks that can fault (jzify, prepare, emit) make a located node's
+// position current while they are inside it and restore the enclosing one
+// after: a fault at a synthesized node names the nearest written one around
+// it, and between walks the active function's body stands in.
 
 /** Register a bundled module's source: the base its positions start from;
  *  null when there is no program source to place it after. */

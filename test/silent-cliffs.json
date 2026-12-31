@@ -44,6 +44,12 @@
  "jessie/dispatch": {
   "arr_prop?": 1
  },
+ "jessie/parse.space$36": {
+  "arr_prop?": 1
+ },
+ "jessie/parse.step$66": {
+  "is_str_key?": 1
+ },
  "jsonroundtrip/main": {
   "is_str_key?": 4
  },
@@ -508,7 +514,6 @@
  },
  "webaudio/OfflineAudioContext._continueRendering": {
   "dyn_get_any?": 1,
-  "dyn_get_any_t_h?": 1,
   "typed_idx_tagged?": 2,
   "typed_set_idx_tagged?": 1
  },

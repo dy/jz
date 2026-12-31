@@ -28,13 +28,13 @@ import { lineEnd, isSpace } from './unicode.js'
  * tell code from a string, a comment or a regex holding the word, and one anchored at
  * a line's start missed the second statement of a line (`;import x from"y"`, a
  * minified bundle's). The parser places a `from` at its keyword, a bare `import 'x'`
- * at `import` and `import('x')` at its parenthesis (`['()', 'import', s]` inside an
- * expression, `['import', ['()', s]]` where the call starts one): the literal is the
- * next token. A source the parser refuses has no sites: the compile reports it.
+ * at `import` and `import('x')`, `['()', 'import', s]`, at its parenthesis: the
+ * literal is the next token. A source the parser refuses has no sites: the compile
+ * reports it.
  */
 export function importSites(source) {
   let ast
-  try { ast = parse(source, 'jz', 0, false) } catch (e) { if (e instanceof SyntaxError) return []; throw e }
+  try { ast = parse(source) } catch (e) { if (e instanceof SyntaxError) return []; throw e }
   const sites = []
   const lit = (n) => Array.isArray(n) && n[0] == null && n.length === 2 && typeof n[1] === 'string'
   const clauseNames = (c, out) => {
@@ -67,7 +67,6 @@ export function importSites(source) {
     if (op === 'from' && lit(n[2])) return add(n.loc, 4, n[2][1], names ? clauseNames(n[1], names) : [])
     if (op === 'import' && lit(n[1])) return add(n.loc, 6, n[1][1], [])
     if (op === '()' && n[1] === 'import' && lit(n[2])) return add(n.loc, 1, n[2][1], [])
-    if (op === 'import' && Array.isArray(n[1]) && n[1][0] === '()' && n[1].length === 2 && lit(n[1][1])) return add(n[1].loc, 1, n[1][1][1], [])
     // (`import D, { a } from 'x'` parses as `[',', ['import', 'D'], ['from', …]]`)
     if (op === ',' && n.length === 3 && Array.isArray(n[1]) && n[1][0] === 'import' && typeof n[1][1] === 'string' && Array.isArray(n[2]) && n[2][0] === 'from')
       return walk(n[2], ['default'])

@@ -122,8 +122,8 @@ const staticBlock = (body) => {
 }
 
 // A member's function value: `m() {}` parses as `['function', null, params,
-// body]`, `*g() {}` as `function*`, `async` wrapping either (subscript
-// feature/accessor.js); `m: function () {}` spells the name `''`. A named
+// body]`, `*g() {}` as `function*`, `async` wrapping either (src/grammar.js);
+// `m: function () {}` spells the name `''`. A named
 // function expression is a value, not a member.
 const memberFn = value => {
   const fn = Array.isArray(value) && value[0] === 'async' ? value[1] : value
@@ -1074,7 +1074,7 @@ function lowerClass(name, heritage, body, hoists, trailers) {
   if (structsOn) warn('class-generic', `class ${name ?? '(anonymous)'} is lowered to closures, not a schema: ${
     !atModuleScope() ? 'it is declared inside a function' : computed ? 'a member of it has a computed name' : returnsValue ? 'its constructor returns a value that may be an object' : heritage != null && !base ? typeof heritage === 'string' ? `its base \`${heritage}\` is not a class this module imports or declares` : 'its base is an expression' : 'its static members, or its base\'s, need a declaration, not an expression'}`, { fn: name ?? undefined }, here())
   const self = names.classSelf()
-  const UNDEF = []                                  // jessie's node for `undefined`
+  const UNDEF = []                                  // the parser's node for `undefined`
   const memberRef = (obj, key) => typeof key === 'string' ? ['.', obj, key] : ['[]', obj, key.computed]
   const hide = (obj, key) => hideMember(obj, typeof key === 'string' ? ['str', key] : key.computed)
   // The members run in the class's scope, not the constructor's: where the

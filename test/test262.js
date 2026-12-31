@@ -23,7 +23,7 @@ import { AUDITED_OUT } from './test262-out.js'
 import { join, relative } from 'path'
 import { isMainThread } from 'worker_threads'
 import { collect } from './_gc.js'
-import { TEST262, LOCK, FILTER, SLICE, TALLY, JOIN, arcOf, joinTallies, ensureTest262, walk, countJs, ASYNC_DONE_SHIM, runWorker, fanOut } from './_test262.js'
+import { TEST262, LOCK, FILTER, SLICE, TALLY, JOIN, arcOf, joinTallies, ensureTest262, walk, countJs, ASYNC_DONE_SHIM, ASYNC_TEST, runWorker, fanOut } from './_test262.js'
 
 const ROOT = join(import.meta.dirname, '..')
 if (isMainThread) ensureTest262()
@@ -208,13 +208,6 @@ const LEGACY_LANG_LIMITATIONS = new Map([
   ['test/language/statements/function/S13_A17_T1.js', 'call-before-initialization TypeError not synthesized'],
   ['test/language/statements/function/S13_A17_T2.js', 'call-before-initialization TypeError not synthesized'],
   ['test/language/expressions/instanceof/S11.8.6_A6_T2.js', 'instanceof non-callable TypeError not synthesized'],
-  ['test/language/statementList/fn-regexp-literal.js', 'regex vs division after function decl (upstream subscript)'],
-  // ASI is not applied around a postfix/prefix ++/-- operator.
-  ['test/language/asi/S7.9.2_A1_T7.js', 'ASI around ++/-- operator'],
-  ['test/language/asi/S7.9_A5.2_T1.js', 'ASI around ++/-- operator'],
-  ['test/language/asi/S7.9_A5.4_T1.js', 'ASI around ++/-- operator'],
-  ['test/language/asi/S7.9_A5.6_T1.js', 'ASI around ++/-- operator'],
-  ['test/language/asi/S7.9_A5.6_T2.js', 'ASI around ++/-- operator'],
   // `null` is a NaN-boxed sentinel, not ToNumber-coerced to 0 as ES requires.
   ['test/language/expressions/addition/S11.6.1_A3.1_T1.3.js', 'null not ToNumber-coerced (NaN-boxed sentinel)'],
   ['test/language/expressions/compound-assignment/S11.13.2_A4.1_T1.4.js', 'null not ToNumber-coerced in compound assignment'],
@@ -256,7 +249,6 @@ const LEGACY_LANG_LIMITATIONS = new Map([
   ['test/language/expressions/less-than/S11.8.1_A4.12_T1.js', 'lone-surrogate / astral string comparison'],
   ['test/language/expressions/greater-than-or-equal/S11.8.4_A4.12_T1.js', 'lone-surrogate / astral string comparison'],
   ['test/language/expressions/less-than-or-equal/S11.8.3_A4.12_T1.js', 'lone-surrogate / astral string comparison'],
-  ['test/language/source-text/6.1.js', 'astral code point source-text handling'],
   // `in` operator: needs a real object model / prototype chain.
   ['test/language/expressions/in/S11.8.7_A2.1_T1.js', 'in operator on built-in constructor object'],
   ['test/language/expressions/in/S11.8.7_A2.4_T1.js', 'in operator on built-in constructor object'],
@@ -315,9 +307,6 @@ const LEGACY_LANG_LIMITATIONS = new Map([
   ['test/language/identifier-resolution/S10.2.2_A1_T4.js', 'scope-chain identifier resolution'],
   ['test/language/statements/function/S13_A15_T1.js', 'arguments object override semantics'],
   ['test/language/statements/function/S13.2.1_A5_T2.js', 'built-in function as first-class value'],
-  // String literal: a backslash before a non-ASCII non-escape character.
-  ['test/language/literals/string/S7.8.4_A4.2_T5.js', 'backslash before non-ASCII non-escape char'],
-  ['test/language/literals/string/S7.8.4_A4.2_T7.js', 'backslash before non-ASCII non-escape char'],
   // Nested for-in walking an object hierarchy.
   ['test/language/statements/for-in/S12.6.4_A5.1.js', 'nested for-in over prototype chain'],
   ['test/language/statements/for-in/S12.6.4_A5.js', 'nested for-in over prototype chain'],
@@ -354,15 +343,12 @@ const LEGACY_LANG_LIMITATIONS = new Map([
   // Surfaced by the 2026-07-10 unblanketing (for-of / destructuring / this /
   // class / WeakMap patterns removed) — each residual hits a specific corner.
   ['test/language/statements/try/S12.14_A15.js', 'finally block with continue/break/return'],
-  ['test/language/statementList/class-regexp-literal.js', 'regex literal directly after class body — slash disambiguation parser gap (subscript)'],
-  ['test/language/statements/for-of/head-var-bound-names-let.js', 'let-as-identifier parser edge outside current jz scope'],
   ['test/language/statements/for/scope-head-lex-open.js', 'for-head lexical-scope reference semantics (TDZ family) outside current jz scope'],
   ['test/language/statements/for/head-let-destructuring.js', 'for-head let-destructuring block scoping outside current jz scope'],
   ['test/language/statements/for-of/head-let-destructuring.js', 'for-head let-destructuring block scoping outside current jz scope'],
   ['test/language/expressions/object/method-definition/name-invoke-fn-strict.js', 'extracted method-shorthand strict `this` (undefined) — jzify binds to the literal'],
   ['test/language/computed-property-names/class/static/method-prototype.js', 'static computed key "prototype" TypeError not synthesized'],
   ['test/language/computed-property-names/class/static/method-string-order.js', 'class static computed-key enumeration order outside schema model'],
-  ['test/language/expressions/new.target/asi.js', 'new.target parse shapes (ASI) outside jz scope'],
   ['test/language/rest-parameters/with-new-target.js', 'new.target inside function body outside jz scope'],
 ])
 
@@ -401,11 +387,8 @@ function shouldSkipBase(content, rel = '') {
   if (/\bvalueOf\b\s*:/.test(codeContent) || /\bvalueOf\s*:\s*function/.test(codeContent)) return 'valueOf coercion unsupported'
   if (rel.includes('language/arguments-object/') && !isArgumentsObjectTest(rel))
     return 'arguments object outside jzify-supported subset'
-  if (rel.includes('/optional-catch-binding')) return 'optional catch binding parser gap'
   if (rel.includes('/block-scope/shadowing/') && rel.includes('catch-parameter')) return 'catch parameter shadowing codegen gap'
   if (content.includes('for-in-order')) return 'for-in mutation-order semantics outside simple jz subset'
-  if (rel.includes('/statements/for/head-lhs-let.js')) return 'let-as-identifier parser edge outside current jz scope'
-  if (rel.includes('/statements/let/syntax/let.js')) return 'uninitialized lexical binding test outside current jz scope'
   // TDZ semantics — jz binds without runtime TDZ check.
   if (/-before-initialization/.test(rel) && (rel.includes('/statements/let/') || rel.includes('/statements/const/'))) return 'TDZ outside current jz scope'
   // `let`/`const` fresh-binding per for-loop iteration — closure capture creates one binding per iteration.
@@ -416,34 +399,6 @@ function shouldSkipBase(content, rel = '') {
   if (rel.includes('/statements/switch/scope-lex-')) return 'switch lexical environment semantics outside current jz scope'
   if (rel.includes('/statements/try/12.14-')) return 'legacy catch scope semantics outside current jz scope'
   if (rel.includes('/function-code/eval-')) return 'direct eval parameter environment outside current jz scope'
-  // RegExp literal tests: jz supports regex literals + .source/.flags/flag
-  // accessors/.test/.match/.exec. Skip only the corpus jz's regex model
-  // genuinely can't handle; everything else falls through to the generic
-  // negative-test / harness filters below (and runs).
-  if (rel.includes('/literals/regexp/')) {
-    // `.source` can't reproduce \uXXXX / \xXX escapes — subscript's regex
-    // literal parser resolves them before jz sees the pattern (raw-text
-    // fidelity loss, same class as tagged-template raw-segment loss).
-    if (rel.endsWith('/S7.8.5_A1.1_T1.js') || rel.endsWith('/S7.8.5_A2.1_T1.js'))
-      return 'regex .source unicode-escape raw fidelity (subscript parser)'
-    // A regex literal compiles to a compile-time id; identical literals dedup
-    // to one id, so distinct-literal object-identity tests are out of model.
-    if (rel.endsWith('/S7.8.5_A4.2.js') || rel.endsWith('/inequality.js'))
-      return 'regex literal object identity outside compile-time-id model'
-    // jz supports ordinary named capture groups, but not the full named-group
-    // grammar surface: named backreferences, duplicate-name alternatives,
-    // unicode identifier names, or syntax-error conformance cases.
-    if (rel.includes('/named-groups/')) {
-      if (rel.includes('/invalid-')) return 'named capture group syntax errors outside current regex parser scope'
-      if (rel.includes('/duplicate-')) return 'duplicate named capture groups unsupported'
-      if (rel.endsWith('-u.js') || rel.includes('/unicode-')) return 'unicode regex group names unsupported'
-      if (codeContent.includes('\\k<')) return 'named backreferences unsupported'
-    }
-    if (/\/regexp\/u-[^/]*\.js$/.test(rel)) return 'u-flag unicode/surrogate regex semantics unsupported'
-  }
-  // The `RegExp` constructor/global isn't exposed by jz — regex is literal-only.
-  // (Literal-dir tests are exempt: `instanceof RegExp` there folds to a constant.)
-  else if (/\bRegExp\b/.test(codeContent)) return 'RegExp constructor/global unsupported'
   // Destructuring/iterating null/undefined must throw TypeError (and TDZ reads
   // ReferenceError) per spec; jz is deliberately permissive (nullish reads yield
   // undefined, nullish iteration is empty — errors-are-values model, no TDZ).
@@ -530,8 +485,6 @@ function shouldSkipBase(content, rel = '') {
   if (rel.endsWith('/expressions/optional-chaining/optional-chain-prod-expression.js')) return 'non-string property key coercion outside current jz scope'
   // Optional call with spread argument — spread outside current jz scope here.
   if (rel.endsWith('/expressions/optional-chaining/optional-chain-prod-arguments.js')) return 'spread in call args outside current jz scope'
-  // Unicode escapes in identifier names (`obj.a`) — parser surface.
-  if (rel.endsWith('/expressions/optional-chaining/optional-chain-prod-identifiername.js')) return 'unicode escape in identifier outside current jz scope'
   // Object literal accessors (get/set) — not invoked by jz, returns the function itself.
   // Tests that depend on getter side effects (e.g. counting invocations) loop forever.
   if (/[{,]\s*(get|set)\s+\w+\s*\(/.test(codeContent)) return 'object accessor outside fixed-shape subset'
@@ -539,7 +492,6 @@ function shouldSkipBase(content, rel = '') {
   if (rel.endsWith('/statements/for-in/12.6.4-1.js')) return 'for-in enumeration uniqueness outside current jz scope'
   if (/\/statements\/for-in\/head-(let|const)-bound-names-fordecl-tdz\.js$/.test(rel)) return 'for-in TDZ outside current jz scope'
   if (rel.endsWith('/statements/for-in/head-let-fresh-binding-per-iteration.js')) return 'let-per-iteration binding outside current jz scope'
-  if (/\/statements\/for-in\/head-var-bound-names-(in-stmt|let)\.js$/.test(rel)) return 'for-in head var binding outside current jz scope'
   if (/\/statements\/for-in\/scope-(body-lex-boundary|head-lex-open)\.js$/.test(rel)) return 'for-in lexical scoping outside current jz scope'
   // for-in to populate iteration order over arrays/objects — engine-specific iteration order.
   if (/\/block-scope\/syntax\/for-in\/acquire-properties-from-(array|object)\.js$/.test(rel)) return 'for-in enumeration order outside current jz scope'
@@ -569,15 +521,8 @@ function shouldSkipBase(content, rel = '') {
   // Strict-mode AnnexB block-decl semantics.
   if (rel.endsWith('/function-code/block-decl-onlystrict.js')) return 'strict-mode block-decl AnnexB outside current jz scope'
   if (rel.endsWith('/global-code/block-decl-strict.js')) return 'strict-mode block-decl AnnexB outside current jz scope'
-  // Legacy octal numeric literals and string escape sequences.
-  if (rel.endsWith('/literals/numeric/legacy-octal-integer.js')) return 'legacy octal numeric outside current jz scope'
-  if (rel.endsWith('/literals/string/legacy-octal-escape-sequence.js')) return 'legacy octal escape outside current jz scope'
-  // Line continuation in string literals.
-  if (/\/literals\/string\/line-continuation-(double|single)\.js$/.test(rel)) return 'string line continuation parser gap'
   // Function .length reflection (rest-parameters expected count).
   if (rel.endsWith('/rest-parameters/expected-argument-count.js')) return 'function .length reflection unsupported'
-  // Line-terminator parser tests for LS/PS/BOM in string literals — parser-level edge case.
-  if (/\/line-terminators\/7\.3-(5|6|15)\.js$/.test(rel)) return 'LS/PS/BOM in string literal outside current jz scope'
   // Strict-mode reference error on undeclared assignment in directive-prologue test.
   if (/\/directive-prologue\/func-(decl|expr)-no-semi-runtime\.js$/.test(rel)) return 'strict-mode undeclared assign outside current jz scope'
   // Pre/post-increment/decrement on null member access — TypeError surface jz doesn't synthesize.
@@ -590,8 +535,6 @@ function shouldSkipBase(content, rel = '') {
   if (rel.endsWith('/expressions/void/S11.4.2_A2_T2.js')) return 'strict-mode undeclared reference outside current jz scope'
   // reserved-words tests using hasOwnProperty + dictionary keys with global names ('undefined', 'NaN', etc.).
   if (/\/reserved-words\/ident-name-(global-property|reserved-word-literal)-(memberexpr|memberexpr-str|prop-name)\.js$/.test(rel)) return 'hasOwnProperty + dictionary keys outside fixed-shape subset'
-  // Regex literal in statement list — regex outside jz scope.
-  if (/\/statementList\/block-(regexp-literal|with-statment-regexp-literal)(-flags)?\.js$/.test(rel)) return 'regexp literal outside current jz scope'
   // Compound-assignment strict-mode undeclared-reference + RHS-evaluation-order (ReferenceError before RHS eval).
   if (/\/expressions\/compound-assignment\/S11\.13\.2_A7\.\d+_T[123]\.js$/.test(rel)) return 'strict-mode undeclared reference / RHS eval order outside current jz scope'
   // Compound/logical assignment onto non-writable / accessor-without-setter properties — needs property-descriptor enforcement.
@@ -602,8 +545,6 @@ function shouldSkipBase(content, rel = '') {
   // for-in / object-spread tests that mutate descriptors via Object.defineProperty mid-iteration.
   if (rel.endsWith('/statements/for-in/order-after-define-property.js')) return 'Object.defineProperty descriptor semantics outside current jz scope'
   if (/\/expressions\/(array|new|call)\/spread-obj-skip-non-enumerable\.js$/.test(rel)) return 'non-enumerable property descriptor semantics outside current jz scope'
-  // Large Unicode identifier-start stress files — recursive parser blows the JS stack on the biggest tables.
-  if (/\/identifiers\/start-unicode-(5\.2\.0|7\.0\.0|8\.0\.0|9\.0\.0|1[0357]\.0\.0|16\.0\.0)(-escaped)?\.js$/.test(rel)) return 'large unicode identifier table parser stack outside current jz scope'
   // Runtime ReferenceError on unresolved bare identifiers — `assert.throws(ReferenceError, …undeclared…)`.
   // jz refuses to emit unresolved references at compile time, so these tests are structurally
   // unimplementable in a static-compile model.
@@ -636,10 +577,6 @@ function shouldSkipBase(content, rel = '') {
   if (rel.endsWith('/statements/for-in/resizable-buffer.js')) return 'resizable ArrayBuffer staging helper outside current jz scope'
   // Private-field-after-optional-chain class tests rely on Object reflection beyond jzify class subset.
   if (/\/(expressions|statements)\/class\/elements\/private-field-after-optional-chain\.js$/.test(rel)) return 'Object reflection in class private-field test outside current jz scope'
-  // U+2028/U+2029 between tokens — upstream subscript parser surface.
-  if (/\/line-terminators\/between-tokens-(ls|ps)\.js$/.test(rel)) return 'U+2028/U+2029 between tokens parser gap'
-  // `?.` followed by a decimal digit — optional-chain vs decimal-lookahead disambiguation parser surface.
-  if (rel.endsWith('/expressions/optional-chaining/punctuator-decimal-lookahead.js')) return 'optional-chain decimal-lookahead disambiguation parser gap'
   // Method shorthand combining a default param with the `arguments` object. jz lowers
   // `arguments` to a rest-param array, faithful for the broad subset (reads, writes,
   // `.length` — all pinned green in test/features.js), but two corners diverge:
@@ -679,7 +616,6 @@ function shouldSkipBase(content, rel = '') {
   if (/\/(expressions|statements)\/function\/arguments-with-arguments-lex\.js$/.test(rel)) return 'arguments object + lexical shadow + param default outside current jz scope'
   // Class tests: jzify lowers the desugarable subset only — skip the rest.
   if (isClassTest(rel)) {
-    if (rel.includes('/elements/wrapped-in-sc-')) return 'class in single-statement context parser gap'
     if (/\bextends\b/.test(codeContent) || /\bextends\b/.test(content)) return 'class extends/super outside jzify subset'
     // static fields/methods/blocks are lowered (post-decl closure props); only
     // shapes the collectors below can't express still skip via their own gates
@@ -738,8 +674,6 @@ function shouldSkipBase(content, rel = '') {
   if (content.includes('Test262:Async') && !isAsyncFnTest(rel)) return 'async test (outside the wired async dirs)'
   if (content.includes('propertyHelper')) return 'propertyHelper'
   if (content.includes('verifyProperty')) return 'verifyProperty'
-  // Parser gaps tracked upstream in subscript; do not count as jz runtime failures.
-  if (content.includes('\u00a0')) return 'NBSP parser gap'
   // Skip tests using undeclared globals
   // CODE only — spec-quote frontmatter says "FunctionDeclarationInstantiation"
   // etc. in nearly every generator/class test (blanket false-positive class).
@@ -768,6 +702,12 @@ try {
   console.error('Failed to import jz:', e.message)
   process.exit(1)
 }
+
+// A test is a script unless its flags say `module`, and the export the runner adds to call it makes a module of it. What
+// only a script may hold (sloppy code, `flags: [noStrict]`; `await` as a name) is asked as the script it is: it runs as
+// its module starts and passes where that comes to its end, or tells the host's `$DONE`.
+let told
+globalThis.$DONE = (e) => { told ??= e ? String(e) : '@ok' }
 
 function runTest(src, options = {}) {
   // Strip test262 harness directives and includes
@@ -799,12 +739,13 @@ function runTest(src, options = {}) {
   // Wrap bare statements into a module export for jz
   // test262 tests are typically bare scripts with assert() calls
   // We wrap them so jz can compile as a module
-  const hasExport = /export\s+(let|const|function|default)/.test(code)
+  const hasExport = options.module || /export\s+(let|const|function|default)/.test(code)
   // asyncDone: the assert harness hoists to MODULE level (nesting it inside
   // _run trips the closure-state visibility gap even at O0 — see the KNOWN
   // GAP pins); module bindings are visible inside _run either way.
   const nestedHarness = options.assertHarness && !options.asyncDone ? ASSERT_HARNESS : ''
-  if (!hasExport) {
+  if (options.sloppy) code = `${options.asyncDone ? ASYNC_TEST : ''}\n${options.assertHarness ? ASSERT_HARNESS : ''}\n${code}`
+  else if (!hasExport) {
     // Bare script — wrap in a function so jz can compile it
     code = `export let _run = () => {\n${nestedHarness}\n${code}\nreturn 1\n}`
   } else {
@@ -813,10 +754,11 @@ function runTest(src, options = {}) {
   // flags:[async] tests call $DONE(err?) — module-level shim replaces
   // doneprintHandle.js; the host polls __t262_check (each call drains the
   // module's microtask queue at the boundary; timers ride real setTimeout).
-  if (options.asyncDone) code = `${ASYNC_DONE_SHIM}\n${options.assertHarness ? ASSERT_HARNESS : ''}\n${code}`
+  if (options.asyncDone && !options.sloppy) code = `${ASYNC_DONE_SHIM}\n${options.assertHarness ? ASSERT_HARNESS : ''}\n${code}`
   code = shebang + strict + code
 
   let result
+  told = undefined
   try {
     result = jz(code, { jzify: true })
     if (!result || !result.exports) return { status: 'fail', error: 'no output' }
@@ -825,7 +767,7 @@ function runTest(src, options = {}) {
       return (async () => {
         try {
           for (let i = 0; i < 300; i++) {
-            const st = result.exports.__t262_check()
+            const st = options.sloppy ? told ?? '@pending' : result.exports.__t262_check()
             if (st !== '@pending') return st === '@ok' ? { status: 'pass' } : { status: 'fail', error: String(st).slice(0, 120) }
             await new Promise(r => setTimeout(r, 1))
           }
@@ -836,6 +778,7 @@ function runTest(src, options = {}) {
     return { status: 'pass' }
   } catch (e) {
     let msg = e.message || ''
+    if (!options.module && !options.sloppy && msg.includes('the source is a module')) return runTest(src, { ...options, sloppy: true })
     if (!msg && e instanceof WebAssembly.Exception) msg = '[wasm-exception]'
     if (!msg) msg = (typeof e === 'string' ? e : (e?.toString?.() || JSON.stringify(e) || 'unknown'))
     // A global the test reads that this realm lacks (`asyncTest` of an include
@@ -1019,7 +962,9 @@ async function runChunk(items) {
       const { status, error } = await runTest(src, {
         assertHarness: needsAssertHarness(src, rel),
         strictMode: /flags:\s*\[[^\]]*\b(onlyStrict|module)\b/.test(src),
-        asyncDone: isAsyncFnTest(rel) && /Test262:Async|\$DONE/.test(src),
+        module: /flags:\s*\[[^\]]*\bmodule\b/.test(src),
+        sloppy: /flags:\s*\[[^\]]*\bnoStrict\b/.test(src),
+        asyncDone: isAsyncFnTest(rel) && /Test262:Async|\$DONE|\basyncTest\b/.test(src),
       })
       if (status === 'skip') skipruns.push(`${rel}: ${error}`)
       if (status === 'skip' && process.env.JZ_SKIP_DEBUG && rel.includes(process.env.JZ_SKIP_DEBUG))

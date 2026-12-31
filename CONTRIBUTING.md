@@ -15,8 +15,6 @@ For coordinated changes in sibling `jz`, `watr` and `subscript` checkouts,
 test their main branches together with
 `npm install --no-save --package-lock=false --ignore-scripts ../watr ../subscript`.
 This selects the local libraries without changing the published dependency ranges.
-The parser allocation regressions require source-span parsing in subscript and
-watr's `loc: false` option.
 Before release verification, use `npm ci` to replace local links with the locked
 registry packages so local tests exercise the same dependencies as CI.
 
@@ -68,7 +66,7 @@ The one hard, mechanical rule for either dialect: **never introduce a second wri
 
 ## Architecture
 
-Current pipeline: `source → parse (subscript/jessie) → jzify (always on; the test-only `strict` option skips it) → prepare → compile → optimize → link → watr (WAT→binary)`
+Current pipeline: `source → parse (src/grammar.js, over subscript's expression core) → jzify (always on; the test-only `strict` option skips it) → prepare → compile → optimize → link → watr (WAT→binary)`
 
 **One shared optimizer, owned by watr (`~/projects/watr`).** Generic optimizer changes belong there, with tests in both projects. JZ supplies language-specific analysis, representation contracts, and lowering. The existing generic passes in `src/optimize/` are migration work: consolidate them into watr and delete JZ copies, rather than building a competing optimizer. Never patch only `node_modules`.
 

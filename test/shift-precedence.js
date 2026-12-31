@@ -1,9 +1,6 @@
-// A shift binds tighter than a comparison: `a < b >> c` is `a < (b >> c)`.
-// subscript tried the operators of a first character newest-first and committed
-// to the first whose text matched, so `>`, registered after `>>`, took the
-// first character of a shift standing right of a comparison, and the loop
-// bound `k < n >> 1` never held. subscript orders every character's operators
-// longest first since 10.8.4 (its issue 41); until then the parser entry did.
+// A shift binds tighter than a comparison: `a < b >> c` is `a < (b >> c)`. An operator is
+// read by its longest spelling: tried shorter first, `>` took the first character of a shift
+// standing right of a comparison, and the loop bound `k < n >> 1` never held.
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
 import { parse } from '../src/parse.js'

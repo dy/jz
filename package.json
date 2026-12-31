@@ -103,7 +103,7 @@
   "author": "Dmitry Iv",
   "license": "MIT",
   "dependencies": {
-    "subscript": "10.8.10",
+    "subscript": "10.9.3",
     "watr": "5.13.11"
   },
   "keywords": [
@@ -130,6 +130,7 @@
     "performance"
   ],
   "devDependencies": {
+    "acorn": "^8.18.0",
     "esbuild": "^0.28.2",
     "eslint": "^10.10.0",
     "eslint-plugin-unused-imports": "^4.4.1",

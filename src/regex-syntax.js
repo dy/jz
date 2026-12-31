@@ -1,7 +1,7 @@
 /**
  * The grammar of regular expressions (ECMA-262 22.2.1, B.1.2): what a pattern and its flags
- * may be, asked of a `new RegExp` of constants. The regular expressions' own compiler is
- * module/regex.js.
+ * may be, asked where the literal is read (tokens.js) and of a `new RegExp` of constants. The
+ * regular expressions' own compiler is module/regex.js.
  *
  * @module regex-syntax
  */

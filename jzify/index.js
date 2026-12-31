@@ -832,7 +832,7 @@ function implicitStdImports(ast) {
 
 /**
  * Transform AST in-place. Returns transformed AST.
- * @param {Array} ast - subscript/jessie parsed AST
+ * @param {Array} ast - the parser's AST
  * @param {object} [opts]
  * @param {boolean} [opts.structs=true] - lower a module-scope class to a schema
  *   and functions of the receiver (jzify/classes.js lowerStruct). The dispatch

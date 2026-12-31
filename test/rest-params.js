@@ -2,7 +2,7 @@
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
 import { onWasi } from './_matrix.js'
-import { run } from './util.js'
+import { agreeScript, run } from './util.js'
 import jz, { compile } from '../index.js'
 
 // REST PARAMS
@@ -315,12 +315,11 @@ test('jz: fixed + rest params', () => {
 // an ordinary parameter, NOT the args array. `f()` with no args ⇒ the param is
 // undefined (regression: jzify's args-object lowering used to rename the body's
 // `arguments` to the args array, so `f()` returned `[]` / typeof "object"). test262
-// language/statements/function/S13_A15_T3.
+// language/statements/function/S13_A15_T3. (A script's alone: strict code binds no `arguments`.)
 test('arguments: a param named `arguments` shadows the args object', () => {
-  is(jz(`function f(arguments){ return arguments } export const main = () => typeof f()`).exports.main(), 'undefined')
-  is(jz(`function f(arguments){ return arguments } export const main = () => f("X")`).exports.main(), 'X')
+  is(agreeScript('function f(arguments) { return arguments } return typeof f() + f("X")'), 'undefinedX')
   // still an ordinary param alongside others
-  is(jz(`function f(a, arguments){ return a + arguments } export const main = () => (f(2, 3))|0`).exports.main(), 5)
+  is(agreeScript('function f(a, arguments) { return a + arguments } return f(2, 3)'), '5')
   // default that references the shadowing param resolves to the param, not an args array
-  is(jz(`function f(arguments = 7){ return arguments } export const main = () => (f())|0`).exports.main(), 7)
+  is(agreeScript('function f(arguments = 7) { return arguments } return f()'), '7')
 })

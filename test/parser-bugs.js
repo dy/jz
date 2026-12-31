@@ -1,9 +1,10 @@
+import { execFileSync } from 'node:child_process'
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
 import { isDestructurePat } from '../jzify/hoist-vars.js'
 import { parse } from '../src/parse.js'
-import { levels } from './_matrix.js'
-import { jz, compile, oracle } from './util.js'
+import { levels, onKernel } from './_matrix.js'
+import { agreeScript, jz, compile, oracle } from './util.js'
 
 test('line comments stop at every line terminator without rewriting literal text', () => {
     for (const newline of ['\n', '\r', '\r\n', '\u2028', '\u2029']) {
@@ -91,9 +92,9 @@ test('bracketless nested conditionals with trailing statements', () => {
 
 // valid-jz = valid-JS guards (re-audit pass 4)
 
-const rejects = (src, match) => {
+const rejects = (src, match, opts) => {
     let err
-    try { compile(src) } catch (e) { err = e }
+    try { compile(src, opts) } catch (e) { err = e }
     ok(err, `should reject: ${src}`)
     if (match) ok(err.message.includes(match), `error should mention '${match}': ${err && err.message}`)
 }
@@ -117,7 +118,7 @@ test('?? mixed with ||/&& without parens rejected (PARSE-4, ES2020)', () => {
 })
 
 test('early errors: scopes, parameters, targets, and control flow reject before jzify', () => {
-    rejects('let x; let x;', 'duplicate lexical')
+    rejects('let x; let x;', 'duplicate declaration')
     rejects(`'use strict'; function f(a, a) {}`, 'duplicate parameter')
     rejects('const f = ([a]) => { "use strict"; return a }', 'non-simple')
     rejects('1 = 2', 'assignment target')
@@ -186,7 +187,7 @@ test('early errors: method formals, private pairs and restricted async grammar',
     ]) ok(Array.isArray(parse(src)), `valid counterpart: ${src}`)
 })
 
-test('early errors: nested spread commas do not masquerade as a trailing rest parameter', () => {
+test('early errors: a rest is the last of its list, a spread any of its own', () => {
     is(jz('export let f = (x = [...[]]) => x.length').exports.f(), 0,
       'empty spread without a trailing comma stays valid')
     is(jz('export let f = (x = [...[],]) => x.length').exports.f(), 0,
@@ -207,25 +208,20 @@ test('early errors: nested spread commas do not masquerade as a trailing rest pa
       'call spread with a trailing comma stays valid')
     is(jz("const base=['for']; export let f=(types=[...base,'switch','switch_typeswitch'])=>types.join(',')").exports.f(),
       'for,switch,switch_typeswitch', 'Porffor default-parameter shape keeps all elements in order')
-    rejects('export let f = (...x,) => x.length', 'rest parameter')
-    rejects('export let f = ([...x,]) => x.length', 'rest parameter')
-    rejects('export let f = ({...x,}) => x', 'rest parameter')
-    // JZ cannot preserve this computed binding key yet. Keep it on the reject
-    // side of correct-or-reject instead of exposing an accepted undefined.
-    rejects('export let f = ({[([...[],]).length]: x}) => x', 'rest parameter')
-    // A call-spread trailing comma followed by a newline block is valid JS, but
-    // the source-only rest validator cannot distinguish that boundary yet.
-    // Keep it as a clean rejection until the parser retains the needed context.
-    rejects(`let n = (...x) => x.length
-      export let f = () => { n(...[],)\n{}\nreturn 1 }`, 'rest parameter')
+    is(jz('export let f = ({[([...[],]).length]: x}) => x').exports.f([7]), 7, "a pattern's computed key is an expression")
+    is(jz('let n = (...x) => x.length; export let f = () => { n(...[],)\n{}\nreturn 1 }').exports.f(), 1, 'a block behind a call')
+    rejects('export let f = (...x,) => x.length', 'rest element must be last')
+    rejects('export let f = ([...x,]) => x.length', 'rest element must be last')
+    rejects('export let f = ({...x,}) => x', 'rest element must be last')
+    rejects('export let f = function (...x,) { return x.length }', 'rest parameter must be last')
 })
 
-test('early errors: erased lexical spellings are validated from source text', () => {
+test('early errors: what a literal is spelled with', () => {
     rejects('export let f = () => 1__0', 'separator')
     rejects('export let f = () => 01n', 'leading zero')
     rejects('export let f = () => /a/gg', 'duplicate regular expression flag')
     rejects('export let f = () => /(?<x>a)(?<x>b)/', 'duplicate regular expression group')
-    rejects('export let f = () => `\\xZ`', 'template escape')
+    rejects('export let f = () => `\\xZ`', 'hexadecimal escape in a template')
     rejects('export let f = a => a?.x`tag`', 'optional chain')
     is(jz('export let f = () => 1_000 + 0xFF').exports.f(), 1255)
     is(jz('export let f = () => `line 1\nline 2`.length').exports.f(), 13)
@@ -233,9 +229,10 @@ test('early errors: erased lexical spellings are validated from source text', ()
 
 test('always-reserved `const` rejected as a binding name (PARSE-6)', () => {
     rejects('export let f = () => { let const = 5; return const }', 'reserved')
-    // `let` remains valid as a sloppy IdentifierReference (`for (let in o)`),
-    // but it is never a legal LexicalBinding name.
-    rejects('export let f = () => { let let = 5; return let }', 'lexical')
+    // `let` is a name in sloppy code alone (`for (let in o)`), and no lexical declaration's there
+    rejects('export let f = () => { let let = 5; return let }', 'strict mode')
+    rejects('let let = 5', "'let' cannot be a lexical binding")
+    ok(Array.isArray(parse('var let = 5; for (let in {}) ;')), 'a sloppy name')
     // `const` stays usable as a property name; normal let/const declarations unaffected.
     is(jz('export let f = () => { let o = { const: 7 }; return o.const }').exports.f(), 7)
     is(jz('export let f = () => { let x = 5; const y = 7; return x + y }').exports.f(), 12)
@@ -549,19 +546,15 @@ test('pointer-ABI params: body-reassigned params stay boxed (reassigned-param ki
     for (const optimize of levels(false, true)) is(jz(src2, { optimize }).exports.f(), 42)
 })
 
-// test262 negative-parse residual closures (fix/parser-residuals)
-// Each rejects() pins a family the accepted-negative ledger (test262-neg-
-// accepts.json) used to carry; each is paired with a positive twin proving
-// the nearby VALID construct still compiles — the exact-set ledger's own
-// guard against a rule that's merely narrow instead of sound.
+// What the grammar refuses, each beside a neighbour it takes (the whole of it, asked of another parser: test/grammar-population.js)
 
-test('using declaration: var/using name conflict at the same scope (using-declaration-context)', () => {
-    rejects(`export let f = () => { { using x = null; var x; return x } }`, 'conflicts with var')
+test('using declaration: a var of the name in its scope', () => {
+    rejects(`export let f = () => { { using x = null; var x; return x } }`, 'duplicate declaration')
     is(jz('export let f = () => { using x = null; return 1 }').exports.f(), 1)
     is(jz('export let f = () => { using x = null, y = null; return 1 }').exports.f(), 1)
 })
 
-test('for-of: unparenthesized comma expression as the iterated source (other-jessie-context-loss)', () => {
+test('for-of: unparenthesized comma expression as the iterated source', () => {
     // for-of's source is an AssignmentExpression (no bare `,`); for-in's is a
     // full Expression, where a top-level comma is legal — the two must not
     // share one check.
@@ -575,7 +568,6 @@ test('for-of: unparenthesized comma expression as the iterated source (other-jes
 // A for head's own `in` and `of` bind below every other operator (14.7.5: the source of a for-in is an Expression, of a
 // for-of an AssignmentExpression), a relation's `in` where it always did; a case's selector is an Expression (14.12), its
 // commas in it; and any code unit but a backslash, a backtick or a `$` ahead of a brace is a template's text (12.9.6).
-// subscript 10.8.10 reads each of them, which jz refused before.
 test('for heads, case selectors and templates: the grammar\'s whole operand', () => {
     const src = `
       export let chosen = () => { const o = { a: { b: 1 } }; let s = ''; for (const k in 'a' in o ? o.a : o) s += k; return s }
@@ -591,112 +583,56 @@ test('for heads, case selectors and templates: the grammar\'s whole operand', ()
         for (const name of ['chosen', 'related', 'sequence', 'within', 'named', 'nul']) is(got[name](), want[name](), `${name} at ${optimize}`)
         for (const x of [1, 2, 3]) is(got.selected(x), want.selected(x), `selected(${x}) at ${optimize}`)
     }
-    for (const head of ['var x in y;', 'let x in y;', 'if (y) var x in y;', 'for (;;) var x in y;']) rejects(`export let f = (y) => { ${head} return 1 }`, "for-in head's")
-    rejects('export let f = (y) => { for (using x = null of y) return 1 }', 'must bind one identifier')
+    for (const head of ['var x in y;', 'let x in y;', 'if (y) var x in y;', 'for (;;) var x in y;']) rejects(`export let f = (y) => { ${head} return 1 }`, 'Expected ;')
+    rejects('export let f = (y) => { for (using x = null of y) return 1 }', 'one uninitialized binding')
 })
 
-test('sole-statement position excludes Declaration, except a safe let-ASI escape hatch (asi-and-line-terminator-context)', () => {
-    // if/while/do/for bodies and label targets fill Statement, which excludes
-    // Declaration outright — `const`/`class` have no other parse (both are
-    // unconditionally reserved words), but bare `let` is a valid sloppy
-    // IdentifierReference, so `let` followed by a genuine LineTerminator can
-    // ASI-split into a reference statement plus a separate one — EXCEPT
-    // `let [`, which ExpressionStatement's own grammar excludes
-    // unconditionally (no "[no LineTerminator here]" on it), so it has no
-    // fallback parse regardless of what follows.
+test("a declaration is no loop's or arm's body", () => {
+    // (14.5: `let [` begins no expression statement, whatever line the bracket stands on)
     rejects('export let f = () => { if (true) let\n[x] = 0; return 1 }', 'block in statement position')
     rejects('export let f = () => { while (false) let\n[x] = 0; return 1 }', 'block in statement position')
     rejects('let g = () => { do\n  let\n  [x] = 0\nwhile (false) }', 'block in statement position')
     rejects('export let f = () => { for (;false;) let\n[x] = 0; return 1 }', 'block in statement position')
     rejects('export let f = () => { if (true) const x = 1; return 1 }', 'block in statement position')
     rejects('export let f = () => { if (true) class C {}; return 1 }', 'block in statement position')
-    // valid neighbours: braced declarations, and the let-as-bare-identifier
-    // ASI escape hatch (jz's own parser folds these into one 'let' AST node
-    // spanning the newline rather than truly ASI-splitting them, so this
-    // pins "must stay accepted", not "parses with let-as-identifier semantics").
     is(jz('export let f = () => { if (true) { let x = 1; return x } return 0 }').exports.f(), 1)
+    is(JSON.stringify(parse('if (a) let\nx = 1')), '[";",["if","a","let"],["=","x",[null,1]]]', 'sloppy code: the name `let`, and a statement')
 })
 
-test('object literal item shape: allowlist, not a blocklist (other-jessie-context-loss)', () => {
-    // A bare object-literal item is only ever key:value/method, spread, or a
-    // getter/setter (rejected downstream by prepare/index.js with its own
-    // message) — any other node shape has no valid meaning here.
-    rejects('export let f = () => { let o = {[0]}; return 1 }', 'shorthand/initialized')
-    rejects('export let f = () => { let x = 1; for (x in {y;}) return x; return 0 }', 'shorthand/initialized')
-    // import/export specifier lists reuse the same '{}' tag with an `as`
-    // rename shape that must NOT be run through the object-literal check.
+test('what stands between the braces of an object literal', () => {
+    rejects('export let f = () => { let o = {[0]}; return 1 }', "':' expected")
+    rejects('export let f = () => { let x = 1; for (x in {y;}) return x; return 0 }', "'}' expected")
     is(jz("import { a as b } from './m.js'\nexport let f = () => b", {
       modules: { './m.js': 'export let a = 42' } }).exports.f(), 42)
     is(jz('export let f = () => { let x = 5; return { x, y: 2 }.x + { x, y: 2 }.y }').exports.f(), 7)
 })
 
-test('computed member-access target inside a destructuring pattern validates its key (destructuring-cover-grammar)', () => {
-    // `receiver[key]` (arity 3) shares the raw '[]' tag with a single-element
-    // array pattern (arity 2) — patternItems must not conflate them (an
-    // earlier attempt infinite-looped: unwrapping an arity-3 node returned
-    // itself as its own "one item").
-    rejects("'use strict'; export let f = () => { let x = {}; [x[yield]] = [1]; return 1 }", 'identifier reference')
-    rejects("'use strict'; export let f = () => { let x = {}; for ([x[yield]] in [[]]) return 1; return 0 }", 'identifier reference')
-    // valid neighbours: plain computed-member destructuring targets, and a
-    // real yield-expression key inside an actual generator (never ambiguous
-    // with an identifier reference there, so it must stay accepted — parses
-    // clean here; running it is generators.js/destruct.js's job, not this
-    // early-error pin's).
-    ok(compile('export let f = () => { let s = new Float64Array(4); [s[1]] = [4]; return s[1] }') instanceof Uint8Array,
-      'a plain computed-member destructuring target still compiles (parses clean; codegen for this exact combination is a separate, pre-existing concern outside this early-error pin)')
+test("a pattern's computed member target holds an expression", () => {
+    rejects("'use strict'; export let f = () => { let x = {}; [x[yield]] = [1]; return 1 }", 'strict code has no name of it')
+    rejects("'use strict'; export let f = () => { let x = {}; for ([x[yield]] in [[]]) return 1; return 0 }", 'strict code has no name of it')
+    is(jz('export let f = () => { let s = new Float64Array(4); [s[1]] = [4]; return s[1] }').exports.f(), 4)
     is(jz('export let f = () => { let a, b; [a, b] = [1, 2]; return a * 10 + b }').exports.f(), 12)
-    // jzify's generator lowering doesn't yet reach yield inside an
-    // assignment RHS ('yield inside `=` is not supported yet', a separate
-    // pre-existing limitation) — parse() is the layer this fix touches, so
-    // pin at that layer rather than through the full compile() pipeline.
-    ok(Array.isArray(parse("'use strict'; function* g() { let x = {}; [x[yield]] = [1] }")),
-      'a real yield-expression key inside a generator is not an identifier-reference violation')
+    ok(Array.isArray(parse("'use strict'; function* g() { let x = {}; [x[yield]] = [1] }")), 'a generator yields there')
 })
 
-test('anonymous function expression cannot lead a statement or export default (other-jessie-context-loss / module-goal-and-export-context)', () => {
-    // ExpressionStatement's grammar excludes a leading `function` token by
-    // lookahead — `function(){}()`/`function(){}.m()` at statement start can
-    // ONLY be FunctionDeclaration, which requires a name; an anonymous one
-    // has no fallback to the AssignmentExpression reading regardless of what
-    // a call/member/tag chain does with the result afterward. export
-    // default's own AssignmentExpression alternative carries the identical
-    // lookahead exclusion.
-    rejects('function(){}();', 'statement')
-    rejects('function(){}.call();', 'statement')
+test('a statement that begins with `function` is a declaration, and has a name', () => {
+    rejects('function(){}();', 'a name expected')
+    rejects('function(){}.call();', 'a name expected')
     // (`export default function () {}` is a declaration: the `()` after it is the next statement, an empty one)
     rejects('export default function() {}();', 'parentheses')
     rejects('export default function* () {}();', 'parentheses')
-    // valid neighbours: parenthesizing escapes the lookahead entirely, and a
-    // NAMED function has a legal FunctionDeclaration parse even though
-    // jessie's own AST merges it with the following chain regardless
-    // (confirmed live) — so only the anonymous case is rejected.
     is(jz('export let f = () => (function(){ return 5 })()').exports.f(), 5)
-    ok(compile('function fn() {}[];') instanceof Uint8Array, 'a named function followed by a chain keeps its pre-existing (if odd) parse')
+    is(JSON.stringify(parse('function fn() {}[];')), '[";",["function","fn",null,null],["[]",null]]', 'and what follows it is another statement')
 })
 
-test('a bare `*` class-body element is never valid (class-element-token-boundaries)', () => {
-    // A generator-method/constructor's `*` marker is only ever valid
-    // attached to a following name in the SAME class element; jessie's
-    // class-body parser instead splits `* constructor(){}`/`static *
-    // prototype(){}` into a spurious bare-`*` (optionally `static`-prefixed)
-    // element plus an unmarked method, losing the '*' attachment — no valid
-    // PropertyName spells as a bare `*`, so this shape is always invalid,
-    // regardless of the (also-lost) 'static'/generator-ness it obscures.
-    rejects('class C {\n  * constructor() {}\n}', 'class body')
-    rejects('class C {\n  static * prototype() {}\n}', 'class body')
-    // real generator/static-generator methods (name unrelated to '*'/
-    // 'constructor'/'prototype') still compile — generator *runtime*
-    // semantics (the method returns an iterator, not a synchronous result)
-    // are generators.js's concern, not this early-error pin's.
+test("a class member's star belongs to the name behind it", () => {
+    rejects('class C {\n  * constructor() {}\n}', 'class constructor cannot be')
+    rejects('class C {\n  static * prototype() {}\n}', "cannot be named 'prototype'")
     ok(compile('class C {\n  *m() {}\n}') instanceof Uint8Array)
     ok(compile('class C {\n  static *m() {}\n}') instanceof Uint8Array)
 })
 
-test('arrow function: no line terminator between ArrowParameters and => (asi-and-line-terminator-context)', () => {
-    // ArrowFunction's own grammar carries a "[no LineTerminator here]"
-    // between ArrowParameters and `=>` with no ASI fallback (nothing valid
-    // can follow a bare ArrowParameters list as a separate statement) —
-    // jessie does not enforce it at all.
+test('arrow function: no line terminator between ArrowParameters and =>', () => {
     rejects('var af = x\n=> x;', 'arrow function')
     rejects('var af = ()\n=> {};', 'arrow function')
     rejects('var af = (x, y)\n=> x + y;', 'arrow function')
@@ -705,41 +641,22 @@ test('arrow function: no line terminator between ArrowParameters and => (asi-and
     is(jz('export let f = (\n  x,\n  y\n) => x + y').exports.f(1, 2), 3)
 })
 
-test("a GeneratorDeclaration's own name inherits the ENCLOSING scope's generator-ness, not its own (async-generator-and-parameter-context)", () => {
-    // GeneratorExpression's BindingIdentifier is parameterized [+Yield]
-    // unconditionally (its own generator-ness); GeneratorDeclaration's
-    // instead inherits the enclosing scope's [Yield] — `function*
-    // yield(){}` as a plain top-level declaration is fine outside a
-    // generator (matches test262's own positive corpus), forbidden nested
-    // inside one, while the expression form is always forbidden.
-    rejects('var g = function* yield() {};', 'bound')
-    rejects('function* outer() { function* yield(){} }', 'bound')
-    is(jz('function* yield() { return 1 }\nexport let f = () => 1').exports.f(), 1)
-    is(jz('function outer() { function* yield(){ return 1 } return 1 }\nexport let f = () => outer()').exports.f(), 1)
+test("a generator expression's name stands in it, a declaration's around it", () => {
+    rejects('var g = function* yield() {};', 'identifier reference')
+    rejects('function* outer() { function* yield(){} }', 'identifier reference')
+    ok(Array.isArray(parse('function* yield() { return 1 }')), 'sloppy code')
+    ok(Array.isArray(parse('function outer() { function* yield(){ return 1 } return 1 }')), 'and a plain function there')
 })
 
-test('escaped reserved word cannot be a bare identifier reference used as a whole statement (other-jessie-context-loss)', () => {
-    // walk()'s per-child loop validates escaped-reserved-word identifiers
-    // that are CHILDREN of some parent node, but a lone identifier used as
-    // an entire statement (`f\u{61}lse;`) IS the node, not a listed child —
-    // that call site the per-child loop covers never sees it.
+test('a reserved word spelled with an escape names nothing', () => {
     rejects('export let f = () => { f\\u{61}lse; return 1 }', 'escaped reserved word')
     rejects('export let f = () => { tru\\u{65}; return 1 }', 'escaped reserved word')
     rejects('export let f = () => { n\\u{75}ll; return 1 }', 'escaped reserved word')
     is(jz('export let f = () => { let x = 5; x; return x }').exports.f(), 5)
-    is(jz('export let f = () => { let o = { a: 1 }; for (let in o) { } return 1 }').exports.f(), 1)
+    is(jz('export let f = () => { let o = { f\\u{61}lse: 3 }; return o.fals\\u0065 }').exports.f(), 3, 'a property may be so spelled')
 })
 
-test('lexical-risk pre-filter reaches unterminated comments, dot-adjacent separators, and raw newlines in quotes (other-jessie-context-loss / nested-strict-legacy-escape)', () => {
-    // Three independent gaps in sourceHasLexicalRisk's fast pre-filter, each
-    // starving validateLexicalSource's (already-correct) scanner of a reason
-    // to run: an unterminated block comment anywhere in the source
-    // (`src.includes('/*')`); a numeric separator directly after the decimal
-    // point (`10._1` — the existing digit-before-underscore pattern never
-    // anchors on a DOT before the underscore); and a raw LineTerminator inside
-    // a single/double-quoted string (hasNewlineInQuote, a tight quote-tracking
-    // scan — anchoring only on "quote+newline+quote" would false-positive on
-    // any file with 2+ same-line-separated strings).
+test('an unclosed comment, a separator beside a point, a line that ends in quotes', () => {
     rejects('export let f = () => 1;\n/*unterminated', 'unterminated block comment')
     rejects('export let f = () => 10._1', 'separator')
     rejects('export let f = () => 10._', 'separator')
@@ -750,31 +667,24 @@ test('lexical-risk pre-filter reaches unterminated comments, dot-adjacent separa
     is(jz('export let f = () => "a" + "b"').exports.f(), 'ab')
 })
 
-test('yield/await as a binding name admits no trailing operand (nested-strict-legacy-escape sibling / async-generator-and-parameter-context)', () => {
-    // `let yield;`/`let await;` tokenize with a null operand (a bare binding
-    // name); a real trailing expression (`let\nawait 0;`) means the source
-    // held a unary yield/await-EXPRESSION, which is never a valid pattern —
-    // validatePatternTree's yield/await arm only ever checked the binding-
-    // name legality, never whether a second token had actually arrived.
-    rejects('function f() {\n  let\n  yield 0\n}', 'binding position')
-    rejects('function f() {\n  let\n  await 0\n}', 'binding position')
-    is(jz('export let f = () => { let yield; return 5 }').exports.f(), 5)
-    is(jz('export let f = () => { let await; return 6 }').exports.f(), 6)
+test('`yield` and `await` as names are no operators', () => {
+    rejects('function f() {\n  let\n  yield 0\n}', 'Expected ;')
+    rejects('function f() {\n  let\n  await 0\n}', 'Expected ;')
+    ok(Array.isArray(parse('function f() { let yield; return 5 }')), 'sloppy code')
+    ok(Array.isArray(parse('function f() { let await; return 6 }')), 'a script')
+    rejects('export let f = () => { let await; return 6 }', 'the source is a module')
 })
 
-test('expression-only grammar slots retain their statement/list context (destructuring-cover-grammar / asi / other-jessie-context-loss)', () => {
-    // Jessie reuses the same nodes for parenthesized statement lists and
-    // expressions, array elisions and argument lists, and object literals and
-    // statement-leading blocks.
-    rejects('f(1,,2)', 'arguments')
-    rejects('if (false) f(,1)', 'arguments')
-    rejects('(debugger)', 'statement')
-    rejects('if (false) (debugger)', 'statement')
-    rejects('({};) * 1', 'parenthesized expression')
-    rejects('{} * 1', 'block statement')
-    rejects('{} = 1', 'block statement')
-    rejects('() => {} = 1', 'arrow function block')
-    rejects('let f = () => {} * 1', 'arrow function block')
+test('an argument, an element, what parentheses hold: expressions', () => {
+    rejects('f(1,,2)', 'an expression expected')
+    rejects('if (false) f(,1)', 'an expression expected')
+    rejects('(debugger)', "reserved word 'debugger'")
+    rejects('if (false) (debugger)', "reserved word 'debugger'")
+    rejects('({};) * 1', "')' expected")
+    rejects('{} * 1', 'an expression expected')
+    rejects('{} = 1', 'an expression expected')
+    rejects('() => {} = 1', 'Expected ;')
+    rejects('let f = () => {} * 1', 'Expected ;')
 
     is(jz('export let f = () => { let g = (a) => a; return g(7,) }').exports.f(), 7)
     is(jz('export let f = () => [1,,3].length').exports.f(), 3)
@@ -786,21 +696,21 @@ test('expression-only grammar slots retain their statement/list context (destruc
     ok(Array.isArray(parse('for (let i = 0; i < 1; i++) { ; }')), 'semicolons remain valid in control parens and blocks')
 })
 
-test('for headers keep classic clauses separate from for-in/of heads (asi-and-line-terminator-context / other-jessie-context-loss)', () => {
-    // Newlines never replace either of a classic for header's two semicolons.
-    rejects('for () {}', 'semicolons')
-    rejects('for (false\n;\n) {}', 'semicolons')
+test("a for's head: three clauses and two semicolons, or a target and what it walks", () => {
+    // (a line's end stands for neither semicolon)
+    rejects('for () {}', 'an expression expected')
+    rejects('for (false\n;\n) {}', 'an expression expected')
     rejects('for (false\nfalse\nfalse) {}', 'semicolons')
     rejects('export let f = () => { for (let x = 3 in {}) {} }', 'uninitialized binding')
     rejects('export let f = () => { for (let x, y = 4 in {}) {} }', 'uninitialized binding')
     rejects("'use strict'; let o = {}; for (let in o) {}", 'strict mode')
-    rejects('for (true ? 0 : 0 in {}; false; ) ;', 'classic for initializer')
-    rejects('export let f = () => { for (let i = 0; i < 1; { i++; }) {} }', 'object literal')
-    rejects('export let f = () => { for ({ let i = 0; } i < 1; i++) {} }', 'object literal')
+    rejects('for (true ? 0 : 0 in {}; false; ) ;', 'invalid assignment target')
+    rejects('export let f = () => { for (let i = 0; i < 1; { i++; }) {} }', "'}' expected")
+    rejects('for ({ let i = 0; } i < 1; i++) {}', "'}' expected")
 
     is(jz('export let f = () => { let n = 0; for (let i = 0; i < 4; i++) n += i; return n }').exports.f(), 6)
     is(jz('export let f = () => { let n = 0; for (;;) { n++; break } return n }').exports.f(), 1)
-    is(jz('export let f = () => { let o = { a: 1 }; for (let in o) { } return 1 }').exports.f(), 1)
+    ok(Array.isArray(parse('var o = { a: 1 }; for (let in o) { }')), "sloppy code's name `let`")
     is(jz('export let f = () => { let n = 0; for (const x of [2,3]) n += x; return n }').exports.f(), 5)
     ok(Array.isArray(parse("for (let seen = ('x' in {x:1}); !seen; ) {}")),
       'parenthesized in remains a valid classic-for initializer')
@@ -812,11 +722,11 @@ test('for headers keep classic clauses separate from for-in/of heads (asi-and-li
       'strict for-in remains valid with an ordinary assignment target')
 })
 
-test('restricted statement boundaries honor ASI and every line terminator (asi-and-line-terminator-context)', () => {
+test('where a line may end, by every line terminator', () => {
     rejects('export let f = () => { let x = 0; if (false) { x\n++ } return x }', 'without an operand')
     rejects('let x = 0; x\n--', 'without an operand')
     rejects('let x = 0; x /*\n*/ ++;', 'without an operand')
-    rejects('do {};\nwhile (false)', 'between a do body and while')
+    rejects('do {};\nwhile (false)', '`while` expected')
     rejects('//\rthis text is not one expression', 'this')
 
     is(jz('export let f = () => { let x = 0; x++; return x }').exports.f(), 1)
@@ -831,7 +741,7 @@ test('restricted statement boundaries honor ASI and every line terminator (asi-a
 
 // Two statements on one line need `;` between them unless the first ended in a
 // block of its own (§12.10).
-test('statements on one line need a separator (asi-and-line-terminator-context)', () => {
+test('statements on one line need a separator', () => {
     for (const src of [
         'export let a = () => {}export let b = 2',
         'export let a = () => { f(1) } export let b = 2',
@@ -872,7 +782,7 @@ test('statements on one line need a separator (asi-and-line-terminator-context)'
 
 // A postfix `++` takes no line break before it: `x`, a line break, `++y` is
 // `x; ++y`, and a statement that ends in `}` is followed by a prefix `++`.
-test('an update after a line break or a block is a prefix one (asi-and-line-terminator-context)', () => {
+test('an update after a line break or a block is a prefix one', () => {
     is(jz('export let f = () => {\n  let x = 1, y = 1\n  x\n  ++y\n  return x * 10 + y\n}').exports.f(), 12)
     is(jz('export let f = () => {\n  let x = 1, y = 1\n  x\n  --y\n  return x * 10 + y\n}').exports.f(), 10)
     is(jz('export let f = (c) => {\n  let n = 0\n  if (c) {} ++n\n  switch (c) {} ++n\n  return n\n}').exports.f(1), 2)
@@ -885,7 +795,7 @@ test('an update after a line break or a block is a prefix one (asi-and-line-term
 // declaration followed by the function it calls where it is written. So after a class, an async
 // function, an export, a case's declaration; and a statement that ended (`if (c) { … }`) took the sign
 // on the next line as its own (`(if …) - y`).
-test('a declaration ends at its body, and a statement that ended takes no sign (asi-and-line-terminator-context)', () => {
+test('a declaration ends at its body, and a statement that ended takes no sign', () => {
     const tree = (src) => JSON.stringify(parse(src), (k, v) => v === undefined ? null : v)
     for (const [src, want] of [
         ['function f() {}\n(g)(1)', '[";",["function","f",null,null],["()",["()","g"],[null,1]]]'],
@@ -939,16 +849,12 @@ test('a declaration ends at its body, and a statement that ended takes no sign (
     rejects('let x = 1; x = ()', 'parentheses')
     rejects('let f = (a) => a; f(())', 'parentheses')
     rejects('function* g() { let x = yield() }', 'parentheses')
-    // (outside a generator `yield()` calls a function so named, which strict code may not name: refused as it was)
-    rejects('let x = yield()', 'yield outside a generator')
+    // (outside a generator `yield()` calls a function so named, in sloppy code alone: jz compiles no such name)
+    rejects('let x = yield()', '`yield` not supported')
     ok(Array.isArray(parse('let f = () => 1, g = async () => 2')), 'an arrow\'s empty parameter list')
 })
 
-// The ASI layer's flags outlived the tokens they were raised for: an empty
-// statement's `;` and line break ended the next statement's operand (`return 1`
-// returned nothing), and a line break kept a tag on a later line from its
-// template.
-test('an empty statement, a tagged template and a label end where they are written (asi-and-line-terminator-context)', () => {
+test('an empty statement, a tagged template and a label end where they are written', () => {
     is(jz('export let f = () => {\n  ;\n  return 1\n}').exports.f(), 1)
     is(jz('export let f = () => {\n  ;;\n  return 2\n}').exports.f(), 2)
     is(jz('let n = 0\nfunction t() { n++; return n }\n\nt``;\nexport let f = () => n').exports.f(), 1)
@@ -957,9 +863,9 @@ test('an empty statement, a tagged template and a label end where they are writt
     ok(Array.isArray(parse('let o = { var: 1, return: 2, x: c ? d : e }')), 'a keyword-named property is no label')
 })
 
-test('adjacent string literals require a real statement boundary (other-jessie-context-loss)', () => {
-    rejects("0;\nvar s = '''';", 'adjacent string literals')
-    rejects('0;\nvar s = """";', 'adjacent string literals')
+test('two strings side by side are two statements', () => {
+    rejects("0;\nvar s = '''';", 'Expected ;')
+    rejects('0;\nvar s = """";', 'Expected ;')
     rejects("if (false) { let s = ''/*same line*/''; }")
 
     is(jz("export let f = () => ''").exports.f(), '')
@@ -969,11 +875,11 @@ test('adjacent string literals require a real statement boundary (other-jessie-c
     ok(Array.isArray(parse("{ 'a'; } { 'b'; }")), 'sibling block scopes keep independent string statements')
 })
 
-test('async contextual keywords retain arrow/method line boundaries (async-generator-and-parameter-context / other-jessie-context-loss)', () => {
-    rejects('async\n(x) => x', 'async')
-    rejects('if (false) { let f = async /*\n*/ () => 1 }', 'async')
+test('`async` and what it makes async stand on one line', () => {
+    rejects('async\n(x) => x', 'arrow parameters')
+    rejects('if (false) { let f = async /*\n*/ () => 1 }', 'arrow parameters')
     rejects('\\u0061sync () => {}', 'arrow parameters')
-    rejects('({ async\nmethod() {} })', 'async')
+    rejects('({ async\nmethod() {} })', "'}' expected")
 
     ok(compile('export let f = async (x) => x + 1') instanceof Uint8Array,
       'same-line async arrow parameters still compile')
@@ -986,7 +892,7 @@ test('async contextual keywords retain arrow/method line boundaries (async-gener
       'a leading block and following zero-param arrow remain separate valid statements')
 })
 
-test('class element modifiers and field boundaries survive jessie splitting (class-element-token-boundaries)', () => {
+test("a class member's modifiers, and where a field ends", () => {
     rejects('class C {\n static async m() { var await; }\n}', 'await')
     rejects('class C {\n static async #m() { var \\u0061wait; }\n}', 'await')
     rejects('class C {\n static async prototype() {}\n}', 'prototype')
@@ -1013,7 +919,7 @@ test('class element modifiers and field boundaries survive jessie splitting (cla
       'sibling class scopes do not share field-boundary state')
 })
 
-test('rest trailing commas depend on assignment-pattern context (destructuring-cover-grammar)', () => {
+test("a comma behind a rest, in a pattern and in a literal", () => {
     rejects('0, [...x,] = []', 'trailing comma')
     rejects('0, {...x,} = {}', 'trailing comma')
     rejects('for ([...x,] in [[]]) ;', 'trailing comma')
@@ -1028,12 +934,12 @@ test('rest trailing commas depend on assignment-pattern context (destructuring-c
       'sibling block scopes keep pattern and literal contexts independent')
 })
 
-test('semicolon-sensitive export forms cannot absorb a same-line literal sibling (module-goal-and-export-context)', () => {
-    rejects('0;\nexport default null null;', 'export declaration')
-    rejects("0;\nexport * from 'x' null;", 'export declaration')
-    rejects("0;\nexport * as ns from 'x' null;", 'export declaration')
-    rejects("0;\nexport {} from 'x' null;", 'export declaration')
-    rejects('0;\nexport {} null;', 'export declaration')
+test('an export ends as a statement does', () => {
+    rejects('0;\nexport default null null;', 'Expected ;')
+    rejects("0;\nexport * from 'x' null;", 'Expected ;')
+    rejects("0;\nexport * as ns from 'x' null;", 'Expected ;')
+    rejects("0;\nexport {} from 'x' null;", 'Expected ;')
+    rejects('0;\nexport {} null;', 'Expected ;')
 
     ok(Array.isArray(parse('export default null; null;')), 'an explicit semicolon separates export-default expression')
     ok(Array.isArray(parse('export default null\nnull;')), 'a LineTerminator supplies export-default ASI')
@@ -1045,7 +951,7 @@ test('semicolon-sensitive export forms cannot absorb a same-line literal sibling
       'exported class declarations keep their declaration boundary')
 })
 
-test('an own strict directive validates every raw string in its Directive Prologue (nested-strict-legacy-escape)', () => {
+test('a strict directive holds for the strings ahead of it', () => {
     rejects('function f() { "\\1"; "use strict"; }', 'legacy escape')
     rejects('(function() { "\\052"; "use strict"; });', 'legacy escape')
     rejects('function f() { "use strict"; "\\8"; }', 'legacy escape')
@@ -1069,7 +975,7 @@ test('explicit sourceType preserves Script and Module parse-goal early errors', 
     }
 
     rejectsGoal('export default null', 'script', 'sourceType: module')
-    rejectsGoal('var f; function f() {}', 'module', 'module top level')
+    rejectsGoal('var f; function f() {}', 'module', 'duplicate declaration')
     rejectsGoal('var await;', 'module', 'await')
     rejectsGoal('class await {}', 'module', 'await')
     ok(compile('export let f = () => 1', { sourceType: 'jz' }) instanceof Uint8Array,
@@ -1081,8 +987,8 @@ test('explicit sourceType preserves Script and Module parse-goal early errors', 
 test('else boundaries distinguish ASI, empty statements, and IdentifierName properties', () => {
     for (const gap of ['\n', '\r', '\u2028', '\u2029', '\n/* comment */ '])
       rejects(`if (false)${gap}else {}`)
-    rejects('if (false) x = 1 else x = -1', 'before else')
-    rejects('if (false) {}; else {}', 'between an if consequent and else')
+    rejects('if (false) x = 1 else x = -1', 'Expected ;')
+    rejects('if (false) {}; else {}', "an 'else' stands right behind its 'if'")
 
     ok(Array.isArray(parse('if (false) x = 1; else x = -1')), 'an explicit terminator before else remains valid')
     ok(Array.isArray(parse('if (false) x = 1\nelse x = -1')), 'a LineTerminator may supply ASI')
@@ -1095,9 +1001,7 @@ test('else boundaries distinguish ASI, empty statements, and IdentifierName prop
       '`else` remains an IdentifierName in class methods')
 })
 
-test('a one-statement block is a block: sole declarations inside braces stay accepted', () => {
-    // The parser collapses `{ stmt }` to `stmt`, so the source scanner, not the
-    // AST, decides whether a declaration had its braces.
+test('a one-statement block is a block: a declaration alone in its braces', () => {
     is(jz('export let f = (x) => { if (x) { const t = x * 2; return t } return 0 }').exports.f(3), 6)
     is(jz('export let f = (x) => { let n = 0; while (x > 0) { const d = 1; x -= d; n++ } return n }').exports.f(3), 3)
     is(jz('export let f = (x) => { let n = 0; do { const d = 1; x -= d; n++ } while (x > 0)\n  const y = n * 10\n  return y }').exports.f(3), 30)
@@ -1131,12 +1035,12 @@ test('ASI: calls and element accesses continue expressions across line terminato
     }
     // Nested grouping and bare declarations must leave no parser state.
     for (const src of ['let a\n(1)', 'let a\n(1)', '', 'let b = [7,9]\n[1]', 'let a\n(1)'])
-        is(JSON.stringify(parse(src)), JSON.stringify(src === '' ? '' : src.startsWith('let b')
+        is(JSON.stringify(parse(src)), JSON.stringify(src === '' ? [';'] : src.startsWith('let b')
             ? ['let', ['=', 'b', ['[]', ['[]', [',', [null, 7], [null, 9]]], [null, 1]]]]
             : [';', ['let', 'a'], ['()', [null, 1]]]), 'repeated parser entry preserves the parsed value')
     rejects('let a = (')
     is(JSON.stringify(parse('0')), JSON.stringify([null, 0]), 'smallest expression after a failed parse')
-    is(parse(''), '', 'zero-work parse after an expression')
+    is(parse(''), [';'], 'zero-work parse after an expression')
 })
 
 test('class method boundaries end before computed members, including without a line break', () => {
@@ -1169,15 +1073,16 @@ test('object property names reject member expressions and joined methods', () =>
     }`
     for (const optimize of levels(0, 2, 3))
         is(jz(src, { optimize }).exports.f(), 58, 'computed expressions and literal property names remain valid')
-    is(parse(''), '', 'empty parse after rejecting property names')
+    is(parse(''), [';'], 'empty parse after rejecting property names')
 })
 
-test('a name after `using` on its line is a binding, `.` takes a name and `[]` an expression (using-declaration-context)', () => {
+test('a name after `using` on its line is a binding, `.` takes a name and `[]` an expression', () => {
     for (const body of ['using x;', 'using x = null, y;', 'using x = null, {} = null;', 'using x = null, [y] = null;'])
         rejects(`let using = 1, x, y; {\n  ${body}\n}`, 'initialized identifier')
-    rejects('let using = 1, x; while (false) using x;', 'initialized identifier')
-    rejects('let using = 1, x; if (true) using x; else 0', 'initialized identifier')
-    for (const member of ['a[] = 1', 'a?.[]', 'a.""', 'a.1']) rejects(`let a = {}; ${member}`, 'Early error')
+    rejects('let using = 1, x; while (false) using x;', 'block in statement position')
+    rejects('let using = 1, x; if (true) using x; else 0', 'block in statement position')
+    for (const member of ['a[] = 1', 'a?.[]']) rejects(`let a = {}; ${member}`, 'an expression expected')
+    for (const member of ['a.""', 'a.1']) rejects(`let a = {}; ${member}`, 'a property name expected')
 
     for (const src of [
         'let using = 1, o = {}; using in o',
@@ -1203,7 +1108,7 @@ test('from, as and of are names outside their clauses: a line starting with one 
 
 // A statement for a do-while's body ends at its own `;`, with the `while` behind it,
 // and the test's `)` ends the do-while as a `}` would: what follows on the line is the
-// next statement (subscript 10.8.3; "Unclosed (" and "Unclosed {" before it).
+// next statement.
 test('a do-while takes a statement body and ends at its test', () => {
     const cases = [
         ['export let f = (n) => { let i = 0; do i++; while (i < n); return i }', [0, 3], [1, 3]],
@@ -1217,4 +1122,109 @@ test('a do-while takes a statement body and ends at its test', () => {
         args.forEach((a, k) => is(jz(src, { optimize }).exports.f(a), want[k], `${src} for ${a} at ${optimize}`))
     is(parse('do x++; while (c)'), ['do', ['++', 'x', null], 'c'])
     is(parse('do { x } while (c) y'), [';', ['do', 'x', 'c'], 'y'])
+})
+
+// Forms of published packages that were refused, or read as another program and answered wrongly: 45 of 6,189 files read
+// beside acorn. Each row is a function's body, run as sloppy code by jz and by Node.
+const READ = {
+    "a for's test on the next line": 'let i = 0; for (;\n i < 3; i++) ; return i',
+    "a for's step on the next line": 'let i = 0; for (; i < 3;\n i++) ; return i',
+    "a for's head a line a clause": 'let i, n = 0; for (i = 0;\n i < 3;\n i++\n) n += i; for (\n;\n;\n) { if (n++ > 9) break } return [i, n].join()',
+    'a semicolon on a line of its own': 'let x = 1\n;\n{ x++;\n; }\n; if (x) { ;\n x++ }\nreturn x',
+    'a block, then a parenthesis, a bracket or a regular expression': 'let n = 0; const f = () => { n++; return f }; {}\n(f)()\n{ n++ }\n[n++, n++]\n{}\n/1/g.test("1") && n++; return n',
+    'a block, then an arrow on its line': 'let n = 0; { n = 1 } () => { n = 2 }\nreturn n',
+    'a line ended by CR LF or CR in a template': 'const raw = (s) => s[0]; return JSON.stringify([`a\r\nb`, `c\rd`, `${1}\r\n`, raw`e\r\nf`])',
+    'octal escapes and numbers': "return JSON.stringify(['\\033[0m', '\\3', '\\0', '\\08', '\\477', '\\8\\9', 077, 010 + 1, 08.5 + 1])",
+    'a regular expression that begins with an equals sign': 'const x = 1; return [x && /=/.test("a=b"), x & /=/.test("="), [/=/.source].join()].join()',
+    'a loop from a name `of`': 'const of = 2; for (let x = of; ; x++) if (x > 4) return x',
+    'the name `async`, a function on the next line': 'var async = 3, n = 0; async;\nfunction g() { return 4 }\nn = async\nfunction h() { return 5 }\nreturn [n, g(), h()].join()',
+    'an arrow that answers a function called': 'const f = () => function () { return 5 }(), g = () => class { static v = 6 }.v; return f() + g()',
+    'a parameter named `undefined`': 'function f(a, undefined) { return [a === undefined, undefined].join() } const g = ({ undefined }) => ({ undefined }).undefined, h = (...NaN) => NaN.length, k = (Infinity = 3) => { const m = () => Infinity; return m() }; return [f(1, 1), f(1), g({ undefined: 7 }), h(1, 2), k(), k(4)].join("|")',
+    'a parameter named `undefined` that nothing is given': '"use strict"; return (function (o, undefined) { return [o.a === undefined, o.b === undefined, typeof undefined].join() })({ a: 1 })',
+    'a `var undefined`': 'var undefined; var x = (function () { var undefined = void 0, y = 3; return y })(); return [x, undefined === void 0].join()',
+    'a comment that holds a quote ahead of a division': "let t = 8, x = 2; //'\nt++ / x; return t++ / x //'\n",
+    'an else of no statement': 'let n = 0; if (n) n = 1\nelse;\nif (n === 0) n = 5; return n',
+    'a member of a whole number': 'return [1..toString(), 0..toFixed(1), 2.0.toFixed(0), 1.5.toFixed(0), 08.5.toFixed(1)].join()',
+    'a conditional before a fraction': 'const a = 1, b = 0; return [a?.5:1, b?.5:1, a ? .25 : 2].join()',
+    'a line continued behind a line separator': "return ['\\\u2028'.length, '\\\u2029x'.length, 'a\u2028b'.length, '\\\r\nz'.length, '\\\rz'.length].join()",
+    'a computed member behind a static block': 'const k = "m"; class A { static { this.n = 1 } [k]() { return 3 } static { this.n++ } static [k]() { return 4 } } return [new A().m(), A.m(), A.n].join()',
+    "an update at a line's end": 'let x = 1, y = [5], n = 0; const f = (v) => { n += v }; x++\n;[7].forEach(f); x--\n;(f)(1); y[0]++\nx\n++n; return [x, y, n].join()',
+    'a fraction on the next line': 'let a = 3; a\n.5; return a',
+    'a yield of a name `of`': 'function* g(of) { yield of; yield\n of } return [...g(3)].join()',
+    'a label before a function': 'L: function f() { return 3 } M: N: function g() { return 4 } return f() + g()',
+    'string literals among the values of a tagged template': 'const t = (s, ...v) => s.join("|") + ":" + v.join("|"); return [t`a${"x"}b`, t`${"p"}${1}${"q"}`, t`${`r`}`, t``].join(" ")',
+    'a for-in head with an initializer': 'const log = [], t = (v) => { log.push(v); return v }; for (var x = t(9) in t({ a: 1, b: 2 })) log.push(x); for (var y = 7 in {}) ; for (var z = 8 in null) ; return [log.length, x, y, z].join()',
+    'a member named by a number': 'class A { get 0x10() { return 1 } 1n() { return 2 } static 1e3 = 3 } const o = { 0b11() { return 4 }, .5: 5, 1_0: 6 }; return [new A()[16], new A()[1](), A[1000], o[3](), o[0.5], o[10]].join()',
+    'a property named by a BigInt': 'const { 1n: a, 0x10n: b, 999999999999999999999999n: c = 4 } = { "1": 1, 16n: 2 }; return [a, b, c, Object.keys({ 5n: 1 })].join()',
+    'private names spelled with escapes': 'class A { #a = 1; #\\u{62} = 2; sum() { return this.#\\u0061 + this.#b } } return new A().sum()',
+    'a pattern keyed by an expression with a list in it': 'const f = ({ [([...[1, 2], ]).length]: x }) => x; return f({ 2: 5 })',
+    'a call that ends in a comma, then a block': 'let n = 0; const f = (...a) => { n += a.length }; f(...[1, 2], )\n{ n++ }\nreturn n',
+}
+test('programs of published packages answer as Node answers them', () => {
+    for (const [name, body] of Object.entries(READ)) agreeScript(body, { optimize: false }, name)
+})
+test('module forms of published packages', () => {
+    for (const [src, want] of [
+        ['for (var e = 1; ;) break; export { e }', 1],
+        ['var e; for (e = 0; e < 3; e++) ; export { e }', 3],
+        ['export let e = 0\n;\nfor (;\n  e < 2;\n  e++\n) ;', 2],
+        ['let { 1n: a } = { "1": 3 }; export { a as e }', 3],
+    ]) is(jz(src).exports.e?.value ?? jz(src).exports.e, want, src)
+    for (const src of ['import { if as x, default as y } from "m"', 'export * as class from "m"', 'export default /`/', 'var smoosh; function smoosh() {} import(x)',
+        'function f() { return new/**/./**/target }', 'x = { __proto__() {}, async __proto__() {} }', '(x) ? yield : x', 'function f() { new .5 }',
+        'class A { static { (function await() {}) } }'])
+        ok(Array.isArray(parse(src)), src)
+})
+
+// Of two goals the default is the one the source shows: an import, an export, a top-level `await` or `using` make it a
+// module, whose code is strict (ECMA-262 11.2.2), and what no strict code holds is refused in it, wherever it stands.
+test('a source with an export is strict code', () => {
+    const SLOPPY = ['x = 010', 'x = 08', 'x = "\\01"', 'x = "\\8"', 'with (o) x', 'delete x', 'function f(a, a) {}', 'var interface', 'let static', 'yield = 1', 'var let', 'eval = 2', 'arguments++',
+        'for (var i = 1 in o) ;', 'L: function f() {}', 'x = (eval) => 1', 'await = 1', 'var await']
+    for (const src of SLOPPY) {
+        ok(Array.isArray(parse(src)), src)
+        for (const whole of [`export {}\n${src}`, `${src}\nexport {}`, `${src}\nimport 'm'`, `${src}; import.meta`]) rejects(whole)
+        rejects(src, undefined, { sourceType: 'module' })
+    }
+    for (const src of SLOPPY.slice(0, -2)) rejects(`'use strict'; ${src}`)
+    for (const src of SLOPPY.slice(0, -2)) rejects(`${src}\nawait f()`)
+    rejects('x = 010\nexport {}', 'the source is a module')
+})
+
+// What jz refuses of code an engine runs, and says so.
+test('valid code refused by choice', () => {
+    for (const [src, said] of [
+        ['import a from "./a.json" with { type: "json" }', 'import attributes'],
+        ['let undefined = 1', "'undefined' is a value's name"], ['var NaN = 3', "'NaN' is a value's name"], ['function f() { var NaN; return NaN }', "'NaN' is a value's name"], ['const f = () => { const Infinity = 1 }', "'Infinity' is a value's name"],
+        ['function undefined() {}', "'undefined' is a value's name"], ['try {} catch (NaN) {}', "'NaN' is a value's name"], ['for (var undefined of []) ;', "'undefined' is a value's name"],
+        ['function f(undefined) { var undefined = void 0 }', "'undefined' is a value's name"], ['undefined = 1', 'invalid assignment target'],
+        ['if (x) function f() {}', 'function declaration requires a block'],
+        ['<!-- x', "unexpected '<'"], ['f() = 1', 'invalid assignment target'],
+    ]) rejects(src, said)
+})
+
+// The expression core (subscript/parse) is one object a process, the table of operators and the hooks on it: jz's stand
+// there while it reads, and no longer. (Importing jz gave subscript's small dialects arrow functions and classes.)
+test("subscript's own parsers read beside jz as they do without it, and jz beside them", () => {
+    if (onKernel()) return
+    const script = `
+        const TEXTS = ['a + b * c', 'a => b', 'a ?? b', 'class A {}', 'a\\nb', '\`a\${b}\`', 'a // b', 'x?.[1]', 'for (;\\na;) b']
+        const read = (parse) => TEXTS.map(text => { try { return JSON.stringify(parse(text)) } catch (e) { return e.message } })
+        const order = process.argv[1], own = [], theirs = []
+        const jz = async () => { own.push(read((await import('./src/parse.js')).parse)) }
+        if (order === 'first') await jz()
+        const { parse } = await import('subscript/parse')
+        for (const dialect of ['subscript', 'justin', 'jessie']) {
+            await import('subscript/feature/' + dialect)
+            theirs.push(read(parse))
+            if (order !== 'without') await jz()
+            theirs.push(read(parse))
+        }
+        console.log(JSON.stringify({ own, theirs }))`
+    const said = (order) => JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', script, order], { cwd: new URL('..', import.meta.url), encoding: 'utf8' }))
+    const { theirs } = said('without'), [first, last] = ['first', 'last'].map(said)
+    is(first.theirs, theirs, 'jz imported ahead of them')
+    is(last.theirs, theirs, 'jz imported behind them')
+    for (const own of [...first.own, ...last.own]) is(own, first.own[0], "jz's trees")
+    is(JSON.parse(first.own[0][8]), ['for', [';', null, 'a', null], 'b'], 'and they are right')
 })

@@ -1,9 +1,7 @@
-// A statement list is read by one call, a statement per pass (src/parse.js, over
-// subscript's feature/asi.js, which reads the statements after a boundary by a
-// call inside the call that read the one before and stops at 2000 deep). The
-// depth of a parse is the nesting of its source, whatever the count of its
-// statements: a library bundled into one file parses. The trees are subscript's,
-// node for node: TREES holds what subscript 10.8.1 gives for each source.
+// A statement list is read by one call, a statement a pass (src/grammar.js), and so
+// are the chains the source writes flat: else-ifs, the alternates of `?:`. The depth
+// of a parse is the nesting of its source, whatever the count of its statements: a
+// library bundled into one file parses. TREES holds the tree of each source.
 import test from 'tst'
 import { is, ok, throws } from 'tst/assert.js'
 import { readFileSync } from 'node:fs'
@@ -21,7 +19,7 @@ const TREES = [
   ['a; b\nc',
     '[";","a","b","c"]'],
   ['a;\nb;\nc;',
-    '[";","a","b","c",null]'],
+    '[";","a","b","c"]'],
   ['a\nb\nc\nd',
     '[";","a","b","c","d"]'],
   ['let a = 1\nlet b = 2\na + b',
@@ -38,9 +36,8 @@ const TREES = [
     '[";",["let","a"],["=",["[]","x"],"y"]]'],
   ['a\n(b)',
     '["()","a","b"]'],
-  // the one tree that departs from subscript's: a postfix `++` takes no line
-  // terminator before it (ECMA-262 §13.4, a restricted production; §12.10.1),
-  // so the `++` starts the next statement, as Node reads it
+  // a postfix `++` takes no line terminator before it (ECMA-262 §13.4, a restricted
+  // production; §12.10.1), so the `++` starts the next statement
   ['a = b\n++c',
     '[";",["=","a","b"],["++","c"]]'],
   ['let f = () => {\n  a\n  b\n}\nf()',
@@ -91,7 +88,7 @@ const TREES = [
     '[";",["if","a","b",["if","c",[";","d","e"],"f"]],"g"]'],
 ]
 
-test('parse list: a statement list reads as subscript reads it', () => {
+test('parse list: the tree of a statement list', () => {
   for (const [src, tree] of TREES) is(JSON.stringify(parse(src)), tree, JSON.stringify(src))
 })
 
@@ -127,12 +124,10 @@ test('parse list: a program of 2500 functions compiles and runs', () => {
   for (const x of [0, 1.5, -7]) is(f(x), want(x), `f(${x})`)
 })
 
-// The early errors find the line before an `else` or a `while` by scanning back
-// from it; a kind of line terminator the source lacks sent the scan to the
-// source's start, so the time went with the square of the lines: 16,000 if-else
-// statements took 77 s to parse (4,000 took 5.0 s), 0.3 to 0.5 s once the scan
-// stays on its line.
-test('parse list: the early errors take a time in the lines, not their square', () => {
+// Whether a line ends before an `else` or a `while` is known where the token is
+// reached: looked for backwards from it, 16,000 if-else statements took 77 s to
+// parse (4,000 took 5.0 s), the time going with the square of the lines.
+test('parse list: 16,000 if-else statements parse in a time in their lines', () => {
   const src = `export let f = (x) => { let s = 0\n${Array.from({ length: 16000 }, (_, i) => `if (x === ${i}) s += 1\nelse s -= 1`).join('\n')}\nreturn s }`
   const t0 = performance.now()
   parse(src)
@@ -143,8 +138,7 @@ test('parse list: the early errors take a time in the lines, not their square', 
 // A method shorthand is read only in the braces of an object literal or a class
 // body. Tried at every call, it read a call's arguments as parameters and again
 // as arguments, at each level of nested calls: 24 levels took 3.8 s to parse, 26
-// some four times that. At the program's own level a call before a block on the
-// next line read as a method (a labelled function, rejected).
+// some four times that. A call before a block on the next line is two statements.
 test('parse list: nested calls parse once a level; a call then a block is two statements', () => {
   const src = `export let f = (x) => ${'g('.repeat(26)}x${')'.repeat(26)}`
   const t0 = performance.now(), tree = parse(src), ms = performance.now() - t0
@@ -158,19 +152,19 @@ test('parse list: nested calls parse once a level; a call then a block is two st
 })
 
 // An else-if chain, a `?:` chain down its alternates and the statements of a
-// `;` list are read in a loop, a link a pass (src/parse.js), to the trees the
-// recursion built: PINS holds each tree with every node's position as the
-// recursive reader gave it ([position, op, ...operands]). The `;` reader took a
-// call a statement, so a one-line list of 1,500 overflowed it.
+// `;` list are read in a loop, a link a pass (src/grammar.js), to the trees a
+// recursion builds. PINS holds each tree with every node's position
+// ([position, op, ...operands]): an operator stands at its token, a list of
+// statements at its first one, a method at its head.
 const shown = n => Array.isArray(n) ? [n.loc ?? null, ...Array.from(n, x => x === undefined ? '<u>' : shown(x))] : n
 const PINS = [
   ["if (a) b; else if (c) d; else e","[0,\"if\",\"a\",\"b\",[15,\"if\",\"c\",\"d\",\"e\"]]"],
   ["if (a) { b } else if (c) { d } else { e }","[0,\"if\",\"a\",\"b\",[18,\"if\",\"c\",\"d\",\"e\"]]"],
   ["if (a) b\nelse if (c) d\nelse if (e) f","[0,\"if\",\"a\",\"b\",[14,\"if\",\"c\",\"d\",[28,\"if\",\"e\",\"f\"]]]"],
-  ["if (a) b; else if (c) d; else if (e) f; else g; h; i","[46,\";\",[0,\"if\",\"a\",\"b\",[15,\"if\",\"c\",\"d\",[30,\"if\",\"e\",\"f\",\"g\"]]],\"h\",\"i\"]"],
-  ["L: if (a) b; else if (c) d","[1,\":\",\"L\",[3,\"if\",\"a\",\"b\",[18,\"if\",\"c\",\"d\"]]]"],
+  ["if (a) b; else if (c) d; else if (e) f; else g; h; i","[0,\";\",[0,\"if\",\"a\",\"b\",[15,\"if\",\"c\",\"d\",[30,\"if\",\"e\",\"f\",\"g\"]]],\"h\",\"i\"]"],
+  ["L: if (a) b; else if (c) d","[0,\":\",\"L\",[3,\"if\",\"a\",\"b\",[18,\"if\",\"c\",\"d\"]]]"],
   ["if (a) if (b) c; else d; else e","[0,\"if\",\"a\",[7,\"if\",\"b\",\"c\",\"d\"],\"e\"]"],
-  ["if (a) {} else if (b) {}\nx()","[null,\";\",[0,\"if\",\"a\",null,[15,\"if\",\"b\",null]],[26,\"()\",\"x\",null]]"],
+  ["if (a) {} else if (b) {}\nx()","[0,\";\",[0,\"if\",\"a\",null,[15,\"if\",\"b\",null]],[26,\"()\",\"x\",null]]"],
   ["x = a ? b : c ? d : e","[2,\"=\",\"x\",[6,\"?\",\"a\",\"b\",[14,\"?\",\"c\",\"d\",\"e\"]]]"],
   ["x = a ? b : c ? d : e = f","[2,\"=\",\"x\",[6,\"?\",\"a\",\"b\",[14,\"?\",\"c\",\"d\",[22,\"=\",\"e\",\"f\"]]]]"],
   ["x = a ? b : c ?? d ? e : f","[2,\"=\",\"x\",[6,\"?\",\"a\",\"b\",[19,\"?\",[14,\"??\",\"c\",\"d\"],\"e\",\"f\"]]]"],
@@ -180,21 +174,21 @@ const PINS = [
   ["x = a ? (b, c) : d ? e : f","[2,\"=\",\"x\",[6,\"?\",\"a\",[8,\"()\",[10,\",\",\"b\",\"c\"]],[19,\"?\",\"d\",\"e\",\"f\"]]]"],
   ["x = a ? b : c ? d : e, y = 1","[21,\",\",[2,\"=\",\"x\",[6,\"?\",\"a\",\"b\",[14,\"?\",\"c\",\"d\",\"e\"]]],[25,\"=\",\"y\",[null,\"<u>\",1]]]"],
   ["x = a ? b : c ? d : e ? f : g || h","[2,\"=\",\"x\",[6,\"?\",\"a\",\"b\",[14,\"?\",\"c\",\"d\",[22,\"?\",\"e\",\"f\",[30,\"||\",\"g\",\"h\"]]]]]"],
-  ["a; b; c","[1,\";\",\"a\",\"b\",\"c\"]"],
-  ["a;; b","[1,\";\",\"a\",null,\"b\"]"],
-  ["a; b;","[1,\";\",\"a\",\"b\",null]"],
+  ["a; b; c","[0,\";\",\"a\",\"b\",\"c\"]"],
+  ["a;; b","[0,\";\",\"a\",\"b\"]"],
+  ["a; b;","[0,\";\",\"a\",\"b\"]"],
   ["for (;;) {}","[0,\"for\",[5,\";\",null,null,null],null]"],
   ["for (a; b; c) d","[0,\"for\",[6,\";\",\"a\",\"b\",\"c\"],\"d\"]"],
-  ["{ a; b } c; d","[null,\";\",[0,\"{}\",[3,\";\",\"a\",\"b\"]],\"c\",\"d\"]"],
-  ["switch (x) { case 1: a; b; case 2: c }","[0,\"switch\",\"x\",[null,\"case\",[null,\"<u>\",1],[null,\";\",\"a\",\"b\"]],[null,\"case\",[null,\"<u>\",2],\"c\"]]"],
-  ["class C { x = 1; y = 2; m() { a; b } }","[0,\"class\",\"C\",null,[15,\";\",[12,\"=\",\"x\",[null,\"<u>\",1]],[19,\"=\",\"y\",[null,\"<u>\",2]],[25,\":\",\"m\",[null,\"function\",null,null,[31,\";\",\"a\",\"b\"]]]]]"],
-  ["var a = 1; let b = 2; const c = 3","[9,\";\",[0,\"var\",[6,\"=\",\"a\",[null,\"<u>\",1]]],[11,\"let\",[17,\"=\",\"b\",[null,\"<u>\",2]]],[22,\"const\",[30,\"=\",\"c\",[null,\"<u>\",3]]]]"],
-  ["do a; while (b); c","[15,\";\",[0,\"do\",\"a\",\"b\"],\"c\"]"],
-  ["function f() { a; b; return c }; g()","[31,\";\",[0,\"function\",\"f\",null,[16,\";\",\"a\",\"b\",[21,\"return\",\"c\"]]],[34,\"()\",\"g\",null]]"],
-  ["x = () => { a; b }; y","[18,\";\",[2,\"=\",\"x\",[7,\"=>\",[4,\"()\",null],[10,\"{}\",[13,\";\",\"a\",\"b\"]]]],\"y\"]"],
+  ["{ a; b } c; d","[0,\";\",[0,\"{}\",[2,\";\",\"a\",\"b\"]],\"c\",\"d\"]"],
+  ["switch (x) { case 1: a; b; case 2: c }","[0,\"switch\",\"x\",[13,\"case\",[null,\"<u>\",1],[21,\";\",\"a\",\"b\"]],[27,\"case\",[null,\"<u>\",2],\"c\"]]"],
+  ["class C { x = 1; y = 2; m() { a; b } }","[0,\"class\",\"C\",null,[10,\";\",[12,\"=\",\"x\",[null,\"<u>\",1]],[19,\"=\",\"y\",[null,\"<u>\",2]],[24,\":\",\"m\",[24,\"function\",null,null,[30,\";\",\"a\",\"b\"]]]]]"],
+  ["var a = 1; let b = 2; const c = 3","[0,\";\",[0,\"var\",[6,\"=\",\"a\",[null,\"<u>\",1]]],[11,\"let\",[17,\"=\",\"b\",[null,\"<u>\",2]]],[22,\"const\",[30,\"=\",\"c\",[null,\"<u>\",3]]]]"],
+  ["do a; while (b); c","[0,\";\",[0,\"do\",\"a\",\"b\"],\"c\"]"],
+  ["function f() { a; b; return c }; g()","[0,\";\",[0,\"function\",\"f\",null,[15,\";\",\"a\",\"b\",[21,\"return\",\"c\"]]],[34,\"()\",\"g\",null]]"],
+  ["x = () => { a; b }; y","[0,\";\",[2,\"=\",\"x\",[7,\"=>\",[4,\"()\",null],[10,\"{}\",[12,\";\",\"a\",\"b\"]]]],\"y\"]"],
 ]
 
-test('parse list: chains read in a loop make the trees the recursion made', () => {
+test('parse list: chains read in a loop make the trees of a recursion', () => {
   for (const [src, tree] of PINS) is(JSON.stringify(shown(parse(src))), tree, src)
 })
 
@@ -248,7 +242,7 @@ test('parse list: a chain past LEN links answers as written, each kind', () => {
 
 // Before the list form a walk ran out of stack near 500 links of an else-if
 // chain or a switch, 800 of a sum, 280 of a call chain and some 800 of `&&` or
-// `?:` (the early errors). Under WASI a call chain stops near 300 links at the
+// `?:`. Under WASI a call chain stops near 300 links at the
 // optimizing levels through watr 5.13.7: a method call there takes the closure
 // ABI whole (session.js preserveClosureTable), its callee read off the receiver
 // the link before returned, and watr forwards each receiver into its one use, five
@@ -375,14 +369,14 @@ test('parse list: a run of guarded returns is emitted in a time in the run', () 
   is(run(src(300)).f(299), 897, 'the last case answers')
 })
 
-// The early errors look for a lexical name declared twice in a scope: a nested
-// comparison of each name with those before it, so a body of 10,000 `const`
-// declarations took 3.1 s to parse (2,500 took 0.19 s); 70 ms with a set.
+// A name declared twice in a scope is asked of a table: compared with each name
+// before it, a body of 10,000 `const` declarations took 3.1 s to parse (2,500
+// took 0.19 s).
 test('parse list: a scope of 10,000 declarations is checked in a time in its names', () => {
   const src = `export let f = (x) => { const a0 = x\n${R(9999, i => `const a${i + 1} = a${i} + 1`).join('\n')}\nreturn a9999 }`
   const t0 = performance.now()
   parse(src)
   const ms = performance.now() - t0
   ok(ms < 1500, `10,000 declarations parsed in ${ms.toFixed(0)} ms`)
-  throws(() => parse(`export let f = (x) => { ${R(40, i => `const a${i} = ${i}`).join('\n')}\nconst a7 = 1 }`), /duplicate lexical declaration 'a7'/)
+  throws(() => parse(`export let f = (x) => { ${R(40, i => `const a${i} = ${i}`).join('\n')}\nconst a7 = 1 }`), /duplicate declaration 'a7'/)
 })

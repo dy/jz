@@ -40,7 +40,7 @@ test('Function constructor: a TypeError at run time, a function by typeof', () =
   is(jz('export let f = () => { try { return Function("x", "return x")(1) } catch (e) { return e.message.slice(0, 20) } }').exports.f(), 'Function constructor')
   is(jz('export let f = () => typeof Function').exports.f(), 'function')
 })
-test('module: a second function declaration of a name is an early error', () => throws('function f() { return 1 }\nfunction f() { return 2 }\nexport let g = () => f()', 'duplicate function declaration', 'a duplicate top-level function should error'))
+test('module: a second function declaration of a name is an early error', () => throws('function f() { return 1 }\nfunction f() { return 2 }\nexport let g = () => f()', "duplicate declaration 'f'", 'a duplicate top-level function should error'))
 test('prohibited: eval', () => throws('eval("1")', 'eval', 'eval should error'))
 
 // A SIMD (v128) value can't be NaN-boxed into the uniform f64 closure ABI.
@@ -790,7 +790,7 @@ test('generators: empty generator runs (immediately done)', () => {
   is(run('function* g() { } export let f = () => g().next().done ? 1 : 0').f(), 1)
 })
 test('prohibited: yield* (v1)', () =>
-  throws('let g = () => { let x = yield* a; return x }; export let f = () => 1', 'yield*', 'yield* should error cleanly'))
+  throws('let g = () => { let x = yield* a; return x }; export let f = () => 1', 'yield outside a generator body', 'yield* should error cleanly'))
 test('prohibited: String.raw (parser keeps only cooked strings)', () =>
   throws('export let f = () => String.raw`a\\nb`.length', 'String.raw', 'String.raw should error, not fold cooked-as-raw'))
 test('strict rejects: switch', () =>
@@ -1470,7 +1470,7 @@ test('errors: an early error is the SyntaxError JavaScript throws', () => {
 // A nesting no list flattens, past what the stack holds, is a SyntaxError that
 // names the construct and its line and column: past the parser's depth the
 // brackets left open or the token where the reader stood (src/parse.js
-// readTree), past a later walk's the construct most of the deepest path is
+// nestedIn), past a later walk's the construct most of the deepest path is
 // (src/compiler.js nestingError). Each was an internal error, a jz bug to report.
 // The hosted compiler's stack overflow, which no code of the kernel can catch, is
 // named by its host once the overflow has unwound (test/kernel-target.js), by the
@@ -1496,10 +1496,9 @@ test('errors: a nesting too deep names its construct and place', () => {
 
 // Past the reader's depth the error names the operator that repeats most in the
 // text it read on its way in, where it named only the token it stood at (`y`,
-// `0`, `1`, or nothing for `!`). A chain the list form leaves nested (a class
-// field, a parameter's default: no body to hold its temps) deep enough for the
-// early errors but not the reader overflowed there, and nestingOf, parsing again
-// to measure it, overflowed too: an internal error. The tree read is measured.
+// `0`, `1`, or nothing for `!`). A chain the reader takes in a loop and the list
+// form leaves nested (a class field, a parameter's default: no body to hold its
+// temps) runs a later walk out of stack: the tree read is measured.
 test('errors: a nesting too deep to parse names what nests', () => {
   const R = (n, f) => Array.from({ length: n }, (_, i) => f(i))
   const named = (src) => { try { compile(src) } catch (e) { return e } return null }
@@ -1512,8 +1511,8 @@ test('errors: a nesting too deep to parse names what nests', () => {
     ['**', `export let f = (x) => ${'1 ** '.repeat(5000)}1`, /`\*\*` the most on the way in/, '`\\*\\*`'],
     ['!', `export let f = (x) => ${'!'.repeat(5000)}x`, /unary ! the most on the way in/, 'unary !'],
     ['typeof', `export let f = (x) => ${'typeof '.repeat(5000)}x`, /unary typeof the most on the way in/, 'unary typeof'],
-    ['a sum in a class field', `class A { v = ${R(20000, i => i % 2).join(' + ')} }\nexport let f = (x) => new A().v + x`, /nesting too deep to parse: \d+ levels, `\+` the most of them/, '`\\+`'],
-    ['a sum in a default', `export let f = (x, y = ${R(20000, i => `x * ${i}`).join(' + ')}) => y`, /nesting too deep to parse: \d+ levels, `\+` the most of them/, '`\\+`'],
+    ['a sum in a class field', `class A { v = ${R(20000, i => i % 2).join(' + ')} }\nexport let f = (x) => new A().v + x`, /nesting too deep to compile: \d+ levels, `\+` the most of them/, '`\\+`'],
+    ['a sum in a default', `export let f = (x, y = ${R(20000, i => `x * ${i}`).join(' + ')}) => y`, /nesting too deep to compile: \d+ levels, `\+` the most of them/, '`\\+`'],
   ]
   for (const [form, src, want, construct] of forms) {
     const e = named(src)
@@ -1524,33 +1523,35 @@ test('errors: a nesting too deep to parse names what nests', () => {
 })
 
 // Near the stack's depth the stage that runs out goes by the frames the engine has
-// compiled by then: the reader, the early errors, a walk after the parse, or none
-// (700 array literals: a module in one process, a walk's error in another). And an
-// overflow drops those frames, so the parse that measures the nesting for a walk's
-// error ran out where the compile's own parse had held (a field's sum of 1,800
-// terms, once the walks were warm: an internal error). At each depth across the
-// band the answer is a module or a SyntaxError that names the nesting.
+// compiled by then: the reader, a walk after the parse, or none. And an overflow
+// drops those frames, so the parse that measures the nesting for a walk's error ran
+// out where the compile's own parse had held: an internal error. At each depth across
+// the band the answer is a module or a SyntaxError that names the nesting. (Nested
+// arrays at the level off: at the others watr's inliner asks each local's reset of
+// each block's whole text, 19 s for 800 of them.)
 test('errors: a nesting near the stack\'s depth is named by whichever stage runs out', () => {
   const R = (n, f) => Array.from({ length: n }, (_, i) => f(i))
   const forms = [
     ['a sum in a class field', d => `class A { v = ${R(d, i => i % 2).join(' + ')} }\nexport let f = (x) => new A().v + x`, /nesting too deep to (parse|compile): \d+ levels, `\+` the most of them/],
     ['a sum in a default', d => `export let f = (x, y = ${R(d, i => `x * ${i}`).join(' + ')}) => y`, /nesting too deep to (parse|compile): \d+ levels, `\+` the most of them/],
-    ['array literal', d => `export let f = (x) => ${'['.repeat(d)}x${']'.repeat(d)}.length`, /nesting too deep to (parse|compile): \d+ (levels, array literal the most of them|brackets open, the innermost `\[`)/],
+    ['array literal', d => `export let f = (x) => ${'['.repeat(d)}x${']'.repeat(d)}.length`, /nesting too deep to (parse|compile): \d+ (levels, array literal the most of them|brackets open, the innermost `\[`)/, { optimize: false }],
   ]
   // (the band is the native compiler's: on the hosted one the 39 compiles took 17 minutes, and the tests above say what it does)
-  if (!onKernel()) for (const [form, gen, want] of forms) for (let d = 600; d <= 3000; d += 200) {
+  if (!onKernel()) for (const [form, gen, want, opts] of forms) for (let d = 600; d <= 3000; d += 200) {
     let e = null
-    try { compile(gen(d)) } catch (err) { e = err }
+    try { compile(gen(d), opts) } catch (err) { e = err }
     ok(e === null || e instanceof SyntaxError && want.test(e.message), `${form}, ${d} deep: ${e?.name} ${String(e?.message).split('\n')[0]}`)
   }
-  // the measure (src/parse.js nestingOf): a tree's depth and what repeats on the way; nothing of a source
-  // that does not parse; and of one whose parse runs out of stack itself (a sum no stack holds) that parse's error
+  // the measure (src/parse.js nestingOf): a tree's depth and what repeats on the way, of one no walk holds too (a sum
+  // of 20,000); nothing of a source that does not parse; and of one whose parse runs out of stack itself that parse's error
   const sum = nestingOf(forms[0][1](50), 'jz', 0)
   ok(sum.depth > 50 && sum.depth < 60 && sum.construct === '`+`', `a sum of 50: ${JSON.stringify(sum)}`)
   is(nestingOf('let = =', 'jz', 0), null, 'a source that does not parse')
+  const long = nestingOf(forms[0][1](20000), 'jz', 0)
+  ok(long.depth > 20000 && long.construct === '`+`', `a sum of 20,000: ${JSON.stringify(long)}`)
   let measured = null
-  try { measured = nestingOf(forms[0][1](20000), 'jz', 0) } catch (err) { measured = err }
-  ok(measured instanceof SyntaxError && forms[0][2].test(measured.message), `a sum of 20,000: ${measured?.name ?? measured} ${String(measured?.message).split('\n')[0]}`)
+  try { measured = nestingOf(forms[2][1](20000), 'jz', 0) } catch (err) { measured = err }
+  ok(measured instanceof SyntaxError && forms[2][2].test(measured.message), `20,000 arrays: ${measured?.name ?? measured} ${String(measured?.message).split('\n')[0]}`)
 })
 
 // An error shows its source line under the message; a program a machine wrote on
@@ -1594,7 +1595,7 @@ test('errors: a typeof of a typeof prepares its operand once', () => {
 // value-yield-strict*.js, expressions/async-generator/early-errors-expression-label-name-*.js),
 // and holds `await` and `yield` as labels of sloppy script code as valid
 // (value-await-non-module*.js, value-yield-non-strict*.js). A statement's colon labels
-// whatever follows it, so each is an early error (src/early-errors.js). A class field's
+// whatever follows it, so each is an early error (src/grammar.js labelled). A class field's
 // initializer runs on into a `*` on the next line (`x = 42⏎*gen() {}` is `42 * gen() {}`,
 // class/elements/fields-asi-4.js): the parser refuses the `{` after it.
 test('errors: a label names a statement, and await and yield name one only where they are no reserved word', () => {

@@ -4,7 +4,7 @@
  * demand and for publish):
  *
  *   dist/jz.js   — minified single-file ESM bundle of the JS compiler (index.js
- *                  + its src/ graph + the subscript parser + watr backend). Drop
+ *                  + its src/ graph + subscript's expression core + watr backend). Drop
  *                  it anywhere with a JS runtime: `import jz from './jz.js'`.
  *   dist/cli.cjs — the command line and the compiler in one file: what `jz` runs where it is
  *                  installed from npm (cli.js). A checkout's `jz` runs its sources.

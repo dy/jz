@@ -4,7 +4,7 @@
  * # Pipeline stages + contracts
  *
  *   source (string)
- *     ↓  parse (subscript/jessie) — lexing + expression-oriented AST
+ *     ↓  parse (parse.js, grammar.js) — lexing + expression-oriented AST, early errors
  *   raw AST: nested arrays `[op, ...args]`, no ctx mutation
  *     ↓  jzify (provided by the full entry; the strict entry omits it) — lower full JS (var/function/class/switch) to jz-native
  *   desugared AST: arrow functions + let/const/if only
@@ -253,7 +253,7 @@ const setupCtx = (code, opts, jzify) => {
   ctx.transform.resolveUrl = resolveUrl
   // jzify runs by default — accept the full JS subset (function/var/switch lowered to
   // arrows/let/if). `strict: true` skips it, so prepare rejects disallowed JS features
-  // and the pure canonical subset is enforced. subscript handles ASI natively.
+  // and the pure canonical subset is enforced.
   if (!opts.strict) ctx.transform.jzify = jzify
   if (opts.noTailCall) ctx.transform.noTailCall = true
   if (opts._open) openClasses(opts._open)

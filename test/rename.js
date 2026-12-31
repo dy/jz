@@ -13,7 +13,7 @@ import { compileInternal } from '../src/compiler.js'
 import jzify from '../jzify/index.js'
 import { instantiate } from '../index.js'
 
-const tree = (src) => parse(src, 'module', 0, false)
+const tree = (src) => parse(src, 'module')
 const text = (n) => JSON.stringify(n, (k, v) => v === undefined ? null : v)
 // each source with `a` renamed `q` by hand
 const RENAMED = [
@@ -57,7 +57,7 @@ const RENAMED = [
 test('rename: every identifier of a name, and nothing that only spells it', () => {
   const map = new Map([['a', 'q']])
   for (const [from, to] of RENAMED) is(text(rename(tree(from), map, true)), text(tree(to)), from)
-  throws(() => rename(tree('export { a }'), map, true), /module/, 'a module\'s export form is refused, not guessed')
+  throws(() => rename(tree('let a; export { a }'), map, true), /module/, 'a module\'s export form is refused, not guessed')
   throws(() => rename(tree('import { a } from "./x.js"'), map, true), /module/, 'and its import form')
 })
 

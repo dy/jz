@@ -1,5 +1,5 @@
 /**
- * Shared Jessie/subscript AST shape helpers and walks.
+ * Shared helpers and walks of the parser's AST (grammar.js names its shapes).
  *
  * Cycle-free: no ctx/analyze/ir imports. Shared with abi/* and ir.js.
  *
@@ -54,8 +54,10 @@ export const markSource = node => {
 export const withLoc = (node, from) => copyLoc(from, node)
 
 /** The prefix of every name the compiler mints. A private-use character is
- *  no identifier character (src/parse.js), so no source name can take it. */
+ *  no identifier character (src/tokens.js), so no source name can take it. */
 export const T = '\uE000'
+/** The end of a parameter's name that is spelled as a value is, `undefined`, `NaN` or `Infinity` (src/grammar.js). */
+export const OWN = '\uE006'
 
 /** What the parser noted on a node beside its children (its position) goes to
  *  the node that stands in its place; a copy keeps it. */

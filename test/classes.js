@@ -934,9 +934,8 @@ test('class method boolean result keeps its atom through a dispatcher and an opt
 
 // `static get v() {}` / `static set v(x) {}` on one line parsed as a static
 // field named `get` followed by a method (the multi-line form too, silently),
-// and the one-line form failed with "Unclosed {". The parser now reads the
-// accessor after `static` (subscript feature/class.js), and the class lowering
-// takes the accessor onto the constructor. Reference: ECMA-262 15.7.1
+// and the one-line form failed with "Unclosed {". The class lowering takes the
+// accessor onto the constructor. Reference: ECMA-262 15.7.1
 // ClassElement: `static MethodDefinition`, with MethodDefinition covering
 // `get`/`set` accessors.
 test('class static accessors, one line or many', () => {
@@ -1274,10 +1273,9 @@ test('new: a callee that is no constructor throws a TypeError, a constructor con
 })
 
 // A member's name is any IdentifierName (ECMA-262 15.7 ClassElementName, 13.2.5
-// PropertyName), a reserved word too. subscript read each such word by its own rule (a
-// statement's, an operator's, a literal's): `delete(k) {}`, `class = 5`, `{ return() {} }`
-// were refused. The parser entry reads the word at a member's head as its name
-// (src/parse.js memberName). Each word, in each place, answers as Node.
+// PropertyName), a reserved word too: read each by its own rule (a statement's, an operator's,
+// a literal's), `delete(k) {}`, `class = 5`, `{ return() {} }` were refused. Each word, in each
+// place, answers as Node.
 const MEMBER_WORDS = ['break', 'case', 'catch', 'class', 'const', 'continue', 'debugger', 'default', 'delete', 'do', 'else', 'enum', 'export', 'extends', 'false', 'finally', 'for', 'function', 'if', 'import', 'in', 'instanceof', 'new', 'null', 'return', 'super', 'switch', 'this', 'throw', 'true', 'try', 'typeof', 'var', 'void', 'while', 'with',
   'let', 'static', 'yield', 'await', 'async', 'get', 'set', 'of', 'as', 'from', 'implements', 'interface', 'package', 'private', 'protected', 'public', 'arguments', 'eval', 'undefined', 'NaN', 'Infinity', 'using']
 const MEMBER_PLACES = {

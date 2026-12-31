@@ -15,7 +15,7 @@ import { TIMER_NAMES, HOST_GLOBALS, CTORS } from '../autoload.js'
 import { STD_GLOBALS } from '../std/index.js'
 import { ERR_CLASS_NAMES } from '../../err-codes.js'
 import { TYPED_ELEM_NAMES } from '../../layout.js'
-import { reservedWord } from '../early-errors.js'
+import { reservedWord } from '../grammar.js'
 import { freshEmitId } from '../compile/active-function.js'
 
 

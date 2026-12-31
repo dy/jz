@@ -2,8 +2,8 @@
 // (Number()/parseFloat/unary +/String()), and template-literal interpolation.
 // String-method tests (charAt/charCodeAt/at/search/match) live in strings.js.
 import test from 'tst'
-import { is, ok } from 'tst/assert.js'
-import { run, cases, wat, funcWat, oracle, jz, compile, halfDecimals, expForm, sigDigits, ulpsApart } from './util.js'
+import { is, ok, throws } from 'tst/assert.js'
+import { agreeScript, run, cases, wat, funcWat, oracle, jz, compile, halfDecimals, expForm, sigDigits, ulpsApart } from './util.js'
 import { levels, onWasi, onKernel, ownedLevels } from './_matrix.js'
 import encodeWat from 'watr/compile'
 import { numberNanIR, truthyIR } from '../src/ir/sentinels.js'
@@ -366,14 +366,15 @@ test('Template:', () => {
   ])
 })
 
-// Documented divergence: subscript parses the leading-zero form as decimal, so a
-// legacy octal literal is its decimal digits (not octal, and not the SyntaxError a
-// JS module/strict mode raises). Use 0o377 for octal.
-test('Number: legacy octal literal is decimal (documented divergence)', () => {
-  cases([
-    ['0377', '() => 0377', 377],    // not 255
-    ['0o377', '() => 0o377', 255],  // explicit octal is correct
-  ])
+// ECMA-262 B.1.1: digits behind a leading zero are octal, or decimal where an 8 or a 9 stands among them; strict code
+// has neither (12.9.3.1). They were read as decimal digits, in every code.
+test('Number: a legacy octal literal is octal in sloppy code and refused in strict code', () => {
+  is(agreeScript('return [0377, 010 + 1, 00, 089, 08.5, -017, { 010: 1 }[8]]'), '255,9,0,89,8.5,-15,1')
+  for (const n of ['0377', '010', '089', '00']) {
+    throws(() => compile(`export let f = () => ${n}`), /strict/, `${n} beside an export`)
+    throws(() => compile(`const f = () => { 'use strict'; return ${n} }; f()`), /strict/, `${n} under 'use strict'`)
+  }
+  cases([['0o377', '() => 0o377', 255]])
 })
 
 test('Number: a bound `>>> 0` uint32 reads and computes as its unsigned value', () => {

@@ -925,10 +925,12 @@ test('regex: \p property escapes reject (both contexts)', () => {
 
 test('regex: the set operations of `v` and the flag `d` are refused, a class of characters under `v` is not', () => {
   const said = (text) => onKernel() ? new SyntaxError() : text
-  for (const re of ["new RegExp('[[a-z]--[aeiou]]', 'v')", "new RegExp('[a--b]', 'v')"]) throws(() => jz(`export let f = () => ${re}.test("a")`), said(/class of classes/), re)
-  throws(() => jz(`export let f = () => new RegExp('a', 'dg').exec("a").index`), said(/flag 'd'/))
+  for (const re of ['/[[a-z]--[aeiou]]/v', '/[a&&b]/v', '/[^[ab]]/v', '/[\\q{ab|c}]/v', "new RegExp('[a--b]', 'v')"])
+    throws(() => jz(`export let f = () => ${re}.test("a")`), said(/class of classes/), re)
+  for (const re of ['/a/d', '/a/gd', "new RegExp('a', 'dg')"]) throws(() => jz(`export let f = () => ${re}.exec("a").index`), said(/flag 'd'/), re)
   cases([
-    ['v: a range', '() => new RegExp("^[a-c]+$", "v").test("a-c")', false], ['v: sets of characters', '() => new RegExp("^[\\\\w\\\\s]+$", "v").test("a b")', true],
+    ['v: escaped marks', '() => /^[a\\-c\\&\\|]+$/v.test("a-&|c")', true], ['v: a range', '() => /^[a-c]+$/v.test("a-c")', false],
+    ['v: sets of characters', '() => /^[\\w\\s]+$/v.test("a b")', true], ['v: a pair is one character', '() => /^[\u{10400}-\u{10428}]$/v.test("\u{10410}")', true],
   ])
 })
 

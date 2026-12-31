@@ -187,7 +187,6 @@ export function runOnce(ast, named = true) {
       // (a pattern reads its argument once every argument is made)
       if (p[PARAM_KIND] === 'rest' || !plain && args.slice(k + 1).some(a => !inert(a))) return null
       if (names.has(target) && body.some(s => isArr(s) && FNS.has(s[0]) && s[1] === target)) return null
-      if (target === 'undefined' && nothing(arg) && !sets.has(target)) continue
       // (an argument is read among the module's names, a default among the function's)
       heads.push({ op: names.has(target) ? 'var' : plain && !sets.has(target) ? 'const' : 'let', target, arg: arg ?? 'undefined', own: arg !== args[k] })
     }

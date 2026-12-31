@@ -23,24 +23,16 @@ const REJECT_OPS = {
   function: '`function` not supported: use arrow functions (a method shorthand `m() {}` is a function: write `m: () => {}`)',
 }
 
-/** Bare identifiers prepare rejects (no jzify lowering). */
+/** Bare identifiers prepare rejects (no jzify lowering): a reserved word is none, the parser refuses it. */
 // Prototype-less (Object.create(null)): a plain `{}` inherits Object.prototype in V8, so
 // `REJECT_IDENTS['valueOf']` would return the inherited method (truthy) and wrongly reject
 // a user identifier named like an Object method. Kernel objects are already prototype-less.
 export const REJECT_IDENTS = Object.assign(Object.create(null), {
-  with: '`with` not supported: deprecated',
-  class: '`class` not supported: use object literals',
   yield: '`yield` not supported as an identifier — it\'s reserved for generator functions; rename it',
   this: '`this` not supported: use explicit parameter',
   super: '`super` not supported: no class inheritance',
   arguments: '`arguments` not supported: use rest params',
   eval: '`eval` not supported: jz compiles ahead-of-time, no dynamic code evaluation',
-  // `const` is an always-reserved word (like `class`/`with` above) — never a valid
-  // binding/identifier name in any mode; subscript parses it as a plain identifier,
-  // so reject it. NOT `let`: `let` is only *strict-mode* reserved and is a legal
-  // identifier in sloppy JS (`var let = 5`), so rejecting it would refuse valid JS
-  // (test262 language/expressions/object/let-non-strict-*).
-  const: '`const` is a reserved word, not a valid name',
 })
 
 /** Why a store to the constant `name` is refused. */

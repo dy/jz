@@ -1,7 +1,7 @@
 /**
  * A chain that is a list in meaning, written as a list. src/parse.js runs it on
- * every tree it reads (the program, each imported module), before the early
- * errors and every walk after them.
+ * every tree it reads (the program, each imported module), before every walk
+ * after it.
  *
  * Those walks recurse down the tree a few frames a level, so a chain thousands
  * of links long (generated code: a decision list, a long sum, a string built by

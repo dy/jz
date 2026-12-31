@@ -174,13 +174,13 @@ test('generators: v1 rejections are precise', () => {
   // a yield as an operand stands in parentheses (ECMA-262 YieldExpression is an AssignmentExpression)
   rejects(`function* g() { void yield } export let f = () => 1`, 'must stand in parentheses')
   rejects(`function* g() { const x = 3 + yield 4 } export let f = () => 1`, 'must stand in parentheses')
-  rejects(`function* g() { yield\n* 1 } export let f = () => 1`, 'must stand in parentheses')
+  rejects(`function* g() { yield\n* 1 } export let f = () => 1`, "unexpected '*'")
   // a pattern's default that yields runs as steps, but an object rest beside it is still out
   rejects(`function* g(o) { const { a = yield 1, ...r } = o } export let f = () => 1`, 'an object rest beside a yield')
   // an async function is no generator: a yield in it, a pattern's default too, is no suspension
   rejects(`async function h() { for await ([x = yield] of [[]]) {} } export let f = () => 1`, 'yield outside a generator body')
   // a parenthesized comma expression is no array pattern element
-  rejects(`let x, y; function h() { [(x, y)] = [[]] } export let f = () => 1`, 'invalid destructuring target')
+  rejects(`let x, y; function h() { [(x, y)] = [[]] } export let f = () => 1`, 'invalid assignment target')
 })
 
 // try/catch across a yield: the try body's states carry the catch state as
@@ -262,7 +262,7 @@ test('generators: throw() closes the machine and rethrows', () => {
     '11')
 })
 
-// Generator METHODS (subscript 10.6 grammar): { *g() {} } / class { *m() {} } /
+// Generator METHODS: { *g() {} } / class { *m() {} } /
 // static *s() {} — the member value is a function* expression riding the same
 // lowering.
 test('generators: methods in classes and object literals', () => {
@@ -296,7 +296,7 @@ test('iterator protocol: for-of over iterator values', () => {
         export let f = () => { let s = 0; for (const v of [1, 2, 3]) s += v; let r = ''; for (const v of g()) { if (v > 9) continue; r += v } return s + r }`), '61')
 })
 
-// `using` (ERM, subscript 10.6): scope-exit disposal via [Symbol.dispose] —
+// `using` (ERM): scope-exit disposal via [Symbol.dispose] —
 // try/finally lowering, LIFO for multiple resources, null skipped, non-
 // disposable throws at binding (jzify/using.js).
 test('using: scope-exit disposal', () => {

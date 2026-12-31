@@ -2,7 +2,7 @@
  * AST preparation: single-pass traversal that validates, resolves, and normalizes.
  *
  * # Stage contract
- *   IN:  raw jessie AST from subscript/jessie (possibly jzified).
+ *   IN:  the parser's AST (possibly jzified).
  *   OUT: normalized AST + populated `ctx.funcs.list`, `ctx.module.imports`, `ctx.schema.list`,
  *        `ctx.scope.consts`, `ctx.module.moduleInits`.
  *   POST: no `var`/`function`/`class`/`this` remain; ++/-- rewritten as +=/-=; arrow
@@ -203,11 +203,6 @@ export default function prepare(node) {
   // import would cycle (autoload imports every module via module/index.js).
   ctx.module.include = includeModule
   includeModule('core')
-  // Empty or whitespace-only source parses to a bare '' — an empty program, not an
-  // identifier reference. Normalize to an empty statement so it compiles to a bare
-  // `(module)` instead of a `(local.get $)` against a zero-length name. (A non-empty
-  // bare identifier like `foo` parses to `'foo'` and stays a real reference.)
-  if (node === '') node = [';']
   ctx.module.ast = node
   fuseSparseMapReads(node)  // AST-level fusion; needs pre-resolution shape — defined at end of file
   seedStaticGlobalAssignments(node)

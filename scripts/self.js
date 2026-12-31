@@ -3,7 +3,7 @@
  * the exact form compiled to wasm for self-compiling. `npm run build` compiles THIS
  * to dist/jz.wasm; the resulting module's `default(source)` is jz, compiled by jz.
  *
- * It bundles the whole pipeline — parse (jessie) → jzify → prepare → compile →
+ * It bundles the whole pipeline — parse → jzify → prepare → compile →
  * watr-encode — so the wasm takes a source string and returns wasm bytes with no
  * host help. index.js's host-facing `compile()` wraps the same pipeline with
  * imports/memory/profiling/interop, none of which the self-compile wasm needs (or can

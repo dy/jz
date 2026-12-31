@@ -3,7 +3,7 @@ import { is, ok, throws, almost } from 'tst/assert.js'
 import { onWasi, onKernel, levels } from './_matrix.js'
 import math from '../module/math.js'
 import { scalarCase } from './_scalar-core-cases.js'
-import { cases, run, oracle, jz, compile, wat } from './util.js'
+import { agreeScript, cases, run, oracle, jz, compile, wat } from './util.js'
 
 
 function runScalarCase(id, opts) {
@@ -707,9 +707,6 @@ test('strict mode prohibits void', () => {
   throws(() => run('export let f = () => void 42', { strict: true }), /strict mode: `void` is prohibited/)
 })
 
-// NOTE: subscript/jessie parses `undefined` as empty AST `[]`, so it never reaches
-// prepare's strict-mode check. The behavior is correct (returns 0 / null).
-
 test('undefined keyword returns undefined', () => {
   const r = jz('export let f = () => undefined')
   is(r.exports.f(), undefined)
@@ -1300,8 +1297,7 @@ test('redeclaration: repeated var keeps the first initializer', () => {
 // for-in with `let` as identifier (test262 identifier-let-allowed)
 
 test('for-in with let as identifier compiles and runs', () => {
-  const exports = run(`export let _run = () => { for (let in {}) {} return 1 }`, { jzify: true })
-  is(exports._run(), 1)
+  is(agreeScript(`var let; for (let in { a: 1, b: 2 }) {} return let`), 'b')
 })
 
 // `**=` — was the one compound op missing from ASSIGN_OPS/emit (leaked "Unknown op").
@@ -1550,9 +1546,9 @@ test('statements: bare loop transfers cross labelled blocks and run finalizers',
 })
 
 test('statements: chained loop labels retain validation and object-key domains', () => {
-  throws(() => compile(`export function f(){a:b:{continue a}}`), /does not name a loop/)
+  throws(() => compile(`export function f(){a:b:{continue a}}`), /stands before no loop/)
   throws(() => compile(`export function f(){a:a:while(true){break a}}`), /duplicate label/)
-  throws(() => compile(`export function f(){a:if(true)for(;;){continue a}}`), /does not name a loop/)
+  throws(() => compile(`export function f(){a:if(true)for(;;){continue a}}`), /stands before no loop/)
   is(run(`export function f(){const x={a:{b:{c:3}}};return x.a.b.c}`).f(),3)
 })
 
@@ -1561,11 +1557,11 @@ test('statements: chained loop labels retain validation and object-key domains',
 test('statements: a labelled item is checked in the slot its label fills', () => {
   for (const src of ['while (0) a: b: function f(){}', 'if (1) ; else L: function f(){}',
     'for (;;) L: function f(){}', 'do L: function f(){} while (0)'])
-    throws(() => compile(src, { jzify: true }), /labelled function cannot be the body/, src)
-  throws(() => compile('"use strict"; L: function f(){}', { jzify: true }), /not allowed in strict mode/)
-  throws(() => compile('if (0) { L: let\n[a] = 0 }', { jzify: true }), /cannot start with 'let \['/)
-  for (const src of ['a: b: function f(){}', 'L: (let)[0] = 1'])
-    ok(!/Early error/.test((() => { try { compile(src, { jzify: true }) } catch (e) { return e.message } return '' })()), src)
+    throws(() => compile(src), /function declaration requires a block in statement position/, src)
+  throws(() => compile('"use strict"; L: function f(){}'), /a label holds one in sloppy code alone/)
+  throws(() => compile('if (0) { L: let\n[a] = 0 }'), /a label stands before a statement, not a let declaration/)
+  is(agreeScript('a: b: function f() { return 3 } return f()'), '3')
+  is(agreeScript('var let = [0]; L: (let)[0] = 1; return let[0]'), '1')
 })
 
 // What a loop's head declares, or a catch's pattern, may not be a `var` of what it binds over (ECMA-262 14.7.4.1,
@@ -1580,7 +1576,7 @@ test('statements: a var is no name the head of its loop or its catch declares', 
     let valid = true
     try { oracle(src) } catch (e) { valid = false }
     if (valid) is(run(src).f(1), 1, src)
-    else throws(() => compile(src), /Early error/, src)
+    else throws(() => compile(src), /duplicate declaration 'x'/, src)
   }
 })
 
@@ -1905,10 +1901,9 @@ test('blocks: an arrow of a destructured parameter returns an object, strict', (
 })
 
 // A call, then a block on the line after it, is two statements wherever a statement
-// stands. subscript reads a `{` after a call as that call's method body; the parser
-// entry holds that to an object literal's braces and a class body's (src/parse.js
-// methodRule). It held it to any braces: every place below but the module's lost the
-// call and the block, or was refused as a labelled function.
+// stands: a `{` behind a call is a method's body in an object literal's braces and a
+// class body's alone. Read so in any braces, every place below but the module's lost
+// the call and the block, or was refused as a labelled function.
 const CB_PRE = `let n = 0\nconst f = (a) => { n += a }\n`, CB = `f(x)\n{ n += 10 }`
 const CALL_THEN_BLOCK = {
   'an arrow body': `export let t0 = (x) => { ${CB}\nreturn n }`,
@@ -2025,7 +2020,8 @@ export let rounds = () => { let t = 0; for (let i = 0; i < 7; i++) { const [x, y
 // `delete` of a name takes nothing away: false for one declared, true for one that is not (ECMA-262 13.5.1.2, a sloppy
 // program's). A builtin's own member is not kept as a property, so its delete is refused.
 test('delete: a name, and a builtin\'s member', () => {
-  is(run(`var v = 1; function g() {} export let f = (p) => { let q = 2; return [delete p, delete q, delete v, delete g, delete nowhere].join() + v + q }`).f(1), 'false,false,false,false,true12')
+  is(agreeScript(`var v = 1; function g() {} const f = (p) => { let q = 2; return [delete p, delete q, delete v, delete g, delete nowhere].join() + v + q }; return f(1)`), 'false,false,false,false,true12')
+  throws(() => compile(`export let f = (p) => delete p`), /'p' is a name, which strict code cannot delete/)
   for (const place of ['Math.max', 'JSON.parse', 'Array.from']) throws(() => compile(`export let f = () => delete ${place}`), /`delete` of a member of/, place)
 })
 

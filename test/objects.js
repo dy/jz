@@ -1232,11 +1232,9 @@ test('Object.getOwnPropertyNames: returns object literal property names', () => 
   }`)
   is(f(), 3)
 })
-// Trailing commas in object literals: subscript represents `{a:1, b,}` as
-// `[",", [":","a",1], "b", null]` — a phantom `null` entry past the last
-// real prop. Without filtering in prep, the literal carried an extra
-// "literal 0" slot and any downstream destructure or read-by-position
-// resolved against the wrong layout.
+// A trailing comma in an object literal ends its last property and adds none: a
+// phantom entry behind it gave the literal an extra "literal 0" slot, and any
+// downstream destructure or read by position resolved against the wrong layout.
 test('Regression: object literal trailing comma after shorthand', () => {
   is(run(`export let f = () => {
     let a = 10, b = 20

@@ -19,13 +19,13 @@ const REJECTS = [
   ['eval call', 'export let f = () => {\n  return eval("1")\n}', 'line 2:14'],
   ['const reassignment', 'const K = 1\nexport let f = () => {\n  K = 2\n  return K\n}', 'line 3:5'],
   ['strict dynamic key', 'export let f = (k) => {\n  let p = { x: 1 }\n  p[k] = 2\n  return p[k]\n}', 'line 3:8', { strict: true }],
-  // the parser and the early errors
+  // the parser
   ['syntax error', 'export let f = () => {\n  let x = 1 +\n}', 'line 2:13'],
   ['unterminated comment', 'export let f = () => 1\n/* never closed', 'line 2:1'],
   ['control character', 'export let f = () => {\n  return 1 \u0001+ 2\n}', 'line 2:12'],
-  ['duplicate declaration', 'let a = 1\nexport let f = () => {\n  let x = 1; let x = 2\n}', 'line 3:14'],
-  ['duplicate at top level', 'let x = 1\nlet x = 2\nexport let f = () => x', 'line 2:1'],
-  ['export without binding', 'let a = 1\nexport { y }', 'line 2:1'],
+  ['duplicate declaration', 'let a = 1\nexport let f = () => {\n  let x = 1; let x = 2\n}', 'line 3:18'],
+  ['duplicate at top level', 'let x = 1\nlet x = 2\nexport let f = () => x', 'line 2:5'],
+  ['export without binding', 'let a = 1\nexport { y }', 'line 2:10'],
   // a construct a lowering rewrote: class, generator, async, parameters, switch, loop
   ['class method', 'class A {\n  m(o) {\n    with (o) { return 1 }\n  }\n}\nexport let f = () => new A().m({})', 'line 3:5'],
   ['generator body', 'let obj = { x: 1 }\nfunction* g() {\n  yield 1\n  with (obj) { return x }\n}\nexport let f = () => g().next().value', 'line 4:3'],
@@ -43,7 +43,7 @@ const REJECTS = [
     { modules: { './m.js': 'let a = 1\nexport let g = (o) => {\n  with (o) { return x }\n}' } }],
   ['syntax error in a module', 'import { g } from "./m.js"\nexport let f = () => g()', './m.js:2:13',
     { modules: { './m.js': 'export let g = () => {\n  let x = 1 +\n}' } }],
-  ['early error in a module', 'import { g } from "./m.js"\nexport let f = () => g()', './m.js:2:14',
+  ['early error in a module', 'import { g } from "./m.js"\nexport let f = () => g()', './m.js:2:18',
     { modules: { './m.js': 'export let g = () => {\n  let x = 1; let x = 2\n}' } }],
   ['a module a module imports', 'import { h } from "./a.js"\nexport let f = () => h()', './b.js:3:5',
     { modules: { './a.js': 'import { g } from "./b.js"\nexport let h = () => g() + 1', './b.js': 'const K = 1\nexport let g = () => {\n  K = 2\n  return K\n}' } }],

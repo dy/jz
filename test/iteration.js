@@ -63,8 +63,8 @@ test('for-of reads the live array length through direct and helper mutations', (
 })
 
 // The source of a for-of is an assignment expression whole: a comparison, a conditional, a logical
-// operator after `of` belong to it (subscript 10.8.8; before it `for (const g of n > 2 ? a : b)` was
-// refused, "const declaration requires an initializer").
+// operator after `of` belong to it (`for (const g of n > 2 ? a : b)` was refused, "const declaration
+// requires an initializer").
 test('for-of takes a conditional, a comparison or a logical operator as its source', () => {
   const src = `
     export function f(n) {

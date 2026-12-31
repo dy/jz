@@ -165,7 +165,7 @@ function emitTypeofCmp(a, b, cmpOp) {
 }
 
 // C5b hardening: the `[null, string]` fallback arm is deleted. That shape is
-// the RAW parser's own literal-node encoding (subscript yields `[null, "x"]`
+// the RAW parser's own literal-node encoding (it yields `[undefined, "x"]`
 // for every quoted/template-segment string), but prepare/index.js's generic
 // op==null handler (~:1356) converts every one to the canonical `['str', x]`
 // tag before analyze/compile ever runs — no producer past that point emits

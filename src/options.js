@@ -15,7 +15,7 @@ import { sourceMapOptions } from './source-map.js'
 import { validateMemory } from './session.js'
 import { nearest } from './optimize/config.js'
 import { idStart, idPart } from './unicode.js'
-import { reservedWord } from './early-errors.js'
+import { reservedWord } from './grammar.js'
 
 const fail = (message) => { throw new TypeError(message) }
 const plain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v) && !(v instanceof WebAssembly.Memory)

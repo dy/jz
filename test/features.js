@@ -2,7 +2,7 @@
 import test from 'tst'
 import { is, ok, throws } from 'tst/assert.js'
 import { adaptI64, levels, belowOpt, onWasi, ownedLevels } from './_matrix.js'
-import { run, oracle, jz, compile } from './util.js'
+import { run, oracle, jz, compile, agreeScript } from './util.js'
 import { UNDEF_NAN } from '../interop.js'
 
 test('optional chains: grouping preserves chain boundaries, receivers and argument order', () => {
@@ -808,14 +808,13 @@ test('arguments: default initializer can reference arguments', () => {
   is(exports._run(), 70)
 })
 
+// (a script's alone: strict code binds no `arguments`)
 test('arguments: `var arguments` is an ordinary local, not the implicit object', () => {
-  const exports = runJzify(`export let _run = () => { var arguments; arguments = 7; return arguments }`)
-  is(exports._run(), 7)
+  is(agreeScript('var arguments; arguments = 7; return arguments'), '7')
 })
 
 test('arguments: `let arguments` initializer is honored', () => {
-  const exports = runJzify(`export let _run = () => { let arguments = 5; return arguments + 1 }`)
-  is(exports._run(), 6)
+  is(agreeScript('let arguments = 5; return arguments + 1'), '6')
 })
 
 test('arguments: implicit object still works alongside an unrelated function', () => {

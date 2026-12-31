@@ -11,7 +11,7 @@
 // temporary, as the level off left it, the `||` chain's call took V8 12 GB, five
 // more of the kinds 3 to 10, and a runner of 16 lost the job. A nesting no list flattens is a
 // SyntaxError that names its construct and its line and column, at 5,000 levels
-// of each form (src/parse.js readTree, src/compiler.js nestingError); a nesting
+// of each form (src/parse.js nestedIn, src/compiler.js nestingError); a nesting
 // where a walk once read each level twice compiles at 200 levels and answers as
 // Node does (DEEP), its time printed.
 //

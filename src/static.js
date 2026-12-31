@@ -834,12 +834,10 @@ export function staticValue(node) {
   const arity = node.length - 1
   if (op == null) return arity ? node[1] : undefined
   if (op === 'str') return node[1]
-  // parse.js's `NaN` marker: a value like any literal (`{NaN: v}` names "NaN").
+  // The parser's `NaN` marker: a value like any literal (`{NaN: v}` names "NaN").
   if (op === 'nan') return NaN
-  // parse.js tags a literal bool as `['bool', 1|0]` (self-compile kernel boundary
-  // marker — the same convention as bigint literals' `['bigint', decimalStr]`,
-  // see kind.js), where native subscript's own literal shape `[, true]` would
-  // also work (caught by op==null above) but degrades once self-compiled.
+  // The parser writes a literal Boolean `['bool', 1|0]` (as BigInt literals are
+  // `['bigint', decimalStr]`): in the hosted compiler a tree's raw `true` is a number.
   // Recover the boolean from its 0/1 carrier so const-folded keys/conditions
   // resolve on the kernel leg (e.g. `{ [true ? 3 : 4]: 5 }`).
   if (op === 'bool') { const c = staticValue(node[1]); return c === NO_VALUE ? NO_VALUE : !!c }

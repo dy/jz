@@ -1118,7 +1118,7 @@ test('invariant: unreachable functions are neither analyzed nor emitted, and sti
   }
   compile(dead)
   is(ctx.plans.functions.get(ctx.funcs.map.get('dead')), undefined, 'the dead function publishes no FunctionPlan')
-  throws(() => compile('let dead = (s) => { with (s) { return x } }\n' + base), /not supported/)
+  throws(() => compile('let dead = (s) => eval(s)\n' + base), /not supported/)
 })
 
 test('architecture: emission order is the frozen concrete function order', () => {

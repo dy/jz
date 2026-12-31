@@ -1322,7 +1322,7 @@ test('quoted and keyword module names survive imports and re-exports', () => {
     is(f(),70,`quoted names, O${optimize}`)
     is(f(),70,`repeated call, O${optimize}`)
   }
-  throws(() => compile('const n=1; export {n as 1}'), /Invalid module export name/)
+  throws(() => compile('const n=1; export {n as 1}'), /unexpected '1': a name expected/)
 })
 
 // A module's names are prefixed by its specifier with every character but a letter or a

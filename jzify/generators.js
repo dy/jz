@@ -1043,7 +1043,7 @@ export function createGeneratorLowering({ transform, transformStatement, transfo
       if (op === 'for') {
         const [, head, bodyB] = st
         // (a for-of or for-in arrives desugared: eachLoop)
-        // C-style [';', init, cond, step] (subscript head shape)
+        // C-style [';', init, cond, step]
         const [, init, cond, step] = Array.isArray(head) && head[0] === ';' ? head : [';', head, undefined, undefined]
         if (init != null) cur = flattenStmt(init, cur, jumps)
         const test = newState(), bodyS = newState(), stepS = newState(), exit = newState()

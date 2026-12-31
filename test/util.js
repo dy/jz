@@ -155,6 +155,21 @@ export function oracle(src) {
   return new Function(`"use strict";\n${body}\nreturn { ${pairs.map(([k, v]) => k === v ? k : k + ': ' + v).join(', ')} }`)()
 }
 
+/** Assert that jz and the host answer the same of `body`, a function's body, as sloppy code: a script that prints what
+ *  the function answers. (A source with an export is a module, and a module is strict.) */
+export const agreeScript = (body, opts = {}, label = body) => {
+  const src = `console.log(String((function () { ${body}\n})()))`
+  const said = (run) => {
+    const out = [], log = console.log
+    console.log = (...a) => { out.push(a.join(' ')) }
+    try { run(out) } finally { console.log = log }
+    return out.join('\n').trimEnd()
+  }
+  const want = said(() => new Function(src)())
+  is(said(out => jz(src, { ...opts, wasi: { write: (fd, text) => { out.push(text) } } })), want, label)
+  return want
+}
+
 /** Assert that jz and the host agree on `exports[name](...args)`; returns the value.
  *  `src` may be a jzWat() result: its one compile, an instance of its own a call. */
 export const agree = (src, name, args = [], opts, label) => {

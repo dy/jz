@@ -474,6 +474,7 @@ const TESTS = [
   'reduce-coverage',
   'silent-cliffs',
   'parser-bugs',
+  'grammar-population',
   'self-build',
   'kernel-gate',
   'kernel-marks',
@@ -590,6 +591,7 @@ const KERNEL_EXCLUDE = new Set(['imports', 'host-functions', 'external', 'cli', 
   'never-grown',
   'self-compile-source', 'self-compile-includes', 'self-checkpoint', 'abi', 'examples', 'bench-porffor', 'bench-perry', 'bench-competitors', 'bench-memory',
   'pass-table', // the optimizer's order as data, read in the host: the kernel leg would run it again unchanged
+  'grammar-population', // the reader beside acorn's and V8's, asked in the host
   'liveness', // the liveness walk, asked in the host on trees made there
   'effects', // the effects summary and the passes that ask it, called in the host on hand-written IR
   'eager-stdlib-parity', 'refactor-oracle',   // native harnesses: opts._eagerStdlib passthrough and scripts/refactor-oracle.mjs drive the Node compile() directly
@@ -604,7 +606,7 @@ const KERNEL_EXCLUDE = new Set(['imports', 'host-functions', 'external', 'cli', 
   // (about 6 minutes a leg). Naming a file on the command line runs it on any leg.
 const LEG_INVARIANT = new Set([
   'runner', 'test-infrastructure', // host test-runner lifecycle; no compiler inputs
-  'liveness', // compiles nothing
+  'liveness', 'grammar-population', // compile nothing
   'bench-build', // fixed host and size options, CLI subprocess
   'source-map', // fixed debug build, V8 debugger and CLI in the JS host
   'pmath', // the benchmark's fixed JS host and speed build on every leg

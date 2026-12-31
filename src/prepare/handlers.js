@@ -476,7 +476,7 @@ const handlers = {
     // are names, of properties the global object keeps (19.1).
     if (Array.isArray(place) && !isMemberRef(place))
       return prep([',', target, [null, place.length > 0 && place[0] !== 'nan' && !(place[0] == null && place[1] === Infinity)]])
-    // A name the program binds stays bound, and the answer is no (9.1.1.1.7); strict code has no such delete (early-errors.js).
+    // A name the program binds stays bound, and the answer is no (9.1.1.1.7); strict code has no such delete (grammar.js).
     if (typeof place === 'string') return prep([null, !(isDeclared(place) || hasFunc(place) || ctx.scope.userGlobals.has(place) || ctx.scope.globals.has(place))])
     if (typeof place[1] === 'string' && (NS_CTORS.has(place[1]) || NS_OBJECTS.has(GLOBALS[place[1]] ?? place[1])) && !shadowsBuiltin(place[1]) && !isDeclared(place[1]))
       err(deletedBuiltin(place[1]))
@@ -693,22 +693,15 @@ const handlers = {
     return ['strcat', ...nodes]
   },
 
-  // Tagged template: tag`a${x}b` → tag(['a','b'], x)
+  // Tagged template: tag`a${x}b` → tag(['a','b'], x). Its texts and its values stand by turns.
   '``'(tag, ...parts) {
-    // String.raw needs the RAW source slices, but subscript's template node
-    // carries only cooked strings (escapes already applied) — raw text is
-    // unrecoverable post-parse, and folding cooked-as-raw is silently wrong
-    // for any template containing an escape. Reject until the parser keeps
-    // raw slices (upstream subscript; same for `.raw` inside custom tags).
+    // String.raw needs the texts as written, and the node carries them with their
+    // escapes read (grammar.js template): taking one for the other is silently wrong
+    // for any template that holds an escape. Refused until the reader keeps both
+    // (the same for `.raw` in a tag of the program's).
     if (Array.isArray(tag) && tag[0] === '.' && tag[1] === 'String' && tag[2] === 'raw')
       err('String.raw not supported: the parser keeps only cooked template strings — write the raw characters out manually (double the backslashes) instead of using String.raw')
-    const raw = staticStringExpr(['``', tag, ...parts])
-    if (raw != null) return staticString(raw)
-    const strs = [], exprs = []
-    for (const p of parts) {
-      if (Array.isArray(p) && p[0] == null && typeof p[1] === 'string') strs.push(p)
-      else exprs.push(p)
-    }
+    const strs = parts.filter((p, i) => i % 2 === 0), exprs = parts.filter((p, i) => i % 2 === 1)
     const arr = strs.length === 1 ? ['[]', strs[0]] : ['[]', [',', ...strs]]
     const callArgs = exprs.length === 0 ? arr : [',', arr, ...exprs]
     return prep(['()', tag, callArgs])
@@ -726,7 +719,7 @@ const handlers = {
     return handlers['from'](fromNode[1], fromNode[2], lazy === 'lazy')
   },
 
-  // Mixed default+named import `import d, { n } from 'm'` — jessie emits it as a
+  // Mixed default+named import `import d, { n } from 'm'` — the parser gives it as a
   // statement-level comma `[',', ['import', d], ['from', spec, src]]` (the default
   // fragment lost its source). Reunite: bind the default, then the named specifiers,
   // both against the shared source. (prepareModule caches by specifier, so preparing
@@ -1307,8 +1300,8 @@ const handlers = {
       const inner = args[0]
       includeForArrayLiteral()
       if (inner == null) return ['[']
-      // jessie consumes the trailing comma itself; every remaining `null` in the
-      // element list is a genuine elision (`[,]` → length 1, `[1,,]` → length 2).
+      // the parser takes the trailing comma itself; every `null` in the element list
+      // is a genuine elision (`[,]` → length 1, `[1,,]` → length 2).
       if (Array.isArray(inner) && inner[0] === ',') { const items = inner.slice(1); return ['[', ...items.map(item => item == null ? null : prep(item))] }
       return ['[', prep(inner)]
     }
@@ -1490,8 +1483,9 @@ const handlers = {
     // this frame while the decls re-mint in the re-entered one — dangling refs).
     // A comma/sequence Expression in a for-IN head RHS — `for (x in a, b)` — is valid (the RHS is
     // an Expression): evaluate left-to-right for side effects, value as the last element. (for-OF's
-    // RHS is an AssignmentExpression — no comma — so it is left alone.) subscript ≥10.5.1 parses
-    // the head re-associated, landing a bare `,` node in the source slot. Don't wrap it in `()`:
+    // RHS is an AssignmentExpression — no comma — so it is left alone.) It stands bare in the source
+    // slot, and so does the initializer of sloppy code's `for (var x = 1 in o)`, ahead of `o` (B.3.5):
+    // a wrapped one, like
     // Object.keys((a, obj))
     // hides `obj` behind the sequence and loses its static schema (a non-escaping literal
     // scalarizes → 0 keys). Instead take the LAST element as the (direct) iteration source and run
@@ -2069,8 +2063,9 @@ function loopBody(body) {
 
 // A node in a statement's position: a member of a list, a body, a program. An ignored
 // assignment can scalarize a tuple; a value-position assignment must retain and
-// return the original RHS object.
+// return the original RHS object. None at all is an empty list.
 export function prepStatement(node) {
+  if (node == null) return [';']
   if (Array.isArray(node) && node[0] === '{}') return prepBraces(node)
   const stmt = ungroup(node)
   if (Array.isArray(stmt) && stmt[0] === '=') {

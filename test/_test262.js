@@ -82,11 +82,12 @@ export function countJs(dir) {
 // flags:[async] tests call $DONE(err?): this module-level shim stands in for
 // doneprintHandle.js, and the host polls __t262_check, each call draining the
 // module's microtask queue at the boundary (timers ride the real setTimeout).
+export const ASYNC_TEST = `let asyncTest = (fn) => { fn().then(() => $DONE(), (e) => $DONE(e == null ? 'rejected' : e)) }`
 export const ASYNC_DONE_SHIM = `
 let __t262d = 0
 let __t262e = undefined
 let $DONE = (e) => { if (__t262d) return; __t262d = 1; if (e != null && e !== false) __t262e = '' + e }
-let asyncTest = (fn) => { fn().then(() => $DONE(), (e) => $DONE(e == null ? 'rejected' : e)) }
+${ASYNC_TEST}
 export let __t262_check = () => __t262d === 0 ? '@pending' : __t262e == null ? '@ok' : __t262e
 `
 
