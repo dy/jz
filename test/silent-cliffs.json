@@ -38,20 +38,22 @@
  "decode-wav/decodeRaw": {
   "typed_idx?": 4
  },
- "jessie/parse.asi": {
-  "typed_idx?": 3
- },
  "jessie/dispatch": {
   "arr_prop?": 1
  },
- "jessie/parse.space$36": {
-  "arr_prop?": 1
- },
- "jessie/parse.step": {
+ "jessie/parse.operand": {
   "is_str_key?": 1
  },
- "jessie/parse.step$66": {
-  "is_str_key?": 3
+ "jessie/parse.space$39": {
+  "is_str_key?": 9,
+  "to_num?": 5
+ },
+ "jessie/parse.operand$52": {
+  "is_str_key?": 2
+ },
+ "jessie/parse.space$58": {
+  "is_str_key?": 8,
+  "to_num?": 6
  },
  "jsonroundtrip/main": {
   "is_str_key?": 4

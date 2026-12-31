@@ -175,7 +175,6 @@ const spread = (one) => {
 // The token behind an arrow function or a `yield`, or on the line below `a++`: no operator but the comma goes on from them.
 let done = -1
 const step = (a, p, c) => {
-  if (a === undefined) return operand(p, c)
   if (idx === done && c !== 44) return null
   if (c === 105) return relation(a, p)
   if ((c === 43 || c === 45) && cur.charCodeAt(idx + 1) === c) return update(a, p, c)
@@ -1533,14 +1532,16 @@ export const program = (src, sourceType, base) => {
   brackets.length = 0
   cover = done = twice = weak = yielded = awaited = awaitNamed = doubtAt = -1
   owner = ''
-  const hooks = [core.space, core.step, core.enter]
+  const hooks = [core.space, core.operand, core.step, core.enter]
   core.space = space
+  core.operand = operand
   core.step = step
   core.enter = enter
   try { core(src) } finally {
     core.space = hooks[0]
-    core.step = hooks[1]
-    core.enter = hooks[2]
+    core.operand = hooks[1]
+    core.step = hooks[2]
+    core.enter = hooks[3]
   }
   return tree ?? [';']
 }
