@@ -74,6 +74,9 @@ export const isPrivate = (name) => typeof name === 'string' && name[0] === '#' &
 export const asWritten = (name) => isPrivate(name) ? name.slice(0, name.indexOf(CLASS_T)) : name
 // What a method read as a value is made by: `m\uE003bind(self)` answers the closure `(…a) => m(self, …a)` (jzify/classes.js).
 export const BIND = CLASS_T + 'bind'
+/** What a class's factory is handed to put the members of the class `new` names on the instance (jzify/classes.js
+ *  lowerClosures): a call of it runs none of the program's code. */
+export const HAND = CLASS_T + 'hand'
 // A class instance's literal carries its class as a property named with the
 // class namespace (`{ x, y, [BRAND + id]: undefined }`): every pass sees one
 // more static property, and the schema registry takes it as the salt that

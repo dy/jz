@@ -3509,7 +3509,7 @@ function prepareModule(specifier, source) {
     if (ctx.transform.classes) for (const e of ctx.transform.classes.values()) {
       if (e.module !== prefix) continue
       const renamed = (n) => moduleExports.get(n) ?? n
-      e.factory = renamed(e.factory); e.init = renamed(e.init)
+      e.factory = renamed(e.factory); e.init = renamed(e.init); e.make = renamed(e.make); e.all = renamed(e.all)
       for (const members of [e.methods, e.members]) if (members) for (const [m, fn] of members) members.set(m, renamed(fn))
       // its statics' functions of the receiver, and its prototype's data, which a class deriving it calls
       for (const held of [e.staticMembers, e.shared]) for (const m of held?.values() ?? []) if (m.fn) m.fn = renamed(m.fn)

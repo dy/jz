@@ -26,7 +26,7 @@ import { typed, asF64, asI32, asI64, NULL_NAN, UNDEF_NAN, TOMB_NAN, FALSE_NAN, T
 import { emit, storedValue, deps, general, wat } from '../src/bridge.js'
 import { valTypeOf } from '../src/kind.js'
 import { ACCESSOR_GET, COMPARE_OPS, isBrand, isArrayIndexKey, callNode } from '../src/ast.js'
-import { TO_PRIMITIVE_METHODS, owningTags } from '../src/member-uses.js'
+import { TO_PRIMITIVE_METHODS, mayLackAccessor, owningTags } from '../src/member-uses.js'
 import { PROMISE_KEYS } from '../src/std/async.js'
 import { classAccessor, classMethodValue, classHasMember, noOwnProps } from '../src/compile/emit/class-dispatch.js'
 import { copyReceiverFacts, isPresentArrayElement, typeofKind } from '../src/compile/emit/shared.js'
@@ -2912,8 +2912,7 @@ export default (ctx) => {
   const slotAccessorRead = (obj, getter, prop) => {
     // a schema carrying the slot resolves statically, a binding whose object
     // literal's accessor a `delete` may have removed dynamically (collection.js __view_find)
-    if ((typeof obj === 'string' && ctx.schema.idOf(obj) != null && ctx.schema.slotOf(obj, getter) >= 0
-          && !(ctx.types.anyDelete && ctx.transform.literalAccessorNames?.has(prop)))
+    if ((typeof obj === 'string' && ctx.schema.idOf(obj) != null && ctx.schema.slotOf(obj, getter) >= 0 && !mayLackAccessor(prop))
         || (Array.isArray(obj) && ctx.schema.list[literalSid(obj)]?.includes(getter)))
       return emit(['()', ['.', obj, getter]])
     // a literal without the slot cannot have gained one, nor can a schema

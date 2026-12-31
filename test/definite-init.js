@@ -6,8 +6,10 @@
 // values a constructor computes first) run between the stores.
 import test from 'tst'
 import { ok } from 'tst/assert.js'
-import { belowOpt, levels } from './_matrix.js'
-import { funcWat, oracle, wat, jz } from './util.js'
+import { ctx } from '../src/ctx.js'
+import { core, K, tagOf } from '../src/summary/kind.js'
+import { belowOpt, levels, onKernel } from './_matrix.js'
+import { compileInProcess, funcWat, oracle, wat, jz } from './util.js'
 
 const agrees = (src, args, label) => {
   const host = oracle(src)
@@ -83,4 +85,20 @@ test('definite init: a field stored after such statements keeps its kind', () =>
     ok(!/call \$__add_slow/.test(body), `no generic sum in ${name}`)
   }
   ok(seen > 0, 'the functions are there')
+})
+
+test('definite init: beside a class over a base the run chooses, a field starts undefined where that class has a member of its name', () => {
+  // `Failed` may stand over any class of the program, its members put on the instance ahead of the fields (ECMA-262 10.2.2):
+  // the store of the declared field gives `note` its undefined back, and `last` and `#step` have none to give.
+  const src = `const Chosen = globalThis.DOMException
+class Failed extends (Chosen || Error) { constructor(m) { super(m); this.at = 1 } note() { return this.at } }
+class Acc { #step; last; note; constructor(step) { this.#step = step; this.last = step * 2; this.note = step * 3 } tick(i) { return this.last * i + this.note + this.#step } }
+export let f = (n) => { let h = 0; for (let i = 0; i < 3; i++) h += new Acc(n + i).tick(i); return h }
+export let g = (n) => { try { if (n > 2) throw new Failed('a' + n) } catch (e) { return e.message + e.note() } return n }`
+  agrees(src, [[5], [1]], 'beside')
+  if (onKernel()) return
+  compileInProcess(src, { optimize: 0 })
+  const sid = ctx.schema.list.findLastIndex((keys) => keys.includes('last')), kindOf = (key) => ctx.summary.fieldKind(sid, key)
+  for (const key of ctx.schema.list[sid]) if (/last|step/.test(key)) ok(tagOf(kindOf(key)) === K.NUMBER && core(kindOf(key)) === kindOf(key), `${key} is a Number`)
+  ok(core(kindOf('note')) !== kindOf('note'), 'note may be undefined')
 })

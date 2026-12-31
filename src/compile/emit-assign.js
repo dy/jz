@@ -26,6 +26,7 @@ import { recordDynFnTableWrite, recordImperativeClosureTableWrite } from './dyn-
 import { isPresentNumber, valTypeOf } from '../kind.js'
 import { K, NUMBER, kindOfVal, bitOf as summaryBitOf, tagOf as summaryTagOf, tagsOf as summaryTagsOf, NULL_BITS as SUMMARY_NULL_BITS } from '../summary/kind.js'
 import { errorCodeLiteral, ERR } from '../../err-codes.js'
+import { mayLackAccessor } from '../member-uses.js'
 import { unbounded } from '../summary/contract.js'
 import { VAL, lookupValType, repOf, builderCapacity, keptLen } from '../reps.js'
 import {
@@ -1005,7 +1006,7 @@ function accessorStore(obj, prop, val) {
   // stores plainly; anything else probes (see module/core.js accessorRead)
   const sid = typeof obj === 'string' ? ctx.schema.idOf(obj) : null
   // an object literal's accessor a `delete` may have removed stores dynamically (collection.js __view_set)
-  const deletable = ctx.types.anyDelete && ctx.transform.literalAccessorNames?.has(prop)
+  const deletable = mayLackAccessor(prop)
   const known = sid != null && ctx.schema.slotOf(obj, setter) >= 0 && !deletable
   if (Array.isArray(obj) && obj[0] === '{}') return null
   // A literal's getter without a setter beside it (jzify/classes.js

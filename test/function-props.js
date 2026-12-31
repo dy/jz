@@ -221,6 +221,17 @@ test('function properties: a member read by a computed key takes what its reader
 // module named a function it lacked (`'T$g' is not a known function`) wherever some other function
 // was held as a value. A static method is the class's own property (ECMA-262 15.7.14
 // ClassDefinitionEvaluation, 20.1.3.2 Object.prototype.hasOwnProperty), whoever calls it.
+// A receiver that may be one of two functions, one of which code the summary does not follow may have reached (`at` reads
+// what `h` holds under any name): what is stored through it is each one's.
+test('function properties: a store through a receiver that may be one of two functions reaches both', () => agree([
+  ['by name', `const a = () => 1, b = () => 2, h = () => 3\na.k = () => 5; b.k = () => 6; h.fn = a\nconst K = ['fn', 'z'], at = (o, i) => o[K[i]], put = (o, v) => { o.k = v }
+    export let f = () => { const g = at(h, 0); put(a, () => 7); put(b, () => 8); return [g(), b.k(), a.k()] }`],
+  ['under a key of the run', `const a = () => 1, b = () => 2, h = () => 3\na.k = () => 5; b.k = () => 6; h.fn = a\nconst K = ['fn', 'z', 'k'], at = (o, i) => o[K[i]], put = (o, i, v) => { o[K[i]] = v }
+    export let f = () => { const g = at(h, 0); put(a, 2, () => 7); put(b, 2, () => 8); return [g(), b.k(), a.k()] }`],
+  ['deleted', `const a = () => 1, b = () => 2, h = () => 3\na.k = () => 5; b.k = () => 6; h.fn = a\nconst K = ['fn', 'z', 'k'], at = (o, i) => o[K[i]], cut = (o, i) => { delete o[K[i]] }
+    export let f = () => { const g = at(h, 0); cut(a, 2); cut(b, 2); return [g(), typeof b.k, typeof a.k] }`],
+]))
+
 test('function properties: a member nothing calls is no function its store names', () => {
   const held = `const id = (x) => x\nlet viaId = () => { const g = id; return g(3) }\n`
   const cases = {

@@ -12,8 +12,8 @@ import { keyName } from '../src/function.js'
 import { ctx, err, here, warn } from '../src/ctx.js'
 import { usesArguments } from './arguments.js'
 import { FN_BOUNDARY_OPS, isAccessor } from './generators.js'
-import { definitions } from './es5.js'
-import { usesThis, renameThis } from '../src/prepare/rename.js'
+import { STORED, definitions } from './es5.js'
+import { usesThis, renameThis, spells } from '../src/prepare/rename.js'
 import { MAX_CLOSURE_ARITY } from '../src/ir.js'
 import { JZIFY_CLASS_ERRORS } from '../src/op-policy.js'
 import { TYPED_BYTES, TYPED_CTORS } from '../src/std/typed.js'
@@ -58,13 +58,14 @@ export function constStringKey(node, textOf) {
   return null
 }
 
-export function createClassLowering({ transform, transformStatement, names, JC, constText, atModuleScope, aliasOf, lowerArguments, readsConstructor, inherits, storedOn, written, shadowsBuiltin, classBindingScope, declaresStatic, declaredClass, reassigned, outside }) {
+export function createClassLowering({ transform, transformStatement, names, JC, constText, atModuleScope, aliasOf, lowerArguments, readsConstructor, inherits, storedOn, written, shadowsBuiltin, classBindingScope, declaresStatic, declaresField, declaresMember, laidAccessor, namesAccessor, declaredClass, reassigned, heldBases, heldMember }) {
 // === class lowering ===
 //
-// A class is lowered to a factory arrow. Instance state is a plain object;
-// methods are per-instance arrows capturing it (so `obj.m()` keeps working
-// without a separate `this` argument); `this` is renamed to that object;
-// `new C(a)` is already turned into `C(a)` by the `new` handler.
+// A class is lowered to a factory arrow: a class of the module's own statements to
+// one over a schema and functions of the receiver (struct lowering below), any other
+// to one whose instance is a plain object, its methods arrows capturing it (a class of
+// closures, below that). `this` is renamed to the instance; `new C(a)` is already
+// turned into `C(a)` by the `new` handler.
 //
 //   class Point { x = 0; y; constructor(a,b){ this.x = a; this.y = b }
 //                 dist(){ return Math.hypot(this.x, this.y) } }
@@ -77,11 +78,6 @@ export function createClassLowering({ transform, transformStatement, names, JC, 
 //     selfN.y = b
 //     return selfN
 //   }
-//
-// Simple inheritance is lowered too: `class D extends B` builds the instance
-// from `B`'s factory — forwarding `super(...)` args, or the derived ctor params
-// when the derived constructor is implicit — then applies D's own fields and
-// methods over it.
 //
 // Accessors lower to method slots: `get x() {…}` → `x__get: () => …`,
 // `set x(v) {…}` → `x__set: (v) => …`, on the instance (or the class for a
@@ -223,7 +219,7 @@ function normalizeClassIdiomsNode(node, base) {
       && Array.isArray(node[2]) && node[2][0] === 'function' && !node[2][1])
     return ['=', node[1], ['=>', arrowParams(node[2][2] ?? null), block(normalizeClassIdioms(node[2][3], base))]]
   // a member's body is class code; a function expression anywhere else rebinds `this`
-  if (node[0] === ':' && memberFn(node[2])) return [':', node[1], mapMemberBody(node[2], b => normalizeClassIdioms(b, base))]
+  if (node[0] === ':' && memberFn(node[2])) return [':', node[1], mapMemberBody(node[2], b => normalizeClassIdioms(b, base)), ...node.slice(3)]
   if (node[0] === 'function') return node
   if (base != null && node[0] === '()' && Array.isArray(node[1]) && node[1][0] === '.' && node[1][2] === 'call') {
     const args = node[2] === 'this' ? [] : Array.isArray(node[2]) && node[2][0] === ',' && node[2][1] === 'this' ? node[2].slice(2) : null
@@ -303,12 +299,13 @@ function rewriteSuperMethodCallsNode(node, baseMethodVars, recv, callReceiver) {
       if (!fn) jzifyError(`super.${name} is not available on the base class`)
       const args = node.slice(2).map(n => rewriteSuperMethodCalls(n, baseMethodVars, recv, callReceiver))
       if (fn === BUILTIN_MEMBER) return ['()', ['.', [BUILTIN_MEMBER, recv], name], ...args]
-      return ['()', callReceiver ? ['.', fn, 'call'] : fn, ...(recv ? [withReceiver(args[0], recv)] : args)]
+      return ['()', callReceiver ? ['.', cloneNode(fn), 'call'] : fn, ...(recv ? [withReceiver(args[0], recv)] : args)]
     }
   }
   return node.map(n => rewriteSuperMethodCalls(n, baseMethodVars, recv, callReceiver))
 }
 
+const commaList = (list) => list.length === 0 ? null : list.length === 1 ? list[0] : [',', ...list]
 // A call's argument node with `recv` prepended: `null` → recv, `a` → `[',', recv, a]`.
 const withReceiver = (args, recv) => args == null ? recv : Array.isArray(args) && args[0] === ',' ? [',', recv, ...args.slice(1)] : [',', recv, args]
 
@@ -328,17 +325,21 @@ const withReceiver = (args, recv) => args == null ? recv : Array.isArray(args) &
 // one stored again (`A.m = …`) is rejected where the summary sees the store
 // (compile/analyze/func-namespaces.js `checkStaticCopies`).
 const readsReceiver = (fn) => usesThis(fn[2]) || usesThis(fn[3]) || hasSuperProp(fn[2]) || hasSuperProp(fn[3])
-// `(a, b, ...r) => fn(recv, a, b, ...r)`: the arguments a function of the
-// receiver takes past it, its leading ones (those before a default or a rest,
-// which make the wrapper's `length` the member's) by name, the rest as given.
+// `(a, b = undefined, ...r) => fn(recv, a, b, ...r)`: the arguments a function of the
+// receiver takes past it, under names of the wrapper's. From the first default on one may
+// be left out: it arrives undefined, which the default of fn's own answers, once, and the
+// wrapper's `length` is the member's (ECMA-262 15.1.5). Those past a closure's lanes go by a rest.
 function forwardTo(fn, recv, params, argName) {
-  const plist = extractParams(arrowParams(params ?? null))
-  let n = 0
-  while (n < plist.length && n < MAX_CLOSURE_ARITY && !(Array.isArray(plist[n]) && (plist[n][0] === '=' || plist[n][0] === '...'))) n++
-  const args = plist.slice(0, n).map((_, i) => argName(i))
-  if (n < plist.length) args.push(['...', argName(n)])
-  const list = args.length === 0 ? null : args.length === 1 ? args[0] : [',', ...args]
-  return ['=>', ['()', list], ['()', fn, withReceiver(list, recv)]]
+  const list = [], args = []
+  let open = false
+  for (const p of extractParams(arrowParams(params ?? null))) {
+    const a = argName(list.length), rest = list.length === MAX_CLOSURE_ARITY || Array.isArray(p) && p[0] === '...'
+    open ||= Array.isArray(p) && p[0] === '='
+    list.push(rest ? ['...', a] : open ? ['=', a, []] : a)
+    args.push(rest ? ['...', a] : a)
+    if (rest) break
+  }
+  return ['=>', ['()', commaList(list)], ['()', fn, withReceiver(commaList(args), recv)]]
 }
 // A static's `super.x` (`super[k]` with a literal key) and `super.m(…)`, in
 // the member's code (arrows too, not nested functions or classes): the
@@ -372,21 +373,36 @@ const superRead = (name, baseRef, member) => {
 // ones (`#x`), which are the declaring class's alone.
 const inheritedStatics = (base) => new Map([...base?.staticMembers ?? []].filter(([slot]) => !isPrivate(slot)))
 // The class's own statics replace the base's members of their names in the
-// class's view (`members`, `accessors`); the base's accessor slots of a name
-// the class declares no such slot of are the ones the class hides with its
-// own undefined (the runtime's probe for a getter finds the class's first).
-function ownStatics(statics, members, accessors) {
+// class's view (`members`, `accessors`); the base's slots of a name the class
+// declares under another kind are the ones the class hides with its own
+// undefined (the runtime's probe for a getter finds the class's first), the
+// accessors a base that is a value may have among them (`unknown`: a value of
+// its own stays, behind the class's getter).
+function ownStatics(statics, members, accessors, unknown = false) {
   const own = new Set(), shadows = []
   for (const [sname, , kind] of statics) if (kind !== 'block' && typeof sname === 'string') own.add(sname)
   for (const sname of own) {
-    const prop = sname.endsWith(ACCESSOR_GET) || sname.endsWith(ACCESSOR_SET) ? sname.slice(0, -ACCESSOR_GET.length) : sname
-    for (const slot of [prop, prop + ACCESSOR_GET, prop + ACCESSOR_SET]) {
-      if (slot !== prop && !own.has(slot) && members.has(slot) && !shadows.includes(slot)) shadows.push(slot)
+    const prop = propOf(sname)
+    // (the halves ahead of the value, whose store would call a setter)
+    for (const slot of [prop + ACCESSOR_GET, prop + ACCESSOR_SET, prop]) {
+      if (!own.has(slot) && !shadows.includes(slot) && (members.has(slot) || unknown && !isPrivate(prop) && slot !== prop && namesAccessor(prop))) shadows.push(slot)
       members.delete(slot); accessors.delete(slot)
     }
   }
   return shadows
 }
+// The property a slot is of: an accessor's half (`x__get`, `x__set`) of `x`.
+const propOf = (slot) => slot.endsWith(ACCESSOR_GET) || slot.endsWith(ACCESSOR_SET) ? slot.slice(0, -ACCESSOR_GET.length) : slot
+const emptySlot = (self, slot) => {
+  if (propOf(slot) !== slot) (ctx.transform.emptiedAccessors ??= new Set()).add(propOf(slot))
+  return ['{}', [';', ['=', ['.', self, slot], []], hideMember(self, ['str', slot])]]
+}
+/** A static field is a property of its own, which replaces an accessor of the class's under its name. */
+const overAccessor = (cls, field, members, accessors) => [field + ACCESSOR_GET, field + ACCESSOR_SET].filter(slot => accessors.delete(slot) && members.delete(slot)).map(slot => ['=', ['.', cls, slot], []])
+// The properties a list of slots gives a getter and no setter, or with the halves the other way about a setter and no getter.
+const getterOnly = (slots, half = ACCESSOR_GET, other = ACCESSOR_SET) => slots.filter(slot => typeof slot === 'string' && slot.endsWith(half) && !slots.includes(propOf(slot) + other)).map(propOf)
+/** The setter such a property has where the program stores to its name: it throws, as the store does in strict code. */
+const refusedStore = (prop, cls) => [names.genTemp('v'), ['{}', ['throw', ['new', ['()', 'TypeError', [null, `Cannot set property ${prop} of ${cls} which has only a getter`]]]]]]
 
 // A derived constructor's body around its `super(…)` statement: the call's
 // arguments, the statements before it (`pre`, which run before the base's
@@ -580,10 +596,6 @@ const methodFn = (cls, m) => `${cls}${CLASS_T}${keyName(m)}`
 /** The statics a class the name denotes holds and passes on: a schema class's
  *  entry, or what a class of closures of the scope recorded; null otherwise. */
 const staticsOf = (name) => resolveClass(name) ?? localStatics.get(classBindingScope(name))?.get(name) ?? null
-/** What a class's members leave on an instance, its bases' with them: the names it holds a value of its own under (a
- *  field, a store of its constructor's) and those an accessor answers. Of a class lowered to a schema, its entry's. */
-const heldBy = (e) => e.holds ?? { data: new Set(e.fields), accessors: new Set([...(e.members ?? e.methods).keys()]
-  .filter(m => m.endsWith(ACCESSOR_GET) || m.endsWith(ACCESSOR_SET)).map(m => m.slice(0, -ACCESSOR_GET.length))) }
 // A function of the receiver `self` and the member's parameters, of the member's kind.
 const receiverFn = (self, kind, params, body) => {
   const list = extractParams(arrowParams(params ?? null)), sl = list.length ? [',', self, ...list] : self
@@ -591,6 +603,24 @@ const receiverFn = (self, kind, params, body) => {
     : kind === 'async' ? ['async', ['=>', ['()', sl], body]] : ['=>', ['()', sl], body])
 }
 const INIT = CLASS_T + 'init'
+// The two functions of a class another may derive (lowerClosures): one makes an instance and is handed what puts the
+// members of the class `new` names on it, the other puts the class's own there.
+const MAKE = CLASS_T + 'make', ALL = CLASS_T + 'all'
+/** The two as hidden statics of the class, for one that derives it as a value (`count`: the parameters `make` hands on;
+ *  a function of more than a closure carries is read as one of their list). */
+const heldMakers = (cls, make, all, count) => {
+  const list = [',', names.genTemp('to'), ['...', names.genTemp('args')]]
+  return [['=', ['.', cls, MAKE], count < MAX_CLOSURE_ARITY ? make : ['=>', ['()', list], ['()', make, cloneNode(list)]]], ['=', ['.', cls, ALL], all]]
+}
+/** The two of the class the name denotes, where a declaration gives them: its scope's, or another module's; null of any other value. */
+const makersOf = (heritage) => {
+  const name = typeof heritage === 'string' ? prototypeOf(heritage) : null
+  if (name === null || reassigned(name)) return null
+  const scope = classBindingScope(name)
+  if (scope?.named.has(name)) return { make: methodFn(name, MAKE), all: methodFn(name, ALL) }
+  const entry = scope?.parent ? null : importedClass(name)
+  return entry?.make ? { make: entry.make, all: entry.all } : null
+}
 // === a method read off its class's prototype ===
 //
 // `C.prototype.m` is the method as a function of the receiver it is called
@@ -663,7 +693,7 @@ const prototypeReads = (ast) => {
 // checks against the summary (compile/analyze/func-namespaces.js checkStaticCopies).
 const staticCopy = (entry, slot, m) => {
   const held = []
-  for (let e = ctx.transform.classes.get(entry.base); e; e = e === m.owner ? null : ctx.transform.classes.get(e.base)) {
+  for (let e = ctx.transform.classes?.get(entry.base); e; e = e === m.owner ? null : ctx.transform.classes.get(e.base)) {
     if (!e.liftedStatics) return   // a class of closures, or one in a function: its statics are no lifted functions
     held.push(e.module ? `${e.module}$${e.name}` : e.name)
   }
@@ -732,7 +762,8 @@ function lowerStruct({ name, heritage, base, nativeCollection, typed, species, c
   const entry = { brand, name: cls, module: ctx.module.currentPrefix, factory: cls, init: methodFn(cls, INIT), fields: null, methods: new Map(base?.methods), base: base?.brand ?? null, staticAccessors: new Set(base?.staticAccessors), statics: [],
     staticMembers: inheritedStatics(base), chainStatics: statics.length > 0 || storedOn(cls) || !!base?.chainStatics }
   if (nativeCollection) { entry.nativeCollection = nativeCollection; entry.nominal = CLASS_T + 'instance' + id }
-  if (typed) { entry.typed = typed; entry.id = id; entry.species = species }
+  if (typed) { entry.typed = typed; entry.id = id; entry.species = species; entry.bare = ctorBody == null && !fields.length && base?.bare !== false }
+  if (typed && heldBases() && !entry.bare) jzifyError(JC.overTyped)
   // An own descriptor replaces the inherited descriptor as a whole. Clear
   // siblings before adding this class's methods so its own getter/setter pair stays paired.
   for (const [mname] of methods) {
@@ -815,14 +846,18 @@ function lowerStruct({ name, heritage, base, nativeCollection, typed, species, c
     const superArgs = given ?? ctorList.map(p => typeof p === 'string' ? p : Array.isArray(p) && p[0] === '...' ? p : Array.isArray(p) && p[0] === '=' && typeof p[1] === 'string' ? p[1] : null)
     if (superArgs.includes(null)) jzifyError('a derived class constructor with a destructured parameter must call super(…) itself')
     if (typed) {
-      const make = base ? base.init : methodFn(cls, CLASS_T + 'make')
+      const make = base ? base.init : methodFn(cls, CLASS_T + 'view')
       if (!base) hoists.push(['let', ['=', make, typedMaker(typed, true)]])
       initStmts.push(['let', ['=', self, ['()', make, [',', target, ...superArgs]]]])
     } else initStmts.push(['()', base ? base.init : nativeCollection === 'Map' ? '__it_map_into' : '__it_set_into', [',', self, ...superArgs]])
   }
   // The field initializers run in the class's scope: where the constructor
   // binds a name one reads, in a function of their own.
-  const fieldInits = fields.filter(([, init]) => init != null || nativeCollection || typed).map(([fname, init]) => ['=', ['.', self, fname], init ?? UNDEF])
+  // (a class deriving this one as a value may have put a member of a field's name there, which the field replaces)
+  const late = (fname) => !typed && inherits(cls) && heldMember(fname)
+  const fieldInits = fields.filter(([fname, init]) => init != null || nativeCollection || typed || late(fname)).flatMap(([fname, init]) => [
+    ...late(fname) && namesAccessor(fname) ? [fname + ACCESSOR_GET, fname + ACCESSOR_SET].map(slot => ['if', ['!==', ['.', self, slot], UNDEF], emptySlot(self, slot)]) : [],
+    ['=', ['.', self, fname], init ?? UNDEF]])
   if (fieldInits.length && readsCtorBinding(ctorParams, ctorBody, fields.map(([, init]) => init))) {
     const fieldsFn = methodFn(cls, CLASS_T + 'fields')
     hoists.push(['let', ['=', fieldsFn, transform(['=>', ['()', self], ['{}', [';', ...rewrite(fieldInits)]]])]])
@@ -863,7 +898,19 @@ function lowerStruct({ name, heritage, base, nativeCollection, typed, species, c
   }
   const fbody = typed ? [['return', ['()', entry.init, fargs.length ? [',', [null, id], ...fargs] : [null, id]]]]
     : [['let', ['=', self, lit]], ...install, ['()', entry.init, [',', self, ...fargs]], ['return', self]]
-  const factory = ['=>', ['()', fparams.length === 0 ? null : fparams.length === 1 ? fparams[0] : [',', ...fparams]], ['{}', [';', ...fbody]]]
+  const factory = ['=>', ['()', commaList(fparams)], ['{}', [';', ...fbody]]]
+  // (what stands behind the class's binding, an expression's being a name of its own)
+  const placed = trailers ?? [], ref = trailers || name == null ? cls : names.classStatic()
+  // A class of closures that derives this one makes its instance as the factory does, its members put on ahead of the
+  // initializer; this one's are its layout's.
+  if (!typed && inherits(cls)) {
+    const hand = names.hand(), stmts = cloneNode(fbody)
+    stmts.splice(-2, 0, ['()', hand, self])
+    entry.make = methodFn(cls, MAKE); entry.all = methodFn(cls, ALL)
+    hoists.push(['let', ['=', entry.make, ['=>', ['()', [',', hand, ...cloneNode(fparams)]], ['{}', [';', ...stmts]]]]],
+      ['let', ['=', entry.all, ['=>', ['()', self], ['{}', [';']]]]])
+    if (heldBases()) placed.push(...heldMakers(ref, entry.make, entry.all, fparams.length))
+  }
   // An own static replaces what the base holds under its name, as a whole.
   const shadows = ownStatics(statics, entry.staticMembers, entry.staticAccessors)
   // The base, which a name the class does not hold reads through, the
@@ -897,6 +944,7 @@ function lowerStruct({ name, heritage, base, nativeCollection, typed, species, c
     } else entry.staticMembers.set(sname, { fn: null, owner: entry, method: !!kind })
     const rhs = kind ? methodValue(value[2] && ownCode(value[2]), ownCode(value[3]), kind === true ? undefined : kind, cls)
       : value == null ? UNDEF : transform(renameThis(ownCode(value), cls))
+    if (!kind) trailers.push(...overAccessor(cls, sname, entry.staticMembers, entry.staticAccessors))
     trailers.push(['=', ['.', cls, sname], rhs])
   }
   // The static members the host reads and writes off an exported class, its
@@ -905,11 +953,15 @@ function lowerStruct({ name, heritage, base, nativeCollection, typed, species, c
   // or a setter, each the class's property as the module reads it.
   for (const [slot, m] of entry.staticMembers) entry.statics.push(slot.endsWith(ACCESSOR_GET) || slot.endsWith(ACCESSOR_SET)
     ? [slot.slice(0, -ACCESSOR_GET.length), slot.endsWith(ACCESSOR_GET) ? 'get' : 'set'] : [slot, m.method ? 'method' : 'field'])
-  if (!readsConstructor()) return factory
+  const bound = () => {
+    if (trailers) return factory
+    hoists.push(['let', ['=', ref, factory]], ...placed)
+    return ref
+  }
+  if (!readsConstructor()) return placed.length ? bound() : factory
   // `o.constructor` is the instance's class, a member every class overrides:
   // called, its factory (`new this.constructor(…)`); read, the class itself.
   // A class expression binds its factory for the member to name.
-  const ref = trailers || name == null ? cls : names.classStatic()
   const ctor = methodFn(cls, 'constructor')
   entry.methods.set('constructor', ctor)
   // the factory's parameters, defaults included: an argument left out
@@ -919,9 +971,7 @@ function lowerStruct({ name, heritage, base, nativeCollection, typed, species, c
   const wide = fparams.length > MAX_CLOSURE_ARITY, value = wide ? ctor + CLASS_T + 'value' : ref
   if (wide) hoists.push(['let', ['=', value, ['=>', ['()', ['...', names.classSuperArg(0)]], ['()', ref, ['...', names.classSuperArg(0)]]]]])
   hoists.push(['let', ['=', ctor + BIND, ['=>', ['()', self], value]]])
-  if (trailers) return factory
-  hoists.push(['let', ['=', ref, factory]])
-  return ref
+  return bound()
 }
 
 function lowerClass(name, heritage, body, hoists, trailers) {
@@ -941,6 +991,16 @@ function lowerClass(name, heritage, body, hoists, trailers) {
     return { computed: t }
   }
   const items = classBodyItems(normalizeClassIdioms(body, typeof heritage === 'string' ? heritage : null), constText)
+  // A store on the prototype that finds an accessor there, the class's own or one it inherits, runs its setter (or throws).
+  for (const it of items) if (Array.isArray(it) && it[it.length - 1] === STORED) {
+    const prop = constStringKey(it[1], constText)
+    if (stmtList(body).some(m => isAccessor(m) && m[4] == null && constStringKey(m[1], constText) === prop) || heritage != null && [ACCESSOR_GET, ACCESSOR_SET].some(half => {
+      const holds = declaresMember(heritage, prop + half, importedClass)
+      return holds || holds === undefined && namesAccessor(prop)
+    })) jzifyError(JC.storeOverAccessor)
+  }
+  // the static fields and blocks, which run once every method and accessor is there (ECMA-262 15.7.14)
+  const late = []
   for (let ix = 0; ix < items.length; ix++) {
     const it = items[ix]
     if (typeof it === 'string') { fields.push([it, null]); continue }   // bare `x;`
@@ -975,7 +1035,7 @@ function lowerClass(name, heritage, body, hoists, trailers) {
       if (Array.isArray(lhs) && lhs[0] === 'static') {
         const key = keyOf(lhs[1])
         if (key == null) jzifyError(JC.computedStaticField)
-        statics.push([key, it[2]])
+        late.push([key, it[2]])
         continue
       }
       const key = keyOf(lhs)
@@ -987,7 +1047,7 @@ function lowerClass(name, heritage, body, hoists, trailers) {
     if (it[0] === 'static' && !(Array.isArray(it[1]) && (it[1][0] === ':' || it[1][0] === '{}'))) {
       const key = keyOf(it[1])
       if (key != null) {
-        statics.push([key, null])
+        late.push([key, null])
         continue
       }
     }
@@ -1001,12 +1061,16 @@ function lowerClass(name, heritage, body, hoists, trailers) {
     }
     if (it[0] === 'static' && Array.isArray(it[1]) && it[1][0] === '{}') {
       // static initialization block — runs in class-init order, `this` = class
-      statics.push([null, it[1], 'block'])
+      late.push([null, it[1], 'block'])
       continue
     }
     if (it[0] === 'static') jzifyError(JC.staticMember)
     jzifyError(`unsupported class member shape (jz recognizes fields, methods, and static fields/methods/blocks only): ${JSON.stringify(it).slice(0, 60)}`)
   }
+  // A static property with a getter alone, where the program stores to its name.
+  for (const prop of getterOnly(statics.map(([slot]) => slot)))
+    if (written(prop) && !late.some(([slot]) => slot === prop)) statics.push([prop + ACCESSOR_SET, ['function', null, ...refusedStore(prop, `class ${name ?? ''}`)], true])
+  statics.push(...late)
   // A field declared under an accessor's name is the instance's own property, which no accessor shows through.
   for (const [f] of fields) if (typeof f === 'string')
     for (let i = methods.length; i--;) if (methods[i][0] === f + ACCESSOR_GET || methods[i][0] === f + ACCESSOR_SET) methods.splice(i, 1)
@@ -1041,7 +1105,7 @@ function lowerClass(name, heritage, body, hoists, trailers) {
   }
   for (const [prop, d] of descriptors) if (typeof d === 'object' && d.get && !d.set && written(prop) &&
       !fields.some(([f]) => f === prop) && !base?.fields?.includes(prop))
-    methods.push([prop + ACCESSOR_SET, names.genTemp('v'), ['{}', ['throw', ['new', ['()', 'TypeError', [null, `Cannot set property ${prop} of #<${name ?? 'Object'}> which has only a getter`]]]]]])
+    methods.push([prop + ACCESSOR_SET, ...refusedStore(prop, `#<${name ?? 'Object'}>`)])
   const nativeCollection = base?.nativeCollection ??
     ((heritage === 'Map' || heritage === 'Set') && !shadowsBuiltin(heritage) ? heritage : null)
   // a member named at run time is no slot of a schema
@@ -1071,15 +1135,87 @@ function lowerClass(name, heritage, body, hoists, trailers) {
   closureClasses.push(trailers ? name : null)
   if (structsOn) warn('class-generic', `class ${name ?? '(anonymous)'} is lowered to closures, not a schema: ${
     !atModuleScope() ? 'it is declared inside a function' : computed ? 'a member of it has a computed name' : returnsValue ? 'its constructor returns a value that may be an object' : heritage != null && !base ? typeof heritage === 'string' ? `its base \`${heritage}\` is not a class this module imports or declares` : 'its base is an expression' : 'its static members, or its base\'s, need a declaration, not an expression'}`, { fn: name ?? undefined }, here())
-  const self = names.classSelf()
+  if (base?.typed && (!base.bare || methods.some(([slot]) => typeof slot === 'string' && [propOf(slot), propOf(slot) + ACCESSOR_GET, propOf(slot) + ACCESSOR_SET].some(s => s !== slot && base.methods.has(s) && !methods.some(([m]) => m === s))))) jzifyError(JC.overTyped)
+  // (an accessor of a schema class is no slot of the instance, which a value stored there would replace: the store runs it)
+  if (heritage != null) for (const prop of new Set([...methods.map(([slot]) => dataGetters.has(slot) ? propOf(slot) : slot), ...fields.map(([slot]) => slot)]))
+    if (typeof prop === 'string' && propOf(prop) === prop && !isPrivate(prop) && laidAccessor(heritage, prop, importedClass, resolveClass)) jzifyError(JC.overAccessor)
+  return lowerClosures({ name, heritage, base, typed, ctorParams, ctorBody, methods, fields, statics, superMethods, dataGetters, liveGetters, descriptors, items, keyDecls, hoists, trailers })
+}
+
+// === a class of closures ===
+//
+// A class declared inside a function, one with a member named at run time, one over a base that is no class of the
+// program's modules: its methods are closures over the instance and over what stands around the class, each a slot of
+// the instance that enumeration leaves out.
+//
+//   class B extends A { z = 1; constructor(a) { super(a); this.y = a } m() { return super.m() + this.y } }
+//   →
+//   let B⟨all⟩ = (self) => { A⟨all⟩(self); let base = self.m; self.m = () => base.call(self) + self.y }
+//   let B⟨make⟩ = (hand, a) => { let self = A⟨make⟩(hand, a); self.z = 1; self.y = a; return self }
+//   let B = (a) => B⟨make⟩(B⟨all⟩, a)
+//
+// An instance is made where its chain of classes begins, and has the members of the class `new` names before any
+// initializer or constructor of the chain runs (ECMA-262 10.2.2, 13.3.7.1: its prototype is that class's from the
+// start): `hand` puts them on. A class that nothing derives is its own `make`, with its own `all`; one over a builtin
+// (or a class of typed arrays, whose code runs none before) hands its members to what that makes. The two functions of a
+// base are its declaration's, by name. Of a base
+// that is a value (a parameter, a call's result) they are read off the class, once, where the deriving one is defined:
+// where the program derives a class so, each class holds its two (`heldBases`).
+//
+// A member under the name of a field a base declares is not put on: the field, the instance's own, hides it.
+function lowerClosures({ name, heritage, base, typed, ctorParams, ctorBody, methods, fields, statics, superMethods, dataGetters, liveGetters, descriptors, items, keyDecls, hoists, trailers }) {
+  const cls = name || names.classStatic(), self = names.classSelf(), id = ctx.transform.classId = (ctx.transform.classId ?? 0) + 1
   const UNDEF = []                                  // the parser's node for `undefined`
   const memberRef = (obj, key) => typeof key === 'string' ? ['.', obj, key] : ['[]', obj, key.computed]
   const hide = (obj, key) => hideMember(obj, typeof key === 'string' ? ['str', key] : key.computed)
-  // The members run in the class's scope, not the constructor's: where the
-  // constructor binds a name a field initializer or a method reads, the
-  // factory makes the instance with a function of the class scope (`members`).
-  const members = readsCtorBinding(ctorParams, ctorBody, [...fields.map(([, init]) => init), ...methods.flatMap(([, mparams, mbody]) => [mparams, mbody])])
-    ? names.genTemp('cm') : null
+  const fnOf = (params, stmts) => ['=>', ['()', params], ['{}', [';', ...stmts]]]
+  // A class its statement declares, which nothing assigns again: its functions stand beside it in its scope. Any other
+  // is a value, and what it is made by stands with it in a function called where the class is defined.
+  const declared = trailers != null && !reassigned(name)
+  const derived = heritage != null, builtin = typeof heritage === 'string' && !classBindingScope(heritage)
+  const whole = !derived ? false : builtin || base?.typed != null   // the base makes its object by a call of it
+  const make = methodFn(cls, MAKE), all = methodFn(cls, ALL), hand = inherits(cls) ? names.hand() : null
+  const ahead = [], after = []                      // the statements before the class's binding, and those after it
+  const bind = (to, value) => { ahead.push(['let', ['=', to, value]]); return to }
+
+  // The base's functions, then the names computed where the class is defined.
+  let from = derived && !whole ? makersOf(heritage) : null, baseRef = heritage
+  const held = derived && !whole && !from
+  if (held) {
+    if (!heldBases()) jzifyError(JC.baseHeld)
+    baseRef = bind(names.classBase(), transform(heritage))
+    // (a function that is no class of closures makes its object first and has the members put on it after)
+    const to = names.genTemp('to'), args = names.genTemp('args'), made = names.genTemp('made')
+    const plain = fnOf([',', to, ['...', args]], [['let', ['=', made, ['()', baseRef, ['...', args]]]], ['()', to, made], ['return', made]])
+    from = { make: bind(names.genTemp('make'), transform(['??', ['?.', baseRef, MAKE], plain])), all: bind(names.genTemp('all'), transform(['?.', baseRef, ALL])) }
+  }
+  ahead.push(...keyDecls)
+
+  // An own member replaces what the base has under its name, of whatever kind (the property is the nearest prototype's,
+  // ECMA-262 10.1.8.1), and a declared field whatever stands there: the slots of the other kinds are emptied ahead of
+  // it, the accessors a base that is a value may have (or, under a field, a class deriving this one as a value) where
+  // they hold any. A value such a base may have stays, behind the class's getter: one with a setter alone is given a
+  // getter that answers undefined, as the read does.
+  if (derived && !whole) for (const prop of getterOnly(methods.map(([slot]) => slot), ACCESSOR_SET, ACCESSOR_GET))
+    if (!isPrivate(prop) && declaresMember(heritage, prop, importedClass) === undefined) methods.push([prop + ACCESSOR_GET, null, ['return', UNDEF]])
+  const own = new Set(methods.map(([slot]) => dataGetters.has(slot) && !liveGetters.has(slot) ? propOf(slot) : slot)), replaced = new Set()
+  // (a getter alone has a setter that throws where the program stores to its name)
+  const baseHolds = (slot) => {
+    const holds = declaresMember(heritage, slot, importedClass)
+    return holds === false && slot.endsWith(ACCESSOR_SET) && written(propOf(slot)) ? declaresMember(heritage, propOf(slot) + ACCESSOR_GET, importedClass) : holds
+  }
+  const emptied = (slot, field = false) => {
+    if (typeof slot !== 'string' || isPrivate(slot) || !field && replaced.has(propOf(slot))) return []
+    const prop = propOf(slot), late = field && hand != null && heldMember(prop)
+    if (!field) replaced.add(prop)
+    return [prop + ACCESSOR_GET, prop + ACCESSOR_SET, prop].flatMap(s => {
+      if (field ? s === prop : own.has(s)) return []
+      const holds = derived && !whole ? baseHolds(s) : null
+      return holds ? [emptySlot(self, s)] : s !== prop && namesAccessor(prop) && (holds === undefined || late) ? [['if', ['!==', ['.', self, s], UNDEF], emptySlot(self, s)]] : []
+    })
+  }
+  // Of a base that is a value the fields are asked at run time: they are stored once the members are there.
+  const fieldOfBase = (slot) => derived && !whole && !held && typeof slot === 'string' && declaresField(heritage, propOf(slot), importedClass)
   // A prototype's data property (`C.prototype.k = 1`), which an instance reads until it stores its own (dataGetters):
   // the instance holds the value from the start. Where the value may come later than the instance (liveGetters), it is
   // read as it is by then, up to the instance's own store.
@@ -1087,106 +1223,96 @@ function lowerClass(name, heritage, body, hoists, trailers) {
   for (let i = 0; i < methods.length; i++) {
     const [get, , body] = methods[i]
     if (!dataGetters.has(get)) continue
-    const prop = get.slice(0, -ACCESSOR_GET.length), value = stmtList(body)[0][1]
+    const prop = propOf(get), value = stmtList(body)[0][1]
     if (!liveGetters.has(get)) { shared.push([prop, value]); methods.splice(i--, 1); descriptors.set(prop, 'data'); continue }
     const member = liveMember(value)
     lets.push(member.state)
     methods[i] = [get, null, member.get]
     methods.push([prop + ACCESSOR_SET, ...member.set])
   }
-  // An error keeps its message and its name in the instance (module/core/error-object.js), where a getter of a class
-  // over one is what a read by a computed key and the error's text find: the instance takes what the getter gives,
-  // once the constructor is done.
-  const givesText = () => heritage == null ? [] : ['message', 'name'].flatMap((prop, slot) => methods.some(m => m[0] === prop + ACCESSOR_GET)
-    ? [['()', '__error_text', [',', self, [null, slot], ['()', ['.', self, prop + ACCESSOR_GET], null]]]] : [])
-  // Object literal: every field, every method as its self-capturing arrow;
-  // declaring all fields up front fixes the object shape. The field
-  // initializers run in declaration order: inline, up to the first that reads
-  // `this` or is named at run time, then assigned below. A field after a
-  // computed one is no slot either: the instance's keys keep their order.
-  let litProps = []
-  const deferred = [], placed = new Set()
-  const anyComputedField = fields.some(([f]) => typeof f !== 'string')
-  let inline = true, named = true
-  for (const [fname, init] of fields) {
-    if (typeof fname !== 'string') named = false
-    if (!named || init != null && usesThis(init)) inline = false
-    if (inline) { litProps.push([':', fname, init == null ? UNDEF : transform(init)]); placed.add(fname) }
-    else if (named) { litProps.push([':', fname, UNDEF]); if (init != null) deferred.push([fname, init]) }
-    else deferred.push([fname, init])
-  }
-  // Those assigned without a declaration are declared `undefined` here (after a computed field, where the fields
-  // are no slots, they are added as assigned). One under an accessor's name is a call of its setter, and no field.
-  const made = heritage != null || anyComputedField ? [] : instanceFields(fields, ctorBody, methods).filter(f => typeof descriptors.get(f) !== 'object')
-  if (made.length) litProps = made.flatMap(f => { const at = litProps.filter(p => p[1] === f); return at.length ? at : [[':', f, shared.find(([k]) => k === f)?.[1] ?? UNDEF]] })
-  for (const [k, value] of shared) if (!litProps.some(p => p[1] === k)) litProps.push([':', k, value])
   for (const it of items)
     if (Array.isArray(it) && (it[0] === 'get' || it[0] === 'set'))
       (ctx.transform.literalAccessorNames ??= new Set()).add(constStringKey(it[1], constText))
-  // a method named at run time is a hidden property of the instance, as a derived class's methods are
-  const installs = []
-  for (const [mname, mparams, mbody, kind] of methods)
-    if (placed.has(mname)) continue   // (the field of its name is the instance's own, which hides it)
-    else if (typeof mname === 'string') litProps.push([':', mname, methodValue(mparams, mbody, kind, self)])
-    else installs.push(['=', memberRef(self, mname), methodValue(mparams, mbody, kind, self)], hide(self, mname))
-  // `o.constructor` is the instance's class: the factory, bound below for the slot to hold.
+  // An error keeps its message and its name in the instance (module/core/error-object.js), where a getter of a class
+  // over one is what a read by a computed key and the error's text find: the instance takes what the getter gives,
+  // once the constructor is done.
+  const givesText = () => !derived ? [] : ['message', 'name'].flatMap((prop, slot) => methods.some(m => m[0] === prop + ACCESSOR_GET)
+    ? [['()', '__error_text', [',', self, [null, slot], ['()', ['.', self, prop + ACCESSOR_GET], null]]]] : [])
+  // `o.constructor` is the instance's class: the factory, bound for the slot to hold.
   const ctorMember = readsConstructor()
-  const cls = name || names.classStatic()
-  // A class whose base constructs its instance (Error or an expression) has
-  // no unique schema. Give its instances a hidden nominal mark instead;
-  // derived factories retain their base's mark as they build the same object.
-  let nominal = null
+
   // The statics a class deriving this one reads through it: the base's (a
   // class of the scope, of either lowering), those this class declares
   // replacing them by name (filled in as they lower, below).
   const baseStatics = base ?? (typeof heritage === 'string' ? staticsOf(heritage) : null)
+  // (`unknown`: the base, or one behind it, is a value, whose statics are read as they are found)
+  const dynamicBase = derived && typeof heritage !== 'string', unknown = derived && (baseStatics ? baseStatics.unknown === true : !builtin)
   const staticMembers = inheritedStatics(baseStatics), staticAccessors = new Set(baseStatics?.staticAccessors)
-  const shadows = ownStatics(statics, staticMembers, staticAccessors)
+  if (unknown) for (const prop of getterOnly(statics.map(([slot]) => slot), ACCESSOR_SET, ACCESSOR_GET))
+    if (!isPrivate(prop)) statics.unshift([prop + ACCESSOR_GET, ['function', null, null, ['return', UNDEF]], true])
+  const shadows = ownStatics(statics, staticMembers, staticAccessors, unknown)
   const copies = [...staticMembers].filter(([, m]) => m.fn)
-  const dynamicBase = heritage != null && typeof heritage !== 'string'
   // the base a name the class does not hold reads through: a class, or a value an expression or a binding holds
-  const linked = heritage != null && (dynamicBase || (baseStatics ? !!baseStatics.chainStatics : !!classBindingScope(heritage)))
+  const linked = derived && (dynamicBase || (baseStatics ? !!baseStatics.chainStatics : !builtin))
   // (Array and Date count their arguments: of one Number the first makes the length, the second the time)
-  const passes = ctorParams != null || heritage == null ? null : baseStatics ? baseStatics.takes : linked || heritage === 'Array' || heritage === 'Date' ? TAKES_ANY : BUILTIN_TAKES
-  const info = { staticMembers, staticAccessors, chainStatics: statics.length > 0 || storedOn(cls) || linked,
+  const passes = ctorParams != null || !derived ? null : baseStatics ? baseStatics.takes : linked || heritage === 'Array' || heritage === 'Date' ? TAKES_ANY : BUILTIN_TAKES
+  const info = { staticMembers, staticAccessors, unknown, chainStatics: statics.length > 0 || storedOn(cls) || linked,
     takes: passes ?? takesOf(extractParams(ctorParams)) }
-  // A class of closures puts its members on the instance its base made, by assignment. Where the two give one name, the
-  // standard defines a field over the base's accessor, and leaves the base's own value over a member of the prototype.
-  const own = { data: new Set([...fields.map(([f]) => f).filter(f => typeof f === 'string'), ...instanceFields(fields, ctorBody, methods).filter(f => typeof descriptors.get(f) !== 'object')]),
-    accessors: new Set([...descriptors].filter(([, d]) => typeof d === 'object').map(([prop]) => prop)) }
-  const under = baseStatics && heldBy(baseStatics)
-  if (under && (fields.some(([f]) => under.accessors.has(f)) || [...descriptors].some(([prop, d]) => under.data.has(prop) || typeof d !== 'object' && under.accessors.has(prop))))
-    outside(JC.memberOverHeld)
-  info.holds = under ? { data: new Set([...under.data, ...own.data]), accessors: new Set([...under.accessors, ...own.accessors]) } : own
-  if (atModuleScope() && heritage != null) {
-    const id = ctx.transform.classId = (ctx.transform.classId ?? 0) + 1
+  // A class of the module's has an entry, and a hidden mark on its instances instead of a layout of its own; a class
+  // deriving it leaves the mark there, on the same instance.
+  let nominal = null
+  if (atModuleScope() && (derived || declared)) {
     const brand = BRAND + id
     nominal = CLASS_T + 'instance' + id
     const entry = { brand, name: cls, module: ctx.module.currentPrefix, factory: cls,
-      nominal, fields: [], methods: new Map(), base: base?.brand ?? null, ...info }
+      nominal, fields: [], methods: new Map(), base: base?.brand ?? null, ...hand && declared ? { make, all } : null, ...info }
     structClasses.set(cls, entry)
     ;(ctx.transform.classes ??= new Map()).set(brand, entry)
-  } else if (trailers && name) {
+  } else if (declared) {
     const scope = classBindingScope(cls)
     if (scope) { let at = localStatics.get(scope); if (!at) localStatics.set(scope, at = new Map()); at.set(cls, info) }
   }
-  if (ctorMember) litProps.push([':', 'constructor', cls])
-  // The instance holds its class's members as slots, which JS keeps on the
-  // prototype: a brand gives the instance a layout of its own, whose members
-  // enumeration hides (module/schema.js ctx.schema.hidden).
-  if (heritage == null && (methods.length || shared.length || ctorMember)) {
-    const brand = BRAND + (ctx.transform.classId = (ctx.transform.classId ?? 0) + 1)
-    const slots = [...methods, ...shared].map(([mname]) => mname).filter(m => typeof m === 'string' && !made.includes(m) && !placed.has(m))
-    ;(ctx.transform.classMembers ??= new Map()).set(brand, new Set(ctorMember ? [...slots, 'constructor'] : slots))
-    litProps.push([':', brand, UNDEF])
-  }
-  const lit = ['{}', litProps.length === 0 ? null : litProps.length === 1 ? litProps[0] : [',', ...litProps]]
+
+  // A field initializer and a method run in the class's scope, not the constructor's: where the constructor binds a
+  // name one of them reads, they stand in a function of the class's scope.
+  const inits = fields.map(([, init]) => init), code = methods.flatMap(([, mparams, mbody]) => [mparams, mbody])
+  const ctorText = ctorBody, clash = (nodes) => readsCtorBinding(ctorParams, ctorText, nodes)
   let params = ctorParams ?? ['()', null]
-  const baseRef = heritage == null ? null : dynamicBase ? names.classBase() : heritage
-  const stmts = []
-  // the function of the class scope that makes or completes the instance (`members`)
-  let membersFn = null
-  if (heritage != null) {
+  const stmts = []                                  // the make's statements: the instance, its fields, the constructor's body
+  if (derived) {
+    // What puts the members on an instance: its base's first, whose methods `super.m(…)` calls are read off it then.
+    const put = [], supers = new Map(), inCtor = new Map()
+    // (a message of the prototype's stands where the instance has none: the nearest class's, so ahead of the base's)
+    for (const [k, value] of shared) if (k === 'message') put.push(['if', ['!', ['.', self, k]], ['=', ['.', self, k], value]])
+    if (from) put.push(held ? ['if', from.all, ['()', from.all, self]] : ['()', from.all, self])
+    let superIdx = 0
+    for (const m of superMethods) {
+      const v = names.classSuper(superIdx++)
+      supers.set(m, v)
+      put.push(['let', ['=', v, ['.', self, m]]])
+      ;(ctx.transform.superReads ??= new Set()).add(m)
+    }
+    put.push(...lets)
+    for (const [mname, mparams, mbody, kind] of methods) {
+      if (typeof mname === 'string' && propOf(mname) !== mname) recordAccessor(propOf(mname), true)
+      const value = methodValue(mparams, rewriteSuperMethodCalls(mbody, supers, self, true), kind, self)
+      if (!fieldOfBase(mname)) put.push(...emptied(mname), ['=', memberRef(self, mname), value], hide(self, mname))
+    }
+    if (ctorMember) put.push(['=', ['.', self, 'constructor'], cls], hide(self, 'constructor'))
+    for (const [k, value] of shared)
+      if (k !== 'message' && !fieldOfBase(k)) put.push(...emptied(k), ['=', ['.', self, k], value], ...k === 'name' ? [] : [hide(self, k)])
+    if (nominal) put.push(['=', ['.', self, nominal], [null, 1]], hide(self, nominal))
+    // A leaf over a builtin puts them in place; any other class's stand in a function.
+    const inline = whole && !hand && !clash([...inits, ...code])
+    const asked = new Set([...collectSuperMethodCalls(ctorBody), ...inits.flatMap(init => init == null ? [] : [...collectSuperMethodCalls(init)])])
+    for (const m of asked) {
+      if (inline) { inCtor.set(m, supers.get(m)); continue }
+      // the constructor and the fields find the base's method in a hidden slot of the instance (under a key of its own
+      // where one class may stand twice in a chain: a function's, over the base it is given)
+      const key = held ? { computed: bind(names.genTemp('sk'), ['()', 'Symbol', null]) } : CLASS_T + 'super' + id + CLASS_T + keyName(m)
+      put.push(['=', memberRef(self, key), supers.get(m)], hide(self, key))
+      inCtor.set(m, memberRef(self, key))
+    }
     const split = splitCtorSuper(ctorBody)
     ctorBody = split.body
     // a constructor left out over `Array` makes the array of the arguments it is given, a rest's
@@ -1199,51 +1325,67 @@ function lowerClass(name, heritage, body, hoists, trailers) {
       if (Array.isArray(pre) && pre[0] === ';') stmts.push(...pre.slice(1).filter(s => s != null))
       else if (pre != null) stmts.push(pre)
     }
-    const only = ['[]', counted, [null, 0]]
+    const only = ['[]', counted, [null, 0]], to = hand ?? all, args = baseArgs.map(transform)
     stmts.push(['let', ['=', self, counted ? ['?', ['&&', ['===', ['.', counted, 'length'], [null, 1]], ['===', ['typeof', only], [null, 'number']]], transform(['new', ['()', 'Array', only]]), counted]
-      : ['()', typed && !base ? typedMaker(typed, false) : baseRef, ...baseArgs.map(transform)]]])
-    const superMethodVars = new Map()
-    let superIdx = 0
-    for (const mname of superMethods) {
-      const v = names.classSuper(superIdx++)
-      superMethodVars.set(mname, v)
-      stmts.push(['let', ['=', v, ['.', self, mname]]])
-    }
-    // The class's own members on the instance: its methods (the prototype's,
-    // there before any field initializer runs), then its fields in order.
-    const own = [...lets]
-    for (const [mname, mparams, mbody, kind] of methods) {
-      if (typeof mname === 'string' && (mname.endsWith(ACCESSOR_GET) || mname.endsWith(ACCESSOR_SET))) recordAccessor(mname.slice(0, -ACCESSOR_GET.length), true)
-      own.push(['=', memberRef(self, mname), methodValue(mparams, rewriteSuperMethodCalls(mbody, superMethodVars, self, true), kind, self)], hide(self, mname))
-    }
-    if (ctorMember) own.push(['=', ['.', self, 'constructor'], cls], hide(self, 'constructor'))
-    // (a value its base's constructor stored is the instance's own: it stays)
-    for (const [k, value] of shared) {
-      const absent = k === 'message' ? ['!', ['.', self, k]] : ['!', ['()', ['.', 'Object', 'hasOwn'], [',', self, [null, k]]]]
-      own.push(['if', absent, k === 'message' || k === 'name' ? ['=', ['.', self, k], value] : ['{}', [';', ['=', ['.', self, k], value], hide(self, k)]]])
-    }
-    for (const [fname, init] of fields)
-      own.push(['=', memberRef(self, fname), init != null ? transform(renameThis(rewriteSuperMethodCalls(init, superMethodVars, self, true), self)) : UNDEF], ...isPrivate(fname) ? [hide(self, fname)] : [])
-    if (members) {
-      const receiver = superMethodVars.size ? [',', self, ...superMethodVars.values()] : self
-      membersFn = ['=>', ['()', receiver], ['{}', [';', ...own]]]
-      stmts.push(['()', members, receiver])
-    } else stmts.push(...own)
-    ctorBody = rewriteSuperMethodCalls(ctorBody, superMethodVars, self, true)
+      : from ? ['()', from.make, withReceiver(args.length > 1 ? [',', ...args] : args[0] ?? null, to)]
+      : ['()', typed && !base ? typedMaker(typed, false) : heritage, ...args]]])
+    if (inline) stmts.push(...put)
+    else { bind(all, fnOf(self, put)); if (whole) stmts.push(['()', to, self]) }
+    const stores = fields.flatMap(([fname, init]) => [...emptied(fname, true), ['=', memberRef(self, fname), init != null ? transform(renameThis(rewriteSuperMethodCalls(init, inCtor, self, true), self)) : UNDEF],
+      ...isPrivate(fname) ? [hide(self, fname)] : []])
+    if (!inline && clash(inits)) stmts.push(['()', bind(names.genTemp('cf'), fnOf(self, stores)), self])
+    else stmts.push(...stores)
+    ctorBody = rewriteSuperMethodCalls(ctorBody, inCtor, self, true)
     if (defaultArgs) params = ['()', defaultArgs.length === 0 ? null : defaultArgs.length === 1 ? defaultArgs[0] : [',', ...defaultArgs]]
   } else {
-    // the instance, its methods named at run time, and the field initializers
+    // Object literal: every field, every method as its self-capturing arrow;
+    // declaring all fields up front fixes the object shape. The field
+    // initializers run in declaration order: inline, up to the first that reads
+    // `this` or is named at run time, then assigned below. A field after a
+    // computed one is no slot either: the instance's keys keep their order.
+    let litProps = []
+    const deferred = [], placed = new Set()
+    const anyComputedField = fields.some(([f]) => typeof f !== 'string')
+    let inline = true, named = true
+    for (const [fname, init] of fields) {
+      if (typeof fname !== 'string') named = false
+      // (a class deriving this one as a value may have a member of the field's name: the field is stored over it)
+      const over = named && hand != null && heldMember(fname)
+      if (!named || over || init != null && usesThis(init)) inline = false
+      if (inline) { litProps.push([':', fname, init == null ? UNDEF : transform(init)]); placed.add(fname) }
+      else if (named) { litProps.push([':', fname, UNDEF]); if (init != null || over) deferred.push([fname, init]) }
+      else deferred.push([fname, init])
+    }
+    // Those assigned without a declaration are declared `undefined` here (after a computed field, where the fields
+    // are no slots, they are added as assigned). One under an accessor's name is a call of its setter, and no field.
+    const made = anyComputedField ? [] : instanceFields(fields, ctorBody, methods).filter(f => typeof descriptors.get(f) !== 'object')
+    if (made.length) litProps = made.flatMap(f => { const at = litProps.filter(p => p[1] === f); return at.length ? at : [[':', f, shared.find(([k]) => k === f)?.[1] ?? UNDEF]] })
+    for (const [k, value] of shared) if (!litProps.some(p => p[1] === k)) litProps.push([':', k, value])
+    // a method named at run time is a hidden property of the instance, as a derived class's methods are
+    const installs = []
+    for (const [mname, mparams, mbody, kind] of methods)
+      if (placed.has(mname)) continue   // (the field of its name is the instance's own, which hides it)
+      else if (typeof mname === 'string') litProps.push([':', mname, methodValue(mparams, mbody, kind, self)])
+      else installs.push(['=', memberRef(self, mname), methodValue(mparams, mbody, kind, self)], hide(self, mname))
+    if (ctorMember) litProps.push([':', 'constructor', cls])
+    if (nominal) litProps.push([':', nominal, [null, 1]])
+    // The instance holds its class's members as slots, which JS keeps on the
+    // prototype: a brand gives the instance a layout of its own, whose members
+    // enumeration hides (module/schema.js ctx.schema.hidden).
+    if (methods.length || shared.length || ctorMember || nominal) {
+      const brand = BRAND + id
+      const slots = [...methods, ...shared].map(([mname]) => mname).filter(m => typeof m === 'string' && !made.includes(m) && !placed.has(m))
+      ;(ctx.transform.classMembers ??= new Map()).set(brand, new Set([...slots, ...ctorMember ? ['constructor'] : [], ...nominal ? [nominal] : []]))
+      litProps.push([':', brand, UNDEF])
+    }
+    const lit = ['{}', litProps.length === 0 ? null : litProps.length === 1 ? litProps[0] : [',', ...litProps]]
+    // the instance, its methods named at run time, a deriving class's members, and the field initializers
     // that run after the literal, in declaration order, before the ctor
-    const make = [...lets, ['let', ['=', self, lit]], ...installs,
-      ...deferred.map(([fname, init]) => ['=', memberRef(self, fname), init == null ? UNDEF : transform(renameThis(init, self))])]
-    if (members) {
-      membersFn = ['=>', ['()', null], ['{}', [';', ...make, ['return', self]]]]
-      stmts.push(['let', ['=', self, ['()', members, null]]])
-    } else stmts.push(...make)
-  }
-  if (nominal) {
-    stmts.push(['=', ['.', self, nominal], [null, 1]])
-    stmts.push(hideMember(self, ['str', nominal]))
+    const stand = [...lets, ['let', ['=', self, lit]], ...installs, ...hand ? [['()', hand, self]] : [],
+      ...deferred.flatMap(([fname, init]) => [...emptied(fname, true), ['=', memberRef(self, fname), init == null ? UNDEF : transform(renameThis(init, self))]])]
+    if (clash([...inits, ...code])) stmts.push(['let', ['=', self, ['()', bind(names.genTemp('cm'), fnOf(hand, [...stand, ['return', self]])), hand]]])
+    else stmts.push(...stand)
+    if (hand) bind(all, fnOf(self, []))
   }
   const ending = [...givesText(), ['return', self]], done = ending.length > 1 ? ['{}', [';', ...ending]] : ending[0]
   if (ctorBody != null) {
@@ -1261,48 +1403,47 @@ function lowerClass(name, heritage, body, hoists, trailers) {
     stmts.push(...bodyStmts(ends(renameThis(ctorBody, self))))
   }
   stmts.push(...ending)
-  const factory = ['=>', arrowParams(params), ['{}', [';', ...stmts]]]
-  if (!dynamicBase && statics.length === 0 && !linked && !ctorMember && !computed && !membersFn) return factory
+  const list = arrowParams(params)
+  if (hand) bind(make, fnOf(withReceiver(list[1], hand), stmts))
+  const factory = hand ? forwardTo(make, all, params, names.classSuperArg) : ['=>', list, ['{}', [';', ...stmts]]]
 
-  // the heritage, then the computed names, then the class, its base and the
+  // Behind the class: its functions where a class may derive its value, its base and the
   // copies of the base's members that read their receiver, and its static parts
-  const staticStmts = []
-  if (dynamicBase) staticStmts.push(['let', ['=', baseRef, transform(heritage)]])
-  staticStmts.push(...keyDecls)
-  if (membersFn) staticStmts.push(['let', ['=', members, membersFn]])
-  staticStmts.push(['let', ['=', cls, factory]])
+  if (hand && heldBases()) after.push(...heldMakers(cls, make, all, extractParams(params).length))
   const holder = { base: base?.brand, name: cls }
   if (linked) {
-    staticStmts.push(['=', ['.', cls, STATIC_BASE], baseRef])
+    after.push(['=', ['.', cls, STATIC_BASE], baseRef])
     ctx.linkDemand.staticBase = true
-    for (const slot of shadows) staticStmts.push(['=', ['.', cls, slot], UNDEF])
+    for (const slot of shadows) after.push(['=', ['.', cls, slot], UNDEF])
     for (const [slot, m] of copies) {
-      staticStmts.push(['=', ['.', cls, slot], forwardTo(m.fn, cls, m.params, names.classSuperArg)])
+      after.push(['=', ['.', cls, slot], forwardTo(m.fn, cls, m.params, names.classSuperArg)])
       staticCopy(holder, slot, m)
     }
   }
   const member = (slot) => { const m = baseStatics?.staticMembers.get(slot); if (m?.fn) staticCopy(holder, slot, m); return m }
-  const ownCode = (node) => heritage != null ? rewriteStaticSuper(node, baseRef, member) : node
+  const ownCode = (node) => derived ? rewriteStaticSuper(node, baseRef, member) : node
   for (const [sname, value, kind] of statics) {
-    if (kind === 'block') { staticStmts.push(...staticBlock(renameThis(ownCode(value), cls))); continue }
+    if (kind === 'block') { after.push(...staticBlock(renameThis(ownCode(value), cls))); continue }
     const named = typeof sname === 'string'
     if (named && kind === true && (sname.endsWith(ACCESSOR_GET) || sname.endsWith(ACCESSOR_SET))) staticAccessors.add(sname)
     // A declared class's member that reads its receiver is also a function of
     // it, beside the class in its scope, as a schema class's is (a class
     // expression's, or a member named at run time, passes on its own alone).
-    if (kind && named && trailers && inherits(cls) && readsReceiver(value)) {
+    if (kind && named && declared && inherits(cls) && readsReceiver(value)) {
       const fn = methodFn(cls, CLASS_T + 'static' + sname)
       const [mparams, mbody] = ownArguments(...cloneNode([value[2], value[3]]))
       const code = (node) => renameThis(ownCode(node), self)
-      hoists.push(['let', ['=', fn, receiverFn(self, kind === true ? undefined : kind, code(mparams), block(code(mbody)))]])
+      bind(fn, receiverFn(self, kind === true ? undefined : kind, code(mparams), block(code(mbody))))
       staticMembers.set(sname, { fn, params: mparams, owner: info, method: true })
     } else if (named) staticMembers.set(sname, { fn: null, owner: info, method: !!kind })
     const rhs = kind ? methodValue(value[2] && ownCode(value[2]), ownCode(value[3]), kind === true ? undefined : kind, cls)
       : value == null ? UNDEF : transform(renameThis(ownCode(value), cls))
-    staticStmts.push(['=', memberRef(cls, sname), rhs])
+    if (!kind && named) after.push(...overAccessor(cls, sname, staticMembers, staticAccessors))
+    after.push(['=', memberRef(cls, sname), rhs])
   }
-  staticStmts.push(['return', cls])
-  return ['()', ['()', ['=>', null, ['{}', [';', ...staticStmts]]]], null]
+  if (declared) { hoists.push(...ahead); trailers.push(...after); return factory }
+  if (!ahead.length && !after.length && !ctorMember && !(name && items.some(it => spells(it, name)))) return factory
+  return ['()', ['()', fnOf(null, [...ahead, ['let', ['=', cls, factory]], ...after, ['return', cls]])], null]
 }
 
   /** The brand of a class lowered to a schema, by the name this module knows it by; null otherwise. */
@@ -1350,13 +1491,13 @@ export function foldPrototypeStores(stmts) {
   const isBlock = (it) => Array.isArray(it) && it[0] === 'static' && Array.isArray(it[1]) && it[1][0] === '{}'
   const owner = (n, self) => !Array.isArray(n) || n[0] !== '.' || n[2] !== 'prototype' || typeof n[1] !== 'string' ? null
     : n[1] === 'this' ? self : declared.has(n[1]) ? n[1] : null
-  // The members a statement stores on a prototype: { cls, props: [[name, value, accessor], …] }, or null. (One defined
-  // for `for…in` to list is left to the prototype itself.)
+  // The members a statement stores on a prototype: { cls, props: [[name, value, accessor, stored], …] }, or null, `stored`
+  // of a plain store. (One defined for `for…in` to list is left to the prototype itself.)
   const storesOf = (st, self) => {
     if (!Array.isArray(st)) return null
     if (st[0] === '=' && Array.isArray(st[1]) && st[1][0] === '.' && typeof st[1][2] === 'string') {
       const cls = owner(st[1][1], self)
-      return cls ? { cls, props: [[st[1][2], lent(st[2])]] } : null
+      return cls ? { cls, props: [[st[1][2], lent(st[2]), null, true]] } : null
     }
     if (st[0] !== '()' || !Array.isArray(st[1]) || st[1][0] !== '.' || st[1][1] !== 'Object') return null
     const defined = definitions(st), of = defined && owner(defined.to, self)
@@ -1367,8 +1508,8 @@ export function foldPrototypeStores(stmts) {
     if (st[1][2] !== 'assign') return null
     const cls = args.length === 2 ? owner(args[0], self) : null
     if (!cls || !Array.isArray(args[1]) || args[1][0] !== '{}') return null
-    const props = objectLiteralEntries(args[1].slice(1)).map(p => typeof p === 'string' ? [p, p]
-      : Array.isArray(p) && p[0] === ':' && typeof p[1] === 'string' ? [p[1], p[2]] : null)
+    const props = objectLiteralEntries(args[1].slice(1)).map(p => typeof p === 'string' ? [p, p, null, true]
+      : Array.isArray(p) && p[0] === ':' && typeof p[1] === 'string' ? [p[1], p[2], null, true] : null)
     return props.length && !props.includes(null) ? { cls, props } : null
   }
 
@@ -1393,18 +1534,18 @@ export function foldPrototypeStores(stmts) {
 
   // Every store of a name, in order; `early` where no instance precedes it: from the class's declaration on, only
   // declarations, constants and other such stores.
-  const stores = new Map()   // class → name → [{ value, accessor, early }]
-  const note = (cls, name, value, accessor, early) => {
+  const stores = new Map()   // class → name → [{ value, accessor, plain, early }]
+  const note = (cls, name, value, accessor, plain, early) => {
     let byName = stores.get(cls)
     if (!byName) stores.set(cls, byName = new Map())
     let l = byName.get(name)
     if (!l) byName.set(name, l = [])
-    l.push({ value, accessor, early })
+    l.push({ value, accessor, plain, early })
   }
   let any = false
   const noteAll = (st, self, early) => {
     const f = storesOf(st, self)
-    if (f) { any = true; for (const [n, v, accessor] of f.props) note(f.cls, n, v, accessor, early.has(f.cls)) }
+    if (f) { any = true; for (const [n, v, accessor, plain] of f.props) note(f.cls, n, v, accessor, plain, early.has(f.cls)) }
     return f
   }
   const plain = (v) => isLiteral(v) || Array.isArray(v) && (v[0] === 'function' || v[0] === '=>')
@@ -1453,13 +1594,13 @@ export function foldPrototypeStores(stmts) {
     }
     // (each stands in place of what the class's text gave its name: classBodyItems)
     for (const [name, l] of stores.get(c[1]) ?? []) {
-      const k = kindOf(l)
+      const k = kindOf(l), mark = l[0].plain ? [STORED] : []   // (a later store finds what the first left)
       if (k === 'accessor') items.push(...l[0].accessor)
-      else if (k === 'method') items.push([':', name, anon(l[l.length - 1].value)])
-      else if (k === 'literal') items.push(['get', name, null, ['return', l[0].value], PROTO_DATA])
+      else if (k === 'method') items.push([':', name, anon(l[l.length - 1].value), ...mark])
+      else if (k === 'literal') items.push(['get', name, null, ['return', l[0].value], PROTO_DATA, ...mark])
       else if (k === 'binding') {
         bindings.push(binding(c[1], name))
-        items.push(['get', name, null, ['return', binding(c[1], name)], l.every(s => s.early) ? PROTO_DATA : PROTO_LIVE])
+        items.push(['get', name, null, ['return', binding(c[1], name)], l.every(s => s.early) ? PROTO_DATA : PROTO_LIVE, ...mark])
       }
     }
     return ['class', c[1], c[2], items.length === 0 ? null : items.length === 1 ? items[0] : [';', ...items]]

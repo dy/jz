@@ -61,7 +61,7 @@
 import { SPAN_BINARY, spanBinary } from './span.js'
 import { NR_NONE, nrPoint, nrInts, nrReals, nrValue, nrJoin, nrEqual, nrBinary, nrUnary, nrMath, nrReal, nrHull } from './num-range.js'
 import { powRuntime } from '../prepare/math-kernel.js'
-import { MUTATE_OPS, FLIPPED, NEGATED, EXACT_MATH, extractParams, isBrand, returnExprs, isBlockBody, lazyWrite, ACCESSOR_GET, ACCESSOR_SET, BIND, CLASS_T, TYPEOF, isPrivate, isNumberGuard, typeofPredicate, canonicalKeyOrder, schemaKey, isArrayIndexKey, layoutView, ENUM_DATA, isTdzDecl, spreadExclusions, some, onEveryPath, REFS_THROUGH_ARROWS, STATIC_BASE, T as SEP, nodeEqual, hasOwnContinue, isSpread, siteArgs, regexGroups, alwaysLeaves, breaksTo, eachAnswer } from '../ast.js'
+import { MUTATE_OPS, FLIPPED, NEGATED, EXACT_MATH, extractParams, isBrand, returnExprs, isBlockBody, lazyWrite, ACCESSOR_GET, ACCESSOR_SET, BIND, CLASS_T, HAND, TYPEOF, isPrivate, isNumberGuard, typeofPredicate, canonicalKeyOrder, schemaKey, isArrayIndexKey, layoutView, ENUM_DATA, isTdzDecl, spreadExclusions, some, onEveryPath, REFS_THROUGH_ARROWS, STATIC_BASE, T as SEP, nodeEqual, hasOwnContinue, isSpread, siteArgs, regexGroups, alwaysLeaves, breaksTo, eachAnswer } from '../ast.js'
 import { encodeTypedElemAux, TYPED_ELEM_CODE, TYPED_ELEM_VIEW_FLAG, TYPED_ELEM_ANY_VIEW_FLAG, ctorFromElemAux, intElemSpan, TYPED_ELEM_BIGINT_FLAG, DATA_VIEW_FLAG, PTR } from '../../layout.js'
 import { ITER_RECORD_KEYS } from '../std/iter-helpers.js'
 import { PROMISE_KEYS } from '../std/async.js'
@@ -209,7 +209,7 @@ const ONE_OF = new Set(['||', '&&', '??', '?', '?:', ','])
 // The operators besides `=` and `,` whose value is one of two operands' (a choice's two arms).
 const OPERAND_VALUE = new Set(['||', '&&', '??', '?:'])
 
-function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null, funcs, schemas, brandOf, classes, accessorNames = null, accessors = null, hidden = null, exported, answers = exported, imports, hostGlobals = [], moduleGlobals = new Map(), constString = () => null, constStrings = () => null, onLose = null, onOpen = null, discover = false, liftedProp = () => null, guardedClone = () => null, isConst = () => true, hasMethod = () => false, conversions = true, patternGroups = false, resizable = false, byCalls = true, byCallsNot = [], numericEntries = [] }) {
+function solveSummary(ast, { inits = [], openMembers = null, superReads = null, runtimeRoots = null, funcs, schemas, brandOf, classes, accessorNames = null, accessors = null, hidden = null, exported, answers = exported, imports, hostGlobals = [], moduleGlobals = new Map(), constString = () => null, constStrings = () => null, onLose = null, onOpen = null, discover = false, liftedProp = () => null, guardedClone = () => null, isConst = () => true, hasMethod = () => false, conversions = true, patternGroups = false, resizable = false, byCalls = true, byCallsNot = [], numericEntries = [] }) {
   // Numeric entry contracts restart the kind solve. Report its final losses,
   // not the discarded unknown-parameter solve's intermediate escapes, and the
   // arrays its final lengths open.
@@ -2188,11 +2188,13 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
     return k
   }
   // The accessor a function's table names, or its base's (a class's static one, under the slot it
-  // lowers to); NONE for none. A base the solve does not know answers the property itself with ANY.
+  // lowers to); NONE for none, an undefined of its own among them, which hides its base's (jzify/classes.js
+  // ownStatics). A base the solve does not know answers the property itself with ANY.
   const closureAccessor = (id, slot, depth = 0) => {
-    const own = closureProps.get(id), base = own?.get(STATIC_BASE)
-    let k = own?.get(slot) ?? K.NONE
-    if (k === K.NONE && base !== undefined && knownClosure(base) && depth <= 64) for (const b of membersOf(paramOf(base))) if (!escaped.has(b)) k = merge(k, closureAccessor(b, slot, depth + 1))
+    const own = closureProps.get(id), base = own?.get(STATIC_BASE), held = own?.get(slot) ?? K.NONE
+    if (held !== K.NONE) return tagOf(core(held)) === K.NONE ? K.NONE : held
+    let k = K.NONE
+    if (base !== undefined && knownClosure(base) && depth <= 64) for (const b of membersOf(paramOf(base))) if (!escaped.has(b)) k = merge(k, closureAccessor(b, slot, depth + 1))
     return k
   }
   // Whether a function's own property holds its lifted function alone: every
@@ -3416,7 +3418,7 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
     // A length store extends an array with holes (`a.length = n`: the new slots read undefined).
     else if (t === K.ARRAY) { if (prop === 'length') { shorten(recv, 'its length is stored to'); raiseHole(recv) } else if (paramOf(recv) !== UNKNOWN) { if (isArrayIndexKey(prop)) storeAt(recv, prop); raiseProp(recv, prop, v) } else escape(v) }
     else if (t === K.HASH) { if (paramOf(recv) !== UNKNOWN) raiseProp(recv, prop, v); else escape(v) }
-    else if (t === K.CLOSURE && closureOwn(recv) && !FUNCTION_MEMBERS.has(prop)) closureStore(recv, prop, v)
+    else if (knownClosure(recv) && !FUNCTION_MEMBERS.has(prop)) closureStore(recv, prop, v)
     else if (builtinReceiverTag(t)) escape(v)
     else if (t !== K.STRING) { if (unknownReceiver(recv)) { const b = sp; pushK(v); callCandidates(recv, setterOf(prop), b, 1); sp = b } poisonProp(prop, v); ownStored(prop, v); escape(v) }
   }
@@ -3540,17 +3542,21 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
   const closureRead = (recv, prop) => {
     let k = K.NONE
     for (const id of membersOf(paramOf(recv))) {
-      const own = closureMemberProp(id, prop), g = closureAccessor(id, getterOf(prop))
-      k = merge(k, g === K.NONE ? orAbsent(own) : merge(own, knownClosure(g) ? callClosure(paramOf(g), sp, 0) : ANY))
+      const own = closureMemberProp(id, prop), held = closureAccessor(id, getterOf(prop)), g = core(held)
+      k = merge(k, held === K.NONE ? orAbsent(own) : merge(g === held ? own : orAbsent(own), knownClosure(g) ? callClosure(paramOf(g), sp, 0) : ANY))
     }
     return k
   }
+  // (a function that escaped may hold more than what is seen here, and its reads answer anything; what is stored is
+  // recorded all the same, for the others the receiver may be and for who asks what a class's static holds)
   const closureStore = (recv, prop, v) => {
     for (const id of membersOf(paramOf(recv))) {
-      const s = closureAccessor(id, setterOf(prop)), b = sp
-      if (s === K.NONE) { raiseClosureProp(id, prop, v); continue }
+      const held = closureAccessor(id, setterOf(prop)), s = core(held), b = sp
+      if (held === K.NONE || s !== held) raiseClosureProp(id, prop, v)
+      if (held === K.NONE) continue
       pushK(v)
-      if (knownClosure(s)) callClosure(paramOf(s), b, 1); else escape(v)
+      if (knownClosure(s)) callClosure(paramOf(s), b, 1)
+      if (!knownClosure(s) || escaped.has(id)) escape(v)
       sp = b
     }
   }
@@ -4833,12 +4839,12 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
   // What the accessor installed on an object of the site under the name (`halfBeside`) answers a read, NONE where none is;
   // and its run by a store.
   const installedRead = (recv, prop) => {
-    const g = halfBeside(paramOf(recv), getterOf(prop))
-    return g === K.NONE ? K.NONE : knownClosure(g) ? callClosure(paramOf(g), sp, 0, null, recv) : ANY
+    const g = core(halfBeside(paramOf(recv), getterOf(prop)))   // (undefined where a class of a member of another kind emptied it)
+    return tagOf(g) === K.NONE ? K.NONE : knownClosure(g) ? callClosure(paramOf(g), sp, 0, null, recv) : ANY
   }
   const installedStore = (sid, prop, v) => {
-    const s = halfBeside(sid, setterOf(prop)), b = sp
-    if (s === K.NONE) return
+    const s = core(halfBeside(sid, setterOf(prop))), b = sp
+    if (tagOf(s) === K.NONE) return
     pushK(v)
     if (knownClosure(s)) callClosure(paramOf(s), b, 1, null, kind(K.OBJECT, sid))
     else escape(v)
@@ -4858,18 +4864,23 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
     }
     const gi = schemas[paramOf(recv)].indexOf(getterOf(prop))
     if (gi >= 0) {
-      const g = slots(paramOf(recv))[gi]
+      const slot = slots(paramOf(recv))[gi], g = core(slot)
       const value = knownClosure(g) ? callClosure(paramOf(g), sp, 0, null, recv) : tagOf(g) === K.NONE ? K.NONE : ANY
       // Deletion may expose a later data property. Still reach the getter
       // and its returned closures on paths where the accessor survives.
       if (deletable.has(paramOf(recv))) { escape(value); return ANY }
-      return value
+      // (where a deriving class emptied it for a member of another kind, that answers)
+      return g === slot ? value : merge(value, besideShape(recv, prop))
     }
     // a class's getter, or a method read as a value: bound by its binder
     const getter = classMember(recv, getterOf(prop))
     if (getter) return memberResult(recv, prop, callWith(getter, core(recv)))
     const fn = classMember(recv, prop)
     if (fn) return memberResult(recv, prop, callWith(binderOf(fn), core(recv)))
+    return besideShape(recv, prop)
+  }
+  // What an object of one site answers for a name none of its slots and none of its class's members has.
+  const besideShape = (recv, prop) => {
     // A shape the summary follows holds outside its slots only what was
     // stored beside them through this shape: a receiver of unknown shape is
     // an instance of a lost shape or a foreign object, never of this one. A
@@ -5273,6 +5284,7 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
     return ANY
   }
 
+  const storeBeside = (sid, prop, v) => { openSchema(sid); ownStored(prop, v); raiseSide(sid, prop, v) }
   /** A store of `prop` into one shape: its slot, its class setter, or its
    *  sidecar (a name outside the shape: the shape is open, its fields keep
    *  their kinds). */
@@ -5282,13 +5294,14 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
     // a slot under a member's name is called in the member's place, by callers the summary does not pair with it
     if (i >= 0) { raiseSlot(sid, i, v, null, lit); if (classOfSid(sid)?.methods.has(prop)) escape(v) }
     else if (si >= 0) {
-      const s = slots(sid)[si], b = sp
+      const slot = slots(sid)[si], s = core(slot), b = sp
       pushK(v)
       if (knownClosure(s)) callClosure(paramOf(s), b, 1, null, kind(K.OBJECT, sid))
       else if (tagOf(s) !== K.NONE) escape(v)
       sp = b
+      if (s !== slot) storeBeside(sid, prop, v)   // (a class of a member of another kind emptied it)
     }
-    else if (!setter) { openSchema(sid); ownStored(prop, v); raiseSide(sid, prop, v) }
+    else if (!setter) storeBeside(sid, prop, v)
     // The class's setter runs where the instance holds no property of the name. A slot under the
     // name does not say it holds one: the class assigns to the name through `this` (jzify's field),
     // which calls the setter, its own or a derived class's.
@@ -5364,7 +5377,7 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
       else if (t === K.HASH) { if (paramOf(recv) !== UNKNOWN) raiseWild(recv, v); else escape(v) }
       else if (dictOrObject(recv)) storeWildThrough(recv, ik, v)
       // a function's property under a computed name: any of its names may hold it
-      else if (t === K.CLOSURE && closureOwn(recv)) raiseClosureWild(recv, v)
+      else if (knownClosure(recv)) raiseClosureWild(recv, v)
       else if (t === K.TYPED) {
         if (ik === K.NONE) return K.NONE
         if (typedElementKey(idx, ik === NUMBER)) return typedStore(typedElemKind(recv), v)
@@ -5450,9 +5463,12 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
       const member = st[0] === '=' ? storedMember(st[1], name) : null
       if (member !== null) {
         if (mentions(st[2], name, assigned)) return false
-        assigned.add(member)
+        if (!superReads?.has(member)) assigned.add(member)
         continue
       }
+      // (what puts the members of the class `new` names on the instance runs no code of the program's, and reads of the
+      // instance what a `super.m(…)` names)
+      if (st[0] === '()' && typeof st[1] === 'string' && st[1].startsWith(HAND) && st[2] === name) continue
       const f = st[0] === '()' && typeof st[1] === 'string' ? funcByName.get(st[1]) : undefined
       const as = f ? args(st[2]) : null
       if (f && as[0] === name) {
@@ -6504,7 +6520,7 @@ function solveSummary(ast, { inits = [], openMembers = null, runtimeRoots = null
       if (dictOrObject(r)) { const c = cell(paramOf(r)); for (const sid of shapesInCell(c)) { raiseAllSlots(sid, ABSENT); raiseSideWild(sid, ABSENT) } if (cellLostObject.has(c)) poisonAll(r, k, ABSENT) }
       else if (tagOf(r) === K.OBJECT || tagOf(r) === K.ANY) poisonAll(r, k, ABSENT)
       // a function's property: any of its names may be gone
-      else if (tagOf(r) === K.CLOSURE && closureOwn(r)) raiseClosureWild(r, ABSENT)
+      else if (knownClosure(r)) raiseClosureWild(r, ABSENT)
       return
     }
     // A break to a block's label leaves it with what held there: what follows

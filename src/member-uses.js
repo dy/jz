@@ -100,6 +100,10 @@ export function plainMember(view, sids, prop) {
     sids.some(sid => view.layoutMember(sid, slot) || view.layoutSlot(sid, slot) || (dynamic && view.layoutSide(sid, slot))))
 }
 
+/** Whether an accessor's slot may hold none where a layout lists it: a literal's which a `delete` may have removed, or
+ *  that of a class whose member a deriving one replaces by one of another kind (jzify/classes.js emptySlot). */
+export const mayLackAccessor = (prop) => ctx.types.anyDelete && ctx.transform.literalAccessorNames?.has(prop) === true || ctx.transform.emptiedAccessors?.has(prop) === true
+
 /** The member names a conversion calls: ToPrimitive's `[Symbol.toPrimitive]`
  *  (`@@toPrimitive` from jzify on) first, then OrdinaryToPrimitive's. */
 export const TO_PRIMITIVE_METHODS = ['@@toPrimitive', 'toString', 'valueOf']

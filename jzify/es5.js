@@ -16,7 +16,7 @@
  * @module jzify/es5
  */
 
-import { MUTATE_OPS, alwaysLeaves, collectParamNames, descriptorProps, extractParams, handlerArgs, literalString, nodeEqual, paramsAt, some, stmtList, withLoc } from '../src/ast.js'
+import { MUTATE_OPS, alwaysLeaves, collectParamNames, descriptorProps, extractParams, handlerArgs, literalString, nodeEqual, paramsAt, some, stmtList, withLoc, CLASS_T } from '../src/ast.js'
 import { binds, identifiers, occurs, rename, renameThis, spells, usesThis } from '../src/prepare/rename.js'
 import { usesArguments } from './arguments.js'
 import { FN_BOUNDARY_OPS } from './generators.js'
@@ -35,6 +35,9 @@ const bodyOf = (list) => list.length === 0 ? null : list.length === 1 ? list[0] 
 const fnValue = (v) => Array.isArray(v) && v[0] === 'function' && (!v[1] || !usesName(v, v[1]))
 const usesName = (f, name) => occurs([';', f[2], f[3]], name) > 0
 const method = (key, f) => withLoc([':', key, ['function', null, f[2] ?? null, f[3]]], f)
+/** The mark of a class's member that a store on the prototype spelled, no definition: an accessor there takes the store. */
+export const STORED = CLASS_T + 'stored'
+const stored = (m) => (m.push(STORED), m)
 
 // ── A receiver handed over where the function is written ─────────────────────
 
@@ -184,7 +187,7 @@ const claimOf = (st, declared) => {
     const name = isProto(to[1]) ? mine(to[1][1]) : null
     if (name && to[2] === '__proto__') return isMember(value, 'prototype') && isPath(value[1]) ? { name, base: value[1] } : { name, unknown: true }
     if (name && to[2] === 'constructor' && value === name) return { name, ctor: true }
-    if (name) return fnValue(value) ? { name, items: [method(to[2], value)], left: [] } : null
+    if (name) return fnValue(value) ? { name, items: [stored(method(to[2], value))], left: [] } : null
     return to[2] === '__proto__' && mine(to[1]) && isPath(value) ? { name: to[1], statics: value } : null
   }
   if (!isCall(st)) return null
@@ -200,7 +203,7 @@ const claimOf = (st, declared) => {
   if (st[1][2] === 'assign' && args.length === 2) {
     // (a batch that holds what is no function stays whole: its stores are the class's own, classes.js foldPrototypeStores)
     const members = literalMembers(name, second, false)
-    return members && members.items.length && !members.left.length ? { name, ...members } : null
+    return members && members.items.length && !members.left.length ? { name, ...members, items: members.items.map(stored) } : null
   }
   const defined = definitions(st)
   if (!defined) return null

@@ -2041,7 +2041,16 @@ export default (ctx) => {
   // such key; `__view_get` reads through the getter (undefined for a setter
   // alone; TOMB where `key` names no accessor); `__view_set` stores through the
   // setter and answers whether `key` names an accessor (a getter alone keeps
-  // its value, as in sloppy JS).
+  // its value, as in sloppy JS). An accessor whose slots a deriving class
+  // emptied for a member of another kind (jzify/classes.js emptySlot) is none,
+  // and a half of one whose slot was emptied is not called.
+  const mayBeEmpty = () => ctx.transform.emptiedAccessors?.size > 0
+  // A view entry `$e`: its slot (the low 24 bits), its kind, its setter's slot (bits 26 on, + 1); and what a slot holds.
+  const VIEW_SLOT = '(i32.and (i32.wrap_i64 (local.get $e)) (i32.const 0xffffff))'
+  const VIEW_KIND = '(i32.and (i32.shr_u (i32.wrap_i64 (local.get $e)) (i32.const 24)) (i32.const 3))'
+  const VIEW_SETTER = '(i32.sub (i32.wrap_i64 (i64.shr_u (local.get $e) (i64.const 26))) (i32.const 1))'
+  const viewSlotWat = (slot) => `(f64.load (i32.add (i32.wrap_i64 (i64.and (local.get $obj) (i64.const ${LAYOUT.OFFSET_MASK}))) (i32.shl ${slot} (i32.const 3))))`
+  const heldHalf = (test, slot) => mayBeEmpty() ? `(if (result i32) ${test} (then (i64.ne (i64.reinterpret_f64 ${viewSlotWat(slot)}) (i64.const ${UNDEF_NAN}))) (else (i32.const 0)))` : test
   ctx.core.stdlib['__view_find'] = () => {
     // Closure classes hide accessor slots from enumeration, not property reads.
     const table = accessorTable()
@@ -2070,33 +2079,35 @@ export default (ctx) => {
           (local.set $dmask ${deletedMaskWat('$off')})
           (local.set $val (i64.load (i32.add (local.get $off) (i32.shl (local.get $slot) (i32.const 3)))))
           (if ${deletedSlotWat('$dmask', '$slot', '$val')} (then (return (i64.const -1))))` : ''}
+          ${mayBeEmpty() ? `(if (i32.and (i32.ne ${VIEW_KIND} (i32.const ${ENUM_DATA})) (i32.and
+            (i64.eq (i64.reinterpret_f64 ${viewSlotWat(VIEW_SLOT)}) (i64.const ${UNDEF_NAN}))
+            (if (result i32) (i64.eqz (i64.shr_u (local.get $e) (i64.const 26))) (then (i32.const 1))
+              (else (i64.eq (i64.reinterpret_f64 ${viewSlotWat(VIEW_SETTER)}) (i64.const ${UNDEF_NAN}))))))
+            (then (return (i64.const -1))))` : ''}
           (return (local.get $e))))
       (local.set $i (i32.add (local.get $i) (i32.const 1)))
       (br $scan)))
     (i64.const -1))`
   }
-  // The accessor slot's closure: a view entry's low 24 bits, or its setter's (bits 26 on, + 1).
-  const viewSlotWat = (slot) => `(f64.load (i32.add (i32.wrap_i64 (i64.and (local.get $obj) (i64.const ${LAYOUT.OFFSET_MASK}))) (i32.shl ${slot} (i32.const 3))))`
   ctx.core.stdlib['__view_get'] = () => `(func $__view_get (param $obj i64) (param $key i64) (result i64)
     (local $e i64) (local $w i32)
     (local.set $e (call $__view_find (local.get $obj) (local.get $key)))
-    (local.set $w (i32.and (i32.shr_u (i32.wrap_i64 (local.get $e)) (i32.const 24)) (i32.const 3)))
+    (local.set $w ${VIEW_KIND})
     (if (i32.or (i64.lt_s (local.get $e) (i64.const 0)) (i32.eq (local.get $w) (i32.const ${ENUM_DATA})))
       (then (return (i64.const ${TOMB_NAN}))))
-    (if (i32.eq (local.get $w) (i32.const ${ENUM_GET}))
+    (if ${heldHalf(`(i32.eq (local.get $w) (i32.const ${ENUM_GET}))`, VIEW_SLOT)}
       (then (return (i64.reinterpret_f64 (call $${ACCESSOR_CALL}
-        ${viewSlotWat('(i32.and (i32.wrap_i64 (local.get $e)) (i32.const 0xffffff))')}
+        ${viewSlotWat(VIEW_SLOT)}
         (f64.reinterpret_i64 (local.get $obj)) (f64.reinterpret_i64 (i64.const ${UNDEF_NAN})))))))
     (i64.const ${UNDEF_NAN}))`
   ctx.core.stdlib['__view_set'] = () => `(func $__view_set (param $obj i64) (param $key i64) (param $val i64) (result i32)
     (local $e i64) (local $s i32)
     (local.set $e (call $__view_find (local.get $obj) (local.get $key)))
-    (if (i32.or (i64.lt_s (local.get $e) (i64.const 0))
-          (i32.eqz (i32.and (i32.shr_u (i32.wrap_i64 (local.get $e)) (i32.const 24)) (i32.const 3))))
+    (if (i32.or (i64.lt_s (local.get $e) (i64.const 0)) (i32.eqz ${VIEW_KIND}))
       (then (return (i32.const 0))))
     (local.set $s (i32.wrap_i64 (i64.shr_u (local.get $e) (i64.const 26))))
-    (if (local.get $s) (then (drop (call $${ACCESSOR_CALL}
-      ${viewSlotWat('(i32.sub (local.get $s) (i32.const 1))')}
+    (if ${heldHalf('(local.get $s)', VIEW_SETTER)} (then (drop (call $${ACCESSOR_CALL}
+      ${viewSlotWat(VIEW_SETTER)}
       (f64.reinterpret_i64 (local.get $obj)) (f64.reinterpret_i64 (local.get $val))))))
     (i32.const 1))`
   // `delete o[k]` of an accessor: both its slots read undefined and are marked
@@ -2104,11 +2115,10 @@ export default (ctx) => {
   ctx.core.stdlib['__view_del'] = () => `(func $__view_del (param $obj i64) (param $key i64) (result i32)
     (local $e i64) (local $off i32) (local $s i32)
     (local.set $e (call $__view_find (local.get $obj) (local.get $key)))
-    (if (i32.or (i64.lt_s (local.get $e) (i64.const 0))
-          (i32.eqz (i32.and (i32.shr_u (i32.wrap_i64 (local.get $e)) (i32.const 24)) (i32.const 3))))
+    (if (i32.or (i64.lt_s (local.get $e) (i64.const 0)) (i32.eqz ${VIEW_KIND}))
       (then (return (i32.const 0))))
     (local.set $off (i32.wrap_i64 (i64.and (local.get $obj) (i64.const ${LAYOUT.OFFSET_MASK}))))
-    (local.set $s (i32.and (i32.wrap_i64 (local.get $e)) (i32.const 0xffffff)))
+    (local.set $s ${VIEW_SLOT})
     ${durableMaskSnapIR('off', 's')}
     (i64.store (i32.add (local.get $off) (i32.shl (local.get $s) (i32.const 3))) (i64.const ${UNDEF_NAN}))
     ${markDeletedSlotWat('$off', '$s', true)}

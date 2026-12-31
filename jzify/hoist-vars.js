@@ -4,6 +4,7 @@
  */
 
 import { bodyAt, rewriteChildren, withLoc } from '../src/ast.js'
+import { spells } from '../src/prepare/rename.js'
 
 // A `'[]'`-tagged node is ambiguous pre-prepare(): an array literal/destructure
 // pattern (`[a, b]` → `['[]', commaSeqOrSingleElem]`, length ≤ 2 — empty `[]`
@@ -43,6 +44,14 @@ export const readsValue = (n, name, held = false) => {
   if (op === ':' || op === '?.') return readsValue(n[op === ':' ? 2 : 1], name, false)
   for (let i = 1; i < n.length; i++) if (readsValue(n[i], name, false)) return true
   return false
+}
+/** The declarator of a statement that binds one class expression and nothing else, the class nameless, of the binding's
+ *  name or of a name of its own beside which it spells the binding's nowhere: it declares the class; null for any other. */
+export const classBinding = (stmt) => {
+  if (!Array.isArray(stmt) || stmt.length !== 2 || stmt[0] !== 'let' && stmt[0] !== 'const' && stmt[0] !== 'var') return null
+  const d = stmt[1]
+  if (!Array.isArray(d) || d[0] !== '=' || typeof d[1] !== 'string' || !Array.isArray(d[2]) || d[2][0] !== 'class') return null
+  return d[2][1] == null || d[2][1] === d[1] || !spells(d[2], d[1]) ? d : null
 }
 const isFnDecl = (n) => Array.isArray(n) && ((n[0] === 'function' || n[0] === 'function*') && typeof n[1] === 'string' ||
   n[0] === 'async' && isFnDecl(n[1]) || n[0] === 'export' && isFnDecl(n[1]))

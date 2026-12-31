@@ -557,6 +557,26 @@ test('class members: a store to a prototype wherever the program makes it', () =
   ['on a default-exported class', `export default class V {}\nconst patch = () => { V.prototype.k = 1 }\nexport const f = () => { patch(); return new V().k }`],
 ]))
 
+// A store to a prototype runs the setter that stands under the name, its own or its base's, and throws where a getter stands
+// alone (ECMA-262 10.1.9.2); a definition takes the accessor's place (10.1.6.3).
+test('class members: a store to a prototype over an accessor runs its setter, a definition replaces it', () => agrees([
+  ['a value', `class A { get v() { return 1 } set v(x) { this.w = x } }\nA.prototype.v = 5\nexport const f = () => { const a = new A(); return [a.v, a.w, Object.keys(a).join()].join() }`],
+  ['a function', `class A { set v(x) { this.w = x } }\nA.prototype.v = function () { return 5 }\nexport const f = () => { const a = new A(); return [typeof a.v, typeof a.w, a.w()].join() }`],
+  ['its base\'s setter', `class A { get v() { return 1 } set v(x) { this.w = x } }\nclass B extends A {}\nB.prototype.v = 5\nexport const f = () => { const b = new B(); return [b.v, b.w, new A().w].join() }`],
+  ['a getter alone', `class A { get v() { return 1 } }\nlet r = 'stored'\ntry { A.prototype.v = 5 } catch (e) { r = e.name }\nexport const f = () => [r, new A().v].join()`],
+  ['by Object.assign', `class A { set v(x) { this.w = x } }\nObject.assign(A.prototype, { v: 5 })\nexport const f = () => { const a = new A(); return [a.v, a.w].join() }`],
+  ['defined in its place', `class A { get v() { return 1 } }\nclass B extends A {}\nObject.defineProperty(B.prototype, 'v', { value: 5, writable: true, configurable: true })\nexport const f = () => [new B().v, new A().v].join()`],
+  ['over the name of an Error', `class A extends Error {}\nObject.defineProperty(A.prototype, 'name', { value: 'A', writable: true, configurable: true })\nexport const f = () => { const e = new A('x'); return [e.name, e, e.message, Object.keys(e).length].join() }`],
+  ['a getter over the message of an Error', `class A extends Error {}\nObject.defineProperty(A.prototype, 'message', { get() { return 'none' }, set(x) {}, configurable: true })\nexport const f = () => [new A().message, String(new A())].join()`],
+]))
+
+// A class takes a static of its base that reads `this` as the base declares it (jzify/classes.js staticCopy): a store of
+// another into the base is seen wherever it is made, after code that may have reached the base as well.
+test('class members: a static of its base replaced is the one a class finds', () => agrees([
+  ['through a parameter', `class B { static k = 1; static m() { return this.k } }\nclass C extends B { static k = 5 }\nconst K = ['m', 'z'], at = (o, i) => o[K[i]], put = (o, v) => { o.m = v }\nexport const f = () => { const a = at(C, 1); put(B, () => 42); return [a, C.m()].join() }`],
+  ['under a key of the run', `class B { static k = 1; static m() { return this.k } }\nclass C extends B { static k = 5 }\nconst K = ['m', 'z'], at = (o, i) => o[K[i]], put = (o, i, v) => { o[K[i]] = v }\nexport const f = () => { const a = at(C, 1); put(B, 0, () => 42); return [a, C.m()].join() }`],
+]))
+
 // A static block is evaluated as a function's body (ECMA-262 EvaluateClassStaticBlockBody), among a class's other parts.
 // (the closed model's own answers: the open one has none of these places)
 test('class members: what a static block declares is its own, and a label alone in a body is a label', () => [
@@ -822,6 +842,10 @@ test('classes: a prototype handed on as a value is the object the methods are on
     class A { constructor() { this.x = 3; for (const k of Object.getOwnPropertyNames(A.prototype)) if (k !== 'constructor') this[k] = this[k].bind(this) } m() { return this.x } }
     decorate([(t, k) => { seen.push(typeof t, k) }], A.prototype, 'm')
     export let f = () => { const g = new A().m; return [seen.join(), g()] }`],
+  ['frozen by an `Object` of the program\'s own', `let n = 0; const Object = { freeze(p) { n++; return typeof p } }
+    class A { m() { return 1 } }
+    const r = Object.freeze(A.prototype)
+    export let f = () => [n, r, new A().m()].join()`],
   ['by an `Object` of the program\'s own', `let n = 0; const Object = { assign(to, from) { n++; return from }, defineProperty(to, key) { n += 10; return key } }
     class A { m() { return 1 } } function B() {} B.prototype.m = function () { return 2 }
     Object.assign(A.prototype, { m() { return 3 } }); Object.defineProperty(A.prototype, 'm', { value() { return 4 } }); Object.defineProperty(B.prototype, 'm', { value() { return 5 } })

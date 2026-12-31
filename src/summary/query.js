@@ -142,9 +142,10 @@ export function summaryQueries(facts, internal = false) {
   }
   // The accessor a function's table names, or its base's (the solver's closureAccessor).
   const closureAccessor = (id, slot, depth = 0) => {
-    const own = closureProps.get(id), base = own?.get(STATIC_BASE)
-    let k = own?.get(slot) ?? K.NONE
-    if (k === K.NONE && base !== undefined && tagOf(base) === K.CLOSURE && paramOf(base) !== UNKNOWN && depth <= 64) for (const b of membersOf(paramOf(base))) if (!escaped.has(b)) k = merge(k, closureAccessor(b, slot, depth + 1))
+    const own = closureProps.get(id), base = own?.get(STATIC_BASE), held = own?.get(slot) ?? K.NONE
+    if (held !== K.NONE) return tagOf(core(held)) === K.NONE ? K.NONE : held
+    let k = K.NONE
+    if (base !== undefined && tagOf(base) === K.CLOSURE && paramOf(base) !== UNKNOWN && depth <= 64) for (const b of membersOf(paramOf(base))) if (!escaped.has(b)) k = merge(k, closureAccessor(b, slot, depth + 1))
     return k
   }
   // The one named function a function's own property holds (a class's
@@ -238,7 +239,7 @@ export function summaryQueries(facts, internal = false) {
   const lostSchema = sid => facts.opaqueSchemas.has(sid) || facts.hostSchemas.has(sid)
   // an accessor's half installed beside the slots (the solver's)
   const halfBeside = (sid, half) => sideProps.get(sid)?.get(half) ?? K.NONE
-  const installedRead = (sid, prop) => { const g = halfBeside(sid, getterOf(prop)); return g === K.NONE ? K.NONE : tagOf(g) === K.CLOSURE && paramOf(g) !== UNKNOWN ? closureResult(paramOf(g)) : ANY }
+  const installedRead = (sid, prop) => { const g = core(halfBeside(sid, getterOf(prop))); return tagOf(g) === K.NONE ? K.NONE : tagOf(g) === K.CLOSURE && paramOf(g) !== UNKNOWN ? closureResult(paramOf(g)) : ANY }
   // Names stored beside a shape's slots: the solver's sideOf/anySideOf.
   const sideOf = (sid, prop) => merge(sideProps.get(sid)?.get(prop) ?? K.NONE, sideWild.get(sid) ?? K.NONE)
   const anySideOf = sid => { let k = lostSchema(sid) ? merge(wildStore.any, sideWild.get(sid) ?? K.NONE) : sideWild.get(sid) ?? K.NONE; for (const pk of sideProps.get(sid)?.values() ?? []) k = merge(k, pk); return k }
@@ -600,11 +601,15 @@ export function summaryQueries(facts, internal = false) {
       const gi = schemas[paramOf(r)].indexOf(getterOf(prop))
       if (gi >= 0) {
         if (facts.deletable?.has(paramOf(r))) return ANY
-        const g = slotKind(paramOf(r), gi)
-        return tagOf(g) === K.CLOSURE && paramOf(g) !== UNKNOWN ? closureResult(paramOf(g)) : tagOf(g) === K.NONE ? K.NONE : ANY
+        const slot = slotKind(paramOf(r), gi), g = core(slot)
+        const value = tagOf(g) === K.CLOSURE && paramOf(g) !== UNKNOWN ? closureResult(paramOf(g)) : tagOf(g) === K.NONE ? K.NONE : ANY
+        return g === slot ? value : merge(value, besideShape(r, prop))
       }
       const getter = classMember(r, getterOf(prop)), fn = getter ?? (classMember(r, prop) ? binderOf(classMember(r, prop)) : null)
       if (fn) return memberMayBeOwn(prop) ? ANY : results.has(fn) ? resultOfId(fn) : ANY
+      return besideShape(r, prop)
+    }
+    const besideShape = (r, prop) => {
       // a lost shape also holds what receivers the summary cannot name stored (the solver's `member`)
       const side = merge(NULLISH, sideOf(paramOf(r), prop))
       if (!lostSchema(paramOf(r))) return side
@@ -636,8 +641,8 @@ export function summaryQueries(facts, internal = false) {
       if (t === K.CLOSURE && paramOf(r) !== UNKNOWN && !FUNCTION_MEMBERS.has(prop) && !membersOf(paramOf(r)).some(id => escaped.has(id))) {
         let k = K.NONE
         for (const id of membersOf(paramOf(r))) {
-          const own = closureMemberProp(id, prop), g = closureAccessor(id, getterOf(prop))
-          k = merge(k, g === K.NONE ? orAbsent(own) : merge(own, tagOf(g) === K.CLOSURE && paramOf(g) !== UNKNOWN ? closureResult(paramOf(g)) : ANY))
+          const own = closureMemberProp(id, prop), held = closureAccessor(id, getterOf(prop)), g = core(held)
+          k = merge(k, held === K.NONE ? orAbsent(own) : merge(g === held ? own : orAbsent(own), tagOf(g) === K.CLOSURE && paramOf(g) !== UNKNOWN ? closureResult(paramOf(g)) : ANY))
         }
         return k
       }

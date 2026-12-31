@@ -5,7 +5,7 @@
 
 import { ownsReceiver, rewriteChildren, withLoc, ACCESSOR_GET, ACCESSOR_SET, MUTATE_OPS, objectLiteralEntries } from '../src/ast.js'
 import { ctx, err, here } from '../src/ctx.js'
-import { isDestructurePat } from './hoist-vars.js'
+import { classBinding, isDestructurePat } from './hoist-vars.js'
 import { literalStringKey } from './classes.js'
 import { ERR_CLASS_NAMES } from '../err-codes.js'
 import { JZIFY_CLASS_ERRORS as JC } from '../src/op-policy.js'
@@ -13,7 +13,7 @@ import { TYPED_ELEM_NAMES, PTR } from '../layout.js'
 import { hostGlobalName } from '../src/prepare/state.js'
 import { HOST_GLOBALS } from '../src/autoload.js'
 import { isResourceDecl, resourceSteps } from './using.js'
-import { rename, spells, usesThis } from '../src/prepare/rename.js'
+import { rename, usesThis } from '../src/prepare/rename.js'
 
 const TYPED_ARRAYS = new Set(['Float64Array','Float32Array','Float16Array','Int32Array','Uint32Array',
   'Int16Array','Uint16Array','Int8Array','Uint8Array','Uint8ClampedArray',
@@ -144,16 +144,16 @@ export function createTransform(opts) {
   // itself stays where the class was.
   const classHoists = []
   // (into a list of its own until it is lowered: a statement list inside a member, a generator's machine, places what the shared one holds)
-  const lowerClass = (name, heritage, body, trailers) => {
-    const own = [], value = opts.lowerClass()(name, heritage, body, own, trailers)
+  const lowerClass = (name, heritage, body) => {
+    const own = [], value = opts.lowerClass()(name, heritage, body, own)
     classHoists.push(...own)
     return value
   }
-  /** A class declaration's statements: its hoisted functions, the binding, then its static members. */
+  /** A class declaration's statements: its functions, the binding, then its static members (at the module's level behind
+   *  the functions of a class its heritage spells as an expression). */
   const lowerClassDecl = (name, heritage, body) => {
-    const trailers = []
-    const value = lowerClass(name, heritage, body, trailers)
-    return [';', ...classHoists.splice(0), ['let', ['=', name, value]], ...trailers]
+    const hoists = [], trailers = [], value = opts.lowerClass()(name, heritage, body, hoists, trailers)
+    return [';', ...fnDepth === 0 ? classHoists.splice(0) : [], ...hoists, ['let', ['=', name, value]], ...trailers]
   }
   // A binding of a class expression that nothing assigns again declares the class:
   // `const C = class {}`, `var C = class {}` (the form bundlers and compilers to
@@ -161,14 +161,11 @@ export function createTransform(opts) {
   // declaration's is: one a class can extend. An expression with a name of its own
   // (`var C = class _C {}`, which a bundler writes for a class that names itself)
   // takes its binding's name for it, where the class spells that name nowhere.
-  const classBinding = (stmt) => {
-    if (!Array.isArray(stmt) || stmt.length !== 2 || (stmt[0] !== 'let' && stmt[0] !== 'const' && stmt[0] !== 'var')) return null
-    const d = stmt[1]
-    if (!Array.isArray(d) || d[0] !== '=' || typeof d[1] !== 'string' || !Array.isArray(d[2]) || d[2][0] !== 'class') return null
-    if (opts.assigned?.(d[1])) return null
+  const boundClass = (stmt) => {
+    const d = classBinding(stmt)
+    if (d === null || opts.assigned?.(d[1])) return null
     const own = d[2][1]
-    if (own == null || own === d[1]) return d
-    return spells(d[2], d[1]) ? null : ['=', d[1], rename(d[2], new Map([[own, d[1]]]), false)]
+    return own == null || own === d[1] ? d : ['=', d[1], rename(d[2], new Map([[own, d[1]]]), false)]
   }
   const lowerObjectLiteralThis = (...a) => opts.lowerObjectLiteralThis()(...a)
   const shadowsBuiltin = opts.shadowsBuiltin
@@ -331,7 +328,7 @@ export function createTransform(opts) {
     if (made) return made
     if (op === 'class' && args[0]) return lowerClassDecl(...args)
     if (op === 'using' || op === 'await using') return lowerUsing([op, ...args], [])
-    const bound = classBinding(node)
+    const bound = boundClass(node)
     if (bound) return lowerClassDecl(bound[1], bound[2][2], bound[2][3])
 
     if (op === ';') {
@@ -351,7 +348,7 @@ export function createTransform(opts) {
           rest.push(...lowerClassDecl(stmt[1], stmt[2], stmt[3]).slice(1))
           continue
         }
-        const bound = classBinding(stmt)
+        const bound = boundClass(stmt)
         if (bound) {
           rest.push(...lowerClassDecl(bound[1], bound[2][2], bound[2][3]).slice(1))
           continue
@@ -963,9 +960,10 @@ export function createTransform(opts) {
       // the same const bindings the statement-level hoist makes, exported
       const made = hoistMachine(inner)
       if (made) return ['export', made]
-      if (Array.isArray(inner) && inner[0] === 'class' && inner[1]) {
-        const decl = lowerClassDecl(inner[1], inner[2], inner[3])
-        return [';', ...decl.slice(1).map(s => Array.isArray(s) && s[0] === 'let' && s[1][1] === inner[1] ? ['export', s] : s)]
+      const bound = boundClass(inner), cls = bound ? [, bound[1], bound[2][2], bound[2][3]] : Array.isArray(inner) && inner[0] === 'class' && inner[1] ? inner : null
+      if (cls) {
+        const decl = lowerClassDecl(cls[1], cls[2], cls[3])
+        return [';', ...decl.slice(1).map(s => Array.isArray(s) && s[0] === 'let' && s[1][1] === cls[1] ? ['export', s] : s)]
       }
       if (Array.isArray(inner) && inner[0] === 'default' && Array.isArray(inner[1]) && inner[1][0] === 'function' && inner[1][1]) {
         // Route a named default-export function through the named-export path: a bare

@@ -840,6 +840,8 @@ export function reset(proto, globals, bridge) {
     literalAccessorNames: null, // the subset an object literal defines (jzify/classes.js lowerObjectLiteralAccessors):
                          // own enumerable properties, which enumeration lists by name (module/schema.js enumView)
     classMembers: null,  // a class kept as closures: its instance brand → the member slots enumeration hides (jzify/classes.js)
+    emptiedAccessors: null, // the names whose accessor a class deriving such a one replaces on the instance: its layout's slot may hold none
+    superReads: null,    // the members such classes read off the instance for their `super.m(…)`, before its constructors run
     compactCollections: false, // self-compile artifact build profile only: omit the redundant
                                // Set/Map/HASH i32 probe lane and probe the entry-resident hash.
                                // Ordinary user outputs keep the faster lane layout.
