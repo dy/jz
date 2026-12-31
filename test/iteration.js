@@ -821,6 +821,26 @@ test('a function that holds an iterator is spread, copied and destructured by it
   }
 })
 
+test('a spread of a value whose iterator is null, by whatever way it is, is refused', () => {
+  // (ES2025 7.3.10 GetMethod: null is no method; 7.4.4 GetIterator: with none, a TypeError. Each beside a generator's own
+  // spread, by which the program drains iterators by protocol)
+  const src = `function* two() { yield 1; yield 2 }
+    const bare = (get) => { const o = {}; Object.defineProperty(o, Symbol.iterator, { get }); return o }
+    const count = (...r) => r.length
+    export const getter = () => { const it = {}; Object.defineProperty(it, Symbol.iterator, { get: () => null }); try { return [0, ...it].length } catch (e) { return e.name } }
+    export const argument = () => { const it = {}; Object.defineProperty(it, Symbol.iterator, { get: () => null }); try { return count(1, ...it) } catch (e) { return e.name } }
+    export const missing = () => { try { return [0, ...bare(() => undefined)].length } catch (e) { return e.name } }
+    export const member = () => { class C { get [Symbol.iterator]() { return null } } try { return [0, ...new C()].length } catch (e) { return e.name } }
+    export const array = () => { const a = [1, 2]; a[Symbol.iterator] = null; try { return [0, ...a].length } catch (e) { return e.name } }
+    export const nothing = (n) => { const f = (v) => [0, ...v].length; try { return f(two()) + f(n ? two() : null) } catch (e) { return e.name } }
+    export const given = () => [0, ...bare(() => two)].join()
+    export const each = () => [...two(), ...[3], ...'ab', ...new Set([4])].join()`
+  for (const optimize of levels(0, 2, 3, 'size')) {
+    const got = jz(src, { optimize }).exports, want = oracle(src)
+    for (const name of Object.keys(want)) is(got[name](0), want[name](0), `${name} O${optimize}`)
+  }
+})
+
 test('an empty collection constructor keeps its own allocation beside custom iteration', () => {
   // `new Map()` consumes nothing: routed through the iterator-protocol helper
   // (as `new Map(iterable)` is once a program iterates by protocol) every

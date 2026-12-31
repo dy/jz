@@ -99,8 +99,11 @@ export let __it_close = (r, abrupt) => {
   recycle(r)
 }
 export let __it_drain = (v) => {
-  if (v == null) return v
-  if ((typeof v === 'object' || typeof v === 'function') && v['@@iterator'] != null) v = v['@@iterator']()
+  if (v == null) throw new TypeError('value is not iterable')
+  if (typeof v === 'object' || typeof v === 'function') {
+    if (v['@@iterator'] != null) v = v['@@iterator']()
+    else if (__holds_member(v, '@@iterator')) throw new TypeError('value is not iterable')
+  }
   if (typeof v !== 'object' || v.next == null) return v
   let r = v.next(), a = []
   while (!r.done) { a.push(r.value); r = v.next() }
