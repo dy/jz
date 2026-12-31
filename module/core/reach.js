@@ -499,6 +499,8 @@ export const registerReach = () => {
     ${block('__durable_fwd_buf', '(i32.mul (global.get $__durable_fwd_cap) (i32.const 12))')}
     ${has('__heap_reset') ? block('__durable_arr_seen', '(i32.add (i32.shr_u (i32.sub (global.get $__heap_reset) (global.get $__durable_skip)) (i32.const 6)) (i32.const 1))') : ''}
     ${records}
+    ;; the log's entries, where the program logs any (a loop's release walks from the durable log alone where none does)
+    (if (global.get $__roots) (then
     (local.set $p (global.get $__roots))
     (local.set $e (i32.add (local.get $p) (i32.const ${ROOT_LOG_BYTES})))
     (block $walked (loop $root
@@ -512,7 +514,7 @@ export const registerReach = () => {
           (then (call $__reach_in (local.get $b) (i32.const 1)))
           (else (call $__reach_see (local.get $b))))))))
       (local.set $p (i32.add (local.get $p) (i32.const 8)))
-      (br $root)))
+      (br $root)))))
     (block $done (loop $next
       (br_if $done (i32.le_u (global.get $__r_sp) (local.get $s0)))
       (global.set $__r_sp (i32.sub (global.get $__r_sp) (i32.const 8)))

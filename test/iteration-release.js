@@ -516,3 +516,14 @@ test('iteration release: a specialized copy that allocates nothing carries no co
   ok(inner.some(l => copy(l) && !heap(l)), 'a copy that allocates nothing tests neither the compaction\'s threshold nor the release\'s')
   ok(inner.some(l => !copy(l) && heap(l)), 'the loop as written keeps both')
 })
+
+// The walk of what a frame or a loop keeps reads the log of what the escapes wrote into only where the program
+// logs one: here nothing stores into what a call did not make but a number into a module array, whose saved
+// words the reset's own log holds, and the walk read the module's first two kilobytes as entries.
+test('iteration release: a program that logs no receiver has no log to walk', () => {
+  const src = `const b = [1, 2, 3]
+    const o = { get x() { b[1] += 1; return 1 } }
+    export let f = (n) => { b[1] = n; let s = 0; for (let i = 0; i < 5; i++) { s += Math.sqrt(b[1] * 4 + 1) * i; s += ({ ...o }).x } return Math.round(s * 1000) }`
+  agree(src, [1, 3, 7])
+  if (!onKernel()) ok(!/\(func \$__root\b/.test(compile(src, { optimize: 'size', wat: true })), 'it logs none')
+})
