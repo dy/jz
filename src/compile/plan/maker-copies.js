@@ -120,6 +120,12 @@ const alike = (a, b, label) => {
   for (const [key, facts] of b.handed) if (a.handed.has(key) && textOf(facts, label) !== textOf(a.handed.get(key), label)) return false
   return true
 }
+/** Whether each is handed something the other is not, by its own way in, and not the same thing: what a list is handed by
+ *  `add`, another by a store into its array. */
+const apart = (a, b) => {
+  const only = (x, y) => textOf([...x.handed].flatMap(([key, facts]) => y.handed.has(key) ? [] : facts), NO_LABELS), its = only(a, b), other = only(b, a)
+  return its !== '' && other !== '' && its !== other
+}
 const pour = (into, lot) => {
   for (const [key, facts] of lot.handed) into.handed.set(key, [...into.handed.get(key) ?? [], ...facts])
   for (const m of lot.members) into.members.add(m)
@@ -153,10 +159,14 @@ const census = (ast) => {
         views.push(summary.at(n[1]) ?? at)
         return
       }
-      const use = (m, args) => {
+      const use = (m, args, by = m[2]) => {
         const having = forms(m[2]).flatMap(k => byMember.get(k) ?? []); if (!having.length) return
-        if (unknownKind(at.kindOfExpr(m[1]))) loose.add(m[2]); else uses.push({ fn: f?.name, view: at, recv: m[1], name: m[2], args, having })
+        if (unknownKind(at.kindOfExpr(m[1]))) loose.add(m[2]); else uses.push({ fn: f?.name, view: at, recv: m[1], name: m[2], by, args, having })
       }
+      // (what the array a slot holds is handed, past the class's members: `list.items[i] = v`, `list.items.push(v)`)
+      const member = (m) => Array.isArray(m) && m[0] === '.'
+      if (n[0] === '=' && Array.isArray(n[1]) && n[1][0] === '[]' && member(n[1][1])) use(n[1][1], [n[2]], n[1][1][2] + '[]')
+      else if (n[0] === '()' && member(n[1]) && (n[1][2] === 'push' || n[1][2] === 'unshift') && member(n[1][1])) for (const a of siteArgs(n)) use(n[1][1], [a], n[1][1][2] + '[]')
       if (n[0] === '.') use(n, null)
       else if (n[0] === '=' && Array.isArray(n[1]) && n[1][0] === '.') use(n[1], [n[2]])
       else if (n[0] === '()' && Array.isArray(n[1]) && n[1][0] === '.') use(n[1], siteArgs(n))
@@ -228,11 +238,11 @@ const reached = ({ c, members }) => {
 const lotsOf = ({ byFactory, uses, loose }) => {
   const bySid = new Map()
   for (const c of byFactory.values()) { bySid.set(c.sid, c); c.lot = newLot({ c }, loose); for (const s of c.sites) note(c.lot, s.view, '', siteArgs(s.node)) }
-  for (const { fn, view, recv, name, args } of uses) for (const sid of view.layoutsOfKind(view.kindOfExpr(recv)) ?? []) {
+  for (const { fn, view, recv, name, by, args } of uses) for (const sid of view.layoutsOfKind(view.kindOfExpr(recv)) ?? []) {
     const c = bySid.get(sid)
     if (!c || c.its.has(fn)) continue
     c.lot.members.add(name)
-    if (args) note(c.lot, view, name, args)
+    if (args) note(c.lot, view, by, args)
   }
 }
 
@@ -261,13 +271,13 @@ export const copyMakers = (ast) => {
   for (const c of makers) if ((c.groups = groupsOf(c, met.get(c), seen.loose)).length > 1) lots.add(c)
   if (!lots.size) return false
   for (const c of lots) for (const g of c.groups) for (const s of g.sites) note(g, s.view, '', siteArgs(s.node))
-  for (const { fn, view, recv, name, args, having } of seen.uses) {
+  for (const { fn, view, recv, name, by, args, having } of seen.uses) {
     if (!having.some(c => lots.has(c))) continue
     const sites = view.sitesOfExpr(recv)
     for (const c of new Set(having)) if (lots.has(c) && !c.its.has(fn)) {
       const groups = new Set(sites?.map(c.groupOf) ?? [])
       groups.delete(undefined)
-      for (const g of groups) { g.members.add(name); if (args) note(g, view, name, args) }
+      for (const g of groups) { g.members.add(name); if (args) note(g, view, by, args) }
     }
   }
   // Groups handed the same are one, the largest first, and each but the first has a copy, the smallest while there is room.
@@ -275,7 +285,7 @@ export const copyMakers = (ast) => {
   for (const c of lots) {
     const kept = []
     for (const g of c.groups.sort((a, b) => b.rest - a.rest || b.sites.length - a.sites.length)) {
-      const like = unknown(g) ? undefined : kept.find(l => !unknown(l) && alike(l, g, NO_LABELS))
+      const like = unknown(g) ? undefined : kept.find(l => !unknown(l) && alike(l, g, NO_LABELS) && !apart(l, g))
       if (like) { like.sites.push(...g.sites); pour(like, g) } else kept.push(g)
     }
     for (const g of kept.slice(1, MOST + 1)) {
@@ -367,6 +377,11 @@ export const joinCopies = (ast) => {
   if (!ctx.plans.makerCopies) return false
   const seen = census(ast)
   lotsOf(seen)
+  // (and by what their slots hold: a value a use stored in the array of a slot was handed to no member)
+  for (const c of seen.byFactory.values()) for (const prop of ctx.schema.list[c.sid]) {
+    const f = told(ctx.summary.at(''), ctx.summary.fieldKind(c.sid, prop))
+    if (f !== null) c.lot.handed.set('= ' + prop, [f])
+  }
   // Every class one with its copies, those that meet and those an unknown value may be together, then divided by what
   // each is handed, the classes among it by the division so far.
   const families = new Map(), met = sitesMet(seen, c => c.root), layoutOf = ctx.summary.layoutOfSite, byRoot = (x, y) => !!x.entry.copyOf - !!y.entry.copyOf

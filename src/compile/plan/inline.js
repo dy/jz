@@ -639,6 +639,9 @@ const keepsDispatch = (node) => {
 }
 // The candidates that splice only where an argument they call is a function: name → the positions of those parameters.
 let fnSites = new Map()
+// The candidates whose loop calls a parameter, the same: a splice of one given a function runs that function's body.
+let walks = new Map()
+const walksGiven = (node) => { const at = walks.get(node[1]), args = at && callArgs(node); return !!args && at.every(i => i < args.length && isFunctionArg(args[i])) }
 // The positions of the parameters `func` calls inside a loop.
 const calledParams = (func) => {
   const at = new Map((func.sig?.params || []).map((p, i) => [p.name, i])), out = new Set()
@@ -685,7 +688,7 @@ const isCandidateCall = (node, candidates, hot = false) => {
   else if (!hot && hotOnly.has(node[1])) return false
   if (!hot && callerBound && callerSize > SOURCE_FULL && kernels.has(node[1])) { ctx.plans.keptKernels.add(node[1]); return false }
   // in a callback a factory returns, a kernel splices at a site in the callback's own loop only
-  if (inClosure && !hot && kernels.has(node[1])) return false
+  if (inClosure && !hot && kernels.has(node[1]) && !walksGiven(node)) return false
   const called = fnSites.get(node[1])
   if (called === undefined) return true
   const args = callArgs(node)
@@ -852,7 +855,7 @@ const inlineInStmt = (stmt, candidates, hot = false) => {
   }
   // `return call(...)`: the prefix, then the value returned. A loop of its own stays a
   // call there unless it calls its argument: the splice of a loop saves one call.
-  if (stmt[0] === 'return' && stmt.length === 2 && isCandidateCall(stmt[1], candidates, hot) && (hot || !kernels.has(stmt[1][1]) || fnSites.has(stmt[1][1]))) {
+  if (stmt[0] === 'return' && stmt.length === 2 && isCandidateCall(stmt[1], candidates, hot) && (hot || !kernels.has(stmt[1][1]) || walksGiven(stmt[1]))) {
     const args = callArgs(stmt[1])
     const shape = args && inlinedBody(candidates.get(stmt[1][1]), args)
     if (shape && shape.value !== null) return spliceInlinedShape(took(shape).prefix, ['return', shape.value])
@@ -922,6 +925,10 @@ const inlineInStmt = (stmt, candidates, hot = false) => {
         : ['if', stmt[1], thenR ? thenR.node : stmt[2]],
       changed: true,
     }
+  }
+  if (op === 'label') {
+    const r = inlineInStmt(stmt[2], candidates, hot)
+    return r && { node: ['label', stmt[1], r.node], changed: true }
   }
   if (op === 'catch' || op === 'finally') {
     let changed = false
@@ -1123,6 +1130,7 @@ const hoistNestedCalls = (body, bodies, anywhere = bodies, tuple = false) => {
         return [...pre, s.length > 3 ? ['if', test, seq(hStmt(s[2])), seq(hStmt(s[3]))] : ['if', test, seq(hStmt(s[2]))]]
       }
       case 'for': { const i = forLoopBodyIndex(s); return [withForLoopBody(s, hLoopBody(s[i]))] }
+      case 'label': { const own = hStmt(s[2]); return [['label', s[1], own.length === 1 ? own[0] : block(own)]] }
       // A `while` test is the first evaluation of each pass: what it lifts goes at the
       // head of the pass, the test after it an exit (`while (bit()) c++` is
       // `while (true) { const h = bit(); if (!h) break; c++ }`), where a `continue`
@@ -1236,6 +1244,7 @@ const inlineHot = (programFacts, ast) => {
   sharedBodies = new Set()
   dispatchAt = new Map()
   fnSites = new Map()
+  walks = new Map()
   callerSize = 0
   // the size tier keeps one copy of what is called once, wherever: a function of its own costs its frame
   callerBound = cfg?.sourceInlineDup !== false
@@ -1547,6 +1556,7 @@ const inlineHot = (programFacts, ast) => {
     if (loopOnly || warmBody || liftBody) hotOnly.add(func.name)
     if (warmBody) warm.add(func.name)
     if (liftBody) lifted.set(func.name, params)
+    if (called?.length) walks.set(func.name, called)
     if (fnOnly) fnSites.set(func.name, called)
     if (isExported(func) || sites.length !== 1) {
       sharedBodies.add(func.name)
@@ -1621,13 +1631,13 @@ const inlineHot = (programFacts, ast) => {
       blockBodies.set(f.name, f)
       if (leaves.has(f.name) && !hotOnly.has(f.name)) anywhere.add(f.name)
       // a loop that calls its argument lifts wherever it is called: the splice there is the argument's body
-      if (fnSites.has(f.name)) anywhere.add(f.name)
+      if (walks.has(f.name)) anywhere.add(f.name)
     }
     let bodyChanged = false
     for (let iter = 0; iter < 4; iter++) {
       let iterChanged = false
       callerSize = nodeSize(body)
-      if (fnSites.size) boundFunctions(body)
+      if (walks.size) boundFunctions(body)
       if (blockBodies.size) {
         const h = hoistNestedCalls(body, blockBodies, anywhere, tuple)
         if (h.changed) { body = h.node; iterChanged = true }
@@ -2036,9 +2046,26 @@ export const inlineLocalLambdas = () => {
   sharedBodies = new Set()
   let changed = false
   try {
+    // A closure's own helpers are its body's as a function's are, innermost first.
+    const inClosures = (func) => walkAst(func.body, { exit: n => {
+      if (n[0] !== '=>' || !isBlockBody(n[2]) || !some(n[2], x => x[0] === '=>')) return
+      const view = callerView, stable = callerStable
+      callerView = ctx.summary?.at(n[1]) ?? null
+      inClosure = true
+      for (let round = 0; round < LAMBDA_ROUNDS; round++) {
+        callerStable = closureStable(n, func)
+        if (!inlineLocalLambdasInBody(() => n[2], b => { n[2] = b }, func)) break
+        changed = true
+      }
+      if (n[2][0] === '{}' && Array.isArray(n[2][1]) && inlineLambdasInLists(n[2][1], n[2], func)) changed = true
+      inClosure = false
+      callerView = view; callerStable = stable
+    } })
     for (const func of ctx.funcs.list) {
       if (!func.body || func.raw) continue
       callerView = ctx.summary?.at(func.sig) ?? null
+      // (first: a closure left holding none is one the function around it may splice)
+      inClosures(func)
       // A round splices the helpers that call no other: a helper's caller among
       // them (`bit`, which calls `fill`) is one the next round takes.
       for (let round = 0; round < LAMBDA_ROUNDS; round++) {
@@ -2047,20 +2074,7 @@ export const inlineLocalLambdas = () => {
         changed = true
       }
       if (Array.isArray(func.body) && func.body[0] === '{}' && Array.isArray(func.body[1]) && inlineLambdasInLists(func.body[1], func.body, func)) changed = true
-      // A closure's own helpers are its body's as a function's are, innermost first.
-      walkAst(func.body, { exit: n => {
-        if (n[0] !== '=>' || !isBlockBody(n[2]) || !some(n[2], x => x[0] === '=>')) return
-        const view = callerView, stable = callerStable
-        callerView = ctx.summary?.at(n[1]) ?? null
-        inClosure = true
-        for (let round = 0; round < LAMBDA_ROUNDS; round++) {
-          callerStable = closureStable(n, func)
-          if (!inlineLocalLambdasInBody(() => n[2], b => { n[2] = b }, func)) break
-          changed = true
-        }
-        inClosure = false
-        callerView = view; callerStable = stable
-      } })
+      inClosures(func)
     }
   } finally { releaseRun() }
   return changed

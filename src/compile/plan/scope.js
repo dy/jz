@@ -623,9 +623,10 @@ export const devirtClassCalls = (ast = null, facts = null) => {
       // (the speed tier's, of a method of straight-line code: its splice puts the
       // stores of one call beside the loads of the next (optimize/numbering.js STORED),
       // and leaves the method for its class's dispatcher, a body no typed call binds;
-      // a method of a loop is its loop's work, and keeps the call)
+      // a method of a loop is its loop's work, and keeps the call, but where it is handed a
+      // function made here: spliced, the loop runs that function's body)
       const fnt = ctx.transform.optimize?.inlineFns && view.classCallee(out[1][1], out[1][2], true)
-      if (fnt && !loops(fnt) && (!allow || allow.has(fnt))) { const c = call(fnt, callNode('__present', out[1][1]), args); tested.add(fnt); mine.add(c); return c }
+      if (fnt && (!loops(fnt) || args.some(a => Array.isArray(a) && a[0] === '=>')) && (!allow || allow.has(fnt))) { const c = call(fnt, callNode('__present', out[1][1]), args); tested.add(fnt); mine.add(c); return c }
     }
     else if (out[0] === '.' && typeof out[2] === 'string') {
       const fn = view.classCallee(out[1], out[2] + ACCESSOR_GET)

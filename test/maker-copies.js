@@ -51,6 +51,20 @@ test('maker copies: uses alike share the class, whatever hides that they are', (
   ok(copiesOf(plain(blocks), 'List') <= 2, 'lists of blocks, of texts and of Numbers')
 })
 
+test('maker copies: a list whose array is stored into past its class has a copy of its own', () => {
+  // blocks by number, stored straight into the array of a list; Numbers in another, by the list's own `add`
+  const src = (store) => `${LIST}
+    class Block { constructor(id) { this.id = id; this.seen = new List() } key() { return this.id * 3 } }
+    const blocks = new List()
+    export const make = (n) => { for (let i = 0; i < n; i++) { while (blocks.n <= i) blocks.add(null); ${store} } }
+    export const read = (n) => { let s = 0; for (let i = 0; i < n; i++) { const b = blocks.at(i); b.seen.add(i); b.seen.add(i / 2); s += b.key() + b.seen.at(1) } return s }
+    export const f = () => { make(9); return read(9) }`
+  agrees(src('blocks.store[i] = new Block(i)')); agrees(src('blocks.store[i] = null; blocks.store.push(new Block(-1)); blocks.store[i] = new Block(i + 1)'))
+  if (onKernel() || belowOpt(2)) return
+  // the Numbers a list is given by `add` are Numbers where they are read: their sum asks no text
+  ok(!/__add_slow|__str_concat/.test(funcWat(plain(src('blocks.store[i] = new Block(i)')), 'read')), 'a Number read of the other is a Number')
+})
+
 test('maker copies: a copy is its class to whoever asks', () => {
   agrees(`${LIST.replace('each(fn)', 'twin() { const l = new List(); this.each((x) => l.add(x)); return l }\n    static of(x) { const l = new List(); l.add(x); return l }\n    each(fn)')}
     class Named extends List { constructor(name) { super(); this.name = name } add(x) { super.add(x + this.name) } }

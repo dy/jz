@@ -482,7 +482,7 @@ export function summaryQueries(facts, internal = false) {
       }
       if (op === '{}' && objectKinds.has(n)) return objectKinds.get(n)
       if (op === '()' && n[1] === 'JSON.parse' && jsonKinds.has(n)) return canon(jsonKinds.get(n))
-      if (op === '=>') { const id = closures.get(n) ?? closuresByBody.get(n[2]); return id === undefined || id >= UNKNOWN ? kind(K.CLOSURE) : kind(K.CLOSURE, id) }
+      if (op === '=>') { const id = closures.get(n) ?? closuresByBody.get(n[2]) ?? (Array.isArray(n[1]) ? scopeOfParams.get(n[1]) : undefined); return id === undefined || id >= UNKNOWN ? kind(K.CLOSURE) : kind(K.CLOSURE, id) }
       if (op === '{}' && n.length > 1 && n.slice(1).every(p => typeof p === 'string' || Array.isArray(p) && (p[0] === ':' || p[0] === '...'))) return literalKindOf(n)
       if (op === '(' || op === '()' && n.length === 2) return kindOfExpr(n[1])
       if (op === '.') {

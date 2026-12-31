@@ -6,8 +6,8 @@
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
 import parseWat from 'watr/parse'
-import { levels } from './_matrix.js'
-import { compile, jz, oracle } from './util.js'
+import { belowOpt, levels, onKernel } from './_matrix.js'
+import { compile, jz, oracle, wat } from './util.js'
 
 const HEAD = `const f64 = Float64Array.from([3, -1, 4, 1.5, -5, 9]), i32 = Int32Array.from([5, -3, 8, 0, 13, -21])
 const u8 = Uint8Array.from([250, 3, 17, 0, 9, 128]), f32 = Float32Array.from([0.5, 1.25, -2, 3, 4, -8])
@@ -161,4 +161,40 @@ test('walk callbacks: no closure is called at the default level', () => {
     const calls = JSON.stringify(parseWat(compile(src, { wat: true, optimize: 2 }))).match(/"(call_indirect|call_ref)"/g)
     ok(!calls, `${name}: ${calls?.length ?? 'no'} calls through a value`)
   }
+})
+
+// A class of the program walks what it holds by a method that calls the function it is handed.
+const WALKED = `class List { constructor() { this.items = null; this.n = 0 }
+    add(x) { if (this.items === null) this.items = new Array(4); else if (this.n >= this.items.length) { const more = new Array(this.n * 2); for (let i = 0; i < this.n; i++) more[i] = this.items[i]; this.items = more } this.items[this.n] = x; this.n += 1 }
+    each(f) { for (let i = 0; i < this.n; i++) f(this.items[i], i) }
+    some(f) { for (let i = 0; i < this.n; i++) if (f(this.items[i])) return true; return false }
+    first(f) { let i = 0; while (i < this.n) { const x = this.items[i]; if (f(x)) return x; i++ } return null } }
+  class Node { constructor(id) { this.id = id; this.depth = 0; this.outs = new List(); this.up = null } link(to) { this.outs.add(to); to.up = this } }
+  const make = (n) => { const all = new List(); for (let i = 0; i < n; i++) all.add(new Node(i)); for (let i = 1; i < n; i++) all.items[i >> 1].link(all.items[i]); if (n > 5) all.items[n - 1].link(all.items[2]); return all }
+`
+const WALKS = {
+  'a statement': `const all = make(9); let s = 0; all.each((x) => { s += x.id }); return s`,
+  'a return': `const all = make(9), has = (l, v) => { return l.some((x) => x.id === v) }; return has(all, 4) + ',' + has(all, 40)`,
+  'a test': `const all = make(9); let s = 0; for (let i = 0; i < 12; i++) if (!all.some((x) => x.id === i)) s += i; return s`,
+  'a value among others': `const all = make(9); return 1 + (all.some((x) => x.id > 7) ? 2 : 3) * (all.first((x) => x.id * 2 === 6).id + 1)`,
+  'a walk in a walk': `const all = make(12); let s = 0; all.each((a) => { a.outs.each((b) => { b.outs.each((c) => { s += c.id * (a.id + 1) }) }) }); return s`,
+  'a walk in a walk, returned': `const all = make(12); let s = ''; all.each((a) => { if (a.id & 1) return; s += a.outs.some((b) => b.id > 6) ? a.id : '-' }); return s`,
+  'a walk that calls its function again': `const all = make(12), seen = new List(); const visit = (x, d) => { x.depth = d; seen.add(x.id); x.outs.each((y) => { if (!seen.some((id) => id === y.id)) visit(y, d + 1) }) }
+    visit(all.items[0], 0); visit(all.items[1], 1); let s = ''; seen.each((id) => { s += id + ':' + all.items[id].depth + ' ' }); return s`,
+  'a counter a kept function reads': `const all = make(6), kept = []; for (let i = 0; i < 6; i++) { all.each((x) => { if (x.id === i) kept.push(() => i * 10 + x.id) }); if (i === 4) break } let s = 0; for (const k of kept) s += k(); return s`,
+  'a loop left and gone on with': `const all = make(9); let s = 0; outer: for (let i = 0; i < 9; i++) { const k = i; all.items[i].outs.each((x) => { s += x.id - k }); if (all.some((x) => x.id === i * 5)) continue outer; if (i > 6) break outer; s += 100 } return s`,
+  'a list that may be missing': `const all = make(9), lists = new List(); lists.add(all); lists.add(null); const at = (i) => i < lists.n ? lists.items[i] : null; let s = 0
+    for (let i = 0; i < 2; i++) { const l = at(i); if (l !== null) l.each((x) => { s += x.id }) } try { at(1).each((x) => { s += x.id }) } catch (e) { s += e.name } return s`,
+  'a list the walk grows': `const all = make(4); let k = 0; all.each((x) => { if (all.n < 9) all.add(new Node(x.id + 10)); k += x.id }); return k + ',' + all.n`,
+  'a name the walk also uses': `const all = make(7); let i = 3, f = 2, x = 5; all.each((y) => { i += y.id; f++; x = i }); return [i, f, x].join()`,
+  'a throw out of the walk': `const all = make(7); let s = 0; try { all.each((x) => { if (x.id === 4) throw new Error('at ' + x.id); s += x.id }) } catch (e) { return e.message + s } return s`,
+  'a function handed on': `const all = make(7), twice = (l, f) => { l.each((x) => { f(x); f(x) }) }; let s = 0; twice(all, (x) => { s += x.id }); twice(all, (x) => { s -= x.depth }); return s`,
+}
+
+test('walk callbacks: a walk of the program\'s own class runs the function it is handed, wherever it is called', () => {
+  answers('own class', WALKS, WALKED)
+  if (onKernel() || belowOpt(2)) return
+  // at speed the walk is spliced where it is called, its loop holding the function's body: no function of the walk's is left
+  for (const name of Object.keys(WALKS).filter(n => n !== 'a function handed on'))
+    ok(!/\(func \$List(m\d+)?(each|some|first)\b/.test(wat(`${WALKED}export let run = () => { ${WALKS[name]} }`, { optimize: 'speed' }).replace(/[\uE000-\uF8FF]/g, '')), `${name}: the walk is no function of its own`)
 })
