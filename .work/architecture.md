@@ -12901,6 +12901,36 @@ The corpus: 115 cases, none moved, size 2,398,458, speed 5,202,875.
 
 Checks: landing check 52845663824; the core armed at three levels and the generated suite, 18 jobs of 52845676773; the compiler built with it by itself passes the new file, test/classes.js and test/resolve.js (that job is red by a file I named that is none of the hosted suite's).
 
+## The run-keys landing: what the language calls by itself is found under a key only the run knows, and two bench cases do every pass (2026-12-30)
+
+Ten commits on `86d4b8d97` (`3db698e81`..`a76a469db`): 64 files, 554 lines in, 306 out. Tests: `test/run-keys.js` and `test/run-keys-population.js` new, `test/open-model.js`, `test/string-builder.js`, `test/symbols.js`.
+
+**Wrong answers of main that it closes.**
+
+- A `toString`, `valueOf`, `toJSON`, `[Symbol.toPrimitive]` or iterator stored under a computed key was never called: the link asked only for the names the source writes as members.
+- `Symbol.iterator` held by a name or handed on read undefined. It is the key, and `typeof` answers `'symbol'`.
+- A call of a member that a helper put on an object, among receivers of several shapes, was taken for one that never returns: a loop over its result ran for ever at the speed tier.
+- `new C([[1, 2]])` of a class made over `Map`, `Set`, `WeakMap` or `WeakSet` while the program runs filled itself past the class's own `set` or `add` (ECMA-262 24.1.1.1).
+- In a program whose prototypes are values, an Error answered the builtin's `name` and `message` where its class had its own; what is made from `Error.prototype` had no text.
+- `typeof held.valueOf` of a builtin held as a value answered `number` where a literal of the program names the member: the list of its members was read off a table of the compiler's own by the program's name (`a76a469db`).
+
+**Memory.** `s.replace`, `replaceAll` and `String.fromCharCode` of several codes build their answer as a binding's string is built: 4,000 matches in 36,000 characters took 200 to 550 MB and take 1 MB or less.
+
+**The bench.** dotprod and poly called a pure reduction over arrays nothing writes, and a compiler may make that call once: FTLC did, and jz did. By the owner's ruling (2026-12-28) each pass reads what the one before left, in every port, and the checksums are pinned anew: native C, Rust, Go, Zig, V8, Deno, bun, AssemblyScript, MoonBit and jz agree. Their operators rose 196 and 81 times against the base for that reason alone, which is all the landing check was red for.
+
+**Node 26** runs CI and the bench lanes: its V8 (14.6) reads the branch hints. `test262.yml` and `release.yml` stay on Node 22. A missing value that a DataView stores is another NaN there than under Node 24, which the standard leaves to the engine (NumericToRawBytes); the test reads it back by the method's own getter.
+
+**Held-out contact 52848477925** at `9c790c502` (the nests landing; Xeon 6975P-C): 25 of 29 within 1.5 of V8. Past it: havlak 2.25 (3.88 before), fannkuch-node-4 1.94 (2.46), bounce 1.63 (1.41), fannkuch 1.58 (2.00). bounce is a loss of the nests landing's: a method of the program called `next` made every for-of of it a loop of two arms, one under the iterator protocol. The cure is on `work/bounds`.
+
+### Found and not fixed
+
+- `A.prototype = []`, then `new A() instanceof Array` is false and `a.push` undefined. Silent.
+- `Error.prototype.toString.call(x)` is refused in the closed model. Loud.
+- `typeof v[Symbol.iterator] === 'function'` and `v[Symbol.iterator] != null` answer false of an array, a string, a Map or a Set. Silent. The desugar of a for-of asks the same node of its own source, so the two questions want two nodes first (jzify/generators.js).
+- In a program that holds an iterator of its own (a generator, a `[Symbol.iterator]`), every for-of over an array is written twice, the protocol's arm beside the array's: 51 KB of text for one loop where 21. The summary does not decide `array['@@iterator'] != null`, though a call of it is known to throw.
+
+Checks: landing check of `a76a469db`, red in the bench's operators of dotprod and poly alone; main's battery at it: test262, self-compile and the examples pass; `claims` waits for the reference run and the bench gate for Porffor's evidence at its current release, as before.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
