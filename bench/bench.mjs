@@ -2270,6 +2270,8 @@ for (const cid of selectedCases) {
   }
 
   for (const r of results) r.bytes = sizeOf(r.id)
+  // (test/bench.js reads the sizes off this line: the table rounds them to a tenth of a kB)
+  console.log(`[bytes] ${results.filter(r => r.bytes != null).map(r => `${r.id}=${r.bytes}`).join(' ')}`)
   // Known FMA-fusion parity classes (Go's arm64 backend fuses a*b+c to
   // FMADDD by default, so its recurrence/butterfly rounding differs
   // by the last ulp; still IEEE-correct, same algorithm). Each alternative is

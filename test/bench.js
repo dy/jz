@@ -28,7 +28,7 @@ import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import test from 'tst'
-import { ok } from 'tst/assert.js'
+import { is, ok } from 'tst/assert.js'
 import { instantiate } from '../interop.js'
 import { FLOATBEATS, moduleSrc } from '../examples/jukebox/floatbeats.js'
 import { timedBenchmarkRow } from '../assets/headline.js'
@@ -529,7 +529,6 @@ if (PART.kind === 'all') {
   speedOut = ids.map(id => timed(id, () => speedRun([id]))).join('\n')
 }
 
-const SIZE_UNIT = { B: 1, kB: 1024, MB: 1024 * 1024 }
 const TARGET_BY_NAME = {
   'jz → V8 wasm': 'jz', 'V8 (node)': 'v8',
   'AssemblyScript (asc -O3)': 'as',
@@ -548,13 +547,16 @@ function parseBenchOutput(text) {
     // broken instead of silently ignoring it.
     const fail = line.match(/^\[run\]\s+(\w[\w-]*)\s+.*…\s*FAIL(?:\s*[:\u2013\u2014]\s*(.*))?$/)
     if (fail) { parsed[cur][fail[1]] = { failed: true, reason: fail[2]?.trim() }; continue }
-    // table row: label  median  ×base  throughput  size  mem  parity — capture size
-    // (first byte-unit column), then skip the mem column (`NN kB` / `N.N MB` / `—`)
-    const row = line.match(/^ {2}(jz → V8 wasm|V8 \(node\)|AssemblyScript \(asc -O3\))\s+[\d.]+ ms.*?\s(\d+(?:\.\d+)?) (B|kB|MB)\s+(?:[\d.]+ (?:kB|MB)|—)\s+(\w+)\s*$/)
+    if (line.startsWith('[bytes] ')) {
+      for (const [, id, n] of line.matchAll(/ ([\w-]+)=(\d+)/g)) if (parsed[cur][id]) parsed[cur][id].sizeBytes = +n
+      continue
+    }
+    // table row: label  median  ×base  throughput  size  mem  parity
+    const row = line.match(/^ {2}(jz → V8 wasm|V8 \(node\)|AssemblyScript \(asc -O3\))\s+[\d.]+ ms.*?\s\d+(?:\.\d+)? (?:B|kB|MB)\s+(?:[\d.]+ (?:kB|MB)|—)\s+(\w+)\s*$/)
     if (row) {
       const tid = TARGET_BY_NAME[row[1]]
       const r = parsed[cur][tid]
-      if (r) { r.sizeBytes = Math.round(+row[2] * SIZE_UNIT[row[3]]); r.parity = row[4] }
+      if (r) r.parity = row[2]
     }
   }
   return parsed
@@ -570,6 +572,14 @@ if (rest) test('bench parser: current and legacy failure delimiters retain reaso
   ok(parsed.edge.en.failed && parsed.edge.en.reason === 'legacy-en', 'legacy en-dash failure')
   ok(parsed.edge.em.failed && parsed.edge.em.reason === 'legacy-em', 'legacy em-dash failure')
   ok(parsed.edge.bare.failed && parsed.edge.bare.reason == null, 'failure without a reason')
+})
+
+if (rest) test('bench parser: a size is the bytes themselves, not the table\'s tenth of a kB', () => {
+  const { edge } = parseBenchOutput(`# fixture (edge)
+[run]  jz     target … 40 µs  cs=7  (12 passes, the first 60 µs)
+[bytes] jz=13570 as=912
+  jz → V8 wasm                     0.04 ms     0.06 ms     1.00×       14.63     13.3 kB    55.5 MB        ok`)
+  is(edge.jz, { medianUs: 40, checksum: 7, sizeBytes: 13570, parity: 'ok' })
 })
 
 const runs = joined ? joined.runs : parseBenchOutput(speedOut)
