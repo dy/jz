@@ -9,9 +9,7 @@
  * artifact of the split. A verified Tarjan SCC over the full dependency graph confirms
  * these ~25 declarations form a single strongly-connected component with no acyclic
  * 2-way split; jz's own resolveModuleGraph (unlike Node) rejects import cycles, so
- * (deviating from .work/prepare-split.md's primary "accept one circular import between
- * handlers.js and handler-helpers.js" plan) this file carries the whole cluster — the
- * doc's own stated fallback for exactly this case.
+ * this file carries the whole cluster.
  *
  * Prepared computed deletes keep receiver and key as separate operands. Binding, numeric-buffer and
  * frame-effect scans must visit both; key conversion can call user code, throw, and publish
@@ -33,7 +31,7 @@ import { anyMethod } from '../kind/methods.js'
 import { REJECT_IDENTS, constantStore, deletedBuiltin, rejectHandlers } from '../op-policy.js'
 import { recordGlobalRep } from '../compile/infer.js'
 import { definitelyAssigned } from '../summary/definite.js'
-import { NO_VALUE, staticObjectProps, staticPropertyKey, staticValue } from '../static.js'
+import { staticObjectProps, staticPropertyKey } from '../static.js'
 import { TYPED_ELEM_NAMES } from '../../layout.js'
 import { ERR_CLASS_NAMES } from '../../err-codes.js'
 import { errorCause } from '../kind/shape.js'
@@ -43,17 +41,17 @@ import { moduleCode } from './module-code.js'
 import { liftCalled } from './lift-called.js'
 import { STD_HOST_EXPORTS, STD_RUNTIME_ROOTS } from '../std/index.js'
 import { wellKnownSymbol } from '../well-known.js'
-import { MUTATING_ARRAY_METHODS, alwaysFalsy, alwaysTruthy, dropDeadPostfix, foldConstIf, stringValue, stripBoolNot, truncateUnreachable } from './const-fold.js'
+import { alwaysFalsy, alwaysTruthy, dropDeadPostfix, foldConstIf, stringValue, stripBoolNot, truncateUnreachable } from './const-fold.js'
 import { arrayLiteralItems, isDestructPattern, patternItems, simpleArrayPatternItems, substPattern } from './destructure.js'
-import { mintLocal, moduleFunctions, reassignedNames } from './ident-purity.js'
+import { bindingWritten, mintLocal, moduleFunctions, reassignedNames } from './ident-purity.js'
 import { chainParts, logicalAssign, steppedTarget } from './conditionals.js'
-import { bindStaticConst, bindStaticGlobal, deleteStaticGlobal, hoistIndexedConstLiterals, invalidateMutatedArray, staticString, staticStringArrayValues, staticStringExpr, stringArrayValues } from './literals.js'
+import { bindConstants, hoistIndexedConstLiterals, keyOf, knownKey, staticString, staticStringExpr } from './literals.js'
 import { addHostImport, hostCallee, hostMeta, hostNames, hostNamespace } from './host-functions.js'
 import { INTRINSIC_CALLEES, builtinAliasKeyOf, bundledSource, foldImportMetaResolve, foldNamespaceIntrospection, importMetaUrl, isBundledModule, isImportMeta, isImportMetaProp, moduleAstFor, namespaceMemberAliases, namespaceMemberAssigns, namespaceModOf, recordModuleInitFacts, resolveImportMeta } from './module-resolve.js'
 import { bindSchema, censusUnknownInitDecl, objLiteralSid } from './schema.js'
 import { importEdge, namespaceValue } from './module-eval.js'
-import { bindTo, bindingNames, blockDeclNames, bodyCapturesName, boundTo, declareGlobal, inlineArrayLen, isDeclared, namesAny, popScope, prescanBlockDecls, pushScope, resolveScope } from './scope.js'
-import { CONSTANTS, ERR_CLASS_SET, F64_CONSTANTS, GLOBALS, INSTANCEOF_ALLOW, NS_CTORS, NS_OBJECTS, SIMD_NS, STATIC_CONSTS, arrowWrites, assignedStaticGlobals, builtinMemberKey, freshPrepareId, funcLocalNames, funcValueNames, mutatedArrayNames, openPrepState, ownerStack, openText, prepState, promiseRecvNames, renameSerial, scopes, staticConstScopes, withResolversRecvNames, BUILTIN_FNS, GLOBAL_TYPEOF, builtinGlobalOf, builtinValueMessage, heldName, hostGlobalName } from './state.js'
+import { bindTo, bindingNames, blockDeclNames, bodyCapturesName, boundTo, declareGlobal, inlineArrayLen, isDeclared, moduleBinds, namesAny, popScope, prescanBlockDecls, pushScope, resolveScope } from './scope.js'
+import { CONSTANTS, ERR_CLASS_SET, F64_CONSTANTS, GLOBALS, INSTANCEOF_ALLOW, NS_CTORS, NS_OBJECTS, SIMD_NS, arrowWrites, builtinMemberKey, freshPrepareId, funcLocalNames, funcValueNames, openPrepState, ownerStack, openText, prepState, promiseRecvNames, renameSerial, scopes, withResolversRecvNames, BUILTIN_FNS, GLOBAL_TYPEOF, builtinGlobalOf, builtinValueMessage, heldName, hostGlobalName } from './state.js'
 
 
 // Avoid materializing `node.slice(1)` at every recursive dispatch. Nearly all
@@ -357,7 +355,7 @@ function prepNode(node) {
     // Resolve through the live block scopes so a shadowing `let` of the same
     // name stays writable; a module-level const no pattern declares is guarded by emit's isConst too.
     const local = scopes.length > 0 && isDeclared(name), target = local ? resolveScope(name) : name
-    if (typeof target === 'string' && !prepState.binding?.has(target) && (staticConstScopes.some(f => f[STATIC_CONSTS]?.has(target)) ||
+    if (typeof target === 'string' && !prepState.binding?.has(target) && (prepState.localConsts.has(target) ||
         !local && (prepState.constants?.has(name) || ctx.module.hostFns.has(ctx.scope.chain[name]) || ctx.scope.hostConsts?.[name] !== undefined)))
       err(constantStore(name))
   }
@@ -576,13 +574,8 @@ const handlers = {
         }
       }
     }
-    const staticStr = staticStringExpr(rhs)
-    const staticArr = staticStringArrayValues(rhs)
     const plhs = prep(lhs)
     const prhs = prep(rhs)
-    // Element/length writes mutate the array behind a static-array fact.
-    if (Array.isArray(plhs) && (plhs[0] === '[]' || (plhs[0] === '.' && plhs[2] === 'length')))
-      invalidateMutatedArray(plhs[1])
     if (prepState.depth === 0 && typeof plhs === 'string' && ctx.scope.globals.has(plhs)) {
       // First assignment fixes the global's representation + object schema.
       if (!ctx.scope.globalReps?.has(plhs)) {
@@ -592,13 +585,6 @@ const handlers = {
           if (props) bindSchema(plhs, ctx.schema.register(props.names, props.brand))
         } else bindSchema(plhs, null)
       } else bindSchema(plhs, objLiteralSid(prhs))
-      // Static string/array facts hold only while every assignment is constant.
-      // Array facts additionally require the census-clean name (no indexed/
-      // method mutation anywhere — see the const-decl gate).
-      const arrOk = staticArr && !(typeof lhs === 'string' && mutatedArrayNames.has(lhs)) ? staticArr : null
-      if (!assignedStaticGlobals.has(plhs) && (staticStr != null || arrOk)) bindStaticGlobal(plhs, staticStr, arrOk)
-      else deleteStaticGlobal(plhs)
-      assignedStaticGlobals.add(plhs)
     }
     // Object-literal assignment to a variable — e.g. a `var` that jzify hoisted
     // into `let x; x = {…}`. Recording the schema lets the binding behave like
@@ -906,6 +892,7 @@ const handlers = {
     const isImport = (s) => Array.isArray(s) && (s[0] === 'import' || (s[0] === ',' && Array.isArray(s[1]) && s[1][0] === 'import'))
     const imports = stmts.filter(isImport).map(prepStatement), rest = stmts.filter(s => !isImport(s)).flatMap(splitCommaAlias)
     preRegisterBuiltinAliases(rest)
+    bindConstants(rest)
     return [';', ...truncateUnreachable([...imports, ...rest.map(prepStatement)].filter(x => x != null).map(dropDeadPostfix).map(foldConstIf).filter(x => x != null))]
   },
   'let': (...inits) => prepDecl('let', ...inits),
@@ -1284,14 +1271,7 @@ const handlers = {
     if (callee === 'Object.create' && preppedArgs.length === 1 && Array.isArray(preppedArgs[0]) && preppedArgs[0][0] == null && preppedArgs[0][1] == null)
       return withLoc(['{}'], preppedArgs[0])
 
-    const result = preppedArgs.length ? ['()', callee, ...preppedArgs] : ['()', callee, null]
-
-    // `S.push(…)` / `S.sort()` / … mutate the receiver — end its static-array
-    // fact before any later fold consumes the pre-mutation values.
-    if (Array.isArray(callee) && callee[0] === '.' && MUTATING_ARRAY_METHODS.has(callee[2]))
-      invalidateMutatedArray(callee[1])
-
-    return result
+    return preppedArgs.length ? ['()', callee, ...preppedArgs] : ['()', callee, null]
   },
 
   // Array literal/indexing — auto-include ptr + array modules
@@ -1308,9 +1288,8 @@ const handlers = {
     if (hasOptionalChain(args[0])) return prepChain(['[]', ...args])
     if (typeof args[0] === 'string' && !shadowsBuiltin(args[0]) && ctx.module.namespaces?.[args[0]]) {
       const members = ctx.module.namespaces[args[0]]
-      const literal = Array.isArray(args[1]) && (args[1][0] == null || args[1][0] === 'bool')
-        ? staticPropertyKey(args[1]) : null
-      if (literal != null) return members.get(literal) ?? [, undefined]
+      const known = keyOf(args[1])
+      if (known !== null) return members.get(known) ?? [, undefined]
       includeForStringOnly()
       // Evaluate and coerce the key once, even for an empty namespace. Read
       // live export bindings only after the key's effects have completed.
@@ -1330,8 +1309,8 @@ const handlers = {
     includeForArrayAccess()
     // A key that is a static string (`o[KEY]` after `const KEY = 'k'`) is the
     // literal key: the read or store is the slot access `o.k` compiles to.
-    const key = typeof args[1] === 'string' ? staticStringExpr(args[1]) : null
-    return ['[]', prep(args[0]), key != null ? staticString(key) : prep(args[1])]
+    const key = staticStringExpr(args[1])
+    return ['[]', prep(args[0]), key !== null ? staticString(key) : prep(args[1])]
   },
 
   // Object literal - flatten comma, expand shorthand. Braces reach here only from an
@@ -1361,10 +1340,7 @@ const handlers = {
     // final first-position/last-value object from unique temporary fields. One
     // aggregate argument avoids tying legal object size to MAX_CLOSURE_ARITY.
     // Spreads/computed keys need ordered property-definition IR and follow below.
-    const rawKey = p => typeof p === 'string' ? p
-      : Array.isArray(p) && p[0] === ':'
-        ? (typeof p[1] === 'string' ? p[1] : staticPropertyKey(p[1]))
-        : null
+    const rawKey = p => typeof p === 'string' ? p : Array.isArray(p) && p[0] === ':' ? knownKey(p[1]) : null
     const keyCounts = new Map()
     for (const p of items) {
       const key = rawKey(p)
@@ -1394,8 +1370,7 @@ const handlers = {
     // `{[key()]: value(), a: later()}` ran later() before key()/value().
     // Spread positions use Object.assign on that same accumulator, preserving
     // CopyDataProperties' ordering relative to adjacent computed/static writes.
-    const isComputed = p => Array.isArray(p) && p[0] === ':'
-      && typeof p[1] !== 'string' && staticPropertyKey(p[1]) == null
+    const isComputed = p => Array.isArray(p) && p[0] === ':' && knownKey(p[1]) === null
     if (items.some(isComputed)) {
       if (ctx.transform.literalAccessorNames?.size && items.some(p => Array.isArray(p) && p[0] === ':' && accessorOf(rawKey(p), ctx.transform.literalAccessorNames)))
         err('object literal accessors require statically known property names')
@@ -1406,8 +1381,8 @@ const handlers = {
           return ['()', ['.', 'Object', 'assign'], [',', tmp, p[1]]]
         if (typeof p === 'string') return ['=', ['[]', tmp, [, p]], p]
         if (Array.isArray(p) && p[0] === ':') {
-          const staticKey = typeof p[1] === 'string' ? p[1] : staticPropertyKey(p[1])
-          if (staticKey != null) return ['=', ['[]', tmp, [, staticKey]], p[2]]
+          const staticKey = knownKey(p[1])
+          if (staticKey !== null) return ['=', ['[]', tmp, [, staticKey]], p[2]]
           // a literal's key is a property key before its value is evaluated
           // (ToPropertyKey, a toString it calls included); an assignment's is at the store
           const keyExpr = Array.isArray(p[1]) && p[1][0] === '[]' ? p[1][1] : p[1]
@@ -1424,8 +1399,8 @@ const handlers = {
     const prop = p => {
       if (typeof p === 'string') return [':', p, prep(p)]
       if (Array.isArray(p) && p[0] === ':') {
-        const key = typeof p[1] === 'string' ? p[1] : staticPropertyKey(p[1])
-        if (key == null) err('computed property name not supported for fixed-shape object: use a compile-time string/number key')
+        const key = knownKey(p[1])
+        if (key === null) err('computed property name not supported for fixed-shape object: use a compile-time string/number key')
         return [':', key, prep(p[2])]
       }
       // Accessors (`{ get x() {…} }` / `{ set x(v) {…} }`) parse to ['get'|'set', …].
@@ -1831,13 +1806,6 @@ const handlers = {
     return ['instanceof', prep(lhs), name]
   }
 }
-// A name the module itself declares, visible to every function of it wherever the declaration stands.
-const moduleBinds = (name) => {
-  const ast = ctx.module.ast
-  let names = prepState.moduleNames.get(ast)
-  if (!names) prepState.moduleNames.set(ast, names = blockDeclNames(ast))
-  return names.has(name)
-}
 // A name the program's module never declares and the target does not resolve:
 // under the JS host, the host's global of that name (state.js hostGlobalName).
 const moduleDeclares = (name) => {
@@ -1939,7 +1907,7 @@ function staticTypeofNamed(x) {
   if (isUnresolvableBareIdent(x) && !moduleBinds(x) && !typeofAsked(x)) return 'undefined'
   if (Array.isArray(x) && (x[0] === '.' || x[0] === '[]') &&
       typeof x[1] === 'string' && !shadowsBuiltin(x[1])) {
-    const member = x[0] === '.' ? x[2] : staticPropertyKey(x[2])
+    const member = x[0] === '.' ? x[2] : keyOf(x[2])
     const ns = namespaceModOf(x[1]) || x[1]
     if (typeof member === 'string' && INTRINSIC_ARITY[ns + '.' + member] != null) return 'function'
     if (ns === 'Symbol' && wellKnownSymbol(member)) return 'symbol'
@@ -2103,11 +2071,11 @@ function scalarArrayDestruct(pattern, rhs) {
 function prepPatternKeys(p) {
   if (!Array.isArray(p)) return p
   if (p[0] === ':') {
-    // computed-key marker `['[]', expr]` (len 2): prep the INNER expr only —
+    // computed-key marker `['[]', expr]` (len 2): prep the INNER expr only, one a
+    // constant settles is the literal key —
     // string / numeric-literal keys stay raw (they are names, not reads)
-    const k = p[1]
-    const key = Array.isArray(k) && k[0] === '[]' && k.length === 2 ? ['[]', prep(k[1])] : k
-    return [':', key, prepPatternKeys(p[2])]
+    const k = p[1], computed = Array.isArray(k) && k[0] === '[]' && k.length === 2, known = computed ? keyOf(k[1]) : null
+    return [':', known !== null ? [, known] : computed ? ['[]', prep(k[1])] : k, prepPatternKeys(p[2])]
   }
   if (p[0] === '{}' || p[0] === '[]' || p[0] === ',') return [p[0], ...p.slice(1).map(prepPatternKeys)]
   if (p[0] === '=') return ['=', prepPatternKeys(p[1]), p[2]]
@@ -2220,11 +2188,11 @@ function expandDestruct(pattern, source, out, decls = null, srcLen = null) {
   // assignment form preps its whole lowering afterwards.
   const prepped = (node) => decls ? node : prep(node)
   const temp = () => { const t = `${T}d${freshPrepareId()}`; if (decls) decls.push(t); return t }
-  // A computed key `[e]: target`, unless it folds to a constant (a function's own string constant is one).
-  const knownKey = (key) => staticPropertyKey(key) ?? (typeof key[1] === 'string' ? staticStringExpr(key[1]) : null)
+  // A computed key `[e]: target` no constant settles. (Of a declaration's keys, prepared by now, prepPatternKeys has
+  // left none a constant does.)
   const computedOf = (item) => {
     const key = Array.isArray(item) && item[0] === ':' ? item[1] : null
-    return Array.isArray(key) && key[0] === '[]' && key.length === 2 && knownKey(key) == null ? key[1] : null
+    return Array.isArray(key) && key[0] === '[]' && key.length === 2 && (!decls || knownKey(key) === null) ? key[1] : null
   }
   // RequireObjectCoercible (ES BindingInitialization of an object pattern):
   // the read of a named key throws on a nullish source by itself; a pattern
@@ -2266,16 +2234,12 @@ function expandDestruct(pattern, source, out, decls = null, srcLen = null) {
         }
       }
       read = ['[]', source, computed]
-    } else if (Array.isArray(key) && key[0] === '[]') {
-      const known = knownKey(key)
-      excluded.push([null, known])
-      read = isArrayIndexKey(known) ? (includeForArrayAccess(), ['[]', source, key[1]]) : ['.', source, known]
     } else {
       // A quoted or numeric key is a literal node `[null, k]` (a raw number in
       // synthesized shapes). A number or an array index reads by index
       // (`{ 0: v, length: z } = arr`): the static-key path hashes STRING keys
       // only, and arrays index natively.
-      const lit = Array.isArray(key) && key.length === 2 && key[0] == null ? key[1] : key
+      const lit = !Array.isArray(key) ? key : key[0] === '[]' ? knownKey(key) : key.length === 2 && key[0] == null ? key[1] : key
       excluded.push([null, String(lit)])
       read = typeof lit === 'number' || isArrayIndexKey(lit) ? (includeForArrayAccess(), ['[]', source, [, +lit]]) : ['.', source, lit]
     }
@@ -2286,14 +2250,6 @@ function expandDestruct(pattern, source, out, decls = null, srcLen = null) {
   // whatever `o` is: a known layout copies its slots, anything else its own
   // enumerable keys at run time (module/object.js emitObjectSpread).
   if (rest != null) pushPatternAssign(rest, prepped(['{}', ['...', source, ...excluded]]), out, decls)
-}
-
-/** Something writes the binding `name` being declared here: the module's
- *  census at the top level, the enclosing arrow's inside a function. */
-function bindingWritten(name) {
-  if (prepState.depth === 0) return !!prepState.reassignedTopLevel?.has(name)
-  const top = arrowWrites[arrowWrites.length - 1]
-  return (top.names ||= reassignedNames([';', top.params, top.body])).has(name)
 }
 
 /** An alias is a name substitution and holds no value, so only a binding
@@ -2484,15 +2440,7 @@ function preRegisterBuiltinAliases(stmts) {
     for (const i of stmt.slice(1)) {
       if (!Array.isArray(i) || i[0] !== '=') continue
       const name = i[1], init = ungroup(i[2])
-      // A module constant's string is known before any sibling function body
-      // reads it: a hoisted function's template or RegExp folds over it as it
-      // does over a `var` assigned ahead (`const left = "cat"`, `var left` once).
       if (stmt[0] === 'const' && prepState.depth === 0 && typeof name === 'string' && !blockDeclaredTwice(name)) {
-        const str = staticStringExpr(init)
-        if (str != null) {
-          bindStaticGlobal(name, str, null)
-          if (ctx.module.currentPrefix) bindStaticGlobal(`${ctx.module.currentPrefix}$${name}`, str, null)
-        }
         // A function alias (`const alias = fn`, `fn` a top-level or imported
         // function; prepDecl's fast path) binds here, ahead of the sibling
         // function bodies that call it: jzify lists those bodies first.
@@ -2584,8 +2532,6 @@ function prepDecl(op, ...inits) {
     // (namespaceModOf) as `Math.sqrt` does.
     const bare = ungroup(init), key = typeof name === 'string' && typeof bare === 'string' ? builtinHeldBy(op, name, bare) : null
     if (key !== null && registerBuiltinAlias(name, key)) continue
-    const staticStr = op === 'const' ? staticStringExpr(init) : null
-    const staticArr = op === 'const' ? staticStringArrayValues(init) : null
     // A binding of a function literal holds a function in the literal's own
     // body as it does after it: `g.bind(…)`, `g.call(…)` there fold as they do
     // outside (the binding's spelling where its scope has already settled it).
@@ -2750,62 +2696,17 @@ function prepDecl(op, ...inits) {
         if (normed[1] === ctx.scope.chain.__p_exec) promiseRecvNames.add(declName)
         else if (normed[1] === ctx.scope.chain.__p_withResolvers) withResolversRecvNames.add(declName)
       }
-      // The mutation census (indexed/.length/mutating-method anywhere, raw
-      // names) gates every ARRAY-fact bind: execution can reach the mutation
-      // before a later fold site regardless of textual order (hoisted function
-      // bodies, call-before-decl), so eligibility is program-wide, not
-      // positional. String facts stay — no such op mutates a string.
-      const arrEligible = staticArr && !mutatedArrayNames.has(name) ? staticArr : null
-      if (op === 'const') bindStaticConst(declName, staticStr, arrEligible)
       // Local const: record the (post-rename) name for the assignment guard —
       // isConst covers only module scope, so `const c = 2; c = 3` inside a
       // function used to compile and mutate silently.
-      if (op === 'const' && typeof declName === 'string' && scopes.length)
-        (staticConstScopes[staticConstScopes.length - 1][STATIC_CONSTS] ||= new Set()).add(declName)
+      if (op === 'const' && typeof declName === 'string' && scopes.length) prepState.localConsts.add(declName)
       // Track const for reassignment checks — only module-scope consts (depth 0)
       if (typeof declName === 'string' && prepState.depth === 0) {
         if (ctx.module.currentPrefix) {
           declName = `${ctx.module.currentPrefix}$${declName}`
           ctx.scope.chain[name] = declName
         }
-        if (op === 'const') bindStaticGlobal(declName, staticStr, arrEligible)
-        if (op === 'const') {
-          if (!ctx.scope.consts) ctx.scope.consts = new Set()
-          ctx.scope.consts.add(declName)
-          if (staticStr != null) (ctx.scope.constStrs ||= new Map()).set(declName, staticStr)
-          const strs = arrEligible || (!mutatedArrayNames.has(name) && stringArrayValues(normed))
-          if (strs) (ctx.scope.shapeStrArrays ||= new Map()).set(declName, strs)
-          // Module-const object literal: register each STATIC-KEY scalar
-          // field's folded VALUE so `TABLE.KEY` participates in staticValue's
-          // const-fold — the missing member-read arm that left
-          // `{[KIND.BARE]: …}` computed keys "truly dynamic" and forced the
-          // whole literal onto the dict path. Same const-table idiom (and
-          // envelope) as constStrs/constInts one line up, one level deeper.
-          if (Array.isArray(normed) && normed[0] === '{}') {
-            const raw = normed.length === 2 && Array.isArray(normed[1]) && normed[1][0] === ',' ? normed[1].slice(1) : normed.slice(1)
-            let fields = null
-            for (const p of raw) {
-              if (!Array.isArray(p) || p[0] !== ':' || typeof p[1] !== 'string') continue
-              const v = staticValue(p[2])
-              if (v === NO_VALUE || (typeof v !== 'number' && typeof v !== 'string' && typeof v !== 'boolean')) continue
-              ;(fields ||= new Map()).set(p[1], v)
-            }
-            if (fields) (ctx.scope.constObjFields ||= new Map()).set(declName, fields)
-          }
-        } else if (op === 'let' && ctx.scope.consts?.has(declName)) {
-          ctx.scope.consts.delete(declName)
-          ctx.scope.constStrs?.delete(declName)
-          ctx.scope.shapeStrArrays?.delete(declName)
-        }
-        // Effectively-const string literals: shape inference for `let SRC = '{...}'`
-        // patterns (bench convention to defeat compile-time JSON.parse fold without
-        // losing schema knowledge). Recorded on init; post-prep scan removes any
-        // entry whose name is later assigned to. A name the module assigns anywhere
-        // is never recorded: a template or a concatenation read in a function body
-        // folds while the walk is on, ahead of that scan (`let X = 'ab'` assigned
-        // 'cdef' read as 'ab' in a template's `${X}`).
-        if (Array.isArray(normed) && normed[0] === 'str' && typeof normed[1] === 'string' && !prepState.reassignedTopLevel?.has(name))
-          (ctx.scope.shapeStrs ||= new Map()).set(declName, normed[1])
+        if (op === 'const') (ctx.scope.consts ??= new Set()).add(declName)
         recordGlobalRep(declName, normed)
       }
       // Track object schemas (after prefix so schema is keyed to final name)
@@ -3410,8 +3311,8 @@ export function definer(callee, args) {
   const [, key, d] = args.map(ungroup)
   const fields = Array.isArray(d) && d[0] === '{}' ? handlerArgs(d.slice(1)).map(p => Array.isArray(p) ? p[0] === ':' ? p[1] : null : p) : null
   if (!ctx.transform.open && fields?.every(f => typeof f === 'string' && f !== 'get' && f !== 'set')) return null
-  const name = typeof key === 'string' ? staticStringExpr(key) : staticPropertyKey(key)
-  if (name == null) ctx.transform.heldAny = true
+  const name = keyOf(key)
+  if (name === null) ctx.transform.heldAny = true
   else (ctx.transform.heldNames ??= new Set()).add(name)
   return objects('__o_define')
 }
@@ -3442,6 +3343,7 @@ export function prepareText(ast) {
   prepState.reassignedTopLevel = reassignedNames(ast)
   prepState.functions = moduleFunctions(ast, prepState.reassignedTopLevel)
   prepState.constants = blockDeclNames(ast, new Set(), 'const')
+  if (!Array.isArray(ast) || ast[0] !== ';') bindConstants([ast])   // (a list's are bound as it is prepared, behind its imports)
   return prepStatement(ast)
 }
 
@@ -3516,6 +3418,7 @@ function prepareModule(specifier, source) {
     if (!ctx.transform.parse) err('compile-time module bundling requires ctx.transform.parse (injected by the jz pipeline)')
     ast = parseModule(specifier, source)
   }
+  prepState.steady = prepState.steadyIn?.get(ast) ?? null
   if (ctx.transform.jzify) { prepareImports(ast); ast = ctx.transform.jzify(ast, { importedBinding, std: ctx.module.inStd }) }
   ast = moduleCode(ast)
   // (a program's module takes the lift the entry takes, front.js: the functions its functions only call)

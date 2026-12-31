@@ -24,7 +24,8 @@
  * so it seeds two compile-stage fact stores AS it walks (re-deriving them later
  * would need a second whole-AST pass over information prepare already holds):
  *   - `recordGlobalRep` (compile/infer.js)        — module-global value reps
- *   - `observeNodeFacts` (compile/program-facts.js) — per-node program facts
+ *   - `observeNodeFacts` (compile/program-facts.js) — the facts of an imported module's
+ *     statements, node by node (module-resolve.js)
  * The contract is write-only: prepare never READS compile-stage state, so the
  * stage remains re-runnable and compile owns every read path.
  *
@@ -34,17 +35,14 @@
 import { ctx, emitArity, PTR } from '../ctx.js'
 import { INTRINSIC_VARIADIC } from '../builtin-signatures.js'
 import { TIMER_NAMES, includeForCallableValue, includeForTimerRuntime, includeModule } from '../autoload.js'
-import { T, MUTATE_OPS, walkAst } from '../ast.js'
+import { T, MUTATE_OPS } from '../ast.js'
 import { MAP_METHODS, SET_METHODS } from '../summary/kind.js'
-import { MUTATING_ARRAY_METHODS } from './const-fold.js'
 import { defineValueExports, definer, prep, prepareText } from './handlers.js'
-import { seedStaticGlobalAssignments } from './literals.js'
 import { fuseSparseMapReads } from './sparse-map.js'
 import { openPrepState, prepState } from './state.js'
 import { splitReassigned } from './split-bindings.js'
 import { settleModules } from './module-eval.js'
 import { settleHostFunctions } from './host-functions.js'
-import { frameNode } from '../function.js'
 
 
 
@@ -202,7 +200,6 @@ export default function prepare(node) {
   ctx.module.include = includeModule
   includeModule('core')
   fuseSparseMapReads(node)  // AST-level fusion; needs pre-resolution shape
-  seedStaticGlobalAssignments(node)
   let ast = prepareText(node)
   settleModules(prep)
   defineValueExports()
@@ -288,35 +285,6 @@ export default function prepare(node) {
   for (const node of allNodes) scanTimers(node)
   if (usedTimers.size) {
     includeForTimerRuntime()
-  }
-
-  // Invalidate shapeStrs for any module-level binding that's later assigned to.
-  // shapeStrs is "effectively-const string literals at module scope" — used by
-  // shape.js's jsonConstString to enable shape inference on `let SRC = '{...}'`
-  // patterns (bench convention) without enabling the const-only static fold.
-  // The scan must skip `=` nodes that are children of `let`/`const`/`export` —
-  // those are decl-initializers, not reassignments.
-  if (ctx.scope.shapeStrs?.size || ctx.scope.shapeStrArrays?.size) {
-    const writes = new Set()
-    // inDecl only ever depends on the DIRECT parent's op (never accumulates past one
-    // level — a nested '=' inside a decl's own init expression is a real reassignment
-    // again), so it's read off walkAst's `parent` argument instead of threaded state.
-    const scan = (n, parent) => {
-      const inDecl = parent != null && (parent[0] === 'let' || parent[0] === 'const' || parent[0] === 'var' || parent[0] === 'export')
-      const [op, lhs] = n
-      if (op === '=' && typeof lhs === 'string' && !inDecl) writes.add(lhs)
-      if (op === '=' && Array.isArray(lhs) && lhs[0] === '[]' && typeof lhs[1] === 'string' && !inDecl) writes.add(lhs[1])
-      // Compound assigns desugar to `=`; increments emit as `++`/`--` post-prep.
-      if ((op === '++' || op === '--') && typeof lhs === 'string') writes.add(lhs)
-      if ((op === '++' || op === '--') && Array.isArray(lhs) && lhs[0] === '[]' && typeof lhs[1] === 'string') writes.add(lhs[1])
-      if (op === '()' && Array.isArray(lhs) && lhs[0] === '.' && typeof lhs[1] === 'string' && MUTATING_ARRAY_METHODS.has(lhs[2])) writes.add(lhs[1])
-    }
-    walkAst(ast, { enter: scan })
-    for (const f of ctx.funcs.list) if (f.body) walkAst(frameNode(f), { enter: scan })
-    for (const name of writes) {
-      ctx.scope.shapeStrs?.delete(name)
-      ctx.scope.shapeStrArrays?.delete(name)
-    }
   }
 
   // Last: every scan above reads the bindings as the source wrote them.

@@ -66,7 +66,6 @@ export const truncateUnreachable = (list) => {
   return list
 }
 export const stringValue = node => Array.isArray(node) && node[0] == null && typeof node[1] === 'string' ? node[1] : null
-export const MUTATING_ARRAY_METHODS = new Set(['copyWithin', 'fill', 'pop', 'push', 'reverse', 'shift', 'sort', 'splice', 'unshift'])
 
 // Always-truthy / always-falsy over PREPPED IR: literals plus the short-circuit
 // lattice — `a || b` is always-truthy when either arm always is, `a && b` when

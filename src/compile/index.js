@@ -227,7 +227,7 @@ function summaryInputs(ast, ids) {
     data(ctx.transform.classes), data(ctx.transform.literalAccessorNames),
     data(ctx.module.imports.filter(imp => imp[3]?.[0] === 'func').map(imp => imp[3][1])), data(ctx.module.hostImportValTypes),
     data(ctx.funcs.exports), data(ctx.funcs.names), data(ctx.funcs.multiProp), data([...ctx.scope.globals.keys()]),
-    data(ctx.scope.shapeStrs), data(ctx.scope.constStrs)].join('\n')
+    data(ctx.scope.constStrs), data(ctx.scope.constLists), data(ctx.scope.constFields)].join('\n')
 }
 
 export function assemble(ast, profiler) {
@@ -291,7 +291,7 @@ export function assemble(ast, profiler) {
       onOpen: opens && ((...open) => opens.push(open)),
       moduleGlobals: ctx.scope.globals,
       constStrings: jsonShapeStrings,
-      constString: (name) => ctx.scope.shapeStrs?.get(name) ?? ctx.scope.constStrs?.get(name) ?? null,   // a module const's folded string (kind/shape.js jsonConstString)
+      constString: (name) => ctx.scope.constStrs?.get(name) ?? null,   // the text a constant holds
     })
     if (summary) numericEntries = summary.numericEntries
     if (DBG_INVARIANTS && summary) assertEmptied(summary, ctx.funcs.list)
@@ -301,7 +301,7 @@ export function assemble(ast, profiler) {
   const nodeIds = DBG_INVARIANTS ? { of: new WeakMap(), next: 0 } : null
   const summaryKey = () => {
     const parts = [`${getFactStore().revision}|${ctx.schema.list.length}|${ctx.funcs.list.length}|${ctx.funcs.names.size}|${ctx.scope.globals.size}` +
-      `|${ctx.schema.poisoned?.size ?? 0}|${ctx.schema.hidden.size}|${ctx.transform.classes?.size ?? 0}|${ctx.module.imports.length}|${ctx.scope.constStrs?.size ?? 0}|${ctx.scope.shapeStrs?.size ?? 0}`]
+      `|${ctx.schema.poisoned?.size ?? 0}|${ctx.schema.hidden.size}|${ctx.transform.classes?.size ?? 0}|${ctx.module.imports.length}`]
     for (const [name, sid] of ctx.schema.vars) parts.push('|', name, '=', sid)
     return parts.join('')
   }

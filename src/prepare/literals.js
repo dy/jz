@@ -1,107 +1,79 @@
 /**
- * Static-string(-array) value extraction and indexed-const-literal hoisting: the
- * bindStaticConst/bindStaticGlobal/deleteStaticGlobal/invalidateMutatedArray family
- * plus hoistIndexedConstLiterals and the staticStringExpr lookup helpers.
+ * What the program's constants hold, known before anything that reads them is prepared: `bindConstants`, and what an
+ * expression of the source is by them; and the literal lists read where they are written, constants of the module
+ * (`hoistIndexedConstLiterals`).
  *
  * @module prepare/literals
  */
 
-import { constNumExpr } from '../static.js'
-import { walkAst, nodeKey } from '../ast.js'
+import { staticPropertyKey, staticValue } from '../static.js'
+import { isAccessorSlot, literalProps, nodeKey, ungroup, walkAst } from '../ast.js'
 import { includeForStringValue } from '../autoload.js'
 import { ctx } from '../ctx.js'
-import { MUTATING_ARRAY_METHODS, stringValue } from './const-fold.js'
-import { boundTo } from './scope.js'
-import { STATIC_ARRAYS, STATIC_STRINGS, mutatedArrayNames, staticConstScopes } from './state.js'
+import { arrayLiteralItems } from './destructure.js'
+import { bindingWritten } from './ident-purity.js'
+import { moduleBinds, named } from './scope.js'
+import { prepState, scopes } from './state.js'
+import { LIST_READS } from './steady.js'
+
+/** The text an expression of the source is wherever it runs, or null. */
+export const staticStringExpr = (node) => { const value = staticValue(node, named); return typeof value === 'string' ? value : null }
+/** The property key it names there, or null. */
+export const keyOf = (node) => staticPropertyKey(node, named)
+/** The key a property is written under (`a`, `'a'`, `1`, `[e]`), null where only the run knows it. */
+export const knownKey = (key) => typeof key === 'string' ? key
+  : keyOf(Array.isArray(key) && key[0] === '[]' && key.length === 2 ? key[1] : key)
+
+export function staticString(value) {
+  includeForStringValue()
+  return ['str', value]
+}
+
+/** The constants a list of statements declares, ahead of the first of them: a function stands above what it reads. A
+ *  `let` is one where nothing writes it. */
+export const bindConstants = (stmts) => {
+  for (const stmt of stmts) {
+    const decl = Array.isArray(stmt) && stmt[0] === 'export' ? stmt[1] : stmt
+    if (Array.isArray(decl) && (decl[0] === 'const' || decl[0] === 'let'))
+      for (let i = 1; i < decl.length; i++) if (Array.isArray(decl[i]) && decl[i][0] === '=' && typeof decl[i][1] === 'string') bindConstant(decl[0], decl[i][1], decl[i][2])
+  }
+}
+
+const bindConstant = (op, name, init) => {
+  // (a name the lowering has just made is in no scope yet, and has no fact)
+  if (!(scopes.length ? scopes[scopes.length - 1].has(name) : moduleBinds(name))) return
+  const text = staticStringExpr(init)
+  if (text !== null) { if (op === 'const' || !bindingWritten(name)) (ctx.scope.constStrs ??= new Map()).set(named(name), text); return }
+  if (!prepState.steady?.has(name)) return
+  const value = unfrozen(ungroup(init)), texts = arrayLiteralItems(value)?.map(staticStringExpr)
+  if (texts?.length) { if (!texts.includes(null)) (ctx.scope.constLists ??= new Map()).set(named(name), texts); return }
+  const fields = Array.isArray(value) && value[0] === '{}' ? scalarFields(value) : null
+  if (fields !== null) (ctx.scope.constFields ??= new Map()).set(named(name), fields)
+}
+
+// What `Object.freeze` is given: it hands that back.
+const unfrozen = (node) => Array.isArray(node) && node[0] === '()' && node.length === 3 && Array.isArray(node[1]) &&
+  node[1][0] === '.' && node[1][1] === 'Object' && node[1][2] === 'freeze' && named('Object') === null ? ungroup(node[2]) : node
+
+// The fields of a table that hold a scalar, or null where not every key is known, or where a call the table's name takes
+// for a reading one (steady.js) may run the program's code.
+const scalarFields = (table) => {
+  const fields = new Map()
+  for (const p of literalProps(table)) {
+    if (p == null) continue
+    const key = typeof p === 'string' ? p : p[0] === ':' ? knownKey(p[1]) : null
+    if (key === null || key === '__proto__' || isAccessorSlot(key)) return null
+    const value = staticValue(typeof p === 'string' ? p : p[2], named)
+    if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') fields.set(key, value)
+    else if (LIST_READS.has(key)) return null
+    else fields.delete(key)
+  }
+  return fields
+}
 
 // Operators that end in `=` without assigning.
 const EQ_LIKE_OPS = new Set(['==', '===', '!=', '!==', '<=', '>='])
 
-
-
-export function staticStringArrayValues(expr) {
-  if (!Array.isArray(expr) || expr[0] !== '[]' || expr.length !== 2) return null
-  const raw = Array.isArray(expr[1]) && expr[1][0] === ',' ? expr[1].slice(1) : [expr[1]]
-  const out = []
-  for (const item of raw) {
-    const s = staticStringExpr(item)
-    if (s == null) return null
-    out.push(s)
-  }
-  return out
-}
-
-function immediateStaticStringExpr(node) {
-  const lit = stringValue(node)
-  if (lit != null) return lit
-  if (Array.isArray(node) && node[0] === 'str' && typeof node[1] === 'string') return node[1]
-  if (!Array.isArray(node)) return null
-  const op = node[0]
-  if (op === '+') {
-    const a = immediateStaticStringExpr(node[1])
-    const b = immediateStaticStringExpr(node[2])
-    return a != null && b != null ? a + b : null
-  }
-  if (op === '`') {
-    let out = ''
-    for (let i = 1; i < node.length; i++) {
-      const s = immediateStaticStringExpr(node[i])
-      if (s == null) return null
-      out += s
-    }
-    return out
-  }
-  return null
-}
-
-function immediateStaticStringArrayValues(expr) {
-  if (!Array.isArray(expr) || expr[0] !== '[]' || expr.length !== 2) return null
-  const raw = Array.isArray(expr[1]) && expr[1][0] === ',' ? expr[1].slice(1) : [expr[1]]
-  const out = []
-  for (const item of raw) {
-    const s = immediateStaticStringExpr(item)
-    if (s == null) return null
-    out.push(s)
-  }
-  return out
-}
-
-function eachTopLevelStatement(node, fn) {
-  if (Array.isArray(node) && node[0] === ';') {
-    for (let i = 1; i < node.length; i++) fn(node[i])
-  } else {
-    fn(node)
-  }
-}
-
-function collectAssignmentWrites(node, writes, mutated) {
-  if (!Array.isArray(node)) return
-  const [op, lhs] = node
-  const bump = (name) => writes.set(name, (writes.get(name) || 0) + 1)
-  if (op === '=' && typeof lhs === 'string') bump(lhs)
-  if ((op === '++' || op === '--') && typeof lhs === 'string') bump(lhs)
-  // Element/length writes and mutating method calls are writes too — a seeded
-  // static array whose values change after init would serve stale folds. The
-  // `mutated` census gates the const-decl and first-assign binds: execution
-  // order (hoisted function bodies, call-before-decl) can run any of these
-  // before a later fold site, so ANY such op anywhere ends the name's
-  // static-array eligibility outright.
-  if (op === '=' && Array.isArray(lhs) && (lhs[0] === '[]' || (lhs[0] === '.' && lhs[2] === 'length')) && typeof lhs[1] === 'string') { bump(lhs[1]); mutated?.add(lhs[1]) }
-  if (op === '()' && Array.isArray(lhs) && lhs[0] === '.' && typeof lhs[1] === 'string' && MUTATING_ARRAY_METHODS.has(lhs[2])) { bump(lhs[1]); mutated?.add(lhs[1]) }
-  for (let i = 1; i < node.length; i++) collectAssignmentWrites(node[i], writes, mutated)
-}
-
-function collectTopLevelStaticAssignments(node, facts) {
-  if (!Array.isArray(node)) return
-  if (node[0] === ',') {
-    for (let i = 1; i < node.length; i++) collectTopLevelStaticAssignments(node[i], facts)
-    return
-  }
-  if (node[0] !== '=' || typeof node[1] !== 'string') return
-  const str = immediateStaticStringExpr(node[2])
-  const arr = immediateStaticStringArrayValues(node[2])
-  if (str != null || arr) facts.set(node[1], { str, arr })
-}
 
 /** `[c0,c1,…][i]` inside a function body allocates the literal PER EVALUATION —
  *  the '[' static-data lowering is module-scope-gated because a NAMED local
@@ -159,124 +131,4 @@ export function hoistIndexedConstLiterals(root) {
   if (!decls.length) return root
   if (Array.isArray(root) && root[0] === ';') { root.splice(1, 0, ...decls); return root }
   return [';', ...decls, root]
-}
-
-export function seedStaticGlobalAssignments(node) {
-  // jzify hoists function declarations ahead of `var` initializer assignments.
-  // Seed one-write static globals before preparing those function bodies so
-  // compile-time-only consumers (for example `new RegExp(`${PART}`)`) can still
-  // resolve the same constants they would see after module initialization.
-  const writes = new Map()
-  const facts = new Map()
-  collectAssignmentWrites(node, writes, mutatedArrayNames)
-  eachTopLevelStatement(node, stmt => collectTopLevelStaticAssignments(stmt, facts))
-  for (const [name, fact] of facts) {
-    if (writes.get(name) === 1) bindStaticGlobal(name, fact.str, fact.arr)
-  }
-}
-
-export function stringArrayValues(expr) {
-  if (!Array.isArray(expr) || expr[0] !== '[' || expr.length === 1) return null
-  const out = []
-  for (const item of expr.slice(1)) {
-    if (!Array.isArray(item) || item[0] !== 'str' || typeof item[1] !== 'string') return null
-    out.push(item[1])
-  }
-  return out
-}
-
-export function staticString(value) {
-  includeForStringValue()
-  return ['str', value]
-}
-
-function lookupStaticString(name) {
-  const resolved = boundTo(name) || name
-  for (let i = staticConstScopes.length - 1; i >= 0; i--) {
-    const v = staticConstScopes[i][STATIC_STRINGS]?.get(resolved)
-    if (v != null) return v
-  }
-  return ctx.scope.shapeStrs?.get(resolved) ?? ctx.scope.constStrs?.get(resolved) ?? null
-}
-
-function lookupStaticStringArray(name) {
-  const resolved = boundTo(name) || name
-  for (let i = staticConstScopes.length - 1; i >= 0; i--) {
-    const v = staticConstScopes[i][STATIC_ARRAYS]?.get(resolved)
-    if (v) return v
-  }
-  return ctx.scope.shapeStrArrays?.get(resolved) ?? null
-}
-
-export function staticStringExpr(node) {
-  const lit = stringValue(node)
-  if (lit != null) return lit
-  if (Array.isArray(node) && node[0] === 'str' && typeof node[1] === 'string') return node[1]
-  if (typeof node === 'string') return lookupStaticString(node)
-  if (!Array.isArray(node)) return null
-  const op = node[0]
-  if (op === '+') {
-    const a = staticStringExpr(node[1])
-    const b = staticStringExpr(node[2])
-    // Accumulate from a fresh empty string (`'' + a + b`) rather than concatenating two
-    // source-derived substrings directly. Under self-compile the latter can yield a string
-    // backed by transient parse-time storage that's invalid by the time emit['//'] reads
-    // it for regex compilation (OOB); forcing a fresh allocation, as the template-literal
-    // path already does, keeps it stable. Identical value in both legs.
-    return a != null && b != null ? '' + a + b : null
-  }
-  if (op === '`') {
-    let out = ''
-    for (let i = 1; i < node.length; i++) {
-      const part = node[i]
-      let s = staticStringExpr(part)
-      // A numeric interpolation (`${123}`, `${1+2}`) is a constant in string context —
-      // ToString it so a fully-static template folds to one literal instead of a runtime
-      // concat. (Only the template case stringifies numbers; `+` stays polymorphic.)
-      if (s == null) { const n = constNumExpr(part); if (n != null) s = String(n) }
-      if (s == null) return null
-      out += s
-    }
-    return out
-  }
-  if (op === '()' && Array.isArray(node[1]) && node[1][0] === '.' && node[1][2] === 'join' && typeof node[1][1] === 'string') {
-    const arr = lookupStaticStringArray(node[1][1])
-    if (!arr) return null
-    const sep = node.length > 2 && node[2] != null ? staticStringExpr(node[2]) : ','
-    return sep != null ? arr.join(sep) : null
-  }
-  return null
-}
-
-export function bindStaticConst(name, str, arr) {
-  const frame = staticConstScopes.at(-1)
-  if (!frame || typeof name !== 'string') return
-  if (str != null) (frame[STATIC_STRINGS] ||= new Map()).set(name, str)
-  if (arr) (frame[STATIC_ARRAYS] ||= new Map()).set(name, arr)
-}
-
-export function bindStaticGlobal(name, str, arr) {
-  if (typeof name !== 'string') return
-  if (str != null) (ctx.scope.shapeStrs ||= new Map()).set(name, str)
-  if (arr) (ctx.scope.shapeStrArrays ||= new Map()).set(name, arr)
-}
-
-export function deleteStaticGlobal(name) {
-  ctx.scope.shapeStrs?.delete(name)
-  ctx.scope.shapeStrArrays?.delete(name)
-}
-
-// A mutation observed mid-walk — indexed write (`S[0] = x`), `.length` write,
-// or mutating method call (`S.push(…)`) — ends the name's static-array fact
-// NOW, in every scope that could serve a later fold: the in-walk folds
-// (`S.join('')`, concat parts) must not consume pre-mutation values. Statement
-// order equals execution order here (jzify hoists function declarations the
-// way JS does), so invalidating at the mutation point is exact, not
-// conservative. Whole-name reassignment already invalidates at the `=` depth-0
-// site; the post-prep reassignment sweep still covers compile-phase consumers
-// — this closes the in-walk fold window those two leave open.
-export function invalidateMutatedArray(name) {
-  if (typeof name !== 'string') return
-  for (const s of staticConstScopes) s[STATIC_ARRAYS]?.delete(name)
-  ctx.scope.shapeStrArrays?.delete(name)
 }

@@ -496,6 +496,19 @@ test('json: nullish reviver is spec-ignored; runtime replacer rejects', () => {
   is(rejected, 1)
 })
 
+// ECMA-262 25.5.2 step 4: a replacer that is neither a function nor a list is none at all, a constant's text among them; of
+// a list its texts and numbers name the keys kept, in its order. A constant's text was read as a list of one, `null` as the
+// name of a key, a list's element as the whole of it, and the keys came in the object's order.
+test('json: only a list of names is a list of names', () => {
+  for (const src of [
+    ...["'a'", 'true', '5', '{}', 'null, 1', '[]', "['a', null]", "['b', 'a', 'b']", "['c', 'a']"].map(r => `export const f = () => JSON.stringify({ a: 1, b: 2, c: 3 }, ${r})`),
+    "const K = 'a'\nexport const f = () => JSON.stringify({ a: 1, b: 2 }, K)", "export const f = () => JSON.stringify({ a: 1, null: 2 }, ['a', null])", "export const f = () => JSON.stringify({ a: 1, 2: 2, 3: 5 }, [2, 'a'])",
+    "export const f = () => JSON.stringify({ a: { b: 1, c: 2 }, b: { a: 3, c: 4 } }, ['b', 'a'], 1)",
+  ]) is(run(src).f(), oracle(src).f(), src)
+  for (const src of ["const K = ['a', 'b']\nexport const f = (i) => JSON.stringify({ a: 1, b: 2 }, K[i & 1])", "export const f = () => JSON.stringify({ b: 1, 1: 2, 0: 3 }, ['b', '1'])"])
+    throws(() => run(src), /replacer/, src)
+})
+
 test('JSON.stringify calls a toJSON hook and enumerates nested regex values', () => {
   is(run(`export let f = () => JSON.stringify({ toJSON: () => 42 })`).f(), JSON.stringify({ toJSON: () => 42 }))
   is(run(`const r = /x/; export let f = () => JSON.stringify({ r })`).f(), '{"r":{}}')

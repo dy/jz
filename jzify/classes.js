@@ -23,13 +23,13 @@ import { NODE_BUFFER } from '../src/std/index.js'
  * A class body's members in order, each once: the last definition of a name is the member, defined over those before it
  * (ECMA-262 15.7.14), and a getter and a setter with no method of the name between them are the halves of one accessor.
  */
-export const classBodyItems = (body, constStrings) => {
+export const classBodyItems = (body, textOf) => {
   const items = body == null ? [] : Array.isArray(body) && body[0] === ';' ? body.slice(1) : [body]
   const later = new Map(), out = []   // placement + name → what stands after: 'value', 'get', 'set' or 'both'
   for (let i = items.length; i--;) {
     const it = items[i], m = Array.isArray(it) && it[0] === 'static' ? it[1] : it
     const part = !Array.isArray(m) ? null : m[0] === ':' || m[4] === PROTO_DATA || m[4] === PROTO_LIVE ? 'value' : isAccessor(m) ? m[0] : null
-    const name = part && constStringKey(m[1], constStrings)
+    const name = part && constStringKey(m[1], textOf)
     if (name != null && name !== 'constructor') {
       const key = (m === it ? '.' : 'static.') + name, over = later.get(key), half = part !== 'value' && over !== 'value' && over !== 'both' && over !== part
       later.set(key, part === 'value' || !over ? part : half ? 'both' : over)
@@ -45,22 +45,20 @@ export function literalStringKey(node) {
   return Array.isArray(node) && node[0] == null && typeof node[1] === 'string' ? node[1] : null
 }
 
-/** The name a member's key spells, null where only the run knows it. */
-export function constStringKey(node, constStrings) {
+/** The name a member's key spells, null where only the run knows it. `textOf` gives the text a constant holds (`[K]() {}`). */
+export function constStringKey(node, textOf) {
   if (typeof node === 'string') return node
   const lit = literalStringKey(node)
   if (lit != null) return lit
   if (Array.isArray(node) && node[0] === '[]') {
     const inner = literalStringKey(node[1])
     if (inner != null) return inner
-    // [K] where K is a module-scope `const K = 'name'` — fold the binding
-    // (collected by jzify's entry prepass; const guarantees no reassignment).
-    if (typeof node[1] === 'string') return constStrings?.get(node[1]) ?? null
+    if (typeof node[1] === 'string') return textOf(node[1])
   }
   return null
 }
 
-export function createClassLowering({ transform, transformStatement, names, JC, constStrings, atModuleScope, aliasOf, lowerArguments, readsConstructor, inherits, storedOn, written, shadowsBuiltin, classBindingScope, declaresStatic, declaredClass, reassigned, outside }) {
+export function createClassLowering({ transform, transformStatement, names, JC, constText, atModuleScope, aliasOf, lowerArguments, readsConstructor, inherits, storedOn, written, shadowsBuiltin, classBindingScope, declaresStatic, declaredClass, reassigned, outside }) {
 // === class lowering ===
 //
 // A class is lowered to a factory arrow. Instance state is a plain object;
@@ -429,7 +427,7 @@ function lowerObjectLiteralAccessors(args) {
   // The last definition of a name says what its property is, its first where it stands among the keys: a data
   // property replaces an accessor and an accessor a data property, whose value is evaluated still (one slot,
   // whose definitions prepare joins).
-  const nameOf = (p) => typeof p === 'string' ? p : Array.isArray(p) && (p[0] === ':' || isAccessor(p)) ? constStringKey(p[1], constStrings) : null
+  const nameOf = (p) => typeof p === 'string' ? p : Array.isArray(p) && (p[0] === ':' || isAccessor(p)) ? constStringKey(p[1], constText) : null
   const data = new Map(), slotOf = new Map()
   props.forEach((p, i) => { if (!isAccessor(p)) data.set(nameOf(p), i) })
   props.forEach((p, i) => { const key = nameOf(p); if (isAccessor(p) && !(data.get(key) > i) && !slotOf.has(key)) slotOf.set(key, accessorSlot(p[0], key)) })
@@ -437,7 +435,7 @@ function lowerObjectLiteralAccessors(args) {
     const key = nameOf(p), slot0 = key == null ? undefined : slotOf.get(key)
     if (!isAccessor(p)) return slot0 ? [':', slot0, typeof p === 'string' ? p : p[2]] : p
     if (data.get(key) > i) return [':', slot0 ?? p[1], []]
-    const [slot, params, body] = accessorMethod(p, constStrings)
+    const [slot, params, body] = accessorMethod(p)
     ;(ctx.transform.literalAccessorNames ??= new Set()).add(slot.slice(0, -ACCESSOR_GET.length))
     return [':', slot, ['function', null, params, body]]
   })
@@ -485,10 +483,10 @@ const recordAccessor = (key, dynamic) => {
   if (dynamic) (ctx.transform.dynamicAccessorNames ??= new Set()).add(key)
 }
 // [kind, key, params, body] → [slot, params, body] (a method entry)
-function accessorMethod(it, constStrings, dynamic = false) {
-  const key = typeof it[1] === 'string' ? it[1] : constStringKey(it[1], constStrings)
+function accessorMethod(it) {
+  const key = constStringKey(it[1], constText)
   if (key == null) jzifyError(JC.computedAccessor)
-  recordAccessor(key, dynamic)
+  recordAccessor(key, false)
   return [accessorSlot(it[0], key), it[2] ?? null, it[3]]
 }
 
@@ -936,13 +934,13 @@ function lowerClass(name, heritage, body, hoists, trailers) {
   // dispatches accessors by the names reads spell.
   const keyDecls = []
   const keyOf = (node) => {
-    const key = constStringKey(node, constStrings)
+    const key = constStringKey(node, constText)
     if (key != null || !Array.isArray(node) || node[0] !== '[]' || node.length !== 2) return key
     const t = names.genTemp('ck')
     keyDecls.push(['let', ['=', t, ['()', T + 'key', transform(node[1])]]])
     return { computed: t }
   }
-  const items = classBodyItems(normalizeClassIdioms(body, typeof heritage === 'string' ? heritage : null), constStrings)
+  const items = classBodyItems(normalizeClassIdioms(body, typeof heritage === 'string' ? heritage : null), constText)
   for (let ix = 0; ix < items.length; ix++) {
     const it = items[ix]
     if (typeof it === 'string') { fields.push([it, null]); continue }   // bare `x;`
@@ -950,13 +948,13 @@ function lowerClass(name, heritage, body, hoists, trailers) {
     // `static get x() {…}` / `static set x(v) {…}`
     if (it[0] === 'static' && Array.isArray(it[1]) && (it[1][0] === 'get' || it[1][0] === 'set')) {
       const acc = it[1]
-      const key = constStringKey(acc[1], constStrings)
+      const key = constStringKey(acc[1], constText)
       if (key == null) jzifyError(JC.computedAccessor)
       recordAccessor(key, true)
       statics.push([accessorSlot(acc[0], key), ['function', null, acc[2], acc[3]], true])
       continue
     }
-    if (it[0] === 'get' || it[0] === 'set') { methods.push(accessorMethod(it, constStrings)); if (it[4] === PROTO_DATA || it[4] === PROTO_LIVE) dataGetters.add(methods[methods.length - 1][0]); if (it[4] === PROTO_LIVE) liveGetters.add(methods[methods.length - 1][0]); continue }
+    if (it[0] === 'get' || it[0] === 'set') { methods.push(accessorMethod(it)); if (it[4] === PROTO_DATA || it[4] === PROTO_LIVE) dataGetters.add(methods[methods.length - 1][0]); if (it[4] === PROTO_LIVE) liveGetters.add(methods[methods.length - 1][0]); continue }
     // a bare field: `'x';`, `[k];`
     if (literalStringKey(it) != null || it[0] === '[]' && it.length === 2) { fields.push([keyOf(it), null]); continue }
     // A method `m() {}`, `async m() {}`, `*g() {}`, `async *g() {}`: the value
@@ -1124,7 +1122,7 @@ function lowerClass(name, heritage, body, hoists, trailers) {
   for (const [k, value] of shared) if (!litProps.some(p => p[1] === k)) litProps.push([':', k, value])
   for (const it of items)
     if (Array.isArray(it) && (it[0] === 'get' || it[0] === 'set'))
-      (ctx.transform.literalAccessorNames ??= new Set()).add(typeof it[1] === 'string' ? it[1] : constStringKey(it[1], constStrings))
+      (ctx.transform.literalAccessorNames ??= new Set()).add(constStringKey(it[1], constText))
   // a method named at run time is a hidden property of the instance, as a derived class's methods are
   const installs = []
   for (const [mname, mparams, mbody, kind] of methods)

@@ -19,7 +19,7 @@ import { createSwitchLowering, normalizeCaseBody } from './switch.js'
 import { createOpenModel } from './open-model.js'
 import { openBuiltins } from './open-builtins.js'
 import { dropAttributes } from './attributes.js'
-import { createClassLowering, foldPrototypeStores, classBodyItems, constStringKey } from './classes.js'
+import { createClassLowering, foldPrototypeStores, classBodyItems, constStringKey, literalStringKey } from './classes.js'
 import { bindReceivers, foldConstructors, linksPrototypes, namedPrototypes } from './es5.js'
 import { hoistVars, prependDecls, readsValue } from './hoist-vars.js'
 import { settleVars } from './settle-vars.js'
@@ -85,6 +85,11 @@ const addDeclarator = (scope, d) => {
 // `frames`), the field's (`frame.name`).
 const nameOf = (n) => typeof n === 'string' ? n : Array.isArray(n) && n[0] === '.' && n.length === 3 && frames.has(n[1]) ? n[1] + '.' + n[2] : null
 const isField = (name) => name.includes('.')
+// The text a constant of the scopes open there holds, which a member's computed key names (`[KEY]() {}`); null of any other name.
+const constText = (name, scope = activeBuiltinScope) => {
+  for (let s = scope; s; s = s.parent) if (s.names.has(name)) return literalStringKey(s.consts.get(name))
+  return null
+}
 // A class's methods and arrow fields: its own members (`static`) and its
 // instances' (inherited ones are not followed).
 // A key any other member of the same name holds stays unknown, and an instance
@@ -92,7 +97,7 @@ const isField = (name) => name.includes('.')
 const addClassMembers = (scope, name, body) => {
   const own = new Set(), proto = new Set(), other = new Set()
   let instance = true
-  for (const m of classBodyItems(body, constStrings)) {
+  for (const m of classBodyItems(body, (key) => constText(key, scope))) {
     if (!Array.isArray(m)) continue
     const stat = m[0] === 'static', e = stat ? m[1] : m
     if (!Array.isArray(e)) continue
@@ -110,11 +115,11 @@ const addClassMembers = (scope, name, body) => {
 // The statics a class declares, an accessor's as the slots it lowers to (`x__get`, `x__set`), and the name
 // its heritage spells: code above a class in the text names its statics as code below it does.
 const addStatics = (scope, name, [, , base, body]) => {
-  const own = new Set()
-  for (const m of classBodyItems(body, constStrings)) {
+  const own = new Set(), textOf = (key) => constText(key, scope)
+  for (const m of classBodyItems(body, textOf)) {
     if (!Array.isArray(m)) continue
     const e = m[0] === 'static' ? m[1] : m[0] === '=' && Array.isArray(m[1]) && m[1][0] === 'static' ? m[1][1] : null
-    const kind = Array.isArray(e) ? e[0] : null, key = constStringKey(kind === 'get' || kind === 'set' || kind === ':' ? e[1] : e, constStrings)
+    const kind = Array.isArray(e) ? e[0] : null, key = constStringKey(kind === 'get' || kind === 'set' || kind === ':' ? e[1] : e, textOf)
     if (key !== null) own.add(kind === 'get' ? key + ACCESSOR_GET : kind === 'set' ? key + ACCESSOR_SET : key)
   }
   scope.statics.set(name, { own, base })
@@ -511,8 +516,7 @@ let transform, transformScope, transformStatement, transformParams
 bindTransform(transform)
 const openModel = createOpenModel({ genTemp: (t) => names.genTemp(t), enterScope: enterBuiltinScope, leaveScope: leaveBuiltinScope, isBound: (name) => scopeHasBuiltin(activeBuiltinScope, name) })
 
-const constStrings = new Map()
-;({ closureClasses, receiving, lowerClass, lowerObjectLiteralThis, lowerObjectLiteralAccessors, classBrand, namesClass, classStaticAccessor, prototypeOf, prototypeMember, prototypeReads, resetClasses } = createClassLowering({ transform, transformStatement, names, JC, constStrings, atModuleScope, aliasOf, lowerArguments, shadowsBuiltin: shadowsJzifyBuiltin, classBindingScope, readsConstructor: () => ctorUse.on, inherits: (name) => inherits(name), storedOn: (name) => census.receivers.has(name), written: (prop) => census.stored.has(prop), declaresStatic, declaredClass, reassigned: (name) => census.names.has(name), outside: (msg) => outside(msg) }))
+;({ closureClasses, receiving, lowerClass, lowerObjectLiteralThis, lowerObjectLiteralAccessors, classBrand, namesClass, classStaticAccessor, prototypeOf, prototypeMember, prototypeReads, resetClasses } = createClassLowering({ transform, transformStatement, names, JC, constText, atModuleScope, aliasOf, lowerArguments, shadowsBuiltin: shadowsJzifyBuiltin, classBindingScope, readsConstructor: () => ctorUse.on, inherits: (name) => inherits(name), storedOn: (name) => census.receivers.has(name), written: (prop) => census.stored.has(prop), declaresStatic, declaredClass, reassigned: (name) => census.names.has(name), outside: (msg) => outside(msg) }))
 const generatorNames = new Set()
 // the ones whose return() runs code (closesOnReturn): loops over them close
 const generatorCloses = new Set()
@@ -959,9 +963,6 @@ export default function jzify(ast, { structs = true, importedBinding = null, std
   ast = receiverless(renameThis(forUsing(ast), noReceiver), noReceiver)
   activeBuiltinScope = null
   builtinScopes = buildBuiltinScopes(ast)
-  // Module-scope `const K = 'str'` bindings — lets class lowering fold computed
-  // member names `[K]() {}` (const guarantees the binding never changes).
-  constStrings.clear()
   generatorNames.clear()
   frames.clear()
   generatorCloses.clear()
@@ -982,13 +983,6 @@ export default function jzify(ast, { structs = true, importedBinding = null, std
       if (Array.isArray(gen) && gen[0] === 'function*' && typeof gen[1] === 'string' && gen[1]) {
         generatorNames.add(gen[1])
         if (closesOnReturn(gen[3])) generatorCloses.add(gen[1])
-      }
-      if (!Array.isArray(st) || st[0] !== 'const') continue
-      for (let i = 1; i < st.length; i++) {
-        const d = st[i]
-        if (Array.isArray(d) && d[0] === '=' && typeof d[1] === 'string' &&
-            Array.isArray(d[2]) && d[2][0] == null && typeof d[2][1] === 'string')
-          constStrings.set(d[1], d[2][1])
       }
     }
   }

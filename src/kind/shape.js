@@ -27,21 +27,19 @@ export const errorCause = (call) => {
 /** The properties of the Error a call makes: those of its layout, null where only the run knows which. */
 export const errorCallProps = (call) => { const caused = errorCause(call); return caused === null ? null : caused ? CAUSED_ERR_PROPS : ERR_SCHEMA_PROPS }
 
+/** The text a prepared expression is by the constants of the program, or null. */
 export function jsonConstString(expr) {
   if (Array.isArray(expr) && expr[0] === 'str' && typeof expr[1] === 'string') return expr[1]
   // C5b hardening: see stringLiteral's (emit.js) identical arm removal —
   // `[null, string]` has no producer past prepare/index.js's normalization.
-  if (typeof expr === 'string') {
-    return ctx.scope.shapeStrs?.get(expr) ?? ctx.scope.constStrs?.get(expr) ?? null
-  }
-  return null
+  return typeof expr === 'string' ? ctx.scope.constStrs?.get(expr) ?? null : null
 }
 
+/** The texts it may be: that one, or an element of a list nothing changes; null where only the run knows. */
 export function jsonShapeStrings(expr) {
   const single = jsonConstString(expr)
   if (single != null) return [single]
-  if (Array.isArray(expr) && expr[0] === '[]' && typeof expr[1] === 'string') return ctx.scope.shapeStrArrays?.get(expr[1]) ?? null
-  return null
+  return Array.isArray(expr) && expr[0] === '[]' && typeof expr[1] === 'string' ? ctx.scope.constLists?.get(expr[1]) ?? null : null
 }
 
 // Recognizes `cond && {k: v, …}` (module/function.js bodyFn's

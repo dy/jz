@@ -27,6 +27,7 @@ import { runOnce } from './prepare/run-once.js'
 import { moduleCode } from './prepare/module-code.js'
 import { liftCalled } from './prepare/lift-called.js'
 import { prepareImports, programModuleAsts, importedBinding } from './prepare/handlers.js'
+import { openProgram } from './prepare/state.js'
 import prepare from './prepare/index.js'
 import { preEval } from './prepare/pre-eval.js'
 import { includeAllMods } from './autoload.js'
@@ -45,8 +46,15 @@ export function frontHalf(code, { strict, sourceType = 'jz', jzify, time = (n, f
   // (named/recursive function expressions, method shorthand), which keep the closure
   // path. A no-op when there are none.
   parsed = time('liftIIFE', () => liftIIFEs(parsed))
-  if (!strict && jzify) { time('prepare', () => { jzify.witness?.(programModuleAsts(parsed)); prepareImports(parsed) }); parsed = time('jzify', () => jzify(parsed, { importedBinding })) }
-  else parsed = runOnce(parsed)
+  // What the whole program says of its names is read ahead of any lowering. (Without jzify the modules it imports come in
+  // as their statements are met: the program's own text is all there is, and all that can change what it declares.)
+  const full = !strict && !!jzify
+  time('prepare', () => {
+    const asts = full ? programModuleAsts(parsed) : [parsed]
+    openProgram(asts)
+    if (full) { jzify.witness?.(asts); prepareImports(parsed) }
+  })
+  parsed = full ? time('jzify', () => jzify(parsed, { importedBinding })) : runOnce(parsed)
   // The module's own statements: their loops in functions, the names of their blocks the module's.
   parsed = time('moduleCode', () => moduleCode(parsed))
   // The functions a function declares and only calls, module functions with their captures

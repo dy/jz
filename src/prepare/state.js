@@ -1,11 +1,11 @@
 /**
- * Module-level prepare state: six independent stacks/scalars that together form the
+ * Module-level prepare state: the stacks and the facts that together form the
  * prepare-pass working set (one for a program, opened by `openPrepState` and dropped by a ctx.js
  * reset-hook, so a throw inside a prior prepare() can never leak into the next compile),
  * plus a handful of zero-dependency lookup tables and helpers (GLOBALS, NS_CTORS,
  * builtinMemberKey, freshPrepareId) hoisted here from their thematic homes — left in
  * place, they'd each create a spurious module cycle with a consumer that isn't part of
- * the real handlers.js SCC (see .work/prepare-split.md's §Cycles).
+ * the real handlers.js SCC.
  *
  * @module prepare/state
  */
@@ -17,6 +17,7 @@ import { ERR_CLASS_NAMES } from '../../err-codes.js'
 import { TYPED_ELEM_NAMES } from '../../layout.js'
 import { reservedWord } from '../grammar.js'
 import { freshEmitId } from '../compile/active-function.js'
+import { steadyNames } from './steady.js'
 
 
 
@@ -43,18 +44,16 @@ export const ERR_CLASS_SET = new Set(ERR_CLASS_NAMES)
 export const TYPED_INSTANCEOF = [...TYPED_ELEM_NAMES, 'Float16Array', 'Uint8ClampedArray']
 export const INSTANCEOF_ALLOW = new Set(['Array', 'Map', 'Set', 'ArrayBuffer', 'DataView', 'RegExp', 'Date', ...TYPED_INSTANCEOF, ...ERR_CLASS_NAMES])
 
-// Module-level prepare state. Six independent stacks/scalars that together form
+// Module-level prepare state: the stacks and the facts that together form
 // the prepare-pass working set. Lifecycle: `openPrepState()` opens it once a program,
 // and a ctx.js reset-hook clears it at every reset()/beginSession(), so a throw inside a PRIOR prepare()
 // can never leak into the next compile either. Kept at module scope (rather than
 // ctx.prepare.*) because 78 read sites would mean a single indirection on every
 // scope query; the consolidated reset documents the set.
-// Reassigned from OUTSIDE this module (handlers.js's '=>' key does depth++/depth--;
-// prepareModule and entry.js's prepare() both reassign depth and reassignedTopLevel) —
-// ES modules forbid assigning through an imported `let` binding, so exactly these three
-// (and only these three; the other 13 module-state lets below are only ever mutated in
-// place via .push/.add/indexed writes, safe as plain `export let`) bundle into one
-// exported mutable object. Every read/write site became prepState.x (.work/prepare-split.md).
+// What is reassigned from OUTSIDE this module (handlers.js's '=>' key does depth++/depth--,
+// its prepareText and prepareModule set a module's facts) stands in one exported mutable object:
+// ES modules forbid assigning through an imported `let` binding. The lets below are only ever
+// mutated in place via .push/.add/indexed writes there, safe as plain `export let`.
 // reassignedTopLevel: Per-module set of top-level names WRITTEN beyond their declaration (bare-name
 // assign/compound/++ anywhere in the module, locals-shadowed writes excluded).
 // Gates defFunc: a depth-0 `let g = (…) => …` lifts into a fixed NAMED FUNCTION,
@@ -73,16 +72,16 @@ export const prepState = {
   functions: undefined,           // the names the module's level binds to a function for good (ident-purity.js)
   constants: undefined,           // the names the module's level declares by `const` (scope.js blockDeclNames)
   binding: undefined,             // the constants a pattern being lowered binds, by the assignments it lowers to
+  localConsts: undefined,         // the constants declared in the scopes opened so far, as the program calls them (a
+                                  // name so spelled is one binding's: mintLocal, module-code.js blockNames)
+  steadyIn: undefined,            // module AST → the names whose lists and tables nothing changes (steady.js), or null
+  steady: undefined,              // those of the module being prepared, or null
   typedCtorSites: undefined,      // one-argument typed-array constructions (`new Uint8Array(x)`), which a
                                   // program that resizes buffers views from offset 0 (prepare/entry.js)
   moduleDecls: undefined,         // module AST → every name a declaration of it binds (handlers.js moduleDeclares)
-  moduleNames: undefined,         // module AST → the names it declares at its own level (handlers.js moduleBinds)
+  moduleNames: undefined,         // module AST → the names it declares at its own level (scope.js moduleBinds)
 }
 export let scopes         // block scope stack: [{names: Set, renames: Map}]
-export let staticConstScopes  // lexical const facts: [[strings?, arrays?, consts?]]
-export const STATIC_STRINGS = 0, STATIC_ARRAYS = 1, STATIC_CONSTS = 2
-export let assignedStaticGlobals
-export let mutatedArrayNames  // raw names with any indexed/.length/mutating-method op anywhere (census)
 // Per-arrow set of names already declared anywhere in the function body. Used
 // to force a rename when the same identifier is declared in two sibling blocks
 // (else-if arms, separate { ... } chunks): without renaming, both decls lower
@@ -127,7 +126,6 @@ export let renameSerial   // per-arrow mint counters for BindingId names (parall
 // minted by.
 const openStacks = (serial) => {
   scopes = []
-  staticConstScopes = []
   funcLocalNames = [new Set()]
   funcValueNames = [new Set()]
   arrowWrites = []
@@ -135,16 +133,17 @@ const openStacks = (serial) => {
   renameSerial = [serial]
   prepState.depth = 0
   prepState.binding = null
+  prepState.localConsts = new Set()
+  prepState.steady = null
 }
 const resetPrepState = () => {
   openStacks(0)
-  assignedStaticGlobals = new Set()
-  mutatedArrayNames = new Set()
   promiseRecvNames = new Set()
   withResolversRecvNames = new Set()
   prepState.reassignedTopLevel = new Set()
   prepState.functions = new Set()
   prepState.constants = null
+  prepState.steadyIn = null
   assignSid = new Map()
   declInitUnknown = new Set()
   prepState.ownerUniq = 0
@@ -159,28 +158,35 @@ registerResetHook(() => { resetPrepState(); opened = false })
  *  alone wherever a fact is kept by name (ctx.schema.vars), so the numbers go on from one module to the next.
  *  (The hook alone does not do: the compiler compiled by itself failed on its first program without the call here.) */
 export const openPrepState = () => { if (!opened) { resetPrepState(); opened = true } }
+/** Opens it with what the program's modules, as parsed, its own first, say of their lists and tables together. */
+export const openProgram = (asts) => {
+  openPrepState()
+  prepState.steadyIn = steadyNames(asts)
+  prepState.steady = prepState.steadyIn.get(asts[0])
+}
 
 /** Opens what the text of a module met in the middle of another's is prepared in, and answers what puts the other back. An
  *  import stands anywhere, and jz's own modules come in where a construct they serve does, inside a function: neither text
  *  reads the other's scopes. (A name minted at a module's level is numbered through the program.) */
 export const openText = () => {
-  const outer = [scopes, staticConstScopes, funcLocalNames, funcValueNames, arrowWrites, ownerStack], serials = renameSerial
-  const { depth, binding, reassignedTopLevel, functions, constants } = prepState
+  const outer = [scopes, funcLocalNames, funcValueNames, arrowWrites, ownerStack], serials = renameSerial
+  const { depth, binding, reassignedTopLevel, functions, constants, localConsts, steady } = prepState
   openStacks(serials[0])
   return () => {
     serials[0] = renameSerial[0]
     renameSerial = serials
     scopes = outer[0]
-    staticConstScopes = outer[1]
-    funcLocalNames = outer[2]
-    funcValueNames = outer[3]
-    arrowWrites = outer[4]
-    ownerStack = outer[5]
+    funcLocalNames = outer[1]
+    funcValueNames = outer[2]
+    arrowWrites = outer[3]
+    ownerStack = outer[4]
     prepState.depth = depth
     prepState.binding = binding
     prepState.reassignedTopLevel = reassignedTopLevel
     prepState.functions = functions
     prepState.constants = constants
+    prepState.localConsts = localConsts
+    prepState.steady = steady
   }
 }
 

@@ -1350,9 +1350,8 @@ test('strings: normalize is identity (typed + generic receivers)', () => {
   is(run(`export let f = (s) => s.normalize().length`).f !== undefined, true)
 })
 
-// prepare's in-walk template/concat folds consume shapeStrArrays; a push or
-// indexed write BEFORE the fold site must invalidate the fact at the mutation
-// point (statement order = execution order), not only in the post-prep sweep.
+// A template takes the text of `S.join('')` where nothing changes the list
+// (src/prepare/steady.js): a push, an indexed write, a function's of either.
 test('static array fold: mutation before the fold site ends the fact', () => {
   const m1 = run(`const S=['a','b']; S.push('c'); const T = \`[\${S.join('')}]\`; export let t = () => T`)
   is(m1.t(), '[abc]')

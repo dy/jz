@@ -171,6 +171,12 @@
 - `subscript`'s own parsers read the same beside jz as without it: importing jz gave its smaller dialects arrow functions, classes and statements.
 - A source with an import or an export is strict code, as in JavaScript: `with`, `delete name`, `010`, a parameter's name given twice and the other errors of strict code are refused there.
 - `for (X in o)` writes the module's variable `X`: it wrote one of its own in every function of an imported module, and in a function above the declaration.
+- A field of a module's constant object read as a key is what the object holds then: `names[state.mode]`, `on[state.mode]()`, `{ [cfg.name]: 1 }` kept the first value for good.
+- `new RegExp(LIST.join('|'))` is made of the list as it stands. In an imported module every change of the list was lost, in the program's own text most ways to make one: a callback's third argument, `LIST['push'](x)`, a pattern.
+- `let X = 'a'; if (flag) X = 'c'` at a module's top reads `'a'` in a template, a pattern or a key while the flag is off: the assignment was taken for made.
+- A computed key `{ [KEY]: 1 }` reads the parameter, the local, the loop's name or the caught value `KEY`: it took the value of a module's constant of that name. A function above a module's variable no longer reads another module's constant of its name.
+- A computed key that calls the program's own `String` or `Number` calls it.
+- `JSON.stringify(o, 'a')` ignores a replacer that is no function and no list, a constant's text too. Of a list, `null` names no key, the numbers name theirs, and an order the result could not keep is refused.
 - A local named `pool`, `record` or `group` beside `const [a, b] = xs`, `read` or `next` beside `new RegExp(text)`, is the program's: the names of the modules jz brings in for those were read in its place, and the program refused.
 - `new RegExp('a**')` throws the SyntaxError where it runs: it made an expression. The set operations of the flag `v` (`[[a-d]&&[b-z]]`) and the flag `d` are refused in `new RegExp` too: the first matched another text, the second gave no `indices`.
 - `'ab'.repeat(-1)`, `repeat(Infinity)`, a pad or a repeat past a string's length, and `new Float32Array(n)` of a negative or unaddressable length throw a RangeError a `catch` sees: they made a broken string or trapped.

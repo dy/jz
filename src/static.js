@@ -6,7 +6,7 @@
  *
  * @module static
  */
-import { I32_MIN, I32_MAX, RELATIONAL_OPS, isBrand, isReassigned, nodeKey, hasOwnContinue, some } from './ast.js'
+import { I32_MIN, I32_MAX, RELATIONAL_OPS, commaList, isBrand, isReassigned, nodeKey, hasOwnContinue, some } from './ast.js'
 import { ctx } from './ctx.js'
 import { keptLen, repOf, VAL } from './reps.js'
 import { STRING, K, tagOf, paramOf, typedAux, UNKNOWN, ARRAY_LENGTH_TOP, STRING_LENGTH_TOP, typedLengthTop } from './summary/kind.js'
@@ -819,15 +819,23 @@ export function unsignedShiftFitsI32(count) {
 }
 
 
-export function staticPropertyKey(node) {
-  const value = staticValue(node)
+/** The key a node names wherever it runs, or null. */
+export function staticPropertyKey(node, named = null) {
+  const value = staticValue(node, named)
   return value === NO_VALUE ? null : String(value)
 }
 
-export function staticValue(node) {
+const UNARY = new Set(['+', '-', 'u+', 'u-', '!', '~'])
+const BINARY = new Set(['+', '-', '*', '/', '%', '**', '&', '|', '^', '<<', '>>', '>>>'])
+
+/** The value a node has wherever it runs, or NO_VALUE: a literal, an operator over them, and what a constant of the program
+ *  holds (ctx.scope `constStrs`, `constLists`, `constFields`). `named` tells which binding of the program a name of the
+ *  source is where the node stands, null of a builtin's or the host's (prepare/scope.js); without it the node is a
+ *  prepared one, whose names are the bindings' own. */
+export function staticValue(node, named = null) {
   if (node === undefined) return undefined
   if (node === null || typeof node === 'number' || typeof node === 'boolean') return node
-  if (typeof node === 'string') return ctx.scope.constStrs?.get(node) ?? NO_VALUE
+  if (typeof node === 'string') return ctx.scope.constStrs?.get(named ? named(node) : node) ?? NO_VALUE
   if (!Array.isArray(node)) return NO_VALUE
 
   const op = node[0]
@@ -841,71 +849,62 @@ export function staticValue(node) {
   // Recover the boolean from its 0/1 carrier so const-folded keys/conditions
   // resolve on the kernel leg (e.g. `{ [true ? 3 : 4]: 5 }`).
   if (op === 'bool') { const c = staticValue(node[1]); return c === NO_VALUE ? NO_VALUE : !!c }
-  if (op === '[]' && arity === 1) return staticValue(node[1])
-  // Member read of a module-const object-literal scalar field (`KIND.BARE`) —
-  // registry populated at the const decl (prepare/index.js, beside constStrs).
-  // has() before get(): a legitimately-undefined field must not fold.
+  if (op === '`') {
+    let text = ''
+    for (let i = 1; i < node.length; i++) {
+      const part = staticValue(node[i], named)
+      if (part === NO_VALUE) return NO_VALUE
+      text += String(part)
+    }
+    return text
+  }
   if (op === '.' && typeof node[1] === 'string' && typeof node[2] === 'string') {
-    const fields = ctx.scope.constObjFields?.get(node[1]) ?? (ctx.scope.chain?.[node[1]] != null ? ctx.scope.constObjFields?.get(ctx.scope.chain[node[1]]) : undefined)
-    if (fields?.has(node[2])) return fields.get(node[2])
-    return NO_VALUE
+    const fields = ctx.scope.constFields?.get(named ? named(node[1]) : node[1])
+    return fields?.has(node[2]) ? fields.get(node[2]) : NO_VALUE
   }
-  if (op === '()' && node[1] === 'String' && arity === 2) {
-    const value = staticValue(node[2])
-    return value === NO_VALUE ? NO_VALUE : String(value)
-  }
-  if (op === '()' && node[1] === 'Number' && arity === 2) {
-    const value = staticValue(node[2])
-    return value === NO_VALUE ? NO_VALUE : Number(value)
-  }
+  if (op === '()') return arity === 1 ? staticValue(node[1], named) : arity === 2 ? staticCall(node[1], node[2], named) : NO_VALUE
   if (op === '?:' || op === '?') {
-    const cond = staticValue(node[1])
-    return cond === NO_VALUE ? NO_VALUE : staticValue(cond ? node[2] : node[3])
+    const cond = staticValue(node[1], named)
+    return cond === NO_VALUE ? NO_VALUE : staticValue(cond ? node[2] : node[3], named)
   }
-  if (op === '&&' || op === '||') {
-    const left = staticValue(node[1])
-    if (left === NO_VALUE) return NO_VALUE
-    return op === '&&' ? (left ? staticValue(node[2]) : left) : (left ? left : staticValue(node[2]))
-  }
-  if (op === '??') {
-    const left = staticValue(node[1])
-    return left === NO_VALUE ? NO_VALUE : left == null ? staticValue(node[2]) : left
+  if (op === '&&' || op === '||' || op === '??') {
+    const left = staticValue(node[1], named)
+    return left === NO_VALUE || (op === '&&' ? !left : op === '||' ? left : left != null) ? left : staticValue(node[2], named)
   }
 
   if (arity === 1) {
-    const value = staticValue(node[1])
+    if (!UNARY.has(op)) return NO_VALUE
+    const value = staticValue(node[1], named)
     if (value === NO_VALUE) return NO_VALUE
     // Parser emits raw `-`/`+` for both unary and binary; prep later normalizes
     // unary to `u-`/`u+`, but staticPropertyKey runs on raw parser AST.
-    if (op === 'u+' || op === '+') return +value
-    if (op === 'u-' || op === '-') return -value
-    if (op === '!') return !value
-    if (op === '~') return typeof value === 'bigint' ? ~value : ~int32(Number(value))
-    return NO_VALUE
+    return op === '!' ? !value : op === '~' ? ~int32(Number(value)) : op === '-' || op === 'u-' ? -value : +value
   }
 
-  if (arity === 2) {
-    const left = staticValue(node[1])
-    const right = staticValue(node[2])
-    if (left === NO_VALUE || right === NO_VALUE) return NO_VALUE
-    switch (op) {
-      case '+': return typeof left === 'string' || typeof right === 'string' ? String(left) + String(right) : Number(left) + Number(right)
-      case '-': return Number(left) - Number(right)
-      case '*': return Number(left) * Number(right)
-      case '/': return Number(left) / Number(right)
-      case '%': return Number(left) % Number(right)
-      case '**': return Number(left) ** Number(right)
-      case '&': return int32(Number(left)) & int32(Number(right))
-      case '|': return int32(Number(left)) | int32(Number(right))
-      case '^': return int32(Number(left)) ^ int32(Number(right))
-      case '<<': return int32(Number(left)) << int32(Number(right))
-      case '>>': return int32(Number(left)) >> int32(Number(right))
-      case '>>>': return int32(Number(left)) >>> int32(Number(right))
-      default: return NO_VALUE
-    }
-  }
+  if (arity !== 2 || !BINARY.has(op)) return NO_VALUE
+  const left = staticValue(node[1], named)
+  if (left === NO_VALUE) return NO_VALUE
+  const right = staticValue(node[2], named)
+  if (right === NO_VALUE) return NO_VALUE
+  // Accumulate from a fresh empty string: under self-compile two source-derived substrings
+  // joined directly can stand on parse-time storage gone by the time a regex is compiled of them.
+  if (op === '+' && (typeof left === 'string' || typeof right === 'string')) return '' + left + right
+  return op === '**' ? Number(left) ** Number(right) : numBinOp(op, Number(left), Number(right))
+}
 
-  return NO_VALUE
+// The calls that give a constant: a conversion by the builtin, the join of a list of constants.
+function staticCall(callee, args, named) {
+  if (callee === 'String' || callee === 'Number') {
+    const builtin = named ? named(callee) === null : !ctx.funcs.names.has(callee) && !ctx.scope.userGlobals.has(callee)
+    const value = builtin && args != null ? staticValue(args, named) : NO_VALUE
+    return value === NO_VALUE ? NO_VALUE : callee === 'String' ? String(value) : Number(value)
+  }
+  if (!Array.isArray(callee) || callee[0] !== '.' || callee[2] !== 'join') return NO_VALUE
+  const list = callee[1], sep = args == null ? undefined : staticValue(args, named)
+  const texts = typeof list === 'string' ? ctx.scope.constLists?.get(named ? named(list) : list)
+    : Array.isArray(list) && list[0] === '[]' && list.length === 2 ? commaList(list[1]).map(item => staticValue(item, named)) : null
+  if (!texts || sep === NO_VALUE || texts.includes(NO_VALUE)) return NO_VALUE
+  return texts.map(text => text == null ? '' : String(text)).join(sep === undefined ? ',' : String(sep))
 }
 
 /** Decode a `['{}', ...]` AST's children into `{names, values}`, or null if any

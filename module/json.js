@@ -15,6 +15,7 @@ import { stringBytes } from '../src/string-data.js'
 import { typed, asF64, asI64, toStrI64, temp, tempI32, nullExpr, undefExpr, allocPtr, slotAddr, mkPtrIR, extractF64Bits, NULL_WAT, UNDEF_NAN, UNDEF_WAT, FALSE_NAN, TRUE_NAN, FALSE_IR, TRUE_IR } from '../src/ir.js'
 import { emit, bool, deps, storedValue } from '../src/bridge.js'
 import { valTypeOf } from '../src/kind.js'
+import { jsonConstString, jsonShapeStrings } from '../src/kind/shape.js'
 import { VAL } from '../src/reps.js'
 import { err, inc, PTR, LAYOUT, declGlobal } from '../src/ctx.js'
 import { DEC_SIGNIFICAND, sciExponent, EL_SCALE } from './number.js'
@@ -93,12 +94,12 @@ const ssoPutWat = (w, n, dst, ok, lo, hi) => `
       (i64.store (local.get ${dst}) (local.get ${lo}))
       (i32.store offset=8 (local.get ${dst}) (local.get ${hi}))))`
 
-function jsonConstString(ctx, expr) {
-  if (Array.isArray(expr) && expr[0] === 'str' && typeof expr[1] === 'string') return expr[1]
-  if (Array.isArray(expr) && expr[0] == null && typeof expr[1] === 'string') return expr[1]
-  if (typeof expr === 'string') return ctx.scope.constStrs?.get(expr) ?? null
-  return null
-}
+// The text JSON.parse folds with the program: a literal, a `const` of a module's level. (A `let` nothing writes keeps its
+// parse at run time, by a parser of its shape: how a program says that the text stands for what it will be given.)
+const parsedText = (ctx, expr) => typeof expr !== 'string' || ctx.scope.consts?.has(expr) ? jsonConstString(expr) : null
+
+// The kinds of a value JSON.stringify takes for no replacer.
+const NO_REPLACER = new Set([VAL.STRING, VAL.NUMBER, VAL.BOOL])
 
 // Sentinel distinct from any JS value `JSON.stringify` could hold (`undefined`
 // is a legitimate literal — an array hole or a bare `undefined`).
@@ -191,18 +192,6 @@ function foldJsonStr(node) {
   if (v === NOT_LIT || typeof v === 'bigint') return NOT_LIT   // bigint ⇒ TypeError, not a literal string
   const s = JSON.stringify(v)
   return s === undefined ? NOT_LIT : s   // undefined/function/symbol — defer
-}
-
-function jsonShapeString(ctx, expr) {
-  if (typeof expr === 'string') return ctx.scope.shapeStrs?.get(expr) ?? null
-  return null
-}
-
-function jsonShapeStrings(ctx, expr) {
-  const single = jsonShapeString(ctx, expr)
-  if (single != null) return [single]
-  if (Array.isArray(expr) && expr[0] === '[]' && typeof expr[1] === 'string') return ctx.scope.shapeStrArrays?.get(expr[1]) ?? null
-  return null
 }
 
 export default (ctx) => {
@@ -1969,10 +1958,13 @@ ${localDecls}
   // the runtime call entirely. The runtime `__stringify` path (which ignores a
   // replacer) handles every non-constant case unchanged.
   ctx.core.emit['JSON.stringify'] = (x, replacer, space) => {
-    // An explicit `null`/`undefined` replacer is spec-equivalent to none; only a
-    // real array/function replacer changes the result. (foldStringify normalizes
-    // the same way via literalValue.) Used by both peepholes below.
-    const noReplacer = replacer == null || literalValue(replacer) == null
+    // What is no list and no function is no replacer (ECMA-262 25.5.2, step 4): a
+    // literal or a name that holds a text, a number or a Boolean, null, a record written out.
+    if (replacer != null) {
+      const v = literalValue(replacer)
+      if (v !== NOT_LIT ? !Array.isArray(v) : (typeof replacer === 'string' || replacer[0] === 'bool') && NO_REPLACER.has(valTypeOf(replacer))) replacer = null
+    }
+    const noReplacer = replacer == null
     // BigInt has no JSON form — spec throws a TypeError. Emit the throw for the
     // statically-known cases (a top-level bigint expr, or a literal tree holding
     // one); the host fold can't render a bigint either. A function/array replacer
@@ -2031,20 +2023,14 @@ ${localDecls}
     const val = literalValue(x)
     if (val === NOT_LIT) return undefined
 
-    let rep
+    // The keys a list names, in its order, each once: its texts and its numbers, nothing else of it (25.5.2, step 4.b).
+    let keys = null
     if (replacer != null) {
-      const rv = literalValue(replacer)
-      if (rv === NOT_LIT) {
-        const arr = jsonShapeStrings(ctx, replacer)   // const-bound string array
-        if (arr == null) return undefined
-        rep = arr
-      } else if (rv == null) {
-        rep = undefined                               // null / undefined replacer
-      } else if (Array.isArray(rv)) {
-        rep = rv
-      } else {
-        return undefined                              // function replacer — can't fold
-      }
+      const list = literalValue(replacer)
+      if (!Array.isArray(list)) return undefined      // a function, a list only the run knows
+      keys = [...new Set(list.filter(k => typeof k === 'string' || typeof k === 'number').map(String))]
+      // (an object lists its array indices first, wherever the list has them)
+      if (canonicalKeyOrder(keys).some((k, i) => k !== keys[i])) return undefined
     }
 
     let sp
@@ -2058,13 +2044,12 @@ ${localDecls}
     // stringify's replacer param — the kernel's stringify drops replacers, so
     // in-kernel folds would silently ignore the filter (host≠kernel).
     let picked = val
-    if (rep !== undefined && rep != null) {
-      const keys = rep.map(String)
+    if (keys !== null) {
       const pick = (v) => {
         if (Array.isArray(v)) return v.map(pick)
         if (v !== null && typeof v === 'object') {
           const o = {}
-          for (const k of keys) if (k in v) o[k] = pick(v[k])
+          for (const k of keys) if (Object.hasOwn(v, k)) o[k] = pick(v[k])
           return o
         }
         return v
@@ -2105,12 +2090,12 @@ ${localDecls}
       if (keys.length) out.push({ keys, kinds: keys.map(k => JSON_KIND(v[k])) })
       for (const k of keys) collect(v[k])
     }
-    const src = jsonConstString(ctx, x)
+    const src = parsedText(ctx, x)
     if (src != null) {
       try { collect(JSON.parse(src)); return out } catch { /* emitter falls through the same way */ }
     }
     ctx.schema.errorSid('RangeError')
-    const shapeSrcs = jsonShapeStrings(ctx, x)
+    const shapeSrcs = jsonShapeStrings(x)
     if (shapeSrcs) {
       try {
         const parsed = shapeSrcs.map(s => JSON.parse(s))
@@ -2141,7 +2126,7 @@ ${localDecls}
       // === not ==: ToString(undefined) is 'undefined' (a SyntaxError when
       // parsed, per spec) — loose == folded it to 'null', which parses.
       x = ['str', x[1] === null ? 'null' : String(x[1])]
-    const src = jsonConstString(ctx, x)
+    const src = parsedText(ctx, x)
     if (src != null) {
       try { return emitJsonConstValue(JSON.parse(src)) }
       catch { /* fall through to runtime parser for invalid JSON so runtime behavior stays unchanged */ }
@@ -2150,7 +2135,7 @@ ${localDecls}
     // SyntaxError via $__jz_err on malformed input, so the throw tag must exist.
     ctx.runtime.throws = true
     ctx.schema.errorSid('RangeError')
-    const shapeSrcs = jsonShapeStrings(ctx, x)
+    const shapeSrcs = jsonShapeStrings(x)
     if (shapeSrcs) {
       try {
         const parsed = shapeSrcs.map(src => JSON.parse(src))

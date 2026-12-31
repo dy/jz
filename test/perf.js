@@ -1780,10 +1780,10 @@ test('codegen: statement array push skips dropped return length reload', () => {
     '__arr_push1 should still use the shared cold forwarding chase')
 })
 
-// JSON shape inference (shapeStrs)
+// JSON shape inference (ctx.scope.constStrs)
 //
 // Bench convention writes `let SRC = '{...}'` to defeat compile-time JSON.parse
-// folding. shapeStrs preserves shape knowledge across that boundary so the walk
+// folding. The text of a name nothing writes is known across that boundary, so the walk
 // side gets direct `f64.load offset=N` slot loads instead of falling back to
 // `__dyn_get_*`/`__to_num`/`__is_str_key`.
 
@@ -1816,7 +1816,7 @@ test('codegen: JSON.parse(let SRC) walk uses slot loads — no __dyn_get/__to_nu
   ok(/f64\.load offset=\d+/.test(body), 'expected direct slot loads')
 })
 
-test('codegen: shapeStrs invalidates when SRC is reassigned', () => {
+test('codegen: the text of SRC is not known where it is reassigned', () => {
   const wat = compile(`
     let SRC = '{"items":[{"id":1}],"meta":{"k":7}}'
     export let setIt = (s) => { SRC = s }

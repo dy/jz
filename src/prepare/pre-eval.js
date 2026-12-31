@@ -3,7 +3,7 @@
  * (runs once, right after `prepare()`, before `compile()`).
  *
  * Subsumes/extends the narrow const-folders already scattered through prepare
- * (staticValue, staticStringExpr, constNum in prepare/index.js) with one pass
+ * (staticValue in static.js, staticStringExpr in literals.js) with one pass
  * that also folds: numeric arithmetic chains (with optional rational/extended
  * precision — see Rational below), comparisons/equality, `%`/bitwise ops,
  * string methods, pure `Math.*` calls (bit-exact vs jz's own kernel via

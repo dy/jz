@@ -9,7 +9,7 @@
 import { REFS_THROUGH_ARROWS, T, refsName } from '../ast.js'
 import { ctx, declGlobal, err } from '../ctx.js'
 import { mintLocal } from './ident-purity.js'
-import { STATIC_CONSTS, prepState, scopes, staticConstScopes } from './state.js'
+import { prepState, scopes } from './state.js'
 
 
 
@@ -29,6 +29,22 @@ export function isDeclared(name) {
  *  (undefined where neither gives it another spelling). */
 export const boundTo = (name) => scopes.length && isDeclared(name) ? resolveScope(name) : ctx.scope.chain[name]
 
+/** Whether the module itself declares `name`, which every function of it sees wherever the declaration stands. */
+export const moduleBinds = (name) => {
+  const ast = ctx.module.ast
+  let names = prepState.moduleNames.get(ast)
+  if (!names) prepState.moduleNames.set(ast, names = blockDeclNames(ast))
+  return names.has(name)
+}
+
+/** What the program calls the binding `name` is where it is read here, ahead of its declaration too; null of a name no
+ *  declaration takes, a builtin's or the host's. A fact kept by it is that binding's alone. */
+export const named = (name) => {
+  const key = boundTo(name), prefix = ctx.module.currentPrefix
+  if (key !== undefined && key !== name) return key
+  return key === undefined && !moduleBinds(name) ? null : prefix ? `${prefix}$${name}` : name
+}
+
 /** `name` reads as `key` from here on, where it is declared: in the block or the function open here,
  *  else in the module, through the chain every import resolves through. */
 export const bindTo = (name, key) => { if (scopes.length) scopes[scopes.length - 1].set(name, key); else ctx.scope.chain[name] = key }
@@ -47,7 +63,7 @@ export function prescanBlockDecls(node) {
     // (the module's own blocks hold no name twice: module-code.js)
     top.set(name, prepState.depth !== 0 ? mintLocal(name) : name)
   }
-  for (const name of blockDeclNames(node, new Set(), 'const')) if (!name.includes(T)) (staticConstScopes.at(-1)[STATIC_CONSTS] ||= new Set()).add(top.get(name))
+  for (const name of blockDeclNames(node, new Set(), 'const')) if (!name.includes(T)) prepState.localConsts.add(top.get(name))
 }
 
 /** The names a block or a module declares for itself, in source order: its immediate
@@ -73,15 +89,8 @@ export const namesAny = (node, names) => typeof node === 'string' ? names.has(no
     : node[0] === ':' ? (typeof node[1] !== 'string' && namesAny(node[1], names)) || namesAny(node[2], names)
     : node.some((c, i) => i > 0 && namesAny(c, names)))
 
-export function pushScope(scope = new Map()) {
-  scopes.push(scope)
-  staticConstScopes.push([null, null, null])
-}
-
-export function popScope() {
-  scopes.pop()
-  staticConstScopes.pop()
-}
+export const pushScope = (scope = new Map()) => { scopes.push(scope) }
+export const popScope = () => { scopes.pop() }
 
 export function bindingNames(pattern, out = new Set()) {
   if (typeof pattern === 'string') out.add(pattern)

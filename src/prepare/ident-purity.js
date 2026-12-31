@@ -1,12 +1,12 @@
 /**
  * BindingId renaming and call purity predicates: `mintLocal` (the
- * function-local rename minter), `reassignedNames`, `moduleFunctions`.
+ * function-local rename minter), `reassignedNames`, `bindingWritten`, `moduleFunctions`.
  *
  * @module prepare/ident-purity
  */
 
 import { MUTATE_OPS, T, collectParamNames, extractParams } from '../ast.js'
-import { ownerStack, renameSerial } from './state.js'
+import { arrowWrites, ownerStack, prepState, renameSerial } from './state.js'
 
 
 /** BindingId totality: every function-local binding renames to the
@@ -75,6 +75,14 @@ export const reassignedNames = (root) => {
   }
   walk(root, null)
   return out
+}
+
+/** Something writes the binding `name` being declared here: the module's
+ *  census at the top level, the enclosing arrow's inside a function. */
+export function bindingWritten(name) {
+  if (prepState.depth === 0) return !!prepState.reassignedTopLevel?.has(name)
+  const top = arrowWrites[arrowWrites.length - 1]
+  return (top.names ||= reassignedNames([';', top.params, top.body])).has(name)
 }
 
 /** The names a module's level binds to a function literal and nothing writes (`written`): each holds that function

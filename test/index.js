@@ -420,6 +420,8 @@ const TESTS = [
   'run-once-population',
   'module-code-population',
   'module-locals-population',
+  'steady-names',
+  'steady-names-population',
   'object-keys-population',
   'instance-fields-population',
   'object-accessors-population',
