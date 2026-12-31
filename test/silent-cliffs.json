@@ -14,9 +14,6 @@
  "async/jz:__drain": {
   "ext_invoke?": 4
  },
- "decode-alac/~closure0": {
-  "arr_prop?": 1
- },
  "decode-wav/jz:__Float16Array": {
   "typed_get_idx": 1
  },
