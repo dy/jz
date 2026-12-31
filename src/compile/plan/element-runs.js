@@ -45,6 +45,7 @@ import { copyLoop, versionLoops } from './versions.js'
 import { K, tagOf, core, isNullable } from '../../summary/kind.js'
 import { viewThrough } from '../../summary/query.js'
 import { nodeSize } from '../../growth.js'
+import { isStartLoop } from '../../function.js'
 import { preservesLoopBounds, scanBoundedArrIdx, isUnitIncrement, isUnitDecrement } from '../../type/canonical-bounds.js'
 import { invalidateBodies } from '../analyze.js'
 import { invalidateProgramFactsCache } from '../program-facts.js'
@@ -125,10 +126,10 @@ const runIn = (list, from, to, view, held, counted, ahead = false) => {
   for (let i = from; i <= to; i++) {
     const acc = accesses(list[i], [])
     per.push(acc)
-    // (one element a statement steps is a run where the guard stands ahead of a loop, whose rounds share its test)
-    for (const { node, read } of acc) {
+    // (one element a round stores is a run where the guard stands ahead of a loop, whose rounds share its test)
+    for (const { node, stored } of acc) {
       if (!open(node)) continue
-      const key = nodeKey(node[1]), sp = spans.get(key), count = ahead && read ? 2 : 1
+      const key = nodeKey(node[1]), sp = spans.get(key), count = ahead && stored ? 2 : 1
       if (sp) { sp.last = i; sp.count += count } else spans.set(key, { recv: node[1], first: i, last: i, count })
     }
   }
@@ -318,8 +319,9 @@ const lift = (loop, at) => {
   // (what the loop as written names of its own the guard reads by its value: the ends are names from outside)
   for (const e of [...first.values(), ...last.values(), ...keys]) for (const n of namesOf(e, new Set())) { if (written.has(n)) return null; if (!way.has(n) || outer.includes(n)) stable.add(n) }
   if (!keys.every(linear) || [...way.keys()].some(n => written.has(n))) return null
-  // (rounds between constants over an array whose length is told: each access has its range, inside the length or out of it)
-  if ((view.keptLenOf(run.recv) ?? view.steadyLenOf(run.recv)) != null && [...stable].every(n => ctx.scope.constInts?.has(n))) return null
+  // (rounds between constants over an array whose length is told: each access has its range, inside the length or out
+  // of it. Such a loop of the module's own statements is one the length is told by: `a = []; for (…) a[i] = v`)
+  if ((isStartLoop(at.func.name) || (view.keptLenOf(run.recv) ?? view.steadyLenOf(run.recv)) != null) && [...stable].every(n => ctx.scope.constInts?.has(n))) return null
   // (the round runs no code of its own where what the indexes read are Numbers, as the guard holds them)
   const numeric = (e) => typeof e === 'string' ? stable.has(e) || way.has(e) : literal(e) || isArr(e) && ARITH.has(e[0]) && e.every((c, j) => j === 0 || numeric(c))
   if (!preservesLoopBounds(list, viewThrough(view, e => e, numeric), [rootOf(run.recv), ...stable, ...way.keys()])) return null
@@ -381,21 +383,22 @@ const triedLoops = (body) => {
 export function elementRunCandidates() {
   if (ctx.transform.optimize?.elementRuns === false) return false
   let found = false
-  const lists = (node) => {
+  const lists = (node, loop = false) => {
     if (found || !isArr(node) || node[0] == null || node[0] === 'str') return
     // (a loop's body of one statement is a stretch of one)
     const from = node[0] === ';' ? 1 : node[0] === 'for' && node.length === 5 ? 4 : 0
     let seen = null
+    loop = node[0] === 'for' || node[0] === 'while' || loop && (node[0] === '{}' || node[0] === ';')
     for (let i = from; from && i < node.length && !found; i++) {
       const s = from === 4 && isArr(node[i]) && node[i][0] === '{}' ? node[i][1] : node[i]
       if (!plain(s)) { seen = null; continue }
-      for (const { node: n, read } of accesses(s, [])) {
+      for (const { node: n, stored, read } of accesses(s, [])) {
         if (!(typeof n[2] === 'string' || computed(n[2])) || !path(n[1])) continue
         const key = nodeKey(n[1])
-        if (read || (seen ??= new Set()).has(key)) found = true; else seen.add(key)
+        if (read || stored && loop || (seen ??= new Set()).has(key)) found = true; else seen.add(key)
       }
     }
-    for (let i = 1; i < node.length; i++) lists(node[i])
+    for (let i = 1; i < node.length; i++) lists(node[i], loop)
   }
   for (const f of ctx.funcs.list) if (!f.raw && f.body != null) lists(f.body)
   return found

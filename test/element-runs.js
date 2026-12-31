@@ -231,6 +231,10 @@ test('element runs: a run in a counted loop is guarded once ahead of it; one who
   // (a statement that steps an element outside a loop asks for itself: a guard of its own would spare it nothing)
   is(guards(HEAD + `const bump = (a, i, x) => { a[i] += x }\n` + OVER('bump(a, X[p] * 1, 2)')), 0, 'one element stepped once: no guard')
   for (const name of ['one a closure reads', 'one a handler reads']) is(lifts(LIFTED[name]), 0, `${name}: no lift`)
+  is(lifts(counted(`for (let i = 0; i < h; i++) a[k + i] = i`)), 1, 'one store a round: one guard ahead of the loop')
+  // (its rounds tell the array's length: a loop of the module's own between constants stays as written)
+  is(lifts(`const a = []; for (let i = 0; i < 64; i++) a[i] = i * 0.5
+export let go = () => { let s = 0; for (let i = 0; i < 64; i++) s += a[i]; return s }`), 0, 'a loop that fills an array of the module: no lift')
   // an index held in a name the round declares once is what the name computes
   is(lifts(LIFTED['an index in a name of the round']), 1, 'an index in a name of the round: one guard ahead of the loop')
   // one the body writes moves as the body says, not as the counter does
