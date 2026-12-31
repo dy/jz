@@ -55,7 +55,7 @@
 import { findBodyStart, nextLocalId, buildRefcount, leavesTo, leftLabels, localsWritten, carry, cloneIR } from '../ir.js'
 import { NO_MODULE } from './effects.js'
 import { constText } from '../ast.js'
-import { HEADER_STORE_FREE, addressOf, constBits, evaluated, keyOf, linear, memop, mayAlias, wordOf } from './address.js'
+import { HEADER_STORE_FREE, addressOf, evaluated, keyOf, linear, memop, mayAlias, wordOf, wordsOf } from './address.js'
 import { COMPARES, facts as factsOf } from './settled-tests.js'
 import { accessOf, deadTees, localGetCounts } from './vectorize/access.js'
 import { normalizeTransparentBlocks } from './vectorize/scaffold.js'
@@ -381,20 +381,6 @@ const UNDOES = { 'i64.reinterpret_f64': 'f64.reinterpret_i64', 'f64.reinterpret_
 const WORDS = new Set([...COMPARES, ...AS.keys(), 'i64.eqz', 'i32.and', 'i32.or', 'i32.xor', 'i32.shl', 'i32.shr_u', 'i32.shr_s', 'i32.wrap_i64'])
 // (an op that may trap where nothing ran before it)
 const traps = (op) => op.includes('.div') || op.includes('.rem') || op.includes('.trunc_f')
-// (a constant's two words, or null)
-const F64 = new Float64Array(1), F64_WORDS = new Int32Array(F64.buffer)
-const wordsOf = (n) => {
-  const op = n[0], v = n[1]
-  if (n.length !== 2) return null
-  if (op === 'i32.const') { const w = wordOf(n); return w == null ? null : [w, 0] }
-  if (op === 'i64.const') { const b = constBits(n); return b == null ? null : [Number(BigInt.asIntN(32, b)), Number(BigInt.asIntN(32, b >> 32n))] }
-  if (op !== 'f64.const') return null
-  if (typeof v === 'string' && v.startsWith('nan:0x')) { const h = v.slice(6); return [parseInt(h.slice(-8), 16) | 0, parseInt(h.slice(0, -8) || '0', 16) | 0x7ff00000] }
-  const x = typeof v === 'number' ? v : Number(v)
-  if (x !== x) return null
-  F64[0] = x
-  return [F64_WORDS[0], F64_WORDS[1]]
-}
 // (the load a full-width store's bytes read back as)
 const FULL = { 'i32.store': 'i32.load', 'i64.store': 'i64.load', 'f32.store': 'f32.load', 'f64.store': 'f64.load' }
 // (an op whose value is a function of its operands' alone: a register operation, no access, call or control)
@@ -918,9 +904,11 @@ const memory = (fn, bodyStart, fx, root, kind, runs) => {
     },
     choice: (n, c) => {
       if (!vns || n.length !== c + 3 || !isArr(n[1]) || n[1][0] !== 'result' || n[1].length !== 2) return
-      // (an arm's value is its last expression's, or one of its own)
-      const x = vn(n[c]), end = (a) => vn(a[a.length - 1]) ?? '@' + uniq++
-      if (x != null) vns.set(n, make('if', x, end(n[c + 1]), end(n[c + 2])))
+      // (an arm's value is its last expression's, or one of its own; past an arm that never ends, the other's)
+      const last = (a) => a[a.length - 1], end = (a) => vn(last(a)) ?? '@' + uniq++
+      const x = vn(n[c]), then = n[c + 1], other = n[c + 2]
+      if (never(last(then)) || never(last(other))) { const v = vn(last(never(last(then)) ? other : then)); if (v != null) vns.set(n, v) }
+      else if (x != null) vns.set(n, make('if', x, end(then), end(other)))
     },
     facts, numberOf: vn, took,
     // the function's end reads what is pending; a store overwritten and never read goes, whole, or

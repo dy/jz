@@ -133,6 +133,21 @@ export const constBits = n => {
   const v = n[1]
   try { return BigInt.asUintN(64, typeof v === 'string' ? BigInt(v.replace(/_/g, '')) : BigInt(v)) } catch { return null }
 }
+const F64 = new Float64Array(1), F64_WORDS = new Int32Array(F64.buffer)
+/** A constant's two words, low then high, or null: an f64's by its bits, a NaN's by its payload, spelled with its exponent
+ *  (the emitter's `nan:0x7FF8…`) or without (watr's `nan:0x8…`). */
+export const wordsOf = (n) => {
+  const op = n[0], v = n[1]
+  if (n.length !== 2) return null
+  if (op === 'i32.const') { const w = wordOf(n); return w == null ? null : [w, 0] }
+  if (op === 'i64.const') { const b = constBits(n); return b == null ? null : [Number(BigInt.asIntN(32, b)), Number(BigInt.asIntN(32, b >> 32n))] }
+  if (op !== 'f64.const') return null
+  if (typeof v === 'string' && v.startsWith('nan:0x')) { const h = v.slice(6); return [parseInt(h.slice(-8), 16) | 0, parseInt(h.slice(0, -8) || '0', 16) | 0x7ff00000] }
+  const x = typeof v === 'number' ? v : Number(v)
+  if (x !== x) return null
+  F64[0] = x
+  return [F64_WORDS[0], F64_WORDS[1]]
+}
 const LOW = 0xFFFFFFFFn
 /** The word `(i32.wrap_i64 X)` reads where X widens a word and adds only high bits: X
  *  `(i64.extend_i32_u w)` or `(i64.extend_i32_s w)`, or an `i64.or` of one with a literal

@@ -8,6 +8,7 @@ import { is, ok } from 'tst/assert.js'
 import encodeWat from 'watr/compile'
 import { numberValues, SETTLED } from '../src/optimize/numbering.js'
 import { onKernel, onWasi } from './_matrix.js'
+import { ATOM, atomNanHex, TOMB_NAN } from '../layout.js'
 
 const get = (name) => ['local.get', name], i32 = (v) => ['i32.const', v], i64 = (v) => ['i64.const', v]
 const LOCALS = [['param', '$x', 'f64'], ['param', '$y', 'f64'], ['param', '$c', 'i32'], ['param', '$d', 'i32'], ['param', '$p', 'i32']]
@@ -35,6 +36,17 @@ test('settled: a word read in any spelling', () => {
   // (`a[undefined] = v`: the key names no element whatever the length, and finding the length may call)
   const past = () => ['i32.lt_u', i32(-1), ['i32.load', ['call', '$hop', get('$p')]]]
   is(settle([ask(past())]), JSON.stringify([['block', ['drop', past()], ['call', '$B']]]), 'what the test computes runs, and its arm alone')
+})
+
+// (an array's cell read as a value: undefined for a hole, else the cell; an address asks its low word)
+test('settled: a low word that is not zero went the way that has one', () => {
+  const undef = ['f64.const', 'nan:' + atomNanHex(ATOM.UNDEF)], hole = (x) => ['i64.eq', ['i64.reinterpret_f64', get(x)], i64(TOMB_NAN)]
+  const cell = (x) => ['select', undef, get(x), hole(x)], low = (n) => ['i32.wrap_i64', ['i64.reinterpret_f64', n]]
+  is([under(low(cell('$x')), hole('$x')), under(['i32.eqz', low(cell('$x'))], hole('$x')), under(low(cell('$x')), hole('$y'))], ['B', 'AB', 'AB'], 'no hole where the word is one, either where it is not, another cell unknown')
+  is([under(low(['select', get('$x'), undef, get('$c')]), get('$c')), under(low(['select', get('$x'), get('$y'), get('$c')]), get('$c'))], ['A', 'AB'], 'whichever arm is the one with none')
+  is(under(low(['select', ['f64.const', 'nan:0x7FF8000100000004'], get('$x'), hole('$x')]), hole('$x')), 'AB', 'an arm with a low word of its own')
+  const guard = (then) => settle([['if', ['i32.eqz', low(['if', ['result', 'f64'], get('$c'), ['then', ...then], ['else', cell('$x')]])], ['then', ['return']]], ['local.set', '$y', cell('$x')]])
+  is([guard([['call', '$T'], ['unreachable']]).endsWith('["local.set","$y",["local.get","$x"]]]'), guard([get('$y')]).endsWith('["local.set","$y",["local.get","$x"]]]')], [true, false], 'past an arm that never ends the value is the other arm\'s')
 })
 
 test('settled: a choice that went one way, a branch passed, a load read again', () => {

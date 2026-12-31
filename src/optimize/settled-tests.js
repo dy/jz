@@ -12,7 +12,9 @@
  * A test's answer says as much of what the test is made of (`push`). `(b >> 32 & 0x7fff) == 23` gives bits
  * 32 to 46 of `b`, so a later test of them is settled in whatever spelling it reads them: masked before
  * the wrap or after it, the whole high word or the tag above. `a & b` that is not zero holds both parts, an
- * `a | b` that is zero fails both; an `if` of values that cannot be what it is on one way went the other.
+ * `a | b` that is zero fails both; an `if` of values that cannot be what it is on one way went the other,
+ * and so where only its low word is known, and only not to be zero (an array's cell read as a value, `undefined`
+ * for a hole, past the test that it is an address).
  * An f64 a comparison held of is no NaN, so no box: its tag is none.
  *
  * And a value's bits are read from what it is made of (`bits`), over the facts of each part. A question
@@ -204,6 +206,19 @@ export const facts = (shape, name) => {
     }
     return true
   }
+  // The low word of `v` is not zero: of a choice one side of which has a zero there, the other was taken.
+  const lowSet = (v, d) => {
+    const s = d < DEEP && fuel-- > 0 ? shape(v) : undefined
+    if (!s) return
+    const op = s[0], e = d + 1
+    if (op === 'i64.reinterpret_f64' || op === 'f64.reinterpret_i64') { lowSet(s[1], e); return }
+    if (op === 'i64.extend_i32_u' || op === 'i64.extend_i32_s') { note(s[1], true, e); return }
+    if (op !== 'if') return
+    bits(s[2], e)
+    if (k0 === -1 && !v0) { note(s[1], false, e); lowSet(s[3], e); return }
+    bits(s[3], e)
+    if (k0 === -1 && !v0) { note(s[1], true, e); lowSet(s[2], e) }
+  }
   // The word `v` is not zero (`yes`), or is.
   const note = (v, yes, d) => {
     if (!yes) { push(v, -1, 0, 0, 0, false, d); return }
@@ -216,7 +231,8 @@ export const facts = (shape, name) => {
     const s = d < DEEP ? shape(v) : undefined
     if (!s) return
     const op = s[0], x = s[1], y = s[2], e = d + 1
-    if (op === 'i32.and') { note(x, true, e); note(y, true, e) }
+    if (op === 'i32.wrap_i64') lowSet(x, e)
+    else if (op === 'i32.and') { note(x, true, e); note(y, true, e) }
     else if (op === 'i32.or') { if (truth(x, e) === false) note(y, true, e); else if (truth(y, e) === false) note(x, true, e) }
     else if (op === 'if') {
       if (truth(y, e) === false) { note(x, false, e); note(s[3], true, e) }
