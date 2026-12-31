@@ -951,6 +951,7 @@ test('heldout: the record job appends each run to main\'s record, chained, and l
       cases: Object.fromEntries(ps.map(p => [p.id, { ref: 1, targets: FIXTURE_RUN[p.id] ?? {} }])) })
     writeFileSync(bench, benchOf(measured))
     writeFileSync(join(cases, 'rounds.json'), JSON.stringify({ 'fx-clbg-bitmap': [3, 5, 7, 9, 11] }))
+    writeFileSync(join(cases, 'work.json'), JSON.stringify({ 'fx-clbg-bitmap': { runs: 21, classes: { branch: 7 }, calls: { __alloc: 2 } } }))
     const publish = () => spawnSync(process.execPath, [join(work, 'scripts/heldout.mjs'), 'record', cases, bench, `--manifest=${FIXTURE}`, '--publish'], { cwd: work, encoding: 'utf8', env })
     const onMain = () => JSON.parse(execFileSync('git', ['--git-dir', origin, 'show', 'main:bench/heldout.json'], { encoding: 'utf8' })).entries
     const r = publish()
@@ -961,6 +962,7 @@ test('heldout: the record job appends each run to main\'s record, chained, and l
     ok(first.every(e => e.contact === 'first' && e.registered === registered && e.compiler === registered), 'each a first contact of the compiler it was registered under')
     is(chainProblems(first).join('\n'), '', 'chained')
     is(first.filter(e => e.jzPages).map(e => `${e.program} ${e.jzPages}`).join(), 'fx-clbg-bitmap 3,5,7,9,11', 'jz\'s pages after each round beside the rows of a program that has them')
+    is(first.filter(e => e.jzWork).map(e => `${e.program} ${JSON.stringify(e.jzWork)}`).join(), 'fx-clbg-bitmap {"runs":21,"classes":{"branch":7},"calls":{"__alloc":2}}', 'and what a round of it executes')
     ok(!existsSync(join(work, 'bench/heldout.json')) && git(work, 'rev-parse', 'HEAD') === registered, 'the checkout stays as it was')
     const again = publish()
     is(again.status, 0, again.stdout + again.stderr)
@@ -1002,6 +1004,33 @@ test('heldout: the pages jz has written after each round tell what a round leave
     is([keeps.length, leaves.length, Object.keys(none).length], [5, 5, 0], 'a figure a round, none of a program that fails or was not built')
     ok(keeps[4] - keeps[0] >= 4 * 24, `four rounds more keep four lists more: ${keeps}`)
     ok(leaves[4] - leaves[1] < 5, `what it lets go stands still: ${leaves}`)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('heldout: what a round of jz\'s is made of, by class and by function of the runtime', () => {
+  if (spawnSync('sh', ['-c', 'command -v wasm2wat && command -v wat2wasm']).status !== 0) return   // (counted through wabt)
+  const dir = mkdtempSync(join(tmpdir(), 'jz-heldout-work-'))
+  try {
+    // five timed rounds after one that is not, each of 1,000 arrays kept a round and 1,000 square roots; a method two classes have
+    const src = `import { medianUs, printResult } from '../_lib/benchlib.js'
+      class A { constructor(v) { this.v = v } secret(k) { return this.v + k } }
+      class B { constructor(v) { this.w = v } secret(k) { return this.w * k } }
+      const all = [new A(1), new B(2), new A(3)]
+      const round = (r) => { const kept = []; let s = 0; for (let i = 0; i < 1000; i++) { kept.push([i, r]); s += Math.sqrt(i + r) + all[(i * 7 + r) % 3].secret(i) } return s + kept[r][0] }
+      export const main = () => { let s = round(9); const samples = new Float64Array(5); for (let r = 0; r < 5; r++) { const t = performance.now(); s += round(r); samples[r] = performance.now() - t } printResult(medianUs(samples), s >>> 0, 1000, 1, 5) }`
+    for (const [id, text] of [['counts', src], ['fails', 'export const main = () => { throw new Error("no") }']]) {
+      mkdirSync(join(dir, id), { recursive: true })
+      writeFileSync(join(dir, id, `${id}.js`), text)
+    }
+    writeFileSync(join(dir, 'index.json'), JSON.stringify({ programs: ['fails', 'counts', 'unmet'].map(id => ({ id, driver: 'd' })) }))
+    writeFileSync(join(dir, 'record.json'), JSON.stringify({ entries: ['fails', 'counts'].map(program => ({ program, contact: 'first' })) }))
+    const r = heldoutCli('work', dir, `--record=${join(dir, 'record.json')}`)
+    is(r.status, 0, r.stdout + r.stderr)
+    ok(r.stdout.includes('unmet: not counted: its first contact is taken blind'), r.stdout)
+    const { counts, ...none } = JSON.parse(readFileSync(join(dir, 'work.json'), 'utf8'))
+    is([counts.runs, counts.classes['f.dear'], Object.keys(none).length], [5, 1000, 0], 'a round\'s square roots, of the timed rounds alone; nothing of a program that fails')
+    ok(Object.entries(counts.calls).some(([f, n]) => f.startsWith('__alloc') && n >= 1000), `its arrays by the allocator's calls: ${JSON.stringify(counts.calls)}`)
+    ok(!JSON.stringify(counts).includes('secret'), 'no name of the program\'s')
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 

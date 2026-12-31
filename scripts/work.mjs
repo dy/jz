@@ -89,17 +89,21 @@ const has = (tool) => spawnSync('sh', ['-c', `command -v ${tool}`]).status === 0
 const rustWasi = () => has('rustc') && existsSync(join(spawnSync('rustc', ['--print', 'sysroot'], { encoding: 'utf8' }).stdout.trim(), 'lib/rustlib/wasm32-wasip1'))
 const tool = (cmd, a, cwd) => { const r = spawnSync(cmd, a, { cwd, encoding: 'utf8', maxBuffer: 1 << 28 }); if (r.status !== 0) throw new Error(`${cmd}: ${(r.stderr || r.error?.message || '').trim().split('\n')[0]}`) }
 
-/** Each target: its port's file, whether its toolchain is here, how it builds (to `out`) and how it runs. */
-const targets = async (dir) => {
+/** jz's build of the source `src`, at the lane's level, its functions named. */
+const jzBuild = async (dir) => {
   const { LANE_FLAGS } = await import(pathToFileURL(join(dir, 'bench/claims.mjs')))
   const { compileJzAt } = await import(pathToFileURL(join(dir, 'bench/_lib/compile.js')))
   const { compileInternal } = await import(pathToFileURL(join(dir, 'src/compiler.js')))
   const jzify = (await import(pathToFileURL(join(dir, 'jzify/index.js')))).default
   const named = (code, o) => compileInternal(code, { ...o, names: true }, jzify)
+  return (id, src, out) => { const w = compileJzAt({ id, js: src }, LANE_FLAGS.jz, named); writeFileSync(out, w.wasm ?? w) }
+}
+/** Each target: its port's file, whether its toolchain is here, how it builds (to `out`) and how it runs. */
+const targets = async (dir) => {
+  const { LANE_FLAGS } = await import(pathToFileURL(join(dir, 'bench/claims.mjs')))
   const zig = has('zig'), rust = rustWasi(), asc = has('asc')
   return {
-    jz: { file: id => `${id}.js`, here: true, run: 'jz',
-      build: (id, src, out) => { const w = compileJzAt({ id, js: src }, LANE_FLAGS.jz, named); writeFileSync(out, w.wasm ?? w) } },
+    jz: { file: id => `${id}.js`, here: true, run: 'jz', build: await jzBuild(dir) },
     'c-wasm': { file: id => `${id}.c`, here: zig, run: 'wasi', build: (id, src, out) => tool('zig', ['cc', ...LANE_FLAGS['c-wasm'], '-o', out, src], join(dir, 'bench')) },
     'c-wasm-fast': { file: id => `${id}.c`, here: zig, run: 'wasi', build: (id, src, out) => tool('zig', ['cc', ...LANE_FLAGS['c-wasm-fast'], '-o', out, src], join(dir, 'bench')) },
     'rust-wasm': { file: id => `${id}.rs`, here: rust, run: 'wasi', build: (id, src, out) => tool('rustc', [...LANE_FLAGS['rust-wasm'], '-o', out, src], join(dir, 'bench')) },
@@ -194,7 +198,7 @@ export function instrument(wasm, scratch) {
     host.add(String(nimp)); if (m) host.add(m[1]); nimp++
   }
   let inFunc = false, fi = -1, ndef = 0, indent = '', run = null, stack = []
-  const fresh = () => ({ f: fi, ops: 0, paid: 0, host: 0, simd: 0, cls: {}, lanes: 0, extra: 0, loose: 0, looseExtra: 0, hint: 0 })
+  const fresh = () => ({ f: fi, ops: 0, paid: 0, host: 0, simd: 0, cls: {}, lanes: 0, extra: 0, loose: 0, looseExtra: 0, hint: 0, calls: null })
   const flush = (ind) => {
     if (!run.ops) return
     const k = segs.length, w = run.hint || 2
@@ -214,6 +218,8 @@ export function instrument(wasm, scratch) {
     if (paid) run.paid++
     if (op === 'call' && host.has(t.split(/\s/)[1])) run.host++
     run.cls[cls] = (run.cls[cls] || 0) + 1
+    // (a call ends its run, so a run has one at the most)
+    if (cls === 'call.kernel') { const f = t.split(/\s/)[1].slice(1); run.calls = f.includes('__dispatch__') ? 'dispatch' : f }
     if (!VECTOR.test(op)) return
     run.simd++
     const w = LANES[op.slice(0, op.indexOf('.'))], mem = cls.startsWith('load') || cls.startsWith('store')
@@ -297,6 +303,9 @@ async function pass(kind, wasm, dir, scratch, nseg) {
   return { checksum: Number(cs[1]), us: Number(line.match(MEDIAN)?.[1]), runs: Number(line.match(RUNS)?.[1]), exports, snaps }
 }
 
+/** The count of the counter `k` over the timed runs: the reads of the clock pair in order, each run opening on one and closing on the next. */
+const timedOf = (snaps, k) => { let n = 0; for (let i = 0; i + 1 < snaps.length; i += 2) n += Number(snaps[i + 1][k] - snaps[i][k]); return n }
+
 /** One target of a case counted: { ops, paid, host, simd, checksum, top } or { error }. */
 async function measure(t, id, dir, scratch) {
   const src = join(dir, 'bench', id, t.file(id)), plain = join(scratch, `${id}.wasm`)
@@ -316,8 +325,7 @@ async function measure(t, id, dir, scratch) {
     })
     const top = [...byFn].sort((a, b) => b[1][0] - a[1][0]).slice(0, 10).map(([name, [paid, ops]]) => [name, paid, ops])
     const classes = args.includes('--classes')
-    // (the reads pair in order: each timed run opens on one and closes on the next)
-    const sn = after.snaps, timed = segs.map((_, k) => { let n = 0; for (let i = 0; i + 1 < sn.length; i += 2) n += Number(sn[i + 1][k] - sn[i][k]); return n })
+    const sn = after.snaps, timed = segs.map((_, k) => timedOf(sn, k))
     return { ...tally(segs, whole), checksum: before.checksum, us: before.us, runs: before.runs, top, ...(classes ? { classes: classesOf(segs, whole) } : {}),
       timed: { clocks: sn.length, runs: sn.length >> 1, ...tally(segs, timed), ...(classes ? { classes: classesOf(segs, timed) } : {}) } }
   } catch (e) { return { error: `run: ${String(e.message).split('\n')[0]}`.slice(0, 160) } }
@@ -347,6 +355,22 @@ const classesOf = (segs, counts) => {
 export async function workOf(wasm, dir, scratch) {
   const { wasm: counted, segs } = instrument(wasm, scratch), { checksum, exports } = await pass('jz', counted, dir, scratch, segs.length)
   return { checksum, paid: tally(segs, segs.map((_, k) => Number(exports['__s' + k].value))).paid }
+}
+
+/** What a timed run of the program `src` (in the bench's shape) is made of in jz's build: { checksum, runs, classes, calls },
+ *  its operators by class and the calls of each function of jz's runtime, a run's share of each, the most first (`runs` 0:
+ *  the clock's reads do not pair, and the figures are the whole pass's). Nothing of it names what the program does: a
+ *  method's dispatcher, whose name holds the method's, counts as `dispatch`. */
+export async function makeupOf(id, src, dir, scratch) {
+  const plain = join(scratch, `${id}.wasm`)
+  ;(await jzBuild(dir))(id, src, plain)
+  const { wasm, segs } = instrument(readFileSync(plain), scratch), { checksum, exports, snaps } = await pass('jz', wasm, dir, scratch, segs.length)
+  const paired = snaps.length > 0 && !(snaps.length & 1), n = paired ? snaps.length >> 1 : 1
+  const counts = segs.map((_, k) => paired ? timedOf(snaps, k) : Number(exports['__s' + k].value))
+  const calls = {}
+  segs.forEach((s, k) => { if (s.calls && counts[k]) calls[s.calls] = (calls[s.calls] || 0) + counts[k] })
+  const share = (o) => Object.fromEntries(Object.entries(o).map(([k, c]) => [k, Math.round(c / n)]).filter(([, c]) => c).sort((a, b) => b[1] - a[1]))
+  return { checksum, runs: paired ? n : 0, classes: share(classesOf(segs, counts)), calls: share(calls) }
 }
 
 async function work(dir, ids) {

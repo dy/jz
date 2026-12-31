@@ -14,6 +14,12 @@
 //   node scripts/heldout.mjs rounds <cases> <build>    the pages of memory jz has written after each timed round, of the
 //                                                      wasm bench.mjs measured; <cases>/rounds.json holds them (a leak
 //                                                      a round and one round's peak are one figure in the row's RSS)
+//   node scripts/heldout.mjs work <cases>              what a timed round is made of in jz's build of each program:
+//                                                      its operators by class and the calls of each function of jz's
+//                                                      runtime (scripts/work.mjs makeupOf, through wabt);
+//                                                      <cases>/work.json holds them, nothing in it of the program's
+//                                                      text, and nothing of a program the record has no contact of:
+//                                                      a first contact is taken blind
 //   node scripts/heldout.mjs record <cases> <bench.json>   append each program's entry to the record (the workflow's
 //                                                      record job alone, on the latest main: --publish commits it)
 //
@@ -328,10 +334,29 @@ function rounds(out, build) {
   writeFileSync(join(out, 'rounds.json'), JSON.stringify(pages, null, 2) + '\n')
 }
 
+// ── work: what jz's build of each program executes in a timed round ──
+const CALLS = 16   // the functions of the runtime a row names, the most called
+async function work(out) {
+  const { makeupOf } = await import('./work.mjs')
+  const index = readJson(join(out, 'index.json'), null) ?? die(`${out}: no index.json`), made = {}
+  const contacted = new Set(readJson(recordPath, { entries: [] }).entries.map(e => e.program))
+  for (const p of index.programs.filter(p => p.driver && !p.notMeasured)) {
+    if (!contacted.has(p.id)) { say(`${p.id}: not counted: its first contact is taken blind`); continue }
+    const scratch = mkdtempSync(join(tmpdir(), 'jz-heldout-work-'))
+    try {
+      const { runs, classes, calls } = await makeupOf(p.id, driverFile(out, p), ROOT, scratch)
+      made[p.id] = { runs, classes, calls: Object.fromEntries(Object.entries(calls).slice(0, CALLS)) }
+      say(`${p.id}: ${Object.entries(classes).slice(0, 6).map(([k, n]) => `${k} ${n}`).join(', ')} a round`)
+    } catch (e) { say(`${p.id}: not counted: ${firstLine(e.message)}`) }
+    finally { rmSync(scratch, { recursive: true, force: true }) }
+    writeFileSync(join(out, 'work.json'), JSON.stringify(made, null, 2) + '\n')
+  }
+}
+
 // ── record ──
 function entriesFor(out, benchPath, record) {
   const index = readJson(join(out, 'index.json'), null) ?? die(`${out}: no index.json`)
-  const checks = readJson(join(out, 'check.json'), {}), pages = readJson(join(out, 'rounds.json'), {})
+  const checks = readJson(join(out, 'check.json'), {}), pages = readJson(join(out, 'rounds.json'), {}), works = readJson(join(out, 'work.json'), {})
   const bench = JSON.parse(readFileSync(benchPath, 'utf8'))
   const compiler = execFileSync('git', ['rev-parse', bench.meta.commit], { cwd: ROOT, encoding: 'utf8' }).trim()
   const v = bench.meta.versions ?? {}
@@ -366,7 +391,7 @@ function entriesFor(out, benchPath, record) {
       ...(!seen.has(p.id) && reg.problem && { refused: reg.problem }),
       contact: seen.has(p.id) ? 'tuned' : 'first', run,
       oracle: { checksum: c?.ref ?? null, check },
-      rows, ...(c?.paired && { paired: c.paired }), ...(pages[p.id] && { jzPages: pages[p.id] }),
+      rows, ...(c?.paired && { paired: c.paired }), ...(pages[p.id] && { jzPages: pages[p.id] }), ...(works[p.id] && { jzWork: works[p.id] }),
     }
   })
 }
@@ -415,12 +440,13 @@ function publish(out, benchPath) {
   die(`${RECORD} not published: 3 push attempts rejected`)
 }
 
-const usage = 'usage: heldout.mjs fetch <dir> | generate <dir> <cases> | check <cases> <dir> | registered <cases> | rounds <cases> <build> | record <cases> <bench.json> [--publish]'
+const usage = 'usage: heldout.mjs fetch <dir> | generate <dir> <cases> | check <cases> <dir> | registered <cases> | rounds <cases> <build> | work <cases> | record <cases> <bench.json> [--publish]'
 if (cmd === 'fetch' && args[0]) await fetchSets(resolve(args[0]))
 // (the fetched files by their real path: esbuild names a file by it, relative to the set's root)
 else if (cmd === 'generate' && args[1]) await generate(realpathSync(resolve(args[0])), resolve(args[1]))
 else if (cmd === 'check' && args[1]) process.exit(checkPrograms(resolve(args[0]), resolve(args[1])) ? 1 : 0)
 else if (cmd === 'registered' && args[0]) process.exit(registered(resolve(args[0])) ? 1 : 0)
 else if (cmd === 'rounds' && args[1]) rounds(resolve(args[0]), resolve(args[1]))
+else if (cmd === 'work' && args[0]) await work(resolve(args[0]))
 else if (cmd === 'record' && args[1]) rest.includes('--publish') ? publish(resolve(args[0]), resolve(args[1])) : recordRun(resolve(args[0]), resolve(args[1]))
 else die(usage)

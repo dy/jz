@@ -134,6 +134,15 @@ jobs:
         if: steps.draw.outputs.go == 'true' && inputs.mode == 'contact'
         continue-on-error: true
         run: node scripts/heldout.mjs rounds "$RUNNER_TEMP/heldout/cases" "$RUNNER_TEMP/heldout/build"
+      # The same: what a round executes, counted through wabt (scripts/work.mjs; the release landing.yml installs).
+      - name: what a round of jz's is made of
+        if: steps.draw.outputs.go == 'true' && inputs.mode == 'contact'
+        continue-on-error: true
+        timeout-minutes: 30
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/wabt.tar.gz" https://github.com/WebAssembly/wabt/releases/download/1.0.41/wabt-1.0.41-linux-x64.tar.gz
+          tar xzf "$RUNNER_TEMP/wabt.tar.gz" -C "$RUNNER_TEMP"
+          PATH="$RUNNER_TEMP/wabt-1.0.41/bin:$PATH" node scripts/heldout.mjs work "$RUNNER_TEMP/heldout/cases"
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && steps.draw.outputs.go == 'true' }}
         with:
@@ -142,5 +151,6 @@ jobs:
             ${{ runner.temp }}/heldout/cases/index.json
             ${{ runner.temp }}/heldout/cases/check.json
             ${{ runner.temp }}/heldout/cases/rounds.json
+            ${{ runner.temp }}/heldout/cases/work.json
             ${{ runner.temp }}/heldout/bench.json
           if-no-files-found: ignore

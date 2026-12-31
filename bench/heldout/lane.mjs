@@ -17,6 +17,13 @@
 //   paired      the paired rounds' ratios, as bench.mjs writes them
 //   jzPages     the 64 KB pages jz's lane has written after each timed round (from 2026-12-31;
 //               absent where it answered none): a row's memKb beside it is one pass's peak RSS
+//   jzWork      { runs, classes, calls }: what a timed round is made of in jz's build, the operators it
+//               executes by class (scripts/work.mjs `classOf`) and the calls of the functions of jz's runtime
+//               called most, for the whole program and by no name of its own: a cause's evidence, never a
+//               measure of time. Counted in a process of its own after the timed rounds and the memory, and
+//               never at a program's first contact. A program is partly a development one from its first
+//               entry with a jzWork on (none before 2026-12-31): what jz gains on it after is no proof that
+//               a rule is general, and a set's first contact is.
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
