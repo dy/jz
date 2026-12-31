@@ -3956,6 +3956,7 @@ Every unmerged head of the lane is in tools/own/branches-2026-12-23.bundle (15 h
           run-keys landed after names: what the language calls by itself is found under a key only the run knows; dotprod and poly do every pass; Node 26 in CI.
           parser   landed after run-keys: the language is read by a grammar of jz's own over subscript's expression core, pinned at 10.9.3.
           lists    landed after the loop bounds of the other lane: a constant is what nobody changes, kept by its binding; a name's layout is the summary's to say.
+          core10   landed after rows: subscript 10.10.0; a landing check that tells a bench case whose own source moved.
           mapped   open, on lists: a list made by `map` read as it was made (156). Costs bench/callback 2.44 times the operators: the owner's word.
           members  in work, on lists: private names of a class its own; a class of closures built in the language's order; the statics' order; members over others of another kind.
           seek, conj   open: the searches as one walk; the one form of a loop's test. Each to land on its own.
