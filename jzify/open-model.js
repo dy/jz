@@ -95,6 +95,8 @@ const SERVED = {
     has: '__o_holds', get: '__o_got', set: '__o_put', deleteProperty: '__o_delete', defineProperty: '__o_defined', getOwnPropertyDescriptor: '__o_described' },
   Error: { captureStackTrace: '__o_trace' },
 }
+// (asked by the program's own names: `toString` is a member of the table's own prototype)
+const servedBy = (base, prop) => Object.hasOwn(SERVED, base) && Object.hasOwn(SERVED[base], prop) ? SERVED[base][prop] : undefined
 
 /**
  * @param {object} opts
@@ -358,7 +360,7 @@ export function createOpenModel({ genTemp, enterScope, leaveScope, isBound }) {
     const base = unparen(obj)
     if (base === 'super') return withLoc(call('__o_upper', code.home ?? err('jzify: `super` outside a method of a class'), str(prop), self()), n)
     if (typeof base === 'string' && isGlobal(base)) {
-      const served = SERVED[base]?.[prop]
+      const served = servedBy(base, prop)
       if (served) return served
       if (prop === 'prototype' && heldBuiltin(base)) { builtins.derived.add(base); builtins.linked.add(base); return call('__o_prototype', nativeRef(base)) }
       if ((prop === 'call' || prop === 'apply' || prop === 'bind') && heldBuiltin(base)) return withLoc(['.', nativeRef(base), prop], n)
@@ -599,7 +601,7 @@ export function createOpenModel({ genTemp, enterScope, leaveScope, isBound }) {
     const out = statements(ast)
     const isImport = (s) => Array.isArray(s) && (s[0] === 'import' || s[0] === ',' && Array.isArray(s[1]) && s[1][0] === 'import')
     const stmts = Array.isArray(out) && out[0] === ';' ? out.slice(1) : [out]
-    const given = givenMembers(builtins, SERVED, borrowed, (m) => stored.add(m))
+    const given = givenMembers(builtins, servedBy, borrowed, (m) => stored.add(m))
     // (a directive, `'use strict'`, is one ahead of every other statement alone)
     const first = stmts.findIndex(s => !(Array.isArray(s) && s[0] == null && typeof s[1] === 'string')), at = first < 0 ? stmts.length : first
     return [';', ...stmts.slice(0, at), ...stmts.filter(isImport), ...[...natives].map(nativeDecl), ...given, ...stmts.slice(at).filter(s => !isImport(s))]

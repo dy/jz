@@ -18,7 +18,7 @@
 - A function's own property is read where an object literal holds the same names (`F.kind … F.size` in one branch): the compiler stopped at "'F' is not in scope".
 - A copy of a parameter a guard proves a BigInt (`if (typeof v !== 'bigint') throw …; let b = v; return b * b`) is its value: the address of its box was read as the BigInt.
 - `x.m.apply(x, list)` calls a builtin's method; it threw.
-- In a program whose prototypes are values, a builtin held as a value has its static functions (`T.from`, `T.isArray`), the array `slice`, `map`, `filter`, `subarray` make is of the receiver's class, and `o.#x` throws where `o` is no object of the class.
+- In a program whose prototypes are values, a builtin held as a value has its static functions (`T.from`, `T.isArray`) and those every object has (`typeof T.valueOf` answered `number`), the array `slice`, `map`, `filter`, `subarray` make is of the receiver's class, and `o.#x` throws where `o` is no object of the class.
 - In a program whose prototypes are values, and in any unoptimized build, what is done with a value of no known kind (a method called, a member read, a typed array made of it) is one function of the module instead of the same code at every place: a one-megabyte bundle compiles to 11.0 MB for 13.6, and 4.7 MB for 8.7 unoptimized.
 - In a program whose prototypes are values, a member is looked up in the object and up its prototypes by one function of the module: a method of a prototype is called in 36 ns where it took 164, and `new C()` takes 0.4 µs where it took 2.2.
 - A `,`, `?:`, `&&` or `||` whose value nobody reads compiles as the statements it stands for: a minified loop is the code of the one written out.

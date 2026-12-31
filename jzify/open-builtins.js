@@ -66,7 +66,7 @@ export const openBuiltins = () => ({ held: new Set(), derived: new Set(), linked
 /**
  * The statements that give the builtins held what is asked of them, where nothing has yet.
  * @param {ReturnType<typeof openBuiltins>} state
- * @param {Record<string, Record<string, string>>} served  the functions of `jz:open` that stand for a member
+ * @param {(name: string, m: string) => string | undefined} served  the function of `jz:open` that stands for a static member
  * @param {(name: string, m: string) => any} borrowed  a method of a builtin's prototype as a value
  * @param {(m: string) => void} stores  a member of the name may be an object's own
  */
@@ -79,7 +79,7 @@ export const givenMembers = ({ held, derived, linked, mixed, asked, given }, ser
     stores(m)
     out.push(call('__o_given', str(name), str(m), value, [null, inherited]))
   }
-  for (const name of new Set([...held, ...derived])) for (const m of asked) give(name, m, served[name]?.[m] ?? staticOf(name, m), 0)
+  for (const name of new Set([...held, ...derived])) for (const m of asked) give(name, m, served(name, m) ?? staticOf(name, m), 0)
   for (const name of mixed ? new Set([...held, ...derived]) : derived) if (isArrays(name)) for (const [m, how] of Object.entries(name === 'Array' ? SPECIES.Array : SPECIES.typed))
     if (asked.has(m)) give(name, m, call('__o_species', borrowed(name, m), [null, how]), 1)
   // (what a class makes is an Error, whose text the runtime gives: an object that only inherits from one finds it on the prototype)

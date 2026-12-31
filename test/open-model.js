@@ -320,6 +320,9 @@ const T = { N: Number, S: String, D: Date }; export let f = () => [T.N.isInteger
 const T = { P: Promise }; export let f = () => [typeof T.P.resolve(3).then, typeof T.P.all]`,
   `const _P = (C) => Reflect.getPrototypeOf(C), _z = _P(class {});
 class D extends Date { y() { return this.getUTCFullYear() } } export let f = () => [new D(0).y(), D.UTC(2000, 1), typeof D.now()]`,
+  // (named as a member of every object is, of the compiler's own tables too)
+  `const _P = (C) => Reflect.getPrototypeOf(C), _z = _P(class {});
+const T = { O: Object, E: Error }; export let f = () => [typeof T.O.valueOf, typeof T.O.hasOwnProperty, typeof T.E.toString]`,
 ]))
 test('open model: the array a method makes is of its receiver\'s class', () => answers([
   `const _P = (C) => Reflect.getPrototypeOf(C), _z = _P(class {});
