@@ -119,6 +119,17 @@ const leavingTest = (loop) => {
   for (let i = 2; i < at; i++) { if (branchesTo(loop[i], loop[1])) return null; localsWritten(loop[i], set) }
   return localsOnly(t[2], set) ? t[2] : null
 }
+/** A loop's release where it stands past its top, in no loop inside it: the write of `due` it is, or null. */
+const standing = (n, due) => {
+  for (let i = 1; i < n.length; i++) {
+    const c = n[i]
+    if (!Array.isArray(c) || c[0] === 'loop') continue
+    if (c[0] === 'local.set' && c[1] === due && Array.isArray(c[2]) && c[2][0] === 'call' && c[2][1] === '$__loop_due') return c
+    const found = standing(c, due)
+    if (found !== null) return found
+  }
+  return null
+}
 /** A compaction pays off once the kept memory holds the slack (`SLACK`,
  *  `optimize.compactSlack`) beyond twice what the last one walked, times
  *  what it freed of the memory above the floor (1 for a walk that freed most
@@ -196,7 +207,7 @@ export function insertLoopCompacts(funcs, owners, { shared, memoryMax, globals, 
     }
     // what a compaction does, outside the loop: the loop's top tests the
     // heap against the threshold and leaves for it, and re-enters after.
-    const compaction = (due, win, read, logged) => {
+    const compaction = (due, win, read, asks) => {
       const marks = [], fwds = []
       const derived = new Set()
       for (const n of read) for (const s of sources.get(n) ?? []) if (f64Set.has(s) || cellSet.has(s)) derived.add(s)
@@ -226,10 +237,10 @@ export function insertLoopCompacts(funcs, owners, { shared, memoryMax, globals, 
       }
       const record = ['global.get', '$__lrec'], held = ['local.get', due]
       return [
-        ['if', ['call', '$__gc_begin', ['i32.load', `offset=${LOOP_RECORD.MARK}`, record], ['i32.const', logged ? 2 : 1]],
+        ['if', ['call', '$__gc_begin', ['i32.load', `offset=${LOOP_RECORD.MARK}`, record], ['i32.const', asks & LOOP.LOGS ? 2 : 1]],
           ['then', ...marks, ['call', '$__gc_walk'], ...fwds, ['drop', ['call', '$__gc_move']], ['global.set', win, ['call', '$__loop_paced', ['i32.const', cap - 1]]]],
           ['else', ['call', '$__loop_later']]],
-        ['local.set', due, ['i32.or', ['i32.and', held, ['i32.const', DUE.ENDED]], ['call', '$__loop_next', record]]]]
+        ['local.set', due, ['i32.or', ['i32.and', held, ['i32.const', DUE.ENDED]], ['call', '$__loop_next', record, ['i32.const', asks]]]]]
     }
     const done = new Set()
     // the locals live at each site loop's top, before any site reads them
@@ -310,14 +321,19 @@ export function insertLoopCompacts(funcs, owners, { shared, memoryMax, globals, 
           // the loop's release (emit/control-flow.js loopState) where it stands, out of the body with the compaction where it may be
           const at = releaseAt(loopNode)
           if (at > 0) loopNode.splice(at, 1)
-          const leaves = leavingTest(loopNode), stays = at > 0 && !!(kind & LOOP.KEEPS) && leaves === null
-          // (a release found nowhere goes on where it is, and the site asks none)
-          const act = (hold) => ['local.set', due, ['call', '$__loop_due', held, ['i32.const', (at > 0 ? kind : kind & ~LOOP.RELEASES) | LOOP.COMPACTS], ['global.get', win], hold]]
-          if (stays) loopNode.splice(at, 0, ['if', ['i32.gt_u', ['global.get', '$__heap'], held], ['then', act(['i32.const', 0])]])
+          // (the loop as written beside a specialized copy, entered at the statement the copy left at, has it past the dispatch:
+          // a round entered there is under way and releases nothing, so it stands where it is and asks for the site too)
+          const under = at > 0 ? null : standing(loopNode, due)
+          const leaves = leavingTest(loopNode), stays = under !== null || at > 0 && !!(kind & LOOP.KEEPS) && leaves === null
+          // (a release found nowhere, the site asks none: nothing answers it with where one is due)
+          const asks = (at > 0 || under !== null ? kind : kind & ~LOOP.RELEASES) | LOOP.COMPACTS
+          const act = (hold) => ['local.set', due, ['call', '$__loop_due', held, ['i32.const', asks], ['global.get', win], hold]]
+          if (under !== null) under.splice(0, under.length, ...act(['i32.const', 0]))
+          else if (stays) loopNode.splice(at, 0, ['if', ['i32.gt_u', ['global.get', '$__heap'], held], ['then', act(['i32.const', 0])]])
           loopNode.splice(2, 0, ['br_if', out, stays ? ['i32.and', held, ['i32.const', DUE.WALK]] : ['i32.gt_u', ['global.get', '$__heap'], held]])
           const asked = stays ? null : act(leaves ? cloneIR(leaves) : ['i32.const', 0])
           // (a loop whose iteration stores into heap blocks walks from the escape log too)
-          const walk = ['if', ['i32.and', held, ['i32.const', DUE.WALK]], ['then', ...compaction(due, win, top, !!(kind & LOOP.LOGS))]]
+          const walk = ['if', ['i32.and', held, ['i32.const', DUE.WALK]], ['then', ...compaction(due, win, top, asks)]]
           const body = !ends ? [['block', out, loopNode, ['br', exit]], asked, walk]
             : [['block', out, ['block', endBlock, loopNode, ['br', exit]],
                 ['br_if', brk[1], ['i32.eqz', ['i32.and', held, ['i32.const', DUE.OPEN]]]],

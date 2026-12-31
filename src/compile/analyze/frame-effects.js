@@ -130,6 +130,7 @@ import { TO_JSON } from '../emit/to-json.js'
 import { reachOn } from '../../../module/core/reach.js'
 import { typeTests } from '../flow-types.js'
 import { scanBoundedArrIdx } from '../../type/canonical-bounds.js'
+import { smallConstForTripCount } from '../../type/loop-unroll.js'
 
 const isArr = Array.isArray
 const isName = (x) => typeof x === 'string'
@@ -1231,19 +1232,24 @@ function mayCutIteration(n, own = true) {
  *  before the assignment would leave the freed value to a handler). */
 function carriedBindings(view, body, test, own) {
   if (!own.size || (test != null && !allocatesNothing(view, test))) return NO_NAMES
-  let stmts = body
-  while (isArr(stmts) && stmts[0] === '{}' && stmts.length === 2) stmts = stmts[1]
-  stmts = isArr(stmts) && stmts[0] === ';' ? stmts.slice(1) : [stmts]
   let carried = null
   const read = new Set()
   const reads = (n) => { if (isName(n)) read.add(n); else if (isArr(n)) for (let i = 1; i < n.length; i++) reads(n[i]) }
-  for (const s of stmts) {
+  // One statement every iteration runs: whether what follows it surely runs too.
+  const runs = (s) => {
+    if (isArr(s) && (s[0] === ';' || s[0] === '{}')) { for (let i = 1; i < s.length; i++) if (!runs(s[i])) return false; return true }
     if (isArr(s) && s[0] === '=' && isName(s[1]) && own.has(s[1]) && !read.has(s[1])) {
       reads(s[2])
       if (!read.has(s[1])) (carried ??= new Set()).add(s[1])
+    } else if (isArr(s) && s[0] === 'for' && smallConstForTripCount(s[1], s[2], s[3], Infinity) > 0) {
+      // a loop of a constant count runs its first round (what a break in it leaves out is read, not assigned)
+      reads(s[1]); reads(s[2])
+      if (!runs(s[4])) reads(s[4])
+      reads(s[3])
     } else reads(s)
-    if (mayCutIteration(s)) break
+    return !mayCutIteration(s)
   }
+  runs(body)
   return carried ?? NO_NAMES
 }
 

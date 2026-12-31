@@ -14,7 +14,7 @@ import { oracle, run, jz, compile, funcWat } from './util.js'
 import parseWat from 'watr/parse'
 import { LOOP } from '../layout.js'
 
-// (a loop opens past a megabyte of its rounds, and at its first round where a compaction's slack is a page: `open`)
+// (a loop opens past half a megabyte of its rounds, and at its first round where a compaction's slack is a page: `open`)
 const agree = (src, ns = [1, 7, 200]) => {
   for (const level of levels(0, 2, 3, 'size', 'speed')) for (const open of level ? [false, true] : [false]) {
     const m = run(src, { optimize: open ? { level, compactSlack: 4096 } : level }), host = oracle(src)
@@ -22,7 +22,8 @@ const agree = (src, ns = [1, 7, 200]) => {
   }
 }
 // the loops that release their rounds: the calls past a loop's due whose second argument says so (layout.js LOOP)
-const releases = (src, opts = {}) => [...compile(src, { ...opts, optimize: { level: 'speed', watr: false }, wat: true }).matchAll(/\(call \$__loop_due\s*\(local\.get \S+\)\s*\(i32\.const (\d+)\)/g)].filter(m => m[1] & LOOP.RELEASES).length
+const due = (src, opts = {}) => [...compile(src, { ...opts, optimize: { level: 'speed', watr: false }, wat: true }).matchAll(/\(call \$__loop_due\s*\(local\.get \S+\)\s*\(i32\.const (\d+)\)/g)]
+const releases = (src, opts) => due(src, opts).filter(m => m[1] & LOOP.RELEASES).length, keeps = (src) => due(src).filter(m => !(m[1] & LOOP.RELEASES)).length
 // what the loop kept is read after this overwrites what it gave back
 const CHURN = `const junk = []; for (let k = 0; k < 3000; k++) junk.push([k, k + 1, k + 2])`
 // more than a release takes back at once (control-flow.js RELEASE_BYTES)
@@ -527,4 +528,37 @@ test('iteration release: a program that logs no receiver has no log to walk', ()
     export let f = (n) => { b[1] = n; let s = 0; for (let i = 0; i < 5; i++) { s += Math.sqrt(b[1] * 4 + 1) * i; s += ({ ...o }).x } return Math.round(s * 1000) }`
   agree(src, [1, 3, 7])
   if (!onKernel()) ok(!/\(func \$__root\b/.test(compile(src, { optimize: 'size', wat: true })), 'it logs none')
+})
+
+// What a loop's rounds made before it opened stays below its mark for as long as what is around it runs. A function
+// the host enters, or that its code calls outside every loop, opens its outermost loop at the first round.
+test('iteration release: the first rounds of a loop entered seldom go with the rest', () => {
+  if (stressed()) return   // (the walk's scratch grows the memory)
+  const BODY = `const work = (r) => { const a = []; for (let k = 0; k < 30000; k++) a.push([k, r]); return a }
+    const keep = { last: null }`
+  const LOOP_OF = `let s = 0; for (let r = 0; r < n; r++) { const a = work(r); if (r % 50 === 7) keep.last = a; s = (s + a[r % 30000][0] + a.length) | 0 } return s`
+  const programs = {
+    'the host\'s own call': `${BODY}\n export let f = (n) => { ${LOOP_OF} }`,
+    'a call outside a loop': `${BODY}\n const run = (n) => { ${LOOP_OF} }\n export let f = (n) => { try { return run(n) } finally { keep.last = null } }`,
+  }
+  for (const [what, src] of Object.entries(programs)) for (const optimize of levels(2, 'size', 'speed')) {
+    const grown = (n) => {
+      const { exports, memory } = jz(src, { optimize, memory: 64 }), at = memory.buffer.byteLength
+      is(exports.f(n), oracle(src).f(n), `${what} at ${optimize}: ${n} rounds`)
+      return memory.buffer.byteLength - at
+    }
+    is(grown(40), grown(1), `${what} at ${optimize}: forty rounds in the memory of one`)
+  }
+})
+
+// A round that assigns a binding in a loop of a constant count assigns it on every way through: its first round runs.
+test('iteration release: a binding assigned in a loop of a constant count inside is carried as one assigned outright', () => {
+  const src = (count, before = '') => PARSE + `export let f = (n) => { let out = null, cs = 0; for (let i = 0; i < n; i++) { ${before} for (let r = 0; r < ${count}; r++) out = parse('abcdef;gh') } ${CHURN}; return (out === null ? 7 : hash(out)) + junk.length + cs }`
+  for (const [what, s] of [['once', src(1)], ['three times', src(3)], ['never', src(0)], ['a count of the caller\'s', src('n & 3')],
+    ['read before', src(1, 'if (out !== null) cs = (cs + out.length) | 0;')]]) agree(s, [0, 1, 6, 40])
+  // (the loops that only compact: as many as where the round assigns it outright, more where the inner loop may not run)
+  const plain = src(1).replace('for (let r = 0; r < 1; r++) out', 'out')
+  if (!onKernel()) is([src(1), src(3), src('n & 3')].map(s => keeps(s) > keeps(plain)), [false, false, true], 'the outer loop releases where the inner one surely runs')
+  // a jump out of the inner loop ahead of the assignment leaves it unassigned
+  agree(PARSE + `export let f = (n) => { let out = null, cs = 0; for (let i = 0; i < n; i++) { for (let r = 0; r < 2; r++) { if (i % 3 === 1) break; out = parse('abcdef;gh') } cs = (cs + (out === null ? 1 : hash(out))) | 0 } ${CHURN}; return cs + junk.length }`, [0, 1, 6, 40])
 })

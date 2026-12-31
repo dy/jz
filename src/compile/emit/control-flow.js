@@ -632,7 +632,9 @@ function durableLoopArrays(init, cond, step, body) {
  * Both need the escapes the loop's own rounds ran, told from those before it, so an open loop is the
  * scope of the flag and of its log: its record, on the heap, holds what it found. A loop opens once
  * its rounds made more than RELEASE_BYTES, LOOP_OPENS where it compacts, and most never do: those pay
- * a comparison a round, an addition as they begin and a test as they end. A build whose slack is
+ * a comparison a round, an addition as they begin and a test as they end. What they made by then
+ * stays below the mark, so a function entered seldom (compile/index.js calledFrom) opens its outermost
+ * loop at the first round, a program's main loop keeping nothing of its first pass. A build whose slack is
  * smaller (a test's, a compaction at every chance) opens at its first round. Its `due` is an address
  * there too: a compaction's writes of the local come after the passes that fold constants, and a zero
  * folded the close after the loop away, the loop's record then the innermost for whatever ran next.
@@ -643,7 +645,8 @@ function durableLoopArrays(init, cond, step, body) {
 const loopState = (kind, compacts) => {
   inc('__loop_due'); inc('__loop_close')
   if (kind & LOOP.RELEASES) ctx.plans.loopReleases = true
-  const due = tempI32('lpd'), opens = !compacts ? RELEASE_BYTES : compactSlack() < 2 * LOOP_OPENS ? -8 : LOOP_OPENS
+  const seldom = ctx.plans.seldomEntered?.has(ctx.func.current) && ctx.func.stack.filter(f => f.loop || f.repeats).length === 1
+  const due = tempI32('lpd'), opens = seldom || compacts && compactSlack() < 2 * LOOP_OPENS ? -8 : compacts ? LOOP_OPENS : RELEASE_BYTES
   // the state each of its statements is tagged with: its local, and how many it tagged
   const state = { due: `$${due}`, kind, count: 0 }
   ;(ctx.func.loopStates ??= new Map()).set(due, state)
@@ -814,7 +817,7 @@ export const controlFlowOps = {
     // self-compile warm path) versions afresh in the next compile instead of silently
     // skipping, and the AST carries no frame reference.
     // The second copy is a second site of every function the body calls. One called here
-    // alone (compile/index.js soleCalls) is spliced here by the single-caller inliner, a
+    // alone (compile/index.js calledFrom) is spliced here by the single-caller inliner, a
     // kernel into the loop that runs it; written twice, the loop would keep the call for
     // the price of a bound test a round (worley: each pixel's two kernels, 15% of its time).
     const sole = ctx.plans.soleCalls

@@ -609,11 +609,13 @@ export const registerLoops = () => {
     ${lower('esc_held', g('esc'))}
     ${low() ? set('esc_low', '(i32.const -1)') : ''}
     ${set('esc', '(i32.const -1)')})`
-  // The heap address past which the loop acts next: its threshold, or where its next release is due before that.
-  ctx.core.stdlib['__loop_next'] = () => `(func $__loop_next (param $rec i32) (result i32)
+  // The heap address past which the loop acts next: its threshold, or where its next release is due before that
+  // (`kind`: what the site that asks does, and a release only where the record was opened for one; a site with none would
+  // be told of it for ever).
+  ctx.core.stdlib['__loop_next'] = () => `(func $__loop_next (param $rec i32) (param $kind i32) (result i32)
     (local $t i32) (local $r i32)
     (local.set $t ${at(THRESHOLD)})
-    ${ctx.plans.loopReleases ? `(if (i32.and ${at(KIND)} (i32.const ${LOOP.RELEASES})) (then
+    ${ctx.plans.loopReleases ? `(if (i32.and (i32.and (local.get $kind) ${at(KIND)}) (i32.const ${LOOP.RELEASES})) (then
       (local.set $r (i32.add ${at(FROM)} ${at(WINDOW)}))
       (if (i32.and (i32.ge_u (local.get $r) ${at(FROM)}) (i32.lt_u (local.get $r) (local.get $t))) (then (local.set $t (local.get $r))))))` : ''}
     (i32.or (i32.and (local.get $t) (i32.const -8)) (i32.const ${DUE.OPEN})))`
@@ -624,15 +626,15 @@ export const registerLoops = () => {
     (local $rec i32)
     (if (i32.eqz (i32.and (local.get $due) (i32.const ${DUE.OPEN}))) (then
       (if (local.get $hold) (then (return (i32.const -8))))
-      (return (call $__loop_next (call $__loop_open (local.get $kind) (local.get $win))))))
+      (return (call $__loop_next (call $__loop_open (local.get $kind) (local.get $win)) (local.get $kind)))))
     (local.set $rec ${g('lrec')})
-    ${ctx.plans.loopReleases ? `(if (i32.and (i32.and (local.get $kind) (i32.const ${LOOP.RELEASES})) (i32.or (i32.eqz (local.get $hold)) (i32.eqz (i32.and (local.get $kind) (i32.const ${LOOP.KEEPS}))))) (then
+    ${ctx.plans.loopReleases ? `(if (i32.and (i32.and (i32.and (local.get $kind) ${at(KIND)}) (i32.const ${LOOP.RELEASES})) (i32.or (i32.eqz (local.get $hold)) (i32.eqz (i32.and (local.get $kind) (i32.const ${LOOP.KEEPS}))))) (then
       (if (i32.ne ${at(EPOCH)} ${g('gc_epoch')})
         (then ${put(EPOCH, g('gc_epoch'))} ${put(FROM, g('heap'))} (if (i32.gt_u ${g('heap')} ${g('ibase')}) (then ${set('ibase', g('heap'))})))
         (else (if (i32.gt_u (i32.sub ${g('heap')} ${at(FROM)}) ${at(WINDOW)}) (then (call $__loop_give (local.get $rec))))))))` : ''}
     (if (local.get $hold) (then (return (i32.const ${-8 | DUE.OPEN}))))
     (if (i32.gt_u ${g('heap')} ${at(THRESHOLD)}) (then (return (i32.const ${DUE.OPEN | DUE.WALK}))))
-    (call $__loop_next (local.get $rec)))`
+    (call $__loop_next (local.get $rec) (local.get $kind)))`
   // An open loop's end, or a return or a branch out of it: the lowest of the flag, of what the loop's releases took and of
   // the flag it found put back into the flag (through the held lowest: link reads that as no lowering); the held lowest, the
   // base and the log's floor as they were; the lowest receiver lost, the loop's and before it; and the record given back

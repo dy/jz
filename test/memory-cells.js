@@ -65,15 +65,15 @@ const SHAPES = {
 // The first name that covers a cell is its gap.
 // (an arrow whose body throws, or holds a `break` spliced in with a callee, is not spliced into the function around
 // it, plan/inline.js inlinableLambdaBody, and stays a closure: the loop that calls it compacts what the calls keep)
-const COMPACTED = new Set(['a for-of loop', 'two loops nested', 'an arrow called in a loop', 'a method of an object', 'a module binding',
-  'an arrow that throws, called in a loop', 'an arrow calling a callee that breaks, called in a loop', 'one of two arrows, called in a loop', 'an arrow that throws beside two loops nested'])
+const COMPACTED = new Set(['a for-of loop', 'a method of an object', 'a module binding',
+  'an arrow that throws, called in a loop', 'one of two arrows, called in a loop'])
 const GAPS = [
   ['level 1 releases no iteration',
     (c) => c.level === 1,
     'Level 1 runs neither the frame\'s restore nor the walk a release keeps what escaped by (optimize/config.js arenaReach, which iterationRelease needs): the loop keeps every pass. No tier of the public options is level 1.'],
   ['a loop only a compaction bounds, at the size tier',
     (c) => c.level === 'size' && COMPACTED.has(c.shape),
-    'The loop\'s own release keeps a pass of these (a loop inside the loop that carries the result, an iterator\'s loop, a method of an object literal, a module binding the pass assigns, a closure the loop calls that assigns a binding of the function through its cell), and what bounds them is the loop\'s compaction of what it keeps (optimize/loop-compact.js: 51 pages on either host). The size tier leaves it out: six kilobytes of runtime in every module that may keep memory, memory for size (optimize/config.js compact).'],
+    'The loop\'s own release keeps a pass of these (an iterator\'s loop, a method of an object literal, a module binding the pass assigns, a closure the loop calls that assigns a binding of the function through its cell), and what bounds them is the loop\'s compaction of what it keeps (optimize/loop-compact.js: 51 pages on either host). The size tier leaves it out: six kilobytes of runtime in every module that may keep memory, memory for size (optimize/config.js compact).'],
 ]
 
 const key = (c) => `${c.shape} / ${c.level} / ${c.host}`

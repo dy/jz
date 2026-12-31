@@ -759,15 +759,16 @@ test('frame effects: a key a store inserts is the receiver\'s, and a frame that 
     const body = funcWat(compile(quiet, { wat: true, ...TAPE }), 'f')
     ok(/\$__ink/.test(body) && loopSpans(body).length > 0 && !loopSpans(body).some(l => /\$__ink/.test(l)), 'a quiet loop\'s check asks the note after the loop')
   }
-  // a key short enough to live in its pointer names no memory: a call that inserts one gives its 4 KB back
+  // a key short enough to live in its pointer names no memory: a call that inserts one gives its 4 KB back,
+  // or the loop it is spliced into does (up to its slack of 2 MB between two walks, module/core/reach.js WALK_SLACK)
   const short = `const table = {}
     const tag = (i) => { const tmp = new Array(512).fill(i); const k = 'k' + i; table[k] = tmp.length + i; return table[k] }
     export function f(n) { let s = 0; for (let i = 0; i < n; i++) s += tag(i); return s }`
   for (const optimize of levels(2, 3, 'size')) {
     const { exports: m, memory } = jz(short, { optimize }), size = memory.buffer.byteLength
-    is(m.f(1000), oracle(short).f(1000), `a thousand short keys at ${optimize}`)
-    // (the JS host's memory doubles once for the table, 17 pages)
-    if (!stressed()) ok(memory.buffer.byteLength - size <= 2 << 20, `a thousand calls of 4 KB grow ${memory.buffer.byteLength - size} bytes at ${optimize}, not the 4 MB they made`)
+    is(m.f(10000), oracle(short).f(10000), `ten thousand short keys at ${optimize}`)
+    // (the JS host's memory doubles as it grows)
+    if (!stressed()) ok(memory.buffer.byteLength - size <= 8 << 20, `ten thousand calls of 4 KB grow ${memory.buffer.byteLength - size} bytes at ${optimize}, not the 40 MB they made`)
   }
 })
 
@@ -2825,5 +2826,21 @@ test('frame effects: a conversion that makes a builtin\'s text keeps nothing', (
     const size = memory.buffer.byteLength
     is([m.f(5000), m.g()], [want.f(5000), 'own'], `${made}, five thousand passes at ${optimize}`)
     if (!stressed()) is(memory.buffer.byteLength - size, 0, `${made} at ${optimize}: five thousand passes of 4 KB grow nothing`)
+  }
+})
+
+// (its garbage is the loop's around its calls to free where a call may pass it by; a loop's rounds pass nothing by)
+test('frame effects: a function that allocates on each round of its own loop gives it back, called in a loop that releases or not', () => {
+  if (stressed()) return   // (the walk's scratch grows the memory)
+  const src = `const keep = { last: null }
+    const row = (i, k) => { const a = [i, k, i + k, i * k]; if (i === -1) keep.last = a; return a }
+    const kernel = (out, n, k) => { for (let i = 0; i < n; i++) { const a = row(i, k); out[i & 63] = (out[i & 63] + a[2] + a[3]) | 0 } }
+    const sweep = (out, n) => { ${Array.from({ length: 40 }, (_, k) => `kernel(out, n, ${k})`).join('; ')} }
+    export let f = (n) => { const out = new Int32Array(64); for (let r = 0; r < 3; r++) sweep(out, n); let h = 0; for (let i = 0; i < 64; i++) h = (h * 31 + out[i]) | 0; return h }`
+  // (at the speed tier the kernel is spliced into the sweep, where nothing gives back between its copies)
+  for (const optimize of levels(2, 'size')) {
+    const { exports, memory } = jz(src, { optimize, memory: 64 }), at = memory.buffer.byteLength
+    is(exports.f(9000), oracle(src).f(9000), `forty kernels at ${optimize}`)
+    is(memory.buffer.byteLength, at, `forty kernels of 430 KB each in the memory of one at ${optimize}`)
   }
 })

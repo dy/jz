@@ -1422,9 +1422,10 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
   // calls, a disk's move between piles a fifth slower for them). The little such an arm leaves is
   // the frame's around it, the loop's or the host's to free. The host's own keep theirs (the host
   // releases by it).
-  // So is one whose places all stand where a call may pass them by (an arm, past a way out), and
-  // whose every call is a round's of a loop that gives its rounds back (`rounds`): the loop frees
-  // what a few of the calls made, where the frame was carried by all of them.
+  // So is one whose places all stand where a call may pass them by (an arm, past a way out: not what
+  // each round of a loop in it makes past the loop's own test, `eachRound`), and whose every call is a
+  // round's of a loop that gives its rounds back (`rounds`): the loop frees what a few of the calls
+  // made, where the frame was carried by all of them.
   // A loop of the function's own that gives memory back asks for no frame: open, it is the scope of the
   // flag and of its log, whatever stands around it (module/core/reach.js `__loop_open`).
   // Of the frames that may take none, all are taken for such until one is found a place: what
@@ -1433,6 +1434,8 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
   // its due in a loop of its own around the one it serves (optimize/loop-compact.js).
   const callers = new Map(), giving = new Set()
   const loopOf = (id) => { let n = up[id]; while (n >= 0 && T.op[n] !== LOOP) n = up[n]; return n >= 0 ? n : NONE }
+  // Whether an instruction stands in a loop with no arm between
+  const eachRound = (id) => { let n = up[id]; while (n >= 0 && T.op[n] !== LOOP && T.op[n] !== THEN && T.op[n] !== ELSE) n = up[n]; return n >= 0 && T.op[n] === LOOP }
   // Whether every call of a function stands in a loop that gives back its rounds, the innermost around it, or in a
   // function of which the same holds. A cycle of calls has no such loop.
   const rounds = new Map()
@@ -1481,7 +1484,7 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
         eachBody(fr.f, (id) => {
           if (has) return false
           if (notesAhead(id)) noted = true
-          else if (makesAt(fr.rec, id)) { if (spared(fr.rec, id)) { fr.spares = true; if (keptAt.get(id) === BACK) hands = true } else if (passes && guarded(fr.rec, id)) fr.spares = true; else has = true }
+          else if (makesAt(fr.rec, id)) { if (spared(fr.rec, id)) { fr.spares = true; if (keptAt.get(id) === BACK) hands = true } else if (passes && guarded(fr.rec, id) && !eachRound(id)) fr.spares = true; else has = true }
         })
         if (!has && hands && !handing.has(fr.name)) { handing.add(fr.name); tableMakes = null; fell = true }
         if (!has && (!noted || fr.spares)) continue

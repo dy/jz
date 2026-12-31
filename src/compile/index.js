@@ -167,23 +167,39 @@ function programPins() {
   ]
 }
 
-/** The program's functions called at one place and named nowhere else (no value of it, no
- *  export): watr's single-caller inliner splices such a body at its call. The emitter keeps
- *  that call the one it is: a loop it writes twice would hold two (emit/control-flow.js).
- *  A name that is also a property's, a key's or a binding's counts as named elsewhere. */
-function soleCalls(roots) {
-  const names = ctx.funcs.names, calls = new Map(), named = new Set()
-  const walk = (n) => {
+/** What the program's calls by name tell of its functions, its `roots` each a function's name (null for the module's own
+ *  code) and its body. A name that is also a property's, a key's or a binding's counts as named: a value of the function may be held.
+ *  `sole`: those called at one place and named nowhere else, no export. watr's single-caller inliner splices such a body at
+ *  its call, and the emitter keeps that call the one it is: a loop it writes twice would hold two (emit/control-flow.js).
+ *  `seldom`: the signatures of those a call of the host's enters no more often than the text says: an export the program
+ *  neither calls nor names, and a function called outside every loop and closure alone, by such or by the module's code. */
+function calledFrom(roots) {
+  const names = ctx.funcs.names, callers = new Map(), often = new Set(), named = new Set()
+  const walk = (n, from, again) => {
     if (typeof n === 'string') { if (names.has(n)) named.add(n); return }
     if (!Array.isArray(n) || n[0] == null || n[0] === 'str') return
     let i = 1
-    if (n[0] === '()' && typeof n[1] === 'string' && names.has(n[1])) { calls.set(n[1], (calls.get(n[1]) ?? 0) + 1); i = 2 }
-    for (; i < n.length; i++) walk(n[i])
+    if (n[0] === '()' && typeof n[1] === 'string' && names.has(n[1])) {
+      const known = callers.get(n[1])
+      if (known) known.push(from); else callers.set(n[1], [from])
+      if (again) often.add(n[1])
+      i = 2
+    }
+    again ||= n[0] === 'for' || n[0] === 'while' || n[0] === '=>'
+    for (; i < n.length; i++) walk(n[i], from, again)
   }
-  for (const root of roots) walk(root)
-  const sole = new Set()
-  for (const f of ctx.funcs.list) if (calls.get(f.name) === 1 && !named.has(f.name) && !isExported(f)) sole.add(f.name)
-  return sole
+  for (const [from, body] of roots) walk(body, from, false)
+  const sole = new Set(), rare = new Set(), seldom = new Set()
+  for (const f of ctx.funcs.list) if (callers.get(f.name)?.length === 1 && !named.has(f.name) && !isExported(f)) sole.add(f.name)
+  for (let grew = true; grew;) {
+    grew = false
+    for (const f of ctx.funcs.list) {
+      const by = callers.get(f.name)
+      if (rare.has(f.name) || named.has(f.name) || often.has(f.name) || (isExported(f) ? by : !by?.every(c => c === null || rare.has(c)))) continue
+      rare.add(f.name); seldom.add(f.sig); grew = true
+    }
+  }
+  return { sole, seldom }
 }
 
 /** Every pass before link: the module's sections in order, and link's inputs. */
@@ -383,7 +399,9 @@ export function assemble(ast, profiler) {
   // specialized variants with their own scopes): summarize what emission sees.
   ctx.summary = summarizeProgram()
   settleDictGlobals(ctx.summary)
-  ctx.plans.soleCalls = soleCalls([ast, ...(ctx.module.moduleInits ?? []), ...ctx.funcs.list.map(f => f.body)])
+  const { sole, seldom } = calledFrom([[null, ast], ...(ctx.module.moduleInits ?? []).map(m => [null, m]), ...ctx.funcs.list.map(f => [f.name, f.body])])
+  ctx.plans.soleCalls = sole
+  ctx.plans.seldomEntered = seldom
   // The record layouts of arrays' named properties, fixed before any site emits.
   planArrayRecords()
   // The arrays that keep their elements as raw Numbers (numeric-arrays.js), fixed before any site emits.
