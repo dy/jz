@@ -264,7 +264,7 @@ export function gateStrips(r, node, fnLocals, distinct, pointerOf, globals, fres
     const bases = d.terms.filter(t => isLocalGet(t.node) ? distinct?.has(t.node[1]) : isArr(t.node) && t.node[0] === 'global.get' && fresh?.has(t.node[1]))
     return bases.some(t => t.coeff === 1) && bases.some(t => t.coeff === -1)
   }
-  const pairs = new Map(), unequal = new Map(), meets = [], late = (s) => !!r.late?.has(s.node)
+  const pairs = new Map(), unequal = new Map(), meets = [], late = (s) => !!r.late?.has(s.node), held = (s) => !!r.held?.has(s.node)
   // Two sites of one array `k` bytes apart, in the order a pass runs them.
   const meeting = (s, st, k) => s.order < st.order ? { a: s, b: st, D: -k | 0 } : { a: st, b: s, D: k }
   // Two sites of two pointers, each pair of pointers once: `met`, how the sites meet where the two are one array; null, by no
@@ -279,6 +279,8 @@ export function gateStrips(r, node, fnLocals, distinct, pointerOf, globals, fres
     for (const s of sites) {
       if (s === st || late(s) && late(st)) continue
       const d = distance(s.addr, st.addr, byCopies)
+      // (an element held through the strips: read ahead of them all, stored past them all)
+      if (!d.terms.length && !d.k && held(s) && held(st)) continue
       // (a site of the lanes behind one past them in the pass goes ahead of it in a strip: no array of theirs is one)
       if (late(s) ? s.order < st.order : late(st) && st.order < s.order) {
         if (separate(d)) continue
@@ -295,12 +297,14 @@ export function gateStrips(r, node, fnLocals, distinct, pointerOf, globals, fres
           continue
         }
       }
-      // (one address: one element a pass, in its order, where it steps; past the lanes a store may stay in one place)
-      if (!d.terms.length && !d.k) { if ((late(s) || late(st)) && !(Math.abs(s.step) >= Math.max(s.width, st.width))) return null; continue }
+      // (one address: one element a pass, in its order, where it steps past it; one that stays, or moves by no one step, is
+      // the element of several passes)
+      const passing = Math.abs(s.step) >= Math.max(s.width, st.width)
+      if (!d.terms.length && !d.k) { if (!passing) return null; continue }
       if (separate(d)) continue
       if (s.same !== st.same && s.base && st.base && s.base !== st.base) {
         const constant = d.terms.length === 2 && d.terms.every(t => isLocalGet(t.node) && t.coeff === (t.node[1] === s.base ? 1 : t.node[1] === st.base ? -1 : 0))
-        if (d.terms.length === 2 && !d.k) continue
+        if (d.terms.length === 2 && !d.k && passing) continue
         differ(s, st, constant ? meeting(s, st, d.k) : null)
         continue
       }

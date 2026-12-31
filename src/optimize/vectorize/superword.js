@@ -2327,7 +2327,7 @@ export function tryMap(loop, fnLocals, fresh, { pure = null, consts = null, sing
   const cells = cellsOf(list, name => own.moves(name) || bl.writes.has(name), types, fresh, from, shared)
   if (cells) {
     const held = lifted({ ...own, bl: { ...bl, writes: new Set([...bl.writes, ...cells.names]) }, list: cells.list, ahead: [...ahead, ...cells.loads], past: cells.stores }, null)
-    if (held) return { ...held, newLocalDecls: [...held.newLocalDecls, ...[...cells.names].map(name => ['local', name, types.get(name)])] }
+    if (held) return { ...held, held: cells.at, newLocalDecls: [...held.newLocalDecls, ...[...cells.names].map(name => ['local', name, types.get(name)])] }
   }
   return (nest?.forks.size ? lifted(own, nest) : null) ?? lifted(own, null)
 }

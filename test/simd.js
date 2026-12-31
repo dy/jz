@@ -4211,6 +4211,28 @@ export let f = (n, at) => { const a = mk(n), v = mk(4); for (let i = 0; i < n; i
   }
 })
 
+// (u and v are one array or two, k an index each pass takes anew: a place no pass moves past, one two passes may share, one
+// moved by a step the caller gives, 0 among them)
+test('vectorize: an element read by one name and written by another is the one element of every pass that comes to it', () => {
+  const FORMS = {
+    still: 'v[i] = Math.sqrt(u[i] * u[i] + w[j] * w[j] + 1)', doubled: 'v[i] = u[i] << 1', shift: 'v[i] <<= 1', square: 'v[i] **= 2', formula: 'v[i] = u[i] * 0.5 + w[j] * w[j] + w[j] * 3', copied: 'v[i] = u[i] * 0.5 + w[j] * w[j]; w[j] = u[i]',
+    scattered: 'const h = x[j]; v[h] = u[h] * 0.5 + w[j] * w[j] + 1', masked: 'v[j & 3] = u[j & 3] * 0.5 + w[j] * w[j] + 1', halved: 'v[j >> 1] = u[j >> 1] * 0.5 + w[j] * w[j] + 1',
+    stepped: 'v[k] = u[k] * 0.5 + w[j] * w[j] + 1; k += i', 'stepped sum': 'v[k] += w[j] * w[j]; k += i' }
+  const names = Object.keys(FORMS)
+  for (const [made, T] of [['Array(99).fill(0)', 'Array'], ['new Float64Array(99)', 'Float64Array'], ['new Int32Array(99)', 'Int32Array']]) {
+    const src = `${names.map((name, f) => `const run${f} = (u, v, w, x, n, i) => { let k = 0; for (let j = 0; j < n; j++) { ${FORMS[name]} } }`).join('\n')}
+      ${names.map((name, f) => `export let f${f} = (one, n, i) => { const a = ${made}, b = ${made}, w = ${made}, x = new Int32Array(99); for (let k = 0; k < 99; k++) { a[k] = k % 7 + 1; b[k] = k % 5; w[k] = k % 3; x[k] = k * 7 % 5 }
+        if (one) run${f}(a, a, w, x, n, i); else run${f}(a, b, w, x, n, i)
+        return a.join() + '|' + b.join() + '|' + w.join() }`).join('\n')}`
+    const want = oracle(src)
+    for (const optimize of levels(2, 'speed')) {
+      const got = run(src, { optimize })
+      for (const [f, name] of names.entries()) for (const one of [0, 1]) for (const n of [1, 4, 17, 33]) for (const i of [0, 1, 2])
+        is(got['f' + f](one, n, i), want['f' + f](one, n, i), `${name}, ${T}, ${one ? 'one array' : 'two'}, ${n} passes, i ${i}, at ${optimize}`)
+    }
+  }
+})
+
 test('vectorize: Math.max reduction propagates a NaN element through the canon merge', () => {
   const src = `
     export const main = () => {
