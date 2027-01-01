@@ -3961,7 +3961,8 @@ Every unmerged head of the lane is in tools/own/branches-2026-12-23.bundle (15 h
           mapped   open, on lists: a list made by `map` read as it was made (156). Costs bench/callback 2.44 times the operators: the owner's word.
           members  landed after hooks: a class and the classes behind it make one object; private names of a class its own; a literal's member by its slot. Left: 142, 143.
           keyed    landed after members: a class's member under a key of the run is the one its name gives; what a delete takes. Left: 185, 188, 189.
-          solve2   open, on keyed: a round of the summary's solver walks the scopes whose facts moved, and a spread's layout no longer runs it again.
+          bools    landed after keyed: a Boolean copied from a name that later holds a number is the Boolean (195).
+          solve2   open, on main: a round of the summary's solver walks the scopes whose facts moved, and a spread's layout no longer runs it again.
           sod      open, on main: the libsodium work, thirteen commits: words, pairs of words, calls that fold, functions that run once.
           seek, conj   open: the searches as one walk; the one form of a loop's test. Each to land on its own.
           tell     dropped: src/optimize/quiet-receivers.js of the other lane is the same rule, further along.

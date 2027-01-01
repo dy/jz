@@ -13045,6 +13045,18 @@ Five commits on `d1586fb82`, up to `fd138daa2` (src/compile/plan/keyed-members.j
 
 Checks: landing check 53107345689 six of six; each commit by itself 53107329366, five of five; of the same code before it was cut the armed core, the generated and the hosted suites 53082035262, nineteen of nineteen, the grids 53081961685 and the listings 53081998695.
 
+## The bools landing: a Boolean copied from a name that later holds a number is the Boolean (Friday 1 January 2027)
+
+One commit on `161ed9ea9`, `dcbec60f9` (src/compile/emit/dispatch.js; test/booleans.js).
+
+**The fault** (195, silent, at every level). `let b = c > 3; let x = b; for (…) b = i; return x` answered false. A name that holds a Boolean beside numbers keeps it as its atom, in a double; a name of Booleans alone holds the raw word since `bc1dbb531` (the loop bounds' landing of 31 December), and the copy took ToInt32 of the atom, which is 0. An assignment, a choice, `||`, a captured cell and a function's result did the same. Main alone had it, for a day: 1.0.3 and 1.0.4 answer rightly. Random programs asked beside Node found it.
+
+**The cure.** The one place where a store into a binding lands (`boolCarrier`) asks the binding's own kind: one of Booleans alone takes a value that no kind calls a Boolean by its truth.
+
+**How it was asked.** 13,824 programs, a name or a parameter given one of twelve kinds of value, read in eighteen ways, then given one of eight others in a loop, a block, an arm or an inner function: none wrong at the levels 0 and 2, where main had 80 wrong at level 0. Of the 115 bench programs two move: 14 bytes fewer at speed, none at size.
+
+Checks: landing check 53120436940, six of six.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
