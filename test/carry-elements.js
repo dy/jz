@@ -67,8 +67,9 @@ test('carried elements: the next pass reads the stored element from a local', ()
   // (the loop as written on both sides: a round would hold each load four times over)
   const carried = funcWat(compile(src, { optimize: { level: 'speed', watr: false, unrollRounds: false }, wat: true }), 'f')
   const reloaded = funcWat(compile(src, { optimize: { ...CARRY_OFF, watr: false, unrollRounds: false }, wat: true }), 'f')
-  ok(/\(local \$[^\s)]*ce\d+_v i32\)/.test(carried), 'the carried element is an i32 local')
   is(loads(carried), loads(reloaded) - 1, 'the loop no longer loads v[k]')
+  const converts = (w) => (loopText(w).match(/\((f64\.convert_i32|i32\.trunc)/g) || []).length
+  is(converts(carried), converts(reloaded), 'the carried element is a word: nothing in the loop converts it')
 })
 
 // Declines, each against the host: a store the program cannot prove in bounds
