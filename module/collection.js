@@ -3460,9 +3460,10 @@ export default (ctx) => {
       setLinkDemand('typedProperties')
     }
     // an accessor lives in its `x__get` / `x__set` slot (jzify/classes.js):
-    // `'x' in o` holds through either; a computed key that happens to name an
-    // accessor is a documented miss
-    if (name !== null && !(key.place > 2) && ctx.transform.accessorNames?.has(name) && (objType == null || objType === VAL.OBJECT || objType === VAL.CLOSURE))
+    // `'x' in o` holds through either (a class over a builtin installs one
+    // beside its storage, as core.js accessorRead has it)
+    if (name !== null && !(key.place > 2) && ctx.transform.accessorNames?.has(name) &&
+      (objType == null || objType === VAL.OBJECT || objType === VAL.CLOSURE || ctx.transform.dynamicAccessorNames?.has(name)))
       return beside(3, recv => typed(['i32.or', asI32(ctx.core.emit['in'](['str', name + ACCESSOR_GET], recv, own)), asI32(ctx.core.emit['in'](['str', name + ACCESSOR_SET], recv, own))], 'i32'))
 
     // A precise, closed OBJECT schema answers membership without reading a

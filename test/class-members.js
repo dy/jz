@@ -868,6 +868,10 @@ test('classes: a class\'s prototype is not replaced', () => agrees([
   ['at the top', `class A { m() { return 1 } }; let r = 'no'; try { A.prototype = { m() { return 2 } } } catch (e) { r = e.name }; export let f = () => r + new A().m()`],
   ['an ordinary function\'s is', `function A() {}; export let f = () => { A.prototype = { k: 3 }; return new A().k }`],
 ]))
+test('classes: an accessor of a class over a collection is in its instance', () => agrees([
+  ['a Map', `class M extends Map { get w() { return this.size * 2 } set z(x) {} put(k) { this.set(k, 1); return this } }; export let f = () => { const m = new M(); return ['w' in m, 'z' in m, 'put' in m, 'size' in m, 'q' in m].join() }`],
+  ['a Set, asked through a parameter', `class M extends Set { get w() { return this.size * 2 } }; const has = (o) => 'w' in o; export let f = () => [has(new M()), has(new Set()), has({ w: 1 }), has({})].join()`],
+]))
 test('classes: a class keeps its name', () => agrees([
   ['its own, by an instance and in a list', `class A { n() { return this.constructor.name } } class B extends A {}; const L = [A, B]; export let f = () => A.name + new B().n() + L.map(c => c.name).join()`],
   ['a name of its own giving', `class A { static name = 'zz' } class B { static name() { return 'yy' } }; export let f = () => A.name + B.name()`],

@@ -121,6 +121,7 @@
 - A static method replaced on its class through a parameter (`put(B, g)`) or under a key of the run is the one a class deriving it calls: it was refused.
 - `o[k] ||= v`, `&&=` and `??=` under a key only the run knows store to the object they read, where its getter gives the name `o` another.
 - A store under a key only the run knows to a literal's getter that has no setter throws a TypeError, as it does by its name: it was dropped.
+- `'w' in m` is true of a getter or a setter `w` of a class over `Map` or `Set`.
 - `warnings` names the expression that has a program compiled with its prototypes as objects, slower and several times larger, and what to write instead (`open-model`).
 - `arguments` in a getter or a setter is that call's own; it was the enclosing function's. `{ arguments }` and `{ [arguments[0]]: 1 }` compile.
 - What a getter, a setter or a generator of an object literal stores to its `this` is no field of the class whose constructor makes the literal, and its `super` is not that class's base.
