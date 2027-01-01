@@ -174,6 +174,14 @@ const pow2 = (k) => k !== 0 && (k & (k - 1)) === 0
 const log2 = (k) => 31 - Math.clz32(k)
 // (a mask keeping every bit a shift right by k leaves)
 const keeps = (k, m) => { const low = (-1 >>> (k & 31)) | 0; return (m & low) === low }
+// (a mask clearing only bits a shift by k drops, on its way left, right and right with the sign)
+const DROPS = {
+  'i32.shl': (m, k) => m << (k & 31) === -1 << (k & 31),
+  'i32.shr_u': (m, k) => m >>> (k & 31) === -1 >>> (k & 31),
+  'i32.shr_s': (m, k) => m >> (k & 31) === -1,
+}
+// (two counts that make one turn of a word)
+const turn = (a, b) => (a & 31) + (b & 31) === 32
 // (an operand duplicated by a row: a local's read or a constant)
 const cheapF64 = (x) => (x[0] === 'local.get' && typeof x[1] === 'string') || (x[0] === 'f64.const' && typeof x[1] === 'number')
 const extend = (x) => (x[0] === 'i64.extend_i32_u' || x[0] === 'i64.extend_i32_s') && x.length === 2
@@ -251,6 +259,30 @@ const ROWS = [
   rule('extended-halfword', EXACT, ['i32.extend16_s', ['i32.load16_u', '?*m']], ['i32.load16_s', '?*m']),
   rule('extended-byte', EXACT, ['i32.extend8_s', ['i32.load8_u', '?*m']], ['i32.load8_s', '?*m']),
 ]
+// A shift drops the bits a mask cleared for it (`(x & 63) << 26`, `(x & -64) >>> 6`, a rotate that masks each half)
+// and takes its count modulo 32 (`1 << (i & 31)`, a set of bits; `x >>> (32 - (n & 31))`, the other half of a rotate).
+const MASKED = Object.entries(DROPS).flatMap(([op, drops]) => [
+  rule(`${op.slice(4)}-of-mask`, EXACT, [op, ['i32.and', '?x', ['i32.const', '?m']], ['i32.const', '?k']], [op, '?x', ['i32.const', '?k']], (x, m, k) => drops(m, k)),
+  rule(`${op.slice(4)}-of-mask-left`, EXACT, [op, ['i32.and', ['i32.const', '?m'], '?x'], ['i32.const', '?k']], [op, '?x', ['i32.const', '?k']], (m, x, k) => drops(m, k)),
+  rule(`${op.slice(4)}-by-mask`, EXACT, [op, '?x', ['i32.and', '?n', ['i32.const', '?m']]], [op, '?x', '?n'], (x, n, m) => (m & 31) === 31),
+  rule(`${op.slice(4)}-by-mask-left`, EXACT, [op, '?x', ['i32.and', ['i32.const', '?m'], '?n']], [op, '?x', '?n'], (x, m, n) => (m & 31) === 31),
+  rule(`${op.slice(4)}-by-rest-of-mask`, EXACT, [op, '?x', ['i32.sub', '?w', ['i32.and', '?n', ['i32.const', '?m']]]], [op, '?x', ['i32.sub', '?w', '?n']], (x, w, n, m) => (m & 31) === 31),
+  rule(`${op.slice(4)}-by-rest-of-mask-left`, EXACT, [op, '?x', ['i32.sub', '?w', ['i32.and', ['i32.const', '?m'], '?n']]], [op, '?x', ['i32.sub', '?w', '?n']], (x, w, m, n) => (m & 31) === 31),
+])
+// The two halves of one word shifted past each other are a rotate. By literals, joined by any operator of disjoint bits;
+// by a count of the run (`x << n | x >>> 32 - n`, `x >>> n | x << (-n & 31)`), joined by `or` alone, since at 0 each
+// half is the whole word. Each local is read twice, the first time maybe with the write ahead of it folded in.
+const first = (x, t) => [[x, ['local.get', t]], [x, ['local.tee', t, '?']]]
+const writes = (n, t) => Array.isArray(n) && ((n[0] === 'local.tee' || n[0] === 'local.set') && n[1] === t || n.some(c => writes(c, t)))
+const how = (x) => x[1][0].slice(6)
+const ROTATES = [['i32.shl', 'i32.shr_u', 'i32.rotl'], ['i32.shr_u', 'i32.shl', 'i32.rotr']].flatMap(([there, back, turned]) => first('?x', '?t').flatMap(x => [
+  ...['or', 'xor', 'add'].map(op =>
+    rule(`${turned.slice(4)}-${op}-${how(x)}`, EXACT, [`i32.${op}`, [there, x, ['i32.const', '?a']], [back, ['local.get', '?t'], ['i32.const', '?b']]], [turned, '?x', ['i32.const', '?a']], (x, t, a, u, b) => t === u && turn(a, b))),
+  ...first('?n', '?m').flatMap(n => [
+    rule(`${turned.slice(4)}-by-${how(x)}-${how(n)}`, EXACT, ['i32.or', [there, x, n], [back, ['local.get', '?t'], ['i32.sub', ['i32.const', '?w'], ['local.get', '?m']]]], [turned, '?x', '?n'], (x, t, n, m, u, w, v) => t === u && m === v && (w & 31) === 0 && !writes(n, t)),
+    rule(`${turned.slice(4)}-by-right-${how(x)}-${how(n)}`, EXACT, ['i32.or', [back, x, ['i32.sub', ['i32.const', '?w'], n]], [there, ['local.get', '?t'], ['local.get', '?m']]], [turned, '?x', '?n'], (x, t, w, n, m, u, v) => t === u && m === v && (w & 31) === 0 && !writes(n, t)),
+  ]),
+]))
 // What the heap licenses: a slot jz reads lies inside memory.
 const SLOTS = [
   // the low word of an eight-byte slot is the word at its address (little-endian);
@@ -271,11 +303,11 @@ const TAGS = [
 ]
 
 /** Every row, for the checker. */
-export const TABLE = [...ROWS, ...SLOTS, ...TAGS]
+export const TABLE = [...ROWS, ...MASKED, ...ROTATES, ...SLOTS, ...TAGS]
 const named = (...names) => ROWS.filter(r => names.includes(r[0]))
 const slot = (name) => SLOTS.find(r => r[0] === name)
 /** fusedRewrite's walk, at every node. */
-export const WALK = rulesOf([...named('or-zero', 'or-zero-left', 'and-after-shr_u', 'and-after-shr_u-left', 'mul-pow2-left', 'mul-pow2',
+export const WALK = rulesOf([...MASKED, ...named('or-zero', 'or-zero-left', 'and-after-shr_u', 'and-after-shr_u-left', 'mul-pow2-left', 'mul-pow2',
   'add-shl-assoc', 'add-const-assoc', 'add-const-assoc-2', 'add-const-assoc-3', 'add-const-assoc-4', 'shl-zero', 'shl-const', 'shl-shl', 'shl-add', 'shl-add-left',
   'convert-const', 'convert-const-u', 'mul-two', 'mul-two-right', 'wrap-or-extend', 'wrap-or-extend-right', 'signed-halfword', 'signed-byte', 'extended-halfword', 'extended-byte'), slot('wrap-box-load')])
 /** The walk outside the runtime's own tag-test bodies. */
@@ -285,8 +317,9 @@ export const WORDS = rulesOf(named('trunc-convert', 'trunc-convert-u', 'convert-
 /** foldWrappedWords after watr alone, over what its propagation set together: a one beside an operator (ahead
  *  of watr the fold leaves a literal spelled as the source spelled it, which watr's pool of constants counts
  *  apart from its own), and a load under a cast (a pointer read once, its load carried into the one read:
- *  V8 loads a float and moves its bits where the integer load is one instruction). */
-export const LATE = rulesOf([...named('mul-one', 'mul-one-left', 'div-one', 'bits-of-load', 'float-of-load', 'bits-of-float'), slot('wrap-load')])
+ *  V8 loads a float and moves its bits where the integer load is one instruction). And the rotates, the mask of a
+ *  half that a name held gone first: a lane has shifts and no rotate, so the vectorizer reads the two halves. */
+export const LATE = rulesOf([...MASKED, ...ROTATES, ...named('mul-one', 'mul-one-left', 'div-one', 'bits-of-load', 'float-of-load', 'bits-of-float'), slot('wrap-load')])
 /** joinReads (optimize/byte-reads.js), after watr: the sign of a read it joined. */
 export const SIGNS = rulesOf(named('signed-halfword', 'signed-byte', 'extended-halfword', 'extended-byte'))
 /** foldLoadCasts, a cast of a value at a time. */
