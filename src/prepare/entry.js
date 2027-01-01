@@ -32,7 +32,7 @@
  * @module prepare
  */
 
-import { ctx, emitArity, PTR } from '../ctx.js'
+import { ctx, emitArity, mapInits, PTR } from '../ctx.js'
 import { INTRINSIC_VARIADIC } from '../builtin-signatures.js'
 import { TIMER_NAMES, includeForCallableValue, includeForTimerRuntime, includeModule } from '../autoload.js'
 import { T, MUTATE_OPS } from '../ast.js'
@@ -180,7 +180,7 @@ const wrapBuiltinValues = (ast) => {
     return n
   }
   ast = visit(ast)
-  if (ctx.module.moduleInits) for (let i = 0; i < ctx.module.moduleInits.length; i++) ctx.module.moduleInits[i] = visit(ctx.module.moduleInits[i])
+  mapInits((init) => visit(init))
   for (const f of sourceFuncs) {
     if (f.body) f.body = visit(f.body, false, f.name)
     if (f.defaults) for (const name of Object.keys(f.defaults)) f.defaults[name] = visit(f.defaults[name], false, f.name)

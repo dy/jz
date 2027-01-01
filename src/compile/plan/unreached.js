@@ -16,10 +16,13 @@
  * The compiler's own modules (`jz:…`, sig.std) stand as they are: the summary follows some of them by what they answer
  * and walks no body of theirs (an iterator's record, summary/index.js `iterSite`).
  *
+ * What a class holds for one that derives it as a value (ast.js `MAKE`, `ALL`) is read there to be called: held where
+ * nothing calls it, it is no store of the program's.
+ *
  * @module compile/plan/unreached
  */
 import { ctx } from '../../ctx.js'
-import { BIND, CLASS_T, collectAllBoundNames, trapBody, trapValue } from '../../ast.js'
+import { ALL, BIND, CLASS_T, collectAllBoundNames, MAKE, trapBody, trapValue } from '../../ast.js'
 import { findFreeVars } from '../analyze-scans.js'
 import { invalidateRewrittenBody, setFuncBody } from '../analyze/body-facts.js'
 
@@ -36,8 +39,8 @@ const trapOf = (arrow, f, declared) => {
   return trap
 }
 
-/** Empty every function and closure the summary never reached. Returns whether any was. */
-export const dropUnreached = () => {
+/** Empty every function and closure the summary never reached, `ast`'s own among them. Returns whether any was. */
+export const dropUnreached = (ast) => {
   const { summary } = ctx
   if (!summary?.unreached) return false
   let changed = false
@@ -47,11 +50,14 @@ export const dropUnreached = () => {
     if (params[0] === '=' && typeof params[1] === 'string') { params[2] = UNDEF(); return }
     for (let i = 1; i < params.length; i++) undefault(params[i])
   }
+  const uncalled = (st) => st[0] === '=' && isArr(st[1]) && st[1][0] === '.' && (st[1][2] === MAKE || st[1][2] === ALL) &&
+    summary.unreached(isArr(st[2]) ? summary.closureIdOfBody(st[2][2]) : st[2])
   const walk = (n, f) => {
     let any = false
     for (let i = 1; i < n.length; i++) {
       const c = n[i]
       if (!isArr(c) || c[0] === 'str') continue
+      if (n[0] === ';' && uncalled(c)) { n.splice(i--, 1); any = true; continue }
       if (c[0] === '=>') {
         const id = isTrap(c[2]) ? undefined : summary.closureIdOfBody(c[2])
         if (id !== undefined && summary.unreached(id)) { c[2] = trapOf(c, f, namesOf(f)); undefault(c[1]); any = true; continue }
@@ -61,7 +67,7 @@ export const dropUnreached = () => {
     return any
   }
   let named = null, names = null
-  const namesOf = (f) => named === f ? names : (named = f, names = collectAllBoundNames(f.body, new Set(f.sig?.params?.map(p => p.name))))
+  const namesOf = (f) => named === f ? names : (named = f, names = new Set([...collectAllBoundNames(f.body, new Set(f.sig?.params?.map(p => p.name)))].filter(n => !ctx.scope.globals.has(n))))
   for (const f of ctx.funcs.list) {
     if (!f.body || f.raw || isTrap(f.body)) continue
     if (summary.unreached(f.name) && !(f.name.endsWith(CONSTRUCTOR) && summary.reaches(f.name + BIND))) {
@@ -76,5 +82,6 @@ export const dropUnreached = () => {
     if (held[1] !== f.body) setFuncBody(f, held[1])
     else invalidateRewrittenBody(f.body)
   }
+  for (const body of [ast, ...(ctx.module.moduleInits ?? [])]) if (isArr(body) && !body.std && walk([null, body], { name: '', body })) changed = true
   return changed
 }

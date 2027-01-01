@@ -40,7 +40,7 @@ export function assertOwnBody(arrow, byBody) {
 /** What the plan emptied as reached by nothing (compile/plan/unreached.js) no later `summary` of the program reaches: a pass
  *  that writes a call of it wrote one the summary before had not followed. (A call on an object of several shapes joins
  *  what a read of the member answers: that walks a method's binder, which nothing calls, and not the closure it makes.) */
-export function assertEmptied(summary, funcs) {
+export function assertEmptied(summary, funcs, inits) {
   const closures = (n, name) => {
     if (n[0] === 'str') return
     if (n[0] === '=>' && trapValue(n[2]) !== undefined && summary.reaches(summary.closureIdOfBody(n[2]))) throw new Error(`[plan verify] a closure of ${name} was emptied, and runs`)
@@ -51,6 +51,7 @@ export function assertEmptied(summary, funcs) {
     if (trapValue(f.body) !== undefined && !f.name.endsWith(BIND) && summary.reaches(f.name)) throw new Error(`[plan verify] ${f.name} was emptied, and runs`)
     closures(f.body, f.name)
   }
+  for (const n of inits) if (Array.isArray(n)) closures(n, "a module's own statements")
 }
 
 /** The first id JSON.parse gives a layout it meets is past every layout the module names. */

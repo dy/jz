@@ -160,7 +160,7 @@ export default function plan(ast, profiler, summarize) {
     // holds null or a truth value for good is that literal where it is read.
     () => {
       t('dropAbsentCalls', dropAbsentCalls)
-      const dropped = sweep('dropUnreached', dropUnreached)
+      const dropped = sweep('dropUnreached', () => dropUnreached(ast))
       if (sweep('holdAtoms', () => holdAtoms(ast)) || dropped) look()
     },
     // A class used for different things: a copy for each use, whose slots and results have one kind. A copy's own places
@@ -171,7 +171,7 @@ export default function plan(ast, profiler, summarize) {
       for (; round < 8 && sweep('copyMakers', () => copyMakers(ast)); round++) look()
       if (round === 0) return
       if (sweep('joinCopies', () => joinCopies(ast))) look()
-      if (sweep('dropUnreached', dropUnreached)) look()
+      if (sweep('dropUnreached', () => dropUnreached(ast))) look()
     },
     () => t('seedBigints', () => seedBigints(ast)),
     // The module globals' kinds are the summary's, whole-program from the start:

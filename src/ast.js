@@ -77,6 +77,9 @@ export const BIND = CLASS_T + 'bind'
 /** What a class's factory is handed to put the members of the class `new` names on the instance (jzify/classes.js
  *  lowerClosures): a call of it runs none of the program's code. */
 export const HAND = CLASS_T + 'hand'
+/** The two functions of a class another may derive, and the hidden statics that hold them for one deriving it as a value
+ *  (jzify/classes.js lowerClosures): what makes an instance, and what puts the class's members on one. */
+export const MAKE = CLASS_T + 'make', ALL = CLASS_T + 'all'
 // A class instance's literal carries its class as a property named with the
 // class namespace (`{ x, y, [BRAND + id]: undefined }`): every pass sees one
 // more static property, and the schema registry takes it as the salt that

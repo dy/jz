@@ -83,7 +83,7 @@
 
 import { argList, copyLoc, COMPARE_OPS, MUTATE_OPS, TYPEOF, typeofPredicate, walkAst, extractParams, classifyParam, PARAM_NAME, isBlockBody } from '../ast.js'
 import { isNamedCallee } from '../autoload.js'
-import { ctx } from '../ctx.js'
+import { ctx, mapInits } from '../ctx.js'
 import { int32, numBinOp } from '../static.js'
 import { MATH_KERNEL, powFold } from './math-kernel.js'
 import * as bn from '../bignum.js'
@@ -986,8 +986,7 @@ export function preEval(ast) {
   census(ast, true)
   const state = { rationalOn, funcByName, consts, written, folded: new Map(), evaluating: new Set() }
   for (const f of ctx.funcs.list) f.body = foldFunctionBody(f.body, state)
-  for (let i = 0; i < ctx.module.moduleInits.length; i++)
-    ctx.module.moduleInits[i] = foldBlockLike(ctx.module.moduleInits[i], new Map(), state)
+  mapInits((init) => foldBlockLike(init, new Map(), state))
   if (ast == null) return ast
   return foldBlockLike(ast, new Map(), state)
 }

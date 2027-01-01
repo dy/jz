@@ -7,7 +7,7 @@
  * @module jzify/classes
  */
 
-import { BUILTIN_MEMBER, CLASS_OF, extractParams, objectLiteralEntries, blockStmts, stmtList, refsName, REFS_IN_EXPR, ACCESSOR_GET, ACCESSOR_SET, BIND, MUTATE_OPS, BRAND, CLASS_T, STATIC_BASE, T, isPrivate, withLoc, cloneNode, collectParamNames, collectAllBoundNames, overKey, ownsReceiver } from '../src/ast.js'
+import { BUILTIN_MEMBER, CLASS_OF, extractParams, objectLiteralEntries, blockStmts, stmtList, refsName, REFS_IN_EXPR, ACCESSOR_GET, ACCESSOR_SET, BIND, MUTATE_OPS, BRAND, CLASS_T, STATIC_BASE, T, isPrivate, withLoc, cloneNode, collectParamNames, collectAllBoundNames, overKey, ownsReceiver, MAKE, ALL } from '../src/ast.js'
 import { keyName } from '../src/function.js'
 import { ctx, err, here, warn } from '../src/ctx.js'
 import { usesArguments } from './arguments.js'
@@ -603,9 +603,6 @@ const receiverFn = (self, kind, params, body) => {
     : kind === 'async' ? ['async', ['=>', ['()', sl], body]] : ['=>', ['()', sl], body])
 }
 const INIT = CLASS_T + 'init'
-// The two functions of a class another may derive (lowerClosures): one makes an instance and is handed what puts the
-// members of the class `new` names on it, the other puts the class's own there.
-const MAKE = CLASS_T + 'make', ALL = CLASS_T + 'all'
 /** The two as hidden statics of the class, for one that derives it as a value (`count`: the parameters `make` hands on;
  *  a function of more than a closure carries is read as one of their list). */
 const heldMakers = (cls, make, all, count) => {

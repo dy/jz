@@ -161,6 +161,16 @@ export const scopeKey = name => ctx.scope.chain[name] ?? ctx.scope.root[name]
  *  other key). */
 export const modKey = mod => '@' + mod
 export const modOf = key => typeof key === 'string' && key.startsWith('@') ? key.slice(1) : null
+
+/** Rewrites the statements of each module beside the entry's (`std`: one of jz's own). */
+export const mapInits = (rewrite) => {
+  const inits = ctx.module.moduleInits
+  for (let i = 0; i < inits.length; i++) {
+    const { std } = inits[i]
+    inits[i] = rewrite(inits[i])
+    if (std) inits[i].std = true
+  }
+}
 /** The root scope over `globals` (builtin name → the module that serves it). */
 const rootScope = globals => {
   const root = Object.create(null)

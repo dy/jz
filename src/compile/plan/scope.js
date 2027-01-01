@@ -19,7 +19,7 @@
  * @module compile/plan/scope
  */
 
-import { ctx, declGlobal } from '../../ctx.js'
+import { ctx, declGlobal, mapInits } from '../../ctx.js'
 import { createFunction, frameRoots } from '../../function.js'
 import { ASSIGN_OPS, MUTATE_OPS, STATIC_BASE, T, copyNode, withLoc, I32_MIN, I32_MAX, ACCESSOR_GET, ACCESSOR_SET, BIND, extractParams, classifyParam, PARAM_KIND, PARAM_NAME, collectParamNames, walkAst, isBlockBody, argList, lazyWrite, callNode, siteArgs, isSpread, some } from '../../ast.js'
 import { VAL, updateGlobalRep, repOfGlobal } from '../../reps.js'
@@ -541,9 +541,7 @@ export const flattenFuncNamespaces = (ast, propMap = null) => {
   }
   // The defining `f.prop = …` writes live in moduleInits for bundled programs —
   // rewrite them too, or reads would resolve to an unwritten global.
-  if (ctx.module.moduleInits)
-    for (let i = 0; i < ctx.module.moduleInits.length; i++)
-      ctx.module.moduleInits[i] = rewrite(ctx.module.moduleInits[i])
+  mapInits(rewrite)
   return true
 }
 

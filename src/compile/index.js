@@ -293,7 +293,7 @@ export function assemble(ast, profiler) {
       constString: (name) => ctx.scope.constStrs?.get(name) ?? null,   // the text a constant holds
     })
     if (summary) numericEntries = summary.numericEntries
-    if (DBG_INVARIANTS && summary) assertEmptied(summary, ctx.funcs.list)
+    if (DBG_INVARIANTS && summary) assertEmptied(summary, ctx.funcs.list, [ast, ...(ctx.module.moduleInits ?? [])])
     return summary && Object.assign(summary, { losses, opens })
   }
   let built = null

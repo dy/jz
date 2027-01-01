@@ -4,7 +4,7 @@
 // its body, whatever way it is run.
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
-import { jz, compile, oracle, wat } from './util.js'
+import { funcWat, jz, compile, oracle, wat } from './util.js'
 import { levels, onKernel } from './_matrix.js'
 
 const LEVELS = levels(0, 1, 2, 3, 'speed', 'size')
@@ -28,6 +28,29 @@ test('unreached: a function nothing runs leaves nothing of its text', () => {
   for (const [name, src] of Object.entries(rows)) for (const optimize of LEVELS) {
     is(jz(src, { optimize }).exports.f(3), oracle(src).f(3), `${name}, O${optimize}`)
     if (!onKernel()) ok(!compile(src, { optimize, wat: true }).includes('only-here'), `${name}, O${optimize}: none of its text`)
+  }
+})
+
+// A module's own statements are no function's, and what a class holds for one that derives it as a value (jzify/classes.js) is
+// read by such a class alone, to be called.
+test('unreached: what the statements of a module make, and what a class holds for one deriving it as a value', () => {
+  const made = "const t = [(x) => x, (s) => s.split('-').map((c) => c + 1).join('/')]\nexport const n = t.length", use = 'export const f = (x) => n + x'
+  const failed = `const Chosen = globalThis.DOMException
+    class Failed extends (Chosen || Error) { constructor(m) { super(m); this.at = 1 } }
+    export const f = (x) => { try { if (x > 2) throw new Failed('a' + x) } catch (e) { return e.message + e.at } return g(x) }\n`
+  const alone = failed + 'const g = (x) => x', held = `${failed}
+    class B { constructor(x) { this.x = [x, 1].length } get() { return this.x } }
+    class D extends B { constructor(x) { super(x); this.k = 1 } get() { return super.get() + this.k } }
+    const all = [B, D], g = (x) => new all[x & 1](x).get()`
+  const stores = (src, optimize) => (funcWat(compile(src, { optimize, wat: true }), '__start').match(/call \$__dyn_set\b/g) ?? []).length
+  for (const optimize of levels(0, 2)) {
+    for (const [name, src, modules] of [["the program's", `${made}\n${use}`, {}], ["another module's", `import { n } from './g.js'\n${use}`, { './g.js': made }]]) {
+      is(jz(src, { optimize, modules }).exports.f(3), 5, `${name}, O${optimize}`)
+      if (!onKernel()) ok(!compile(src, { optimize, modules, wat: true }).includes('$__alloc'), `${name}, O${optimize}: nothing that allocates`)
+    }
+    const { f } = jz(held, { optimize }).exports
+    for (const x of [1, 2, 3]) is(f(x), oracle(held).f(x), `held, O${optimize}: ${x}`)
+    if (!onKernel()) is(stores(held, optimize), stores(alone, optimize), `O${optimize}: neither class holds its makers`)
   }
 })
 

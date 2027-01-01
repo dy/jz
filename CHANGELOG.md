@@ -164,6 +164,7 @@
 - A call through a member that holds a function, `f.call(recv(), …)` or a destructuring assignment, written as another call's only argument, is that one argument: `use(api.g(3, 2))` handed `use` the receiver.
 - A destructuring assignment used as a value in an arrow's expression body compiles: `(x) => ([p, q] = [x, x + 1]).length`.
 - A class hierarchy nothing holds as a value compiles to direct calls: a base with a static and one derived class is 18 functions and 5,371 bytes at level 2, where it was 99 and 28,349.
+- A function a module's own statements make and nothing calls, in a list or on a record, takes no bytes, nor what it alone would have run.
 - `Number(s)`, `parseFloat(s)` and `JSON.parse(s)` read a decimal of up to 19 significant digits as the nearest double: `Number("9007199254740995.0")` was 9007199254740994. A longer one stays within one ulp.
 - `Number("0x…")`, `"0o…"` and `"0b…"` are rounded once: `Number("0x324011267255697400")` was 926953717051010000000.
 - `toExponential()` with no argument writes the shortest digits at a power of two: `(2 ** 132).toExponential()` was 5.4445178707350154e+39.

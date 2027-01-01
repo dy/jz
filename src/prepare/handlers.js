@@ -3519,6 +3519,7 @@ function prepareModule(specifier, source) {
   // Collect sub-module init code (variable initializations) for __start
   if (moduleInit) {
     if (!ctx.module.moduleInits) ctx.module.moduleInits = []
+    if (ctx.module.inStd) moduleInit.std = true
     ctx.module.moduleInits.push(moduleInit)
     recordModuleInitFacts(moduleInit)
   }
