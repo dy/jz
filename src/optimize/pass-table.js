@@ -99,7 +99,7 @@ export const PASSES = [
   P('pureFuncMap', 'module', 'runtime', '+vectorizeLaneLocal', { makes: 'pureFuncMap', why: 'the pure functions the lane lift may inline, as clean scalar bodies' }),
   P('inlinePureFns', 'module', 'runtime', '+vectorizeLaneLocal +inlinePureFns', { takes: 'pureFuncMap', why: 'the vectorizer sees the callee arithmetic' }),
   P('dvArmFns', 'module', 'program', '', { takes: 'constFnArrays', makes: 'dvArmFns', why: 'a function pass cannot see its siblings' }),
-  P('optimizeFuncs', 'module', 'runtime', '', { makes: 'effects vectorized loopVerdicts', why: 'each function by the func entries below, what each call does known; a kept function\'s lift handed back with it' }),
+  P('optimizeFuncs', 'module', 'runtime', '', { makes: 'effects wordCalls vectorized loopVerdicts', why: 'each function by the func entries below, what each call does known; a kept function\'s lift handed back with it' }),
   // -- each function --------------------------------------------------------------------------------------
   P('holdWordNumbers', 'func', 'kind', 'fusedRewrite', { first: true, reads: 'wordOf', why: 'a word local only float code reads holds its number', drops: 'irange' }),
   P('promoteCells', 'func', 'heap', 'promoteCells', {
@@ -165,6 +165,7 @@ export const PASSES = [
   P('propagateConstants', 'func', 'layout', 'propagateConstants', {
     after: [['forwardStores', 'the temporaries its forwarded loads read'], ['specializeLoops', 'each copy\'s own'], ['narrowInts', 'the constants of the integer registers']] }),
   P('settledTests', 'func', 'layout', 'settledTests', { after: [['combineGuards', 'over the guards every pass above left'], ['specializeLoops', 'the same']], takes: 'effects' }),
+  P('joinWordPairs', 'func', 'runtime', 'intNarrow', { after: [['settledTests', 'the words as the passes above left them']], takes: 'effects wordCalls', drops: 'irange unsigned mem' }),
   P('keepLocations', 'func', 'heap', '+keepLocations', {
     after: [['vectorizeLaneLocal', 'the lifts read a loop\'s accesses as written'], ['specializeLoops', 'each copy keeps its own'], ['reuseLoads', 'a load an earlier one read is gone first']],
     takes: 'freshTypedGlobals shared', reads: 'mem', lost: 'mem', why: 'the loops as the loop passes leave them, the allocations they read still told apart' }),

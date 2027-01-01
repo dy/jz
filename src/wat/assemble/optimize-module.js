@@ -32,6 +32,7 @@ import { insertLoopCompacts } from '../../optimize/loop-compact.js'
 import { quietOptimizedLoops } from '../../optimize/quiet-loops.js'
 import { stageMemo } from '../../optimize/stage-memo.js'
 import { outlineToInt32 } from '../../optimize/to-int32.js'
+import { wordCalls } from '../../optimize/word-values.js'
 import { hoistForwardHops } from '../../optimize/forward-hops.js'
 import { disarmVectorizer } from '../../optimize/vectorize/state.js'
 import { adviseSimdLoops } from '../../compile/plan/advise.js'
@@ -80,7 +81,7 @@ export const passFacts = (cfg) => ({
   compactSlack: compactSlack(),
   // made by the stage
   missingParams: null, effects: null, stableGlobals: null, pureFuncMap: null, dvArmFns: null,
-  quietLoops: null, masked: null,
+  quietLoops: null, masked: null, wordCalls: null,
   // handed back
   vectorized: new Set(),
   // (each source loop's verdict, where a warnings sink asks: optimize/vectorize/index.js)
@@ -182,6 +183,8 @@ export const MODULE = [
   }],
   ['optimizeFuncs', (sec, cfg, facts, ms) => ms.t('optimizeFuncs', () => {
     facts.effects = ms.effects()
+    // (what a call of register operations alone computes: optimize/word-pairs.js reads it as those words)
+    facts.wordCalls = cfg?.intNarrow === false ? null : wordCalls(ms.funcs())
     // a runtime function's result is kept from compile to compile (optimize/stage-memo.js), but where a
     // compile's garbage dies with its phases
     const kept = stageMemo(cfg, !!(ctx.transform.phaseEach || ctx.transform.phaseCheckpoint)), lib = new Set(sec.stdlib)

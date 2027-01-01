@@ -12,6 +12,7 @@ import { verifyFn } from '../ir.js'
 import { stage, on } from './pass-table.js'
 import { spliceRecursion } from './recurse.js'
 import { loopRecursion } from './recursion-loops.js'
+import { joinWordPairs } from './word-pairs.js'
 import { stripDeadCanons } from './nan-canon.js'
 import { sinkStores } from './sink-stores.js'
 import { earlyStores } from './early-stores.js'
@@ -149,6 +150,8 @@ export const RUN = [
   ['propagateConstants', (fn) => numberValues(fn, CONSTANT)],
   // One a dominating test settled goes.
   ['settledTests', (fn, cfg, facts) => numberValues(fn, SETTLED, facts.effects)],
+  // Two words that are the halves of one 64-bit value: that value, where it takes fewer operations.
+  ['joinWordPairs', (fn, cfg, facts) => joinWordPairs(fn, facts.effects, facts.wordCalls)],
   // (a location a loop stores at an address it does not change, overlapped by no other access: a local across the loop)
   // (an element of an array held in a local through a loop is made the one NaN once, past it)
   ['keepLocations', (fn, cfg, facts) => { const passed = keepLocations(fn, facts); if (passed && cfg.nanCanon !== false) stripDeadCanons(fn, null, passed) }],

@@ -324,7 +324,7 @@ const TESTS = [
   'speculate',
   'unsigned',
   'word-locals',
-  'held-words', 'rotates', 'folded-calls', 'number-booleans', 'missing-words',
+  'held-words', 'rotates', 'folded-calls', 'number-booleans', 'missing-words', 'word-pairs', 'word-identities', 'word-pairs-functions',
   'tested-counter',
   'guard-views',
   'inline-pure-leaf',
@@ -480,6 +480,7 @@ const TESTS = [
   'call-order-population',
   'recursion-population',
   'words-population',
+  'word-pairs-population',
   'compact-stress',
   'unswitch-typed-param',
   'wide-accumulator',
@@ -628,7 +629,7 @@ const KERNEL_EXCLUDE = new Set(['imports', 'host-functions', 'external', 'cli', 
   // (about 6 minutes a leg). Naming a file on the command line runs it on any leg.
 const LEG_INVARIANT = new Set([
   'runner', 'test-infrastructure', // host test-runner lifecycle; no compiler inputs
-  'liveness', 'grammar-population', // compile nothing
+  'liveness', 'grammar-population', 'word-identities', 'word-pairs-functions', // compile nothing
   'bench-build', // fixed host and size options, CLI subprocess
   'source-map', // fixed debug build, V8 debugger and CLI in the JS host
   'pmath', // the benchmark's fixed JS host and speed build on every leg
