@@ -71,9 +71,18 @@ function addClosureLocals(view, body, sites, analyze) {
   }
 }
 
+// The module's own code calls with its variables, and in a closure with that closure's names.
+function moduleLocals(closures, analyze) {
+  const sites = closures.get(null)
+  if (!sites) return ctx.scope.globalTypes
+  const view = makeMapOverlay(ctx.scope.globalTypes)
+  for (const code of [ctx.module.entryInit, ...(ctx.module.moduleInits ?? [])]) addClosureLocals(view, code, sites, analyze)
+  return view
+}
+
 function buildCallerCtx(closures) {
   const callerCtx = new Map()
-  callerCtx.set(null, { callerLocals: ctx.scope.globalTypes })
+  callerCtx.set(null, { callerLocals: moduleLocals(closures, analyzeBody) })
   for (const func of ctx.funcs.list) {
     if (!func.body || func.raw) continue
     const facts = analyzeBody(func.body)
@@ -125,6 +134,7 @@ function refreshCallerLocals(callerCtx, closures) {
   withTypedElems(ctx.func.typedElem, () => {
   ctx.func.localReps = null
   try {
+  callerCtx.get(null).callerLocals = moduleLocals(closures, reanalyzeBody)
   for (const func of ctx.funcs.list) {
     if (!func.body || func.raw) continue
     // Seed pointer-narrowed params' val-kind so analyzeBody recognises e.g.

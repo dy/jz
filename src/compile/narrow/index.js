@@ -656,7 +656,7 @@ export default function narrowSignatures(programFacts, ast) {
   // ctors at call sites). Their callers post-F pass them as i32 (pointer ABI),
   // so r.wasm flips to 'i32' here — but narrowing now breaks the clone path
   // that still needs to mint per-ctor sigs with ptrKind=TYPED, ptrAux=ctor-aux.
-  applyI32ParamSpecialization(paramReps, addressTaken, sitesByCallee, { skipTyped: true })
+  applyI32ParamSpecialization(paramReps, addressTaken, sitesByCallee, true)
 
   // J: jsstring boundary opt-in — for exported funcs with a string param whose
   // every use is mappable to a wasm:js-string builtin, flip the param's wasm

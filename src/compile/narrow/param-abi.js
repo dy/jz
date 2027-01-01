@@ -9,7 +9,7 @@
 
 import { ctx } from '../../ctx.js'
 import { withCurrentFunction } from '../flow-state.js'
-import { findMutations, reanalyzeBody, clearBodyFacts, invalidateBodies } from '../analyze.js'
+import { findMutations, reanalyzeBody, clearBodyFacts, invalidateBodies, setFuncBody } from '../analyze.js'
 import { bindingFlows, flowNumbers, WORD_VALUE } from '../../type/interval-proof.js'
 import { typedElemAux } from '../../../layout.js'
 import { VAL } from '../../reps.js'
@@ -19,7 +19,7 @@ import { paramArrayLike, paramArrayLikeList, paramAllUsesNumeric, paramArrayWrit
 import { ensureParamRep } from '../../param-reps.js'
 import { K, NUMBER, UNKNOWN, tagOf, paramOf, isNullable } from '../../summary/kind.js'
 import { answeredAtCall } from '../../runtime-names.js'
-import { walkAst, refsName, REFS_IN_EXPR } from '../../ast.js'
+import { walkAst, refsName, REFS_IN_EXPR, T, isBlockBody, blockList } from '../../ast.js'
 import { holdsBoolBeside } from '../../kind.js'
 import { frameNode } from '../../function.js'
 import { materializeVariant, twinNodes } from '../variant.js'
@@ -83,7 +83,21 @@ function callerArgSelfConsistentI32(func, k, sites) {
   return ok
 }
 
-export function applyI32ParamSpecialization(paramReps, addressTaken, sitesByCallee, { skipTyped = false } = {}) {
+// A parameter every caller gives a word, its name written with more in the body (`x = table[i]`,
+// one name for an index and an element that may be missing): the word is the parameter, of a
+// name of its own, and the body's name a local that starts at it. (Not beside a default, which
+// runs ahead of the body's first statement and may write the name, nor where the function gives
+// its name to itself: the callers' words were read past that call, narrow/index.js applySiteRules.)
+function startAtWord(func, k, sites) {
+  const p = func.sig.params[k], word = `${p.name}${T}w`
+  if (!isBlockBody(func.body) || frameNode(func) !== func.body || sites.some(s => s.callerFunc === func && refsName(s.argList[k], p.name))) return
+  func.sig.params[k] = { ...p, name: word, type: 'i32' }
+  setFuncBody(func, ['{}', [';', ['let', ['=', p.name, word]], ...blockList(func.body[1]).slice(1)]])
+}
+
+/** The narrowing runs twice; `last`, the second, leaves a typed array's parameter to
+ *  specialize.js and gives one its callers pass a word a name for it (startAtWord). */
+export function applyI32ParamSpecialization(paramReps, addressTaken, sitesByCallee, last = false) {
   for (const func of ctx.funcs.list) {
     if (func.raw || addressTaken.has(func.name)) continue
     const reps = paramReps.get(func.name)
@@ -117,20 +131,17 @@ export function applyI32ParamSpecialization(paramReps, addressTaken, sitesByCall
         if (func.body) findMutations(frameNode(func), new Set(func.sig.params.map(p => p.name)), mutated)
       }
       if (mutated.has(p.name)) {
-        if (r.wasm === 'f64') {
-          if (!func.body) continue
-          const origType = p.type
-          if (isIntSafeMutatedParam(func, p) && callerArgSelfConsistentI32(func, k, sitesByCallee.get(func.name) ?? [])) continue
-          p.type = origType
-          continue
-        }
-        if (r.wasm === 'i32' && func.body) isIntSafeMutatedParam(func, p)
+        if (!func.body || r.wasm === 'v128') continue
+        const given = r.wasm === 'i32', origType = p.type, sites = sitesByCallee.get(func.name) ?? []
+        if (isIntSafeMutatedParam(func, p) && (given || r.wasm === 'f64' && callerArgSelfConsistentI32(func, k, sites))) continue
+        p.type = origType
+        if (last && given && r.val === VAL.NUMBER) startAtWord(func, k, sites)
         continue
       }
       // SIMD: a param passed a v128 (lane vector) at every call site is a v128 param.
       if (r.wasm === 'v128') { p.type = 'v128'; continue }
       if (r.wasm !== 'i32') continue
-      if (skipTyped && r.val === VAL.TYPED) continue
+      if (last && r.val === VAL.TYPED) continue
       p.type = 'i32'
     }
   }

@@ -551,11 +551,13 @@ export function collectProgramFacts(ast) {
   // walkFactsRoot here would re-register schemas.
   const initCalleeMembers = new WeakSet()
   let linked = null
-  const initCallSites = (node) => walkAst(node, { enter: node => {
+  const initCallSites = (root, arrow) => walkAst(root, { enter: node => {
+    // (a closure's sites are its own: `arrow`, as in the main walk)
+    if (node[0] === '=>' && node !== arrow) { initCallSites(node, node); return false }
     const isCallOp = node[0] === '()'
     if (isCallOp && isFuncRef(node[1], ctx.funcs.names)) {
       const argList = siteArgs(node)
-      f.callSites.push({ callee: node[1], argList, callerFunc: null, node })
+      f.callSites.push({ callee: node[1], argList, callerFunc: null, node, arrow })
     }
     if (isCallOp && Array.isArray(node[1]) && node[1][0] === '.' &&
         typeof node[1][1] === 'string' && typeof node[1][2] === 'string') {

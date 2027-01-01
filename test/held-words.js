@@ -26,8 +26,8 @@ const agrees = (src) => {
   }
 }
 /** What holds each parameter of `fn`, then its result: `i32 f64 -> i32`. */
-const slots = (src, fn = 'h') => {
-  const text = funcWat(wat(src), fn).split('(local ')[0]
+const slots = (src, fn = 'h', opts) => {
+  const text = funcWat(wat(src, opts), fn).split('(local ')[0]
   return `${[...text.matchAll(/\(param \$\S+ (\w+)\)/g)].map(m => m[1]).join(' ')} -> ${text.match(/\(result (\w+)\)/)?.[1]}`
 }
 /** What holds the module's variable `name`. */
@@ -106,6 +106,25 @@ test('held words: an int32 is its own word, however it is read', () => spellings
   [h('v', 'return v / 2 + (_s & 1)', 'h(a | 0) + h(b >>> 0)'), 'f64 -> f64'],
   [h('v', 'return 1 / v + (_s & 1)', 'h(a | 0) + h(-(b | 0))'), 'f64 -> f64'],
 ]))
+
+// (compile/narrow/param-abi.js startAtWord: the body's name is a local that starts at the word)
+test('held words: a parameter every caller gives a word, its name written with more', () => {
+  const body = 'for (let k = 0; k < 4; k++) { _s = _s + v * 0.5 | 0; v = v / 3 + w } return v + _s'
+  const table = `const h = (v, w) => { ${LOOP} ${body} }; const t = [(x, y) => h(x | 0, 5) + y * 0.5, (x, y) => { x |= 0; return h(x, y | 0) - 1 }]; `
+  const f = 'export const f = (a, b) => t[b & 1](a, b)'
+  // the calls in closures, which are functions of a table, here and in a module linked in
+  holds(() => slots(`import { t } from './t.js'; ${f}`, '__t_js$h', { modules: { './t.js': `${table}export { t }` } }), 'i32 i32 -> f64', 'a module linked in')
+  spellings([
+    [table + f, 'i32 i32 -> f64'],
+    [h('v, w', body, 'h(a | 0, 5) + h(b | 0, a >> 1)'), 'i32 i32 -> f64'],
+    // a caller that gives a fraction
+    [h('v, w', body, 'h(a | 0, 5) + h(b * 0.5, a >> 1)'), 'f64 i32 -> f64'],
+    // its own caller, which gives what the name holds by then
+    [h('v, w', 'const up = () => { v = v * 1.5 + 3000000000 }; up(); return w > 0 ? h(v, w - 1) : v + _s', 'h(a | 0, 2) + h(b | 0, a & 1)'), 'f64 i32 -> f64'],
+    // a default runs ahead of the body, and may write the name
+    [h('v, w, x = (v = v * 0.5)', `${body} + x`, 'h(a | 0, 5) + h(b | 0, a >> 1, 2)'), 'f64 i32 f64 -> f64'],
+  ])
+})
 
 test('held words: a Boolean beside an int32 is told from its number', () => {
   agrees(h('v', 'return (v === true ? 1 : 2) + (_s & 1)', 'h(a | 0) + h(a > b)'))
