@@ -237,6 +237,7 @@ test('call boundary: an element a local carries to the next pass keeps its slot 
     export let lastOf = (x, n) => { let last = 0, s = 0; for (let i = 0; i < n; i++) { last = x[i]; s += last * 1 } return last }
     export let asc = (x, n) => { let m = 0, c = 0; for (let i = 0; i < n; i++) { const v = x[i]; if (v < m) c++; m = v } return c }
     export let stepped = (x, n) => { let p = 0, s = 0; for (let i = 0; i < n; i++) { p = x[i]; p--; s += p } return s }
+    export let taken = (x, n) => { let s = 0; for (let i = 0; i < n; i++) { let p = x[i]; p--; s += p } return s }
     export let doubled = (x, n) => { let p = 0, c = 0; for (let i = 0; i < n; i++) { p = x[i]; p *= 2; if (p === p) c++ } return c }
     export let chain = (x, n) => { let a = 0, s = 0, b = 0; for (let i = 0; i < n; i++) { a = x[i]; s += a * 1; b = (a = x[i]) } return s + (typeof b === 'string' ? 100 : 0) }
     let held = 0
@@ -255,7 +256,8 @@ test('call boundary: an element a local carries to the next pass keeps its slot 
   // every use converts: the conversion at entry is JavaScript's own, and nothing is refused
   is(u.stepped['0'], 'Float64Array', 'stepped: a step reads the carrier as a number')
   is(u.doubled['0'], 'Float64Array', 'doubled: a compound product reads the carrier as a number, and is the one proof')
-  is(strict.stepped.join() + strict.doubled.join(), '', 'stepped, doubled: converted, as each use would')
+  is(u.taken['0'], 'Float64Array', 'taken: so does a step of a local declared with the element')
+  is(strict.stepped.join() + strict.taken.join() + strict.doubled.join(), '', 'stepped, taken, doubled: converted, as each use would')
   for (const optimize of ownedLevels(0, 2, 3, 'size')) {
     const { exports } = jz(loose, { optimize })
     for (const name of ['added', 'lastOf', 'keep']) {
@@ -271,6 +273,7 @@ test('call boundary: an element a local carries to the next pass keeps its slot 
     is(exports.kinds(['2', '3'], 2), want.kinds(['2', '3'], 2), `O${optimize} kinds: the strings are told`)
     is(exports.asc(['b', 'a'], 2), want.asc(['b', 'a'], 2), `O${optimize} asc: strings compared as strings`)
     is(exports.stepped(['5', '9'], 2), want.stepped(['5', '9'], 2), `O${optimize} stepped: over strings of numbers`)
+    is(exports.taken(['5', '9'], 2), want.taken(['5', '9'], 2), `O${optimize} taken: over strings of numbers`)
     is(exports.stepped(Float32Array.of(5.5, 9.25), 2), want.stepped(Float32Array.of(5.5, 9.25), 2), `O${optimize} stepped: over a Float32Array`)
     is(exports.doubled(Float64Array.of(1, NaN, 3), 3), want.doubled(Float64Array.of(1, NaN, 3), 3), `O${optimize} doubled: the elements that are numbers`)
     is(exports.chain(['1', '2'], 2), want.chain(['1', '2'], 2), `O${optimize} chain: the string the assignment handed on`)

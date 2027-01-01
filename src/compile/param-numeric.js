@@ -145,8 +145,8 @@ export function paramAllUsesNumeric(body, name, _seen = new Set(), requireProof 
   // Local closure defs (`let f = (p,…) => …`) so a call `f(name)` can be judged by
   // f's own param numericity (see the call-arg handler in the walk).
   const closures = new Map()  // name → { params:[string], body }
-  // Fixpoint-collect copy aliases: `let/const x = <name-or-alias>`, and the carriers: a local
-  // of the body assigned one in a statement of its own (`x1 = v`, a filter's delayed sample). A
+  // Fixpoint-collect the carriers of the value: a local declared with the name or another carrier
+  // (`let x = v`), or given one in a statement of its own (`x1 = v`, a filter's delayed sample). A
   // carrier's uses are the value's uses, so they are judged with it; what else it is given is
   // its own affair. An assignment whose value is read (`saved = (value = n)`) hands the value
   // on as any expression does, and is a use.
@@ -173,7 +173,7 @@ export function paramAllUsesNumeric(body, name, _seen = new Set(), requireProof 
         const d = node[i]
         if (!Array.isArray(d) || d[0] !== '=' || typeof d[1] !== 'string') continue
         const init = d[2]
-        if (typeof init === 'string' && names.has(init) && !names.has(d[1])) { names.add(d[1]); grew = true }
+        if (typeof init === 'string' && names.has(init) && !names.has(d[1])) { names.add(d[1]); carriers.add(d[1]); grew = true }
         else if (node.length === 2 && Array.isArray(init) && init[0] === '=>' && !closures.has(d[1])) {
           const ps = Array.isArray(init[1]) ? init[1].slice(1) : [init[1]]   // ['()', p0, p1] → [p0,p1]
           if (ps.every(p => typeof p === 'string')) closures.set(d[1], { params: ps, body: init[2] })
