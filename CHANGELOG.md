@@ -119,6 +119,7 @@
 - A static field or block of a class finds every static method and accessor of it, those written below it too.
 - A store on a prototype over an accessor (`C.prototype.v = 1`) runs its setter.
 - A static method replaced on its class through a parameter (`put(B, g)`) or under a key of the run is the one a class deriving it calls: it was refused.
+- `o[k] ||= v`, `&&=` and `??=` under a key only the run knows store to the object they read, where its getter gives the name `o` another.
 - `warnings` names the expression that has a program compiled with its prototypes as objects, slower and several times larger, and what to write instead (`open-model`).
 - `arguments` in a getter or a setter is that call's own; it was the enclosing function's. `{ arguments }` and `{ [arguments[0]]: 1 }` compile.
 - What a getter, a setter or a generator of an object literal stores to its `this` is no field of the class whose constructor makes the literal, and its `super` is not that class's base.

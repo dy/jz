@@ -52,7 +52,7 @@ const written = (args, held) => !some(args, (n) => n[0] === '?.()', { skipArrow:
  *  `cut` is undefined where nothing cuts it. `there(base, link)`: a base that is never missing (a namespace,
  *  a function of the module); `keyOf(member)`: the name it reads, null where the key is no constant; `builtin(name)`:
  *  whether a builtin has a method of the name; `accessor(name)`: whether the program gives a member of the name
- *  a getter, which a call runs once; `runsCode(e)`: whether an expression runs code; `host(recv)`: whether a receiver
+ *  (null: of any, a key only the run knows) a getter, which a call runs once; `runsCode(e)`: whether an expression runs code; `host(recv)`: whether a receiver
  *  may be an object of the host's. */
 export function chainParts(node, { there, keyOf, builtin, accessor, runsCode, host }) {
   const links = []
@@ -73,10 +73,10 @@ export function chainParts(node, { there, keyOf, builtin, accessor, runsCode, ho
     const b = hold(base, held)
     return { held, cut: missing(b), rest: past([op, b, ...link.slice(2)], at - 1) }
   }
-  const name = keyOf(base), runs = name !== null && accessor(name)
+  const name = keyOf(base), runs = accessor(name)
   const member = placeOf(base, name, runs || name === null && runsCode(base[2]), held), recv = member()[1]
   const call = (fn, args) => ['()', ['.', fn, 'call'], [',', recv, ...commaList(args)]]
-  if (runs && !builtin(name)) { const fn = local(member(), held, HELD_METHOD); return { held, cut: missing(fn), rest: past(call(fn, link[2]), at - 1) } }
+  if (runs && (name === null || !builtin(name))) { const fn = local(member(), held, HELD_METHOD); return { held, cut: missing(fn), rest: past(call(fn, link[2]), at - 1) } }
   // An object whose member a getter may answer, the program's own of the name or the host's, has it read once and
   // called by what it held; any other receiver's is called by its name, which asks nothing of a function value.
   const tags = [...(runs ? [PTR.OBJECT] : []), ...(host(recv) ? [PTR.EXTERNAL] : [])]
@@ -101,7 +101,7 @@ export function steppedTarget(target, { runsCode }) {
 export function logicalAssign(op, target, value, { keyOf, accessor, runsCode }) {
   const held = [], t = ungroup(target)
   if (!isMember(t)) return { held, join: [op.slice(0, -1), t, ['=', t, value]] }
-  const name = keyOf(t), place = placeOf(t, name, name !== null ? accessor(name) : runsCode(t[2]), held, holdStored)
+  const name = keyOf(t), place = placeOf(t, name, accessor(name) || name === null && runsCode(t[2]), held, holdStored)
   return { held, join: [op.slice(0, -1), place(), ['=', place(), value]] }
 }
 

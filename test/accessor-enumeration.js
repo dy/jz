@@ -159,6 +159,16 @@ test('literal accessors: a computed key reaches them', () => agree([
   ['no slot names', `export const entry = (k) => { const o = { a: 1, get g() { return 7 } }; return JSON.stringify([Object.getOwnPropertyNames(o), Object.entries(o), k in o]) }`, ['g']],
 ]))
 
+test('literal accessors: a getter under a computed key runs once where what it answers is tested', () => agree([
+  // it ran for the test, and again for the call or the value (ECMA-262 13.3.9.1, 13.15.2)
+  ...['m', 'p', 'q'].map(k => ['called where there is a function, ' + k, `let n = 0
+const o = { get m() { n++; return (x) => x + 1 }, p: null }
+export const entry = (k) => [o[k]?.(4), o?.[k]?.(5), n].join()`, [k]]),
+  ...['v', 'w'].map(k => ['assigned to the object it was read from, ' + k, `let o, log = ''
+const other = { w: 1 }, first = { get v() { o = other; return 0 }, set v(x) { log += 'v' + x }, w: 0 }
+export const entry = (k) => { o = first; const r = o[k] ||= 5; return [r, log, Object.keys(other), other[k], first.w].join() }`, [k]]),
+]))
+
 test('literal accessors: an object returned to the host lists them by name, read once', () => {
   // the host decoded the slots: `g__get` holding the getter, no `g` (interop.js through __view_data)
   const host = (r) => JSON.stringify([Object.keys(r), Object.values(r)])

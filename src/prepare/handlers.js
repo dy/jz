@@ -2883,7 +2883,7 @@ const PLACES = {
     : link[0] === '?.()' && Array.isArray(base) && base[0] === '.' && (servedCallee(base[1], base[2]) || isTargetFnRecv(base)),
   keyOf: (member) => member[0] === '.' ? member[2] : staticStringExpr(member[2]),
   builtin: (name) => { includeForProperty(name); return anyMethod(name) },
-  accessor: (name) => ctx.transform.accessorNames?.has(name) === true || ctx.transform.literalAccessorNames?.has(name) === true || ctx.transform.jzify?.definesAccessors?.() === true,
+  accessor: (name) => [ctx.transform.accessorNames, ctx.transform.literalAccessorNames].some(names => name === null ? names?.size > 0 : names?.has(name) === true) || ctx.transform.jzify?.definesAccessors?.() === true,
   // a call, a write, a getter the program names
   runsCode: (e) => some(e, (n) => n[0] === '()' && n.length > 2 || n[0] === '?.()' || n[0] === 'new' || n[0] === 'delete' || MUTATE_OPS.has(n[0]) ||
     isMemberRef(n) && PLACES.accessor(PLACES.keyOf(n))),
