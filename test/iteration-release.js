@@ -606,6 +606,17 @@ test('iteration release: an assignment that adds may make text, and its loop giv
 
 // A callback's body emitted in place is a copy wherever it names the callback's parameter (type/clone.js), and its loops were
 // no longer the ones the census had let give back: each round stayed, 128 MB of 900000 in the second, 16 MB in the first.
+// A function whose typed variants took its every call is in the list still, its sum read as one that may be text:
+// the collector's state came with the release its loop was given (1,540 bytes became 2,002).
+test('iteration release: a loop in a function nothing calls any more brings no collector into the module', () => {
+  const src = `const sum = (w, t) => { let s = 0; for (let i = 0; i < t.length; i++) s += w[i] * t[i]; return s }
+    export let fit = (t) => { const w = new Float64Array(t.length); for (let i = 0; i < w.length; i++) w[i] = i; return sum(w, t) }
+    export let first = (a) => a[1] * 10 + a.length`
+  for (const optimize of levels(2, 3, 'speed')) is(run(src, { optimize }).fit([1.5, 2, 4]), 10, `${optimize}: 0 * 1.5 + 1 * 2 + 2 * 4`)
+  if (onKernel() || stressed()) return
+  for (const optimize of levels(2, 3, 'speed')) ok(!compile(src, { optimize, wat: true }).includes('(global $__gc_epoch'), `${optimize}: no collector`)
+})
+
 test('iteration release: a loop in a callback emitted in place gives back as the loop written', () => {
   if (stressed()) return   // (the walk's scratch grows the memory)
   const ROUNDS = { 'dropped': 'const a = [i, v]; a.push(i); s += a.length', 'replaced': 'G.last = { x: i, t: [i, v] }; s += G.last.x' }

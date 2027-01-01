@@ -476,11 +476,15 @@ export function assemble(ast, profiler) {
       const f = ctx.funcs.map.get(name)
       if (!f) continue
       f.frame = frame
+      join(frame)
+      // (a function no walk of the summary reached never runs: one whose typed variants took its calls stands in
+      // the list until link drops it. No value of its body is known, so its loops read as ones that may allocate,
+      // and would bring the runtime of releases into the module)
+      if (ctx.summary?.at(null)?.unreached(name)) continue
       for (const body of frame.loops) loops.add(body)
       for (const body of frame.allocLoops ?? []) { compacts.add(body); compacting = true }
       for (const body of frame.logLoops ?? []) logged.add(body)
       if (releases) for (const body of frame.releaseLoops ?? []) { releases.add(body); released = true; if (frame.releaseAfterTest?.has(body)) afterTest.add(body) }
-      join(frame)
     }
     for (const o of facts.closureSiteFacts.values()) join(o)
     for (const body of facts.closureLoops ?? []) loops.add(body)
