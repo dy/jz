@@ -1010,7 +1010,7 @@ function accessorStore(obj, prop, val) {
   const known = sid != null && ctx.schema.slotOf(obj, setter) >= 0 && !deletable
   if (Array.isArray(obj) && obj[0] === '{}') return null
   // A literal's getter without a setter beside it (jzify/classes.js
-  // literalGetterOnly): the store throws, as one to a getter-only property
+  // getterAlone): the store throws, as one to a getter-only property
   // does in strict code, the receiver and the value evaluated first.
   const readOnly = `Cannot set property ${prop} of #<Object> which has only a getter`
   if (sid != null && !known && !deletable && ctx.schema.slotOf(obj, getter) >= 0) {
@@ -1026,7 +1026,7 @@ function accessorStore(obj, prop, val) {
   // dispatch tested each) carries it only as a slot of an object literal's
   // schema or as a static pair on a class value: with neither, the store is
   // plain (a literal's getter alone makes it throw)
-  const getterOnly = ctx.transform.literalGetterOnly?.has(prop)
+  const getterOnly = ctx.transform.getterAlone?.has(prop)
   if (!known && !ctx.transform.dynamicAccessorNames?.has(prop) && !ctx.schema.list.some(s => s?.includes(setter) || getterOnly && s?.includes(getter))) return null
   // the summary's layouts say the same for a receiver it types (module/core.js slotAccessorRead)
   if (!known && lacksSlot(obj, setter) && !(getterOnly && !lacksSlot(obj, getter))) return null

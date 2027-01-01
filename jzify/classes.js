@@ -401,6 +401,8 @@ const emptySlot = (self, slot) => {
 const overAccessor = (cls, field, members, accessors) => [field + ACCESSOR_GET, field + ACCESSOR_SET].filter(slot => accessors.delete(slot) && members.delete(slot)).map(slot => ['=', ['.', cls, slot], []])
 // The properties a list of slots gives a getter and no setter, or with the halves the other way about a setter and no getter.
 const getterOnly = (slots, half = ACCESSOR_GET, other = ACCESSOR_SET) => slots.filter(slot => typeof slot === 'string' && slot.endsWith(half) && !slots.includes(propOf(slot) + other)).map(propOf)
+/** Tells the emitter of one no setter stands beside: a store that finds the getter throws (compile/emit-assign.js accessorStore). */
+const getterAlone = (prop) => { (ctx.transform.getterAlone ??= new Set()).add(prop) }
 /** The setter such a property has where the program stores to its name: it throws, as the store does in strict code. */
 const refusedStore = (prop, cls) => [names.genTemp('v'), ['{}', ['throw', ['new', ['()', 'TypeError', [null, `Cannot set property ${prop} of ${cls} which has only a getter`]]]]]]
 
@@ -457,8 +459,7 @@ function lowerObjectLiteralAccessors(args) {
   })
   // a getter without a setter of its name: a store through it throws (compile/emit-assign.js accessorStore)
   const slots = new Set(out.map(p => Array.isArray(p) && p[0] === ':' ? p[1] : null))
-  for (const slot of slots) if (typeof slot === 'string' && slot.endsWith(ACCESSOR_GET) && !slots.has(slot.slice(0, -ACCESSOR_GET.length) + ACCESSOR_SET))
-    (ctx.transform.literalGetterOnly ??= new Set()).add(slot.slice(0, -ACCESSOR_GET.length))
+  for (const slot of slots) if (typeof slot === 'string' && slot.endsWith(ACCESSOR_GET) && !slots.has(propOf(slot) + ACCESSOR_SET)) getterAlone(propOf(slot))
   return out.length === 1 ? [out[0]] : [[',', ...out]]
 }
 

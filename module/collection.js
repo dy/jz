@@ -30,7 +30,7 @@ import { stringHash } from '../src/string-data.js'
 import { OBJECT_SCHEMA_HI_MASK, objectSchemaGuardHex, STR_INTERN_BIT, STR_HCACHE_BIT, ssoBitI64Hex, encodePtrHi, i64Hex, deletedMaskWat, deletedSlotWat, markDeletedSlotWat, DATA_VIEW_FLAG, HIDDEN_PROPERTY_SEQ, UNLISTED_PROPERTY_SEQ, DYN_CACHE_EMPTY, nanPrefixHex, nanPrefixMaskHex } from '../layout.js'
 import { ssoEncode } from './string.js'
 import { errorCodeLiteral, ERR } from '../err-codes.js'
-import { requireReceiverWat, requireObjectWat, throwErrorWat } from './core/error-object.js'
+import { requireReceiverWat, requireObjectWat, throwCodeName, throwErrorWat } from './core/error-object.js'
 import { sameValueZeroIdentityChain, mapHashStringArm, mapHashBigintArm } from '../layout-kinds.js'
 import { trySlotUpdate } from '../src/compile/slot-update.js'
 import { sitesOn } from './core/stub-log.js'
@@ -332,7 +332,7 @@ export default (ctx) => {
     __own_lacks: ['__ptr_type', '__is_str_key', '__to_key', '__keys_have'],
     __keys_have: ['__key_eq'],
     __view_get: ['__view_find'],
-    __view_set: ['__view_find'],
+    __view_set: () => ['__view_find', throwCodeName(ctx, ERR.GETTER_ONLY)],
     __view_del: () => ['__view_find', ...(hasDurableReset() ? ['__durable_obj_snap', '__durable_words_snap'] : [])],
     __view_has: [],
     __view_data: ['__view_copy'],
@@ -2040,8 +2040,8 @@ export default (ctx) => {
   // map number, object.js viewRowIR), -1 where the layout has no view or no
   // such key; `__view_get` reads through the getter (undefined for a setter
   // alone; TOMB where `key` names no accessor); `__view_set` stores through the
-  // setter and answers whether `key` names an accessor (a getter alone keeps
-  // its value, as in sloppy JS). An accessor whose slots a deriving class
+  // setter and answers whether `key` names an accessor (a getter alone throws,
+  // as in strict code). An accessor whose slots a deriving class
   // emptied for a member of another kind (jzify/classes.js emptySlot) is none,
   // and a half of one whose slot was emptied is not called.
   const mayBeEmpty = () => ctx.transform.emptiedAccessors?.size > 0
@@ -2108,8 +2108,8 @@ export default (ctx) => {
     (local.set $s (i32.wrap_i64 (i64.shr_u (local.get $e) (i64.const 26))))
     (if ${heldHalf('(local.get $s)', VIEW_SETTER)} (then (drop (call $${ACCESSOR_CALL}
       ${viewSlotWat(VIEW_SETTER)}
-      (f64.reinterpret_i64 (local.get $obj)) (f64.reinterpret_i64 (local.get $val))))))
-    (i32.const 1))`
+      (f64.reinterpret_i64 (local.get $obj)) (f64.reinterpret_i64 (local.get $val)))) (return (i32.const 1))))
+    (call $${throwCodeName(ctx, ERR.GETTER_ONLY)}) (unreachable))`
   // `delete o[k]` of an accessor: both its slots read undefined and are marked
   // deleted (layout.js); answers whether `key` names one.
   ctx.core.stdlib['__view_del'] = () => `(func $__view_del (param $obj i64) (param $key i64) (result i32)

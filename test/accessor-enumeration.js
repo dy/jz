@@ -169,6 +169,12 @@ const other = { w: 1 }, first = { get v() { o = other; return 0 }, set v(x) { lo
 export const entry = (k) => { o = first; const r = o[k] ||= 5; return [r, log, Object.keys(other), other[k], first.w].join() }`, [k]]),
 ]))
 
+test('literal accessors: a store under a computed key to a getter alone throws', () => agree([
+  // as it does by the name, in strict code (ECMA-262 10.1.9.2): it was dropped
+  ...['v', 'w', 'z'].map(k => ['at ' + k, `const caught = (run) => { try { run(); return 'stored' } catch (e) { return e.name } }
+export const entry = (k) => { const o = { get v() { return 1 }, w: 2 }; return [caught(() => { o[k] = 5 }), caught(() => { o[k] += 2 }), caught(() => { o[k]++ }), caught(() => { o[k] &&= 3 }), o.v, o.w, o.z].join() }`, [k]]),
+]))
+
 test('literal accessors: an object returned to the host lists them by name, read once', () => {
   // the host decoded the slots: `g__get` holding the getter, no `g` (interop.js through __view_data)
   const host = (r) => JSON.stringify([Object.keys(r), Object.values(r)])

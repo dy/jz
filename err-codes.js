@@ -84,6 +84,7 @@ export const ERR = {
   CLONE_NO_VALUE: 141,         // structuredClone() with no argument
   SYMBOL_TO_STRING: 142,       // ToString(Symbol)
   LIST_NOT_NUMBERS: 143,       // a typed array made from, or given, a host's list that holds text or an object, in a program that holds no text
+  GETTER_ONLY: 144,            // a store under a computed key to a property with a getter alone (strict code)
 
   // ── 2xx RangeError-class ─────────────────────────────────────────────────
   ARRAY_WITH_INDEX: 200,       // Array.prototype.with — index out of range
@@ -179,6 +180,7 @@ export const ERR_INFO = {
   [ERR.FS_OFFSET]: { name: 'TypeError', message: 'The "offset" argument must be of type number' },
   [ERR.FS_EMPTY]: { name: 'TypeError', message: "The argument 'buffer' is empty and cannot be written" },
   [ERR.PRIMITIVE_PROPERTY]: { name: 'TypeError', message: 'Cannot create a property on a primitive' },
+  [ERR.GETTER_ONLY]: { name: 'TypeError', message: 'Cannot set a property which has only a getter' },
   [ERR.STRING_SEARCH_REGEX]: { name: 'TypeError', message: 'First argument must not be a regular expression' },
   [ERR.ENCODE_INTO_RECEIVER]: { name: 'TypeError', message: 'encodeInto: destination must be a Uint8Array' },
   [ERR.ARRAY_FROM_ITERABLE]: { name: 'TypeError', message: 'Array.from iterable sources are unsupported; pass an array-like value' },
