@@ -121,12 +121,14 @@ test('store where present: a pointer stored into an older receiver and a younger
   same(KEPT, [[0], [1], [4], [9], [40]])
   if (onKernel()) return
   // the speed tiers ask the first question, a compare of two addresses, ahead of the call; the size tier calls
+  // (a local that holds a pointer is a word, or a Number whose bits are read: optimize/word-reads.js)
   const wat = (optimize) => compile(KEPT, { optimize, wat: true }).replace(/\s+/g, ' ').replace(/ \)/g, ')')
-  const AHEAD = /\(if \(i32\.gt_u \(i32\.wrap_i64 \(i64\.reinterpret_f64 \(local\.get \$[^)]+\)\)\) \(i32\.wrap_i64 \(i64\.reinterpret_f64 \(local\.get \$[^)]+\)\)\)\) \(then \(call \$__esc_put/
+  const ADDRESS = String.raw`\(i32\.wrap_i64 (?:\(local\.get \$[^)]+\)|\(i64\.reinterpret_f64 \(local\.get \$[^)]+\)\))\)`
+  const AHEAD = new RegExp(String.raw`\(if \(i32\.gt_u ${ADDRESS} ${ADDRESS}\) \(then \(call \$__esc_put`)
   ok(AHEAD.test(wat('speed')), 'at the speed tier the compare stands ahead of the call')
   ok(!AHEAD.test(wat('size')) && wat('size').includes('(call $__esc_put'), 'at the size tier the store calls')
   // what is stored there is a node or null, never a Number: no store asks (`v != v` ahead of the call)
-  const NUMBER = /\(f64\.ne \(local\.get (\$[^)]+)\) \(local\.get \1\)\) \(then (?:(?!\(if \(f64\.ne).){0,300}\(call \$__esc_put/
+  const NUMBER = /\(f64\.ne (\(local\.get \$[^)]+\)|\(f64\.reinterpret_i64 \(local\.get \$[^)]+\)\)) \1\) \(then (?:(?!\(if \(f64\.ne).){0,300}\(call \$__esc_put/
   for (const optimize of ['size', 'speed']) ok(!NUMBER.test(wat(optimize)), `at ${optimize} a store of a node asks no Number of it`)
 })
 

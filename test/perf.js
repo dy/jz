@@ -1348,11 +1348,14 @@ test('codegen: typed-array global base decode hoists out of the stencil loop', (
   // (folded whole: a word's guard may read its bound from a pooled float global)
   const run = foldWords(parseWat(wat)).find(n => Array.isArray(n) && n[0] === 'func' && typeof n[1] === 'string' && n[1].startsWith('$run')) || []
   let decodes = 0, loopDecodes = 0
-  const asked = new Set()
+  const asked = new Set(), words = new Set()
+  // (a pointer the speed tier holds as a word, optimize/word-reads.js, is the box's bits under a local's name)
+  const bits = (n) => n?.[0] === 'local.tee' ? bits(n[2]) : n?.[0] === 'local.get' ? words.has(n[1]) : ['i64.and', 'i64.reinterpret_f64'].includes(n?.[0])
+  walkWat(run, (n) => { if ((n[0] === 'local.set' || n[0] === 'local.tee') && n[2]?.[0] === 'i64.reinterpret_f64' && n[2][1]?.[0] === 'global.get') words.add(n[1]) })
   walkWat(run, (n, inside) => {
     // A null check reads the low word too, under a test of zero; only extracting an offset decodes a base.
     if (n[0] === 'i32.eqz') { if (n[1]?.[0] === 'i32.wrap_i64') asked.add(n[1]); return }
-    if (n[0] !== 'i32.wrap_i64' || asked.has(n) || !['i64.and', 'i64.reinterpret_f64'].includes(n[1]?.[0])) return
+    if (n[0] !== 'i32.wrap_i64' || asked.has(n) || !bits(n[1])) return
     decodes++
     if (inside) loopDecodes++
   })
