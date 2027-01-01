@@ -579,6 +579,20 @@ test('int-narrow: a conditional whose test is decided is its arm, as an integer 
   }
 })
 
+test('int-narrow: NaN written to a local every read truncates is its zero, as the value of the write too', () => {
+  const ir = parseWat(`(module (func $f (export "f") (param $i i32) (param $j f64) (result i32) (local $a i32) (local $c f64)
+      (local.set $c (f64.convert_i32_u (i32.shr_u (i32.wrap_i64 (i64.trunc_sat_f64_s (local.get $j))) (local.get $i))))
+      (if (i32.gt_s (local.get $i) (i32.const 3)) (then
+        (local.set $a (i32.add (i32.const 5) (i32.wrap_i64 (i64.trunc_sat_f64_s (local.tee $c (f64.const nan))))))))
+      (i32.add (i32.mul (local.get $a) (i32.const 31)) (i32.wrap_i64 (i64.trunc_sat_f64_s (local.get $c))))))`)
+  narrowInts(ir[1])
+  ok(!JSON.stringify(ir).includes('"$c","f64"'), 'the local is an integer')
+  const { f } = new WebAssembly.Instance(new WebAssembly.Module(encodeWat(ir))).exports
+  for (const [i, j] of [[0, 9], [3, -1], [4, 77], [31, -5]]) is(f(i, j), i > 3 ? 155 : j >>> i | 0, `f(${i}, ${j})`)
+  const src = `export const f = (i, j) => { let a = null, c = j; c >>>= i; a = c = NaN; return (a | 0) + ':' + i }`
+  for (const optimize of levels(0, 2, 'size', 'speed')) is(run(src, { optimize }).f(3, 5), '0:3', `${optimize}`)
+})
+
 test('int-narrow: a narrowed sum evaluates its operands once in order', () => {
   for (const left of [false, true]) {
     const other = '(f64.convert_i32_s (call $tick (i32.const 3)))'

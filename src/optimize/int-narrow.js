@@ -640,6 +640,8 @@ export function narrowInts(fn, assume = null, expand = true, words = 'wide', kno
     return N.get(read[1]) === 'i32' ? ['local.get', read[1]] : ['i32.wrap_i64', n]
   }
 
+  // What a write of a narrowed local gives it (a local every read truncates holds the truncation: a NaN written there is its zero).
+  const written = n => early.has(n[1]) ? I(held(n[2]), N.get(n[1]), true) : I(n[2], N.get(n[1]))
   /** The integer form of `e` in width `w`: the value when it fits, its low
    *  word otherwise (sums and products keep the low word). `e` is an integer
    *  within 2^52; under a truncation (`zero`) it may also be a conditional
@@ -654,7 +656,7 @@ export function narrowInts(fn, assume = null, expand = true, words = 'wide', kno
     if (op === 'local.tee') {
       if (!N.has(e[1])) return truncated(F(e), w, e)
       const t = copy(e)
-      t[2] = I(early.has(e[1]) ? held(e[2]) : e[2], N.get(e[1]))
+      t[2] = written(e)
       return as(t, N.get(e[1]), w)
     }
     if (op === 'select' && e.length === 4) {
@@ -828,8 +830,7 @@ export function narrowInts(fn, assume = null, expand = true, words = 'wide', kno
     if (op === 'local.get' && N.has(n[1])) return [N.get(n[1]) === 'i32' ? 'f64.convert_i32_s' : 'f64.convert_i64_s', n]
     if ((op === 'local.set' || op === 'local.tee') && N.has(n[1])) {
       const w = copy(n)
-      // (a local every read truncates holds the truncation: a NaN written there is its zero)
-      w[2] = early.has(n[1]) ? I(held(n[2]), N.get(n[1]), true) : I(n[2], N.get(n[1]))
+      w[2] = written(n)
       did = true
       return op === 'local.tee' ? [N.get(n[1]) === 'i32' ? 'f64.convert_i32_s' : 'f64.convert_i64_s', w] : w
     }
