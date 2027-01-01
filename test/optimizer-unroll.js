@@ -554,6 +554,14 @@ test('unrollTrips: the copies read and leave what the trips did', () => {
   for (const optimize of ownedLevels('speed', 2)) { const f = run(src, { optimize }).f, host = oracle(src).f; for (const q of [0, 1, 5, 13]) is(f(q), host(q), `O${optimize} q=${q}`) }
 })
 
+// (a round of four left out each statement whose local nobody reads, a module variable's store in it)
+test('unroll: a store on the way to a number nobody reads is made', () => {
+  const src = (trips, sum) => `let g; const h = (n, b) => { for (let i = 0; i < ${trips}; i++) { ${sum} } }
+    export const f = (n) => { const was = String(g); g = undefined; h(n, 2); const one = String(g); h(3, 4); return was + one + String(g) }`
+  for (const trips of ['4', '8', 'n']) for (const sum of ['b ^= (g = 0)', 'b += (g = 0.5)', 'b = (g = i) | b', 'g = i; b -= (g = 1)'])
+    for (const optimize of ownedLevels('speed', 3)) is(run(src(trips, sum), { optimize }).f(8), oracle(src(trips, sum)).f(8), `${sum}, ${trips} trips, O${optimize}`)
+})
+
 test('unrollTrips: which loops it writes out', () => {
   const g = n => ['local.get', n], c = v => ['i32.const', String(v)], set = (n, v) => ['local.set', n, v]
   const step = (n, s) => set(n, ['i32.add', g(n), c(s)])
@@ -594,6 +602,9 @@ test('unrollTrips: which loops it writes out', () => {
   // (a callee may throw to a handler that reads the counter, or write a global an address reads)
   const called = unrollTrips(top(0, 'i32.ge_s', 5, 1, [work, ['call', '$g']]))
   is([loops(called), offsets(called), JSON.stringify(called).split('"$k",["i32.add"').length - 1], [0, [0, 0, 0, 0, 0], 5], 'a body that calls steps its counter in each copy')
+  const kept = (op, of) => JSON.stringify(unrollTrips(top(0, 'i32.ge_s', 5, 1, [work, set('$n', ['i32.xor', g('$n'), of])]))).split(`"${op}"`).length - 1
+  is([kept('call', ['call', '$g']), kept('global.set', ['block', ['result', 'i32'], ['global.set', '$g', g('$k')], c(0)]), kept('i32.mul', ['i32.mul', g('$k'), c(3)])], [5, 5, 0],
+    'a number nobody reads is made no more, but where a call or a store makes it')
   const past = (...end) => JSON.stringify(unrollTrips(fn(...top(0, 'i32.ge_s', 5)[1].slice(6), ...end)))
   ok(!past().includes('["i32.const",5]'), 'a counter nothing reads after the loop is not left')
   ok(past(set('$s', g('$k'))).includes('["local.set","$k",["i32.const",5]]'), 'one read after it holds the word the loop left')
@@ -910,6 +921,16 @@ test('unrollRounds: a round reads its arrays off pointers', () => {
     'a local under a mask': [fn(tail, loop(sum(byte(add(g('$q'), ['i32.and', g('$p'), c(1023)]))), step('$p', 3))), 0],
     'an index read from memory': [fn(tail, loop(sum(byte(add(g('$q'), ['i32.load8_u', g('$p')]))), step('$p', 3))), 0],
     'two stepped locals in one sum': [fn(tail, loop(sum(byte(add(g('$q'), shl(g('$p'), 1)))), step('$p', 3), step('$q', 1))), 1],
+    // what an address reads from memory may be another number the next trip, what it does on its way each trip does
+    'an index a float in memory gives, which the trips store': [fn(tail, loop(sum(byte(add(add(g('$q'), ['i32.trunc_sat_f64_s', ['f64.load', c(20000)]]), g('$p')))),
+      ['f64.store', c(20000), ['f64.convert_i32_s', ['i32.and', g('$k'), c(7)]]], step('$p', 3))), 0],
+    'an address that sets a global the trips set': [fn(add(tail, G), loop(['global.set', '$g', g('$k')],
+      sum(byte(add(add(g('$q'), ['i32.trunc_sat_f64_s', ['block', ['result', 'f64'], ['global.set', '$g', c(5)], ['f64.const', 2]]]), g('$p')))), step('$p', 3))), 0],
+    // a sum nobody reads, whose terms set a global, or a byte
+    'a number nobody reads that sets a global': [fn(add(tail, G), loop(sum(byte(g('$p'))),
+      set('$u', ['i32.xor', g('$u'), ['block', ['result', 'i32'], ['global.set', '$g', add(G, g('$k'))], c(0)]]), step('$p', 3))), 0],
+    'a number nobody reads that stores a byte': [fn(tail, loop(sum(byte(g('$p'))),
+      set('$u', ['i32.xor', g('$u'), ['block', ['result', 'i32'], ['i32.store8', c(4096), g('$k')], c(0)]]), step('$p', 3))), 0],
   }
   const WORDS = [0, 1, 2, 3, 4, 5, 7, 8, 9, 100, 1000, -1, -2, -5, -1000, 2147483647, 2147483646, 2147483640, -2147483648, -2147483647, -2147483640]
   const trips = (k, n) => { for (let t = 1; t <= 3000; t++) { k = (k + 1) | 0; if (!(k < n)) return t } return null }

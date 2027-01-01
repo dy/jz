@@ -75,7 +75,7 @@ import { linear, termsKey, memop } from './address.js'
 import { wordOf } from './address.js'
 import { readLoop, stepOf } from './vectorize/addr-model.js'
 import { liveSeq } from './liveness.js'
-import { traps } from './op-sets.js'
+import { quiet, scalarOp, traps } from './op-sets.js'
 
 const isArr = Array.isArray
 export const ROUND = 4, MAX_BODY = 48
@@ -156,7 +156,8 @@ export const copyOf = (n, ahead, tag, taken, at, unread, names = new Map()) => {
  *
  * A tee inside an address that goes is run by no trip of a round: its local may be read in such
  * addresses alone, and by nothing past the loop (`outside(name)`: whether it is live there). So
- * is a statement that sets such a local to arithmetic (`idle`: the address a strip's loads share).
+ * is a statement that sets such a local to arithmetic (`idle`: the address a strip's loads share),
+ * never one whose value stores or calls on its way.
  *
  * `trips`: the trips of the round (all of them, of a loop written out whole: optimize/unroll-trips.js).
  */
@@ -183,7 +184,11 @@ export const pointersOf = (work, stride, outside, fresh, trips = ROUND) => {
   // (a local read ahead of the trip's write of it holds the trip before's: no one can say)
   const look = (n) => n[0] === 'global.get' ? (wrote.has('g:' + n[1]) ? null : undefined)
     : stride.has(n[1]) ? undefined : held.has(n) ? { e: held.get(n), look } : wrote.has('l:' + n[1]) ? null : undefined
-  const moves = (m) => some(m, x => x[0] === 'local.get' && (stride.has(x[1]) || wrote.has('l:' + x[1])) || x[0] === 'global.get' && wrote.has('g:' + x[1]))
+  // whether an operation of a sum is one number over the trips: of what none of them writes, no memory read and nothing
+  // done beside (`linear` has an atom for a number of operands it cannot say, a float loaded or a block that stores)
+  const fixed = (m) => !isArr(m) ? typeof m === 'number' || typeof m === 'string'
+    : m[0] === 'local.get' ? !stride.has(m[1]) && !wrote.has('l:' + m[1]) : m[0] === 'global.get' ? !wrote.has('g:' + m[1])
+      : (m[0] === 'local.tee' || scalarOp(m[0], false)) && m.every((x, i) => i === 0 || fixed(x))
 
   let sites = []
   const lows = new Map(), still = new Set()
@@ -200,7 +205,7 @@ export const pointersOf = (work, stride, outside, fresh, trips = ROUND) => {
     for (const [key, t] of lin.terms) {
       const leaf = t.node[0] === 'local.get' || t.node[0] === 'global.get'
       if (leaf && key === 'l:' + t.node[1] && stride.has(t.node[1])) c += t.scale * stride.get(t.node[1])
-      else if (!leaf && moves(t.node)) return
+      else if (!leaf && !fixed(t.node)) return
     }
     // (an address no trip moves is one cell: `still`)
     if (c === 0) { still.add(m); return }
@@ -220,7 +225,7 @@ export const pointersOf = (work, stride, outside, fresh, trips = ROUND) => {
   }
 
   const gone = new Set(sites.map(x => x.node[x.a]))
-  const idle = new Set(work.filter(st => st[0] === 'local.set' && !outside(st[1]) && !some(st[2], m => m[0] === 'local.tee' || MEMOP.test(m[0]) || mayTrap(m))))
+  const idle = new Set(work.filter(st => st[0] === 'local.set' && !outside(st[1]) && quiet(st[2]) && !some(st[2], m => MEMOP.test(m[0]) || mayTrap(m))))
   for (;;) {
     const kept = new Set()
     for (const st of work) if (!idle.has(st)) readsOf(st, gone, kept)
