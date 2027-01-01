@@ -74,6 +74,8 @@ const numOf = (v, word = false) => !v || v.of ? null : word ? nrValue(v.lo, v.hi
 const ofNum = (r, word = false) => r && val(r.lo, r.hi, r.int, !r.nz && !word, r.nan)
 const exact = v => val(v, v, Number.isInteger(v), Object.is(v, -0))
 const none = v => v.lo > v.hi   // NaN alone
+// What a test says of a word in `v`: it holds of every word but 0, a negative one too.
+const always = v => !!v && (v.lo > 0 || v.hi < 0), never = v => !!v && v.lo === 0 && v.hi === 0
 
 export const hull = (a, b) => !a || !b ? null : a.of || b.of ? (a.of && b.of && a.mask === b.mask ? bitsOf(hull(a.of, b.of), a.mask) : null)
   : { lo: Math.min(a.lo, b.lo), hi: Math.max(a.hi, b.hi), int: a.int && b.int, nz: a.nz || b.nz, nan: a.nan || b.nan }
@@ -1112,8 +1114,8 @@ function walkRanges(fn, bodyStart, assume, regions, numeric, words, census, once
       const t = ev(c, st)
       if (!st.env) return null
       const here = st.env
-      if (!(t && t.hi === 0)) { const taken = { env: fork(here) }; refine(c, true, taken.env); exitTo(n[1], taken, v) }
-      if (t && t.lo >= 1) { st.env = null; return null }
+      if (!never(t)) { const taken = { env: fork(here) }; refine(c, true, taken.env); exitTo(n[1], taken, v) }
+      if (always(t)) { st.env = null; return null }
       st.env = fork(here)
       refine(c, false, st.env)
       return v
@@ -1449,7 +1451,7 @@ function walkRanges(fn, bodyStart, assume, regions, numeric, words, census, once
     const t = ev(c, st)
     if (!st.env) return null
     const arm = (a, truth) => {
-      if (t && (truth ? t.hi === 0 : t.lo >= 1)) return { env: null, v: null }
+      if (truth ? never(t) : always(t)) return { env: null, v: null }
       const s = { env: fork(st.env) }
       refine(c, truth, s.env)
       if (a == null) return { env: s.env, v: null }

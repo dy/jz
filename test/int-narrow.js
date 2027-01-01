@@ -5,7 +5,7 @@
 // differential against the host; the WAT shows where the arithmetic runs.
 import test from 'tst'
 import { is, ok, throws } from 'tst/assert.js'
-import { agree, funcWat, jzWat, oracle, run, wat } from './util.js'
+import { agree, alike, funcWat, jzWat, oracle, run, wat } from './util.js'
 import { belowOpt, levels, ownedLevels } from './_matrix.js'
 import parseWat from 'watr/parse'
 import encodeWat from 'watr/compile'
@@ -1440,3 +1440,14 @@ test('int-narrow: a difference integers alone read is one, at as many conversion
   ok(text.includes('["local","$w","f64"]'), 'what the square roots read is not')
   for (const n of [0, 1, 5, 2147483647, -1, -2147483648]) ok(Object.is(after(n), before(n)), `n=${n}`)
 })
+
+// A test holds of every word but 0: of one between -1 and 0 it is not known, of one below 0 it holds (the core
+// specification's `if` and `br_if`, 4.4.8: taken unless the operand is 0).
+test('int-range: a condition that is a negative word holds', () => alike([
+  ['-1 or 0', 'const h = (a) => (((a & 1) ^ 1) * -1 ? 9007199254740991 : (0 << a))\nexport const f = (u) => h(u) | 0', 0],
+  ['-1 or 0, of a name of the module', `let g
+    const h1 = () => { let z = (g & 1); return ((z ^ 1) * -1) }
+    const h0 = (a) => (h1() ? 9007199254740991 : (0 << a))
+    export const f = (u) => h0(u) | 0`, 0],
+  ['below 0', 'export const f = (u) => { let s = 0; for (let i = 0; i < 4; i++) { const t = ((u + i) & 3) - 9; s += (t ? 9007199254740991 : i) | 0; if (t) s += 10 } return s }', 2],
+], levels(0, 1, 2, true, 3, 'speed')))
