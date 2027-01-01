@@ -37,6 +37,7 @@ export function specializeMkptr(funcs, addFunc) {
     '$__alloc_hdr_n': { params: ['i32', 'i32', 'i32'], result: 'i32' },
     '$__typed_idx': { params: ['i64', 'i32'],        result: 'f64' },
     '$__str_idx':   { params: ['i64', 'i32'],        result: 'f64' },
+    '$__str_chr':   { params: ['i64', 'i32'],        result: 'f64' },
   }
   // 4 is the measured break-even: a specialized helper (trampoline / inline i64.const
   // template) costs ~12 B to define and saves ~2–4 B per site, so 4 sites amortize it.

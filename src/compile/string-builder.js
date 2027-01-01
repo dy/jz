@@ -42,7 +42,7 @@ export const buildsOn = () => APPEND_NAMES.some(n => ctx.core.includes.has(n))
 // Runtime calls that read their string operands and keep none: a length, a unit, a
 // comparison, a search, and the concatenations that copy both sides into a string of their own.
 const READS = new Set([
-  '$__str_length', '$__char_at', '$__str_eq', '$__str_cmp', '$__str_hash', '$__is_str_key',
+  '$__str_length', '$__char_at', '$__str_idx', '$__str_chr', '$__str_eq', '$__str_cmp', '$__str_hash', '$__is_str_key',
   '$__str_indexof', '$__str_lastindexof', '$__str_startswith', '$__str_endswith',
   '$__str_concat_fresh', '$__str_concat_raw_fresh', '$__str_concat_raw_fresh_long',
   ...APPENDS,

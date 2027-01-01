@@ -33,7 +33,7 @@ import { arrayView, emitArrayViewDef, materializeArrayView } from '../array-view
 import { packRest } from '../rest-view.js'
 import { bothFacts, extractRefinements, withRefinements, heldOver } from '../flow-types.js'
 import { SITE, allocatesNothing } from '../analyze/frame-effects.js'
-import { TO_PRIMITIVE, primitiveKind, runsNothing } from '../../evaluation-effects.js'
+import { TO_PRIMITIVE, primitiveKind, hasEffect } from '../../evaluation-effects.js'
 import { reachOn } from '../../../module/core/reach.js'
 import { builtinGlobalOf, builtinValueMessage } from '../../prepare/state.js'
 import { CMP_SET, belowDivisorRem, boolEagerBody, eagerSelectOK, flowFact, isCanonicalBoolExpr, isCmp, nullableOperand, selectOK, sumOfNames, wrapsOf } from './shared.js'
@@ -2134,14 +2134,12 @@ const withEscapeFlag = (ir, flag = flagToZero()) => {
 const CONVERTED_PAIR = new Set(['-', '*', '/', '%', '**', '&', '|', '^', '<<', '>>', '>>>'])
 const STAGED = new WeakMap(), STAGED_NAMES = new Map(), STAGE_TAG = 'stg'
 let staging = 0
-/** Whether evaluating `n` may run code of the program's or write. */
-export const hasEffect = (n) => !runsNothing(ctx.summary?.at(ctx.func.current), n) || some(n, m => MUTATE_OPS.has(m[0]) || m[0] === 'delete')
 /** Whether `[op, left, right]` must evaluate both operands before it converts either: the program
  *  converts through a method of its own, the left may be no primitive, and the right runs code or writes. */
 function evaluatedFirst(node) {
   if (!ctx.funcs.runtimeRoots?.has(TO_PRIMITIVE.number)) return false
   const view = ctx.summary?.at(ctx.func.current)
-  return !primitiveKind(view, node[1]) && hasEffect(node[2])
+  return !primitiveKind(view, node[1]) && hasEffect(view, node[2])
 }
 /** The read of an operand evaluated ahead of its operator, while the operator emits. */
 function stagedRead(node) {

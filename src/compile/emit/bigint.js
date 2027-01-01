@@ -22,7 +22,8 @@ import { valTypeOf } from '../../kind.js'
 import { TO_PRIMITIVE_METHODS } from '../../member-uses.js'
 import { VAL } from '../../reps.js'
 import { K, NULL_BITS, UNKNOWN, bitOf, core, hasTag, paramOf, tagOf, tagsOf, unknownKind } from '../../summary/kind.js'
-import { emit, hasEffect } from './dispatch.js'
+import { emit } from './dispatch.js'
+import { hasEffect } from '../../evaluation-effects.js'
 
 /** Whether `n` is a Number's literal, bare or prepared (0 is none: the self-hosted compiler's own `0n` was once one). */
 export const numLiteralNode = (n) =>
@@ -150,7 +151,7 @@ export function bigIntBinary(op, a, b, big, num, join) {
   refuseMix(op, a, b, sa, sb)
   if (join && (joinsText(a, sa) || joinsText(b, sb))) return join(a, b, sa === 'bigint' || sb === 'bigint')
   const x = beside(sa, sb), y = beside(sb, sa), certain = x === 'bigint' || y === 'bigint'
-  const ia = emit(a), ib = emit(b), late = x === 'bigint' && sa === 'absent' && hasEffect(b)
+  const ia = emit(a), ib = emit(b), late = x === 'bigint' && sa === 'absent' && hasEffect(ctx.summary?.at(ctx.func.current), b)
   if (x === 'bigint' && y === 'bigint' && !late) return bigintResult(big(readI64(a, ia), readI64(b, ib)))
   const l = operand(late ? 'byRun' : x, a, ia), r = operand(y, b, ib)
   const after = (value, type) => typed(['block', ['result', type], ...l.steps, ...r.steps, ...l.late, ...r.late, value], type)

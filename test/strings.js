@@ -892,6 +892,26 @@ test('String: charAt out of range → "" (not "\\x00")', () => {
   is(run(`export let f = () => "abc".charAt(0)`).f(), 'a')  // in-range still works
 })
 
+// A range of one unit holds the unit at its start (src/string-units.js): read as it is, with no range cut. An index
+// no proof holds whole is asked, for `i + 1` may round; the size tier keeps the call for it.
+test('String: a range of one unit is read as the unit is', () => {
+  const scan = (read, from = 0, step = '1') => `export const f = (x) => { const s = String(x); let t = ''; for (let i = ${from}; i < s.length; i += ${step}) t = ${read} + t; return t }`
+  // (watr off: a helper with one caller keeps its name)
+  const ranges = (read, optimize, ...at) => (funcWat(compile(scan(read, ...at), { optimize: { level: optimize, watr: false }, wat: true }), 'f').match(/\$__str_(slice|substring|substr)\b/g) ?? []).length
+  const reads = ['s.charAt(i)', 's.substring(i, i + 1)', 's.substring(i, 1 + i)', 's.slice(i, i + 1)', 's.substr(i, 1)', 's.substring(i - 1, i)']
+  for (const optimize of levels(0, 2, 'size', 'speed')) for (const read of reads) {
+    is(ranges(read, optimize), 0, `${read} cuts no range at ${optimize}`)
+    for (const at of [[], [-3], [0.5], [-2, '0.5']]) for (const text of ['', 'abc', 'h\u00e9llo w\u00f6rld'])
+      is(run(scan(read, ...at), { optimize }).f(text), oracle(scan(read, ...at)).f(text), `${read} from ${at} of ${JSON.stringify(text)} at ${optimize}`)
+  }
+  const ends = `const X = [NaN, 1, Infinity, -Infinity], Y = [undefined, 2, '3', null]
+    export const f = () => { let t = ''; for (const x of X) { const i = Math.trunc(x); t += 'abc'.substring(i, i + 1) + '|' + 'abc'.slice(i, i + 1) + '|' } for (const y of Y) t += 'abc'.substring(y - 1, y) + '|'; return t }`
+  for (const optimize of levels(0, 2, 'size', 'speed')) {
+    is(ranges('s.substring(i, i + 1)', optimize, 0.5), 1, `an index that may be no whole number keeps the range at ${optimize}`)
+    is(run(ends, { optimize }).f(), oracle(ends).f(), `a start that is NaN and an end that is missing at ${optimize}`)
+  }
+})
+
 // A slice nothing keeps past its function borrows its parent's units (emit/dispatch.js emitDecl): it is the call it was.
 test('String: a slice a name holds takes every argument of its call', () => {
   for (const args of ['1, 9, tick()', '...L', '...L, tick()', '1, ...L']) {

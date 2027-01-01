@@ -23,12 +23,15 @@
 
 import print from 'watr/print'
 import { isUndefinedLiteral, T } from '../src/ast.js'
-import { typed, wideBig, asF64, asI32Sat, asI64, asPtrOffset, toInt32, NULL_NAN, UNDEF_NAN, FALSE_NAN, TRUE_NAN, mkPtrIR, temp, tempI32, walk, toNumF64, toStrI64, fromI64, numberNanIR, ptrTypeEq } from '../src/ir.js'
+import { typed, wideBig, asF64, asI32Sat, asI64, asPtrOffset, isLit, toInt32, NULL_NAN, UNDEF_NAN, FALSE_NAN, TRUE_NAN, mkPtrIR, temp, tempI32, walk, toNumF64, toStrI64, fromI64, numberNanIR, ptrTypeEq } from '../src/ir.js'
 import { emit, argIR, storedValue, positionArgs, withIgnoredArgs, bool, method, deps, general, wat, bind } from '../src/bridge.js'
 import { valTypeOf, hasAmbiguousBoolMerge, censusMaybeUndefined, isPresentString } from '../src/kind.js'
 import { intExprRange } from '../src/static.js'
+import { wholeKey } from '../src/type.js'
+import { hasEffect } from '../src/evaluation-effects.js'
+import { unitRange } from '../src/string-units.js'
 import { VAL } from '../src/reps.js'
-import { K, core, hasTag, isNullable, tagOf } from '../src/summary/kind.js'
+import { K, NUMBER, core, hasTag, isNullable, tagOf } from '../src/summary/kind.js'
 import { ctx, inc, PTR, LAYOUT, declGlobal } from '../src/ctx.js'
 import { dataAlign, dataPush, dataLen, dataRecord, strPoolPush } from '../src/static-data.js'
 import { ssoBitI64Hex, sliceBitI64Hex, hcacheBitI64Hex, ptrNanHex, encodePtrHi, STR_INTERN_BIT, STR_HCACHE_BIT, STR_CAP_BIT, i64Hex } from '../layout.js'
@@ -48,6 +51,9 @@ const INTERN_BIT_I64 = i64Hex(BigInt(STR_INTERN_BIT) << BigInt(LAYOUT.AUX_SHIFT)
 const HCACHE_BIT_I64 = hcacheBitI64Hex()
 // (SSO_BIT | SLICE_BIT) << AUX_SHIFT as i64 hex — BigInt-free (self-compile runs this)
 const SSO_SLICE_I64 = '0x' + (LAYOUT.SSO_BIT | LAYOUT.SLICE_BIT).toString(16) + '00000000'
+// A string in the heap with a header of its own, by the tag and the two bits beside it
+const OWN_TEXT_I64 = '0x' + (PTR.STRING << (LAYOUT.TAG_SHIFT - 32)).toString(16) + '00000000'
+const OWN_TEXT_MASK_I64 = '0x' + (LAYOUT.TAG_MASK << (LAYOUT.TAG_SHIFT - 32) | LAYOUT.SSO_BIT | LAYOUT.SLICE_BIT).toString(16) + '00000000'
 
 // === SSO codec — single source of truth for the inline-string bit layout ===
 // ASCII chars packed at 7 bits each into the NaN-box payload: char i at payload bit
@@ -245,6 +251,8 @@ export default (ctx) => {
     __str_replaceall_subst: ['__str_indexof', '__str_length', '__str_subst', '__sb_append_part', '__sb_seal'],
     __str_split: ['__str_slice', '__str_length', '__char_at', '__alloc_hdr', '__dense_check'],
     __str_idx: ['__char_unit'],
+    __str_chr: ['__char_unit'],
+    __codepoint_string: ['__char_unit'],
     __sso_norm: lean ? ['__sso_fresh'] : [],
     __bytes_decode: ['__typed_data', '__byte_length', '__ptr_type', '__utf8_decode'],
     __str_eq: lean || !ctx.features.sso ? ['__char_at', '__str_length'] : ['__str_eq_tail'],
@@ -431,39 +439,34 @@ export default (ctx) => {
           (else
             (i32.load16_u (i32.add (i32.wrap_i64 (i64.and (local.get $ptr) (i64.const ${LAYOUT.OFFSET_MASK}))) (i32.shl (local.get $i) (i32.const 1))))))))))`)
 
-  wat('__str_idx', `(func $__str_idx (param $ptr i64) (param $i i32) (result f64)
-    (local $t i32) (local $off i32) (local $len i32) (local $isSso i32)
-    (local.set $t (i32.wrap_i64 (i64.and (i64.shr_u (local.get $ptr) (i64.const ${LAYOUT.TAG_SHIFT})) (i64.const ${LAYOUT.TAG_MASK}))))
-    (local.set $off (i32.wrap_i64 (i64.and (local.get $ptr) (i64.const ${LAYOUT.OFFSET_MASK}))))
-    (local.set $isSso (i32.and
-      (i32.wrap_i64 (i64.shr_u (local.get $ptr) (i64.const ${LAYOUT.AUX_SHIFT})))
-      (i32.const ${LAYOUT.SSO_BIT})))
-    (local.set $len
-      (if (result i32) (local.get $isSso)
-        (then ${ssoLenWat('(local.get $ptr)')})
+  /** The string of the one unit at an index: inline below 0x80, else made in the heap; `none` where no
+   *  unit stands there. The index is compared unsigned, so one below zero is past the end. One test of
+   *  the tag and the bits beside it tells a string that keeps its length ahead of its units, which most
+   *  of those a scan reads are. */
+  const unitAt = (name, none) => wat(name, `(func $${name} (param $ptr i64) (param $i i32) (result f64)
+    (local $u i32)
+    (if (i64.eq (i64.and (local.get $ptr) (i64.const ${OWN_TEXT_MASK_I64})) (i64.const ${OWN_TEXT_I64}))
+      (then
+        (if (i32.ge_u (local.get $i) (i32.load (i32.sub (i32.wrap_i64 (local.get $ptr)) (i32.const 4))))
+          (then (return ${none})))
+        (local.set $u (i32.load16_u (i32.add (i32.wrap_i64 (local.get $ptr)) (i32.shl (local.get $i) (i32.const 1))))))
+      (else (if (i64.ne (i64.and (local.get $ptr) (i64.const ${SSO_BIT_I64})) (i64.const 0))
+        (then
+          (if (i32.ge_u (local.get $i) ${ssoLenWat('(local.get $ptr)')}) (then (return ${none})))
+          (local.set $u ${ssoCharWat('(local.get $ptr)', '(local.get $i)')}))
+        ;; a view keeps its length in its aux bits (what is no string has no unit)
         (else
-          (if (result i32)
-            (i64.ne (i64.and (local.get $ptr) (i64.const ${SLICE_BIT_I64})) (i64.const 0))
-            (then (i32.and
-              (i32.wrap_i64 (i64.shr_u (local.get $ptr) (i64.const ${LAYOUT.AUX_SHIFT})))
-              (i32.const ${LAYOUT.SLICE_LEN_MASK})))
-            (else
-              (if (result i32) (i32.and (i32.eq (local.get $t) (i32.const ${PTR.STRING})) (i32.ge_u (local.get $off) (i32.const 4)))
-                (then (i32.load (i32.sub (local.get $off) (i32.const 4))))
-                (else (i32.const 0))))))))
-    (if (result f64)
-      (i32.or (i32.lt_s (local.get $i) (i32.const 0)) (i32.ge_u (local.get $i) (local.get $len)))
-      (then (f64.const nan:${UNDEF_NAN}))
-      (else
-        (if (result f64) (local.get $isSso)
-          ;; SSO source: chars are ASCII (<0x80) → inline 1-char SSO (hot path, no branch).
-          (then (f64.reinterpret_i64
-            (i64.or
-              (i64.const ${ptrNanHex(PTR.STRING, ssoAux(1))})
-              (i64.extend_i32_u ${ssoCharWat('(local.get $ptr)', '(local.get $i)')}))))
-          ;; Heap source: the byte may be ≥0x80 (non-ASCII), which can't be a 7-bit SSO,
-          ;; so __char_unit routes those to a heap one-unit string.
-          (else (call $__char_unit (i32.load16_u (i32.add (local.get $off) (i32.shl (local.get $i) (i32.const 1))))))))))`)
+          (if (i32.ge_u (local.get $i) (if (result i32) (i64.ne (i64.and (local.get $ptr) (i64.const ${SLICE_BIT_I64})) (i64.const 0))
+              (then (i32.and (i32.wrap_i64 (i64.shr_u (local.get $ptr) (i64.const ${LAYOUT.AUX_SHIFT}))) (i32.const ${LAYOUT.SLICE_LEN_MASK})))
+              (else (i32.const 0))))
+            (then (return ${none})))
+          (local.set $u (i32.load16_u (i32.add (i32.wrap_i64 (local.get $ptr)) (i32.shl (local.get $i) (i32.const 1)))))))))
+    (if (result f64) (i32.lt_u (local.get $u) (i32.const 0x80))
+      (then (f64.reinterpret_i64 (i64.or (i64.const ${ptrNanHex(PTR.STRING, ssoAux(1))}) (i64.extend_i32_u (local.get $u)))))
+      (else (call $__char_unit (local.get $u)))))`)
+  // `s[i]`: undefined for none. `s.charAt(i)`: the empty string.
+  unitAt('__str_idx', `(f64.const nan:${UNDEF_NAN})`)
+  unitAt('__str_chr', EMPTY_STRING)
 
   // The loop-free prelude decides identity, SSO and unequal lengths once.
   // The cold loop receives two heap offsets and their equal UTF-16 length.
@@ -1944,10 +1947,42 @@ export default (ctx) => {
     if (node == null) return ['i32.const', 0]
     return asI32Sat(toNumF64(node, emit(node)))
   }
+  /** A range that holds the one unit at an index (string-units.js), read as `s.charAt(i)` is; null where it is none.
+   *  An index no proof holds whole is asked, one that is NaN holds none, and one that may be below zero is counted
+   *  from the end where its method does: at the size tier only what a proof holds whole and not below is a unit. */
+  const unitSlice = (fn, method, str, args) => {
+    const unit = args.length > 2 ? null : unitRange(method, args)
+    if (!unit) return null
+    const { at, below } = unit, view = ctx.summary?.at(ctx.func.current), range = intExprRange(at)
+    // (an end of another kind converts each time it is read, and an undefined one is the length)
+    if (unit.whole && (args.some((e) => view?.kindOfExpr(e) !== NUMBER) || hasEffect(view, at))) return null
+    const whole = !unit.whole || wholeKey(at), counted = below !== 'none' && !(range && range[0] >= 0)
+    if (lean && (!whole || counted)) return null
+    inc('__str_chr')
+    const recv = emit(str), v = unit.whole ? emit(at) : null, word = () => v ? asI32Sat(toNumF64(at, v)) : posIndex(at)
+    const exact = !v || isLit(v) || v.type === 'i32' && v.ptrKind == null
+    if (exact && !counted) return typed(['call', '$__str_chr', asI64(recv), word()], 'f64')
+    const s = temp('us'), i = tempI32('ui'), text = () => ['i64.reinterpret_f64', ['local.get', `$${s}`]], index = () => typed(['local.get', `$${i}`], 'i32')
+    const ahead = [['local.set', `$${s}`, asF64(recv)]], x = exact ? null : temp('ux'), value = () => typed(['local.get', `$${x}`], 'f64')
+    if (exact) ahead.push(['local.set', `$${i}`, word()])
+    else ahead.push(['local.set', `$${x}`, toNumF64(at, v)], ['local.set', `$${i}`, !whole ? asI32Sat(value())
+      : ['select', asI32Sat(value()), ['i32.const', -1], ['f64.eq', value(), value()]]])
+    // (a place past the first unit from below is none to `slice`: one below zero stays below)
+    const last = () => (inc('__str_length'), ['i32.add', index(), ['call', '$__str_length', text()]])
+    const place = !counted ? index() : ['if', ['result', 'i32'], ['i32.lt_s', index(), ['i32.const', below === 'end' ? -1 : 0]],
+      ['then', below === 'end' ? last() : ['select', ['local.tee', `$${i}`, last()], ['i32.const', 0], ['i32.gt_s', index(), ['i32.const', 0]]]], ['else', index()]]
+    const read = ['call', '$__str_chr', text(), place]
+    if (whole) return typed(['block', ['result', 'f64'], ...ahead, read], 'f64')
+    inc(fn)
+    return typed(['block', ['result', 'f64'], ...ahead, ['if', ['result', 'f64'], ['f64.eq', ['f64.convert_i32_s', index()], value()],
+      ['then', read], ['else', ['call', `$${fn}`, text(), index(), posIndex(args[1])]]]], 'f64')
+  }
   // Slice copies bytes; slice#view borrows the backing storage only when
   // escape analysis proves that the result cannot outlive its parent.
-  const sliceEmitter = (fn) => {
+  const sliceEmitter = (fn, method) => {
     const handler = (str, ...args) => {
+      const unit = unitSlice(fn, method, str, args)
+      if (unit) return unit
       inc(fn, '__str_length')
       const receiver = asF64(emit(str)), positions = positionArgs(args), t = temp('strRange')
       return typed(['block', ['result', 'f64'],
@@ -1958,8 +1993,8 @@ export default (ctx) => {
     handler.argc = 3
     return handler
   }
-  bind('.string:slice', sliceEmitter('__str_slice'))
-  bind('.string:slice#view', sliceEmitter('__str_slice_view'))
+  bind('.string:slice', sliceEmitter('__str_slice', 'slice'))
+  bind('.string:slice#view', sliceEmitter('__str_slice_view', 'slice'))
 
   // String operands share the interpolation conversion: preserve mixed-value
   // identities, with no runtime conversion for proven strings.
@@ -2000,7 +2035,7 @@ export default (ctx) => {
       ['i32.ge_s', ['call', '$__str_indexof', hay, ndl, posIndex(from)], ['i32.const', 0]]], 'f64')
   })
 
-  bind('.substring', sliceEmitter('__str_substring'))
+  bind('.substring', sliceEmitter('__str_substring', 'substring'))
 
   // .substr(start, length) — Annex B / legacy (B.2.2.1): __str_substr counts a
   // negative start from the end, reads a negative length as empty and stops the
@@ -2008,6 +2043,8 @@ export default (ctx) => {
   // .substring above, and their sum never overflows: the end is the length
   // wherever the count reaches past it). An absent length is the rest.
   bind('.substr', (str, start, length) => {
+    const unit = unitSlice('__str_substr', 'substr', str, [start, length])
+    if (unit) return unit
     inc('__str_substr')
     return typed(['call', '$__str_substr', asI64(emit(str)), posIndex(start),
       length != null ? posIndex(length) : ['i32.const', 0x7FFFFFFF]], 'f64')
@@ -2273,33 +2310,10 @@ export default (ctx) => {
     return typed(['block', ['result', 'f64'], ...ir], 'f64')
   })
 
-  // Shared: `$iLocal` in `[0, lenIR)` → a 1-byte SSO string of the char at that
-  // index; otherwise `oobIR`. Without the bounds check `__char_at` returns 0 for an
-  // out-of-range index, which would wrap to a bogus `"\x00"` string (charAt → "",
-  // at → undefined). `sLocal` is the receiver as an f64 local.
-  const charAtOr = (sLocal, iLocal, lenIR, oobIR) => (
-    inc('__char_unit'),
-    ['if', ['result', 'f64'],
-      ['i32.and',
-        ['i32.ge_s', ['local.get', iLocal], ['i32.const', 0]],
-        ['i32.lt_s', ['local.get', iLocal], lenIR]],
-      // __char_at yields a code unit (≥0x80 for non-ASCII heap strings) → __char_unit
-      // builds an SSO byte when ASCII, else a heap 1-byte string.
-      ['then', ['call', '$__char_unit',
-        ['call', '$__char_at', ['i64.reinterpret_f64', ['local.get', sLocal]], ['local.get', iLocal]]]],
-      ['else', oobIR]])
-  const emptyStr = mkPtrIR(PTR.STRING, LAYOUT.SSO_BIT, 0)
-
-  // .charAt(i) → 1-char string at index i, or "" when out of range (JS spec: no
-  // negative-index wraparound — a negative or >=length index yields "").
+  // .charAt(i) → the string of the unit at i, the empty one where there is none (no index counts from the end).
   bind('.charAt', (str, idx) => {
-    inc('__char_at', '__str_length')
-    const s = temp('cs'), i = tempI32('ci')
-    return typed(['block', ['result', 'f64'],
-      ['local.set', `$${s}`, asF64(emit(str))],
-      ['local.set', `$${i}`, posIndex(idx)],
-      charAtOr(`$${s}`, `$${i}`,
-        ['call', '$__str_length', ['i64.reinterpret_f64', ['local.get', `$${s}`]]], emptyStr)], 'f64')
+    inc('__str_chr')
+    return typed(['call', '$__str_chr', asI64(emit(str)), posIndex(idx)], 'f64')
   })
 
   // .charCodeAt(i) → the UTF-16 unit at `i`, or NaN
@@ -2490,29 +2504,17 @@ export default (ctx) => {
 
   registerUri()
 
-  // .at(i) → 1-char string at index i with negative-index support, or undefined
-  // when out of range (JS spec: `i += length` for negative, then OOB → undefined).
+  // .at(i) → the string of the unit at i, undefined where there is none; an index below zero counts from
+  // the end (22.1.3.1: an integer or an infinity, which saturates past either end).
   bind('.string:at', (str, idx) => {
-    inc('__char_at', '__str_length')
-    const t = tempI32('at'), s = temp('as'), len = tempI32('al')
+    inc('__str_idx', '__str_length')
+    const s = temp('as'), i = tempI32('at'), ptr = () => ['i64.reinterpret_f64', ['local.get', `$${s}`]]
     return typed(['block', ['result', 'f64'],
       ['local.set', `$${s}`, asF64(emit(str))],
-      ['local.set', `$${len}`, ['call', '$__str_length', ['i64.reinterpret_f64', ['local.get', `$${s}`]]]],
-      // ToIntegerOrInfinity position arg (22.1.3.1 step 3) — asI32Sat, not asI32: an
-      // Infinity index must saturate to INT32_MAX (charAtOr's `t<len` check then correctly
-      // rejects it) instead of asI32's wrap-to -1 (treated as a valid negative index,
-      // resolving to len-1 — confirmed live, `"hello".at(Infinity)` returned "o" instead
-      // of undefined). -Infinity was ALSO broken the same way: asI32(-Infinity) wraps to
-      // 0 (not negative, so the `t+=len` adjustment below never fires) — `"hello".
-      // at(-Infinity)` returned "h" instead of undefined. asI32Sat(-Infinity)=INT32_MIN
-      // fixes both directions: it IS negative, so `t+=len` fires and leaves it deeply
-      // negative, correctly failing charAtOr's `t>=0` check.
-      ['local.set', `$${t}`, posIndex(idx)],
-      // Negative index: t += length
-      ['if', ['i32.lt_s', ['local.get', `$${t}`], ['i32.const', 0]],
-        ['then', ['local.set', `$${t}`, ['i32.add', ['local.get', `$${t}`], ['local.get', `$${len}`]]]]],
-      charAtOr(`$${s}`, `$${t}`, ['local.get', `$${len}`],
-        ['f64.reinterpret_i64', ['i64.const', UNDEF_NAN]])], 'f64')
+      ['local.set', `$${i}`, posIndex(idx)],
+      ['if', ['i32.lt_s', ['local.get', `$${i}`], ['i32.const', 0]],
+        ['then', ['local.set', `$${i}`, ['i32.add', ['local.get', `$${i}`], ['call', '$__str_length', ptr()]]]]],
+      ['call', '$__str_idx', ptr(), ['local.get', `$${i}`]]], 'f64')
   })
 
   // .search(str) → indexOf (same as indexOf for string args)

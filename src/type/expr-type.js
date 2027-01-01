@@ -302,8 +302,9 @@ export function exprType(expr, locals, valTypes, strict, bodyRoot, readPresent) 
 }
 
 // An integer-valued key: an integer literal, an i32 or integer-certain name,
-// and + - * over them. No fraction, no NaN: it truncates to its index exactly,
-// and one past the i32 range saturates past every length.
+// and + - * over them. No fraction: it truncates to its index exactly, and one
+// past the i32 range saturates past every length. A name's may be NaN
+// (reps.js intCertainOf), which truncates to 0: its reader asks.
 const WHOLE_OPS = new Set(['+', '-', '*'])
 // A bitwise operator over Numbers is a 32-bit integer whatever its operands (`(h ^ k) & 255`).
 const BIT_OPS = new Set(['&', '|', '^', '<<', '>>', '>>>'])

@@ -8,7 +8,7 @@
  * (over any operands, or over Numbers and booleans, whose kinds the reader proves), which Math
  * calls are pure, and whether an expression runs no code at all.
  */
-import { RELATIONAL_OPS, ASSIGN_OPS, COMPARE_OPS, MUTATE_OPS, callArgs, isLiteralStr, isNullishLit } from './ast.js'
+import { RELATIONAL_OPS, ASSIGN_OPS, COMPARE_OPS, MUTATE_OPS, callArgs, isLiteralStr, isNullishLit, some } from './ast.js'
 import { ctx } from './ctx.js'
 import { COMPOUND_NUMERIC_OPS } from './kind-traits.js'
 import { K, tagOf, tagsOf, hasTag, bitOf, NUMBER_OPS } from './summary/kind.js'
@@ -55,6 +55,9 @@ export function runsNothing(view, n) {
   for (let i = 1; i < n.length; i++) if (!runsNothing(view, n[i])) return false
   return true
 }
+
+/** Whether evaluating `n` may run code of the program's or write: read twice, it may answer two values. */
+export const hasEffect = (view, n) => !runsNothing(view, n) || some(n, m => MUTATE_OPS.has(m[0]) || m[0] === 'delete')
 
 /** Whether evaluating `node` itself, once its operands are values, may run code of the program's
  *  where no call stands: an accessor, or a conversion's method. */
