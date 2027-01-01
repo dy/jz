@@ -352,6 +352,11 @@ function scalarKind(view, e) {
   return tags !== 0 && (tags & ~SCALAR_TAGS) === 0
 }
 
+/** The summary proves the expression text. */
+function textKind(view, e) {
+  try { return tagsOf(view?.kindOfExpr(e) ?? 0) === bitOf(K.STRING) } catch { return false }
+}
+
 /** The summary does not prove the expression holds no BigInt: arithmetic on one makes another. */
 function mayBeBigint(view, e) {
   if (!view) return true
@@ -1020,7 +1025,8 @@ function census(scopeView, roots, declRoots, params, typedParams = NO_NAMES, con
     if (op == null || op === 'bool' || op === 'str') return
     if (isFunctionNode(n)) { allocates(); return }   // its own frame; a call to it is counted at the call
     if (isObjectLiteral(n) || op === '[' || op === 'strcat' || op === '__throw_method_receiver') allocates()
-    if (op === '+' && !scalarKind(view, n)) allocates()   // a concatenation
+    // a concatenation (text added to text in place grows it where it lies, as its bytes do)
+    if (op === '+' ? !scalarKind(view, n) : op === '+=' && !scalarKind(view, n) && !(textKind(view, n[1]) && textKind(view, n[2]))) allocates()
     if (op === 'yield' || op === 'await') escape(op, SITE.ZERO, { suspends: true })   // the frame is suspended: what runs meanwhile allocates too
     if (op === '__tp_call' && convertsByHeld()) unknownCall('conversion method')   // an own toString/valueOf closure (emit/to-primitive.js)
     if (runsConversion(view, n)) conversion()

@@ -584,3 +584,38 @@ test('iteration release: a binding assigned in a loop of a constant count inside
   // a jump out of the inner loop ahead of the assignment leaves it unassigned
   agree(PARSE + `export let f = (n) => { let out = null, cs = 0; for (let i = 0; i < n; i++) { for (let r = 0; r < 2; r++) { if (i % 3 === 1) break; out = parse('abcdef;gh') } cs = (cs + (out === null ? 1 : hash(out))) | 0 } ${CHURN}; return cs + junk.length }`, [0, 1, 6, 40])
 })
+
+// `a + b` was counted as an allocation where it may make text and `a += b`, as which the source's `a = a + b` is read, was not:
+// its loop was given nothing, and each round's text, a copy of the one before, stayed until the call ended. 20000 rounds of a
+// letter and a number left 440 MB.
+test('iteration release: an assignment that adds may make text, and its loop gives it back', () => {
+  if (stressed()) return   // (the walk's scratch grows the memory)
+  // (the size tier compacts no loop)
+  const LOOPS = {
+    'a local': 'let s = 0; for (let i = 0; i < n; i++) s += q[i & 1]; return s.length',
+    'a local added to outright': 'let s = 0; for (let i = 0; i < n; i++) s = s + q[i & 1]; return s.length',
+    'a field': 'const o = { s: 0 }; for (let i = 0; i < n; i++) o.s += q[i & 1]; return o.s.length',
+  }
+  for (const [what, body] of Object.entries(LOOPS)) for (const optimize of levels(2, 'speed')) {
+    const src = `const g = (n, q) => { ${body} }\n export let f = (n) => g(n, [1, "b"])`
+    const { exports, memory } = jz(src, { optimize })
+    is(exports.f(20000), oracle(src).f(20000), `${what} at ${optimize}: what the host answers`)
+    ok(memory.buffer.byteLength < 2 ** 24, `${what} at ${optimize}: ${memory.buffer.byteLength >> 16} pages`)
+  }
+})
+
+// A callback's body emitted in place is a copy wherever it names the callback's parameter (type/clone.js), and its loops were
+// no longer the ones the census had let give back: each round stayed, 128 MB of 900000 in the second, 16 MB in the first.
+test('iteration release: a loop in a callback emitted in place gives back as the loop written', () => {
+  if (stressed()) return   // (the walk's scratch grows the memory)
+  const ROUNDS = { 'dropped': 'const a = [i, v]; a.push(i); s += a.length', 'replaced': 'G.last = { x: i, t: [i, v] }; s += G.last.x' }
+  const CALLS = { forEach: (b) => `R.forEach((v) => { ${b} })`, map: (b) => `s += R.map((v) => { ${b} return v }).length`, reduce: (b) => `s += R.reduce((z, v) => { ${b} return z + v }, 0)` }
+  for (const [what, round] of Object.entries(ROUNDS)) for (const [name, call] of Object.entries(CALLS)) for (const optimize of levels(2, 'speed')) {
+    const src = `const G = { last: null }, R = [1, 2, 3]\n export let f = (n) => { let s = 0; ${call(`for (let i = 0; i < n; i++) { ${round} }`)}; return s }`
+    const { exports, memory } = jz(src, { optimize })
+    is(exports.f(60000), oracle(src).f(60000), `${what} under ${name} at ${optimize}: what the host answers`)
+    const at = memory.buffer.byteLength
+    exports.f(180000)
+    is(memory.buffer.byteLength, at, `${what} under ${name} at ${optimize}: three times the rounds in the same memory`)
+  }
+})

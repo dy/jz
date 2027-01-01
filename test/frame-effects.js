@@ -1832,9 +1832,10 @@ test('frame effects: a type test makes a method on the name its builtin; a predi
   ok(body && !/__gc_begin|__ibase/.test(body), 'the string loop keeps no compaction or release site')
   const host = oracle(guard), m = jz(guard).exports
   for (const x of ['abc', 'aéz', [1, 2], 5]) is(m.f(x), host.f(x), `f(${JSON.stringify(x)})`)
-  const predicate = `export function f(xs) { let n = 0; for (let i = 0; i < xs.length; i++) if (Array.isArray(xs[i])) n += xs[i].length; return n }`
-  ok(!/__gc_begin|__ibase/.test(funcWat(compile(predicate, { wat: true, ...TAPE }), 'f')), 'a loop of predicates allocates nothing')
-  is(jz(predicate).exports.f([[1, 2], 3, [4]]), 3)
+  // (counted by `n++`: `n += xs[i].length` may join text, the element's kind being unknown, and its loop gives that back)
+  const predicate = (then) => `export function f(xs) { let n = 0; for (let i = 0; i < xs.length; i++) if (Array.isArray(xs[i])) ${then}; return n }`
+  ok(!/__gc_begin|__ibase/.test(funcWat(compile(predicate('n++'), { wat: true, ...TAPE }), 'f')), 'a loop of predicates allocates nothing')
+  for (const [then, answer] of [['n++', 2], ['n += xs[i].length', 3]]) is(jz(predicate(then)).exports.f([[1, 2], 3, [4]]), answer, then)
 })
 
 // A frame whose one way to allocate is growing storage older than itself (a

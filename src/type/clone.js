@@ -65,6 +65,16 @@ function carrySite(node, out) {
     sites.add(out)
     ;(ctx.plans.siteOrigin ??= new WeakMap()).set(out, ctx.plans.siteOrigin.get(node) ?? node)
   }
+  // A loop the census lets give its rounds back (compile/index.js censusFrames) does so in its copy:
+  // a callback's body emitted in place is a copy wherever it names the callback's parameter.
+  const plans = ctx.plans
+  if (plans?.rewindLoops?.has(node)) plans.rewindLoops.add(out)
+  else if (plans?.compactLoops?.has(node)) {
+    plans.compactLoops.add(out)
+    if (plans.logLoops.has(node)) plans.logLoops.add(out)
+    if (plans.releaseLoops?.has(node)) plans.releaseLoops.add(out)
+    if (plans.releaseAfterTest.has(node)) plans.releaseAfterTest.add(out)
+  }
   // An array's construction keeps its cell: the elements of a copied one are stored as the cell keeps them (compile/numeric-arrays.js).
   ctx.summary?.copiedConstruction?.(node, out)
   // A typed array placed in a static block (compile/fixed-memory.js) is placed
