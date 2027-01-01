@@ -12,7 +12,7 @@
  *
  * @module compile/analyze/struct-inline
  */
-import { ASSIGN_OPS, walkAst, refsName, some, REFS_IN_EXPR, REFS_THROUGH_ARROWS } from '../../ast.js'
+import { ASSIGN_OPS, walkAst, eachRef, refsName, some, REFS_IN_EXPR, REFS_THROUGH_ARROWS } from '../../ast.js'
 import { ctx } from '../../ctx.js'
 import { K, core, tagOf } from '../../summary/kind.js'
 import { forEachFunctionPlanRep, functionPlanRepField } from '../function-plan.js'
@@ -486,8 +486,11 @@ export function structInlinePass(programFacts) {
         // A closure frame owns no inline array (static.js carrierFrame): a
         // tracked binding it captures poisons, and the rest of its body is
         // walked as a consumer whose result has no agreeing caller.
-        for (const n of arrName.keys()) if (refsName(node, n, REFS_IN_EXPR)) black.add(arrName.get(n))
-        for (const [n, r] of refs) if (refsName(node, n, REFS_IN_EXPR)) bad(r)
+        if (arrName.size || refs.size) eachRef(node, n => {
+          if (arrName.has(n)) black.add(arrName.get(n))
+          const r = refs.get(n)
+          if (r) bad(r)
+        })
         const outer = frameRet
         frameRet = null
         for (let i = 1; i < node.length; i++) visitChild(node[i])

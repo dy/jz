@@ -442,59 +442,63 @@ export function isReassigned(body, name) {
   return false
 }
 
-/** First reference to `name` in EVALUATION order: 'write' (an unconditional
- *  plain assignment reached before any read — definitely-assigned), 'read'
- *  (a read, a compound/inc write — those read first — or ANY reference inside
- *  conditionally-executed code: if/ternary/short-circuit arms, loop bodies and
- *  steps, try/catch regions, closures), or null (no reference).
+/** The first reference, in EVALUATION order, of each name `n` declares without a value
+ *  (`let x`): 'write' (an unconditional plain assignment reached before any read,
+ *  definitely assigned) or 'read' (a read, a compound/inc write, which read first, or
+ *  ANY reference inside conditionally-executed code: if/ternary/short-circuit arms, loop
+ *  bodies and steps, try/catch regions, closures); a name never referenced is not there.
  *  Drives the uninit-`let` maybeNullish flag: only a first-ref 'write' proves
- *  the binding never reads its `undefined` init (`let s; while ((s = …) < K)`). */
-export function firstRefKind(n, name) {
-  const hasRef = (m) => {
-    if (m === name) return true
-    if (Array.isArray(m)) for (let i = 1; i < m.length; i++) if (hasRef(m[i])) return true
-    return false
+ *  the binding never reads its `undefined` init (`let s; while ((s = …) < K)`).
+ *  One walk for all of them, a list and a map whatever the depth. */
+export function firstRefs(n) {
+  const met = new Map(), asked = new Set()
+  walkAst(n, { enter: (m) => { if (m[0] === 'let' || m[0] === 'const') for (let i = 1; i < m.length; i++) if (typeof m[i] === 'string') asked.add(m[i]) } })
+  if (!asked.size) return met
+  // `trail`: the names met, in their order, and what an arm walked before its sibling found of each.
+  const trail = [], found = [], passed = new Map()   // passed: a name the `let`s being walked have declared already → the `let`
+  const note = (name, kind) => { if (asked.has(name) && !met.has(name) && !passed.has(name)) { met.set(name, kind); trail.push(name) } }
+  const cond = (m) => {
+    if (typeof m === 'string') note(m, 'read')
+    else if (Array.isArray(m)) for (let i = 1; i < m.length; i++) cond(m[i])
   }
-  const condRef = (...parts) => parts.some(hasRef) ? 'read' : null
   const walk = (m) => {
-    if (m === name) return 'read'
-    if (!Array.isArray(m)) return null
+    if (typeof m === 'string') { note(m, 'read'); return }
+    if (!Array.isArray(m)) return
     const op = m[0]
-    if (op === '=>') return condRef(m)                       // body runs at call time
-    if (op === '=' && m[1] === name) return walk(m[2]) ?? 'write'   // rhs evaluates first
-    if (MUTATE_OPS.has(op) && m[1] === name) return 'read'
-    if (op === 'let' || op === 'const') {
-      for (let k = 1; k < m.length; k++) {
-        const d = m[k]
-        if (d === name) return null                          // the decl itself, not a read
-        if (Array.isArray(d) && d[0] === '=' && d[1] === name) return walk(d[2]) ?? 'write'
-        const r = walk(d)
-        if (r) return r
-      }
-      return null
-    }
-    if (op === 'if' || op === '?:') {
-      const c = walk(m[1])
-      if (c) return c
-      // two-armed if/ternary where BOTH arms' first ref is an unconditional
-      // write: the join is definitely-assigned (`let s; if (c) s = a; else
-      // s = b` — the mandelbrot setView preamble shape)
-      if (m.length === 4 && m[3] !== undefined) {
-        const t = walk(m[2]), e = walk(m[3])
-        if (t === 'write' && e === 'write') return 'write'
-        return (t || e) ? 'read' : null
-      }
-      return condRef(...m.slice(2))
-    }
-    if (op === '&&' || op === '||' || op === '??') return walk(m[1]) ?? condRef(m[2])
-    if (op === 'while') return walk(m[1]) ?? condRef(m[2])   // cond evaluates ≥ once
-    if (op === 'for' && m.length === 5)                      // init + first cond eval run once
-      return walk(m[1]) ?? walk(m[2]) ?? condRef(m[3], m[4])
-    if (op === 'catch' || op === 'finally') return condRef(m)
-    for (let k = 1; k < m.length; k++) { const r = walk(m[k]); if (r) return r }
-    return null
+    if (op === '=>' || op === 'catch' || op === 'finally') cond(m)   // an arrow's body runs at call time
+    else if (op === '=' && typeof m[1] === 'string') { walk(m[2]); note(m[1], 'write') }   // rhs evaluates first
+    else if (op === 'let' || op === 'const') {
+      for (let k = 1; k < m.length; k++) if (typeof m[k] !== 'string') walk(m[k]); else if (!passed.has(m[k])) passed.set(m[k], m)   // the decl itself, not a read
+      for (let k = 1; k < m.length; k++) if (typeof m[k] === 'string' && passed.get(m[k]) === m) passed.delete(m[k])
+    } else if (op === 'if' || op === '?:') {
+      walk(m[1])
+      if (m.length === 4 && m[3] !== undefined) arms(m[2], m[3])
+      else for (let k = 2; k < m.length; k++) cond(m[k])
+    } else if (op === '&&' || op === '||' || op === '??' || op === 'while') { walk(m[1]); cond(m[2]) }   // a loop's cond evaluates ≥ once
+    else if (op === 'for' && m.length === 5) { walk(m[1]); walk(m[2]); cond(m[3]); cond(m[4]) }   // init + first cond eval run once
+    else for (let k = 1; k < m.length; k++) walk(m[k])
   }
-  return walk(n)
+  // A two-armed if/ternary where BOTH arms' first ref is an unconditional
+  // write: the join is definitely-assigned (`let s; if (c) s = a; else
+  // s = b`, the mandelbrot setView preamble shape)
+  const arms = (a, b) => {
+    const at = trail.length
+    walk(a)
+    const mid = trail.length
+    for (let i = at; i < mid; i++) { found[i] = met.get(trail[i]); met.delete(trail[i]) }
+    walk(b)
+    for (let i = at; i < mid; i++) met.set(trail[i], found[i] === 'write' && met.get(trail[i]) === 'write' ? 'both' : 'one')
+    let end = mid
+    for (let i = mid; i < trail.length; i++) {
+      const name = trail[i], kind = met.get(name)
+      if (kind === 'both' || kind === 'one') continue   // the first arm's, on the trail already
+      met.set(name, 'read'); trail[end++] = name
+    }
+    trail.length = end
+    for (let i = at; i < mid; i++) met.set(trail[i], met.get(trail[i]) === 'both' ? 'write' : 'read')
+  }
+  walk(n)
+  return met
 }
 
 // A deeply-constant array literal (every element a compile-time literal), safe to
@@ -735,6 +739,17 @@ export function refsAny(node, names, opts = {}) {
   }
   for (let i = 1; i < node.length; i++) if (refsAny(node[i], names, opts)) return true
   return false
+}
+
+/** Calls `fn` with each name in `node` that {@link refsName} finds under REFS_IN_EXPR, once a place. */
+export function eachRef(node, fn) {
+  if (typeof node === 'string') return fn(node)
+  if (!Array.isArray(node)) return
+  const op = node[0]
+  if (op === 'str') return
+  if (op === '.' || op === '?.') return eachRef(node[1], fn)
+  if (op === ':') return eachRef(node[2], fn)
+  for (let i = 1; i < node.length; i++) eachRef(node[i], fn)
 }
 
 /** True if evaluating `node` may itself YIELD `name`'s own reference — narrower

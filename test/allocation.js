@@ -7,7 +7,7 @@
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
 import { levels, stressed } from './_matrix.js'
-import { firstRefKind, MUTATE_OPS, extractParams, classifyParam, collectParamName, collectParamNames } from '../src/ast.js'
+import { firstRefs, extractParams, classifyParam, collectParamName, collectParamNames } from '../src/ast.js'
 import { findFreeVars } from '../src/compile/analyze-scans.js'
 import { numHashLiteral } from '../module/collection.js'
 import { oracle, jz, compile } from './util.js'
@@ -326,17 +326,27 @@ test('allocation: conditional reference scans do not copy each nested node', () 
     [['=', 'x', 1], 'write'], [['=', 'x', ['+', 'x', 1]], 'read'],
     [['if', 'c', ['=', 'x', 1]], 'read'],
     [['if', 'c', ['=', 'x', 1], ['=', 'x', 2]], 'write'],
+    [['if', 'c', ['if', 'd', ['=', 'x', 1], ['=', 'x', 2]], ['=', 'x', 3]], 'write'],
+    [['if', 'c', ['if', 'd', ['=', 'x', 1], 'x'], ['=', 'x', 3]], 'read'],
+    [['if', 'c', ['=', 'x', 1], ['=', 'y', 2]], 'read'],
+    [['for', ['=', 'x', 0], ['<', 'x', 9], ['++', 'x'], 'x'], 'write'],
+    [['while', 'c', ['=', 'x', 1]], 'read'],
     [['=>', 'y', ['=', 'x', 1]], 'read'],
-  ]) is(firstRefKind(node, 'x'), expected, 'evaluation order and conditional writes keep their verdict')
+  ]) is(firstRefs([';', ['let', 'x'], node]).get('x') ?? null, expected, 'evaluation order and conditional writes keep their verdict')
+  is([...firstRefs([';', ['let', 'x', 'y'], ['=', 'y', 'z'], ['if', 'c', ['=', 'z', 'x']]])].join(' '), 'y,write x,read', 'one walk answers for every name declared bare, and for no other')
   let deep = 'x'
-  for (let i = 0; i < 16; i++) deep = ['+', 1, deep]
-  const source = `const MUTATE_OPS = new Set(${JSON.stringify([...MUTATE_OPS])})
-    ${firstRefKind.toString()}
-    const shallow = ['if', 'c', 'x'], deep = ${JSON.stringify(['if', 'c', deep])}
+  for (let i = 0; i < 16; i++) deep = i % 2 ? ['if', 'c', deep, 'x'] : ['+', 1, deep]
+  const source = `const enterNodes = (node, parent, index, enter) => {
+      if (enter(node, parent, index) === false) return
+      for (let i = 1; i < node.length; i++) { const c = node[i]; if (Array.isArray(c)) enterNodes(c, node, i, enter) }
+    }
+    const walkAst = (node, { enter }) => { if (Array.isArray(node)) enterNodes(node, null, -1, enter) }
+    ${firstRefs.toString()}
+    const shallow = [';', ['let', 'x'], ['if', 'c', 'x', 'x']], deep = ${JSON.stringify([';', ['let', 'x'], ['if', 'c', deep, 'x']])}
     export function probe(d, n) {
       const a = d ? deep : shallow, start = __heap_mark()
       let reads = 0
-      for (let i = 0; i < n; i++) reads += firstRefKind(a, 'x') === 'read' ? 1 : 0
+      for (let i = 0; i < n; i++) reads += firstRefs(a).get('x') === 'read' ? 1 : 0
       return reads === n ? __heap_mark() - start : -1
     }`
   for (const optimize of levels(0, 1, 2, 3)) {

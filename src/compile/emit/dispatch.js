@@ -15,7 +15,7 @@ import { HOST_GLOBALS } from '../../autoload.js'
 import { DBG_INVARIANTS, assertNamed, assertTold } from '../../debug.js'
 import print from 'watr/print'
 import { STR_HCACHE_BIT, HEAP, ARRAY_RAW } from '../../../layout.js'
-import { ASSIGN_OPS, COMPOUND_OPS, JOIN_OPS, MUTATE_OPS, REFS_THROUGH_ARROWS, T, collectAssignedNames, commaList, firstRefKind, isBlockBody, isNullishLit, isReassigned, lazyWrite, onEveryPath, projectedElementInit, refsName, some, walkAst } from '../../ast.js'
+import { ASSIGN_OPS, COMPOUND_OPS, JOIN_OPS, MUTATE_OPS, REFS_THROUGH_ARROWS, T, collectAssignedNames, commaList, firstRefs, isBlockBody, isNullishLit, isReassigned, lazyWrite, onEveryPath, projectedElementInit, refsName, some, walkAst } from '../../ast.js'
 import { PTR, ctx, err, inc, emitArity, setLinkDemand, here, firstLoc, placeCalls, NOWHERE } from '../../ctx.js'
 import {
   keyIndex, callWithArgs, bindingCarrierIR, FALSE_NAN, MAX_CLOSURE_ARITY, NULL_NAN, TRUE_NAN, UNDEF_NAN, WASM_OPS, bitsOf, boundValue, holdsBits, taggedBigint, asF64, asI32, asI64, asParamType, asPtrOffset, behind, block64, boolAtom, boolBoxIR, boolTruthIR, carrierF64, numberCarrierIR, emitNum, extractF64Bits, flat, isBoundName, isGlobal, boxedAddr, boxedPtrTypeEq, isLit, isNullish, isPresentBigint, litVal, factsOf, forkBigint, passedOn, rawBigInt, returnsBits, sameFacts, mayYieldUndefOf, mkPtrIR, nullExpr, nullableBoolBoxIR, ptrOffsetIR, readI64, readVar, resolveValType, wideBig, wideLiteral, temp, tempI32, tempI64, toI32, toNumF64, toStrI64, truthyIR, typed, unboxBoolIR, undefExpr, valKindToPtr,
@@ -862,7 +862,7 @@ export function emitDecl(...inits) {
       // way: the narrowing proof is assigned-before-read, and they zero-init.
       // (the summary's presence is definite assignment: summary/definite.js, which follows a break to a label)
       const assigned = repOf(i)?.presence === 'present'
-      if (ctx.func.locals.get(i) !== 'i32' && firstRefKind(ctx.func.body, i) !== 'write' && !assigned)
+      if (ctx.func.locals.get(i) !== 'i32' && (ctx.func.firstRefs ??= firstRefs(ctx.func.body)).get(i) !== 'write' && !assigned)
         (ctx.func.maybeNullish ??= new Set()).add(i)
       if (ctx.func.boxed.has(i)) {
         const cell = ctx.func.boxed.get(i)

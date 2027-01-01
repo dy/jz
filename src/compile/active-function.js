@@ -85,6 +85,7 @@ export function createActiveFunction({
     directClosures,
     zeroInitSeen: null,
     maybeNullish: null,
+    firstRefs: null,     // each name's first reference in the body, once asked (ast.js firstRefs)
     numShadow: null,
     bigintLocals: null,
     boxedResult: false,
@@ -177,7 +178,7 @@ export function isInactiveFunction(ctx) {
     frame.flowValBlocked === null && frame.repsFrozen === false && unallocated(frame.p1Predicted) &&
     emptyMap(frame.localValTypesOverlay) && frame.localTypedElemsOverlay === null && unallocated(frame.heldRegexes) && frame.externalFieldRefs === null && frame.stagedBindings === null &&
     unallocated(frame.closureAux) && frame.directClosures === null && unallocated(frame.zeroInitSeen) &&
-    unallocated(frame.maybeNullish) && unallocated(frame.numShadow) && unallocated(frame.bigintLocals) &&
+    unallocated(frame.maybeNullish) && frame.firstRefs === null && unallocated(frame.numShadow) && unallocated(frame.bigintLocals) &&
     frame.boxedResult === false && frame.bitsResult === false && frame.valResult === null &&
     frame.charDecomp === null && frame.unitNames === null && frame.stringDecls === null && frame.charDecompGlobals === false && frame.concatBufs === null &&
     frame.lenHoist === null && frame.hoistTempDefs === null &&

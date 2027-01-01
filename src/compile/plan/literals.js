@@ -25,7 +25,7 @@
 
 import { ctx } from '../../ctx.js'
 import {
-  callbackReadsArray, isFunctionNode, collectBareRefs, some, walkAst, rewriteChildren, T, stmtList, refsName, REFS_IN_EXPR, REFS_THROUGH_ARROWS, ASSIGN_OPS, COMPARE_OPS, MUTATE_OPS, ACCESSOR_GET, ACCESSOR_SET, isAccessorSlot, isReassigned, collectAssignedNames, hasControlTransfer, callArgs,
+  callbackReadsArray, isFunctionNode, collectBareRefs, some, walkAst, rewriteChildren, T, stmtList, eachRef, refsName, REFS_IN_EXPR, REFS_THROUGH_ARROWS, ASSIGN_OPS, COMPARE_OPS, MUTATE_OPS, ACCESSOR_GET, ACCESSOR_SET, isAccessorSlot, isReassigned, collectAssignedNames, hasControlTransfer, callArgs,
 } from '../../ast.js'
 import { freshId } from '../../ir.js'
 import {
@@ -1201,6 +1201,17 @@ export function foldStaticConstAggregates(ast) {
     // a decl-initialized binding that is ALSO assigned is reassigned → not constant.
     if (info && !assigns.has(name)) consider(name, info.value, new Set([info.stmt]), info.stmt)
   }
+  // Each name's module statements, and the names a function reads past its own parameters, in one walk.
+  const referenced = () => {
+    const inStmts = new Map(), inFns = new Set()
+    for (const s of moduleStmts) eachRef(s, n => {
+      const at = inStmts.get(n)
+      if (!at) inStmts.set(n, [s]); else if (at[at.length - 1] !== s) at.push(s)
+    })
+    for (const f of funcs) { const own = new Set(paramNames(f)); for (const n of funcNodes(f)) eachRef(n, r => { if (!own.has(r)) inFns.add(r) }) }
+    return { inStmts, inFns }
+  }
+  let refs = null
   for (const [name, list] of assigns) {
     // `var` lowering: exactly one assignment, a matching uninit decl, and no
     // competing inline decl. The assignment must dominate every read — conservatively,
@@ -1209,9 +1220,8 @@ export function foldStaticConstAggregates(ast) {
     // guard (TDZ forbids use-before-init).
     if (inlineInit.has(name) || list.length !== 1 || !uninitDecl.has(name)) continue
     const assign = list[0], at = pos.get(assign)
-    const refsBefore = moduleStmts.some((s, i) => i < at && s !== uninitDecl.get(name) && refsName(s, name, REFS_IN_EXPR))
-    const refsInFn = funcs.some(f => !paramNames(f).includes(name) && funcNodes(f).some(n => refsName(n, name, REFS_IN_EXPR)))
-    if (refsBefore || refsInFn) continue
+    refs ??= referenced()
+    if (refs.inFns.has(name) || refs.inStmts.get(name)?.some(s => pos.get(s) < at && s !== uninitDecl.get(name))) continue
     consider(name, assign[2], new Set([assign, uninitDecl.get(name)]), assign)
   }
   if (!arr.size && !obj.size) return false

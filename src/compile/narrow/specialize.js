@@ -11,7 +11,7 @@
 import { DBG_INVARIANTS } from '../../debug.js'
 import { ctx, getFactStore } from '../../ctx.js'
 import {
-  ASSIGN_OPS, MUTATE_OPS, extractParams, classifyParam, PARAM_KIND, PARAM_NAME, isReassigned, walkAst,
+  MUTATE_OPS, extractParams, classifyParam, PARAM_KIND, PARAM_NAME, isReassigned, walkAst,
 } from '../../ast.js'
 import { typedElemCtor } from '../../type.js'
 import { typedElemAux } from '../../../layout.js'
@@ -628,19 +628,34 @@ export function speculateTypedParams(programFacts, ast) {
   const MAX_DEPTH = 6
   const bodyOf = (callerFunc) => callerFunc ? callerFunc.body : ast
 
-  // Chain of arrow nodes enclosing `target` inside `root` (outermost first).
-  function arrowPathTo(root, target) {
-    const path = []
-    const walk = (n) => {
-      if (!Array.isArray(n)) return false
-      if (n === target) return true
-      const isArrow = n[0] === '=>'
-      if (isArrow) path.push(n)
-      for (let i = 1; i < n.length; i++) if (walk(n[i])) return true
-      if (isArrow) path.pop()
-      return false
+  // What a name of a body comes to, read once a body (no step here rewrites one): the arrow each call and
+  // assignment stands in, an arrow's own by the arrow (`within`), the name each is bound to, a name's calls,
+  // its last `=` and the count of its writes.
+  const readings = new Map()
+  const readingOf = (body) => {
+    let r = readings.get(body)
+    if (r) return r
+    readings.set(body, r = { within: new Map(), bound: new Map(), calls: new Map(), writes: new Map() })
+    const walk = (n, arrow) => {
+      const op = n[0], name = typeof n[1] === 'string' ? n[1] : null
+      if ((op === '()' || op === '=' || op === '=>') && !r.within.has(n)) r.within.set(n, arrow)
+      if (name !== null) {
+        if (op === '()') { const list = r.calls.get(name); if (list) list.push(n); else r.calls.set(name, [n]) }
+        else if (MUTATE_OPS.has(op)) {
+          let w = r.writes.get(name)
+          if (!w) r.writes.set(name, w = { decl: null, count: 0 })
+          w.count++
+          if (op === '=') {
+            w.decl = n
+            if (Array.isArray(n[2]) && n[2][0] === '=>' && !r.bound.has(n[2])) r.bound.set(n[2], name)
+          }
+        }
+      }
+      const inner = op === '=>' ? n : arrow
+      for (let i = 1; i < n.length; i++) if (Array.isArray(n[i])) walk(n[i], inner)
     }
-    return walk(root) ? path : null
+    if (Array.isArray(body)) walk(body, null)
+    return r
   }
 
   function evidenceOfArg(arg, callerFunc, siteNode, depth, seen) {
@@ -672,29 +687,15 @@ export function speculateTypedParams(programFacts, ast) {
     function resolveName() {
     const body = bodyOf(callerFunc)
     if (!body) return null
+    const r = readingOf(body)
     // Enclosing-arrow param? Meet the arrow's own call sites at that position.
-    const arrows = siteNode ? arrowPathTo(body, siteNode) : null
-    if (arrows) for (let a = arrows.length - 1; a >= 0; a--) {
-      const names = extractParams(arrows[a][1]).map(p => classifyParam(p)).filter(c => c[PARAM_KIND] === 'plain').map(c => c[PARAM_NAME])
+    for (let arrow = siteNode && r.within.get(siteNode); arrow; arrow = r.within.get(arrow)) {
+      const names = extractParams(arrow[1]).map(p => classifyParam(p)).filter(c => c[PARAM_KIND] === 'plain').map(c => c[PARAM_NAME])
       const j = names.indexOf(arg)
       if (j < 0) continue
       // The binding name of this arrow (`const edge = (…) => …`), then its calls.
-      let bindName = null
-      const findBind = (n) => {
-        if (!Array.isArray(n)) return
-        if (n[0] === '=' && typeof n[1] === 'string' && n[2] === arrows[a]) bindName = n[1]
-        for (let i = 1; i < n.length && !bindName; i++) findBind(n[i])
-      }
-      findBind(body)
-      if (!bindName) return null
-      const calls = []
-      const findCalls = (n) => {
-        if (!Array.isArray(n)) return
-        if (n[0] === '()' && n[1] === bindName) calls.push(n)
-        for (let i = 1; i < n.length; i++) findCalls(n[i])
-      }
-      findCalls(body)
-      if (!calls.length) return null
+      const calls = r.calls.get(r.bound.get(arrow))
+      if (!calls) return null
       let ctor = null
       for (const cn of calls) {
         const list = cn[2] == null ? [] : (Array.isArray(cn[2]) && cn[2][0] === ',') ? cn[2].slice(1) : [cn[2]]
@@ -706,17 +707,9 @@ export function speculateTypedParams(programFacts, ast) {
     }
     // Single-`=` local binding: chase its init. More than one write → too
     // murky to be worth the guard.
-    let decl = null, writes = 0
-    const findDecl = (n) => {
-      if (!Array.isArray(n)) return
-      if (typeof n[1] === 'string' && n[1] === arg) {
-        if (n[0] === '=') { decl = n; writes++ }
-        else if (ASSIGN_OPS.has(n[0]) || n[0] === '++' || n[0] === '--') writes++
-      }
-      for (let i = 1; i < n.length; i++) findDecl(n[i])
-    }
-    findDecl(body)
-    if (!decl || writes !== 1) return null
+    const w = r.writes.get(arg)
+    if (!w?.decl || w.count !== 1) return null
+    const { decl } = w
     return evidenceOfArg(decl[2], callerFunc, decl, depth + 1, seen)
     }
   }

@@ -651,6 +651,7 @@ export function inferTypedValueRanges(storeRanges) {
             }
           }
         }
+        if (!ranges.size) return   // no array's hull here to widen
         const fill = fillReceiver(n, scope)
         if (ranges.has(fill)) merge(fill, storedRange(ctors.get(fill), fillRange(n)))
         for (const name of [...ranges.keys()]) if (exposesBuffer(n, name, scope) &&
