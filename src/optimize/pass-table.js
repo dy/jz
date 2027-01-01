@@ -85,6 +85,7 @@ const P = (id, at, fact, on, more) => ({ id, at, fact, on: on || '', after: [], 
 const own = true
 export const PASSES = [
   // -- module, before the function walk ---------------------------------------------------------------
+  P('missingParams', 'module', 'program', 'intNarrow', { makes: 'missingParams', why: 'by the names the functions were given' }),
   P('dropStaticRoots', 'module', 'program', '', { takes: 'staticData exports globals' }),
   P('staticArrays', 'module', 'program', 'staticArrays', { takes: 'staticData exports globals', why: 'reads the reads of a binding as emitted, before a pass stages them in locals' }),
   P('staticScratch', 'module', 'program', 'staticScratch', {
@@ -140,11 +141,13 @@ export const PASSES = [
     takes: 'hasFnArrays constFnArrays dvArmFns staticArrs arrResized nameEscapes', reads: 'dvArr dvOpen dvKey dvKeyed',
     why: 'the table\'s candidates fill only when module init emits, after the bodies', drops: 'dvArr' }),
   P('devirtSchemaReads', 'func', 'layout', 'devirtSchemaReads', { takes: 'hasSchemas schemas schemasByProp fieldKind slotBits includes icSite', reads: 'dvProp dvObject', lost: 'dvProp dvObject', drops: 'dvProp dvObject' }),
+  P('splitMissingWords', 'func', 'layout', 'intNarrow', { after: [['vectorizeLaneLocal', 'the lifts read the checked reads as emitted']], takes: 'missingParams', drops: 'loweringLinks irange unsigned presentNumRead cold checkedNumRead' }),
   P('lowerToInt32Tails', 'func', 'runtime', 'fusedRewrite inlineToNum', {
     after: [['vectorizeLaneLocal', 'the lift reads the exact conversion as the kernel call'], ['devirtFnArrays', 'the devirtualizations read emit\'s marks'], ['devirtSchemaReads', 'the same']] }),
   P('specializeLoops', 'func', 'proof', 'intNarrow +specializeLoops', {
     after: [['lowerToInt32Tails', 'the loops specialized on reads that hit, after the conversion\'s tail']],
     reads: 'checkedNumRead holeNumRead presentHit slowElse checkedTwin boundsSnapshot irange presentNumRead', makes: 'copies plan', lost: 'checkedNumRead checkedTwin boundsSnapshot irange presentNumRead' }),
+  P('splitMissingWords.late', 'func', 'layout', 'intNarrow', { after: [['specializeLoops', 'the reads of the loops it left']], takes: 'missingParams plan', drops: 'loweringLinks irange unsigned presentNumRead cold checkedNumRead' }),
   P('narrowInts', 'func', 'proof', 'intNarrow', { after: [['specializeLoops', 'integer registers over its copies']], takes: 'copies plan', reads: 'provenWord wordOf numHull irange presentNumRead cold', drops: 'loweringLinks irange unsigned presentNumRead cold checkedTwin checkedNumRead provenWord', lost: 'provenWord irange presentNumRead cold' }),
   P('mergeAliases', 'func', 'wat', 'intNarrow +specializeLoops', { after: [['narrowInts', 'a copy\'s numbers as the integer pass left them: what was a conversion of a present value is the value']], takes: 'copies' }),
   P('combineGuards', 'func', 'proof', 'intNarrow combineGuards', { after: [['narrowInts', 'over the integers: the guards of the copies']], takes: 'copies', reads: 'irange presentNumRead', lost: 'irange presentNumRead' }),

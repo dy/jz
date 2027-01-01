@@ -62,9 +62,13 @@ export function narrowWords(ast, callSites, addressTaken) {
     const { sig } = func, view = ctx.summary.at(sig)
     // (a parameter no call the summary reaches is given has no kind to convert)
     names.forEach((name, k) => {
-      if (name === null || (view.paramKindOf(name) & NUMBER) === 0) return
-      if (isWord(name)) { sig.params[k].type = 'i32'; sig.params[k].word = word(name) }
-      else sig.params[k].holds = levelOf(name)
+      const kind = name === null ? 0 : view.paramKindOf(name), param = sig.params[k]
+      if ((kind & NUMBER) === 0) return
+      if (isWord(name)) { param.type = 'i32'; param.word = word(name); return }
+      param.holds = levelOf(name)
+      // An integer or undefined, of which the reads take the word and, in a sum, whether it is there: the
+      // module stage holds one so in the functions on both sides of the call (optimize/missing-words.js).
+      param.mayMiss = !numbers.has(name) && (kind & TAGS & ~(NUMBER | bitOf(K.ABSENT))) === 0
     })
     if (!results.has(func.name) || !isWord(resultName(func.name)) || (ctx.summary.resultOf(func.name) & NUMBER) === 0) continue
     sig.results = ['i32']
@@ -72,5 +76,6 @@ export function narrowWords(ast, callSites, addressTaken) {
     func.valResult = VAL.NUMBER
     func.valResultMayBeUndefined = false
   }
-  for (const name of moduleNumbers().candidates) if (isWord(name)) holdWord(name, stored)
+  const own = moduleNumbers()
+  for (const name of [...own.candidates, ...own.missing]) if (isWord(name)) holdWord(name, stored)
 }

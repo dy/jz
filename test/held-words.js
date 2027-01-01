@@ -126,8 +126,8 @@ test('held words: a module\'s variable, written by a parameter or a result', () 
     [`${put} export const f = (a, b) => { put(a * 1.5); const x = s ^ 1; put(b); s ^= x; put(a * b); return (s >>> 3) + x }`, 'i32'],
     // (a read of the number in another function than the one that writes it by a word's local)
     [`${put} export const f = (a, b) => { put(a * 1.5); const x = s ^ 1; put(b); return x + (s > 3 ? 1 : 0) }`, 'f64'],
-    // (one given an element that may be missing is no candidate yet: it keeps the number)
-    [`const m = new Int32Array(4); let s = 0; const put = (k) => { ${LOOP} s = m[k & 7]; return _s }; export const f = (a, b) => { m[1] = a; let r = put(a); r ^= s << 1; s = b | 0; put(b); return r + (s ^ 1) }`, 'f64'],
+    // (one given an element that may be missing: its word, 0 while it is; in a sum, which shows it, the number)
+    [`const m = new Int32Array(4); let s = 0; const put = (k) => { ${LOOP} s = m[k & 7]; return _s }; export const f = (a, b) => { m[1] = a; let r = put(a); r ^= s << 1; s = b | 0; put(b); return r + (s ^ 1) }`, 'i32'],
     [`const m = new Int32Array(4); let s = 0; const put = (k) => { ${LOOP} s = m[k & 7]; return _s }; export const f = (a, b) => { m[1] = a; let r = put(a); r ^= s + 1 | 0; s = b | 0; put(b); return r + (s ^ 1) }`, 'f64'],
   ]) { holds(() => held(src, 's'), want, src.slice(-90)); agrees(src) }
 })

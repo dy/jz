@@ -79,7 +79,7 @@ export const passFacts = (cfg) => ({
   compactLoopLabels: ctx.plans.compactLoopLabels, rewindLoopLabels: ctx.plans.rewindLoopLabels,
   compactSlack: compactSlack(),
   // made by the stage
-  effects: null, stableGlobals: null, pureFuncMap: null, dvArmFns: null,
+  missingParams: null, effects: null, stableGlobals: null, pureFuncMap: null, dvArmFns: null,
   quietLoops: null, masked: null,
   // handed back
   vectorized: new Set(),
@@ -109,6 +109,16 @@ const GLOBAL_PTR_STEPS = stage('globalPtr', GLOBAL_PTR), GLOBAL_LOADS_STEPS = st
 // functions once the helpers specializeMkptr adds are in (`funcs()`), and what each call does
 // (`effects()`, optimize/effects.js), solved where a step first asks.
 export const MODULE = [
+  // The program's parameters that hold an integer or undefined and are read by the word (compile/narrow/words.js),
+  // named for the pass that holds them so in a function (optimize/missing-words.js).
+  ['missingParams', (sec, cfg, facts) => {
+    const nodes = new Map(sec.funcs.map(fn => [fn[1], fn]))
+    facts.missingParams = new Map()
+    for (const { name, sig } of ctx.funcs.list) {
+      const fn = nodes.get('$' + name), held = new Set(sig?.params.filter(p => p.mayMiss).map(p => '$' + p.name))
+      if (fn && held.size) facts.missingParams.set(fn[1], fn.filter(c => c[0] === 'param').map(c => c[2] === 'f64' && held.has(c[1]) ? c[1] : null))
+    }
+  }],
   // (a binding of static typed storage the compaction never moves is no root of it)
   ['dropStaticRoots', (sec, cfg, facts, ms) => ms.t('dropStaticRoots', () => dropStaticRoots([...sec.funcs, ...sec.stdlib, ...sec.start], facts))],
   // (a binding of a static array of Numbers the program only indexes is the array's address)
