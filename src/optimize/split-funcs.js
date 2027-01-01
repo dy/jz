@@ -77,6 +77,7 @@
 
 import { CALLS } from './op-sets.js'
 import { mathKernel } from './effects.js'
+import { NONE, gen, genAll, kill, share, take, union, within } from './liveness.js'
 import { readStep, readTest, stepOf } from './vectorize/addr-model.js'
 
 const isArr = Array.isArray
@@ -105,7 +106,6 @@ const STRUCT = new Set(['block', 'loop', 'if', 'try_table'])
 const HEADER = new Set(['export', 'type', 'param', 'result', 'local', 'import'])
 const BLOCK_HEAD = new Set(['result', 'param', 'type'])
 const NUMERIC = new Set(['i32', 'i64', 'f32', 'f64'])
-const NONE = new Set()
 /** No handler around: nothing a throw must carry. `keep` holds what the handlers around read,
  *  `tag` the one tag they catch (null: none around, false: more than one, or a catch that takes
  *  any exception or its reference, which a function cannot throw again as it was). */
@@ -124,7 +124,6 @@ const sizeTo = (n, max) => {
   for (let i = 1; i < n.length && s <= max; i++) s += sizeTo(n[i], max - s)
   return s
 }
-const union = (a, b) => { for (const x of b) a.add(x); return a }
 
 /**
  * Backward liveness over structured code (after optimize/loop-compact.js): the locals live before
@@ -132,52 +131,52 @@ const union = (a, b) => { for (const x of b) a.add(x); return a }
  * to it lands and the values it takes. `h` holds what the handlers of the enclosing `try_table`s
  * read, live at every point of their bodies (any call there may land in one; no write there kills
  * it), and the tag they catch. `seen` records, for each statement list that may move, what is live
- * after it, the labels around it and the handlers.
+ * after it, the labels around it and the handlers. The live set is the walk's own (optimize/liveness.js).
  */
-const liveIn = (n, out, env, h, seen) => {
-  if (!isArr(n)) return out
+const liveIn = (n, env, h, seen) => {
+  if (!isArr(n)) return
   const op = n[0]
-  if (op === 'local.get') return out.has(n[1]) ? out : union(new Set(out), [n[1]])
+  if (op === 'local.get') { gen(n[1]); return }
   if (op === 'local.set' || op === 'local.tee') {
-    const live = new Set(out)
-    if (!h.keep.has(n[1])) live.delete(n[1])
-    return n.length > 2 ? liveIn(n[2], live, env, h, seen) : live
+    if (!h.keep.has(n[1])) kill(n[1])
+    if (n.length > 2) liveIn(n[2], env, h, seen)
+    return
   }
   if (BR.has(op)) {
     // what follows an unconditional branch never runs
-    let live = op === 'br' ? h.keep : out
+    if (op === 'br') take(h.keep)
     for (let i = n.length - 1; i >= 1; i--) {
-      if (isName(n[i])) { const at = env.get(n[i]); live = union(new Set(live), at ? at.live : NONE) }
-      else live = liveIn(n[i], live, env, h, seen)
+      if (isName(n[i])) { const at = env.get(n[i]); if (at) genAll(at.live) }
+      else liveIn(n[i], env, h, seen)
     }
-    return live
+    return
   }
   if (ENDS.has(op)) {
-    let live = h.keep
-    for (let i = n.length - 1; i >= 1; i--) live = liveIn(n[i], live, env, h, seen)
-    return live
+    take(h.keep)
+    for (let i = n.length - 1; i >= 1; i--) liveIn(n[i], env, h, seen)
+    return
   }
-  if (op === 'block' || op === 'loop') {
-    const label = isName(n[1]) ? n[1] : null
-    if (op === 'block') {
-      const inner = label ? new Map(env).set(label, { live: out, types: resultOf(n) }) : env
-      if (seen) seen.set(n, { live: out, env: inner, h })
-      return liveSeq(n, out, inner, h, seen)
-    }
+  if (op === 'block') {
+    const label = isName(n[1]) ? n[1] : null, out = label || seen ? share() : null
+    const inner = label ? new Map(env).set(label, { live: out, types: resultOf(n) }) : env
+    if (seen) seen.set(n, { live: out, env: inner, h })
+    seqIn(n, inner, h, seen)
+    return
+  }
+  if (op === 'loop') {
+    const label = isName(n[1]) ? n[1] : null, inner = new Map(env), out = share()
     // a branch back to the loop brings in its own live-in: the least fixed point
-    const inner = new Map(env)
-    let live = out
-    for (;;) {
-      if (label) inner.set(label, { live, types: null })
-      const next = liveSeq(n, out, inner, h, seen)
-      let grew = false
-      for (const x of next) if (!live.has(x)) { grew = true; break }
-      if (!grew) { live = next; break }
-      live = union(new Set(live), next)
+    for (let top = out;;) {
+      if (label) inner.set(label, { live: top, types: null })
+      take(out)
+      seqIn(n, inner, h, seen)
+      const next = share()
+      if (!label || within(next, top)) break
+      top = union(new Set(top), next)
     }
     // (a loop's own list: what is live after it, and the head's live-in at its label)
     if (seen) seen.set(n, { live: out, env: inner, h })
-    return live
+    return
   }
   if (op === 'try_table') {
     const keep = new Set(h.keep)
@@ -189,33 +188,44 @@ const liveIn = (n, out, env, h, seen) => {
       if (at) union(keep, at.live)
       tag = c[0] === 'catch' && isName(c[1]) && (tag === null || tag === c[1]) ? c[1] : false
     }
-    const inner = { keep, tag }
-    return liveSeq(n, union(new Set(out), keep), env, inner, seen)
+    genAll(keep)
+    seqIn(n, env, { keep, tag }, seen)
+    return
   }
   if (op === 'if') {
+    const out = share()
     if (isName(n[1])) env = new Map(env).set(n[1], { live: out, types: resultOf(n) })
     let arms = null, hasElse = false
     for (let i = n.length - 1; i >= 1; i--) {
       const c = n[i]
       if (!isArr(c) || (c[0] !== 'then' && c[0] !== 'else')) continue
       if (seen) { const was = seen.get(c); seen.set(c, { live: was ? union(new Set(was.live), out) : out, env, h }) }
-      arms = union(arms ?? new Set(), liveSeq(c, out, env, h, seen))
+      take(out)
+      seqIn(c, env, h, seen)
+      if (arms) genAll(arms)
+      arms = share()
       if (c[0] === 'else') hasElse = true
     }
-    let cond = arms ? (hasElse ? arms : union(arms, out)) : out
+    if (!arms) take(out); else if (!hasElse) genAll(out)
     for (let i = n.length - 1; i >= 1; i--) {
       const c = n[i]
-      if (isArr(c) && !BLOCK_HEAD.has(c[0]) && c[0] !== 'then' && c[0] !== 'else') cond = liveIn(c, cond, env, h, seen)
+      if (isArr(c) && !BLOCK_HEAD.has(c[0]) && c[0] !== 'then' && c[0] !== 'else') liveIn(c, env, h, seen)
     }
-    return cond
+    return
   }
-  return liveSeq(n, out, env, h, seen)
+  seqIn(n, env, h, seen)
 }
 /** The children of `n` from `from` up to `to`, in order, each seeing what the next needs. */
+const seqIn = (n, env, h, seen, from = 1, to = n.length) => {
+  for (let i = to - 1; i >= from; i--) if (isArr(n[i]) && !BLOCK_HEAD.has(n[i][0])) liveIn(n[i], env, h, seen)
+}
+/** The live set before those children, from `out`, what is live after them. */
 const liveSeq = (n, out, env, h, seen, from = 1, to = n.length) => {
-  let live = out
-  for (let i = to - 1; i >= from; i--) if (isArr(n[i]) && !BLOCK_HEAD.has(n[i][0])) live = liveIn(n[i], live, env, h, seen)
-  return live
+  take(out)
+  seqIn(n, env, h, seen, from, to)
+  const before = share()
+  take(NONE)
+  return before
 }
 /** The result types a block, loop or `if` declares (null for none). */
 const resultOf = (n) => {

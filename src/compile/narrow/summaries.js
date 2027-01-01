@@ -447,9 +447,9 @@ export function inferTypedValueRanges(storeRanges) {
   // Exposing the backing buffer permits writes through an unrelated view.
   // An arbitrary member key can read that buffer too; numeric element reads
   // and the three scalar storage properties cannot expose storage.
-  const exposesBuffer = (n, name, scope) => carries(n[1], name) &&
-    (n[0] === '.' && !['length', 'byteLength', 'byteOffset'].includes(n[2]) ||
-     n[0] === '[]' && !typedElementKey(n[2], core(scope.kindOfExpr(n[2])) === kind(K.NUMBER)))
+  const exposesBuffer = (n, name, scope) => (n[0] === '.' || n[0] === '[]') && carries(n[1], name) &&
+    (n[0] === '.' ? !['length', 'byteLength', 'byteOffset'].includes(n[2])
+      : !typedElementKey(n[2], core(scope.kindOfExpr(n[2])) === kind(K.NUMBER)))
   // Only the intrinsic receiver-returning method has a known write effect.
   // Its result still carries the receiver, so aliases/escapes keep poisoning
   // the invariant just as a bare name would. Held/optional methods decline.

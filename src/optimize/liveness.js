@@ -25,24 +25,24 @@
  *
  * The walk holds one live set (`live`) and changes it in place while it alone holds it (`own`);
  * a set a label, an arm or the caller has is copied at the next change, never at a node that
- * changes nothing.
+ * changes nothing. The splitter's walk (optimize/split-funcs.js) holds its set the same way.
  *
  * @module optimize/liveness
  */
 const BR = new Set(['br', 'br_if', 'br_table'])
 const HEAD = new Set(['result', 'param', 'type'])
-const NONE = new Set()
-const union = (a, b) => { for (const x of b) a.add(x); return a }
-const within = (a, b) => { for (const x of a) if (!b.has(x)) return false; return true }
+export const NONE = new Set()
+export const union = (a, b) => { for (const x of b) a.add(x); return a }
+export const within = (a, b) => { for (const x of a) if (!b.has(x)) return false; return true }
 
 let live = NONE, own = false
-const take = (set) => { live = set; own = false }
+export const take = (set) => { live = set; own = false }
 // the live set as it stands, for another to keep
-const share = () => { own = false; return live }
+export const share = () => { own = false; return live }
 const mine = () => { if (!own) { live = new Set(live); own = true } return live }
-const gen = (name) => { if (!live.has(name)) mine().add(name) }
-const kill = (name) => { if (live.has(name)) mine().delete(name) }
-const genAll = (names) => { for (const x of names) gen(x) }
+export const gen = (name) => { if (!live.has(name)) mine().add(name) }
+export const kill = (name) => { if (live.has(name)) mine().delete(name) }
+export const genAll = (names) => { for (const x of names) gen(x) }
 
 // What is live where a branch to `label` lands. Each node asked about that the branch leaves
 // (`open`: the ones the walk stands in, the innermost last) takes it: one that holds the
