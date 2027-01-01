@@ -2,9 +2,9 @@
  * Peephole / rewrite family: the fused bottom-up peephole+inline+memarg walk
  * (fusedRewrite/walkRewrite — the generic rewrite walker), the branchless
  * select conversions (boolConvertToSelect, if→select inside walkRewrite),
- * and the late ptr_offset inliner (inlinePtrOffsetFastPass) + its
- * v128-memarg twin (foldV128Memargs). Loop rotation runs on the tape;
- * condition canonicalization belongs to watr.
+ * and the late ptr_offset inliner (inlinePtrOffsetFastPass). Loop rotation
+ * runs on the tape; condition canonicalization belongs to watr, and so does
+ * the memarg of a lane's access.
  *
  * @module optimize/peephole
  */
@@ -87,9 +87,9 @@ export function boolConvertToSelect(fn) {
   rewrite(fn)
 }
 
-// The memarg fold, one for the three passes that make an address: fusedRewrite's walk,
-// the lane lift's v128 accesses (foldV128Memargs) and the addresses a word narrowed from
-// an i64 reshapes (refoldMemargs, optimize/int-narrow.js narrowWrappedWords). The constant
+// The memarg fold, one for the two passes that make an address: fusedRewrite's walk and the
+// addresses a word narrowed from an i64 reshapes (refoldMemargs, optimize/int-narrow.js
+// narrowWrappedWords); the lane lift's accesses are watr's to fold (`offset`). The constant
 // of an address moves into its access's offset: `(load (i32.add B K))` reads
 // `(load offset=K B)`. An i32.add wraps mod 2^32 where a memarg adds without wrapping, so
 // the two are the same where B + K does not wrap (the relation NO_WRAP, optimize/rules.js),
@@ -157,10 +157,6 @@ function foldMemarg(n, lift = false) {
 }
 export function refoldMemargs(node) {
   walkAst(node, { exit: n => { if (typeof n[0] === 'string' && MEMOP.test(n[0])) foldMemarg(n, true) } })
-}
-// The v128 accesses the lane lift makes after fusedRewrite's walk.
-export function foldV128Memargs(node) {
-  walkAst(node, { exit: n => { if (n[0] === 'v128.load' || n[0] === 'v128.store') foldMemarg(n) } })
 }
 
 /** Speed-tier: inline `$__ptr_offset`'s own loop-free body (mask+tag test, then

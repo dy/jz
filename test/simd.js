@@ -5528,30 +5528,22 @@ test('SIMD inline - small v128 helpers fold into every caller at speed, bit-exac
   is((wat(INLINE_SRC, { optimize: 'speed' }).match(/call \$(len|sdf)/g) || []).length, 0, 'speed inlines the whole SIMD helper chain → 0 calls')
 })
 
-// jz semantic inliner is OPT-IN (optimize.inlinePureFns) — the architectural home for purity+type-driven
-// inlining, exercised here even though it's off in the default corpus build.
-const INLINE_OPT = { optimize: { vectorizeLaneLocal: true, watr: true, inlinePureFns: true, relaxedFloat: true } }   // (its sums lift in lanes)
-test('jz semantic inliner - small single-caller pure helper inlines pre-watr, exposing vectorization', () => {
-  // A pure single-caller helper called in a map loop is opaque to the vectorizer as a `call`. jz
-  // inlines it as LOWERING (pre-watr, purity+size-gated) so the arithmetic is visible → the loop lifts
-  // to f64x2.
+test('a small pure helper of one caller is inlined ahead of the lane lift, its map in lanes', () => {
   const src = `const g = (x) => x*x + 2.0*x - 1.0
     export let f = (n) => { const a = new Float64Array(n); for (let i=0;i<n;i++) a[i] = g(i*0.5)
       let s = 0.0; for (let i=0;i<n;i++) s += a[i]; return s }`
-  is(runVec(src, INLINE_OPT).f(64), runVec(src, NOVEC).f(64), 'inlined-helper map bit-exact vs scalar')
-  const w = wat(src, INLINE_OPT)
+  is(runVec(src, { optimize: 'speed' }).f(64), runVec(src, NOVEC).f(64), 'inlined-helper map bit-exact vs scalar')
+  const w = wat(src, { optimize: 'speed' })
   ok(!/call \$g/.test(w), 'single-caller pure helper $g is inlined (no residual call)')
   ok(hasV128(w), 'the map lifts to v128 once the helper arithmetic is exposed')
 })
 
-test('jz semantic inliner - tee-heavy helper stays correct (leak guard, no undeclared local)', () => {
-  // `av` is read twice → jz CSEs it to a `local.tee`. Splicing the callee verbatim would leak `av`
-  // as an undeclared caller local ("$av not in scope"); the general inliner's leak guard bails (keeps
-  // the call) rather than emit invalid IR. Either way the result must be bit-exact vs the scalar oracle.
+test('a helper that holds what it reads twice answers the same inlined into a map', () => {
+  // (`av` is a `local.tee` of the callee: spliced as it stands it would name a local its caller does not declare)
   const src = `const q = (a) => { const av = a < 0.0 ? -a : a; return av * av }
     export let f = (n) => { const o = new Float64Array(n); for (let i=0;i<n;i++) o[i] = q(i - 30.0)
       let s = 0.0; for (let i=0;i<n;i++) s += o[i]; return s }`
-  is(runVec(src, INLINE_OPT).f(64), runVec(src, NOVEC).f(64), 'tee-helper map bit-exact (leak guard safe)')
+  is(runVec(src, { optimize: 'speed' }).f(64), runVec(src, NOVEC).f(64), 'the map is the scalar loop\'s')
 })
 
 // An integer convolution, conv2d's and a dense layer's: every product is of two bytes, so a sum of them is a whole

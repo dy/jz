@@ -31,7 +31,6 @@
  */
 
 export { SIMD_PINNED, LANE_PINS } from './vectorize/lane-tables.js'
-export { inlinePureFnsInFn } from './vectorize/inline-pure.js'
 export { hasIROp } from './ir-scan.js'
 
 // Level/string presets + resolveOptimize(): level semantics, the jz-vs-watr contract.
