@@ -11,6 +11,7 @@
 // copies read goes; so does one whose value only what stands past the strip reads, which takes it out of its lane.
 import { cloneNode, nodeEqual, walkAst } from '../../ast.js'
 import { difference, index, marksMeet, termsKey } from '../address.js'
+import { NONE, liveSeq, within } from '../liveness.js'
 import { collectWrites } from './addr-model.js'
 import { isWorthLine } from './cost-model.js'
 import { flatten } from './flat.js'
@@ -30,25 +31,49 @@ const { registers } = localsOf([], { incVar: null })
 // (a line is asked by pairs of its accesses: one longer than any a program writes by hand is taken in parts)
 const LONGEST = 512
 const MAKES = new Set(['$__alloc', '$__alloc_hdr', '$__alloc_hdr_n'])
+// (the statements flat.js `flatten` may take into a line; those it surely does: nothing in one calls, leaves or sets
+// what is not a local)
+const STATEMENTS = new Set(['local.set', 'drop', 'nop', 'if', 'block', 'loop']), FLAT = /^(?:(?:i32|i64|f32|f64|local)\.|(?:drop|nop|if|then|else|result|select|global\.get|memory\.size)$)/
+const isStatement = (n) => isArr(n) && (STATEMENTS.has(n[0]) || !!STORE_OPS[n[0]])
+const isFlat = (n) => FLAT.test(n[0]) && n.every((c, i) => !i || !isArr(c) || isFlat(c))
+const goesOn = (n) => isArr(n) ? isStatement(n) && isFlat(n) : n === 'drop' || n === 'nop'
 const offset = (n) => { let k = 0, i = 1; for (; !isArr(n[i]); i++) if (n[i].startsWith('offset=')) k = Number(n[i].slice(7)); return [k, i] }
 
 /**
  * Pack the lines of the statement lists of `fn` from `start`. `types`: its locals, those made here added, `decls` theirs;
- * `live(statements)`: the locals read past each; `pointer(name)`: whether a local holds an allocation's start; `views`: whether two arrays may be parts of one; `skip`: the nodes a loop's lift took.
+ * `live(past)`: the locals read past each statement `past` names, set in it; `pointer(name)`: whether a local holds an allocation's start; `views`: whether two arrays may be parts of one; `skip`: the nodes a loop's lift took.
  */
 export function packLines(fn, start, { types, fresh, decls, consts, singles, live, pointer, views, skip }) {
   const isLine = (list) => { let stores = 0; for (const s of list) if (isArr(s) && STORE_OPS[s[0]]) stores++; return stores > 1 }
-  // What is read past a statement, asked once for those of every list a line may open in, until one is packed
-  let past = null
+  // What is read past a statement: asked at once for every one a line may end at, those gathered once (a walk of the
+  // function for each asked alone), and read again once a line packed may have changed it. One table serves the
+  // function: a program's start is a list of thousands of statements with a line in every few.
+  let past = null, stale = true
   const livePast = (s) => {
     if (!past) {
-      const asked = [s], gather = (n) => { for (const c of n) if (isArr(c) && !skip.has(c)) gather(c); if ((n === fn || LISTS.has(n[0])) && isLine(n)) for (const c of n) if (isArr(c)) asked.push(c) }
+      past = new Map()
+      const gather = (n) => { for (const c of n) if (isArr(c) && !skip.has(c)) gather(c); if ((n === fn || LISTS.has(n[0])) && isLine(n)) n.forEach((c, i) => { if (isStatement(c) && !(i + 1 < n.length && goesOn(n[i + 1]))) past.set(c, null) }) }
       gather(fn)
-      past = live(asked)
     }
-    if (!past.has(s)) past.set(s, live([s]).get(s))
+    if (stale) { past.set(s, null); live(past); stale = false } else if (!past.has(s)) past.set(s, live(new Map([[s, null]])).get(s))
     return past.get(s)
   }
+  // The statements `was` made `now` in their place: what is read past any other statement stays where the two read the
+  // same of what stood ahead of them, and the first sets for good what the second does, but for what nothing reads past it
+  const replaced = (was, now) => {
+    const end = stale ? null : past.get(was.at(-1)), sets = new Set()
+    for (const s of was) { collectWrites(s, sets); walkAst(s, { enter: n => { past.delete(n) } }) }
+    stale = true
+    if (!now.length) return
+    past.set(now.at(-1), end)
+    if (!end) return
+    for (const s of now) collectWrites(s, sets)
+    const before = (line, out) => liveSeq(['line', ...line], out, new Map(), new Map())
+    const reads = before(was, NONE), readsNow = before(now, NONE), leaves = before(was, sets), leavesNow = before(now, sets)
+    stale = !within(reads, readsNow) || !within(readsNow, reads) || !within(leaves, leavesNow) || [...leavesNow].some(x => !leaves.has(x) && end.has(x))
+  }
+  // The types of the function's locals and of those a line is read by: each is named once, whether its line packs or not
+  let scratch = null
   const walk = (list, from, chain) => {
     for (let i = from; i < list.length; i++) if (isArr(list[i]) && !skip.has(list[i])) walk(list[i], 1, [...chain, [list, i]])
     if (!(list === fn || LISTS.has(list[0]))) return
@@ -58,7 +83,7 @@ export function packLines(fn, start, { types, fresh, decls, consts, singles, liv
   }
   /** The line of `list` from statement `from`: packed, its own place again, else the statement past it; null where none opens there. */
   const line = (list, from, chain) => {
-    const own = new Map(types), marks = new Map(), flat = []
+    const own = scratch ??= new Map(types), marks = new Map(), flat = []
     let to = from
     for (; to < list.length && flat.length < LONGEST; to++) {
       const s = list[to], some = isArr(s) && !skip.has(s) ? flatten([s], own, fresh, null, marks) : null
@@ -93,8 +118,7 @@ export function packLines(fn, start, { types, fresh, decls, consts, singles, liv
       for (let k = first; k < i; k++) { if (!gone.has(k)) out.push(flat[k].s); out.push(...keeps.get(k) ?? []); if (k === last) out.push(...strip) }
     }
     out.unshift(...keeps.get(-1) ?? [])
-    list.splice(from, to - from, ...out)
-    past = null
+    replaced(list.splice(from, to - from, ...out), out)
     const named = new Set()
     for (const s of out) collectWrites(s, named)
     for (const d of packed.decls) own.set(d[1], d[2])
@@ -210,7 +234,7 @@ export function packLines(fn, start, { types, fresh, decls, consts, singles, liv
     if (!runs.length) return null
 
     const attempt = (rows, m, taking = true) => {
-      const lane = `$__lane${fresh.next++}`, own = new Map(types), made = new Set([lane]), out = [], memo = new Map(), from = new Map(), members = new Map()
+      const lane = `$__lane${fresh.next++}`, own = types, made = new Set([lane]), out = [], memo = new Map(), from = new Map(), members = new Map()
       own.set(lane, 'i32')
       const name = (tag, type) => { const n = `$__${tag}${fresh.next++}`; own.set(n, type); made.add(n); return n }
       const typeOf = (n) => { const op = n[0]; return op === 'local.get' ? own.get(n[1]) ?? typed(n[1]) : op === 'select' ? typeOf(n[1]) : op === 'if' ? n[1][1] : op === 'rows' ? typeOf(n[1]) : op === 'call' ? n[1] === '$__to_int32' ? 'i32' : 'f64' : /\.(?:eqz?|ne|[lg][te](?:_[su])?)$/.test(op) ? 'i32' : op.slice(0, 3) }

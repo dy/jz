@@ -197,19 +197,15 @@ export function vectorizeLaneLocal(fn, opts = {}) {
   // The products of a sum that stand in its loop, added up once ahead of it
   if (relaxedFloat) gatherStanding(fn, (tag, type) => { const name = `$__${tag}${freshIdRef.next++}`; fnLocals.set(name, type); newLocalDeclsAll.push(['local', name, type]); return name })
 
-  // The locals live past each node of `asked`, by every way out of it (liveness.js), in the function as it stands.
-  const liveAt = (asked) => {
-    const past = new Map(asked.map(n => [n, null]))
-    liveSeq(['func', ...fn.slice(bodyStart)], new Set(), new Map(), new Map(), past)
-    return past
-  }
+  // The locals live past each node `past` names, by every way out of it (liveness.js), in the function as it stands.
+  const liveAt = (past) => { liveSeq(fn, new Set(), new Map(), new Map(), past); return past }
   // Past the block of a loop: read once for them all, no lift in the function before the walk is done.
   let past = null
   const livePast = (node) => {
     if (!past) {
-      const blocks = []
-      for (let i = bodyStart; i < fn.length; i++) walkAst(fn[i], { enter: n => { if (n[0] === 'block' && n.some(c => isArr(c) && c[0] === 'loop')) blocks.push(n) } })
-      past = liveAt(blocks)
+      past = new Map()
+      for (let i = bodyStart; i < fn.length; i++) walkAst(fn[i], { enter: n => { if (n[0] === 'block' && n.some(c => isArr(c) && c[0] === 'loop')) past.set(n, null) } })
+      liveAt(past)
     }
     return past.get(node)
   }

@@ -5,6 +5,8 @@ import test from 'tst'
 import { is, ok } from 'tst/assert.js'
 import encodeWat from 'watr/compile'
 import { vectorizeLaneLocal } from '../src/optimize/vectorize/index.js'
+import { packLines } from '../src/optimize/vectorize/abreast.js'
+import { liveSeq } from '../src/optimize/liveness.js'
 import { levels, onKernel } from './_matrix.js'
 import { oracle, jz, compile } from './util.js'
 
@@ -247,4 +249,22 @@ test('straight lines: a local set ahead of arms within arms keeps its value', ()
     const e = jz(src, { optimize }).exports, host = oracle(src)
     for (const name of ['switched', 'nested', 'stored']) for (const c of [0, 1, 2, 3, 4, 5, 7]) is(e[name](c), host[name](c), `${name}(${c}) at ${optimize}`)
   }
+})
+
+// (a program's start is a list of thousands of statements with a line in every few: the compiler built by itself keeps
+// what each walk of it makes, and a walk a line ran it out of its 4 GB)
+test('straight lines: what is read past the lines of a long list is asked for once, not a line at a time', () => {
+  const walks = (lines) => {
+    const body = []
+    const line = (i, p) => [['call', '$h'], ...[0, 8].map(k => st(16 * i + k, ['f64.mul', ld(16 * i + k, p), g('$a')], p))]
+    for (let i = 0; i < lines; i++) body.push(...line(i, '$p'), ['local.set', '$t', ['block', ['result', 'f64'], ...line(i, '$q'), g('$b')]])
+    const f = ['func', '$f', ...body]
+    let asked = 0
+    packLines(f, 2, { types: new Map([['$p', 'i32'], ['$q', 'i32'], ['$a', 'f64'], ['$b', 'f64'], ['$t', 'f64']]), fresh: { next: 0 }, decls: [], consts: new Map(), singles: () => new Map(), pointer: () => false, views: false, skip: new Set(),
+      live: (past) => { asked++; liveSeq(f, new Set(), new Map(), new Map(), past); return past } })
+    is(count(f, 'v128.store'), 2 * lines, `${lines}: each line is packed`)
+    return asked
+  }
+  const few = walks(4)
+  is(walks(64), few, `as many walks for 64 lines as for 4 (${few})`)
 })
