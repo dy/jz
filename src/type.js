@@ -30,10 +30,10 @@
  *    magnitude bound (emit.js `addFitsI32`: opBound(a)+opBound(b) ≤ 2^31−1;
  *    the triangle inequality covers `-`).
  * 4. STORAGE RULE: a local is a word where the interval proof finds every
- *    number it holds over its lifetime one, or where it holds integers and
- *    every read re-applies ToInt32 (`collectBareEscapes`, analyze-scans.js,
- *    the authority the local and the module-global decisions consult); a
- *    Number otherwise (compile/analyze/body-facts.js widenLocalTypes).
+ *    number it holds over its lifetime one, or where every read re-applies
+ *    ToInt32 (compile/number-reads.js, the authority the decisions on locals,
+ *    parameters, results and module variables consult); a Number otherwise
+ *    (compile/analyze/body-facts.js widenLocalTypes).
  *
  * Stable barrel — every name below lived directly in this file before the
  * `type/` split (`.work/archive/type-split.md`); every consumer import is unchanged.

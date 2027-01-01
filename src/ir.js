@@ -37,7 +37,7 @@ export { freshId, temp, tempI32, tempI64, block64, withTemp } from './ir/locals.
 export { mkPtrIR, ptrOffsetIR, fwdOffsetIR, lenWord, capWord, storeLen, valKindToPtr, extractF64Bits, ptrTypeEq, boxedPtrTypeEq, dispatchByPtrType } from './ir/pointers.js'
 export { MAX_CLOSURE_ARITY, MEM_OPS, WASM_OPS, isLit, litVal, isPureIR, hasExpensiveOp, dataDependentFlag, isNumericIR, resolveValType, emitNum } from './ir/classify.js'
 export { callWithArgs, multiCount, loopTop, flat, findBodyStart, shareFacts, leavesTo, leftLabels, localsWritten, writtenLocals, verifyFn, buildRefcount, nextLocalId, tcoTailRewrite, reconstructArgsWithSpreads } from './ir/control.js'
-export { keyIndex, int32Bits, exactWord, asF64, asI32, asI32Sat, asPtrOffset, asParamType, maskBound, f64Range, toI32, toInt32, i32Narrowed, i32Word, asI64, fromI64, f64rem } from './ir/numeric.js'
+export { keyIndex, int32Bits, exactWord, asF64, asI32, asI32Sat, asPtrOffset, asParamType, maskBound, f64Range, toI32, toInt32, toWord, i32Narrowed, i32Word, asI64, fromI64, f64rem } from './ir/numeric.js'
 export { boxBigInt, toldBigint, isBits, asIs, forkBigint, flagBigint, holdBigint, passedOn, behind, taggedBigint, bitsOf, boundValue, unboxBigInt, isBigIntBox, holdsBits, localsInBits, mintsBigint, returnsBits, isPresentBigint, readI64, wideBig, wideCall, payloadOp, payloadEq, payloadEqWat, payloadOf, payloadWord, payloadNum, payloadText, wideLiteral } from './ir/bigint.js'
 export { flatSlotNumber, flatSlotOf, flatSlotRaw, flatSlotRead } from './compile/flat-slots.js'
 export { usesDynProps, needsDynShadow, isBoundName, isInPieces, isGlobal, isConst, boxedAddr, dollar, clearDollar, readVar, writeVar, bindingCarrierIR, capturedCellSave, cellSnap } from './ir/vars.js'

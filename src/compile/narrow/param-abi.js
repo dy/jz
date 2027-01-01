@@ -17,8 +17,7 @@ import { PTR_ABI_KINDS } from './caller-ctx.js'
 import { isExported, isProgramExport, isOpen } from '../func-exports.js'
 import { paramArrayLike, paramArrayLikeList, paramAllUsesNumeric, paramArrayWritten, isListLit } from '../param-numeric.js'
 import { ensureParamRep } from '../../param-reps.js'
-import { scanBindingUses, USE, BINDING_USE_KIND, BINDING_USE_USES } from '../analyze-scans.js'
-import { K, NUMBER, UNKNOWN, tagOf, paramOf, core, isNullable } from '../../summary/kind.js'
+import { K, NUMBER, UNKNOWN, tagOf, paramOf, isNullable } from '../../summary/kind.js'
 import { answeredAtCall } from '../../runtime-names.js'
 import { walkAst, refsName, REFS_IN_EXPR } from '../../ast.js'
 import { holdsBoolBeside } from '../../kind.js'
@@ -100,19 +99,17 @@ export function applyI32ParamSpecialization(paramReps, addressTaken, sitesByCall
     // those guard DIFFERENT contracts (a static length, a literal constant, a
     // pointer identity) that a value-preserving int mutation can still break,
     // so they are not int-safety questions this lever answers.
-    let mutated = null, uses = null
+    let mutated = null
     const view = ctx.summary?.at(func.sig)
     for (const [k, r] of reps) {
       if (k === restIdx || k >= func.sig.params.length) continue
       const p = func.sig.params[k]
-      if (func.defaults?.[p.name] != null) continue
+      // (a word every read of it takes one, whatever its callers pass: narrow/words.js)
+      if (func.defaults?.[p.name] != null || p.word) continue
       // A Boolean beside a number, a read observing which, keeps the tagged
       // f64 (kind.js boolTagged): the integer carrier reads a Boolean as 0 or 1.
       if (view && holdsBoolBeside(p.name, view) && !view.numericDemand(p.name)) continue
-      // Admit f64 evidence when mutations preserve signed-word values, or every
-      // read applies a word conversion at the boundary below. A mixed i32/f64
-      // caller consensus has no Wasm type; its settled numeric kind can still
-      // prove this conversion without choosing a representation for the callers.
+      // Admit f64 evidence when mutations preserve signed-word values.
       if (r.wasm != null && r.wasm !== 'v128' && r.wasm !== 'i32' && r.wasm !== 'f64') continue
       if (r.wasm === 'i32' && p.type === 'i32') continue
       if (mutated === null) {
@@ -132,16 +129,7 @@ export function applyI32ParamSpecialization(paramReps, addressTaken, sitesByCall
       }
       // SIMD: a param passed a v128 (lane vector) at every call site is a v128 param.
       if (r.wasm === 'v128') { p.type = 'v128'; continue }
-      if (r.wasm !== 'i32') {
-        // Moving a primitive word conversion to the call boundary is exact
-        // when every parameter read repeats it. Missing elements then become
-        // zero only at the helper that actually asks for ToInt32.
-        if (isExported(func) || !func.body ||
-            tagOf(core(ctx.summary.at(func.sig).paramKindOf(p.name))) !== K.NUMBER) continue
-        uses ||= scanBindingUses(frameNode(func), new Set(func.sig.params.map(p => p.name)))
-        const reads = uses.get(p.name)?.[BINDING_USE_USES]
-        if (!reads?.length || !reads.every(u => u[BINDING_USE_KIND] === USE.WORD)) continue
-      }
+      if (r.wasm !== 'i32') continue
       if (skipTyped && r.val === VAL.TYPED) continue
       p.type = 'i32'
     }

@@ -18,7 +18,7 @@ import { STR_HCACHE_BIT, HEAP, ARRAY_RAW } from '../../../layout.js'
 import { ASSIGN_OPS, COMPOUND_OPS, JOIN_OPS, MUTATE_OPS, REFS_THROUGH_ARROWS, T, collectAssignedNames, commaList, firstRefs, isBlockBody, isNullishLit, isReassigned, isSpread, isStatementAt, lazyWrite, onEveryPath, projectedElementInit, refsName, siteArgs, some, walkAst } from '../../ast.js'
 import { PTR, ctx, err, inc, emitArity, setLinkDemand, here, firstLoc, placeCalls, NOWHERE } from '../../ctx.js'
 import {
-  keyIndex, callWithArgs, bindingCarrierIR, FALSE_NAN, MAX_CLOSURE_ARITY, NULL_NAN, TRUE_NAN, UNDEF_NAN, WASM_OPS, bitsOf, boundValue, holdsBits, taggedBigint, asF64, asI32, asI64, asParamType, asPtrOffset, behind, block64, boolAtom, boolBoxIR, boolIdentityIR, boolTruthIR, carrierF64, numberCarrierIR, emitNum, extractF64Bits, flat, isBoundName, isGlobal, boxedAddr, boxedPtrTypeEq, isLit, isNullish, isPresentBigint, factsOf, forkBigint, passedOn, rawBigInt, returnsBits, sameFacts, mayYieldUndefOf, mkPtrIR, nullExpr, ptrOffsetIR, readI64, readVar, wideBig, wideLiteral, temp, tempI32, tempI64, toI32, toNumF64, toStrI64, truthyIR, typed, unboxBoolIR, undefExpr, valKindToPtr,
+  keyIndex, callWithArgs, bindingCarrierIR, FALSE_NAN, MAX_CLOSURE_ARITY, NULL_NAN, TRUE_NAN, UNDEF_NAN, WASM_OPS, bitsOf, boundValue, holdsBits, taggedBigint, asF64, asI32, asI64, asParamType, asPtrOffset, behind, block64, boolAtom, boolBoxIR, boolIdentityIR, boolTruthIR, carrierF64, numberCarrierIR, emitNum, extractF64Bits, flat, isBoundName, isGlobal, boxedAddr, boxedPtrTypeEq, isLit, isNullish, isPresentBigint, factsOf, forkBigint, passedOn, rawBigInt, returnsBits, sameFacts, mayYieldUndefOf, mkPtrIR, nullExpr, ptrOffsetIR, readI64, readVar, wideBig, wideLiteral, temp, tempI32, tempI64, toI32, toWord, toNumF64, toStrI64, truthyIR, typed, unboxBoolIR, undefExpr, valKindToPtr,
 } from '../../ir.js'
 import { isPresentNumber, isPresentString, valTypeOf, boolTagged, takesRawBool, mixedBoolKind } from '../../kind.js'
 import { mayConvert } from '../../kind-traits.js'
@@ -415,6 +415,8 @@ export function coerceArg(ir, param, node, func = null) {
   const view = func && ctx.summary?.at(func.sig)
   const generic = view && ir.type !== 'i32' && (view.kindOfExpr(param?.name) !== NUMBER ||
     func.defaults && Object.hasOwn(func.defaults, param?.name) && view.defaultMayRun(param.name))
+  // A word (narrow/words.js) takes ToInt32 of what is given: 1 for a Boolean's atom, 0 for null's.
+  if (param?.word && node !== undefined && ir.type === 'f64' && !isLit(ir)) return toWord(toNumF64(node, ir, true), param.word === 2)
   // A value carrier: an f64 slot, or a host import's i64 box bits. i32 and
   // v128 parameters are numeric positions and keep their representation.
   const carrier = param == null || param.type == null || param.type === 'f64' || param.type === 'i64'
@@ -688,7 +690,9 @@ export const TYPED_HI_MASK = '0xFFFFFFFF00000000'
  *  (setFlowVal), and the reads take the forms a mixed kind takes, a numeric
  *  one converting the atoms (ir/coerce.js toNumF64). A binding every read of
  *  which converts holds numbers: a value that may carry an atom (a field, an
- *  element, a result, a choice) lands as its ToNumber. One of
+ *  element, a result, a choice) lands as its ToNumber. So does one given to a
+ *  parameter that is a word (narrow/words.js), whose reads convert by whatever
+ *  names they pass it through (`b = c; g = b; … g | 0`). One of
  *  Booleans alone holds them raw: a copy of a binding that holds a Boolean there
  *  and a number later (`let x = b; … b = i`) lands as the atom's truth. */
 export function boolCarrier(name, node, ir) {
@@ -696,8 +700,11 @@ export function boolCarrier(name, node, ir) {
   if (boolTagged(name)) return valTypeOf(node) === VAL.BOOL ? boolIdentityIR(node, ir) : ir
   if (ir.type !== 'f64') return ir
   if (ctx.summary?.at(ctx.func.current).bindingKindOf(name) === SUMMARY_BOOL) return valTypeOf(node) === VAL.BOOL ? ir : unboxBoolIR(node, ir)
-  return valTypeOf(node) !== VAL.NUMBER && holdsNumbers(name) ? toNumF64(node, ir) : ir
+  if (valTypeOf(node) === VAL.NUMBER) return ir
+  const word = isWordParam(name)
+  return word || holdsNumbers(name) ? toNumF64(node, ir, word) : ir
 }
+const isWordParam = (name) => ctx.func.current?.params?.some(p => p.name === name && p.word) === true
 /** Whether the binding `name`, which is given Booleans beside other values, holds the Number of each. */
 const holdsNumbers = (name) => {
   const view = ctx.summary?.at(ctx.func.current)
@@ -1084,7 +1091,7 @@ export function emitDecl(...inits) {
         if (ctx.scope.consts?.has(name) && !ctx.scope.globals.get(name)?.mut) continue
         const gt = ctx.scope.globalTypes.get(name)
         // (the word a read would make of it, vars.js writeVar: `let top = Infinity` read by `top | 0` holds 0)
-        result.push(['global.set', `$${name}`, gt === 'i32' ? toI32(val) : asF64(val)])
+        result.push(['global.set', `$${name}`, gt === 'i32' ? toWord(val, repOfGlobal(name)?.stored) : asF64(val)])
         continue
       }
       result.push(['global.set', `$${name}`, asF64(val)])
@@ -1159,7 +1166,7 @@ export function emitDecl(...inits) {
       coerced = localType === 'v128' ? val : localType === 'f64' ? asF64(val)
         : val.type === 'i32' ? val
         : valTypeOf(init) === VAL.BOOL ? unboxBoolIR(init, val)
-        : Array.isArray(init) && I32_INDEX_OP[init[0]] ? (repOf(name)?.provedWord ? provedWord(init) : tryI32Index(init) ?? toI32(val)) : toI32(val)
+        : Array.isArray(init) && I32_INDEX_OP[init[0]] ? (repOf(name)?.provedWord ? provedWord(init) : tryI32Index(init) ?? toWord(val, repOf(name)?.stored)) : toWord(val, repOf(name)?.stored)
     }
     if (localType === 'f64' && numericStorage(name)) {
       coerced = toNumF64(init, val)
