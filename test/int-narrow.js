@@ -593,6 +593,13 @@ test('int-narrow: NaN written to a local every read truncates is its zero, as th
   for (const optimize of levels(0, 2, 'size', 'speed')) is(run(src, { optimize }).f(3, 5), '0:3', `${optimize}`)
 })
 
+test('int-narrow: a fraction past a word, every read of its name truncating, is its integer', () => {
+  for (const v of ['10000000000.5', '-10000000000.5', '4294967296.25', '2147483648.5', '-4294967297.75', '4503599627370495.5', '-0.5', '1e15']) {
+    const src = `let m = 1\nexport const f = (c) => { m = ${v}; for (let i = 0; i < c; i++) m = i > 1 ? ${v} : m ^ i; return m | 0 }`, ref = oracle(src).f
+    for (const optimize of levels(0, 2, 'size', 'speed')) { const { f } = run(src, { optimize }); for (const c of [0, 1, 2, 3]) is(f(c), ref(c), `${v}, ${c} rounds at ${optimize}`) }
+  }
+})
+
 test('int-narrow: a narrowed sum evaluates its operands once in order', () => {
   for (const left of [false, true]) {
     const other = '(f64.convert_i32_s (call $tick (i32.const 3)))'

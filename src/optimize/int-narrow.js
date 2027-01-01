@@ -603,7 +603,7 @@ export function narrowInts(fn, assume = null, expand = true, words = 'wide', kno
 
   const widthOf = (...es) => es.every(e => fitsI32(at(e))) ? 'i32' : 'i64'
   const as = (node, from, to) => from === to ? node : to === 'i64' ? ['i64.extend_i32_s', node] : wrappedWordOp(node) ?? ['i32.wrap_i64', node]
-  const konst = (c, w) => w === 'i32' ? ['i32.const', int32(c)] : ['i64.const', String(Number(c) + 0)]
+  const konst = (c, w) => w === 'i32' ? ['i32.const', int32(c)] : ['i64.const', String(Math.trunc(Number(c)) + 0)]   // (a fraction where every read truncates)
   // The truncation of `node` in width `w`, `of` its value before rewriting: the
   // conversion the value's interval admits (V8 prices them by architecture,
   // bench/lowering.mjs), the add (above) within ±2^51 and no NaN.
