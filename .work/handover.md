@@ -3963,7 +3963,7 @@ Every unmerged head of the lane is in tools/own/branches-2026-12-23.bundle (15 h
           keyed    landed after members: a class's member under a key of the run is the one its name gives; what a delete takes. Left: 185, 188, 189.
           bools    landed after keyed: a Boolean copied from a name that later holds a number is the Boolean (195).
           solver   landed after bools and the stack of the other lane: a round of the summary walks the scopes whose facts moved, and a layout met by the walks no longer begins the solve again.
-          places   open, on solver: each node a program is lowered to stands at one place (212, silent); `instanceof` asks its operand once (213, 215); a label over a for-of beside an iterator (214).
+          places   landed after solver: each node a program is lowered to stands at one place (212, silent); `instanceof` asks its operand once (213, 215); a label over a for-of beside an iterator (214).
           random   open, on main: what random programs beside Node found (196, 197, 199 to 211), most of it where a Boolean and a Number are one value's two kinds.
           sod      open, on main: the libsodium work, thirteen commits: words, pairs of words, calls that fold, functions that run once.
           seek, conj   open: the searches as one walk; the one form of a loop's test. Each to land on its own.

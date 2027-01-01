@@ -13084,6 +13084,22 @@ A block that grew, or whose front was taken, keeps the address of its new place 
 - **Read in emitted code** by src/ir/pointers.js (two places), src/compile/emit/call.js, `arrayFastRead` and `.pop` of module/array.js, the read of a `length` of no known kind in module/core.js, `tableOf` of module/collection.js, and looked for by shape in src/optimize/forward-hops.js and peephole.js.
 - **Read by the host** in interop.js: `forward`, and a property table's own loop beside it.
 
+## The places landing: each node a program is lowered to stands at one place (1 January 2027)
+
+Three commits on `401e701e0`, up to `bd80984a4` (jzify/transform.js, classes.js, generators.js, arguments.js; src/ast.js, src/debug.js, src/prepare/lift-called.js; test/generators.js, lift-called.js, invariants.js).
+
+**The fault** (212, silent, at every level). In a program that holds a generator or an iterator of its own, wherever it stands, every for-of is a fork: a walk by index for a list, the protocol's steps for anything else. jzify put the same body, the same nodes, into both arms. `liftCalled` rewrites a function and its calls where they stand, so it met them twice and handed the captures over twice, and every argument stood one place off: `for (const u of xs) { const g = (k) => { …a loop over u… }; t += g(c) }` answered 444 for 160. Main alone had it, since `cbab84898` of 7 December; no release has the lift. The random programs asked beside Node found it.
+
+**Its class.** Five more makers of such nodes: the arguments of `new T(…)` where T is a value (420 for 84), a class's constructor default that is a function (17 for 22), a rest, a class over Array, the binder of a method with a rest or more than eight parameters, and the default of a parameter in a function that reads `arguments` (no wrong answer of its own).
+
+**The cure.** What is written twice is copied behind its lowering, for scopes are kept by the source's nodes. The rule is held, not hoped for: armed, `liftCalled` asks the whole tree first (`assertPlaces`). 6,189 published files, each as it is and with a generator beside it, hold no node at two places; the core suite, armed, still named the last maker, which none of them had.
+
+**Beside it, in 1.0.3 and 1.0.4 too.** `next() instanceof Iterator` and `instanceof Promise` called `next` twice (213, silent) and threw on null (215): a question of shape asked of the operand twice. `L: for (const u of xs) for (…) { if (…) continue L }` was refused in such a program (214): the label went to one of the loops the statement is written as; now every one of them carries it.
+
+**What it costs.** Nothing in the corpus: 115 cases, the same bytes at both tiers and the same operators.
+
+Checks: the landing check 53200387375, six legs of six, on the tree that lands. The core on its four legs with level 3 armed, the generated suite, a build of the compiler by itself and the hosted files, nineteen jobs of nineteen (53194354463); the first such run (53183125979) was red in seven jobs, all but one by the maker in jzify/arguments.js, which it named, the other by a string build's timing that passed in the second. Each commit in its own tree by lint, file audit and the tests it names (53183103761, before that maker's cure). Corpus 53183172198, listings 53183148078: none moved.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
