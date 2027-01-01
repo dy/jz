@@ -1,5 +1,5 @@
 import { ctx, warn, err, brought, locate, NOWHERE } from '../../ctx.js'
-import { walkAst, refsName, REFS_IN_EXPR, callArgs } from '../../ast.js'
+import { walkAst, refsName, REFS_IN_EXPR } from '../../ast.js'
 import { intLiteralValue } from '../../static.js'
 import { VAL } from '../../reps.js'
 import { adviseJsstringCarrier } from '../narrow.js'
@@ -18,57 +18,6 @@ function returnsHeap(func) {
   return HELD_VALS.has(func.sig.ptrKind ?? func.valResult)
 }
 
-function isHeapAlloc(node) {
-  if (!Array.isArray(node)) return false
-  const op = node[0]
-  if (op === '{}') {
-    // `['{}', [';', …]]` is a block body, not an object literal.
-    if (node.length === 2 && Array.isArray(node[1]) && node[1][0] === ';') return false
-    return node.length > 1
-  }
-  if (op === '[]') return node.length === 2
-  if (op === '()' && Array.isArray(node[1]) && node[1][0] === '.') {
-    const method = node[1][2]
-    if (method === 'push' || method === 'concat') return true
-  }
-  return false
-}
-
-// An fs.readSync/writeSync options literal is read at compile time (module/fs.js):
-// no object is made, its values run as written.
-const STATIC_OPTIONS = new Set(['fs.readSync', 'fs.writeSync'])
-const optionValues = (o) => (o.length === 2 && Array.isArray(o[1]) && o[1][0] === ',' ? o[1].slice(1) : o.slice(1)).map(e => Array.isArray(e) && e[0] === ':' ? e[2] : e)
-const containsHeapAlloc = (node) => {
-  let hit = false
-  walkAst(node, { enter: (n) => {
-    if (hit) return false
-    if (n[0] === '()' && STATIC_OPTIONS.has(n[1])) {
-      hit = callArgs(n).some((a, i) => i === 2 && Array.isArray(a) && a[0] === '{}' ? optionValues(a).some(containsHeapAlloc) : containsHeapAlloc(a))
-      return false
-    }
-    if (isHeapAlloc(n)) { hit = true; return false }
-  } })
-  return hit
-}
-
-function heapLoopBody(node) {
-  if (!Array.isArray(node) || !HEAP_LOOP_OPS.has(node[0])) return null
-  return node[node.length - 1]
-}
-
-function heapLoopAllocSites(body) {
-  const sites = []
-  walkAst(body, { enter: node => {
-    if (HEAP_LOOP_OPS.has(node[0])) {
-      const lb = heapLoopBody(node)
-      if (lb && containsHeapAlloc(lb))
-        sites.push({ loc: node.loc ?? lb.loc })
-    }
-  } })
-  return sites
-}
-
-
 function exportedFuncNames() {
   const names = new Set()
   for (const [key, val] of Object.entries(ctx.funcs.exports)) {
@@ -79,8 +28,9 @@ function exportedFuncNames() {
 }
 
 /** Bump-allocator growth advisories — no-op without an `opts.warnings` sink.
- *  An export that keeps memory on every call is reported after the rewind has
- *  decided (heap-per-call, compile/index.js), not guessed here. */
+ *  An export that keeps memory on every call, and a loop that does on every
+ *  round, are reported after the rewind has decided (heap-per-call and
+ *  heap-loop, compile/index.js), not guessed here. */
 function adviseHeapGrowth() {
   if (!ctx.warnings) return
   if (ctx.transform.alloc === false) return
@@ -88,24 +38,10 @@ function adviseHeapGrowth() {
   const exported = exportedFuncNames()
 
   for (const func of ctx.funcs.list) {
-    if (func.raw || !func.body) continue
-
-    const fn = func.name
-    const isExport = exported.has(fn)
-
-    if (isExport && returnsHeap(func)) {
-      warn('heap-return',
-        `export '${fn}' returns a value the host holds in the module's memory — repeated calls grow linear memory; call memory.reset() between batches from the host`,
-        { fn }, func.body.loc)
-      continue
-    }
-
-    const loopSites = heapLoopAllocSites(func.body)
-    for (const site of loopSites) {
-      warn('heap-loop',
-        `${isExport ? `export '${fn}'` : `'${fn}'`} allocates heap values inside a loop — peak memory grows with trip count; call memory.reset() between batches from the host`,
-        { fn }, site.loc)
-    }
+    if (func.raw || !func.body || !exported.has(func.name) || !returnsHeap(func)) continue
+    warn('heap-return',
+      `export '${func.name}' returns a value the host holds in the module's memory — repeated calls grow linear memory; call memory.reset() between batches from the host`,
+      { fn: func.name }, func.body.loc)
   }
 }
 

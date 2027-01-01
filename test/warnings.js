@@ -121,24 +121,32 @@ test('warnings: small inline array return is scalarized — no heap advisory', (
   is(warningsFor('export let f = () => [1, 2, 3]').length, 0)
 })
 
-test('warnings: heap-loop when a loop body allocates', () => {
-  const ws = warningsFor(`
-    export let f = (n) => {
-      let xs = []
-      for (let i = 0; i < n; i++) xs.push(i)
-      return xs.length
-    }
-  `)
-  is(ws.length, 1)
-  is(ws[0].code, 'heap-loop')
+// Told from the arena's verdict on the emitted code (optimize/arena-rewind.js `adviseLoop`), each loop at its own line.
+const loopsTold = (src, opts) => warningsFor(src, opts).filter(w => w.code === 'heap-loop').map(w => w.line)
+test('warnings: heap-loop names a loop whose rounds leave what they make, at its line', () => {
+  const made = 'const a = [v, i]; a.push(i); s += a.length'
+  const each = (round) => `const G = { last: null }\nexport let f = (n) => { const R = []; let s = 0\nfor (let i = 0; i < n; i++) R.push(i)\nR.forEach((v, i) => { ${round} })\nreturn s }`
+  if (!belowOpt(2)) {
+    // a loop the program writes gives back as it runs: what a round drops, and what the next one replaces
+    is(loopsTold(`export let f = (n) => { let s = 0\nfor (let i = 0; i < n; i++) { const v = i; ${made} }\nreturn s }`), [])
+    is(loopsTold('const G = { last: null }\nexport let f = (n) => { let s = 0\nfor (let i = 0; i < n; i++) { G.last = { x: i, t: [i] }; s += G.last.x }\nreturn s }'), [])
+    is(loopsTold(each("s += ('a longer text ' + i).replace('longer', 'shorter').length")), [4], 'what a callback\'s round drops stays')
+    is(loopsTold(each('G.last = { x: i, t: [i] }; s += G.last.x')), [4], 'and what its next round replaces')
+  }
+  // what the program keeps is its own, and a conversion's rare text no loop's habit
+  is(loopsTold('export let f = (n) => { let xs = []; for (let i = 0; i < n; i++) xs.push(i); return xs.length }'), [])
+  is(loopsTold(each('s += i & 3')), [])
+  is(loopsTold('export let f = (n) => { const R = new Float64Array(n); let s = 0\nR.forEach((v, i) => { s += i & 3 })\nreturn s }'), [])
+  // where nothing is given back, each loop that makes a thing
+  is(loopsTold(`export let f = (n) => { let s = 0\nfor (let i = 0; i < n; i++) { const v = i; ${made} }\nreturn s }`, { optimize: false }), [2])
 })
 
 test('warnings: an fs.readSync options literal in a loop makes no object', () => {
   // module/fs.js reads the literal's keys at compile time; what its values allocate still counts
   const loop = (call) => `import fs from 'fs'
-    export let _start = () => { const b = new Uint8Array(4), q = []; let n = 0; for (let k = 0; k < 3; k++) { n += ${call} } fs.writeSync(1, String(n + q.length)) }`
-  is(warningsFor(loop('fs.readSync(0, b, { offset: 0, length: 4 })'), { host: 'wasi' }).filter(w => w.code === 'heap-loop').length, 0)
-  is(warningsFor(loop('fs.readSync(0, b, { offset: 0, length: (q.push(1), 4) })'), { host: 'wasi' }).filter(w => w.code === 'heap-loop').length, 1)
+    export let _start = () => { const b = new Uint8Array(4); let n = 0; for (let k = 0; k < 3; k++) { n += ${call} } fs.writeSync(1, String(n)) }`
+  is(loopsTold(loop('fs.readSync(0, b, { offset: 0, length: 4 })'), { host: 'wasi', optimize: false }), [])
+  is(loopsTold(loop('fs.readSync(0, b, { offset: 0, length: [k, 4].concat([k]).length })'), { host: 'wasi', optimize: false }), [2])
 })
 
 test('warnings: an export whose calls keep nothing stays quiet, parameters and all', () => {

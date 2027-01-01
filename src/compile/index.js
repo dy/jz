@@ -37,7 +37,7 @@ import { dataLen, dataBytes, strPoolLen, strPoolBytes } from '../static-data.js'
 
 import { collectMemberUses, definesToPrimitive, settleBorrowed } from '../member-uses.js'
 import { buildsOn, sealBuilds } from './string-builder.js'
-import { ctx, checkpointed, err, PTR, HEAP, getFactStore, declGlobal, inc } from '../ctx.js'
+import { ctx, checkpointed, err, PTR, HEAP, getFactStore, declGlobal, inc, NOWHERE } from '../ctx.js'
 import { createFunction, frameNode, frameRoots } from '../function.js'
 import { functionPlanOf, publishFunctionPlan, retireFunctionPlan } from './function-plan.js'
 import { FIELD, symbolSlotBits } from '../../layout.js'
@@ -1256,6 +1256,12 @@ export function assemble(ast, profiler) {
       }
     }
   }
+  // A loop whose rounds leave what they make, read off the same verdict: the census gave it no release,
+  // or the emitted code could not keep the one it gave. (A loop an async function's steps run in is no code of the program's.)
+  const adviseLoop = (inner, loc) => {
+    const fn = inner.slice(1)
+    if (loc !== NOWHERE) warn('heap-loop', `'${fn}' makes values in a loop that gives none of them back: memory grows with its rounds; call memory.reset() between batches from the host`, { fn }, loc)
+  }
   // The closures a resolved call may run, by emitted name: link reads them as
   // the targets of the indirect calls such calls compile to. A closure whose
   // body the summary never saw (one cloned after it ran) may be any of them.
@@ -1300,6 +1306,7 @@ export function assemble(ast, profiler) {
     // flattened property among them (plan/scope.js): a write to one strands nothing.
     scalarGlobals: new Set([...ctx.scope.globals.keys()].filter(g => holdsNoHeap(ctx.summary?.kindOfExpr(g))).map(g => `$${g}`)),
     adviseKept: ctx.warnings && ctx.transform.alloc !== false ? adviseKept(rewindable, lateFacts.copiedArgs) : null,
+    adviseLoop: ctx.warnings && ctx.transform.alloc !== false ? adviseLoop : null,
     closureTargets, closureNames, conditional, keeps, entry, keepsNothing: ctx.module.keepsNothing,
     exported: new Set(ctx.funcs.list.filter(f => isExported(f)).map(f => `$${f.name}`)),
     censused: new Set([...ctx.funcs.list.filter(f => f.frame).map(f => `$${f.name}`),

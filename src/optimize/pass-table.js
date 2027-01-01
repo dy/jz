@@ -189,7 +189,7 @@ export const PASSES = [
   P('reduceThrowHelpers', 'link', '', { takes: 'throws userThrows noEhAbort rawAbi throwHelpers' }),
   P('arenaRewind', 'link', '', {
     after: [['reduceThrowHelpers', 'a throw nothing observes allocates nothing']],
-    takes: 'rewindable numberResult asked heapAddr unsafe keeps entry exported exportInner report scalarGlobals closureTargets closureNames conditional censused userGlobals keepsNothing optimize phase', makes: 'arena', why: 'its proof at every level, the rewrite where the rewind is on' }),
+    takes: 'rewindable numberResult asked heapAddr unsafe keeps entry exported exportInner report scalarGlobals closureTargets closureNames conditional censused userGlobals keepsNothing adviseLoop optimize phase', makes: 'arena', why: 'its proof at every level, the rewrite where the rewind is on' }),
   P('dropCompaction', 'link', '', { after: [['arenaRewind', 'what each export keeps']], takes: 'compact exportInner compactLoops arena' }),
   P('adviseKept', 'link', 'arenaRewind', { takes: 'adviseKept arena' }),
   P('treeshake', 'link', '', { after: [['reduceThrowHelpers', 'reads their calls']], takes: 'userFuncs userGlobals', makes: 'callCount' }),

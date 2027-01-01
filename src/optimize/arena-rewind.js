@@ -95,6 +95,7 @@
 import { T, NONE, OP_NUM, intern, text, walk, node, str, num, push, clone, insertAfter, remove, fromWat } from '../ir/tape.js'
 import { T as MARK } from '../ast.js'
 import { hostName } from '../function.js'
+import { ROUNDS } from './recursion-loops.js'
 import { LOOP as DOES } from '../../layout.js'
 
 // JZ_DEBUG_POISON=1: a rewound frame overwrites what it frees, so a pointer
@@ -260,6 +261,8 @@ const EXT_READS = new Set(['$__ext_get', '$__ext_method', '$__ext_has', '$__ext_
  *                    (link/sections.js `jz:release`), reading the flag of a conditional one
  *  @param heapAddr    the heap pointer's memory address under shared memory, null when it is the `$__heap` global
  *  @param report      optional (name, reason) => void: why a candidate in `rewindable` was not rewound
+ *  @param adviseLoop  optional (name, loc) => void: a loop of the program's whose rounds leave what they make, nothing holding
+ *                    it and nothing of the loop's own giving it back, by its function and its place in the source
  *  @param scalarGlobals Set of `$name`: module bindings that never hold a heap value
  *  @param closureTargets Map `$name` → Set of `$closure`: the closures a function's resolved calls may run
  *  @param closureNames Set of `$name`: every closure body the module emitted
@@ -273,7 +276,7 @@ const EXT_READS = new Set(['$__ext_get', '$__ext_method', '$__ext_has', '$__ext_
  *                    and the late entry (`placed`)
  *  @returns `releasable` (the rewindable functions whose frames keep nothing, allocating or
  *    not), `rewound` (those rewritten), and per function whether it allocates and why not */
-export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked = NO_NAMES, heapAddr, unsafe = NO_NAMES, keeps = NO_NAMES, entry = NO_NAMES, exported = NO_NAMES, exportInner = null, report = null, scalarGlobals = NO_NAMES, closureTargets = null, closureNames = NO_NAMES, conditional = NO_NAMES, censused = NO_NAMES, userGlobals = NO_NAMES, keepsNothing = NO_NAMES, optimize = null, phase = run => run() }) {
+export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked = NO_NAMES, heapAddr, unsafe = NO_NAMES, keeps = NO_NAMES, entry = NO_NAMES, exported = NO_NAMES, exportInner = null, report = null, scalarGlobals = NO_NAMES, closureTargets = null, closureNames = NO_NAMES, conditional = NO_NAMES, censused = NO_NAMES, userGlobals = NO_NAMES, keepsNothing = NO_NAMES, adviseLoop = null, optimize = null, phase = run => run() }) {
   const releasable = new Set(), rewound = new Set(), flagged = new Set()
   const rewrite = optimize?.arenaRewind !== false
   // The conditional functions whose flag something reads: the frames rewound
@@ -872,6 +875,7 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
     return iff
   }
   const ahead = []   // [an iteration's restore, its parent, what goes ahead of it]
+  const restoring = new Set()   // the loops, and the blocks of a callback's round, that restore at each round
   // A dictionary literal reuses the table its binding held (module/object.js
   // `__hash_reuse_eph`): in a loop, the one the iteration before made, which a
   // restore frees. The locals such a call reads, each with its type, to start
@@ -935,6 +939,7 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
       if (keep) {
         const mark = text(T.a[T.next[T.a[r]]])
         keepLocals.add(mark)
+        restoring.add(loopNode)
         // a table the iteration before left in a local is freed with it: the local starts empty
         let at = r
         for (const [name, ty] of carried) { const z = node(intern(ty + '.const')); push(z, num(0)); const set = node(LOCAL_SET); push(set, str(name)); push(set, z); insertAfter(parents.get(r) ?? f, at, set); at = set }
@@ -1181,7 +1186,7 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
       n = p
     }
   }
-  const LEAVES_LITTLE = /^\$__((arr|hash|dyn|map|rec)_set\w*|set_add\w*|arr_(prop|room|push\w*|grow\w*)|durable_\w+_snap|dyn_(get|has)\w*|to_(num|prim_num|key)|cmp)$/
+  const LEAVES_LITTLE = /^\$__((arr|hash|dyn|map|rec)_set\w*|set_add\w*|arr_(prop|room|push\w*|grow\w*)|durable_\w+_snap|dyn_(get|has)\w*|to_(num|prim_num|key)|list_num|cmp)$/
   // Whether what a place makes is kept wherever the call goes on from it: stored in memory, handed
   // to a function that stores it, or the result. Read forward from the place, the locals that hold
   // it told apart from what they held before (one local serves many values); an arm that keeps it
@@ -1203,6 +1208,7 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
   const follower = (rec, seed, held) => {
     const gone = handles(rec) ? LOST : GONE   // (a handler of its own may take the throw: the call goes on)
     let jumps = new Set()   // the labels branched to since the reading began
+    const places = []   // the stores that kept it, NONE for a call that did
     const holds = (id) => {
       if (id === NONE || T.op[id] < 0) return false
       if (id === seed) return true
@@ -1230,11 +1236,11 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
     const effect = (id) => {
       const op = T.op[id]
       if (op === LOCAL_SET || op === LOCAL_TEE) { const n = text(T.a[id]); if (holds(T.next[T.a[id]])) held.add(n); else held.delete(n) }
-      else if (isStore(id)) { if (holds(lastOf(id))) return KEPT }
+      else if (isStore(id)) { if (holds(lastOf(id))) { places.push(id); return KEPT } }
       else if (callsDirect(op)) {
         const c = text(T.a[id]), args = operands(id)
         if (neverReturns(c, id)) return gone
-        if (STORES_ARG.test(c) ? args.slice(1).some(holds) : args.some((a, i) => holds(a) && keepsHanded(c, i))) return KEPT
+        if (STORES_ARG.test(c) ? args.slice(1).some(holds) : args.some((a, i) => holds(a) && keepsHanded(c, i))) { places.push(NONE); return KEPT }
         if (op === RETURN_CALL) return LOST
       }
       else if (op === RETURN) return holds(T.a[id]) ? BACK : LOST
@@ -1260,7 +1266,7 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
       }
       return parts.length ? arms(parts) : effect(id)
     }
-    return { run, past, holds }
+    return { run, past, holds, places }
   }
   // Whether every path of a call stores what it is handed at a parameter; one asked again as it is read does not.
   const keepsArg = new Map()
@@ -1275,7 +1281,7 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
     keepsArg.set(key, answer)
     return answer
   }
-  const keptAt = new Map()
+  const keptAt = new Map(), keptIn = new Map()
   const kept = (rec, id) => {
     const c = callsDirect(T.op[id]) ? text(T.a[id]) : null
     if (c === null) return false
@@ -1293,6 +1299,7 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
     }
     if (s === GONE) s = LOST   // (`doomed` answers for it)
     keptAt.set(id, s)
+    if (s === KEPT) keptIn.set(id, at.places)
     return s !== LOST
   }
   // What a call of a function of the program leaves, but for what the rounds around its calls give back (`passing`):
@@ -1475,7 +1482,7 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
   // calls itself, or another round a cycle, makes nothing by that call alone.
   // The loops that give memory back as they run: a release stands in its loop, what its site does past
   // its due in a loop of its own around the one it serves (optimize/loop-compact.js).
-  const callers = new Map(), giving = new Set()
+  const callers = new Map(), giving = new Set(), live = new Set(['$__start', ...exported, ...hosted, ...table])
   const loopOf = (id) => { let n = up[id]; while (n >= 0 && T.op[n] !== LOOP) n = up[n]; return n >= 0 ? n : NONE }
   // Whether an instruction stands in a loop with no arm between
   const eachRound = (id) => { let n = up[id]; while (n >= 0 && T.op[n] !== LOOP && T.op[n] !== THEN && T.op[n] !== ELSE) n = up[n]; return n >= 0 && T.op[n] === LOOP }
@@ -1504,7 +1511,7 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
   phase(() => {
     const open = frames.filter(fr => !exported.has(fr.name) && !hosted.has(fr.name) && !fr.rec.refs && !fr.rec.calls.has(PARK_SAFE))
     // (of the functions some export, the module's start or its table reaches: the treeshake comes after)
-    const EXPORT = intern('export'), live = new Set(['$__start', ...exported, ...hosted, ...table])
+    const EXPORT = intern('export')
     for (const [name, rec] of info) for (let c = T.next[T.a[rec.f]]; c !== NONE && isHeader(c); c = T.next[c]) if (T.op[c] === EXPORT) live.add(name)
     for (const name of live) {
       const rec = info.get(name)
@@ -1535,6 +1542,43 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
       }
     }
     for (const fr of open) if (placeless.has(fr.name)) report?.(fr.name, fr.spares ? 'no place: what it makes is kept, thrown, a container\'s, the log\'s or a conversion\'s' : 'no place: what it calls gives back all it made')
+  })
+  // The loops of the program's code whose rounds leave what they make: the innermost loop around a place
+  // nothing keeps (`spared`), or a store the next round makes at the same address does, with no release of its
+  // own. What a compaction does past its due is a loop of its own around the one it serves, and no written
+  // one; a recursion's rounds are no loop the program wrote.
+  const replaced = (id, loop) => {
+    const places = keptIn.get(id)
+    if (!places?.length || places.includes(NONE)) return false
+    const sets = new Map()   // what the loop puts in each local it writes: the one value, NONE for more
+    walk(loop, (n) => { if (T.op[n] === LOCAL_SET || T.op[n] === LOCAL_TEE) { const l = text(T.a[n]); sets.set(l, sets.has(l) ? NONE : T.next[T.a[n]]) } })
+    const same = (at, seen) => {
+      let out = true
+      walk(at, (n) => {
+        if (T.op[n] < 0) return
+        if (T.op[n] === LOCAL_GET) { const l = text(T.a[n]), v = sets.get(l); if (v !== undefined && (v === NONE || seen.includes(l) || !same(v, [...seen, l]))) out = false }
+        else if (/\.load|^(return_)?call/.test(opText(n) ?? '')) out = false
+      })
+      return out
+    }
+    return places.every((p) => same(operands(p)[0], []))
+  }
+  if (adviseLoop) phase(() => {
+    for (const name of live) {
+      const rec = info.get(name)
+      if (!rec?.censused) continue
+      eachBody(rec.f, (id) => {
+        if (!makesAt(rec, id)) return
+        guarded(rec, id)
+        for (let n = up[id]; n >= 0; n = up[n]) {
+          if (restoring.has(n)) return
+          if (T.op[n] !== LOOP || ROUNDS.test(text(T.a[n]) ?? '')) continue
+          const around = loopOf(n)
+          if (!giving.has(n) && !(giving.has(around) && !T.locations?.has(around)) && (!spared(rec, id) || replaced(id, n))) adviseLoop(name, T.locations?.get(n) ?? null)
+          return
+        }
+      })
+    }
   })
   // The frame's state at an instruction: not reached, not entered (0), entered on some paths
   // (1), entered with the runtime's places alone passed (2), entered with one of the program's
