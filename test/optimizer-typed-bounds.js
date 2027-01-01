@@ -116,8 +116,8 @@ export let main = () => {
   ok(execWat.length > 0, 'inspect the fetch worker before backend inlining')
   ok(!/\$[^ )]*tbg/.test(execWat), 'known length and pc hull retire the fetch guard entirely')
   // (the fetch group's base, or the pointer to the instruction the index carries beside it: optimize/jump-pointers.js)
-  ok(/i32\.load offset=4 \(local\.get \$__(ab|jp)\d+\)/.test(execWat) &&
-    /i32\.load offset=8 \(local\.get \$__(ab|jp)\d+\)/.test(execWat),
+  const baseOf = (offset) => new RegExp(`i32\\.load offset=${offset} \\(local\\.get (\\$[^ )]+)\\)`).exec(execWat)?.[1]
+  ok(baseOf(4) !== undefined && baseOf(4) === baseOf(8),
   'adjacent fetches share one raw base address')
   is(run(src, { optimize: 'speed' }).main(), 37, 'interpreter result exact')
   const tooShort = src.replace('new Int32Array(9)', 'new Int32Array(8)')

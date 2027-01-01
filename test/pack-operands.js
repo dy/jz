@@ -93,12 +93,11 @@ test('pack operands: a sum written out over adjacent elements answers what the h
     }
   }
   if (onKernel()) return
-  const wat = (name, optimize) => compile(data + KERNELS[name], { optimize, wat: true })
-  for (const name of ['a dot product unrolled by five', 'products of three by pairs, weighed']) {
-    ok(wat(name, exact).includes('$pairv'), `${name}: its terms are lanes at JavaScript's floats`)
-    ok(!wat(name, { ...exact, packOperands: false }).includes('$pairv'), `${name}: none with the pass off`)
-  }
-  ok(!wat('a recurrence over its own last two', exact).includes('$pairv'), 'a recurrence: its two elements read one by one')
+  // (products of two lanes: what makes the data has some of its own)
+  const paired = (name, optimize) => compile(data + KERNELS[name], { optimize, wat: true }).split('(f64x2.mul').length - 1
+  const more = (name) => paired(name, exact) - paired(name, { ...exact, packOperands: false })
+  for (const name of ['a dot product unrolled by five', 'products of three by pairs, weighed']) ok(more(name) > 0, `${name}: its terms are lanes at JavaScript's floats`)
+  is(more('a recurrence over its own last two'), 0, 'a recurrence: its two elements read one by one')
 })
 
 // A chain of sums whose operands are no pair (a running hash of loads) is walked once a pair of

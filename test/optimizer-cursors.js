@@ -126,13 +126,13 @@ test('jumpPointers: a loop variable that jumps carries the address of its record
     ['i32.add', g('$s'), g('$pc')]]
   const one = (f) => jumpPointers(['module', f])[1]
   const has = (n, pred) => Array.isArray(n) && (pred(n) || n.some(c => has(c, pred)))
-  const pointer = (f) => has(f, n => n[0] === 'local' && typeof n[1] === 'string' && n[1].startsWith('$__jp'))
-  const after = one(fn())
-  ok(pointer(after), 'a pointer is declared')
-  ok(has(after, n => n[0] === 'i32.load' && n[1] === 'offset=8' && n[2][0] === 'local.get' && n[2][1].startsWith('$__jp')), 'the record is read through it')
-  ok(has(after, n => n[0] === 'local.set' && n[1].startsWith('$__jp') && n[2][0] === 'i32.add' && n[2][1][0] === 'local.get' && n[2][2][1] === 24), 'a step by two advances it two records')
+  const localsOf = (f) => f.filter(n => n[0] === 'local').map(n => n[1])
   const loopOf = (f) => f[f.length - 2][f[f.length - 2].length - 1]
-  is(loopOf(after).slice(4, 6), [set('$op', ['i32.load', g('$__jp0')]), set('$t', ['i32.load', 'offset=8', g('$__jp0')])], 'the head reads the record through the pointer')
+  const after = one(fn()), at = loopOf(after)[4]?.[2]?.[1]?.[1]
+  ok(localsOf(after).includes(at) && !localsOf(fn()).includes(at), 'a pointer is declared')
+  ok(has(after, n => n[0] === 'i32.load' && n[1] === 'offset=8' && n[2][0] === 'local.get' && n[2][1] === at), 'the record is read through it')
+  ok(has(after, n => n[0] === 'local.set' && n[1] === at && n[2][0] === 'i32.add' && n[2][1][0] === 'local.get' && n[2][2][1] === 24), 'a step by two advances it two records')
+  is(loopOf(after).slice(4, 6), [set('$op', ['i32.load', g(at)]), set('$t', ['i32.load', 'offset=8', g(at)])], 'the head reads the record through the pointer')
   // (the copy is taken first: the pass writes into the tree it is handed)
   const kept = (f, why) => { const before = JSON.parse(JSON.stringify(f)); is(one(f), before, why) }
   kept(fn({ s: 8 }), 'a stride an x64 index scales keeps its addresses')
@@ -187,10 +187,11 @@ test('jumpPointers: a loop variable that jumps carries the address of its record
   for (const optimize of ownedLevels('speed', { level: 'speed', jumpPointers: false }, 2, 0))
     for (const x of [0, 1, 13, 62, 1000]) is(run(src, { optimize }).f(x), want.f(x), `${JSON.stringify(optimize)} ${x}`)
   if (onKernel()) return
-  const pointers = (optimize) => count(parseWat(compile(src, { wat: true, optimize })), n => n[0] === 'local' && typeof n[1] === 'string' && n[1].startsWith('$__jp'))
-  const through = pointers('speed')
+  // (an instruction is sixteen bytes: where the address goes beside the index, the skip of one moves it by two)
+  const skips = (optimize) => count(parseWat(compile(src, { wat: true, optimize })), n => n[0] === 'i32.add' && n.some(c => c[0] === 'i32.const' && +c[1] === 32))
+  const through = skips('speed')
   ok(through >= 1, `the interpreter reads its instructions through a pointer (${through})`)
-  is(pointers({ level: 'speed', jumpPointers: false }), 0, 'jumpPointers: false keeps the index')
+  is(skips({ level: 'speed', jumpPointers: false }), 0, 'jumpPointers: false keeps the index')
 })
 
 test('ringLaps: a counted loop stepping a cursor around a ring runs a lap at a time', () => {
