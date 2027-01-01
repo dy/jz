@@ -168,7 +168,6 @@ const lowered = (run) => {
 
 /** Lower each run of guarded exits on one word with dense keys to a table, in every function. */
 export function guardTables(module) {
-  uid = 0
   pooled = new Map()
   for (const g of module) if (isArr(g) && g[0] === 'global' && typeof g[1] === 'string' && g[2] === 'i32' && g.length === 4) {
     const k = isArr(g[3]) && g[3][0] === 'i32.const' && g[3].length === 2 && Number.isInteger(+g[3][1]) ? +g[3][1] | 0 : null
@@ -176,6 +175,7 @@ export function guardTables(module) {
   }
   for (const fn of module) {
     if (!isArr(fn) || fn[0] !== 'func') continue
+    uid = 0
     // the nodes, each before what it holds; then lowered in the other order, a
     // run inside an arm before the run it is in moves it
     const order = [], seen = new Set(), todo = [fn]

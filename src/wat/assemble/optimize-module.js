@@ -19,7 +19,7 @@ import parseWat from 'watr/parse'
 import { ctx, checkpointed, eachChecked, declGlobal, warn, registerResetHook } from '../../ctx.js'
 import { walkAst } from '../../ast.js'
 import {
-  optimizeFunc, solveEffects, lazyEffects,
+  optimizeFunc, takesFact, solveEffects, lazyEffects,
   hoistGlobalPtrOffset, hoistLoopGlobalPtrOffset, hoistStableGlobalConstLoads, guardMaskedVectorSuffix, typedGlobalByteLengths, hasIROp, stablePtrGlobalNames, viewGlobalNames,
   specializeMkptr, scalarizeStaticScratch, dropStaticRoots, foldStaticArrays, buildPureFuncMap, inlinePureFnsInFn,
 } from '../../optimize/index.js'
@@ -174,10 +174,15 @@ export const MODULE = [
     facts.effects = ms.effects()
     // a runtime function's result is kept from compile to compile (optimize/stage-memo.js), but where a
     // compile's garbage dies with its phases
-    const kept = stageMemo(cfg, !!(ctx.transform.phaseEach || ctx.transform.phaseCheckpoint)), lib = kept && new Set(sec.stdlib)
+    const kept = stageMemo(cfg, !!(ctx.transform.phaseEach || ctx.transform.phaseCheckpoint)), lib = new Set(sec.stdlib)
     const run = (func, read, flags) => optimizeFunc(func, flags, read)
+    const one = (func, read) => { if (!(kept && lib.has(func) && kept(func, read, run))) optimizeFunc(func, cfg, read) }
+    // (what each call does is solved here, ahead of the first function, where a step takes it: a large program's go to
+    // threads, src/threads, and read the same answers as the functions of one that goes through them one by one)
+    if (takesFact(cfg, 'effects')) facts.effects.tables()
+    if (ctx.transform.threads?.funcs(ms.funcs(), cfg, facts, func => lib.has(func), one)) return
     // (each function's passes keep nothing of their own past it: a hosted compile's phases)
-    eachChecked(ms.funcs(), func => { if (!(lib && lib.has(func) && kept(func, facts, run))) optimizeFunc(func, cfg, facts) })
+    eachChecked(ms.funcs(), func => { one(func, facts) })
   })],
   // The functions the lane vectorizer lifted, for the pins of watr's inliner (compile/index.js programPins).
   ['vectorizedFns', (sec, cfg, facts) => { ctx.plans.vectorizedFns = facts.vectorized }],

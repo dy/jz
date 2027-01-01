@@ -133,6 +133,7 @@ const TESTS = [
   'loop-pointers',
   'store-streams',
   'stage-memo',
+  'threads',
   'optimizer-array-bounds',
   'tape',
   'summary',

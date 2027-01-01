@@ -50,4 +50,4 @@ export { scalarizeStaticScratch, dropStaticRoots, foldStaticArrays } from './sta
 export { buildPureFuncMap } from './pure-funcs.js'
 
 // The pass driver: the fixed per-function apply order.
-export { optimizeFunc } from './driver.js'
+export { optimizeFunc, takesFact } from './driver.js'

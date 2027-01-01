@@ -61,6 +61,7 @@ import { emitter, emissionHooks } from './compile/emit.js'
 import { watrTail } from './optimize/watr-tail.js'
 import { adviseDynamicLoops } from './compile/plan/advise.js'
 import { watrKept } from './optimize/stage-memo.js'
+import { threads } from './threads/pool.js'
 
 import { serialize } from './source-literal.js'
 
@@ -287,9 +288,10 @@ let compiling = false
 const jzCompileInner = (code, opts = {}, jzify) => {
   if (compiling) throw new Error('jz: compile() called while a compilation is active; warnings are delivered after it returns, and a warning callback may compile then')
   compiling = true
-  try { return compilePipeline(code, opts, jzify) }
+  const pool = threads()
+  try { return compilePipeline(code, opts, jzify, pool) }
   catch (e) { if (reopens(e, opts)) dropWarnings(); throw e }
-  finally { compiling = false; flushWarnings() }
+  finally { pool?.close(); compiling = false; flushWarnings() }
 }
 
 /** The function of `module` that calls or names the function `name` (or, for `kind` 'local', reads or writes a local
@@ -302,7 +304,7 @@ export const askerOf = (module, name, kind = 'func') => {
   return module.find(f => Array.isArray(f) && f[0] === 'func' && !declares(f) && asks(f)) ?? null
 }
 
-const compilePipeline = (code, opts = {}, jzify) => {
+const compilePipeline = (code, opts = {}, jzify, threads = null) => {
   const mapOptions = opts.sourceMap || null, originalSource = code
   const prefix = opts.define ? defineBindings(opts.define) : ''
   if (prefix) code = prefix + code.replace(/^#![^\n\r\u2028\u2029]*/, text => ' '.repeat(text.length))
@@ -313,6 +315,7 @@ const compilePipeline = (code, opts = {}, jzify) => {
   setupCtx(code, opts, jzify)   // post-reset invariants assert inside beginSession
   ctx.error.lead = prefix.length
   ctx.transform.sourceMap = !!mapOptions
+  ctx.transform.threads = threads
 
   // The canonical front half (src/front.js): parse →
   // liftIIFEs → jzify → liftCalled → prepare → preEval → normalize — ONE function shared verbatim with
@@ -378,7 +381,7 @@ const compilePipeline = (code, opts = {}, jzify) => {
   // NO post-watr generic optimizer — re-running jz's leaf pipeline here
   // miscompiled (dropped a reassigned-param tee, corrupted divergent-escape
   // SIMD). Shared VERBATIM with scripts/self.js so kernel output cannot drift.
-  const optimized = watrTail(module, cfg, { ...facts, time, kept: watrKept(cfg, !!(ctx.transform.phaseEach || ctx.transform.phaseCheckpoint)), keptCheck: DBG_INVARIANTS, hints: !opts.wat })
+  const optimized = watrTail(module, cfg, { ...facts, time, kept: watrKept(cfg, !!(ctx.transform.phaseEach || ctx.transform.phaseCheckpoint)), keptCheck: DBG_INVARIANTS, hints: !opts.wat, threads })
   // Snapshot the final, optimized module: run hermetic init once, bake its
   // globals/heap, and remove the spent start. With stable function indices the
   // probe's encoded bodies become the final binary; otherwise the baked AST

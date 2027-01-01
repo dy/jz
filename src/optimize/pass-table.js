@@ -44,6 +44,9 @@
  *          (measured, 2026-11-12: every bench case at three levels, the examples
  *          and the phase-4 review's features; other code may lose more)
  *   lost   the marks it reads that a step before it drops: it acts on those left
+ *   own    of a 'tail' step: it reads and writes one function at a time, and of the rest of the
+ *          module what each call does and the globals' declarations alone, so a stretch of such
+ *          steps takes the functions in any order, over threads in a large program (src/threads)
  *
  * `checkOrder` holds the table to it (test/pass-table.js): a step after the
  * steps it follows, after the step that makes what it takes, each walked stage's
@@ -58,8 +61,9 @@
  * @module optimize/pass-table
  */
 
-const P = (id, at, on, more) => ({ id, at, on: on || '', after: [], first: false, last: false, takes: '', makes: '', reads: '', drops: '', lost: '', why: '', ...more })
+const P = (id, at, on, more) => ({ id, at, on: on || '', after: [], first: false, last: false, takes: '', makes: '', reads: '', drops: '', lost: '', why: '', own: false, ...more })
 
+const own = true
 export const PASSES = [
   // -- module, before the function walk ---------------------------------------------------------------
   P('dropStaticRoots', 'module', '', { takes: 'staticData exports globals' }),
@@ -196,13 +200,13 @@ export const PASSES = [
   P('legalize', 'tail', '', { takes: 'targetProfile' }),
   P('shareSplitSlots', 'tail', 'splitBindings', { why: 'before watr: the generic optimizer then reads the function the source wrote' }),
   P('watrOptions', 'tail', '', { takes: 'funcCount boundaryPins kept keptCheck', makes: 'watrOpts' }),
-  P('foldWrappedWords', 'tail', '', { why: 'before watr: a wrapped word operation over extended words is the word operation' }),
-  P('narrowBoxedLocals', 'tail', ''),
-  P('stillLoads', 'tail', '+stillLoads', { takes: 'callsNothing' }),
-  P('laneExtremes', 'tail', '+selectBits', { takes: 'noSimd' }),
+  P('foldWrappedWords', 'tail', '', { own, why: 'before watr: a wrapped word operation over extended words is the word operation' }),
+  P('narrowBoxedLocals', 'tail', '', { own }),
+  P('stillLoads', 'tail', '+stillLoads', { own, takes: 'callsNothing' }),
+  P('laneExtremes', 'tail', '+selectBits', { own, takes: 'noSimd' }),
   P('watOptimize', 'tail', '?watr', { after: [['shareSplitSlots', 'the function the source wrote'], ['foldWrappedWords', 'the words'], ['narrowBoxedLocals', 'the pointers'], ['stillLoads', 'the loads ahead of the loop'], ['laneExtremes', 'a lane choice as written: past it a local holds two values and an arm reads what the other writes']], takes: 'watrOpts' }),
-  P('deadCopies', 'tail', '?watr', { after: [['watOptimize', 'the copies its strength reduction leaves unread']] }),
-  P('guardTables', 'tail', '?watr', { after: [['watOptimize', 'the runs watr leaves, each read through the local its narrowing left']], takes: 'watrOpts' }),
+  P('deadCopies', 'tail', '?watr', { own, after: [['watOptimize', 'the copies its strength reduction leaves unread']] }),
+  P('guardTables', 'tail', '?watr', { own, after: [['watOptimize', 'the runs watr leaves, each read through the local its narrowing left']], takes: 'watrOpts' }),
   // (without watr's fixpoint: its cleanup passes, once)
   P('conditions', 'tail', '!watr chainConditions'),
   P('propagate', 'tail', '!watr propagateLocals'),
@@ -210,42 +214,42 @@ export const PASSES = [
   P('coalesceLocals', 'tail', '!watr coalesceLocals', { why: 'large recursive functions need compact frames even without the fixpoint' }),
   P('localReuse', 'tail', '!watr coalesceLocals|propagateLocals'),
   P('poolConstants', 'tail', '!watr hoistConstantPool'),
-  P('guardToInt32', 'tail', '+guardedToInt32', { after: [['watOptimize', 'on what the optimizer left']] }),
-  P('foldWrappedWords.late', 'tail', '', { after: [['guardToInt32', 'over what the propagation and the truncation\'s lowering brought together']] }),
-  P('lowBits', 'tail', 'fusedRewrite', { after: [['foldWrappedWords.late', 'the products and masks its folds leave as words']] }),
-  P('narrowFlagLocals', 'tail', '', { after: [['watOptimize', 'a flag of literals, read as the optimizer leaves it']] }),
-  P('joinReads', 'tail', 'fusedRewrite', { after: [['watOptimize', 'the bytes its propagation brought to one expression'], ['propagate', 'the same, without the fixpoint']] }),
-  P('forwardChecked', 'tail', 'forwardChecked|settledTests', { after: [['watOptimize', 'the checked reads and stores watr left']], takes: 'callsNothing' }),
+  P('guardToInt32', 'tail', '+guardedToInt32', { own, after: [['watOptimize', 'on what the optimizer left']] }),
+  P('foldWrappedWords.late', 'tail', '', { own, after: [['guardToInt32', 'over what the propagation and the truncation\'s lowering brought together']] }),
+  P('lowBits', 'tail', 'fusedRewrite', { own, after: [['foldWrappedWords.late', 'the products and masks its folds leave as words']] }),
+  P('narrowFlagLocals', 'tail', '', { own, after: [['watOptimize', 'a flag of literals, read as the optimizer leaves it']] }),
+  P('joinReads', 'tail', 'fusedRewrite', { own, after: [['watOptimize', 'the bytes its propagation brought to one expression'], ['propagate', 'the same, without the fixpoint']] }),
+  P('forwardChecked', 'tail', 'forwardChecked|settledTests', { own, after: [['watOptimize', 'the checked reads and stores watr left']], takes: 'callsNothing' }),
   P('stripDeadLateData', 'tail', '', { after: [['watOptimize', 'its inlining and folding expose the last dead call']], takes: 'lazyDataSpans staticDataSpan dataRecords' }),
-  P('unrollTrips', 'tail', '+unrollTrips', { after: [['watOptimize', 'on the loops the optimizer leaves']] }),
-  P('ringLaps', 'tail', '+ringLaps', { after: [['unrollTrips', 'before the passes after it read a counted loop\'s counter']] }),
-  P('pointerExits', 'tail', '+pointerExits', { after: [['ringLaps', 'before the counters become pointer tests'], ['watOptimize', 'the pointers its strength reduction left']] }),
-  P('jumpPointers', 'tail', '+jumpPointers', { after: [['watOptimize', 'the variables its strength reduction leaves for their jumps']] }),
-  P('unrollRounds', 'tail', '+unrollRounds', { after: [['unrollTrips', 'the loops a literal count did not write out'], ['ringLaps', 'a lap is a loop of its own'], ['pointerExits', 'a loop that tests a pointer counts by it'], ['jumpPointers', 'the same']] }),
-  P('packOperands', 'tail', '+packOperands', { after: [['unrollRounds', 'a round reads its arrays off a pointer at each copy\'s offset'], ['watOptimize', 'the statements as the optimizer leaves them, their addresses a pointer and a memarg'], ['joinReads', 'the same']], takes: 'noSimd' }),
-  P('branchWraps', 'tail', 'branchWraps', { after: [['watOptimize', 'the selects its one-armed tests became'], ['ringLaps', 'a ring the laps took runs no wrap a pass'], ['unrollRounds', 'a round is written of passes that are statements']] }),
-  P('leadChains', 'tail', '+leadChains', { after: [['watOptimize', 'its own passes would merge the split values back']] }),
-  P('issueOrder', 'tail', '+issueOrder', { after: [['leadChains', 'a run they leave as written']] }),
-  P('maskOperands', 'tail', '+maskOperands'),
-  P('truncChoice', 'tail', 'truncChoice'),
-  P('selectArms', 'tail', 'selectArms', { after: [['truncChoice', 'the arms the truncations brought together']] }),
-  P('shareQuotients', 'tail', 'shareQuotients', { after: [['selectArms', 'the selects the arms became']] }),
-  P('testedChoices', 'tail', '+testedChoices'),
-  P('branchChoices', 'tail', '+branchChoices', { after: [['watOptimize', 'the comparator inlined where its word is read'], ['selectArms', 'the selects the arms became'], ['testedChoices', 'a choice of two answers is its condition']] }),
-  P('selectBits', 'tail', '+selectBits', {
+  P('unrollTrips', 'tail', '+unrollTrips', { own, after: [['watOptimize', 'on the loops the optimizer leaves']] }),
+  P('ringLaps', 'tail', '+ringLaps', { own, after: [['unrollTrips', 'before the passes after it read a counted loop\'s counter']] }),
+  P('pointerExits', 'tail', '+pointerExits', { own, after: [['ringLaps', 'before the counters become pointer tests'], ['watOptimize', 'the pointers its strength reduction left']] }),
+  P('jumpPointers', 'tail', '+jumpPointers', { own, after: [['watOptimize', 'the variables its strength reduction leaves for their jumps']] }),
+  P('unrollRounds', 'tail', '+unrollRounds', { own, after: [['unrollTrips', 'the loops a literal count did not write out'], ['ringLaps', 'a lap is a loop of its own'], ['pointerExits', 'a loop that tests a pointer counts by it'], ['jumpPointers', 'the same']] }),
+  P('packOperands', 'tail', '+packOperands', { own, after: [['unrollRounds', 'a round reads its arrays off a pointer at each copy\'s offset'], ['watOptimize', 'the statements as the optimizer leaves them, their addresses a pointer and a memarg'], ['joinReads', 'the same']], takes: 'noSimd' }),
+  P('branchWraps', 'tail', 'branchWraps', { own, after: [['watOptimize', 'the selects its one-armed tests became'], ['ringLaps', 'a ring the laps took runs no wrap a pass'], ['unrollRounds', 'a round is written of passes that are statements']] }),
+  P('leadChains', 'tail', '+leadChains', { own, after: [['watOptimize', 'its own passes would merge the split values back']] }),
+  P('issueOrder', 'tail', '+issueOrder', { own, after: [['leadChains', 'a run they leave as written']] }),
+  P('maskOperands', 'tail', '+maskOperands', { own }),
+  P('truncChoice', 'tail', 'truncChoice', { own }),
+  P('selectArms', 'tail', 'selectArms', { own, after: [['truncChoice', 'the arms the truncations brought together']] }),
+  P('shareQuotients', 'tail', 'shareQuotients', { own, after: [['selectArms', 'the selects the arms became']] }),
+  P('testedChoices', 'tail', '+testedChoices', { own }),
+  P('branchChoices', 'tail', '+branchChoices', { own, after: [['watOptimize', 'the comparator inlined where its word is read'], ['selectArms', 'the selects the arms became'], ['testedChoices', 'a choice of two answers is its condition']] }),
+  P('selectBits', 'tail', '+selectBits', { own,
     after: [['truncChoice', 'the passes that read a float select as one'], ['selectArms', 'the same'], ['testedChoices', 'the same']], takes: 'noSimd' }),
-  P('searchLoops', 'tail', '+searchLoops', { after: [['watOptimize', 'its own passes would fold the scan\'s blocks back']] }),
-  P('leadGathers', 'tail', '+leadGathers', { after: [['watOptimize', 'its value numbering would read the gather back']] }),
-  P('carryStores', 'tail', '+carryStores', { takes: 'callsNothing', why: 'while each loop has one latch' }),
-  P('skipLatches', 'tail', '+skipLatches', { after: [['carryStores', 'the latch it reads is the loop\'s one'], ['searchLoops', 'on the scans the passes above leave']] }),
-  P('guardExtremes', 'tail', '+guardExtremes'),
-  P('pairTests', 'tail', '+pairTests', { takes: 'noSimd' }),
-  P('shortAnds', 'tail', '+shortAnds', { after: [['pairTests', 'the tests it runs two to a vector are joined ones']], takes: 'userFuncs' }),
+  P('searchLoops', 'tail', '+searchLoops', { own, after: [['watOptimize', 'its own passes would fold the scan\'s blocks back']] }),
+  P('leadGathers', 'tail', '+leadGathers', { own, after: [['watOptimize', 'its value numbering would read the gather back']] }),
+  P('carryStores', 'tail', '+carryStores', { own, takes: 'callsNothing', why: 'while each loop has one latch' }),
+  P('skipLatches', 'tail', '+skipLatches', { own, after: [['carryStores', 'the latch it reads is the loop\'s one'], ['searchLoops', 'on the scans the passes above leave']] }),
+  P('guardExtremes', 'tail', '+guardExtremes', { own }),
+  P('pairTests', 'tail', '+pairTests', { own, takes: 'noSimd' }),
+  P('shortAnds', 'tail', '+shortAnds', { own, after: [['pairTests', 'the tests it runs two to a vector are joined ones']], takes: 'userFuncs' }),
   P('inlineTiny', 'tail', '+inlineTiny', { after: [['searchLoops', 'after the passes that read the runtime\'s calls by name']], takes: 'watrOpts userFuncs' }),
-  P('unsignedDivision', 'tail', 'unsignedDivision', { after: [['inlineTiny', 'every division, the inlined helpers\' among them']],
+  P('unsignedDivision', 'tail', 'unsignedDivision', { own, after: [['inlineTiny', 'every division, the inlined helpers\' among them']],
     makes: 'ranges', why: 'the intervals it solves a function to, which its renames keep: valid until a step after it rewrites a value' }),
-  P('constBases', 'tail', 'constBases', { after: [['inlineTiny', 'the inliner\'s constant arguments'], ['unsignedDivision', 'the passes that read an address as written, and its solves']], takes: 'ranges' }),
-  P('wordReads', 'tail', '+wordReads', {
+  P('constBases', 'tail', 'constBases', { own, after: [['inlineTiny', 'the inliner\'s constant arguments'], ['unsignedDivision', 'the passes that read an address as written, and its solves']], takes: 'ranges' }),
+  P('wordReads', 'tail', '+wordReads', { own,
     after: [['forwardChecked', 'a cell\'s second read, which a guard of the first settles, as the choice it is written as'], ['selectBits', 'the passes that read a float choice as one'], ['inlineTiny', 'the locals of what it splices']] }),
   P('poolFloats', 'tail', '+poolFloats', {
     after: [['forwardChecked', 'the float literals the passes before it read as constants'], ['wordReads', 'the same'], ['guardExtremes', 'a running extreme\'s canonicalization reads its NaN as a literal'], ['pairTests', 'the same'], ['constBases', 'the same']] }),

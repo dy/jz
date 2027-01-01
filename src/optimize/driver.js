@@ -157,6 +157,8 @@ export const RUN = [
   ['inlinePtrOffsetFast', (fn) => inlinePtrOffsetFastPass(fn)],
 ]
 const STEPS = stage('func', RUN)
+/** Whether a step that is on takes `fact` of the module. */
+export const takesFact = (cfg, fact) => STEPS.some(s => s.takes.includes(fact) && on(s, cfg))
 const DROPS_MEM = STEPS.map(e => e.drops.includes('mem'))
 
 /**

@@ -120,6 +120,9 @@ await build({
   target: 'es2022',
   legalComments: 'none',
   charset: 'ascii',
+  // (a script's own place, from which the compiler finds its threads' file: src/threads/pool.js)
+  define: { 'import.meta.url': '__url' },
+  banner: { js: "const __url=require('node:url').pathToFileURL(__filename).href;" },
   outfile: cliOut,
 })
 if (readFileSync(cliOut).some(byte => byte > 127)) throw new Error('dist/cli.cjs holds a character past ASCII: cli.js reads it as bytes')

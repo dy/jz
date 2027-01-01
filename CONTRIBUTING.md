@@ -33,6 +33,7 @@ src/
   type/         numeric proofs: the interval interpreter, loop bounds, loop versioning, expression types
   kind/         value kinds: the lattice, payload and shape facts
   optimize/     WAT passes; pass-table.js orders them, rules.js holds the local rewrites, vectorize/ the lane lifts
+  threads/      a large program's functions over the machine's cores
   link/         whole-module passes on the tape: treeshake, custom sections, throw-runtime prune, function order, local names (index.js)
   ir/           tape.js, the IR tape (parallel typed arrays); the WAT-array helpers until emit builds the tape
   wat/          assemble.js and assemble/: sections, the stdlib pull, the module optimizer's walk
@@ -99,7 +100,7 @@ notes retired with it as `git show c41d43f10:<path>`. The owner's product notes 
 
 ## Adding a pass
 
-A WAT pass is an entry of `src/optimize/pass-table.js`: its stage, the steps it follows and why, the facts it takes and makes, the emitter's marks it reads and drops. `test/pass-table.js` fails a step run out of its stated order, and under `JZ_DEBUG_INVARIANTS=1` the suite fails a step that reads a fact its entry does not take (`test/_facts-guard.js`). For the source passes:
+A WAT pass is an entry of `src/optimize/pass-table.js`: its stage, the steps it follows and why, the facts it takes and makes, the emitter's marks it reads and drops. `test/pass-table.js` fails a step run out of its stated order, and under `JZ_DEBUG_INVARIANTS=1` the suite fails a step that reads a fact its entry does not take (`test/_facts-guard.js`). A large program's functions go through the function stage and the tail's steps marked `own` over threads (`src/threads/`): such a step reads of the module what its entry takes, as plain data, and hands back nothing but the function and what `takingDown` takes down. For the source passes:
 
 - No source-plan pass keeps a private call or effect analyzer; where the shared evidence is silent, the optimization declines.
 - A pass that rewrites a body in place calls `invalidateRewrittenBody`: the binding-use census, interval proof and mutation memo are keyed by node identity.
@@ -231,6 +232,7 @@ wrapping those fields in temporary objects adds no protection.
 
 - `JZ_DEBUG_POISON=1` makes every restore, a frame's, an iteration's and the host's, overwrite what it frees: a pointer kept into freed memory reads all ones instead of what the block held until the next allocation. The suite and the audiojs atoms run under it as a check of the proof: every test of a computed value passes; the tests that pin the emitted shape or its size (the restore of a frame and of a loop, golden sizes, the loop ratchet, the kernel's byte parity) see the fill and differ.
 - `JZ_DEBUG_COMPACT=1` takes every chance to compact: a loop walks at the next round that allocates past its last move, and the host walks at every outermost return, so a pointer a walk left stale shows where, compacting rarely, it would hide. `test/compact-stress.js` (the generated suite) runs the files that move memory under it and under `JZ_DEBUG_POISON=1` together (a move overwrites what it frees as a restore does), each in a process of its own; their assertions of answers hold as they are, and what is policy (how often a walk comes, how much memory a call keeps) is skipped under `stressed()` (`test/_matrix.js`). The suite runs a cut of them, its header naming what the cut leaves out; `JZ_STRESS_FULL=1 node test/index.js compact-stress` runs them whole.
+- `JZ_THREADS=0` builds a large program on one thread, `JZ_THREADS=<n>` over `n` beside the compile's own: the bytes are the same (`test/threads.js`). With `JZ_DEBUG_INVARIANTS=1` a batch a thread fails on fails the build, where else the compile does it over.
 - `JZ_DEBUG_ESC=1` makes every site tell the host which one it is, the flag before it and what the site itself lowered the flag to (`env.__esc_note(id, before, target)`, all ones where it lowered nothing: the site runs over a cleared flag, which then takes the lower of the two; the ids listed on stderr with their function, source line and node), to find what keeps a call's memory.
 - `why: true` and any `warnings` callback report `shape-lost` with the first cause a layout was lost by; the census is the first thing to read when a library compiles dynamic.
 - The internal `inspect` flag (`compile(source, { inspect: true })` through test/util.js) returns `{ wasm, inspect }`; `inspect.runtime` describes final Wasm exports, including reachable helpers. `noAllocation`, `noHostCalls` and `boundedWork` are `true` only when proved; `null` means unknown. `maxInstructions` is a conservative instruction-count upper bound, not a latency estimate.

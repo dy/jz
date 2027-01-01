@@ -20,7 +20,7 @@ import { constWords, hexHalf } from '../static-data.js'
 import {
   SIMD_PINNED, LANE_PINS, solveEffects,
 } from './index.js'
-import { mathKernel } from './effects.js'
+import { mathKernel, effectsOf } from './effects.js'
 import { guardToInt32 } from './to-int32.js'
 import { guardTables } from './guard-tables.js'
 import { poolFloatConstants } from './pool-floats.js'
@@ -882,6 +882,35 @@ export const TAIL = [
 ]
 const TAIL_STEPS = stage('tail', TAIL)
 
+const isFunc = (n) => Array.isArray(n) && n[0] === 'func'
+/** The last step of the stretch from step `i` whose steps each take one function at a time (pass-table.js `own`). */
+const stretchEnd = (i, cfg) => {
+  while (i + 1 < TAIL_STEPS.length && (TAIL_STEPS[i + 1].own || !on(TAIL_STEPS[i + 1], cfg))) i++
+  return i
+}
+/** Whether a step of it asks what a call does. */
+const asksEffects = (from, to, cfg) => {
+  for (let i = from; i <= to; i++) if (TAIL_STEPS[i].takes.includes('callsNothing') && on(TAIL_STEPS[i], cfg)) return true
+  return false
+}
+/** What a stretch reads beside its functions, as data another thread takes (src/threads). */
+const stretchFacts = (t, cfg, x, fx, from, to) => ({
+  from, to, cfg, effects: fx && fx.tables(), noSimd: x.noSimd, chainTable: !!watrPasses(t.watrOpts).chainTable,
+  // (the globals' declarations, which three steps read; the segments are as large as the program's texts)
+  rest: t.m.filter(n => !isFunc(n) && !(Array.isArray(n) && (n[0] === 'data' || n[0] === 'elem'))),
+  user: t.m.filter(n => isFunc(n) && t.user(n[1])).map(n => n[1]),
+})
+/** The stretch over functions of the module, `(fns) => fns`, from those facts. */
+export const tailStretch = ({ from, to, cfg, effects, noSimd, chainTable, rest, user }) => {
+  const names = new Set(user), fx = effects && effectsOf(effects), x = { noSimd, ranges: null }
+  const t = { m: null, watrOpts: { chainTable }, user: (name) => names.has(name), time: (name, fn) => fn(), effects: () => fx }
+  return (fns) => {
+    t.m = [...rest, ...fns]
+    for (let i = from; i <= to; i++) if (on(TAIL_STEPS[i], cfg)) TAIL[i][1](t, cfg, x, null)
+    return t.m.slice(rest.length)
+  }
+}
+
 /**
  * Run the whole final-optimizer tail on an assembled `['module', …]` tree:
  * target legalization, then watr (the sole generic fixpoint, exactly once),
@@ -895,7 +924,7 @@ const TAIL_STEPS = stage('tail', TAIL)
  */
 export function watrTail(module, cfg, {
   funcCount = 0, boundaryPins = [], time = (n, f) => f(), targetProfile,
-  lazyDataSpans = [], staticDataSpan = null, dataRecords = null, callsNothing = null, noSimd = false, userFuncs = null, kept = null, keptCheck = false, hints = false,
+  lazyDataSpans = [], staticDataSpan = null, dataRecords = null, callsNothing = null, noSimd = false, userFuncs = null, kept = null, keptCheck = false, hints = false, threads = null,
 } = {}) {
   const x = { funcCount, boundaryPins, targetProfile, lazyDataSpans, staticDataSpan, dataRecords, callsNothing, noSimd, kept, keptCheck, hints, ranges: null }
   // (an export's boundary wrapper, `$name$exp` (compile/boundary-wrap.js), is the program's own:
@@ -913,7 +942,17 @@ export function watrTail(module, cfg, {
     return solved.fx
   }
   const t = { m: module, watrOpts: null, user, time, effects }
-  for (let i = 0; i < TAIL_STEPS.length; i++) if (on(TAIL_STEPS[i], cfg)) TAIL[i][1](t, cfg, x, null)
+  let to = -1
+  for (let i = 0; i < TAIL_STEPS.length; i++) {
+    if (!on(TAIL_STEPS[i], cfg)) continue
+    if (TAIL_STEPS[i].own && i > to) {
+      to = stretchEnd(i, cfg)
+      // (what each call does is solved ahead of a stretch that asks it: its functions read the same answers in any order)
+      const fx = asksEffects(i, to, cfg) ? effects(x) : null
+      if (threads?.tail(t.m.filter(isFunc), () => stretchFacts(t, cfg, x, fx, i, to))) { i = to; continue }
+    }
+    TAIL[i][1](t, cfg, x, null)
+  }
   if (DBG_INVARIANTS) assertTree(t.m)
   return t.m
 }

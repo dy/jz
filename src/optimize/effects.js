@@ -127,6 +127,13 @@ const steps = (fn, p) => {
   return isArr(p) && p[0] === 'local.get' && walk(fn)
 }
 
+// What a name the module does not define does: its flags, or -1, every bit (the host).
+const foreignTo = (callsNothing, raw, name) => {
+  if (!raw && QUIET.has(helperKind(name))) return 0
+  if (callsNothing?.has(name)) return THROW | VARIES | (SHIMS.get(name)?.mem ? MEM | MARK : 0)
+  return -1
+}
+
 /**
  * Solve the effects of `funcs` (func nodes; one with an `import` child is an import).
  * `imports`: the module's import nodes (their functions' result types); `callsNothing`: the
@@ -149,11 +156,7 @@ export function solveEffects(funcs, { imports = null, callsNothing = null, later
   for (const imp of imports ?? []) if (isArr(imp)) for (const c of imp) if (isArr(c) && c[0] === 'func' && typeof c[1] === 'string') results.set(c[1], resultsOf(c))
 
   // What a name the module does not define does: its flags, or -1, every bit (the host).
-  const foreign = (name) => {
-    if (!raw && QUIET.has(helperKind(name))) return 0
-    if (callsNothing?.has(name)) return THROW | VARIES | (SHIMS.get(name)?.mem ? MEM | MARK : 0)
-    return -1
-  }
+  const foreign = (name) => foreignTo(callsNothing, raw, name)
   const foreignNoret = (name) => !!(callsNothing?.has(name) && SHIMS.get(name)?.noret)
 
   // Each function's own facts, one walk of its body.
@@ -287,15 +290,24 @@ export function solveEffects(funcs, { imports = null, callsNothing = null, later
     }
   }
 
+  return effectsOf({ ids, compOf, rows, single: members.map(c => c.length === 1), tIds, gIds, bits, words, afterStart, noret, results, callsNothing, raw })
+}
+
+/** The answers of a solved summary, by its tables: data alone, which another thread of the compile is handed (src/threads). */
+export const effectsOf = (t) => {
+  const { ids, compOf, rows, single, tIds, gIds, bits, words, afterStart, noret, results, callsNothing, raw } = t
+  const T0 = FLAGS, G0 = FLAGS + tIds.size
+  const ALL = new Uint32Array(words)
+  for (let b = 0; b < bits; b++) ALL[b >>> 5] |= 1 << (b & 31)
   const memo = new Map()
   const row = (name) => {
     const id = ids.get(name)
     if (id !== undefined) return rows[compOf[id]]
-    if (!memo.has(name)) { const f = foreign(name), r = f === -1 ? ALL : new Uint32Array(words); if (f !== -1) r[0] = f; memo.set(name, r) }
+    if (!memo.has(name)) { const f = foreignTo(callsNothing, raw, name), r = f === -1 ? ALL : new Uint32Array(words); if (f !== -1) r[0] = f; memo.set(name, r) }
     return memo.get(name)
   }
   const has = (r, b) => (r[b >>> 5] & (1 << (b & 31))) !== 0
-  const returns = (name) => !(noret.has(name) || !ids.has(name) && (foreignNoret(name) || helperKind(name) === 'throw'))
+  const returns = (name) => !(noret.has(name) || !ids.has(name) && (!!(callsNothing?.has(name) && SHIMS.get(name)?.noret) || helperKind(name) === 'throw'))
   const typedNames = [...tIds.keys()]
   return {
     /** May a call of `name` set module global `g`. */
@@ -325,9 +337,11 @@ export function solveEffects(funcs, { imports = null, callsNothing = null, later
     still: (name) => returns(name) && row(name).every((w, i) => (i ? w : w & ~(MARK | THROW)) === 0),
     kind,
     /** Does it call itself by itself alone: nothing else it calls may come back to it. */
-    alone: (name) => ids.has(name) && members[compOf[ids.get(name)]].length === 1 && (row(name)[0] & HOST) === 0,
+    alone: (name) => ids.has(name) && single[compOf[ids.get(name)]] && (row(name)[0] & HOST) === 0,
     /** Its result types, where the module defines or imports it. */
     results: (name) => results.get(name) ?? null,
+    /** What the answers are read from (`effectsOf`). */
+    tables: () => t,
   }
 }
 
@@ -338,7 +352,7 @@ export const lazyEffects = (solve) => {
   const get = () => fx ??= solve()
   return { sets: (name, g) => get().sets(name, g), setsAny: (name) => get().setsAny(name), setAfterStart: (g) => get().setAfterStart(g), writes: (name) => get().writes(name),
     memOf: (name) => get().memOf(name), header: (name) => get().header(name), throws: (name) => get().throws(name), marked: (name) => get().marked(name),
-    host: (name) => get().host(name), alone: (name) => get().alone(name), returns: (name) => get().returns(name), still: (name) => get().still(name), results: (name) => get().results(name), kind }
+    host: (name) => get().host(name), alone: (name) => get().alone(name), returns: (name) => get().returns(name), still: (name) => get().still(name), results: (name) => get().results(name), kind, tables: () => get().tables() }
 }
 
 /** The summary of a module of no functions: a helper answers as HELPERS says, any other name
