@@ -785,13 +785,16 @@ const wordQuotient = n => {
   return typed(['block', ['result', 'i32'], ['local.set', ta, a], ['local.set', tb, b], div], 'i32')
 }
 
+// The number a word is taken of: a host function's comes as its bits (i64), and any NaN is 0.
+const converted = (n) => uncanonIR(n.type === 'i64' ? asF64(n) : n)
+
 /** Coerce node to i32 with wrapping (JS `|0` semantics: values > 2^31 wrap to negative).
  *  Per ECMAScript ToInt32, NaN and ±∞ map to 0. `i64.trunc_sat_f64_s` handles NaN
  *  and -∞ correctly, but +∞ saturates to i64_max which wraps to -1 — guard +∞ via
  *  branchless `select`. For non-leaf inputs `n` is stashed in a temp f64 local so it's
  *  evaluated exactly once (avoid side-effect re-execution and bytecode duplication). */
 export const toI32 = n => {
-  n = uncanonIR(n) // any NaN is 0
+  n = converted(n)
   const narrowed = i32Narrowed(n)
   if (narrowed) return narrowed
   const quotient = wordQuotient(n)
@@ -820,7 +823,7 @@ export const toI32 = n => {
  *  (module/core.js), which recovers the low word from the significand beyond
  *  the i64 range. Same compile-time lowerings; the call evaluates `n` once. */
 export const toInt32 = n => {
-  n = uncanonIR(n) // any NaN is 0
+  n = converted(n)
   const narrowed = i32Narrowed(n)
   if (narrowed) return narrowed
   inc('__to_int32')

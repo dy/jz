@@ -147,6 +147,18 @@ test('host functions: a specification with its parameters stated keeps one signa
   is(imported('import { two } from "h"; export let f = () => { [1].map(two) }', { h: host() }), ['h....two'], 'the list a held one takes')
 })
 
+// A function stated to return a number hands back the bits of one; a word is taken of the number.
+test('host functions: a number returned, asked for its word', () => {
+  const long = 'let z = 0; for (let q = 0; q < 5; q++) { z = z * 3 + q | 0; z ^= z >>> 5 }'   // (past the inliner)
+  for (const body of ['return two(1, 2) | 0', 'let a = two(1, 2); return a | 0', 'let a = 0; a = two(1, 2); return (a | 0) + (a >>> 3)', 'g = two(1, 2); return (g | 0) + (g ^ 5)',
+    `const h = (p) => { ${long} return two(p, z) }; return (h(1) | 0) + (h(2) ^ 5)`, `const h = (p) => { ${long} return (p | 0) ^ z }; return h(two(1, 2)) + h(5)`])
+    for (const optimize of levels(0, 2, 'size', 'speed')) for (const value of [1, 1.5, 4294967295, -0, NaN, Infinity, 1e10]) {
+      const program = (head) => `${head}; let g = 0; ${head ? 'export let f =' : 'return'} () => { ${body} }`
+      is(jz(program('import { two } from "h"'), { optimize, imports: { h: { two: { params: 2, returns: 'number', fn: () => value } } } }).exports.f(),
+        new Function('two', program(''))(() => value)(), `${optimize}: ${value}: ${body.slice(-40)}`)
+    }
+})
+
 // A module whose code reads no memory is handed values all the same.
 test('host functions: a module that only hands a value on takes any', () => {
   const h = host(), values = [1, 'abc', 'a longer string', [1, 'two', [3]], { a: { b: 1 } }, new Float64Array([1, 2]), true, null, undefined]
