@@ -207,15 +207,19 @@ test('clamp-peel: stencil edge-peel fires + bit-exact + soundness guards bail', 
   // A real box-blur stencil (clamp xi=x+k to [0,w-1]) must split into clamp-free
   // interior + edges, bit-exact vs disabled, while dangerous variants (mutated iv /
   // bound / radius, asymmetric tap range) must bail rather than miscompile.
-  const lex = (s, opt) => run(s, opt).f
+  const lex = (s, opt) => run(s, opt).f, js = (s) => Function(s.replace('export let f', 'let f') + ';return f')()
   const ON = { optimize: 'speed' }, OFF = { optimize: { level: 'speed', clampPeel: false } }
   const fires = stencilPeels
-  const A = 'let A=new Int32Array(4096);'
+  const A = 'let A=new Int32Array(4096);for(let i=0;i<4096;i++)A[i]=Math.imul(i,2654435761)>>7;'
   const blur = `${A}export let f=(w,r)=>{let s=0,x=0;while(x<w){let a=0,k=-r;while(k<=r){let xi=x+k;if(xi<0)xi=0;else if(xi>=w)xi=w-1;a+=A[xi&4095];k++}s=(s+a)|0;x++}return s|0}`
   ok(fires(blur), 'legit stencil peels')
-  const blurOn = lex(blur, ON), blurOff = lex(blur, OFF)
-  for (const w of [1, 2, 3, 7, 16, 64, 100]) for (const r of [0, 1, 2, 4, 8])
-    is(blurOn(w, r), blurOff(w, r), `blur w=${w} r=${r}`)
+  // two tap loops over one name that each starts anew: two bindings (prepare/split-lives.js), each loop peeled by its own radius
+  const apart = `${A}export let f=(w,r)=>{let s=0,x=0,r2=r-1,k=0;while(x<w){let a=0;k=-r;while(k<=r){let xi=x+k;if(xi<0)xi=0;else if(xi>=w)xi=w-1;a+=A[xi&4095];k++}k=-r2;while(k<=r2){let xi=x+k;if(xi<0)xi=0;else if(xi>=w)xi=w-1;a+=A[xi&4095];k++}s=(s+a)|0;x++}return s|0}`
+  ok(fires(apart), 'tap loops of a name each starts anew peel')
+  for (const [name, s] of Object.entries({ blur, apart })) {
+    const on = lex(s, ON), off = lex(s, OFF), ref = js(s)
+    for (const w of [1, 2, 3, 7, 16, 64, 100]) for (const r of [0, 1, 2, 4, 8]) { is(on(w, r), ref(w, r), `${name} w=${w} r=${r}`); is(off(w, r), ref(w, r), `${name} unpeeled w=${w} r=${r}`) }
+  }
 
   // guards must bail (and stay bit-exact) on: non-monotonic iv, mutated bound, asymmetric
   // tap, closure-mutated bound, plus — found by the adversarial panel — a clamp var
@@ -229,15 +233,14 @@ test('clamp-peel: stencil edge-peel fires + bit-exact + soundness guards bail', 
     closBound: `${A}export let f=(w,r)=>{let s=0,x=0;let dec=()=>{w=w-1};while(x<w){let a=0,k=-r;while(k<=r){let xi=x+k;if(xi<0)xi=0;else if(xi>=w)xi=w-1;a+=A[xi&4095];k++}s=(s+a)|0;if((x&7)===0)dec();x++}return s|0}`,
     ciDec: `${A}export let f=(w,r)=>{let s=0,x=0;while(x<w){let a=0,k=-r;while(k<=r){let xi=x+k;xi=xi-1;if(xi<0)xi=0;else if(xi>=w)xi=w-1;a+=A[xi&4095];k++}s=(s+a)|0;x++}return s|0}`,
     ciNeg: `${A}export let f=(w,r)=>{let s=0,x=0;while(x<w){let a=0,k=-r;while(k<=r){let xi=x+k;xi=0-xi;if(xi<0)xi=0;else if(xi>=w)xi=w-1;a+=A[xi&4095];k++}s=(s+a)|0;x++}return s|0}`,
-    // the tap var is the function's, shared by both loops: one the loop body declares
-    // is two bindings once the body's list splits (prepare/split-bindings.js), and peels
-    twoTaps: `${A}export let f=(w,r)=>{let s=0,x=0,r2=r-1,k=0;while(x<w){let a=0;k=-r;while(k<=r){let xi=x+k;if(xi<0)xi=0;else if(xi>=w)xi=w-1;a+=A[xi&4095];k++}k=-r2;while(k<=r2){let xi=x+k;if(xi<0)xi=0;else if(xi>=w)xi=w-1;a+=A[xi&4095];k++}s=(s+a)|0;x++}return s|0}`,
+    // (the second loop's tap is what either write left, the first loop's or its own start: one binding)
+    twoTaps: `${A}export let f=(w,r)=>{let s=0,x=0,r2=r-1,k=0;while(x<w){let a=0;k=-r;while(k<=r){let xi=x+k;if(xi<0)xi=0;else if(xi>=w)xi=w-1;a+=A[xi&4095];k++}if(x&1)k=-r2;while(k<=r2){let xi=x+k;if(xi<0)xi=0;else if(xi>=w)xi=w-1;a+=A[xi&4095];k++}s=(s+a)|0;x++}return s|0}`,
     ivInTap: `${A}export let f=(w,r)=>{let s=0,x=0;while(x<w){let a=0,k=0-r;while(k<=r){let xi=x+k;if(xi<0)xi=0;else if(xi>=w)xi=w-1;a+=A[xi&4095];k++;x++}s=(s+a)|0}return s|0}`,
   }
   for (const [name, s] of Object.entries(danger)) {
     ok(!fires(s), `${name} must bail`)
-    const a = lex(s, ON), b = lex(s, OFF)
-    for (const w of [3, 16, 64]) for (const r of [1, 2, 4]) is(a(w, r), b(w, r), `${name} w=${w} r=${r}`)
+    const a = lex(s, ON), b = lex(s, OFF), ref = js(s)
+    for (const w of [3, 16, 64]) for (const r of [1, 2, 4]) { is(a(w, r), ref(w, r), `${name} w=${w} r=${r}`); is(b(w, r), ref(w, r), `${name} unpeeled w=${w} r=${r}`) }
   }
 })
 
@@ -245,7 +248,7 @@ test('clamp-peel: for-loop stencils (the bench shape) peel + bit-exact + guards 
   // The bench blur uses `for` loops (prepare keeps them as ['for',...]); the peel
   // must normalize them (init + 3 while-loops with the step re-appended), with the
   // same guards.
-  const A = 'let A=new Int32Array(4096);'
+  const A = 'let A=new Int32Array(4096);for(let i=0;i<4096;i++)A[i]=Math.imul(i,2654435761)>>7;'
   const fires = stencilPeels
   const on = (s) => run(s, { optimize: 'speed' }).f, off = (s) => run(s, { optimize: { level: 'speed', clampPeel: false } }).f
   const forBlur = `${A}export let f=(w,r)=>{let s=0;for(let x=0;x<w;x++){let a=0;for(let k=-r;k<=r;k++){let xi=x+k;if(xi<0)xi=0;else if(xi>=w)xi=w-1;a+=A[xi&4095]}s=(s+a)|0}return s|0}`
