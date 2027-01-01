@@ -23,98 +23,123 @@
  * to the loop's next round, whatever follows the statement. `reads`, where given,
  * is the reads that count: a local is live where one of those may read it.
  *
+ * The walk holds one live set (`live`) and changes it in place while it alone holds it (`own`);
+ * a set a label, an arm or the caller has is copied at the next change, never at a node that
+ * changes nothing.
+ *
  * @module optimize/liveness
  */
 const BR = new Set(['br', 'br_if', 'br_table'])
 const HEAD = new Set(['result', 'param', 'type'])
 const NONE = new Set()
 const union = (a, b) => { for (const x of b) a.add(x); return a }
+const within = (a, b) => { for (const x of a) if (!b.has(x)) return false; return true }
+
+let live = NONE, own = false
+const take = (set) => { live = set; own = false }
+// the live set as it stands, for another to keep
+const share = () => { own = false; return live }
+const mine = () => { if (!own) { live = new Set(live); own = true } return live }
+const gen = (name) => { if (!live.has(name)) mine().add(name) }
+const kill = (name) => { if (live.has(name)) mine().delete(name) }
+const genAll = (names) => { for (const x of names) gen(x) }
 
 // What is live where a branch to `label` lands. Each node asked about that the branch leaves
 // (`open`: the ones the walk stands in, the innermost last) takes it: one that holds the
 // label's own block or loop had not the label in reach where the walk came to it.
 const landing = (label, env, asks) => {
-  const live = env.get(label)
-  if (!live) return NONE
-  for (const o of asks.open) if (o.env.get(label) === live) for (const x of live) if (!o.live.has(x)) {
+  const there = env.get(label)
+  if (!there) return NONE
+  for (const o of asks.open) if (o.env.get(label) === there) for (const x of there) if (!o.live.has(x)) {
     if (o.live === o.out) o.live = new Set(o.out)
     o.live.add(x)
   }
-  return live
+  return there
 }
 
+// `live`, from what it is past `n` to what it is before it.
 // (`asks`: the caller's `at`, `past` and `reads`, and `open`)
-const liveIn = (n, out, env, asks, keep) => {
-  if (!Array.isArray(n)) return out
+const liveIn = (n, env, asks, keep) => {
+  if (!Array.isArray(n)) return
   if (asks.past?.has(n) && asks.open.at(-1)?.node !== n) {
-    const here = { node: n, env, out, live: out }
+    const out = share(), here = { node: n, env, out, live: out }
     asks.open.push(here)
-    const live = liveIn(n, out, env, asks, keep)
+    liveIn(n, env, asks, keep)
     asks.open.pop()
     asks.past.set(n, here.live)
-    return live
+    return
   }
   const op = n[0], { at } = asks
-  if (op === 'local.get') { if (out.has(n[1]) || asks.reads?.has(n) === false) return out; return union(new Set(out), [n[1]]) }
-  if (op === 'local.set' || op === 'local.tee') { const live = new Set(out); if (!keep.has(n[1])) live.delete(n[1]); return liveIn(n[2], live, env, asks, keep) }
+  if (op === 'local.get') { if (asks.reads?.has(n) !== false) gen(n[1]); return }
+  if (op === 'local.set' || op === 'local.tee') { if (!keep.has(n[1])) kill(n[1]); return liveIn(n[2], env, asks, keep) }
   if (BR.has(op)) {
     // (its operands run before it goes: each sees what is live where it lands)
-    let live = out
-    for (const c of n) if (typeof c === 'string' && c !== op) live = union(new Set(live), landing(c, env, asks))
-    for (let i = n.length - 1; i >= 1; i--) if (Array.isArray(n[i])) live = liveIn(n[i], live, env, asks, keep)
-    return live
+    for (const c of n) if (typeof c === 'string' && c !== op) genAll(landing(c, env, asks))
+    for (let i = n.length - 1; i >= 1; i--) if (Array.isArray(n[i])) liveIn(n[i], env, asks, keep)
+    return
   }
   if (op === 'block' || op === 'loop') {
     const label = typeof n[1] === 'string' ? n[1] : null
     if (op !== 'loop' || !label) {
-      if (at.has(n)) at.set(n, out)
-      return seqIn(n, out, label ? new Map(env).set(label, out) : env, asks, keep)
+      if (at.has(n)) at.set(n, share())
+      return seqIn(n, label ? new Map(env).set(label, share()) : env, asks, keep)
     }
     // a branch back to the loop brings in its own live-in: the least fixed
     // point, from what is live past the loop
-    const inner = new Map(env)
-    let live = out
-    for (;;) {
-      inner.set(label, live)
-      const next = seqIn(n, out, inner, asks, keep)
-      if ([...next].every(x => live.has(x))) { live = next; break }
-      live = union(new Set(live), next)
+    const inner = new Map(env), out = share()
+    for (let top = out;;) {
+      inner.set(label, top)
+      take(out)
+      seqIn(n, inner, asks, keep)
+      const next = share()
+      if (within(next, top)) break
+      top = union(new Set(top), next)
     }
-    if (at.has(n)) at.set(n, live)
-    return live
+    if (at.has(n)) at.set(n, share())
+    return
   }
   if (op === 'try_table') {
     // a throw anywhere in the body reaches a handler: what is live past each
     // is live throughout the body, whatever the body writes
     let held = keep
     for (const c of n) if (Array.isArray(c) && typeof c[0] === 'string' && c[0].startsWith('catch')) held = union(new Set(held), landing(c[c.length - 1], env, asks))
-    return seqIn(n, union(new Set(out), held), env, asks, held)
+    genAll(held)
+    return seqIn(n, env, asks, held)
   }
   if (op === 'if') {
-    let arms = null, hasElse = false, cond = out
+    const out = share()
+    let arms = null, hasElse = false
     if (typeof n[1] === 'string') env = new Map(env).set(n[1], out)
     for (let i = n.length - 1; i >= 1; i--) {
       const c = n[i]
-      if (!Array.isArray(c)) continue
-      // (an arm's live set may be the one past the `if`, which other paths share: the join is a set of its own)
-      if (c[0] === 'then' || c[0] === 'else') { arms = union(new Set(seqIn(c, out, env, asks, keep)), arms ?? NONE); if (c[0] === 'else') hasElse = true }
+      if (!Array.isArray(c) || c[0] !== 'then' && c[0] !== 'else') continue
+      take(out)
+      seqIn(c, env, asks, keep)
+      if (arms) genAll(arms)
+      arms = share()
+      if (c[0] === 'else') hasElse = true
     }
-    cond = arms ? (hasElse ? arms : union(arms, out)) : out
+    take(arms ?? out)
+    if (arms && !hasElse) genAll(out)
     for (let i = n.length - 1; i >= 1; i--) {
       const c = n[i]
-      if (Array.isArray(c) && !HEAD.has(c[0]) && c[0] !== 'then' && c[0] !== 'else') cond = liveIn(c, cond, env, asks, keep)
+      if (Array.isArray(c) && !HEAD.has(c[0]) && c[0] !== 'then' && c[0] !== 'else') liveIn(c, env, asks, keep)
     }
-    return cond
+    return
   }
-  return seqIn(n, out, env, asks, keep)
+  seqIn(n, env, asks, keep)
 }
 // The children of a node in order, each seeing what the next needs (`keep`: what the
 // handlers around read, live at every point).
-const seqIn = (n, out, env, asks, keep) => {
-  let live = out
-  for (let i = n.length - 1; i >= 1; i--) if (Array.isArray(n[i]) && !HEAD.has(n[i][0])) live = liveIn(n[i], live, env, asks, keep)
-  return live
+const seqIn = (n, env, asks, keep) => {
+  for (let i = n.length - 1; i >= 1; i--) if (Array.isArray(n[i]) && !HEAD.has(n[i][0])) liveIn(n[i], env, asks, keep)
 }
 /** The live set before the children of `n`, run in order with `out` live past them (`env`:
  *  what is live at each label in reach). */
-export const liveSeq = (n, out, env, at, past = null, reads = null) => seqIn(n, out, env, { at, past, reads, open: [] }, NONE)
+export const liveSeq = (n, out, env, at, past = null, reads = null) => {
+  take(out)
+  seqIn(n, env, { at, past, reads, open: [] }, NONE)
+  const before = share()
+  take(NONE)
+  return before
+}

@@ -493,7 +493,7 @@ export function vectorizeLaneLocal(fn, opts = {}) {
   if (slp && !copies) {
     const lines = []
     for (const [, name, type] of newLocalDeclsAll) fnLocals.set(name, type)
-    packLines(fn, bodyStart, { types: fnLocals, fresh: freshIdRef, decls: lines, consts: constLocals, singles: () => singles ??= singleLocals(fn), live: (s) => liveAt([s]).get(s), pointer: (name) => env.pointerOf()(name), views: typedView, skip: srConsumed })
+    packLines(fn, bodyStart, { types: fnLocals, fresh: freshIdRef, decls: lines, consts: constLocals, singles: () => singles ??= singleLocals(fn), live: liveAt, pointer: (name) => env.pointerOf()(name), views: typedView, skip: srConsumed })
     if (lines.length) simdFired = true
     newLocalDeclsAll.push(...lines)
   }

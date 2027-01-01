@@ -34,15 +34,25 @@ const offset = (n) => { let k = 0, i = 1; for (; !isArr(n[i]); i++) if (n[i].sta
 
 /**
  * Pack the lines of the statement lists of `fn` from `start`. `types`: its locals, those made here added, `decls` theirs;
- * `live(statement)`: the locals read past it; `pointer(name)`: whether a local holds an allocation's start; `views`: whether two arrays may be parts of one; `skip`: the nodes a loop's lift took.
+ * `live(statements)`: the locals read past each; `pointer(name)`: whether a local holds an allocation's start; `views`: whether two arrays may be parts of one; `skip`: the nodes a loop's lift took.
  */
 export function packLines(fn, start, { types, fresh, decls, consts, singles, live, pointer, views, skip }) {
+  const isLine = (list) => { let stores = 0; for (const s of list) if (isArr(s) && STORE_OPS[s[0]]) stores++; return stores > 1 }
+  // What is read past a statement, asked once for those of every list a line may open in, until one is packed
+  let past = null
+  const livePast = (s) => {
+    if (!past) {
+      const asked = [s], gather = (n) => { for (const c of n) if (isArr(c) && !skip.has(c)) gather(c); if ((n === fn || LISTS.has(n[0])) && isLine(n)) for (const c of n) if (isArr(c)) asked.push(c) }
+      gather(fn)
+      past = live(asked)
+    }
+    if (!past.has(s)) past.set(s, live([s]).get(s))
+    return past.get(s)
+  }
   const walk = (list, from, chain) => {
     for (let i = from; i < list.length; i++) if (isArr(list[i]) && !skip.has(list[i])) walk(list[i], 1, [...chain, [list, i]])
     if (!(list === fn || LISTS.has(list[0]))) return
-    let stores = 0
-    for (let i = from; i < list.length; i++) if (isArr(list[i]) && STORE_OPS[list[i][0]]) stores++
-    if (stores < 2) return
+    if (!isLine(list)) return
     // (a line packed ends ahead of its strip and opens again past it)
     for (let i = from; i < list.length;) i = line(list, i, chain) ?? i + 1
   }
@@ -70,7 +80,7 @@ export function packLines(fn, start, { types, fresh, decls, consts, singles, liv
       }
       return false
     }
-    const packed = packs(flat, own, marks, () => live(list[to - 1]), again, younger)
+    const packed = packs(flat, own, marks, () => livePast(list[to - 1]), again, younger)
     if (!packed) return to
     const out = [], { gone, keeps, strip, last } = packed
     for (let at = from, i = 0; at < to; at++) {
@@ -84,6 +94,7 @@ export function packLines(fn, start, { types, fresh, decls, consts, singles, liv
     }
     out.unshift(...keeps.get(-1) ?? [])
     list.splice(from, to - from, ...out)
+    past = null
     const named = new Set()
     for (const s of out) collectWrites(s, named)
     for (const d of packed.decls) own.set(d[1], d[2])
