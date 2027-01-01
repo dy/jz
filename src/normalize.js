@@ -266,11 +266,12 @@ export function normalize(node, isNumber, valueOf = () => null, isReal = isNumbe
     if (!isArr(d) || d[0] !== 'do' || d.length !== 3) return steps(s)
     rewrites++
     const [, body, c] = d, F = `${T}do${doFlags++}`
-    const low = literalTruth(c) === true || prev !== undefined && holds(c, prev) ? copyLoc(d, ['while', c, body])
-      : [';', ['let', ['=', F, [null, true]]], copyLoc(d, ['while', ['||', F, c], ['{}', [';', ['=', F, [null, false]], body]]])]
-    if (!holder) return low
-    holder[2] = low
-    return s
+    const entered = literalTruth(c) === true || prev !== undefined && holds(c, prev)
+    const low = copyLoc(d, entered ? ['while', c, body] : ['while', ['||', F, c], ['{}', [';', ['=', F, [null, false]], body]]])
+    // (a label stays on its loop, the flag ahead of both: who moves a loop asks what it stands under)
+    if (holder) holder[2] = low
+    const out = holder ? s : low
+    return entered ? out : [';', ['let', ['=', F, [null, true]]], out]
   }
   /** The test holds over the literals `prev` declares and the constants. */
   const holds = (c, prev) => {

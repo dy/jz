@@ -38,6 +38,8 @@ test('entered loops: the first round runs whatever the test says', () => {
       // (left from inside, passed on, and nested)
       agree(`export let f = (n) => { let s = 0, i = n | 0; do { i--; if (i === 5) continue; if (i === 2) break; s += i } while (i > 0); return s * 100 + i }`, 'f', args, { optimize })
       agree(`export let f = (n) => { let s = 0, i = 0; do { let j = i; do { s = s * 3 % 1009 + j; j++ } while (j < n && j < 20); i++ } while (i < n && i < 20); return s }`, 'f', args, { optimize })
+      // (passed on by its label from a loop inside it, its last step passed by)
+      agree(`export let f = (n) => { let s = 0, i = n, g = 0; L: do { if (++g > 30) break; i++; for (let j = 0; j < 3; j++) { if (j === i) continue L; s += j } s += 5; i++ } while (i < 6); return s * 100 + i }`, 'f', args, { optimize })
     }
   }
 })
