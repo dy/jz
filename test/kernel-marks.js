@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs'
 import { compileInProcess, compile } from './util.js'
 import { instantiate } from '../interop.js'
 import { readMarks, phaseDeltas } from '../scripts/kernel-marks.mjs'
-import { PHASE_NAMES } from '../scripts/phase-marks.js'
+import { PHASE_NAMES, PHASE_RECORDS } from '../scripts/phase-marks.js'
 import { levels } from './_matrix.js'
 
 const RECORDER = readFileSync(new URL('../scripts/phase-marks.js', import.meta.url), 'utf8')
@@ -41,35 +41,35 @@ for (const optimize of levels(false, 1, 2, 3)) test(`kernel marks: first/repeate
   const start = ex.heap()
   is(ex.record(1, 3), 0, 'the first record')
   is(ex.heap(), start, 'the host independently observes no first-store allocation')
-  is(ex.record(255, 3), 0, '255 more, the records full')
+  is(ex.record(PHASE_RECORDS - 1, 3), 0, 'the rest, the records full')
   is(ex.stage(1), 0, 'a stage mark and the tape figures')
-  is(ex.readback(), 256, '256 records read, 0 bytes')
+  is(ex.readback(), PHASE_RECORDS, 'every record read, 0 bytes')
   const beforeRead = ex.heap(), m = readMarks(k)
   is(ex.heap(), beforeRead, 'the host reader allocates nothing in the kernel')
-  is(m.phases.length, 256); is(m.phasesDone, 256); is(m.phasesDropped, 0)
-  is(m.phases[0].name, 'summary'); is(m.phases[1].name, 'summary'); is(m.phases[2].name, 'plan:collectFacts'); is(m.phases[3].name, 'link'); is(m.phases[255].name, 'link')
+  is(m.phases.length, PHASE_RECORDS); is(m.phasesDone, PHASE_RECORDS); is(m.phasesDropped, 0)
+  is(m.phases[0].name, 'summary'); is(m.phases[1].name, 'summary'); is(m.phases[2].name, 'plan:collectFacts'); is(m.phases[3].name, 'link'); is(m.phases[PHASE_RECORDS - 1].name, ['summary', 'plan:collectFacts', 'link'][(PHASE_RECORDS - 2) % 3])
   ok(m.phases.every((p, i) => p.heap > 0 && (i === 0 || p.heap >= m.phases[i - 1].heap)), 'heap marks, never decreasing')
-  is(m.heapEmit, m.phases[255].heap, 'the stage mark after the last record'); is(m.tapeNodes, 11); is(m.tapeCapacity, 16)
+  is(m.heapEmit, m.phases[PHASE_RECORDS - 1].heap, 'the stage mark after the last record'); is(m.tapeNodes, 11); is(m.tapeCapacity, 16)
   ok(phaseDeltas(m).every(d => d.bytes >= 0))
 })
 
 test('kernel marks: a phase past the capacity is counted, not recorded, through the recorder itself', () => {
   const k = kernel(), ex = k.exports
-  is(ex.record(300, 3), 0, '300 records into 256 slots allocate nothing')
+  is(ex.record(PHASE_RECORDS + 44, 3), 0, '44 records past the slots allocate nothing')
   let m = readMarks(k)
-  is(m.phasesDone, 300); is(m.phases.length, 256); is(m.phasesDropped, 44)
+  is(m.phasesDone, PHASE_RECORDS + 44); is(m.phases.length, PHASE_RECORDS); is(m.phasesDropped, 44)
   ex.setPhaseCapacity(8); ex.resetMarks()
   is(ex.record(20, 3), 0)
   m = readMarks(k)
   is(m.phasesDone, 20); is(m.phases.length, 8); is(m.phasesDropped, 12); is(m.phases[7].name, 'plan:collectFacts')
-  ex.setPhaseCapacity(1000); is(ex.phaseCapacity(), 256, 'never above the records'); ex.setPhaseCapacity(-1); is(ex.phaseCapacity(), 0)
+  ex.setPhaseCapacity(PHASE_RECORDS * 4); is(ex.phaseCapacity(), PHASE_RECORDS, 'never above the records'); ex.setPhaseCapacity(-1); is(ex.phaseCapacity(), 0)
   ex.resetMarks(); ex.record(3, 3); m = readMarks(k); is(m.phases.length, 0); is(m.phasesDropped, 3)
-  ex.setPhaseCapacity(256)
+  ex.setPhaseCapacity(PHASE_RECORDS)
 })
 
 for (const optimize of levels(false, 1, 2, 3)) test(`kernel marks: capacities and read indices have integer bounds O${optimize || 0}`, () => {
   const k = kernel(optimize), ex = k.exports
-  for (const [input, capacity] of [[1.5, 1], [0.5, 0], [NaN, 0], [-0, 0], [-Infinity, 0], [Infinity, 256], [255.9, 255]]) {
+  for (const [input, capacity] of [[1.5, 1], [0.5, 0], [NaN, 0], [-0, 0], [-Infinity, 0], [Infinity, PHASE_RECORDS], [255.9, 255]]) {
     ex.setPhaseCapacity(input); ex.resetMarks()
     is(ex.phaseCapacity(), capacity, `capacity ${input}`)
     is(ex.record(3, 3), 0)
@@ -78,12 +78,12 @@ for (const optimize of levels(false, 1, 2, 3)) test(`kernel marks: capacities an
   }
   ex.setPhaseCapacity(1); ex.record(3, 3); ex.stage(0)
   is(readMarks(k).phasesDropped, 2)
-  ex.setPhaseCapacity(256)
+  ex.setPhaseCapacity(PHASE_RECORDS)
   is(ex.phasesDone(), 0, 'raising the limit starts a new recording, not stale slots')
   is(ex.stageHeap(0), 0, 'stage marks belong to that recording too')
   is(readMarks(k).phases.length, 0)
   ex.record(3, 3); ex.stage(0)
-  for (const index of [-1, 0.5, 3, 256, NaN, Infinity]) {
+  for (const index of [-1, 0.5, 3, PHASE_RECORDS, NaN, Infinity]) {
     is(ex.phaseNameAt(index), '', `name index ${index}`)
     is(ex.phaseHeapAt(index), 0, `heap index ${index}`)
   }
@@ -106,12 +106,12 @@ test('kernel marks: a name the table lacks records as `other`; the table names e
 test('kernel marks: stale or malformed reader state fails explicitly', () => {
   throws(() => readMarks({exports:{}, memory:{read:v=>v}}), /rebuild the kernel/)
   const fake = {
-    exports: {phasesDone:()=>0, phaseCapacity:()=>256,
+    exports: {phasesDone:()=>0, phaseCapacity:()=>PHASE_RECORDS,
       phaseNameAt:()=>{throw Error('unexpected record read')}, phaseHeapAt:()=>0,
       stageHeap:()=>0, tapeNodes:()=>0, tapeCapacity:()=>0, phaseCheckpoints:()=>0, phaseDeclines:()=>0},
     memory: {read:v=>v},
   }
-  for (const [done, capacity] of [[NaN,256], [-1,256], [1.5,256], [0,NaN], [0,Infinity], [0,257], [0,1.5], [0,-1]]) {
+  for (const [done, capacity] of [[NaN,PHASE_RECORDS], [-1,PHASE_RECORDS], [1.5,PHASE_RECORDS], [0,NaN], [0,Infinity], [0,PHASE_RECORDS + 1], [0,1.5], [0,-1]]) {
     fake.exports.phasesDone = () => done; fake.exports.phaseCapacity = () => capacity
     throws(() => readMarks(fake), /Invalid kernel heap diagnostic/, `${done}/${capacity}`)
   }

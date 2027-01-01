@@ -49,7 +49,7 @@ export const PHASE_NAMES = [
   'checkpoint:compacted',
 ]
 const PHASE_IDS = new Map(PHASE_NAMES.map((name, id) => [name, id]))
-export const PHASE_RECORDS = 256
+export const PHASE_RECORDS = 512
 const ids = new Float64Array(PHASE_RECORDS)
 const heaps = new Float64Array(PHASE_RECORDS)
 // The stage marks: after the front, after emit and link, after watr, after the checkpoint.
