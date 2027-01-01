@@ -141,6 +141,7 @@ export const PASS_NAMES = [
   'hoistObjectReads',         // a key a loop reads of an object the function made and only reads: one read where it is made (plan/object-reads.js)
   'elementRuns',              // a run of accesses of one array at indexes no range holds: under one test of them, in place (plan/element-runs.js), speed-for-size
   'versionIntegralLoops',     // a loop indexing by numbers of unknown integrality: a copy over their int32s where they are ones (plan/integral-loops.js), speed-for-size
+  'enterLoops',               // a do-while whose test holds where the loop is entered: a copy under the test, its rounds each under it (plan/entered-loops.js), speed-for-size
   'unswitchLoops',            // a loop testing a name it never writes: a copy for each answer (plan/unswitch-loops.js), speed-for-size
   'loopInvariants',           // a declaration in a loop of a Number the loop never changes moves before the loop (plan/loop-invariants.js)
   'reciprocalDivisors',       // a loop dividing by a name it never writes: a copy multiplying by the reciprocal where the divisor is a power of two (plan/reciprocal-loops.js), speed-for-size

@@ -180,6 +180,7 @@ const TESTS = [
   'buffer-alias',
   'unswitch-loops',
   'split-lives',
+  'entered-loops',
   'reciprocal-loops',
   'loop-versions',
   'field-update',

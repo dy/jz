@@ -102,10 +102,10 @@
   "to_num?": 18
  },
  "stdlib-dists/compute": {
-  "arr_prop?": 16
+  "arr_prop?": 14
  },
  "stdlib-dists/kernelRempio2": {
-  "arr_prop?": 10
+  "arr_prop?": 4
  },
  "stdlib-dists/newtonRaphsonIterate": {
   "to_num?": 4
@@ -115,13 +115,11 @@
  },
  "stdlib-dists/formatInterpolate": {
   "cmp?": 1,
-  "dyn_set?": 11,
   "ext_invoke?": 4,
   "ext_invoke_as?": 3,
   "ext_invoke_inline?": 9,
-  "ext_method?": 12,
-  "is_str_key?": 9,
-  "is_truthy?": 1,
+  "ext_method?": 13,
+  "is_str_key?": 7,
   "to_num?": 16
  },
  "stdlib-dists/formatTokenize": {
@@ -132,32 +130,29 @@
   "typed_idx_tagged?": 2
  },
  "stdlib-gamma/compute": {
-  "arr_prop?": 16
+  "arr_prop?": 14
  },
  "stdlib-gamma/kernelRempio2": {
-  "arr_prop?": 10
- },
- "stdlib-special/hyp2f1": {
-  "to_num?": 2
+  "arr_prop?": 4
  },
  "stdlib-special/hyt2f1": {
   "is_str_key?": 1,
-  "to_num?": 2
+  "to_num?": 1
  },
  "stdlib-special/assign": {
   "arr_prop?": 3
  },
  "stdlib-special/compute": {
-  "arr_prop?": 16
+  "arr_prop?": 14
  },
  "stdlib-special/ibetaInvImp": {
   "to_num?": 24
  },
  "stdlib-special/compute3": {
-  "arr_prop?": 15
+  "arr_prop?": 13
  },
  "stdlib-special/kernelRempio2": {
-  "arr_prop?": 10
+  "arr_prop?": 4
  },
  "stdlib-special/newtonRaphsonIterate": {
   "to_num?": 9

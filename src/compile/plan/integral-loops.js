@@ -749,7 +749,7 @@ const writtenUnder = (node, entry, func) => {
   return written
 }
 /** What the calls of `func` pass its parameters, as the walk's entry: a hull, or null where it knows none. */
-const callersEntry = (func) => {
+export const callersEntry = (func) => {
   const hulls = ctx.summary?.paramRangesOf?.(func.name)
   return new Map(func.sig.params.map((p, i) => [p.name, hulls?.[i] ?? null]))
 }

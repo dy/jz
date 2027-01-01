@@ -69,6 +69,7 @@ import { jamLoopItems } from '../loop-jam.js'
 import { forwardConditions } from './forward-conditions.js'
 import { wordParams } from './word-params.js'
 import { unswitchLoops } from './unswitch-loops.js'
+import { enterLoops } from './entered-loops.js'
 import { reciprocalLoopDivisors } from './reciprocal-loops.js'
 import { splitLoopKinds } from './kind-split.js'
 import { versionByteReads } from './byte-reads.js'
@@ -145,6 +146,8 @@ export default function plan(ast, profiler, summarize) {
   const aliases = optimized && ctx.transform.optimize.aliases === true
   // Whether a call's body, or a lambda's, was spliced into its caller.
   let spliced = false, lambdas = false
+  // Whether a do-while took a copy, whose names are new.
+  let entered = false
   // A spliced call's seams are names for one value: each alias reads what it stands for.
   // A parameter the spliced body writes is bound to the literal the site passed:
   // read where it still holds it, the body's tests of it are decided.
@@ -321,6 +324,9 @@ export default function plan(ast, profiler, summarize) {
     // A loop of a few passes leaving at its first hit, every pass's work free of effects and
     // throws: written out, its tests joined (a frustum's planes over each sphere a scene culls).
     () => { if (exitTestCandidates()) { if (spliced || lambdas) look(); sweep('joinExitTests', joinExitTests) } },
+    // A do-while whose test holds where it is entered: a copy under the test, a loop whose rounds each start under it.
+    // The counters it steps are then that loop's own, as settleLoopCounters made every other's.
+    () => { if (ctx.transform.optimize.enterLoops === true && (entered = sweep('enterLoops', enterLoops))) sweep('settleLoopCounters', () => settleLoopCounters(ast)) },
     // A field a loop reads and writes through one receiver, in a local for the
     // loop; the loops inlining left name what it spliced, so the summary looks again.
     () => { if (loopFieldCandidates()) { look(); sweep('promoteLoopFields', () => promoteLoopFields(ast)) } },
@@ -332,7 +338,7 @@ export default function plan(ast, profiler, summarize) {
     // function that called the factory) has no view in it, and the loops versioned
     // below read one. They read the summary as it stands here, in a program nothing
     // was spliced in too: a name the steps between make is unknown to it.
-    () => { if (spliced || lambdas) look() },
+    () => { if (spliced || lambdas || entered) look() },
     // A module's number a function alone steps is the function's local while it runs: one store a
     // call, of what the function leaves it, which its ends are then read off. After the inliners:
     // a helper that steps the binding is spliced as written (its local and its store would make
