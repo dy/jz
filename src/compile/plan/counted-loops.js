@@ -825,7 +825,7 @@ const assignedBeside = (root, but, name) => {
  *
  * The value goes into the loop's head where only values that go there too stand ahead of the loop, or where it is a
  * number nothing between reads. The name goes with it where nothing else assigns it; else, and where the value stays,
- * the head declares a name of its own, given the number or the outer name. A `continue` passes a `while`'s last steps
+ * the head declares a name of its own, given the number or the outer name, and the outer one stands declared. A `continue` passes a `while`'s last steps
  * by and not a `for`'s, so a loop with one keeps the form it has; a name its loop may start from an earlier run's value
  * is read past the loop, by that run. A loop whose test compares a name it steps by a value (`i += 2 * d`) is a
  * `while` wherever the name is read: what bounds such a name is a test of it each round (integral-loops.js, the box).
@@ -876,9 +876,11 @@ function settleCounters(node, parent, idx, root, captured, local) {
     ...(declares(init) ? loop[1].slice(1) : given.map(under))]
   parent[idx] = loop
   for (let n = defs.length - 1; n >= 0; n--) {
-    const { k, j, moves } = defs[n][1]
+    const [name, { k, j, moves }] = defs[n]
     if (!moves) continue
-    if (j && parent[k].length > 2) parent[k] = noted(parent[k], parent[k].filter((_, i) => i !== j))
+    // (a name something past the loop gives a value, read or not, stays declared)
+    if (j && names.has(name)) parent[k] = noted(parent[k], parent[k].map((d, i) => i === j ? name : d))
+    else if (j && parent[k].length > 2) parent[k] = noted(parent[k], parent[k].filter((_, i) => i !== j))
     else parent.splice(k, 1)
   }
   return true

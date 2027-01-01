@@ -137,3 +137,14 @@ test('loop heads: a counter starts where the declarators before its own left the
   ['a later one shortens the array the count falls from', `export let f = (m) => { const xs = [1, 1]; let s = 1; for (let j = xs.length - 1, v = xs.pop(); j > 0; j--) s = xs[j]; return String(s) }`, [0]],
   ['replaces it', `export let f = (m) => { let xs = [1, 2, 3], s = ''; for (let j = xs.length - 1, v = (xs = [7]); j >= 0; j--) s += xs[j] + ','; return s }`, [0]],
 ]))
+
+test('loop heads: a name given a value past the loop stays declared where the head took its counter', () => {
+  const sums = (head, past) => `export let f = (x) => { let s = 0, i = 0; ${head} ${past} return s }`, calls = [[0], [2], [5]]
+  check(['while (i < 3) { s += i; i++ }', 'for (; i < 3; i++) s += i;'].flatMap(head => [
+    // (read by nothing but the test, the sum or the store it stands in: `i` had lost its declaration, and nothing compiled)
+    [`${head} a test`, sums(head, 'if (i = x) return 9;'), ...calls],
+    [`${head} an arm`, sums(head, 'if (s > x) { i = 7 }'), ...calls],
+    [`${head} a sum`, sums(head, 's += (i = x);'), ...calls],
+    [`${head} in a loop around it`, `export let f = (x) => { let s = 0; for (let k = 0; k < 2; k++) { let i = 0; ${head} s += (i = x) } return s }`, ...calls],
+  ]))
+})
