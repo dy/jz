@@ -26,6 +26,7 @@
 
 import { intRanges, isInt, fitsI32, remainderOf, quotientOf, pure, plainNaN, conditional, KIND, MADE, LIMIT } from './int-range.js'
 import { int32 } from '../static.js'
+import { simplifyCast } from 'watr/optimize'
 import { rewriteBy, immediate, WORDS, LATE } from './rules.js'
 import { foldRangeChecks } from './range-tests.js'
 
@@ -312,9 +313,10 @@ export function foldWrappedWords(module, late = false) {
       for (let i = 1; i < n.length; i++) n[i] = fold(n[i])
       // (a word rounded back stored as a word: the low word of the i64 is the word; truncated, a word is itself)
       if (n[0] === 'i64.store32') { const w = roundedWord(n[n.length - 1]); if (w) return ['i32.store', ...n.slice(1, -1), w] }
-      // (a word truncated is itself, a literal word converted the literal Number: the table's rows, optimize/rules.js)
-      const r = rewriteBy(WORDS, n) ?? (late ? rewriteBy(LATE, n) : null)
-      if (r !== null) return r
+      // (a literal word converted is the literal Number: the table's rows, optimize/rules.js; a word truncated
+      // is itself, watr's)
+      const r = rewriteBy(WORDS, n) ?? (late ? rewriteBy(LATE, n) : null) ?? simplifyCast(n)
+      if (r) return r
       if (n[0] === 'i64.sub') return roundedWide(n) ?? n
       if (n[0] !== 'i32.wrap_i64') return n
       let x = n[1]

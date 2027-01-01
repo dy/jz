@@ -169,14 +169,10 @@ const marked = (n, out) => {
 
 // ── the rows ──────────────────────────────────────────────────────────────
 
-// (a power of two as a word, 2^31 among them: its exponent)
-const pow2 = (k) => k !== 0 && (k & (k - 1)) === 0
-const log2 = (k) => 31 - Math.clz32(k)
 // (a mask keeping every bit a shift right by k leaves)
 const keeps = (k, m) => { const low = (-1 >>> (k & 31)) | 0; return (m & low) === low }
 // (an operand duplicated by a row: a local's read or a constant)
 const cheapF64 = (x) => (x[0] === 'local.get' && typeof x[1] === 'string') || (x[0] === 'f64.const' && typeof x[1] === 'number')
-const extend = (x) => (x[0] === 'i64.extend_i32_u' || x[0] === 'i64.extend_i32_s') && x.length === 2
 // (a memarg for a four-byte access: an alignment past four bytes, which it may not claim, dropped)
 const word = (m) => m.filter(x => !(typeof x === 'string' && x.startsWith('align=') && Number(x.slice(6)) > 4))
 const NULL_BITS = atomNanHex(1), UNDEF_BITS = atomNanHex(2)
@@ -197,17 +193,12 @@ const scaledSum = (x, k, h) => {
   return sum
 }
 
-// What WAT alone licenses.
+// What WAT alone licenses, and watr does not hold: a rule in both stands there, and a walk of jz's asks watr
+// for it at a node (`simplifyNode`, `simplifyCast` of watr/optimize; test/rules.js names a row that stands twice).
 const ROWS = [
-  // x | 0 is x
-  rule('or-zero', EXACT, ['i32.or', '?x', ['i32.const', 0]], '?x'),
-  rule('or-zero-left', EXACT, ['i32.or', ['i32.const', 0], '?x'], '?x'),
   // `x >>> k` has 32 - k bits: a mask keeping all of them is idle (`(h >>> 23) & 511`)
   rule('and-after-shr_u', EXACT, ['i32.and', ['?s', ['i32.shr_u', '?', ['i32.const', '?k']]], ['i32.const', '?m']], '?s', (s, k, m) => keeps(k, m)),
   rule('and-after-shr_u-left', EXACT, ['i32.and', ['i32.const', '?m'], ['?s', ['i32.shr_u', '?', ['i32.const', '?k']]]], '?s', (m, s, k) => keeps(k, m)),
-  // a word scale by a power of two is a shift, which exposes the byte stride to the lane recognizers
-  rule('mul-pow2-left', EXACT, ['i32.mul', ['i32.const', '?k'], '?x'], ['i32.shl', '?x', ['i32.const', (k) => log2(k)]], pow2),
-  rule('mul-pow2', EXACT, ['i32.mul', '?x', ['i32.const', '?k']], ['i32.shl', '?x', ['i32.const', (x, k) => log2(k)]], (x, k) => pow2(k)),
   // a scaled term moves out of a sum, so the constant beside it can reach the memarg
   rule('add-shl-assoc', EXACT, ['i32.add', '?a', ['i32.add', '?b', ['?c', ['i32.shl', '?', '?']]]], ['i32.add', ['i32.add', '?a', '?b'], '?c']),
   // the constant of a sum lifts to its root, where the memarg fold reads it (`leaves`, above the table)
@@ -215,13 +206,6 @@ const ROWS = [
   rule('add-const-assoc-2', EXACT, ['i32.add', '?a', ['?s', ['i32.add', ['?k', ['i32.const', '?v']], '?b']]], ['i32.add', ['i32.add', '?a', '?b'], '?k'], (a, s, k, v, b) => leaves(s, v)),
   rule('add-const-assoc-3', EXACT, ['i32.add', ['?s', ['i32.add', '?a', ['?k', ['i32.const', '?v']]]], '?b'], ['i32.add', ['i32.add', '?a', '?b'], '?k'], (s, a, k, v, b) => leaves(s, v)),
   rule('add-const-assoc-4', EXACT, ['i32.add', ['?s', ['i32.add', ['?k', ['i32.const', '?v']], '?a']], '?b'], ['i32.add', ['i32.add', '?a', '?b'], '?k'], (s, k, v, a, b) => leaves(s, v)),
-  // a shift's count is taken mod 32
-  rule('shl-zero', EXACT, ['i32.shl', '?x', ['i32.const', '?k']], '?x', (x, k) => (k & 31) === 0),
-  // a constant shifted is a constant: an index written as one (`e[4]`), scaled to its bytes, is the
-  // displacement the memarg fold takes into the access's offset
-  rule('shl-const', EXACT, ['i32.shl', ['i32.const', '?a'], ['i32.const', '?b']], ['i32.const', (a, b) => a << (b & 31)]),
-  // two shifts left are one by the sum of their counts, each taken mod 32, while it is below 32
-  rule('shl-shl', EXACT, ['i32.shl', ['i32.shl', '?x', ['i32.const', '?a']], ['i32.const', '?b']], ['i32.shl', '?x', ['i32.const', (x, a, b) => (a & 31) + (b & 31)]], (x, a, b) => (a & 31) + (b & 31) < 32),
   // a shift distributes over a sum modulo 2^32: `(x + K) << S` is `(x << S) + (K << S)`, the memarg's constant
   rule('shl-add', EXACT, ['i32.shl', ['?s', ['i32.add', '?x', ['i32.const', '?k']]], ['i32.const', '?h']], (s, x, k, h) => scaledSum(x, k, h), (s, x, k, h) => h >= 0 && h < 32 && leaves(s, k)),
   rule('shl-add-left', EXACT, ['i32.shl', ['?s', ['i32.add', ['i32.const', '?k'], '?x']], ['i32.const', '?h']], (s, k, x, h) => scaledSum(x, k, h), (s, k, x, h) => h >= 0 && h < 32 && leaves(s, k)),
@@ -235,16 +219,9 @@ const ROWS = [
   rule('mul-one', NAN, ['f64.mul', '?x', ['f64.const', 1]], '?x'),
   rule('mul-one-left', NAN, ['f64.mul', ['f64.const', 1], '?x'], '?x'),
   rule('div-one', NAN, ['f64.div', '?x', ['f64.const', 1]], '?x'),
-  // the low word of a high part or'ed with a word is the word: a NaN box's offset
-  rule('wrap-or-extend', EXACT, ['i32.wrap_i64', ['i64.or', ['i64.const', '?h'], '?e']], (h, e) => e[1], (h, e) => (h & 0xFFFFFFFFn) === 0n && extend(e)),
-  rule('wrap-or-extend-right', EXACT, ['i32.wrap_i64', ['i64.or', '?e', ['i64.const', '?h']]], (e, h) => e[1], (e, h) => (h & 0xFFFFFFFFn) === 0n && extend(e)),
-  // a word converted and truncated is the convert (watr's simplifyCast holds it too, for the tail)
-  rule('trunc-convert', EXACT, ['f64.trunc', ['?c', ['f64.convert_i32_s', '?']]], '?c'),
-  rule('trunc-convert-u', EXACT, ['f64.trunc', ['?c', ['f64.convert_i32_u', '?']]], '?c'),
   // a load's bits are the other type's load of the same eight bytes
   rule('bits-of-load', EXACT, ['i64.reinterpret_f64', ['f64.load', '?*m']], ['i64.load', '?*m']),
   rule('float-of-load', EXACT, ['f64.reinterpret_i64', ['i64.load', '?*m']], ['f64.load', '?*m']),
-  rule('bits-of-float', EXACT, ['i64.reinterpret_f64', ['f64.reinterpret_i64', '?v']], '?v'),
   // a narrow read its sign extended by a pair of shifts (`(lo | hi << 8) << 16 >> 16`, a sample of sixteen bits) is the signed read
   rule('signed-halfword', EXACT, ['i32.shr_s', ['i32.shl', ['i32.load16_u', '?*m'], ['i32.const', '?k']], ['i32.const', '?j']], ['i32.load16_s', '?*m'], (m, k, j) => k === 16 && j === 16),
   rule('signed-byte', EXACT, ['i32.shr_s', ['i32.shl', ['i32.load8_u', '?*m'], ['i32.const', '?k']], ['i32.const', '?j']], ['i32.load8_s', '?*m'], (m, k, j) => k === 24 && j === 24),
@@ -275,19 +252,19 @@ export const TABLE = [...ROWS, ...SLOTS, ...TAGS]
 const named = (...names) => ROWS.filter(r => names.includes(r[0]))
 const slot = (name) => SLOTS.find(r => r[0] === name)
 /** fusedRewrite's walk, at every node. */
-export const WALK = rulesOf([...named('or-zero', 'or-zero-left', 'and-after-shr_u', 'and-after-shr_u-left', 'mul-pow2-left', 'mul-pow2',
-  'add-shl-assoc', 'add-const-assoc', 'add-const-assoc-2', 'add-const-assoc-3', 'add-const-assoc-4', 'shl-zero', 'shl-const', 'shl-shl', 'shl-add', 'shl-add-left',
-  'convert-const', 'convert-const-u', 'mul-two', 'mul-two-right', 'wrap-or-extend', 'wrap-or-extend-right', 'signed-halfword', 'signed-byte', 'extended-halfword', 'extended-byte'), slot('wrap-box-load')])
+export const WALK = rulesOf([...named('and-after-shr_u', 'and-after-shr_u-left',
+  'add-shl-assoc', 'add-const-assoc', 'add-const-assoc-2', 'add-const-assoc-3', 'add-const-assoc-4', 'shl-add', 'shl-add-left',
+  'convert-const', 'convert-const-u', 'mul-two', 'mul-two-right', 'signed-halfword', 'signed-byte', 'extended-halfword', 'extended-byte'), slot('wrap-box-load')])
 /** The walk outside the runtime's own tag-test bodies. */
 export const HELPERS = rulesOf(TAGS)
 /** foldWrappedWords, before watr and after it. */
-export const WORDS = rulesOf(named('trunc-convert', 'trunc-convert-u', 'convert-const', 'convert-const-u'))
+export const WORDS = rulesOf(named('convert-const', 'convert-const-u'))
 /** foldWrappedWords after watr alone, over what its propagation set together: a one beside an operator (ahead
  *  of watr the fold leaves a literal spelled as the source spelled it, which watr's pool of constants counts
  *  apart from its own), and a load under a cast (a pointer read once, its load carried into the one read:
  *  V8 loads a float and moves its bits where the integer load is one instruction). */
-export const LATE = rulesOf([...named('mul-one', 'mul-one-left', 'div-one', 'bits-of-load', 'float-of-load', 'bits-of-float'), slot('wrap-load')])
+export const LATE = rulesOf([...named('mul-one', 'mul-one-left', 'div-one', 'bits-of-load', 'float-of-load'), slot('wrap-load')])
 /** joinReads (optimize/byte-reads.js), after watr: the sign of a read it joined. */
 export const SIGNS = rulesOf(named('signed-halfword', 'signed-byte', 'extended-halfword', 'extended-byte'))
 /** foldLoadCasts, a cast of a value at a time. */
-export const LOADS = rulesOf([...named('bits-of-load', 'float-of-load', 'bits-of-float'), slot('wrap-load')])
+export const LOADS = rulesOf([...named('bits-of-load', 'float-of-load'), slot('wrap-load')])

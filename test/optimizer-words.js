@@ -140,10 +140,12 @@ test('peephole: i64/f64/i32 roundtrips fold to direct extension', () => {
 })
 
 test('peephole: i32 constants widen directly to f64 constants', () => {
+  // (beside a parameter: the sum of the two alone is one constant)
   const fn = ['func', '$p',
+    ['param', '$x', 'f64'],
     ['result', 'f64'],
     ['f64.add',
-      ['f64.convert_i32_s', ['i32.const', -2]],
+      ['f64.div', ['local.get', '$x'], ['f64.convert_i32_s', ['i32.const', -2]]],
       ['f64.convert_i32_u', ['i32.const', '-1']]]]
   optimizeFunc(fn, { fusedRewrite: true })
   const s = JSON.stringify(fn)
