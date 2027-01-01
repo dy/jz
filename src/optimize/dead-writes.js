@@ -39,30 +39,29 @@ export function dropSelfWrites(node) {
   }
 }
 
+// The writes of `dead` under `n` go, an outer one ahead of one in its value (what goes takes the writes in it along): how many.
+const drop = (n, dead) => {
+  let gone = 0
+  for (let i = n.length - 1; i > 0; i--) {
+    const c = n[i]
+    if (!isArr(c)) continue
+    if (!dead.has(c) || !isArr(c[2])) { gone += drop(c, dead); continue }
+    gone++
+    if (c[0] === 'local.set' && LISTS.has(n[0]) && idle(c[2])) { n.splice(i, 1); continue }
+    drop(c, dead)
+    n[i] = c[0] === 'local.tee' ? c[2] : ['drop', c[2]]
+  }
+  return gone
+}
+
 export function dropDeadWrites(module) {
   for (const fn of module) {
     if (!isArr(fn) || fn[0] !== 'func') continue
+    const body = findBodyStart(fn)
     for (let gone = 1; gone > 0;) {
-      const writes = [], past = new Map()
-      const visit = (n) => {
-        for (const c of n) if (isArr(c)) {
-          if (isWrite(c) && isArr(c[2])) { writes.push([n, c]); past.set(c, null) }
-          visit(c)
-        }
-      }
-      visit(fn)
-      gone = 0
-      if (!writes.length) break
-      liveSeq(['func', ...fn.slice(findBodyStart(fn))], new Set(), new Map(), new Map(), past)
-      // (an outer write ahead of one in its value: what goes takes the writes in it along)
-      for (const [parent, write] of writes) {
-        const at = past.get(write)?.has(write[1]) === false ? parent.indexOf(write) : -1
-        if (at < 0) continue
-        gone++
-        if (write[0] === 'local.tee') parent[at] = write[2]
-        else if (LISTS.has(parent[0]) && idle(write[2])) parent.splice(at, 1)
-        else parent[at] = ['drop', write[2]]
-      }
+      const dead = new Set()
+      liveSeq(['func', ...fn.slice(body)], new Set(), new Map(), new Map(), null, null, dead)
+      gone = dead.size ? drop(fn, dead) : 0
     }
   }
 }

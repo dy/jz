@@ -21,7 +21,9 @@
  * every way out of it: where it ends, and where a branch or a catch clause
  * inside it lands outside it. `(br_if $loop (… (local.tee $b …)))` leaves `$b`
  * to the loop's next round, whatever follows the statement. `reads`, where given,
- * is the reads that count: a local is live where one of those may read it.
+ * is the reads that count: a local is live where one of those may read it. `dead`, where given,
+ * receives each write whose local is not live past it: asked at the write, of the set the walk
+ * holds, where a set kept past every write of a function is a copy of one a write.
  *
  * The walk holds one live set (`live`) and changes it in place while it alone holds it (`own`);
  * a set a label, an arm or the caller has is copied at the next change, never at a node that
@@ -58,7 +60,7 @@ const landing = (label, env, asks) => {
 }
 
 // `live`, from what it is past `n` to what it is before it.
-// (`asks`: the caller's `at`, `past` and `reads`, and `open`)
+// (`asks`: the caller's `at`, `past`, `reads` and `dead`, and `open`)
 const liveIn = (n, env, asks, keep) => {
   if (!Array.isArray(n)) return
   if (asks.past?.has(n) && asks.open.at(-1)?.node !== n) {
@@ -71,7 +73,12 @@ const liveIn = (n, env, asks, keep) => {
   }
   const op = n[0], { at } = asks
   if (op === 'local.get') { if (asks.reads?.has(n) !== false) gen(n[1]); return }
-  if (op === 'local.set' || op === 'local.tee') { if (!keep.has(n[1])) kill(n[1]); return liveIn(n[2], env, asks, keep) }
+  if (op === 'local.set' || op === 'local.tee') {
+    // (a loop's body is walked until what it leaves live settles: the last walk answers)
+    if (asks.dead) { if (live.has(n[1])) asks.dead.delete(n); else asks.dead.add(n) }
+    if (!keep.has(n[1])) kill(n[1])
+    return liveIn(n[2], env, asks, keep)
+  }
   if (BR.has(op)) {
     // (its operands run before it goes: each sees what is live where it lands)
     for (const c of n) if (typeof c === 'string' && c !== op) genAll(landing(c, env, asks))
@@ -136,9 +143,9 @@ const seqIn = (n, env, asks, keep) => {
 }
 /** The live set before the children of `n`, run in order with `out` live past them (`env`:
  *  what is live at each label in reach). */
-export const liveSeq = (n, out, env, at, past = null, reads = null) => {
+export const liveSeq = (n, out, env, at, past = null, reads = null, dead = null) => {
   take(out)
-  seqIn(n, env, { at, past, reads, open: [] }, NONE)
+  seqIn(n, env, { at, past, reads, dead, open: [] }, NONE)
   const before = share()
   take(NONE)
   return before
