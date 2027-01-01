@@ -10,6 +10,7 @@
  *
  * @module threads/sections
  */
+import { runOf } from 'watr/optimize'
 import { PASSES } from '../optimize/pass-table.js'
 import { optimizeFunc } from '../optimize/driver.js'
 import { effectsOf } from '../optimize/effects.js'
@@ -55,5 +56,9 @@ export const SECTIONS = {
   tail: (start) => {
     const stretch = tailStretch(start)
     return (fns) => [stretch(fns), null]
+  },
+  watr: (start) => {
+    const through = runOf(start)
+    return (fns) => [fns.map(through), null]
   },
 }
