@@ -261,7 +261,7 @@ test('straight lines: what is read past the lines of a long list is asked for on
     const f = ['func', '$f', ...body]
     let asked = 0
     packLines(f, 2, { types: new Map([['$p', 'i32'], ['$q', 'i32'], ['$a', 'f64'], ['$b', 'f64'], ['$t', 'f64']]), fresh: { next: 0 }, decls: [], consts: new Map(), singles: () => new Map(), pointer: () => false, views: false, skip: new Set(),
-      live: (past) => { asked++; liveSeq(f, new Set(), new Map(), new Map(), past); return past } })
+      live: (past) => { asked++; liveSeq(f, { past }); return past } })
     is(count(f, 'v128.store'), 2 * lines, `${lines}: each line is packed`)
     return asked
   }

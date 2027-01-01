@@ -34,7 +34,6 @@ const JOIN_TERMS = 16
 const BYTES = { 'i32.load8_u': 1, 'i32.load8_s': 1, 'i32.load16_u': 2, 'i32.load16_s': 2 }
 const JOINED = new Set(['i32.or', 'i32.add', 'i32.xor'])
 const LISTS = new Set(['block', 'loop', 'then', 'else', 'func'])
-const HEADER = new Set(['param', 'result', 'local', 'export', 'type'])
 const sets = n => isArr(n) && (n[0] === 'local.set' || n[0] === 'local.tee' || n.some(sets))
 const reads = (n, name) => isArr(n) && (n[0] === 'local.get' && n[1] === name || n.some(c => reads(c, name)))
 const isByte = n => isArr(n) && BYTES[n[0]] !== undefined
@@ -164,9 +163,7 @@ export function joinReads(fn) {
     const past = new Map()
     for (const st of teed.keys()) past.set(st, null)
     for (const [, st] of runs) past.set(st, null)
-    let body = 1
-    for (let i = 1; i < fn.length; i++) if (isArr(fn[i]) && HEADER.has(fn[i][0])) body = i + 1
-    liveSeq(['func', ...fn.slice(body)], new Set(), new Map(), new Map(), past)
+    liveSeq(fn, { past })
     for (const [st, names] of teed) {
       const live = past.get(st)
       if (!live) continue

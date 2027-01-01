@@ -20,7 +20,6 @@
  *
  * @module optimize/dead-writes
  */
-import { findBodyStart } from '../ir.js'
 import { liveSeq } from './liveness.js'
 import { LISTS, scalarOp, traps } from './op-sets.js'
 
@@ -57,10 +56,9 @@ const drop = (n, dead) => {
 export function dropDeadWrites(module) {
   for (const fn of module) {
     if (!isArr(fn) || fn[0] !== 'func') continue
-    const body = findBodyStart(fn)
     for (let gone = 1; gone > 0;) {
       const dead = new Set()
-      liveSeq(['func', ...fn.slice(body)], new Set(), new Map(), new Map(), null, null, dead)
+      liveSeq(fn, { dead })
       gone = dead.size ? drop(fn, dead) : 0
     }
   }

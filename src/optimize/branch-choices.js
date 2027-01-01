@@ -429,9 +429,7 @@ export function branchChoices(ast) {
       for (let i = 1; i < n.length; i++) if (isArr(n[i])) read(n[i])
     }
     read(fn)
-    let body = 1
-    for (let i = 1; i < fn.length; i++) if (isArr(fn[i]) && HEADER.has(fn[i][0])) body = i + 1
-    liveSeq(['func', ...fn.slice(body)], new Set(), new Map(), new Map(), live, reads)
+    liveSeq(fn, { past: live, reads })
     const fresh = (stem) => { let id = 0; while (used.has(`$__${stem}${id}`)) id++; used.add(`$__${stem}${id}`); return `$__${stem}${id}` }
     for (const f of found) {
       const i = f.list.indexOf(f.at)

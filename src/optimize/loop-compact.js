@@ -142,7 +142,6 @@ const standing = (n, due) => {
  *  walk instead: a walk per eighth of the live data, not per page. The kernel
  *  folds both rules into one heap address per compaction (`__gc_thresh`),
  *  so an iteration pays one comparison. */
-const NONE = new Set()
 
 /**
  * @param funcs  emitted function arrays
@@ -263,9 +262,7 @@ export function insertLoopCompacts(funcs, owners, { shared, memoryMax, globals, 
       for (let i = 1; i < n.length; i++) find(n[i], scope, inSite)
     }
     find(fn, new Map(), false)
-    let body = 1
-    for (let i = 1; i < fn.length; i++) if (Array.isArray(fn[i]) && HEADER.has(fn[i][0])) body = i + 1
-    liveSeq(['func', ...fn.slice(body)], NONE, new Map(), liveAt)
+    liveSeq(fn, { at: liveAt })
     const visit = (list, from) => {
       for (let i = from; i < list.length; i++) {
         const n = list[i]

@@ -185,7 +185,7 @@ const rewriteFunc = (fn) => {
   const fresh = () => { let s = `$__rl${uid++}`; while (taken.has(s)) s = `$__rl${uid++}`; taken.add(s); return s }
   const locals = []
   /** The locals live past the statement `s` of the function as it stands. */
-  const livePast = (s) => { const past = new Map([[s, null]]); liveSeq(fn, new Set(), new Map(), new Map(), past); return past.get(s) }
+  const livePast = (s) => { const past = new Map([[s, null]]); liveSeq(fn, { past }); return past.get(s) }
 
   // the plan for loop L, or null
   const plan = (L) => {

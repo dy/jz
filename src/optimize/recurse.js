@@ -104,7 +104,7 @@ export function spliceRecursion(fn, facts) {
   const taken = new Set([...labels, ...bound.map(d => d[1])])
   let id = 0
   const fresh = (base) => { let s; do s = base + id++; while (taken.has(s)); taken.add(s); return s }
-  const stale = liveSeq(['func', ...body], new Set(), new Map(), new Map())
+  const stale = liveSeq(['func', ...body])
   const zeros = bound.filter(d => d[0] === 'local' && stale.has(d[1]) && !kept.has(d[1]))
   // a level's names, and their declarations
   const levels = [], decls = []

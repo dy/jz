@@ -125,7 +125,7 @@ export function loopRecursion(fn, cfg) {
   let head = at
   while (head < fn.length - 1 && fn[head][0] === 'local.set' && fixed.has(fn[head][1])) head++
   // (a local read before it is written starts each round at zero, as it started each call)
-  const body = fn.slice(head), stale = liveSeq(['func', ...body], new Set(), new Map(), new Map())
+  const body = fn.slice(head), stale = liveSeq(['func', ...body])
   const zeros = locals.filter(d => stale.has(d[1])).map(d => ['local.set', d[1], [`${d[2]}.const`, 0]])
   const start = op === 'f64.add' ? '-0' : op ? START.get(op.slice(4)) : 0
   fn.splice(head, fn.length - head, ...(start ? [['local.set', sum, [`${type}.const`, start]]] : []), ['loop', top, ...(result ? [result.slice()] : []), ...zeros, ...body])

@@ -43,7 +43,7 @@
 // checks (bytebeat 1521 → 1370 µs; a 5e7-iteration micro 294 ns against 446).
 
 import { intRanges } from './int-range.js'
-import { liveSeq } from './liveness.js'
+import { NONE, liveSeq } from './liveness.js'
 
 const isArr = Array.isArray
 const isInf = n => isArr(n) && n[0] === 'f64.const' && (n[1] === Infinity || /^\+?inf$/i.test(String(n[1])))
@@ -62,7 +62,6 @@ const exactForm = n => {
 const MAGIC = () => ['f64.const', 6755399441055744], NEAR = 2 ** 51
 const isMagic = n => isArr(n) && n[0] === 'f64.const' && Number(n[1]) === 6755399441055744
 const isRead = n => isArr(n) && (n[0] === 'local.get' || n[0] === 'local.tee')
-const NONE = new Set()
 // each rounding's image under negation: -floor(x) is ceil(-x), and the sum subtracts it
 const MIRROR = { 'f64.trunc': 'f64.trunc', 'f64.nearest': 'f64.nearest', 'f64.floor': 'f64.ceil', 'f64.ceil': 'f64.floor' }
 // Whether x stays in its register past a rounding of it: a read of a local, or a
@@ -196,7 +195,7 @@ const exactKeys = fn => {
   for (let i = 2; i < fn.length; i++) walk(fn[i], fn)
   const reached = (asked, by) => {
     const past = new Map(asked.map(n => [n, NONE]))
-    if (by.length) liveSeq(fn, NONE, new Map(), new Map(), past, new Set(by))
+    if (by.length) liveSeq(fn, { past, reads: new Set(by) })
     return past
   }
   // A word and its test's local travel together, loop copies included: every write of either is such a test, and
@@ -282,7 +281,7 @@ export function guardToInt32(module, add = false) {
     if (add) for (let i = at; i < node.length; i++) teesOf(node[i], forms)
     if (forms.size) {
       for (const f of forms.values()) past.set(f, null)
-      liveSeq(['func', ...node.slice(at)], new Set(), new Map(), new Map(), past)
+      liveSeq(node, { past })
     }
     const s = { add, temp, live: x => past.get(forms.get(x)), at: x => av?.get(x) ?? null }
     for (let i = at; i < node.length; i++) node[i] = lower(node[i], s)

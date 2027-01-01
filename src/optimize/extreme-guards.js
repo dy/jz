@@ -181,9 +181,7 @@ export function guardExtremes(ast) {
       if (!lives) {
         const at = new Map(), past = new Map()
         some(fn, n => { if (n[0] === 'loop') { at.set(n, null); past.set(n, null) } return false })
-        let body = 1
-        for (let i = 1; i < fn.length; i++) if (isArr(fn[i]) && HEADER.has(fn[i][0])) body = i + 1
-        liveSeq(['func', ...fn.slice(body)], new Set(), new Map(), at, past)
+        liveSeq(fn, { at, past })
         lives = { at, past }
       }
       const into = lives.at.get(loop), after = lives.past.get(loop)

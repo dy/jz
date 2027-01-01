@@ -223,7 +223,7 @@ export const PASSES = [
   P('stillLoads', 'tail', 'runtime', '+stillLoads', { own, reads: 'lives', takes: 'callsNothing' }),
   P('laneExtremes', 'tail', 'wat', '+selectBits', { own, takes: 'noSimd' }),
   P('watOptimize', 'tail', 'watr', '?watr', { reads: 'lives exact', after: [['shareSplitSlots', 'the function the source wrote'], ['foldWrappedWords', 'the words'], ['narrowBoxedLocals', 'the pointers'], ['stillLoads', 'the loads ahead of the loop'], ['laneExtremes', 'a lane choice as written: past it a local holds two values and an arm reads what the other writes']], takes: 'watrOpts' }),
-  P('deadWrites', 'tail', 'wat', '', { own, reads: 'lives', after: [['watOptimize', 'what its strength reduction leaves unread']] }),
+  P('deadWrites', 'tail', 'wat', '?watr', { own, reads: 'lives', after: [['watOptimize', 'what its strength reduction leaves unread']] }),
   P('guardTables', 'tail', 'wat', '?watr', { own, reads: 'lives', after: [['watOptimize', 'the runs watr leaves, each read through the local its narrowing left']], takes: 'watrOpts' }),
   // (without watr's fixpoint: its cleanup passes, once)
   P('conditions', 'tail', 'watr', '!watr chainConditions'),

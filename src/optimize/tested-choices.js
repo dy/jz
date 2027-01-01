@@ -31,7 +31,7 @@
  * @module optimize/tested-choices
  */
 import { liveSeq } from './liveness.js'
-import { BARRIERS, HEADER } from './op-sets.js'
+import { BARRIERS } from './op-sets.js'
 
 const isArr = Array.isArray
 // (sets, not patterns: the compiler compiles itself, and its source keeps to plain string tests)
@@ -72,9 +72,7 @@ export function foldTestedChoices(ast) {
         past = new Map()
         const mark = (n) => { if (!isArr(n)) return; if (n[0] === 'local.tee') past.set(n, null); for (let i = 1; i < n.length; i++) mark(n[i]) }
         for (const [c] of found) mark(c)
-        let body = 1
-        for (let i = 1; i < fn.length; i++) if (isArr(fn[i]) && HEADER.has(fn[i][0])) body = i + 1
-        liveSeq(['func', ...fn.slice(body)], new Set(), new Map(), new Map(), past)
+        liveSeq(fn, { past })
       }
       const live = past.get(tee)
       return live != null && !live.has(tee[1])

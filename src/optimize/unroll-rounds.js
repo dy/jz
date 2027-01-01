@@ -357,7 +357,7 @@ export function unrollRounds(module) {
     some(fn, n => { if (n[0] === 'loop') past.set(n, null); return false })
     let at = 1
     for (let i = 1; i < fn.length; i++) if (isArr(fn[i]) && HEADER.has(fn[i][0])) at = i + 1
-    liveSeq(['func', ...fn.slice(at)], new Set(), new Map(), new Map(), past)
+    liveSeq(fn, { past })
     // `ran`: a counter some loop stepped and nothing has written since → the step it took
     const visit = (n, ran) => {
       const before = n[0] === 'if' && new Map(ran)

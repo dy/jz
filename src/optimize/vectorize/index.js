@@ -198,7 +198,7 @@ export function vectorizeLaneLocal(fn, opts = {}) {
   if (relaxedFloat) gatherStanding(fn, (tag, type) => { const name = `$__${tag}${freshIdRef.next++}`; fnLocals.set(name, type); newLocalDeclsAll.push(['local', name, type]); return name })
 
   // The locals live past each node `past` names, by every way out of it (liveness.js), in the function as it stands.
-  const liveAt = (past) => { liveSeq(fn, new Set(), new Map(), new Map(), past); return past }
+  const liveAt = (past) => { liveSeq(fn, { past }); return past }
   // Past the block of a loop: read once for them all, no lift in the function before the walk is done.
   let past = null
   const livePast = (node) => {

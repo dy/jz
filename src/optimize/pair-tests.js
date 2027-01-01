@@ -78,9 +78,7 @@ export function pairTests(ast, { simd = true } = {}) {
     if (!found.length) continue
     // what is live past each statement holding a join (a tee nothing reads after it may go)
     const past = new Map(found.map(f => [f[3], null]))
-    let body = 1
-    for (let i = 1; i < fn.length; i++) if (isArr(fn[i]) && HEADER.has(fn[i][0])) body = i + 1
-    liveSeq(['func', ...fn.slice(body)], new Set(), new Map(), new Map(), past)
+    liveSeq(fn, { past })
     let id = 0
     const decls = [], hoists = new Map()   // loop → the packs set before it
     const fresh = () => { let name = `$__lanes${id++}`; while (locals.has(name)) name = `$__lanes${id++}`; locals.set(name, 'v128'); decls.push(['local', name, 'v128']); return name }

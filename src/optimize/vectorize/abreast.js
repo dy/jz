@@ -68,7 +68,7 @@ export function packLines(fn, start, { types, fresh, decls, consts, singles, liv
     past.set(now.at(-1), end)
     if (!end) return
     for (const s of now) collectWrites(s, sets)
-    const before = (line, out) => liveSeq(['line', ...line], out, new Map(), new Map())
+    const before = (line, out) => liveSeq(['line', ...line], { out })
     const reads = before(was, NONE), readsNow = before(now, NONE), leaves = before(was, sets), leavesNow = before(now, sets)
     stale = !within(reads, readsNow) || !within(readsNow, reads) || !within(leaves, leavesNow) || [...leavesNow].some(x => !leaves.has(x) && end.has(x))
   }

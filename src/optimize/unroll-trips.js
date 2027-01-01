@@ -158,7 +158,7 @@ export function unrollTrips(module) {
       if (!past) {
         past = new Map()
         some(fn, n => { if (n[0] === 'loop') past.set(n, null); return false })
-        liveSeq(['func', ...fn.slice(head)], new Set(), new Map(), new Map(), past)
+        liveSeq(fn, { past })
       }
       const live = past.get(loop)
       return (name) => !live || live.has(name)

@@ -77,7 +77,7 @@
 
 import { CALLS } from './op-sets.js'
 import { mathKernel } from './effects.js'
-import { NONE, gen, genAll, kill, share, take, union, within } from './liveness.js'
+import { NONE, within } from './liveness.js'
 import { readStep, readTest, stepOf } from './vectorize/addr-model.js'
 
 const isArr = Array.isArray
@@ -125,13 +125,25 @@ const sizeTo = (n, max) => {
   return s
 }
 
+// The live set of the walk below. It changes in place while the walk alone holds it (`own`); a set a
+// label, an arm or a list that may move has is copied at the next change, never at a node that
+// changes nothing.
+let live = NONE, own = false
+const take = (set) => { live = set; own = false }
+const share = () => { own = false; return live }
+const mine = () => { if (!own) { live = new Set(live); own = true } return live }
+const gen = (name) => { if (!live.has(name)) mine().add(name) }
+const kill = (name) => { if (live.has(name)) mine().delete(name) }
+const genAll = (names) => { for (const x of names) gen(x) }
+const union = (a, b) => { for (const x of b) a.add(x); return a }
+
 /**
  * Backward liveness over structured code (after optimize/loop-compact.js): the locals live before
  * a node, from those live after it. `env` maps each enclosing label to what is live where a branch
  * to it lands and the values it takes. `h` holds what the handlers of the enclosing `try_table`s
  * read, live at every point of their bodies (any call there may land in one; no write there kills
  * it), and the tag they catch. `seen` records, for each statement list that may move, what is live
- * after it, the labels around it and the handlers. The live set is the walk's own (optimize/liveness.js).
+ * after it, the labels around it and the handlers.
  */
 const liveIn = (n, env, h, seen) => {
   if (!isArr(n)) return

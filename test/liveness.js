@@ -86,18 +86,21 @@ const solve = (code) => {
   return live
 }
 
-const check = (seed, plain) => {
-  const body = bodyOf(random(seed), plain), { code, span } = layOut(body), live = solve(code)
-  const past = new Map([...span.keys()].map(n => [n, null]))
-  liveSeq(['func', ...body], new Set(), new Map(), new Map(), past)
+// `ahead`: statements put before the body, whose reads take the first places of the walk's rows
+const check = (seed, plain, ahead = []) => {
+  const body = [...ahead, ...bodyOf(random(seed), plain)], { code, span } = layOut(body), live = solve(code)
+  const past = new Map([...span.keys()].map(n => [n, null])), dead = new Set()
+  const before = liveSeq(['func', ...body], { past, dead })
   for (const [n, [from, to]] of span) {
     const want = new Set()
     for (let i = from; i < to; i++) for (const j of code[i].next) if (j < from || j >= to) for (const x of live[j]) want.add(x)
     if (from === to) for (const x of live[to]) want.add(x)
-    const got = past.get(n), say = () => `seed ${seed}: past ${JSON.stringify(n)}: ${[...got]}, not ${[...want]}, of ${JSON.stringify(body)}`
-    if (![...want].every(x => got.has(x)) || plain && got.size !== want.size) return say()
+    const got = past.get(n), say = (what) => `seed ${seed}: ${what} ${JSON.stringify(n)}: ${[...got]}, not ${[...want]}, of ${JSON.stringify(body)}`
+    if (![...want].every(x => got.has(x)) || plain && got.size !== want.size) return say('past')
+    // a write is the last instruction of its node: dead where its local is not live at the next
+    if (code[to - 1]?.set && (n[0] === 'local.set' || n[0] === 'local.tee') && (dead.has(n) ? live[to].has(n[1]) : plain && !live[to].has(n[1]))) return say(dead.has(n) ? 'dead' : 'not dead')
   }
-  return ''
+  return [...live[0]].every(x => before.has(x)) && (!plain || before.size === live[0].size) ? '' : `seed ${seed}: before ${JSON.stringify(body)}`
 }
 
 test('liveness: what is read past a node, by every way out of it, is live past it', () => {
@@ -106,6 +109,13 @@ test('liveness: what is read past a node, by every way out of it, is live past i
 })
 test('liveness: with no loop, no statement passed over and nothing thrown, that alone is', () => {
   for (let seed = 1; seed <= 3000; seed++) { const wrong = check(seed, true); if (wrong) return ok(false, wrong) }
+  ok(true)
+})
+test('liveness: the same of a function that reads many locals', () => {
+  for (const many of [30, 62, 200]) {
+    const ahead = Array.from({ length: many }, (_, i) => ['drop', ['local.get', `$p${i}`]])
+    for (let seed = 1; seed <= 300; seed++) { const wrong = check(seed, seed % 2 === 0, ahead); if (wrong) return ok(false, wrong) }
+  }
   ok(true)
 })
 
