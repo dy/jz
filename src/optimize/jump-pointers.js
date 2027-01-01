@@ -176,8 +176,8 @@ const rewriteFunc = (fn) => {
   for (const c of fn) if (isArr(c) && (c[0] === 'local' || c[0] === 'param') && c.length === 3 && typeof c[1] === 'string') types.set(c[1], c[2])
   let uid = 0
   const fresh = () => {
-    let s = `$__jp${uid++}`
-    while (names.has(s)) s = `$__jp${uid++}`
+    let s = `$__jmp${uid++}`
+    while (names.has(s)) s = `$__jmp${uid++}`
     names.add(s)
     let at = 2
     while (at < fn.length && (typeof fn[at] === 'string' || isArr(fn[at]) && HEADER.has(fn[at][0]))) at++

@@ -4,10 +4,13 @@
 // (pass-table.js `stage`): a stage whose runners and entries differ fails to load.
 // What a step takes and makes of the compile's facts is held as it runs (_facts-guard.js).
 import test from 'tst'
+import { readFileSync, readdirSync } from 'fs'
+import { join } from 'path'
 import { is, ok, throws } from 'tst/assert.js'
 import { PASSES, WALKS, checkOrder, on, stage } from '../src/optimize/pass-table.js'
 import { compile } from './util.js'
 import { hold } from './_facts-guard.js'
+import { reach, runnerOf } from './_reads.js'
 import { PASS_NAMES, TUNING_KEYS } from '../src/optimize/index.js'
 import '../src/wat/assemble/optimize-module.js'
 import '../src/link/index.js'
@@ -71,6 +74,51 @@ test('pass table: a walked stage stands behind the step that walks it', () => {
     ok(faults(moved(id, PASSES.length - 1), `the '${WALKS[id]}' steps stand right behind '${id}'`).length, `${WALKS[id]}: the step that walks it listed after`)
   }
   ok(faults(PASSES.filter(e => e.id !== 'optimizeFuncs'), `'optimizeFuncs' walks the stage 'func'`).length, 'a stage nothing walks')
+})
+
+// The boundary with watr: a step that reads WAT alone is watr's to have, one that reads a fact of jz's is jz's. The
+// fact a row states is held against the code its runner reaches (_reads.js): the runtime's functions and globals it
+// names, the memory layout, the emitter's marks, the compile's facts it takes, the names the compiler gives.
+const ROOT = join(import.meta.dirname, '..'), RUNNERS = {
+  module: 'src/wat/assemble/optimize-module.js', globalPtr: 'src/wat/assemble/optimize-module.js', globalLoads: 'src/wat/assemble/optimize-module.js',
+  func: 'src/optimize/driver.js', link: 'src/link/index.js', bodies: 'src/link/index.js', tail: 'src/optimize/watr-tail.js' }
+const code = (src) => src.replace(/\/\*[\s\S]*?\*\/|(?<=^|\s)\/\/.*/gm, '')
+const RUNTIME = new Set(['module', 'src'].flatMap(d => readdirSync(join(ROOT, d), { recursive: true }).filter(f => f.endsWith('.js')).flatMap(f =>
+  [...readFileSync(join(ROOT, d, f), 'utf8').matchAll(/\(func \$(__\w+)|declGlobal\('(__\w+)'/g)].map(m => m[1] ?? m[2]))))
+// What the heap licenses: an address sum of the emitter's does not wrap (test/rules.js checks each as NO_WRAP), and a
+// slot it reads lies inside memory (rules.js SLOTS).
+const HEAP = new Set(['foldMemarg', 'joinByteLoads', 'SLOTS'])
+// A test of a name the compiler gave a local: its marker (ast.js T), a temporary's ending.
+const GIVEN = /\.(?:indexOf|includes|split|endsWith)\((?:T|MARK|'\$\w+')\)|\$\{T\}s/
+const reads = (e) => {
+  const file = join(ROOT, RUNNERS[e.at]), names = runnerOf(file, e.id), out = new Set()
+  if (!names) return null
+  reach(file, names, (src, name, at) => {
+    if (src === null) { if (at.endsWith('/layout.js')) out.add(`the layout's ${name}`); else if (name === 'ctx') out.add('the compile\'s state'); return }
+    const c = code(src)
+    for (const [, n] of c.matchAll(/\$(__[A-Za-z]\w*)/g)) if (RUNTIME.has(n)) out.add(`the runtime's ${n}`)
+    if (HEAP.has(name)) out.add(`where the heap's addresses stand (${name})`)
+    if (GIVEN.test(c)) out.add(`the names the compiler gives (${name})`)
+  }, at => !/\/src\/(optimize|link|wat\/assemble)\//.test(at) || at.endsWith('/pass-table.js'))
+  return [...out]
+}
+// What a step takes that is no fact of the program's: the config's, watr's options, what a step makes of the function at hand.
+const PLAIN = new Set(['noSimd', 'watrOpts', 'ranges', 'copies', 'wrapped', 'plan', 'callCount'])
+const OF_JZ = ['kind', 'layout', 'proof', 'runtime', 'heap', 'program', 'names'], OF_WATR = ['wat', 'watr']
+
+test('pass table: each step names the fact of jz\'s it reads, or reads WAT alone', () => {
+  ok(RUNTIME.size > 300, `${RUNTIME.size} names of the runtime`)
+  const wrong = []
+  for (const e of PASSES) {
+    const met = reads(e)
+    if (!met) { wrong.push(`'${e.id}' has no runner in ${RUNNERS[e.at]}`); continue }
+    if (e.fact === 'walk') { if (!WALKS[e.id]) wrong.push(`'${e.id}' walks no stage`); continue }
+    if (!OF_JZ.includes(e.fact) && !OF_WATR.includes(e.fact)) wrong.push(`'${e.id}' reads '${e.fact}', which is no word of the column`)
+    const of = [...e.reads.filter(m => m !== 'lives' && m !== 'exact').map(m => `the mark '${m}'`), ...e.takes.filter(t => !PLAIN.has(t)).map(t => `the fact '${t}'`), ...met]
+    if (OF_WATR.includes(e.fact) && of.length) wrong.push(`'${e.id}' is said to read WAT alone, and reads ${of.slice(0, 6).join(', ')}`)
+    if (OF_JZ.includes(e.fact) && !of.length) wrong.push(`'${e.id}' is said to read a fact ('${e.fact}'), and reads WAT alone`)
+  }
+  is(wrong, [])
 })
 
 // Programs that between them reach the steps that read the compile's facts: module typed

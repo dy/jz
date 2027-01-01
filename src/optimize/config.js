@@ -30,17 +30,17 @@
  * # Two-layer contract (this file vs watr/optimize)
  * Both layers walk the same S-expression IR; the boundary is KNOWLEDGE, not
  * representation:
- *   - THIS layer owns every pass that needs jz semantics — NaN-box layout
- *     (fusedRewrite's rebox folds, hoistPtrType), emit-side proofs stamped on
- *     func nodes (distinctParams), loop shapes as emit
- *     produces them (narrowLoopBound, hoistInvariantLoop, vectorizeLaneLocal),
- *     and ctx-derived module facts (hoistGlobalPtrOffset's typed-global set).
- *   - watr/optimize owns generic structural rewrites — const folding,
- *     copy-prop, branch/DCE/vacuum, dedupe, treeshake, and inlineOnce. One
- *     deliberate exception: guardRefine lives there despite NaN-box knowledge,
- *     because the dead tag-dispatch shapes it folds only EXIST after that
- *     layer's inlining, and its output feeds that layer's fold/branch cleanup
- *     within the same fixpoint rounds.
+ *   - THIS layer owns every pass that reads a fact of jz's: a kind, a layout, an
+ *     emitter's proof, what a function of the runtime does, the heap's invariants,
+ *     the program's shapes. The pass table names the fact beside each step
+ *     (pass-table.js `fact`), and test/pass-table.js holds it against the code.
+ *   - watr/optimize owns generic structural rewrites: const folding, copy-prop,
+ *     branch/DCE/vacuum, dedupe, treeshake, and inlineOnce. The steps the table
+ *     marks 'wat' are generic too and stand here for now. One deliberate
+ *     exception: guardRefine lives there despite NaN-box knowledge, because the
+ *     dead tag-dispatch shapes it folds only EXIST after that layer's inlining,
+ *     and its output feeds that layer's fold/branch cleanup within the same
+ *     fixpoint rounds.
  * Sequencing: optimizeFunc runs ONCE, in the 'pre' phase (src/wat/assemble.js
  * optimizeModule), then watOptimize is the sole generic fixpoint optimizer. We never
  * re-run optimizeFunc after watr — doing so dropped reassigned-param tees and corrupted

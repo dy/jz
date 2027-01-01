@@ -197,6 +197,7 @@ const scaledSum = (x, k, h) => {
   return sum
 }
 
+// What WAT alone licenses.
 const ROWS = [
   // x | 0 is x
   rule('or-zero', EXACT, ['i32.or', '?x', ['i32.const', 0]], '?x'),
@@ -237,10 +238,6 @@ const ROWS = [
   // the low word of a high part or'ed with a word is the word: a NaN box's offset
   rule('wrap-or-extend', EXACT, ['i32.wrap_i64', ['i64.or', ['i64.const', '?h'], '?e']], (h, e) => e[1], (h, e) => (h & 0xFFFFFFFFn) === 0n && extend(e)),
   rule('wrap-or-extend-right', EXACT, ['i32.wrap_i64', ['i64.or', '?e', ['i64.const', '?h']]], (e, h) => e[1], (e, h) => (h & 0xFFFFFFFFn) === 0n && extend(e)),
-  // the low word of an eight-byte slot is the word at its address (little-endian);
-  // the four-byte read traps on fewer addresses than the eight-byte one (only where
-  // the slot's last four bytes leave memory), and a slot jz reads lies inside it
-  rule('wrap-box-load', FEWER_TRAPS, ['i32.wrap_i64', ['i64.reinterpret_f64', ['f64.load', '?*m']]], (m) => ['i32.load', ...word(m)]),
   // a word converted and truncated is the convert (watr's simplifyCast holds it too, for the tail)
   rule('trunc-convert', EXACT, ['f64.trunc', ['?c', ['f64.convert_i32_s', '?']]], '?c'),
   rule('trunc-convert-u', EXACT, ['f64.trunc', ['?c', ['f64.convert_i32_u', '?']]], '?c'),
@@ -248,13 +245,23 @@ const ROWS = [
   rule('bits-of-load', EXACT, ['i64.reinterpret_f64', ['f64.load', '?*m']], ['i64.load', '?*m']),
   rule('float-of-load', EXACT, ['f64.reinterpret_i64', ['i64.load', '?*m']], ['f64.load', '?*m']),
   rule('bits-of-float', EXACT, ['i64.reinterpret_f64', ['f64.reinterpret_i64', '?v']], '?v'),
-  // the low word of an i64 load is the i32 load at its address (as wrap-box-load)
-  rule('wrap-load', FEWER_TRAPS, ['i32.wrap_i64', ['i64.load', '?*m']], (m) => ['i32.load', ...word(m)]),
   // a narrow read its sign extended by a pair of shifts (`(lo | hi << 8) << 16 >> 16`, a sample of sixteen bits) is the signed read
   rule('signed-halfword', EXACT, ['i32.shr_s', ['i32.shl', ['i32.load16_u', '?*m'], ['i32.const', '?k']], ['i32.const', '?j']], ['i32.load16_s', '?*m'], (m, k, j) => k === 16 && j === 16),
   rule('signed-byte', EXACT, ['i32.shr_s', ['i32.shl', ['i32.load8_u', '?*m'], ['i32.const', '?k']], ['i32.const', '?j']], ['i32.load8_s', '?*m'], (m, k, j) => k === 24 && j === 24),
   rule('extended-halfword', EXACT, ['i32.extend16_s', ['i32.load16_u', '?*m']], ['i32.load16_s', '?*m']),
   rule('extended-byte', EXACT, ['i32.extend8_s', ['i32.load8_u', '?*m']], ['i32.load8_s', '?*m']),
+]
+// What the heap licenses: a slot jz reads lies inside memory.
+const SLOTS = [
+  // the low word of an eight-byte slot is the word at its address (little-endian);
+  // the four-byte read traps on fewer addresses than the eight-byte one (only where
+  // the slot's last four bytes leave memory), and a slot jz reads lies inside it
+  rule('wrap-box-load', FEWER_TRAPS, ['i32.wrap_i64', ['i64.reinterpret_f64', ['f64.load', '?*m']]], (m) => ['i32.load', ...word(m)]),
+  // the low word of an i64 load is the i32 load at its address (as wrap-box-load)
+  rule('wrap-load', FEWER_TRAPS, ['i32.wrap_i64', ['i64.load', '?*m']], (m) => ['i32.load', ...word(m)]),
+]
+// What the runtime licenses: what its functions compute.
+const TAGS = [
   // the runtime's fixed tag tests, as their bodies (module/core.js) compute them
   rule('ptr-type', EXACT, ['call', '$__ptr_type', '?x'], ['i32.xor', ['i32.wrap_i64', ['i64.shr_u', '?x', ['i64.const', LAYOUT.TAG_SHIFT]]], ['i32.const', BOX_TAG0]]),
   rule('ptr-aux', EXACT, ['call', '$__ptr_aux', '?x'], ['i32.and', ['i32.wrap_i64', ['i64.shr_u', '?x', ['i64.const', LAYOUT.AUX_SHIFT]]], ['i32.const', LAYOUT.AUX_MASK]]),
@@ -264,22 +271,23 @@ const ROWS = [
 ]
 
 /** Every row, for the checker. */
-export const TABLE = ROWS
+export const TABLE = [...ROWS, ...SLOTS, ...TAGS]
 const named = (...names) => ROWS.filter(r => names.includes(r[0]))
+const slot = (name) => SLOTS.find(r => r[0] === name)
 /** fusedRewrite's walk, at every node. */
-export const WALK = rulesOf(named('or-zero', 'or-zero-left', 'and-after-shr_u', 'and-after-shr_u-left', 'mul-pow2-left', 'mul-pow2',
+export const WALK = rulesOf([...named('or-zero', 'or-zero-left', 'and-after-shr_u', 'and-after-shr_u-left', 'mul-pow2-left', 'mul-pow2',
   'add-shl-assoc', 'add-const-assoc', 'add-const-assoc-2', 'add-const-assoc-3', 'add-const-assoc-4', 'shl-zero', 'shl-const', 'shl-shl', 'shl-add', 'shl-add-left',
-  'convert-const', 'convert-const-u', 'mul-two', 'mul-two-right', 'wrap-or-extend', 'wrap-or-extend-right', 'wrap-box-load', 'signed-halfword', 'signed-byte', 'extended-halfword', 'extended-byte'))
+  'convert-const', 'convert-const-u', 'mul-two', 'mul-two-right', 'wrap-or-extend', 'wrap-or-extend-right', 'signed-halfword', 'signed-byte', 'extended-halfword', 'extended-byte'), slot('wrap-box-load')])
 /** The walk outside the runtime's own tag-test bodies. */
-export const HELPERS = rulesOf(named('ptr-type', 'ptr-aux', 'is-null', 'is-nullish'))
+export const HELPERS = rulesOf(TAGS)
 /** foldWrappedWords, before watr and after it. */
 export const WORDS = rulesOf(named('trunc-convert', 'trunc-convert-u', 'convert-const', 'convert-const-u'))
 /** foldWrappedWords after watr alone, over what its propagation set together: a one beside an operator (ahead
  *  of watr the fold leaves a literal spelled as the source spelled it, which watr's pool of constants counts
  *  apart from its own), and a load under a cast (a pointer read once, its load carried into the one read:
  *  V8 loads a float and moves its bits where the integer load is one instruction). */
-export const LATE = rulesOf(named('mul-one', 'mul-one-left', 'div-one', 'bits-of-load', 'float-of-load', 'bits-of-float', 'wrap-load'))
+export const LATE = rulesOf([...named('mul-one', 'mul-one-left', 'div-one', 'bits-of-load', 'float-of-load', 'bits-of-float'), slot('wrap-load')])
 /** joinReads (optimize/byte-reads.js), after watr: the sign of a read it joined. */
 export const SIGNS = rulesOf(named('signed-halfword', 'signed-byte', 'extended-halfword', 'extended-byte'))
 /** foldLoadCasts, a cast of a value at a time. */
-export const LOADS = rulesOf(named('bits-of-load', 'float-of-load', 'bits-of-float', 'wrap-load'))
+export const LOADS = rulesOf([...named('bits-of-load', 'float-of-load', 'bits-of-float'), slot('wrap-load')])

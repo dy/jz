@@ -69,7 +69,7 @@ The one hard, mechanical rule for either dialect: **never introduce a second wri
 
 Current pipeline: `source → parse (src/grammar.js, over subscript's expression core) → jzify (always on; the test-only `strict` option skips it) → prepare → compile → optimize → link → watr (WAT→binary)`
 
-**One shared optimizer, owned by watr (`~/projects/watr`).** Generic optimizer changes belong there, with tests in both projects. JZ supplies language-specific analysis, representation contracts, and lowering. The existing generic passes in `src/optimize/` are migration work: consolidate them into watr and delete JZ copies, rather than building a competing optimizer. Never patch only `node_modules`.
+**One shared optimizer, owned by watr (`~/projects/watr`).** Generic optimizer changes belong there, with tests in both projects. JZ supplies language-specific analysis, representation contracts, and lowering. The existing generic passes in `src/optimize/` are migration work: consolidate them into watr and delete JZ copies, rather than building a competing optimizer. The pass table names them (`src/optimize/pass-table.js`, `fact`: "wat"); every other step names the fact of jz's it reads, and `test/pass-table.js` holds that against its code. Never patch only `node_modules`.
 
 The tape (`src/ir/tape.js`) transports WAT through link. Settled program summaries own semantic facts; watr owns generic optimization. Reliable builds and stateful audio DSP come first. Further IR or state refactors need a demonstrated defect, bottleneck, or deletion. Each migration slice deletes the authority it replaces.
 
