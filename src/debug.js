@@ -31,6 +31,19 @@ export function assertTree(module) {
   for (const n of module) if (Array.isArray(n) && n[0] === 'func') walk(n, n[1])
 }
 
+/** What a program is lowered to ahead of prepare is a tree: a node of it, a value aside, stands at one place. A call and a
+ *  declaration are written where they stand (prepare/lift-called.js), so one at two places is written twice. */
+export function assertPlaces(ast) {
+  const met = new Set()
+  const walk = (n) => {
+    if (!Array.isArray(n) || n[0] == null || n[0] === 'str' || n[0] === 'bool' || n[0] === 'nan' || n[0] === 'bigint' || n[0] === '//') return
+    if (met.has(n)) throw new Error(`[jzify verify] a node stands at two places: ${nodeKey(n).slice(0, 200)}`)
+    met.add(n)
+    for (let i = 1; i < n.length; i++) walk(n[i])
+  }
+  walk(ast)
+}
+
 /** A closure is known by its body: a node, and no other closure's. */
 export function assertOwnBody(arrow, byBody) {
   if (!Array.isArray(arrow[2])) throw new Error(`[summary verify] a closure's body is no node: ${nodeKey(arrow).slice(0, 200)}`)

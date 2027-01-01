@@ -3,7 +3,7 @@
  * @module jzify/transform
  */
 
-import { ownsReceiver, rewriteChildren, withLoc, ACCESSOR_GET, ACCESSOR_SET, MUTATE_OPS, objectLiteralEntries, ungroup } from '../src/ast.js'
+import { cloneNode, ownsReceiver, rewriteChildren, withLoc, ACCESSOR_GET, ACCESSOR_SET, MUTATE_OPS, objectLiteralEntries, ungroup } from '../src/ast.js'
 import { ctx, err, here } from '../src/ctx.js'
 import { classBinding, isDestructurePat } from './hoist-vars.js'
 import { literalStringKey } from './classes.js'
@@ -840,9 +840,10 @@ export function createTransform(opts) {
       if (bound !== null && opts.isValue(bound) && !opts.programCallable(bound) && !opts.classBrand(spelled(bound))
           && ctx.transform.targetProfile?.envImports && !ctx.transform.strict) {
         note(HELD)
+        const args = items.map(transform)
         return ['?', ['__ptr_is', callee, [null, PTR.EXTERNAL]],
-          ['()', '__host_new', [',', callee, ...items.map(transform)]],
-          ['()', callee, items.length ? [',', ...items.map(transform)] : null]]
+          ['()', '__host_new', [',', cloneNode(callee), ...args]],
+          ['()', cloneNode(callee), args.length ? [',', ...args.map(cloneNode)] : null]]
       }
       if (typeof name === 'string' && opts.makesInstance(name)) opts.outside(JC.newOrdinary)
       if (typeof name !== 'string' || opts.isValue?.(name) && !opts.classBrand(name) && !opts.ordinaryFunction(name)) note(HELD)
@@ -919,8 +920,9 @@ export function createTransform(opts) {
       const made = iterated(head, body)
       if (made) return made
       // 'of-idx' — the protocol fork's array arm: plain indexed for-of, no re-fork.
+      // (the other arm has the body too: what is lowered from it here stands in nodes of its own)
       if (Array.isArray(head) && head[0] === 'of-idx')
-        return ['for', transform(['of', head[1], head[2]]), transformStatement(body)]
+        return ['for', cloneNode(transform(['of', head[1], head[2]])), cloneNode(transformStatement(body))]
       if (Array.isArray(head) && head[0] === ';' && isResourceDecl(head[1]))
         return lowerUsing(head[1], [['for', [';', null, head[2], head[3]], body]])
       if (Array.isArray(head) && head[0] === ';')

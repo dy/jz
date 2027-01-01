@@ -235,8 +235,8 @@ export function createArgumentsLowering(names) {
         // Param default fires ONLY on undefined, not null — `??` would take the
         // default for a passed null. The rest-array index read is idempotent
         // and pure, so the ternary re-reads instead of spilling a temp.
-        const read = ['[]', name, [null, idx]]
-        bind(param[1], ['?:', ['===', read, 'undefined'], renameArguments(param[2], name), read], param)
+        const read = () => ['[]', name, [null, idx]]
+        bind(param[1], ['?:', ['===', read(), 'undefined'], renameArguments(param[2], name), read()], param)
         continue
       }
       bind(param, ['[]', name, [null, idx]], param)

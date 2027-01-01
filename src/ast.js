@@ -977,7 +977,8 @@ export function cloneNode(node) {
   if (!Array.isArray(node)) return node
   const out = node.map(cloneNode)
   for (const k in node) if (!(k in out)) out[k] = node[k]
-  return out
+  // (the compiler compiled by itself lists no named property of an array: a position and its marks go by name)
+  return copyLoc(node, out)
 }
 
 // A node is one node where every leaf is the same value (Object.is: NaN is NaN, -0 is

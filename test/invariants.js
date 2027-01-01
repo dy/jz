@@ -16,7 +16,7 @@ import { compile as compileWat } from 'watr'
 import { instantiate } from '../interop.js'
 import { ctx, reset } from '../src/ctx.js'
 import { cloneIR } from '../src/ir/coerce.js'
-import { DBG_INVARIANTS, assertCtxInvariants, resetInvariants, assertFeatureWrite, assertLinkDemandWrite } from '../src/debug.js'
+import { DBG_INVARIANTS, assertCtxInvariants, resetInvariants, assertFeatureWrite, assertLinkDemandWrite, assertPlaces } from '../src/debug.js'
 import { createActiveFunction } from '../src/compile/active-function.js'
 import { analyzeBody, analyzeValueFacts, reanalyzeBody, setFuncBody, clearBodyFacts } from '../src/compile/analyze.js'
 import { emitter, emissionHooks } from '../src/compile/emit.js'
@@ -26,7 +26,7 @@ import { onKernel, levels } from './_matrix.js'
 import { buildProgramIndex } from '../src/compile/program-index.js'
 import { isExported } from '../src/compile/func-exports.js'
 import { parse } from '../src/parse.js'
-import { rewriteChildren } from '../src/ast.js'
+import { cloneNode, rewriteChildren } from '../src/ast.js'
 import { ATOM } from '../layout.js'
 
 import jzify from '../jzify/index.js'
@@ -34,6 +34,28 @@ import { canonicalizeObjectIdioms } from '../jzify/bundler.js'
 import { hoistVars } from '../jzify/hoist-vars.js'
 import { createTransform } from '../jzify/transform.js'
 import { foldStaticConstAggregates } from '../src/compile/plan/literals.js'
+
+test('invariant: each node a program is lowered to stands at one place', () => {
+  const sum = ['+', 'a', [null, 1]]
+  throws(() => assertPlaces([';', ['()', 'f', sum], ['()', 'g', sum]]), /a node stands at two places: .*"a"/)
+  assertPlaces([';', ['()', 'f', sum], ['()', 'g', cloneNode(sum)]])
+  const beside = 'const gen = function* () { yield 1 }\n'
+  for (const src of [
+    `${beside} export const f = (xs) => { let t = 0; for (const u of xs) { const g = (k) => k + u; t += g(1) } return t }`,
+    `${beside} export const f = (xs) => { let t = 0; L: for (const [u, v = [1]] of xs) for (const w of xs) { if (u > w) continue L; t += v.length } return t }`,
+    `${beside} export const f = (p, q) => (p() instanceof Promise) + (q[0]++ instanceof Iterator)`,
+    `export const f = (T, a) => new T({ k: (n) => n + a }, [a, a + 1])`,
+    `export function f(a, b = a, { c } = { c: 3 }, [d] = [4], ...r) { return a + b + c + d + arguments.length + r.length }`,
+    `class A { constructor(x = { k: 1 }, [y] = [2], ...zs) { this.x = x; this.y = y; this.z = zs } m(...xs) { return xs.length } }
+      class B extends A { n(a, b, c, d, e, g, h, i, j) { return a + j } }
+      export const f = (o) => { const a = new A(), m = a.m, b = new B({ k: 2 }), n = b.n; return m(1, 2) + n(1, 2, 3, 4, 5, 6, 7, 8, 9) + new a.constructor().x.k }`,
+    `export const f = (c) => {
+      class L extends Array { sum() { let t = 0; for (let i = 0; i < this.length; i++) t += this[i]; return t } }
+      class A { constructor(a = [c]) { this.a = a; if (c > 5) return this; if (c > 3) return { a: 1 }; this.b = 1 } }
+      class B extends A { constructor(...xs) { super(...xs); this.n = xs.length } }
+      return new L(1, 2, c).sum() + new L(2).length + new B([1], 2).n }`,
+  ]) assertPlaces(jzify(parse(src)))
+})
 
 test('invariant: well-known symbol lookup preserves ordinary computed keys across lowerings', () => {
   for (const name of ['iterator', 'iterator', 'dispose', 'asyncIterator', 'iterator']) {

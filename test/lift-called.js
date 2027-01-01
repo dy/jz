@@ -265,3 +265,31 @@ test('a name spelled as a local of its own is no capture', () => {
   is(closures(src), 0, 'no closure is left')
   is(paramsOf(src, 'sum'), 1, 'it takes its own parameter alone')
 })
+
+// jzify writes some text of a program more than once: a for-of beside an iterator has a loop for each kind of source,
+// `new` of a value one call for the host's constructors and one for the program's, a class its parameters' defaults in
+// its initializer and in its factory. Each takes nodes of its own, or the lift, which writes a call and its function
+// where they stand, would hand the captures over twice.
+test('a function declared in text the lowering writes more than once takes its captures once', () => {
+  const own = `const it = () => { let i = 0; return { next: () => i < 3 ? { value: i++, done: false } : { value: undefined, done: true }, [Symbol.iterator]() { return this } } }`
+  const sum = (x) => `(q) => { let r = 0; for (let i = 0; i < q; i++) r += ${x}; return r }`
+  same(`${own}
+    const b = (xs, c) => { let t = 0; for (const u of xs) { const g = ${sum('u')}; t += g(c) * 10 + g(1) } return t }
+    export const f = (c) => b([1, 4, c], c) + b(it(), c) * 1000`, [[7], [0]])
+  same(`const a = function* (u) { yield u }
+    const b = (c) => { let t = 0; for (const u of [c * 2, 1, 5]) { const g = (k) => { if (k > 5) return u; return 7 }; if (g(c) > 10) return g(c + 1) + g(1); t += g(c) } return t }
+    export const f = (c) => a(c).next().value + b(c)`, [[7], [5], [1]])
+  same(`${own}
+    const b = (xs, ys) => { let t = 0; for (const u of xs) for (const v of ys()) { const g = ${sum('u * v')}; const h = (k) => g(k) + g(1); t += h(2) + h(3) } return t }
+    export const f = (c) => b([1, 4, c], it) + b(it(), () => [2, c])`, [[7], [2]])
+  same(`${own}
+    const b = (xs, c) => { let t = 0; for (const u of xs) { const h = (w) => { const g = ${sum('u * w')}; return g(c) + g(1) }; t += h(2) + h(3) } return t }
+    export const f = (c) => b([1, 4, c], c) + b(it(), 2)`, [[7], [3]])
+  same(`class K { constructor(o) { this.r = o.cb(3) } }
+    class L { constructor(o) { this.r = o.cb(4) } }
+    const LIST = [K, L], make = (T, u) => new T({ cb: (n) => { const g = ${sum('u')}; return g(n) + g(1) }, q: 2 }).r
+    export const f = (c) => make(LIST[c & 1], c) * 1000 + make(LIST[0], 2)`, [[7], [2]])
+  same(`class A { constructor(x = (k) => { const g = ${sum('k')}; return g(2) + g(3) }) { this.x = x } again() { return new this.constructor() } }
+    class B extends A { constructor(y = (k) => { const g = ${sum('k + 1')}; return g(2) + g(3) }) { super(); this.y = y } }
+    export const f = (c) => { const b = new B(), a = new A(); return b.x(c) * 1000 + b.y(c) + a.again().x(2) }`, [[7], [1]])
+})

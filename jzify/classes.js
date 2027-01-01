@@ -822,10 +822,9 @@ function lowerStruct({ name, heritage, base, nativeCollection, typed, species, c
     const plist = extractParams(arrowParams(mparams ?? null))
     // Past the closure's inline lanes, the bound value takes its arguments as a rest.
     const simple = plist.length <= MAX_CLOSURE_ARITY && plist.every(p => typeof p === 'string')
-    const args = simple ? plist.map((_, i) => names.classSuperArg(i)) : [['...', names.classSuperArg(0)]]
+    const args = () => commaList(simple ? plist.map((_, i) => names.classSuperArg(i)) : [['...', names.classSuperArg(0)]])
     hoists.push(['let', ['=', methodFn(cls, mname) + BIND,
-      ['=>', ['()', self], ['=>', ['()', args.length === 0 ? null : args.length === 1 ? args[0] : [',', ...args]],
-        ['()', methodFn(cls, mname), withReceiver(args.length === 0 ? null : args.length === 1 ? args[0] : [',', ...args], self)]]]]])
+      ['=>', ['()', self], ['=>', ['()', args()], ['()', methodFn(cls, mname), withReceiver(args(), self)]]]]])
   }
   // The initializer: the base's first, then the field initializers, then the constructor body.
   const derived = base || nativeCollection || typed, target = typed ? names.genTemp('nt') : null
@@ -839,7 +838,7 @@ function lowerStruct({ name, heritage, base, nativeCollection, typed, species, c
   if (derived) {
     // `super(a, b)` passes its arguments; a constructor without one, or none, forwards its own
     const given = split.args == null ? null : split.args.length === 0 || split.args[0] == null ? [] : Array.isArray(split.args[0]) && split.args[0][0] === ',' ? split.args[0].slice(1) : split.args
-    const superArgs = given ?? ctorList.map(p => typeof p === 'string' ? p : Array.isArray(p) && p[0] === '...' ? p : Array.isArray(p) && p[0] === '=' && typeof p[1] === 'string' ? p[1] : null)
+    const superArgs = given ?? ctorList.map(p => typeof p === 'string' ? p : Array.isArray(p) && p[0] === '...' ? cloneNode(p) : Array.isArray(p) && p[0] === '=' && typeof p[1] === 'string' ? p[1] : null)
     if (superArgs.includes(null)) jzifyError('a derived class constructor with a destructured parameter must call super(…) itself')
     if (typed) {
       const make = base ? base.init : methodFn(cls, CLASS_T + 'view')
@@ -873,9 +872,10 @@ function lowerStruct({ name, heritage, base, nativeCollection, typed, species, c
   // arrives as the default's value, never as an undefined the initializer's
   // own default would replace in a kind that keeps it; a default reading the
   // receiver, a pattern and a rest parameter forward as given.
-  const fparams = ctorList.map((p, i) => typeof p === 'string' || (Array.isArray(p) && p[0] === '...') ? p
-    : Array.isArray(p) && p[0] === '=' && typeof p[1] === 'string' && !refsName(p[2], self, REFS_IN_EXPR) ? ['=', p[1], transform(p[2])] : names.classSuperArg(i))
-  const fargs = fparams.map(p => Array.isArray(p) && p[0] === '=' ? p[1] : p)
+  // (each list in nodes of its own: the initializer's, the factory's, and its arguments)
+  const fparams = ctorList.map((p, i) => typeof p === 'string' || (Array.isArray(p) && p[0] === '...') ? cloneNode(p)
+    : Array.isArray(p) && p[0] === '=' && typeof p[1] === 'string' && !refsName(p[2], self, REFS_IN_EXPR) ? ['=', p[1], cloneNode(transform(p[2]))] : names.classSuperArg(i))
+  const fargs = fparams.map(p => Array.isArray(p) && p[0] === '=' ? p[1] : cloneNode(p))
   const props = [...allFields.map(f => [':', f, UNDEF]), [':', brand, UNDEF]]
   const lit = nativeCollection ? ['()', 'new.' + nativeCollection, null] : ['{}', props.length === 1 ? props[0] : [',', ...props]]
   const install = []
@@ -962,7 +962,7 @@ function lowerStruct({ name, heritage, base, nativeCollection, typed, species, c
   entry.methods.set('constructor', ctor)
   // the factory's parameters, defaults included: an argument left out
   // (`new this.constructor()`) arrives defaulted, as at `new C()`
-  hoists.push(['let', ['=', ctor, ['=>', ['()', fparams.length ? [',', self, ...fparams] : self], ['()', ref, fargs.length === 0 ? null : fargs.length === 1 ? fargs[0] : [',', ...fargs]]]]])
+  hoists.push(['let', ['=', ctor, ['=>', ['()', fparams.length ? [',', self, ...cloneNode(fparams)] : self], ['()', ref, fargs.length === 0 ? null : fargs.length === 1 ? cloneNode(fargs[0]) : [',', ...cloneNode(fargs)]]]]])
   // a factory of more parameters than a closure carries is read as a function of their array
   const wide = fparams.length > MAX_CLOSURE_ARITY, value = wide ? ctor + CLASS_T + 'value' : ref
   if (wide) hoists.push(['let', ['=', value, ['=>', ['()', ['...', names.classSuperArg(0)]], ['()', ref, ['...', names.classSuperArg(0)]]]]])
@@ -1325,8 +1325,8 @@ function lowerClosures({ name, heritage, base, typed, ctorParams, ctorBody, meth
       if (Array.isArray(pre) && pre[0] === ';') stmts.push(...pre.slice(1).filter(s => s != null))
       else if (pre != null) stmts.push(pre)
     }
-    const only = ['[]', counted, [null, 0]], to = hand ?? all, args = baseArgs.map(transform)
-    stmts.push(['let', ['=', self, counted ? ['?', ['&&', ['===', ['.', counted, 'length'], [null, 1]], ['===', ['typeof', only], [null, 'number']]], transform(['new', ['()', 'Array', only]]), counted]
+    const only = () => ['[]', counted, [null, 0]], to = hand ?? all, args = baseArgs.map(a => cloneNode(transform(a)))
+    stmts.push(['let', ['=', self, counted ? ['?', ['&&', ['===', ['.', counted, 'length'], [null, 1]], ['===', ['typeof', only()], [null, 'number']]], transform(['new', ['()', 'Array', only()]]), counted]
       : from ? ['()', from.make, withReceiver(args.length > 1 ? [',', ...args] : args[0] ?? null, to)]
       : ['()', typed && !base ? typedMaker(typed, false) : heritage, ...args]]])
     if (inline) stmts.push(...put)
@@ -1396,9 +1396,9 @@ function lowerClosures({ name, heritage, base, typed, ctorParams, ctorBody, meth
       if (!Array.isArray(n) || FN_BOUNDARY_OPS.has(n[0])) return n
       if (n[0] !== 'return') return withLoc(n.map((c, i) => i ? ends(c) : c), n)
       const v = n[1]
-      if (v == null || v === self || literal(v)) return withLoc(done.slice(), n)
+      if (v == null || v === self || literal(v)) return withLoc(cloneNode(done), n)
       const r = names.genTemp('cr')
-      return withLoc(['{}', [';', ['let', ['=', r, v]], ['if', isObject(r), ['return', r]], done]], n)
+      return withLoc(['{}', [';', ['let', ['=', r, v]], ['if', isObject(r), ['return', r]], cloneNode(done)]], n)
     }
     stmts.push(...bodyStmts(ends(renameThis(ctorBody, self))))
   }

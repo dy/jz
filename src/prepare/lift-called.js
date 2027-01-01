@@ -46,6 +46,7 @@ import { argList, extractParams, collectAllBoundNames, isBlockBody, refsName, se
 import { liftedName } from '../function.js'
 import { bindingsOf, find, within, SELF } from './bindings.js'
 import { inlinableLambdaBody, hoistableLambdaBody } from '../compile/plan/inline.js'
+import { DBG_INVARIANTS, assertPlaces } from '../debug.js'
 
 const isArr = Array.isArray
 
@@ -61,6 +62,7 @@ const holdsFunctions = (n, inside) => {
 }
 
 export function liftCalled(ast) {
+  if (DBG_INVARIANTS) assertPlaces(ast)
   if (!isArr(ast) || !holdsFunctions(ast, false)) return ast
   // (a module of one statement is that statement)
   const root = ast[0] === ';' ? ast : [';', ast]
