@@ -124,6 +124,8 @@ const SET_BASE = 1 << 15
 // A row of the walks' marks by number, and one with room for number `id`.
 const NO_MARKS = new Int32Array(0)
 const roomier = (row, id) => { const wider = new Int32Array(Math.max(16, id + 1, row.length * 2)); wider.set(row); return wider }
+// The layouts a solve has ids for beside the registry's (`layoutCount`).
+const ROOM = 256, SPARE = []
 // The operators that convert their operands to primitives (and answer one):
 // arithmetic, comparison, concatenation and their compound assignments.
 const CONVERTING_RESULTS = new Set([...NUMBER_OPS, 'u-', 'u+', '+', '+=', '-=', '*=', '/=', '%=', '**=', '<<=', '>>=', '>>>=', '&=', '|=', '^=', '<', '>', '<=', '>=', '==', '!=', 'strcat', '`'])
@@ -148,8 +150,9 @@ const memberBefore = (a, b) => typeof a === typeof b ? a < b : typeof a === 'num
  *  string (`JSON.parse(SRC)` parses it). An exported global keeps its kind: the host
  *  can store only a number through its f64 export, which a number global takes and no other
  *  kind could take; a closure the host can reach through it may be called with anything.
- *  `registerLayouts`, when supplied, can name discovered layouts after kinds converge:
- *  returning true requests a restart, and summarize returns null instead of publishing.
+ *  `registerLayouts`, when supplied, adds to `schemas` the layouts the walks came upon (a spread's, whose names no literal
+ *  registers) once the kinds have converged, and says whether it did: summarize returns null, asking to be run again, where
+ *  the solve cannot stand as it is.
  *  `numericEntries`: the exported parameters an earlier summary of the program held Numbers,
  *  each `[function, parameter]` (the published summary's own list, for the next).
  *  `checkpoint`, when supplied, runs the solve and keeps its result alone: the solve
@@ -174,13 +177,14 @@ export function summarize(ast, options) {
     }
   }
   let solved = solve(typeof registerLayouts === 'function')
-  // Discovery names layouts outside the solve: the registry is the compile's. A
-  // registry that adds none declines the discovery, and the solve runs again
-  // without provisional identities: no discarded solve donates local layout IDs
-  // to a published reader.
-  if (solved.discovered) {
-    if (registerLayouts(solved.discovered)) return null
-    solved = solve(false)
+  // The registry is the compile's: it names the layouts a solve came upon behind it, and the solve stands where each
+  // gets the id it had there, the next after the registry's own in the order they were met. Where one does not, or the
+  // solve met more than it had room for (`crowded`), the next starts from what the registry knows now. A registry that
+  // adds none declines, and the solve runs again without them.
+  if (solved.met.length) {
+    const { schemas } = options, own = schemas.length
+    if (!registerLayouts(solved.met)) solved = solve(false)
+    else if (solved.crowded || solved.met.some((names, i) => schemas[own + i] === undefined || schemaKey(schemas[own + i], null) !== schemaKey(names, null))) return null
   }
   return publish(solved)
 }
@@ -224,7 +228,12 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
   // separate slot facts for unrelated objects with identical property names.
   const hiddenOf = hidden?.size ? schemas.map(props => hidden.get(props)) : null   // by layout: the registry keys its lists, which the copy below leaves
   schemas = schemas.map(props => props.slice())
-  const layoutCount = schemas.length, layouts = schemas.map((_, sid) => sid)
+  let layoutCount = schemas.length, crowded = false
+  const layouts = schemas.map((_, sid) => sid)
+  // Behind the registry's layouts stands room for those the walks come upon: each takes the id the registry will give it.
+  // The sites of constructions are numbered past it, and the first of them fills it.
+  const roomEnd = discover && layoutCount + ROOM < SET_BASE ? layoutCount + ROOM : layoutCount
+  const nextSite = () => { while (schemas.length < roomEnd) { layouts.push(schemas.length); schemas.push(SPARE) } return schemas.length }
   const sites = new Map(), objectKinds = new Map(), sitesByLayout = new Map()
   const untracked = new Set()        // layouts a construction made past the site capacity: objects no kind names
   const tops = [...inits, ast]
@@ -318,7 +327,7 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
     if (sid !== undefined) return sid
     let ids = sitesByLayout.get(layout)
     if (!ids) sitesByLayout.set(layout, ids = [])
-    sid = ids.length ? schemas.length : layout
+    sid = ids.length ? nextSite() : layout
     if (sid >= SET_BASE) { poisonSchema(layout); untracked.add(layout); return -1 }  // retain conservative storage at capacity
     if (ids.length) {
       schemas.push(schemas[layout]); layouts.push(layout)
@@ -4885,16 +4894,18 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
     const key = schemaKey(names, brand)
     let layout = sidByKey.get(key)
     if (layout === undefined && !brand) {
-      unnamed.set(key, names)
+      const props = canonicalKeyOrder(names)
+      unnamed.set(key, props)
+      if (discover && layoutCount === roomEnd) crowded = true
       if (discover && schemas.length < SET_BASE) {
-        // This attempt only discovers names. Private IDs may sit after other
-        // construction sites; only the next solve uses registry layout IDs.
-        const props = canonicalKeyOrder(names)
-        layout = schemas.length
-        schemas.push(props); layouts.push(layout); sidByKey.set(key, layout)
+        // (past the room it stands among the sites, for this solve alone: its moves find what else there is to name)
+        if (crowded) { layout = schemas.length; schemas.push(props); layouts.push(layout) }
+        else { layout = layoutCount++; schemas[layout] = props; layouts[layout] = layout; queryFacts.layoutCount = layoutCount }
+        sidByKey.set(key, layout)
+        if (viewOf(layout)) recast.add(layout)
         for (let i = 0; i < props.length; i++) {
           let entries = byProp.get(props[i])
-          if (!entries) byProp.set(props[i], entries = [])
+          if (!entries) { byProp.set(props[i], entries = []); if (readByAnyKey(props[i])) escapeLostReads(props[i]) }
           entries.push([layout, i])
         }
         changed = true
@@ -4965,10 +4976,12 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
   // and Infinity, but not "-0") and their getters. Other keys can expose
   // every lost field.
   let lostFieldsRead = 0   // 1 the Numbers' names, 2 every name
+  const readByAnyKey = (prop) => lostFieldsRead === 2 || lostFieldsRead === 1 && canonicalNumeric(prop)
+  // (told once, of the names there are: a layout a walk comes upon later brings its own, dynamicLiteral)
   const escapeLostFields = (numeric = false) => {
     if (lostFieldsRead >= (numeric ? 1 : 2)) return
     lostFieldsRead = numeric ? 1 : 2
-    for (const prop of byProp.keys()) if (!numeric || canonicalNumeric(prop)) escapeLostReads(prop)
+    for (const prop of byProp.keys()) if (readByAnyKey(prop)) escapeLostReads(prop)
   }
   // A mixed value's dictionary entry of the name, and each of its shapes'
   // members of it (the primitives and the typed array beside them read apart).
@@ -8381,14 +8394,14 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
   }
   // The kinds under `numeric`, then again given the lengths the first solve found where an index
   // asked for one, and once more for each class a later solve no longer finds built to its length:
-  // the table is taken once and only shrinks. False where the solve met a layout to restart for.
+  // the table is taken once and only shrinks. False where the solve met more layouts than it had room for.
   let steadyTaken = false
   const solve = (numeric) => {
     for (;;) {
       seed(numeric)
       fixpoint()
       settleAssumed()
-      if (unnamed.size && discover) return false
+      if (crowded) return false
       const found = steadyOf()
       let next = null
       if (!steadyTaken) {
@@ -8411,10 +8424,8 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
   // whole record takes as it is, and which a solve from none, the entry of any kind there, sees nothing of.
   const given = numericEntries.map(([fn, param]) => keyIn(fn, param)).filter(key => seedable.has(key))
   entriesGiven = given.length > 0
-  if (!solve(given)) return { discovered: [...unnamed.values()] }
-  // Batch every layout the kind fixpoint discovers before restarting. A
-  // restart in the middle can discover only one layer of a call chain at a
-  // time, rebuilding the whole program once per layer.
+  // (one out of room still ran to its fixpoint: a chain of calls names its layouts one behind the other)
+  if (!solve(given)) return { crowded, met: [...unnamed.values()] }
   // The demand pass, then the kinds again with the demanded and compatible
   // exported parameters NUMBER. A numeric-demanded parameter is read only
   // where a string would be converted anyway, so the f64 boundary is the
@@ -8461,7 +8472,7 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
   if (given.some(p => !seeded.includes(p))) return { strayed: true }
   if (seeded.length !== given.length) {
     resetSolve()
-    if (!solve(seeded)) return { discovered: [...unnamed.values()] }
+    if (!solve(seeded)) return { crowded, met: [...unnamed.values()] }
   }
 
   // Resolve union-find roots once before publishing. Readers never compress
@@ -8587,7 +8598,7 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
   }
   // Data alone, nothing of the solver: `publish` builds the readers over it.
   return {
-    facts: queryFacts, unnamedLayouts: [...unnamed.values()], numericEntries: seeded.map(key => seedable.get(key)),
+    facts: queryFacts, crowded, met: discover ? [...unnamed.values()] : [], unnamedLayouts: discover ? [] : [...unnamed.values()], numericEntries: seeded.map(key => seedable.get(key)),
     contract: { funcs: funcs.map(f => [f.name, f.sig]), closureCount: closureBodies.length, certain, returns, exportedNames, dispatcher },
   }
 }

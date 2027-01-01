@@ -525,6 +525,22 @@ test('summary: a name that takes a mix of a number and an array, and an object e
   }
 })
 
+// A read under a key only the run knows reads every field of what the walk has lost sight of, one among them
+// whose name a spread walked later is the first to give: a function held there was taken for never called.
+test('summary: a read under a key of the run reaches the fields a spread brings behind it', () => {
+  const named = `'zi' + (n > 0 ? 'g' : 'h')`
+  for (const [label, key, field, use] of [
+    ['a function', named, 'zig: (x) => x + 40', 'got(2)'],
+    ['a function under a number', 'n + 6', '7: (x) => x + 40', 'got(2)'],
+    ['an array', named, 'zig: list', '(got.push("b"), got[0] = "c", list[0] + list[3] + list.length)'],
+  ]) {
+    const src = `let text = '{"x":{"y":1}}', any = JSON.parse(text + ' '); const key = (n) => ${key}; const before = any[key(1)]
+      const go = (n) => { const base = { p: 1 }, list = [1, 2, 3]; any.x = { ...base, ${field} }; const got = any.x[key(n)]; return ${use} }
+      export const f = () => '' + go(1)`, want = oracle(src).f()
+    for (const optimize of levels(0, 2, 3)) is(jz(src, { optimize }).exports.f(), want, `${label}, O${optimize}`)
+  }
+})
+
 test('summary: kinds flow through calls, fields and results; the host boundary is ANY', () => {
   summarize(`const mk = (n, g) => ({ buf: new Float32Array(n), gain: g })
     const proc = (o) => { const b = o.buf, k = o.gain; return b[0] * k }

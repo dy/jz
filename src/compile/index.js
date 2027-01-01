@@ -300,8 +300,7 @@ export function assemble(ast, profiler) {
   const nodeIds = DBG_INVARIANTS ? { of: new WeakMap(), next: 0 } : null
   const summaryKey = () => `${getFactStore().revision}|${ctx.schema.list.length}|${ctx.funcs.list.length}|${ctx.funcs.names.size}|${ctx.scope.globals.size}` +
     `|${ctx.schema.hidden.size}|${ctx.transform.classes?.size ?? 0}|${ctx.module.imports.length}`
-  // A discovered spread layout changes representation. Restart before
-  // spending the demand pass on facts the new layout replaces.
+  // (null: the solve met more layouts than it had room for, and runs again with them registered)
   const summarizeProgram = () => {
     const key = summaryKey()
     if (built?.key !== key) {

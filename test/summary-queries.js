@@ -317,7 +317,7 @@ test('summary queries: unseen literal shapes follow live aliases without changin
   is(q.kindOfExpr('x'), kind(K.NUMBER), 'a later empty summary leaves the reader intact')
 })
 
-test('summary queries: layout discovery restarts leave complete and retained readers independent', () => {
+test('summary queries: the layouts a solve comes upon are registered behind it in one batch, and a retained reader stays its own', () => {
   const options = { funcs: [], schemas: [['a']], brandOf: () => null, imports: new Map(), exported: () => false }
   const input = value => [';',
     ['const', ['=', 'a', ['{}', [':', 'a', lit(value)]]]],
@@ -330,28 +330,21 @@ test('summary queries: layout discovery restarts leave complete and retained rea
   is(refused.unnamedLayouts, plain.unnamedLayouts, 'a registry that adds nothing still gets complete facts')
   let retained
   for (const value of [1, 1, 'changed', 1]) {
-    const schemas = [['a']], restarts = []
-    let summary
-    do summary = summarize(input(value), { ...options, schemas, registerLayouts: layouts => {
-      const fresh = layouts.filter(names => !schemas.some(prior => prior.join() === names.join()))
-      schemas.push(...fresh)
-      if (fresh.length) restarts.push(fresh)
-      return fresh.length > 0
-    } })
-    while (summary === null)
-    is(restarts, [[['a', 'b'], ['a', 'b', 'c']]], 'nested spreads register their transitive layouts in one batch')
-    is(summary.unnamedLayouts, [], 'the final reader has every discovered layout')
+    const schemas = [['a']], batches = []
+    const summary = summarize(input(value), { ...options, schemas, registerLayouts: layouts => { batches.push(layouts); schemas.push(...layouts); return true } })
+    is(batches, [[['a', 'b'], ['a', 'b', 'c']]], 'nested spreads register their transitive layouts in one batch')
+    is(summary.unnamedLayouts, [], 'the reader has every layout met')
     const expected = typeof value === 'number' ? K.NUMBER : K.STRING
     is(summary.at('').kindOfExpr(['.', 'c', 'a']), kind(expected), 'the nested copy keeps its source kind')
     retained ??= summary
-    is(retained.at('').kindOfExpr(['.', 'c', 'a']), kind(K.NUMBER), 'later restarts preserve earlier readers')
+    is(retained.at('').kindOfExpr(['.', 'c', 'a']), kind(K.NUMBER), 'later solves preserve earlier readers')
   }
   throws(() => summarize(input(1), { ...options, registerLayouts: () => { throw new Error('registry failure') } }), /registry failure/)
   is(summarize(null, options).unnamedLayouts, [], 'empty work after an error has no leaked discovery state')
   is(retained.at('').kindOfExpr(['.', 'c', 'a']), kind(K.NUMBER), 'an error preserves a retained reader')
 })
 
-test('summary queries: provisional spread layouts never become published schema identities', () => {
+test('summary queries: a layout a solve comes upon has the identity the registry gives it, or the solve is not published', () => {
   const brand = BRAND + 'LayoutDiscovery', decl = (name, value) => ['const', ['=', name, value]]
   const record = value => ['{}', [':', brand, lit(true)], [':', 'a', lit(value)]]
   const extend = (value, key) => ['{}', ['...', value], [':', key, lit(true)]]
@@ -367,32 +360,54 @@ test('summary queries: provisional spread layouts never become published schema 
     ['()', ['.', 'site0', 'method'], null]]
   let retained
   for (const value of [1, 1, 'changed', 1]) {
-    const schemas = [['a']], batches = [], ast = input(value)
-    const options = { funcs, schemas, classes, brandOf: sid => sid === 0 ? brand : null,
-      imports: new Map(), exported: () => false }
-    const discovery = summarize(ast, { ...options, registerLayouts: names => {
-      batches.push(names)
-      // Canonical ids 1..3 overlap private construction ids already minted
-      // for site1..site3. The discarded solve must not reinterpret either.
-      schemas.push(...names)
-      return true
-    } })
-    is(discovery, null, 'a solve containing provisional ids cannot publish a reader')
-    is(batches, [[['a', 'b'], ['a', 'b', 'c'], ['a', 'b', 'c', 'd']]], 'calls discover every transitive layout in one batch')
-    const summary = summarize(ast, options)
-    const known = summarize(ast, { ...options, schemas: [['a'], ['a', 'b'], ['a', 'b', 'c'], ['a', 'b', 'c', 'd']] })
-    is(summary.at('').sidOf('result'), 3, 'published identity uses the registry, not construction ids')
-    is(summary.kindOfExpr(['.', 'result', 'a']), kind(typeof value === 'number' ? K.NUMBER : K.STRING), 'field payload survives the restart')
-    is(summary.kindOfExpr('result'), known.kindOfExpr('result'), 'canonical solve matches explicit registered layouts')
-    is(summary.classCallee('result', 'method'), null, 'a spread does not inherit its source brand')
-    is(summary.classCallee('site5', 'method'), 'method', 'same-layout construction sites keep their original brand')
-    is(summary.kindOfExpr(['.', 'result', 'd']), kind(K.BOOL), 'deepest copy retains its own field')
-    retained ??= summary
-    is(retained.kindOfExpr(['.', 'result', 'a']), kind(K.NUMBER), 'A/A/B/A keeps the first completed reader')
+    const ast = input(value), layouts = [['a', 'b'], ['a', 'b', 'c'], ['a', 'b', 'c', 'd']]
+    // Ids 1..3 lie among those of the sites site1..site3 but for the room between: neither may be read as the other.
+    for (const [order, id] of [[names => names, 3], [names => names.toReversed(), 1]]) {
+      const schemas = [['a']], batches = []
+      const options = { funcs, schemas, classes, brandOf: sid => sid === 0 ? brand : null, imports: new Map(), exported: () => false }
+      const ask = () => summarize(ast, { ...options, registerLayouts: names => { batches.push(names); schemas.push(...order(names)); return true } })
+      const first = ask()
+      is(first === null, id !== 3, 'a solve stands where the registry numbers its layouts as it did')
+      is(batches, [layouts], 'calls come upon every transitive layout in one batch')
+      const summary = first ?? ask(), known = summarize(ast, { ...options, schemas: [['a'], ...order(layouts)] })
+      is(batches.length, 1, 'a solve behind the registration comes upon none')
+      is(summary.at('').sidOf('result'), id, 'an identity is the registry\'s, not a construction\'s')
+      is(summary.kindOfExpr(['.', 'result', 'a']), kind(typeof value === 'number' ? K.NUMBER : K.STRING), 'a field keeps its value\'s kind')
+      is(summary.kindOfExpr('result'), known.kindOfExpr('result'), 'the solve matches one that knew the layouts')
+      is(summary.classCallee('result', 'method'), null, 'a spread does not inherit its source brand')
+      is(summary.classCallee('site5', 'method'), 'method', 'same-layout construction sites keep their original brand')
+      is(summary.kindOfExpr(['.', 'result', 'd']), kind(K.BOOL), 'deepest copy retains its own field')
+      retained ??= summary
+      is(retained.kindOfExpr(['.', 'result', 'a']), kind(K.NUMBER), 'A/A/B/A keeps the first completed reader')
+    }
   }
 })
 
-test('summary queries: provisional discovery terminates cycles and declines to conservative facts', () => {
+test('summary queries: a solve that comes upon more layouts than it has room for names them all, and the next one stands', () => {
+  const depth = 300, decl = (name, value) => ['const', ['=', name, value]]
+  const input = [';', decl('o0', ['{}', [':', 'a', lit('x')]]),
+    ...Array.from({ length: depth }, (_, i) => decl('o' + (i + 1), ['{}', ['...', 'o' + i], [':', 'p' + i, lit(i)]]))]
+  const schemas = [['a']], batches = []
+  const ask = () => summarize(input, { funcs: [], schemas, brandOf: () => null, imports: new Map(), exported: () => false,
+    registerLayouts: names => { batches.push(names.length); schemas.push(...names); return true } })
+  is(ask(), null, 'a solve past its room is no reader')
+  const summary = ask(), q = summary.at('')
+  is(batches, [depth], 'the first solve names every layout of the chain')
+  is([1, 255, 256, 257, depth].map(i => q.sidOf('o' + i)), [1, 255, 256, 257, depth])
+  is([q.kindOfExpr(['.', 'o' + depth, 'a']), q.kindOfExpr(['.', 'o' + depth, 'p256'])], [kind(K.STRING), kind(K.NUMBER)])
+})
+
+test('summary queries: a literal without names has the registry\'s layout of none, never one the solve keeps room for', () => {
+  const decl = (name, value) => ['const', ['=', name, value]]
+  const input = [';', decl('e', ['{}']), decl('o', ['{}', [':', 'a', lit(1)]]), decl('more', ['{}', ['...', 'o'], [':', 'b', lit(2)]])]
+  for (const schemas of [[['a'], []], [[], ['a']]]) {
+    const at = schemas.findIndex(names => names.length === 0)
+    const summary = summarize(input, { funcs: [], schemas, brandOf: () => null, imports: new Map(), exported: () => false, registerLayouts: names => { schemas.push(...names); return true } })
+    is([summary.at('').sidOf('e'), summary.at('').sidOf('o'), summary.at('').sidOf('more')], [at, 1 - at, 2])
+  }
+})
+
+test('summary queries: layouts met in a cycle of calls are finite, and a registry that declines them leaves conservative facts', () => {
   const decl = (name, value) => ['const', ['=', name, value]]
   const extend = value => ['{}', ['...', value], [':', 'b', lit(2)]]
   const funcs = [
@@ -406,13 +421,13 @@ test('summary queries: provisional discovery terminates cycles and declines to c
   const batches = [], conservative = summarize(input, options)
   const refused = summarize(input, { ...options, registerLayouts: names => { batches.push(names); return false } })
   is(batches, [[['a', 'b']]], 'a recursive spread adds each finite layout once')
-  is(refused.unnamedLayouts, conservative.unnamedLayouts, 'callback refusal returns the ordinary conservative discovery list')
-  is(refused.kindOfExpr('out'), conservative.kindOfExpr('out'), 'callback refusal cannot retain a provisional result kind')
+  is(refused.unnamedLayouts, conservative.unnamedLayouts, 'a refusal returns the ordinary list of unnamed layouts')
+  is(refused.kindOfExpr('out'), conservative.kindOfExpr('out'), 'a refusal keeps no kind of a layout met')
   is(refused.resultOf('unseeded'), conservative.resultOf('unseeded'), 'an ungrounded recursive spread stays unresolved')
   const schemas = [['a']]
-  is(summarize(input, { ...options, schemas, registerLayouts: names => { schemas.push(...names); return true } }), null)
-  const settled = summarize(input, { ...options, schemas })
-  is(settled.at('').sidOf('out'), 1, 'the seeded cycle settles under its canonical id')
+  const settled = summarize(input, { ...options, schemas, registerLayouts: names => { schemas.push(...names); return true } })
+  is(settled.at('').sidOf('out'), 1, 'the seeded cycle settles under the registry\'s id')
+  is(settled.kindOfExpr('out'), summarize(input, { ...options, schemas }).kindOfExpr('out'), 'as a solve that knew the layout')
   is(settled.kindOfExpr(['.', 'out', 'a']), kind(K.NUMBER), 'the recursive result preserves its original numeric field')
   const partialSchemas = [['a']], layered = [';', ...input.slice(1), decl('next', ['{}', ['...', 'out'], [':', 'c', lit(true)]])]
   const partial = summarize(layered, { ...options, schemas: partialSchemas, registerLayouts: names => {
@@ -420,12 +435,12 @@ test('summary queries: provisional discovery terminates cycles and declines to c
     return false
   } })
   const afterPartial = summarize(layered, { ...options, schemas: partialSchemas })
-  is(partial.at('').sidOf('out'), 1, 'even a declining registry may only publish its canonical registered ids')
-  is(partial.kindOfExpr('next'), afterPartial.kindOfExpr('next'), 'partially registered names cannot preserve later provisional ids')
+  is(partial.at('').sidOf('out'), 1, 'a registry that took one layout and declined has that one alone')
+  is(partial.kindOfExpr('next'), afterPartial.kindOfExpr('next'), 'the layouts it did not take have no ids')
   is(partial.unnamedLayouts, [['a', 'b', 'c']], 'partial refusal reports only the remaining conservative layout')
   const open = [';', ...input.slice(1), decl('unknown', extend('foreign'))]
   const unknown = summarize(open, { ...options, schemas })
-  is(unknown.at('').sidOf('unknown'), null, 'an unknown source cannot acquire a fixed provisional layout')
+  is(unknown.at('').sidOf('unknown'), null, 'an unknown source has no layout')
   is(unknown.unnamedLayouts, [], 'unknown keys do not become a guessed registry shape')
   throws(() => summarize(input, { ...options, registerLayouts: () => { throw new Error('stop discovery') } }), /stop discovery/)
   is(summarize(input, { ...options, schemas }).kindOfExpr('out'), settled.kindOfExpr('out'), 'failed discovery cannot contaminate the next solve')
