@@ -39,8 +39,7 @@ import { T, MUTATE_OPS } from '../ast.js'
 import { MAP_METHODS, SET_METHODS } from '../summary/kind.js'
 import { defineValueExports, definer, prep, prepareText } from './handlers.js'
 import { openPrepState, prepState } from './state.js'
-import { splitReassigned } from './split-bindings.js'
-import { splitLives } from './split-lives.js'
+import { splitClosures, splitNames } from './split-lives.js'
 import { settleModules } from './module-eval.js'
 import { settleHostFunctions } from './host-functions.js'
 
@@ -287,8 +286,10 @@ export default function prepare(node) {
   }
 
   // Last: every scan above reads the bindings as the source wrote them.
-  if (ctx.transform.optimize?.splitBindings !== false)
-    for (const f of ctx.funcs.list) if (f.body && !f.raw) { f.body = splitLives(f); f.body = splitReassigned(f) }
+  if (ctx.transform.optimize?.splitBindings !== false) {
+    for (const body of [ast, ...ctx.module.moduleInits ?? []]) splitClosures(body)
+    for (const f of ctx.funcs.list) if (f.body && !f.raw) splitNames(f)
+  }
 
   ctx.transform.jzify?.settle?.()
   return ast

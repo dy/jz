@@ -10,8 +10,6 @@
   "kernel/ring12/p=(p+1)%M (canonical)/2": {"ops":20480},
   "kernel/ring12/if(++p>=M)p-=M/2": {"ops":8192},
   "kernel/ring12/step first, use old q/2": {"ops":28672},
-  "kernel/callback/map, a parameter written/2": {"ops":3584},
-  "kernel/callback/map, a parameter written/speed": {"ops":3072},
   "kernel/callback/map, the array by its parameter/2": {"ops":1024},
   "kernel/callback/map, the array by its parameter/speed": {"ops":1024},
   "kernel/callbackSum/forEach/2": {"ops":5120},

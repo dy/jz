@@ -26,8 +26,8 @@
  *
  * @module prepare/split-lives
  */
-import { T, MUTATE_OPS, noted, copyNode, isBlockBody } from '../ast.js'
-import { census, rename } from './split-bindings.js'
+import { T, MUTATE_OPS, noted, copyNode, isBlockBody, extractParams, classifyParam, PARAM_KIND, PARAM_NAME, PARAM_DEFAULT, PARAM_PATTERN } from '../ast.js'
+import { census, rename, splitReassigned } from './split-bindings.js'
 
 const isArr = Array.isArray
 const WORD = 31          // names a walk carries, a bit each
@@ -146,7 +146,7 @@ const livePast = (body, bits) => {
 }
 
 /** The body of `fn` with each value of a name that is apart from the name's others a binding of its own; the body itself where none is. */
-export const splitLives = (fn) => {
+const splitLives = (fn) => {
   const body = fn.body
   if (!isBlockBody(body) || !isArr(body[1])) return body
   // The names a nested list or a `for` assigns whole, and how many values each takes.
@@ -215,4 +215,31 @@ export const splitLives = (fn) => {
     return out
   }
   return walk(body, body)
+}
+
+/** `fn` with its names split both ways, by their lives and by its own list, the closures in it first. */
+export const splitNames = (fn) => {
+  splitClosures(fn.body)
+  fn.body = splitLives(fn)
+  fn.body = splitReassigned(fn)
+}
+/**
+ * The closures of `node` split in place as a function is: a closure's own list runs once a call, top to bottom, and what
+ * a closure inside it names is a cell (`(p) => { p |= 0; … }` in a table of handlers: a word from there on, whatever the
+ * table's callers pass).
+ */
+export const splitClosures = (node) => {
+  if (!isArr(node) || node[0] === 'str') return
+  if (node[0] !== '=>') { for (let i = 1; i < node.length; i++) splitClosures(node[i]); return }
+  const params = [], defaults = []
+  let rest = null
+  for (const p of extractParams(node[1])) {
+    const c = classifyParam(p)
+    if (c[PARAM_KIND] === 'rest') rest = c[PARAM_NAME]
+    if (typeof c[PARAM_NAME] === 'string') params.push({ name: c[PARAM_NAME] })
+    for (const d of [c[PARAM_DEFAULT], c[PARAM_PATTERN]]) if (d != null) { defaults.push(d); splitClosures(d) }
+  }
+  const fn = { body: node[2], sig: { params }, defaults, rest }
+  splitNames(fn)
+  node[2] = fn.body
 }
