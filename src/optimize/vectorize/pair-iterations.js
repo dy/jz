@@ -21,20 +21,22 @@ import { traps } from '../op-sets.js'
  * not started. Here two adjacent items run as lanes A (pixel qx) and B (qx+1):
  * A's work up to its inner loop, B's, then one loop stepping whichever lanes are
  * still running, then A's work after the loop, then B's. The two chains overlap
- * in the core. No lift took the loop (the lanes come first): its body branches,
- * calls, or exits in ways lanes of a vector cannot.
+ * in the core.
+ *
+ * It stands beside the superword rule for the one fact it reads and no lift does:
+ * that the inner loop ends on a test of the recurrence it carries (`floatExit`). Its
+ * trips are the data's, another count for each item, and a step of it branches,
+ * calls or exits in ways the lanes of a vector cannot; what it gains is the wait.
  *
  * Every lane runs its own statements in its own order, so each value is the one
- * the loop as written computes. What moves is one lane's work against the
- * other's, which is unobservable when the items are independent:
- *   • no local the body writes carries a value from one item to the next (each
- *     read follows a write in the same item) or is read after the loop;
- *   • the body calls only pure helpers, writes no global, and stores only after
- *     its inner loop, through a base no load of the body reads (two names for one
- *     array answer at the strip, alias.js gateStrips);
- *   • nothing in it traps but what the loop as written would trap on alike (no
- *     division by a variable, no trapping truncation), and it branches only to
- *     labels of its own.
+ * the loop as written computes. What moves is one lane's work against the other's,
+ * site by site as in any strip of two, and the one legality answers for it
+ * (legality.js: each local the body writes its item's own, no two items at one
+ * place in another order, two names for one array told apart at the strip). What
+ * it cannot see is asked here: the inner loops run step beside step, so none
+ * stores; the body calls only pure helpers and writes no global; nothing in it
+ * traps (an item's trap would come ahead of the other's stores); and it branches
+ * only to labels of its own.
  * Lane B reads the pixel counters one ahead and writes locals of its own; an odd
  * last item runs the loop as written, which follows.
  */
@@ -42,7 +44,6 @@ import { traps } from '../op-sets.js'
 const NO_PAIR_OPS = new Set(['return', 'return_call', 'return_call_indirect', 'unreachable', 'throw', 'throw_ref', 'try_table', 'try', 'call_indirect', 'call_ref',
   'br_table', 'global.set', 'memory.grow', 'memory.fill', 'memory.copy', 'memory.init', 'data.drop'])
 const isStore = (op) => typeof op === 'string' && /^(i32|i64|f32|f64|v128)\.store/.test(op)
-const isLoad = (op) => typeof op === 'string' && /^(i32|i64|f32|f64|v128)\.load/.test(op)
 const isLabel = (s) => typeof s === 'string' && s[0] === '$'
 const MAX_NODES = 12000
 
@@ -97,59 +98,6 @@ function findInner(obody) {
   return search(obody, [])
 }
 
-// Whether every read of a local the body writes follows a write of it in the same
-// item, on every path; `W` the body's written locals. Branch exits carry what is
-// assigned where they leave; an unreachable point (after `br`) assigns everything.
-function itemPrivate(obody, W) {
-  const ALL = null
-  const meet = (a, b) => a === ALL ? b : b === ALL ? a : new Set([...a].filter(x => b.has(x)))
-  const copy = (d) => d === ALL ? ALL : new Set(d)
-  const exits = new Map()
-  let ok = true
-  const leave = (label, d) => { if (exits.has(label)) exits.set(label, meet(exits.get(label), copy(d))) }
-  const seq = (list, from, d) => { for (let i = from; i < list.length && ok; i++) d = walk(list[i], d); return d }
-  const walk = (n, d) => {
-    if (!ok || !isArr(n)) return d
-    const op = n[0]
-    if (op === 'local.get') { if (W.has(n[1]) && d !== ALL && !d.has(n[1])) ok = false; return d }
-    if (op === 'local.set' || op === 'local.tee') { d = seq(n, 2, d); if (d !== ALL) d.add(n[1]); return d }
-    if (op === 'if') {
-      const label = isLabel(n[1]) ? n[1] : null
-      let i = 1
-      while (isLabel(n[i]) || (isArr(n[i]) && (n[i][0] === 'result' || n[i][0] === 'param'))) i++
-      d = walk(n[i], d)
-      if (label) exits.set(label, ALL)
-      const arm = (a) => isArr(a) && (a[0] === 'then' || a[0] === 'else') ? seq(a, 1, copy(d)) : copy(d)
-      let end = meet(arm(n[i + 1]), arm(n[i + 2]))
-      if (label) { end = meet(end, exits.get(label)); exits.delete(label) }
-      return end
-    }
-    if (op === 'block' || op === 'loop') {
-      const label = isLabel(n[1]) ? n[1] : null
-      if (op === 'block' && label) exits.set(label, ALL)
-      let end = seq(n, 1, copy(d))
-      if (op === 'block' && label) { end = meet(end, exits.get(label)); exits.delete(label) }
-      return end
-    }
-    if (op === 'br') { leave(n[1], d); return ALL }
-    if (op === 'br_if') { d = seq(n, 2, d); leave(n[1], d); return d }
-    return seq(n, 1, d)
-  }
-  seq(obody, 0, new Set())
-  return ok
-}
-
-// The base locals a store's address names, past single-definition copies.
-function rootsOf(expr, defs, out, depth = 0) {
-  walkAst(expr, { enter: n => {
-    if (n[0] !== 'local.get' && n[0] !== 'global.get') return
-    const d = n[0] === 'local.get' ? defs.get(n[1]) : null
-    if (d && depth < 8) rootsOf(d, defs, out, depth + 1)
-    else out.add(n[0] + ' ' + n[1])
-  } })
-  return out
-}
-
 // An item to the next: a counter of either type, one up.
 const next = (s) => s.by === 1 && (s.op === 'i32.add' || s.op === 'f64.add')
 
@@ -184,10 +132,9 @@ const ahead = (pivType, n) => !isArr(n) ? n : n[0] === 'local.get' && pivType.ha
   ? [pivType.get(n[1]) + '.add', n, [pivType.get(n[1]) + '.const', 1]] : n.map(c => ahead(pivType, c))
 
 /**
- * The paired loop for the loop over items `node`, matched as `op` (itemsOf), or null. `outsideReads` answers which
- * locals the function reads past the loop (liveness.js).
+ * The paired loop for the loop over items `node`, matched as `op` (itemsOf), or null: a lift for the one legality to hold.
  */
-export function tryPairIterations(node, fnLocals, freshIdRef, op, outsideReads, enabled) {
+export function tryPairIterations(node, fnLocals, freshIdRef, op, enabled) {
   if (!enabled || !op) return null
   const { obody, pixelIVs, pivType, preamble, oExit, widthBound } = op
   let size = 0
@@ -198,26 +145,22 @@ export function tryPairIterations(node, fnLocals, freshIdRef, op, outsideReads, 
   const B = inner.block, bLabel = B[1], loop = B[B.length - 1], cLabel = loop[1]
   const X = B.slice(2, B.length - 1), Y = loop.slice(2)
 
-  // ---- what makes the lanes independent ----
-  const W = new Set(), labels = new Set(), defsCount = new Map(), defs = new Map()
+  // ---- what the lanes may run ----
+  const W = new Set(), labels = new Set(), branchTargets = []
   let bad = false
-  const branchTargets = []
   for (const s of obody) walkAst(s, { enter: n => {
     if (bad) return false
     const o = n[0]
-    if (NO_PAIR_OPS.has(o)) { bad = true; return false }
-    if (o === 'call') { if (!mathKernel(n[1])) { bad = true; return false } }
-    if (traps(n)) { bad = true; return false }
-    if ((o === 'local.set' || o === 'local.tee') && typeof n[1] === 'string') {
-      W.add(n[1]); defsCount.set(n[1], (defsCount.get(n[1]) || 0) + 1); defs.set(n[1], n[2])
-    }
+    if (NO_PAIR_OPS.has(o) || o === 'call' && !mathKernel(n[1]) || traps(n)) { bad = true; return false }
+    if ((o === 'local.set' || o === 'local.tee') && typeof n[1] === 'string') W.add(n[1])
     if ((o === 'block' || o === 'loop' || o === 'if') && isLabel(n[1])) labels.add(n[1])
     if (o === 'br' || o === 'br_if') branchTargets.push(n[1])
   } })
+  // (the two inner loops run step by step: a store in them would meet the other item's reads at every distance)
+  walkAst(loop, { enter: n => { if (isStore(n[0])) bad = true } })
   if (bad) return null
   for (const t of branchTargets) if (!labels.has(t)) return null
-  for (const p of pixelIVs) if (W.has(p.name)) return null
-  for (const x of W) if (outsideReads.has(x) || !fnLocals.has(x)) return null
+  for (const x of W) if (!fnLocals.has(x)) return null
   // a label inside the inner block named like its own two would capture their branches
   let shadow = false
   for (const s of [...X, ...Y]) walkAst(s, { enter: n => { if ((n[0] === 'block' || n[0] === 'loop' || n[0] === 'if') && (n[1] === bLabel || n[1] === cLabel)) shadow = true } })
@@ -272,34 +215,6 @@ export function tryPairIterations(node, fnLocals, freshIdRef, op, outsideReads, 
     else if (n[0] === 'if') { const c = condAt(n); if (readsTainted(n[c]) && n.slice(c + 1).some(branchesOut)) floatExit = true }
   } })
   if (!floatExit) return null
-  if (!itemPrivate(obody, W)) return null
-
-  // stores: only after the inner loop, through bases no load reads
-  for (const [name, c] of defsCount) if (c !== 1) defs.delete(name)
-  for (const s of preamble) if (isArr(s) && s[0] === 'local.set' && typeof s[1] === 'string' && !defs.has(s[1]) && !W.has(s[1])) defs.set(s[1], s[2])
-  const storeRoots = new Set(), loadRoots = new Set()
-  let storeEarly = false
-  const scanMem = (s, early) => walkAst(s, { enter: n => {
-    if (isStore(n[0])) { if (early) storeEarly = true; rootsOf(n[n.length - 2], defs, storeRoots) }
-    else if (isLoad(n[0])) rootsOf(n[n.length - 1], defs, loadRoots)
-  } })
-  for (const step of inner.path) {
-    step.list.forEach((s, i) => {
-      if (i < step.idx) scanMem(s, true)
-      else if (i > step.idx) scanMem(s, false)
-    })
-    if (step.arm === 'then' && step.parts.els) scanMem(step.parts.els, true)
-    if (step.arm === 'else') scanMem(step.parts.then, true)
-    if (step.arm) scanMem(step.parts.cond, true)
-  }
-  for (const s of [...X, ...Y]) scanMem(s, true)
-  if (storeEarly) return null
-  for (const p of pixelIVs) { storeRoots.delete('local.get ' + p.name); loadRoots.delete('local.get ' + p.name) }
-  for (const r of storeRoots) {
-    if (loadRoots.has(r)) return null
-    const name = r.slice(r.indexOf(' ') + 1)
-    if (W.has(name)) return null
-  }
 
   // ---- the lanes ----
   const id = freshIdRef.next++

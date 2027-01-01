@@ -4670,10 +4670,44 @@ test('paired items - declines where one item could see another', () => {
   ok(!paired(pairKern().replace('let v = 0.0', 'let v = 0.0; acc = acc * 0.5 + 1.0').replace('let out =', 'let acc = 0.0\n  let out =')), 'module-global write')
   // a stateful call
   ok(!paired(pairKern().replace('glow += Math.sin(nx * 3.0 + ny)', 'glow += Math.random()')), 'Math.random')
-  // a read of the array the body stores into
-  ok(!paired(pairKern().replace('let v = 0.0', 'let v = out[j] * 0.0')), 'reads the stored array')
-  // a store ahead of the inner loop
-  ok(!paired(pairKern().replace('let v = 0.0', 'let v = 0.0; out[j] = 1')), 'store before the loop')
+  // a store in the inner loop: the two items' steps alternate
+  ok(!paired(pairKern().replace('let v = 0.0', 'let v = 0.0, e = 0').replace('glow +=', 'out[j] = e; e++; glow +=')), 'store in the loop')
+})
+
+test('paired items - reads and stores of one array at any distance, ahead of the inner loop and after it', () => {
+  // (the one legality's to say, as of any strip of two: an element of the item's own pairs, one the item before stores does not)
+  const src = (read, early, late) => `const N = 40
+    let a = new Float64Array(N + 8)
+    export let f = (n) => {
+      for (let i = 0; i < a.length; i++) a[i] = i % 5 * 0.3
+      for (let i = 4; i < n + 4; i++) {
+        ${early == null ? '' : `a[i + ${early}] = i * 0.25`}
+        let x = a[i + ${read}] + 0.1, v = 0, k = 0
+        if (x < 1.2) {
+          while (k < 40) {
+            let y = x * 1.5 - 0.2
+            if (y * x < 0.3) { v += Math.sin(y * 3.0); if (v > 3.0) break }
+            if (y > 30) break
+            x = y; k++
+          }
+          v += k
+        }
+        a[i + ${late}] = x * 0.01 + v
+      }
+      let h = 0
+      for (let i = 0; i < a.length; i++) h = h * 1.25 % 1009 + a[i]
+      return h
+    }`
+  const pairs = (...at) => paired(src(...at))
+  ok(pairs(0, null, 0), 'its own element')
+  ok(pairs(2, null, 2), 'and one beside, its own again')
+  ok(pairs(0, 0, 0), 'stored ahead of the loop as well')
+  ok(!pairs(-1, null, 0), 'the element the item before stored')
+  ok(!pairs(0, null, 1), 'or stores ahead')
+  for (const read of [-1, 0, 1]) for (const early of [null, 1]) for (const late of [0, 1]) {
+    const text = src(read, early, late), want = oracle(text).f, got = run(text, PAIR_ON).f
+    for (const n of [0, 1, 2, 5, 40]) is(got(n), want(n), `read ${read}, stores ${early} and ${late}, ${n} items`)
+  }
 })
 
 test('paired items - a loop in a condition is no inner loop; one in an else arm is', () => {

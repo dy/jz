@@ -384,7 +384,7 @@ export function vectorizeLaneLocal(fn, opts = {}) {
       // Strips that ask which passes act, the loop as written beside them (idle.js): they lift no pass's work, so they
       // are asked where no lowering lifts the loop. They keep the order of every access.
       const op = r && !r.nest ? null : itemsOf(desc)
-      let paired = !op || inner.length ? null : tryPairIterations(node, fnLocals, freshIdRef, op, outsideReads, pairIterations)
+      let paired = !op || inner.length ? null : tryPairIterations(node, fnLocals, freshIdRef, op, pairIterations)
       if (paired && r && r.cost <= paired.cost) paired = null
       paired &&= legal(paired, node, outsideReads, env)
       if (paired) r = null
