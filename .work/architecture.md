@@ -13057,6 +13057,33 @@ One commit on `161ed9ea9`, `dcbec60f9` (src/compile/emit/dispatch.js; test/boole
 
 Checks: landing check 53120436940, six of six.
 
+## The solver landing: a round of the summary walks the functions whose facts have moved (Friday 1 January 2027)
+
+Three commits on `48e07c396`, up to `5ebdaf3e8` (src/summary/index.js, a comment of src/compile/index.js; test/summary.js, test/summary-queries.js).
+
+**What stood there.** The summary is a least fixpoint over the whole program, asked for anew after each rewriting of the plan: 23 times for a bundle of one megabyte. Every round walked every function until one round moved nothing, and most walks found what they had found before. A layout a spread makes, known only once its sources are, ended the solve and began it again.
+
+**The rule.** What a walk reads is noted where it reads it, with the count of the moves made by then; a fact that moves takes the next count; a round walks the scopes that read one moved since. The marks say which walks to leave out and nothing else: a fixpoint is closed, as before, by a round of every scope that moves no fact, so a mark forgotten costs a round and never a fact. Armed, a move in that round throws, and its stack is the path to the fact: the whole core armed is the test of the marks, and it named every one that was missing. Layouts met by the walks take ids kept for them behind the registry's, and the solve stands.
+
+**What it gives.** Over a bundle of one megabyte, parsed and planned at the default level: 21 solves for 23, 503,064 walks of a function for 1,683,155, 1,222.5 G instructions for 1,730.0 G (0.707), and of the 27 whole rounds none moved a fact. A whole compile at level 2 takes 0.980 of the instructions for jessie, 0.995 for watr, 0.970 for webaudio.
+
+**What it costs.** 200 lines more in src/summary/index.js (571 in, 371 out), against the plan's rule: a read and a move are said where they happen, in place of a loop over everything. The marks are words, for the hosted compiler frees nothing within a solve: an empty program's solve takes 101,464 bytes there for 114,736, one of 256 small functions 3.30 MB for 2.93 (the bound is 3.54). Two drafts passed that bound and were sent back by the job that builds the compiler with itself; it is asked of every change of the solver now.
+
+**How it was asked.** The 115 bench programs compile to the same bytes and execute the same operators (run 53181322874). What the first summary says of every reached function's parameters and result and of every layout's slots is the same in jessie, watr, webaudio and the bundle. 26,880 programs over layouts only the walks meet, lost to them, read, stored to, listed and deleted under keys of the run: none answers otherwise than Node at level 0, nor do the 3,360 of them asked at level 2 (run 53182481108).
+
+**Left.** An arm is walked before the test that guards it admits it: five of the 21 solves do nothing but fold such tests (conditional constant propagation, Wegman and Zadeck 1991, would fold them within one). A solve behind a sweep that only adds copies begins from nothing; the marks would let it go on from the facts that stand.
+
+Checks: landing 53166422150 six of six; self-compile 53166422152 thirteen of thirteen, `bootstrap` among them; test 53166422275 with `claims` alone red (one growth row of test/limits.js passed its bound in the first run of its slice, 6.4 of 6, and kept it in the second); test262 53166422278; every bench program compiled at size and at speed with the compiler's own checks on, and three grids of the solver's earlier faults (53177935390): two are clean, and of the third's 6,144 rows 48 are wrong, each the same on main before.
+
+### For phase 12: where the move of an array is written and read
+
+A block that grew, or whose front was taken, keeps the address of its new place in its length word (-8) and -1 in its capacity word (-4), so a fast access loads two words and tests both. With a length of 0 left where the block stood, and the address in the capacity word behind a set top bit, one load and one test would do: 0.90 to 0.93 of the time of a towers of Hanoi over objects, on six x64 CPUs, in a hand-made variant (run 52687590650). The rule is not built. Whoever builds it changes all of these at once:
+
+- **Written** by `relocateWat` and `__arr_shift` (module/array.js); for the tables, which share the readers, by the growth helpers and `__ord_full` of module/collection/ordered.js and by those of module/collection/upsert.js. Undone by a reset from the log of module/collection/durable.js.
+- **Read in helpers' text** by `followForwardingWat`, `arrBaseWat` and `ptrOffsetFwdWat` (layout.js), `__arr_prop` (module/array.js), `liveTable` (module/collection/upsert.js), `healValue` (module/collection/ordered.js), `__arr_ident_at` (module/collection/identity.js), module/core/reach.js, and `__gc_final`, `__gc_canon`, `__gc_mark`, `__gc_update`, `__gc_log_fwd`, `__gc_walk` and `__gc_move` (module/core/compact.js); the stubs' addresses are kept by module/core/stub-log.js.
+- **Read in emitted code** by src/ir/pointers.js (two places), src/compile/emit/call.js, `arrayFastRead` and `.pop` of module/array.js, the read of a `length` of no known kind in module/core.js, `tableOf` of module/collection.js, and looked for by shape in src/optimize/forward-hops.js and peephole.js.
+- **Read by the host** in interop.js: `forward`, and a property table's own loop beside it.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
