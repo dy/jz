@@ -15,7 +15,7 @@ import { HOST_GLOBALS } from '../../autoload.js'
 import { DBG_INVARIANTS, assertNamed, assertTold } from '../../debug.js'
 import print from 'watr/print'
 import { STR_HCACHE_BIT, HEAP, ARRAY_RAW } from '../../../layout.js'
-import { ASSIGN_OPS, COMPOUND_OPS, JOIN_OPS, MUTATE_OPS, REFS_THROUGH_ARROWS, T, collectAssignedNames, commaList, firstRefs, isBlockBody, isNullishLit, isReassigned, lazyWrite, onEveryPath, projectedElementInit, refsName, some, walkAst } from '../../ast.js'
+import { ASSIGN_OPS, COMPOUND_OPS, JOIN_OPS, MUTATE_OPS, REFS_THROUGH_ARROWS, T, collectAssignedNames, commaList, firstRefs, isBlockBody, isNullishLit, isReassigned, isSpread, lazyWrite, onEveryPath, projectedElementInit, refsName, siteArgs, some, walkAst } from '../../ast.js'
 import { PTR, ctx, err, inc, emitArity, setLinkDemand, here, firstLoc, placeCalls, NOWHERE } from '../../ctx.js'
 import {
   keyIndex, callWithArgs, bindingCarrierIR, FALSE_NAN, MAX_CLOSURE_ARITY, NULL_NAN, TRUE_NAN, UNDEF_NAN, WASM_OPS, bitsOf, boundValue, holdsBits, taggedBigint, asF64, asI32, asI64, asParamType, asPtrOffset, behind, block64, boolAtom, boolBoxIR, boolIdentityIR, boolTruthIR, carrierF64, numberCarrierIR, emitNum, extractF64Bits, flat, isBoundName, isGlobal, boxedAddr, boxedPtrTypeEq, isLit, isNullish, isPresentBigint, litVal, factsOf, forkBigint, passedOn, rawBigInt, returnsBits, sameFacts, mayYieldUndefOf, mkPtrIR, nullExpr, ptrOffsetIR, readI64, readVar, resolveValType, wideBig, wideLiteral, temp, tempI32, tempI64, toI32, toNumF64, toStrI64, truthyIR, typed, unboxBoolIR, undefExpr, valKindToPtr,
@@ -971,13 +971,9 @@ export function emitDecl(...inits) {
     if (ctx.func.sliceViews?.has(name) && !ctx.func.boxed.has(name) && !isGlobal(name)
         && Array.isArray(init) && init[0] === '()'
         && Array.isArray(init[1]) && init[1][0] === '.' && init[1][2] === 'slice') {
-      const recv = init[1][1]
-      const recvVt = valTypeOf(recv)
-      if (recvVt === VAL.STRING) {
-        const raw = init[2]
-        const sa = raw == null ? [] : Array.isArray(raw) && raw[0] === ',' ? raw.slice(1) : [raw]
-        viewInit = ctx.core.emit['.string:slice#view'](recv, sa[0], sa[1])
-      }
+      const recv = init[1][1], args = siteArgs(init)
+      // (the emitter takes the arguments one by one: a spread's count only the run tells)
+      if (valTypeOf(recv) === VAL.STRING && !args.some(isSpread)) viewInit = ctx.core.emit['.string:slice#view'](recv, ...args)
     }
 
     const isObjLit = Array.isArray(init) && init[0] === '{}'

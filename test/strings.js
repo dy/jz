@@ -892,6 +892,16 @@ test('String: charAt out of range → "" (not "\\x00")', () => {
   is(run(`export let f = () => "abc".charAt(0)`).f(), 'a')  // in-range still works
 })
 
+// A slice nothing keeps past its function borrows its parent's units (emit/dispatch.js emitDecl): it is the call it was.
+test('String: a slice a name holds takes every argument of its call', () => {
+  for (const args of ['1, 9, tick()', '...L', '...L, tick()', '1, ...L']) {
+    const src = `let n = 0
+      const L = [1, 9], tick = () => { n++; return 1 }
+      export const f = () => { const t = 'abcdefghij'.slice(${args}); return t.length + t[0] + (t === 'bcdefghi') + n }`
+    for (const optimize of levels(0, 2, 'size', 'speed')) is(run(src, { optimize }).f(), oracle(src).f(), `slice(${args}) at ${optimize}`)
+  }
+})
+
 test('String: at out of range → undefined (not "\\x00")', () => {
   ok(run(`export let f = () => "hi".at(5)`).f() === undefined, 'past end → undefined')
   ok(run(`export let f = () => "hi".at(-9)`).f() === undefined, 'negative past start → undefined')

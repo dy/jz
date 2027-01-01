@@ -118,6 +118,7 @@
 - A caught value, and the parameter of an arrow, around a body of one statement, are themselves when a builtin has their name: `catch (Symbol) { r = Symbol(5) }` made a symbol, `catch (Map) { r = Map(5) }` threw in a program with generators.
 - `next() instanceof Iterator` and `f() instanceof Promise` call the function once, and `null instanceof Iterator` is false: it threw.
 - A labelled `for…of` continued or left from an inner loop compiles in a program with a generator or an iterator of its own (`outer: for (const x of xs) for (const y of ys) { if (y > x) continue outer; … }`): it was refused.
+- Every argument of `const t = s.slice(a, b, f())` runs, and `const t = s.slice(...range)` compiles: where `s` is known to be a string and `t` is only read, the third was dropped and the spread refused.
 - A prototype handed on is the object it is: `Object.create(C.prototype)`, a decorator's or a mixin's target, `Object.assign(C.prototype, parts)`. It was an empty object, and what was stored on it was lost.
 - `const p = C.prototype; p.m = function () { … }` and a descriptor written out (`Object.defineProperty(C.prototype, 'k', { get() { … } })`) give the class its member; both were lost.
 - The last definition of a class's member is the member: a getter beside a method of its name trapped in a class of a function, and `static get v` ahead of `static v()` threw.
