@@ -288,8 +288,8 @@ let compiling = false
 const jzCompileInner = (code, opts = {}, jzify) => {
   if (compiling) throw new Error('jz: compile() called while a compilation is active; warnings are delivered after it returns, and a warning callback may compile then')
   compiling = true
-  const pool = threads()
-  try { return compilePipeline(code, opts, jzify, pool) }
+  let pool = null
+  try { pool = threads(); return compilePipeline(code, opts, jzify, pool) }
   catch (e) { if (reopens(e, opts)) dropWarnings(); throw e }
   finally { pool?.close(); compiling = false; flushWarnings() }
 }

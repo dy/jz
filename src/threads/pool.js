@@ -36,7 +36,8 @@ const sizeOf = (n) => { let c = 1; for (let i = 0; i < n.length; i++) if (isArr(
 
 /** How many threads this host gives a compile beside its own. */
 const count = () => {
-  const asked = node && process.env.JZ_THREADS
+  // (asked of the host each time: a page or a test may have taken `process` away since this file was read)
+  const asked = node && globalThis.process?.env?.JZ_THREADS
   return !node ? 0 : asked ? Math.max(0, asked | 0) : Math.min(MOST, node('node:os').availableParallelism() - 1)
 }
 
