@@ -1646,12 +1646,12 @@ test('i32 range-safety: f64-fed accumulator declared f64 in WAT (never i32-narro
   // Type-level proof the ambiguous binding never narrows: the accumulator local
   // is f64 and updated with f64.add — not i32.add.
   const wat = compile(`
-    export const sum = (step) => { let s = 0; for (let i = 0; i < 10; i++) s += step; return s }
+    export const sum = (step) => { let s = 0; for (let i = 0; i < 1000; i++) s += step; return s }
   `, { wat: true, optimize: { watr: false } })
   const body = wat.match(/\(func \$sum[\s\S]*?^  \)/m)[0]
   ok(/\(local \$s f64\)/.test(body), 'f64-fed accumulator must stay f64')
   ok(/local\.set \$s\s*\(f64\.add/.test(body), 'accumulation into $s must use f64.add')
-  ok(/\(local \$i i32\)/.test(body), 'the i32-bounded counter still narrows independently')
+  ok(/\(i32\.add\s*\(local\.get \$[^ )]+\)\s*\(i32\.const 1\)\)/.test(body), 'the i32-bounded counter still narrows independently')
 })
 
 // integer-global inference

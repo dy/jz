@@ -595,10 +595,10 @@ test('Map/Set: a probe keyed by a walked key takes its stored hash', () => {
     for (const n of [0, 5, 300]) for (const name of ['inter', 'short', 'nums', 'mapKeys', 'walking', 'rebound', 'objects']) is(e[name](n), js[name](n), `${name}(${n}), O${optimize}`)
   }
   // (the probe's call, or its body where watr's single-caller inliner spliced it at its one
-  // call: its hash parameter, `hk`, then set from the stored hash)
+  // call: its hash parameter, `hk`, or the local it is read into, then set from the stored hash)
   const stored = (body) => {
-    const f = funcWat(compile(`export let f = (n) => { ${body} }`, { optimize: 'speed', wat: true }), 'f')
-    return /call \$__set_has_h\b[^]{0,240}?cch\d|local\.set \$__inl\d+_hk \(local\.get \$\S*cch\d/.test(f)
+    const f = funcWat(compile(`export let f = (n) => { ${body} }`, { optimize: { level: 'speed', coalesceLocals: false }, wat: true }), 'f')
+    return /call \$__set_has_h\b[^]{0,240}?cch\d|local\.set \$__inl\d+_hk? \(local\.get \$\S*cch\d/.test(f)
   }
   ok(stored(`const a = new Set(), b = new Set(); for (let i = 0; i < n; i++) { a.add('w' + i); b.add('v' + i) } let c = 0; for (const w of a) if (b.has(w)) c++; return c`), 'a walked string key: the stored hash')
   ok(!stored(`const a = new Set(), b = new Set(); for (let i = 0; i < n; i++) { const o = { i }; a.add(o); if (i % 2) b.add(o) } let c = 0; for (const o of a) if (b.has(o)) c++; return c`), 'a walked object key hashes anew')
@@ -4588,7 +4588,7 @@ test('object read via a parameter: a method call asks for an own member where th
   const provenBody = extractBody(String(compile(provenSrc, { optimize: false, wat: true })))
   const unprovenWat = String(compile(unprovenSrc, { optimize: false, wat: true })), unprovenBody = extractBody(unprovenWat)
   ok(!ASKS.test(provenBody), 'O0: a call-site-proven (paramReps) string param keeps direct STRING dispatch — no shadow probe inserted')
-  ok(/ccbase/.test(provenBody), 'O0: the proven param still reaches the SSO/heap charCodeAt fast decoder')
+  ok(/i32\.load16_u/.test(provenBody), 'O0: the proven param still reaches the SSO/heap charCodeAt fast decoder: a unit read where it lies')
   const [asked] = /__apart\d+_charCodeAt/.exec(unprovenBody), unprovenAsks = funcWat(unprovenWat, asked)
   ok(!ASKS.test(unprovenAsks.slice(8 + asked.length)) && /__throw_not_callable/.test(unprovenAsks), 'O0: a param of any kind asks whether it is a string, and for no own member: the program gives none that name')
   ok(ASKS.test(extractBody(String(compile(ownSrc, { optimize: false, wat: true })))), 'O0: a param an array with its own `charCodeAt` reaches gets the own-property shadow probe')

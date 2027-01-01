@@ -1300,7 +1300,8 @@ test('interval proof: typed-store assignment values retain the original magnitud
 // A checked element read yields undefined (or, consumed by arithmetic, NaN) on
 // its miss arm; the count of those arms is the count of checked reads (loop
 // rotation copies a loop test's read).
-const missArms = (wat) => (wat.match(/\(else \(f64\.const nan\b/g) || []).length
+// (the value, or its bits where the local that takes it holds them)
+const missArms = (wat) => (wat.match(/\(else \((f64\.const nan\b|i64\.const 0x7ff8)/gi) || []).length
 // (a miss arm is read by its NaN literal, kept inline: the speed tier pools float literals otherwise)
 const NO_GUARDS = { level: 'speed', sentinelGuards: false, poolFloats: false }
 

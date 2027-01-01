@@ -12,8 +12,8 @@ const check = (src, args, name) => {
 }
 // The conversions of a local to a number: select(NaN, x, x is undefined). In the
 // swap fixture the temp `tr` is the only local that converts (its slot may carry
-// another name once locals are coalesced).
-const conversions = text => (text.match(/\(select\s*\(f64\.const nan\)\s*\(local\.get \$[^\s()]*\)/g) || []).length
+// another name once locals are coalesced, and hold its bits).
+const conversions = text => (text.match(/\(select\s*\(f64\.const nan\)\s*(\(f64\.reinterpret_i64\s*)?\(local\.get \$[^\s()]*\)/g) || []).length
 
 test('numeric conversion: a parameter fed by numeric elements retains only the undefined arm', () => {
   const src = `function calc(x) { return [x, x - 1] }

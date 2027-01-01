@@ -157,7 +157,8 @@ test('forward hops: a receiver asks once between calls that may move its block',
   const isHop = n => n[0] === 'if' && Array.isArray(n[2]) && n[2][0] === 'i32.eq' && Array.isArray(n[2][1]) && n[2][1][0] === 'i32.load' &&
     Array.isArray(n[2][2]) && n[2][2][0] === 'i32.const' && Number(n[2][2][1]) === -1
   const find = (n, pred, out = []) => { if (Array.isArray(n)) { if (pred(n)) out.push(n); for (let i = 1; i < n.length; i++) find(n[i], pred, out) } return out }
-  const loops = find(parseWat(body), n => n[0] === 'loop')
+  // (the loop a release opens again stands around the function's own: what `h` answers may be text, which `s +=` joins)
+  const loops = find(parseWat(body), n => n[0] === 'loop').filter(l => find(l, n => n[0] === 'loop').length === 1)
   is(loops.length, 1, 'the function keeps its loop')
   is(find(loops[0], isHop).length, 1, 'one hop a pass, four reads')
   ok(/call_indirect/.test(body), 'the job is called through the table')
