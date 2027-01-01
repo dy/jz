@@ -13,9 +13,10 @@
  * by such a key left beside an instance hides a method of its class, and is no name the program tells.)
  *
  * A function each for a read, for a store, which only an accessor takes from the object, for `k in o`, for a call of
- * each count of arguments, which binds no method to call it, and for the stores `Object.assign` makes. A call reads its
- * callee ahead of its arguments (ECMA-262 13.3.6.1): where what they do can be told from there, the callee is read, held,
- * and called on the receiver. The key is converted once, after the TypeError of a missing receiver (6.2.5.5).
+ * each count of arguments, which binds no method to call it, for the stores `Object.assign` makes, and for a `delete`,
+ * by a name too, of an accessor the object itself holds. A call reads its callee ahead of its arguments (ECMA-262
+ * 13.3.6.1): where what they do can be told from there, the callee is read, held, and called on the receiver. The key is
+ * converted once, after the TypeError of a missing receiver (6.2.5.5).
  *
  * The names are those the summary admits: of the layouts the receiver has, or, where it may be anything, of each class an
  * instance of which is met by a value of unknown kind. A read by name reaches members nothing had, whose code may hold
@@ -57,10 +58,12 @@ const USES = {
   in: { takes: () => [KEY, RECV], does: ([op, , key]) => ['in', op === '.' ? ['str', key] : key, RECV] },
   call: { takes: (count) => [RECV, KEY, ...given(count)], does: (at, count) => callNode(at, ...given(count)) },
   assign: { takes: (count) => [RECV, ...given(count)] },
+  // (an accessor put on an object stands in the two halves of its name, which go with it)
+  drop: { takes: () => [RECV, KEY], does: ([op, recv, key]) => op === '[]' ? ['delete', recv, key] : [',', ...[...HALVES, ''].map(half => ['delete', recv, ['str', key + half]])] },
 }
 
 /** The names the classes of what `recv` may hold have, each to what it is there (`ACCESSOR`, `HIDDEN`, `BESIDE`). */
-const membersOf = (view, recv) => {
+const membersOf = (view, recv, use) => {
   const { transform: { classes, dynamicAccessorNames }, schema, summary } = ctx, names = new Map()
   const k = core(view.kindOfExpr(recv)), listed = view.layoutsOfKind(k)
   const slot = (key, of) => {
@@ -74,9 +77,10 @@ const membersOf = (view, recv) => {
     if (entry && !entry.nominal) { const of = summary.keyedSchema(sid) ? HIDDEN : 0; for (const key of entry.methods.keys()) slot(key, of) }
     else if (brand) for (const key of schema.list[sid]) if (isAccessorSlot(key)) slot(key, 0)
   }
-  if (listed !== null) listed.forEach(layout)
+  if (use === 'drop');
+  else if (listed !== null) listed.forEach(layout)
   else if (hasTag(k, K.OBJECT)) schema.list.forEach((_, sid) => { if (summary.opaqueSchema(sid)) layout(sid) })
-  if (hasTag(k, K.TYPED) && classes) for (const e of classes.values()) if (e.typed && typedInstance(k, e.typed, instanceIds(classes, e)) !== false) for (const key of e.members.keys()) slot(key, BESIDE)
+  if (use !== 'drop' && hasTag(k, K.TYPED) && classes) for (const e of classes.values()) if (e.typed && typedInstance(k, e.typed, instanceIds(classes, e)) !== false) for (const key of e.members.keys()) slot(key, BESIDE)
   // (an accessor put on an instance, or on a class: jzify/classes.js recordAccessor)
   for (const name of dynamicAccessorNames ?? []) if (HALVES.some(half => tagOf(view.kindOfExpr(['.', recv, name + half])) !== K.NONE)) names.set(name, names.get(name) | ACCESSOR | BESIDE)
   return names
@@ -189,13 +193,13 @@ export const nameKeyedMembers = (ast, state) => {
   for (const fn of made) {
     const view = summary.at(fn.func.sig)
     byKind.set(idOf(view, RECV, fn.use, fn.count), fn)
-    grow(fn, membersOf(view, RECV), !primitiveKind(view, KEY))
+    grow(fn, membersOf(view, RECV, fn.use), !primitiveKind(view, KEY))
   }
 
   let func = null, view = null, shared = null, wrote = false
   /** The members of `recv` that `may` be named, or null. */
   const among = (recv, use, may) => {
-    const names = [...membersOf(view, recv)].filter(([name, is]) => (use !== 'set' || is & ACCESSOR) && may(name))
+    const names = [...membersOf(view, recv, use)].filter(([name, is]) => (use !== 'set' || is & ACCESSOR) && may(name))
     return names.length ? new Map(names) : null
   }
   /** The members `n`, an access by a key, may name, or null. (One whose key is a text of the program is resolved by its name.) */
@@ -241,6 +245,7 @@ export const nameKeyedMembers = (ast, state) => {
     if (op === '()' && n.length > 2 && keyed(n[1])) return called(n) ?? children(n)
     if (op === '()' && n[1] === 'Object.assign') return assigned(n) ?? children(n)
     if (op === 'in' && n.length === 3) return asked(n) ?? children(n)
+    if (op === 'delete' && n.length === 3) return dropped(n) ?? children(n)
     if (op === 'postfix' && isArr(n[1]) && n[1][0] === '=' && keyed(n[1][1])) return stored(n[1], true) ?? children(n)
     if (ASSIGN_OPS.has(op) && keyed(n[1])) return stored(n, false) ?? kept(n)
     const names = keyed(n) ? named(n, 'get') : null
@@ -272,6 +277,11 @@ export const nameKeyedMembers = (ast, state) => {
     m.loc = n.loc
     const f = asking(m, names, 'in')
     return at(callNode(f, visit(n[1]), visit(n[2])), n)
+  }
+  const dropped = (n) => {
+    const m = at(['[]', n[1], n[2]], n), names = text(n[2]) ? among(n[1], 'drop', name => name === n[2][1]) : named(m, 'drop')
+    if (names === null) return null
+    return at(callNode(asking(m, names, 'drop'), visit(n[1]), visit(n[2])), n)
   }
   const assigned = (n) => {
     const [recv, ...from] = siteArgs(n)

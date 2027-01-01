@@ -87,10 +87,12 @@ export const rowView = (names, own = false) => {
   return layoutView(names, ctx.transform.literalAccessorNames, rest)
 }
 
-/** Property lookup includes class accessors hidden from enumeration. */
-export const accessorTable = () => ctx.transform.literalAccessorNames?.size && [...ctx.schema.hidden].some(([names, slots]) =>
+/** Whether some layout hides an accessor's slots: a class's of closures. */
+export const hidesAccessors = () => !!ctx.transform.literalAccessorNames?.size && [...ctx.schema.hidden].some(([names, slots]) =>
   names.some(name => slots.has(name) && accessorOf(name, ctx.transform.literalAccessorNames)))
-  ? '__schema_member_view' : '__schema_view'
+
+/** Property lookup includes class accessors hidden from enumeration. */
+export const accessorTable = () => hidesAccessors() ? '__schema_member_view' : '__schema_view'
 
 /** Whether own-name reflection needs a view: some layout has an accessor or a
  *  slot that is no own property, beside the private names of one no reader

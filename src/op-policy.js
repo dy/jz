@@ -62,6 +62,7 @@ export const JZIFY_CLASS_ERRORS = {
   newOrdinary: '`new` of an ordinary function makes an instance the closed model of classes has no layout of: write it as a class',
   describedAccessor: 'the closed model of classes keeps the getters and setters of classes and literals apart from their objects\' properties: `Object.getOwnPropertyDescriptor` finds none',
   reflect: 'the closed model of classes answers no `Reflect`',
+  accessorRemoved: 'the closed model of classes calls a static getter or setter where its class is named, and this program removes one (`delete C.x`)',
   classCalled: 'the closed model of classes makes an instance where a class is called without `new`, which throws a TypeError in JavaScript',
   newHeld: 'the closed model of classes calls what `new` constructs where a variable holds it, and this program has functions that only `new` makes instances of: write them as classes',
   testHeld: 'the closed model of classes tells no instance of a class it lowers to closures (one inside a function, with a computed member, or over a base that is no class of the module) by a value that holds the class (`x instanceof K`): name the class there, or declare it among the module\'s statements',

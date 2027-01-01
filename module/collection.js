@@ -37,7 +37,7 @@ import { sitesOn } from './core/stub-log.js'
 import { provenTable, keyForm } from './collection/forms.js'
 import { arrArg, makeCallback } from './array/callback.js'
 import { demandHostReceiver, mayHoldHostValue } from '../src/compile/func-exports.js'
-import { ENUM_DATA, ENUM_GET, bitSlots, ownKeys, presentKeys, inheritingSids, viewsOn, accessorTable, hasSchemaRow } from './schema.js'
+import { ENUM_DATA, ENUM_GET, bitSlots, ownKeys, presentKeys, inheritingSids, viewsOn, accessorTable, hidesAccessors, hasSchemaRow } from './schema.js'
 import { ACCESSOR_CALL } from '../src/compile/emit/accessor-call.js'
 import { LINK, heldReader, heldWriter, isHeldIR, openObjects } from '../src/compile/emit/open-objects.js'
 
@@ -329,7 +329,7 @@ export default (ctx) => {
     __schema_slot: ['__key_eq', '__str_hash'],
     __schema_slot_h: ['__key_eq'],
     __view_find: ['__key_eq'],
-    __own_lacks: ['__ptr_type', '__is_str_key', '__to_key', '__keys_have'],
+    __own_lacks: () => ['__ptr_type', '__is_str_key', '__to_key', '__keys_have', ...(hidesAccessors() ? ['__view_find'] : []), ...(ctx.transform.open ? ['__link'] : [])],
     __keys_have: ['__key_eq'],
     __view_get: ['__view_find'],
     __view_set: () => ['__view_find', throwCodeName(ctx, ERR.GETTER_ONLY)],
@@ -438,7 +438,7 @@ export default (ctx) => {
     __dyn_move: ['__ihash_get_local', '__ihash_set_local', '__is_nullish'],
     __hash_del_local: () => ['__str_hash', '__key_eq', '__ptr_type', ...tblSnapDeps()],
     // a deleted slot is gone for the host too: it reads the mask through __obj_deleted
-    __dyn_del: () => [...viewDeps('__view_del'), ...(hasDurableReset() ? ['__durable_obj_snap', '__durable_words_snap'] : []), ...(recordsOn() ? ['__rec_del'] : []), ...(ctx.schema.regexSids.size ? ['__is_regexp'] : []), '__schema_slot', '__hash_del_local', '__ihash_get_local', '__is_nullish', '__is_str_key', '__to_key', '__str_arr_idx', '__str_u32_idx', '__len', '__str_length', '__ptr_aux', '__key_eq', '__obj_deleted', ...(ctx.linkDemand.external ? ['__ext_delete'] : [])],
+    __dyn_del: () => [...viewDeps('__view_del'), ...(ctx.linkDemand.inheritedDeletes ? ['__own_lacks'] : []), ...(ctx.linkDemand.hiddenMembers ? ['__hides_member'] : []), ...(hasDurableReset() ? ['__durable_obj_snap', '__durable_words_snap'] : []), ...(recordsOn() ? ['__rec_del'] : []), ...(ctx.schema.regexSids.size ? ['__is_regexp'] : []), '__schema_slot', '__hash_del_local', '__ihash_get_local', '__is_nullish', '__is_str_key', '__to_key', '__str_arr_idx', '__str_u32_idx', '__len', '__str_length', '__ptr_aux', '__key_eq', '__obj_deleted', ...(ctx.linkDemand.external ? ['__ext_delete'] : [])],
     __str_arr_idx: ['__str_length'],
     __str_u32_idx: ['__str_length'],
     __typed_str_idx: ['__str_length'],
@@ -2004,10 +2004,12 @@ export default (ctx) => {
   ctx.core.stdlib['__schema_slot_h'] = () => schemaSlotBody('__schema_slot_h', true)
   // Whether `key` names a slot of an OBJECT's layout that the layout's
   // own-name view leaves out (module/schema.js enumView): a slot that is no
-  // own property (a promise's state, a class's member). The view table is
+  // own property (a promise's state, a class's member), or the name of an
+  // accessor whose slots are (a class's). The view table is
   // declared where the probe is emitted, before start-fn builds the tables.
   ctx.core.stdlib['__own_lacks'] = () => {
     if (!ctx.scope.globals.has('__schema_tbl')) declGlobal('__schema_tbl', 'i32')
+    const held = '(call $__keys_have (i64.load (i32.add (global.get $__schema_tbl) (i32.shl (local.get $sid) (i32.const 3)))) (local.get $key))'
     return `(func $__own_lacks (param $obj i64) (param $key i64) (result i32)
     (local $sid i32) (local $row i32)
     (if (i32.ne (call $__ptr_type (local.get $obj)) (i32.const ${PTR.OBJECT})) (then (return (i32.const 0))))
@@ -2016,9 +2018,11 @@ export default (ctx) => {
     (if (i32.eqz ${hasSchemaRow('(local.get $sid)')}) (then (return (i32.const 0))))
     (local.set $row (i32.add (global.get $__schema_own_view) (i32.shl (local.get $sid) (i32.const 4))))
     (if (i64.eqz (i64.load (local.get $row))) (then (return (i32.const 0))))
+    ${ctx.transform.open ? `;; (what an object linked to a prototype has of its class stands there: module/collection/linked.js)
+    (if (i64.ne (call $__link (local.get $obj)) (i64.const ${UNDEF_NAN})) (then (return (i32.const 0))))` : ''}
     (if (i32.eqz (call $__is_str_key (local.get $key))) (then (local.set $key (call $__to_key (local.get $key)))))
     (i32.and
-      (call $__keys_have (i64.load (i32.add (global.get $__schema_tbl) (i32.shl (local.get $sid) (i32.const 3)))) (local.get $key))
+      ${hidesAccessors() ? `(i32.or ${held} (i64.ge_s (call $__view_find (local.get $obj) (local.get $key)) (i64.const 0)))` : held}
       (i32.eqz (call $__keys_have (i64.load (local.get $row)) (local.get $key)))))`
   }
   // Whether the boxed array of keys `keys` holds `key`.
@@ -3229,7 +3233,9 @@ export default (ctx) => {
     (global.set $__jz_last_err_bits (i64.reinterpret_f64 (f64.const ${errorCodeLiteral(ERR.DELETE_PROPERTY)})))
     (throw $__jz_err (f64.const ${errorCodeLiteral(ERR.DELETE_PROPERTY)}))`
 
-  ctx.core.stdlib['__dyn_del'] = () => `(func $__dyn_del (param $obj i64) (param $key i64) (result i32)
+  ctx.core.stdlib['__dyn_del'] = () => {
+    const past = [...(ctx.linkDemand.inheritedDeletes ? ['__own_lacks'] : []), ...(ctx.linkDemand.hiddenMembers ? ['__hides_member'] : [])].map(test => `(call $${test} (local.get $obj) (local.get $key))`)
+    return `(func $__dyn_del (param $obj i64) (param $key i64) (result i32)
     (local $root i64) (local $props i64) (local $oldProps i64)
     (local $off i32) (local $type i32) (local $hit i32) (local $delidx i32) ${buildObjectSchemaSetLocals()}
     ${requireReceiverWat('(local.get $obj)', ERR.OBJECT_NULLISH)}
@@ -3244,6 +3250,8 @@ export default (ctx) => {
     (if (i32.or (i32.eq (local.get $type) (i32.const ${PTR.ATOM}))
                 (i32.eq (local.get $type) (i32.const ${PTR.BIGINT})))
       (then (return (i32.const 1))))
+    ${past.length ? `;; What its class gives an object is not its own, and stays (ECMA-262 10.1.10.1).
+    (if ${past.length > 1 ? `(i32.or ${past.join(' ')})` : past[0]} (then (return (i32.const 1))))` : ''}
     ${ctx.linkDemand.external ? `(if (i32.eq (local.get $type) (i32.const ${PTR.EXTERNAL}))
       (then
         (if (i32.eqz (call $__ext_delete (local.get $obj) (local.get $key)))
@@ -3379,6 +3387,7 @@ export default (ctx) => {
     (if (call $__is_nullish (local.get $props)) (then (return (i32.const 1))))
     (drop (call $__hash_del_local (local.get $props) (local.get $key)))
     (i32.const 1))`
+  }
 
   // Called on EVERY array shift/grow once __dyn_set is included (module has any
   // dynamic-prop write) — almost always a miss (arrays with dyn props are rare).
@@ -3412,12 +3421,17 @@ export default (ctx) => {
   // or a missing key; nonconfigurable own properties throw.
   ctx.core.emit['delete'] = (obj, key) => {
     inc('__dyn_del')
+    if (!ctx.linkDemand.inheritedDeletes && ctx.schema.list.some((names, sid) => ctx.schema.inherited.has(names) && (ctx.summary.deletableSchema(sid) || ctx.schema.isErrorSid(sid) && ctx.summary.deletesUnknown()))) {
+      setLinkDemand('inheritedDeletes')
+      ownView()
+    }
     return typed(['call', '$__dyn_del', asI64(storedValue(obj)), asI64(storedValue(key))], 'i32')
   }
 
   // `key` (a non-literal key's value) names a slot `obj` holds as no own property (__own_lacks)
+  const ownView = () => { if (!ctx.scope.globals.has('__schema_own_view')) declGlobal('__schema_own_view', 'i32') }
   const ownLacks = (obj, key) => {
-    if (!ctx.scope.globals.has('__schema_own_view')) declGlobal('__schema_own_view', 'i32')
+    ownView()
     inc('__own_lacks')
     return ['call', '$__own_lacks', ['i64.reinterpret_f64', obj], ['i64.reinterpret_f64', key]]
   }

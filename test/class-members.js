@@ -868,6 +868,11 @@ test('classes: a class\'s prototype is not replaced', () => agrees([
   ['at the top', `class A { m() { return 1 } }; let r = 'no'; try { A.prototype = { m() { return 2 } } } catch (e) { r = e.name }; export let f = () => r + new A().m()`],
   ['an ordinary function\'s is', `function A() {}; export let f = () => { A.prototype = { k: 3 }; return new A().k }`],
 ]))
+test('classes: a static accessor is removed', () => agrees([
+  ['by its name', `class A { static n = 0; static get m() { return 2 } static p = 1; static q() { return 3 } }; export let f = () => [delete A.m, A.m, delete A.p, A.p, delete A.q, typeof A.q].join()`],
+  ['by its name in brackets', `class A { static get m() { return 2 } static set m(x) {} }; export let f = () => [A.m, delete (A['m']), A.m].join()`],
+  ['through a variable', `class A { static get m() { return 2 } }; const L = [A, {}]; export let f = () => { const C = L[0]; return [C.m, delete C.m, C.m].join() }`],
+]))
 test('classes: an accessor of a class over a collection is in its instance', () => agrees([
   ['a Map', `class M extends Map { get w() { return this.size * 2 } set z(x) {} put(k) { this.set(k, 1); return this } }; export let f = () => { const m = new M(); return ['w' in m, 'z' in m, 'put' in m, 'size' in m, 'q' in m].join() }`],
   ['a Set, asked through a parameter', `class M extends Set { get w() { return this.size * 2 } }; const has = (o) => 'w' in o; export let f = () => [has(new M()), has(new Set()), has({ w: 1 }), has({})].join()`],

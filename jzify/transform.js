@@ -3,7 +3,7 @@
  * @module jzify/transform
  */
 
-import { ownsReceiver, rewriteChildren, withLoc, ACCESSOR_GET, ACCESSOR_SET, MUTATE_OPS, objectLiteralEntries } from '../src/ast.js'
+import { ownsReceiver, rewriteChildren, withLoc, ACCESSOR_GET, ACCESSOR_SET, MUTATE_OPS, objectLiteralEntries, ungroup } from '../src/ast.js'
 import { ctx, err, here } from '../src/ctx.js'
 import { classBinding, isDestructurePat } from './hoist-vars.js'
 import { literalStringKey } from './classes.js'
@@ -472,6 +472,7 @@ export function createTransform(opts) {
   const maker = (params, body) => { if (storesThis(params) || storesThis(body)) note(MAKER) }
 
   const handlers = {
+    'delete'(target) { if (staticAccessorOf(ungroup(target), true)) opts.outside(JC.accessorRemoved) },
     '.'(obj, prop) { return obj === 'Symbol' && prop === 'for' && _gen && !_gen.iterProto?.std && !shadowsBuiltin('Symbol') ? '__sym_for' : member(['.', obj, prop]) },
     '?.'(obj, prop) { return member(['?.', obj, prop]) },
     '?.[]'(obj, key) { return member(['?.[]', obj, key]) },

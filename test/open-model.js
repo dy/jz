@@ -375,6 +375,9 @@ export let f = () => { give(A, 'message', 'none'); return [new A().message, new 
   `class A extends Error {} ${GIVE}
 export let f = () => { const e = new A('x'), none = new A(); give(A, 'name', 'late'); const was = e.name; e.name = 'own'; give(A, 'name', 'later')
   return [was, e.name, e + '', Object.hasOwn(none, 'name'), Object.hasOwn(none, 'message'), Object.hasOwn(e, 'message'), 'name' in none, Object.keys(none).length] }`,
+  // what an Error has of its class stays where its own is removed
+  `class A extends Error {} ${GIVE}
+export let f = () => { give(A, 'name', 'A'); const e = new A('x'), t = new RangeError('y'), out = [delete e.name, e.name]; e.name = 'own'; out.push(e.name, delete e.name, e.name, e + ''); for (const k of ['name', 'zz']) out.push(delete t[k], t[k]); return [...out, t + ''] }`,
   `class A extends Error { constructor(m, c) { super(m); this.code = c; this.name = this.constructor.name } } class B extends A {} ${GIVE}
 export let f = () => { give(B, 'extra', 4); const e = new B('m', 7); return [e.name, e.message, e.code, e.extra, e + ''] }`,
   `class A extends Error { get name() { return 'G' + this.code } get message() { return 'M' + this.code } constructor() { super(); this.code = 3 } } ${GIVE}

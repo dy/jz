@@ -46,6 +46,7 @@ const USES = {
   "a pattern's target": '([o[k]] = [9], show(o[k]))',
   "a loop's target": '(() => { for (o[k] of [1, 2]); return show(o[k]) })()',
   'given by Object.assign': '(Object.assign(o, { [k]: 7 }), show(o[k]))',
+  removed: '(delete o[k], show(o[k]))',
   'by a key that converts': 'show(o[{ toString: () => (c++, k) }]) + c',
   'read in a method': 'show(o.get(k))',
   'called in a method': 'o.call(k, 3)',
@@ -129,6 +130,14 @@ export const f = (i) => { const m = new M(); m[K[1]]('a').put('b'); return [type
   'a class over a typed array': `class V extends Uint8Array { get first() { return this[0] } set first(v) { this[0] = v } twice() { return this[0] * 2 } }
 const K = ['first', 'length', 0, 'tag']
 export const f = (i) => { const v = new V(3); v[K[0]] = 7; v.tag = 'x'; return [v[K[i]], K[i] in v, v['tw' + 'ice'](), v.length].join() }`,
+  'members removed, of a class in a function': `export const f = (i) => { class A { constructor() { this.a = 1; this.n = 0 } get m() { this.n++; return this.a * 2 } p() { return 5 } }
+const K = ['m', 'p', 'a'], o = new A(), q = new A()
+return [delete o.m, delete o.p, delete o[K[i]], o.m, o.p(), o.a, o.n, q.m, q.p(), 'm' in o, K[i] in o, Object.hasOwn(o, 'm'), Object.hasOwn(o, K[i]), Object.keys(o).join('')].join(' ') }`,
+  'members removed, of a class over a Map': `class M extends Map { get w() { return this.size * 2 } put(k) { this.set(k, 1); return this } }
+const K = ['w', 'put', 'tag']
+export const f = (i) => { const m = new M(); m.tag = 7; const r = [delete m.w, delete m.put, delete m[K[i]]]; m.put('a'); return [r, m.w, typeof m.put, m.tag, Object.hasOwn(m, K[i])].join() }`,
+  "an error's name and message removed": `const K = ['name', 'message']
+export const f = (i) => { const e = new TypeError('a'); return [delete e[K[i]], e.name, e.message, Object.hasOwn(e, K[i])].join() }`,
   'statics through the class deriving': `class A { static make() { return this.tag } static tag = 'a' }
 class B extends A { static tag = 'b' }
 const K = ['make', 'tag']

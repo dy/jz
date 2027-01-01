@@ -1268,6 +1268,8 @@ export function summaryQueries(facts, internal = false) {
     // A layout a `delete` can reach: a deleted receiver's, or any lost layout
     // once a delete went through a receiver of unknown shape.
     deletableSchema: sid => { deletableLayouts ??= new Set([...facts.deletable ?? []].map(s => layouts[s])); return deletableLayouts.has(sid) || (facts.deleteReach?.unknown === true && (opaqueLayouts.has(sid) || hostLayouts.has(sid))) },
+    // Whether a delete goes through a receiver of unknown kind, which an Error is.
+    deletesUnknown: () => facts.deleteReach?.unknown === true,
     // Construction sites (plan/declare-unseen-keys.js): the ones a literal
     // node makes, whether an object of one can hold a key before its first
     // store unseen (every holder is one the summary names, nothing asks it
