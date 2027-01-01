@@ -15,7 +15,7 @@ import { foldWrappedWords, narrowBoxedLocals, narrowFlagLocals } from './int-nar
  */
 import { shareSplitSlots } from './split-slots.js'
 import { dropDeadCopies } from './dead-copies.js'
-import watOptimize, { vacuum, mergeBlocks, propagate, mergeLocals, coalesceLocals, localReuse, bool, conditions, poolConstants, deadcode, unbranch, normalize as watrPasses } from 'watr/optimize'
+import watOptimize, { vacuum, mergeBlocks, propagate, mergeLocals, coalesceLocals, localReuse, sortLocals, bool, conditions, poolConstants, deadcode, unbranch, normalize as watrPasses } from 'watr/optimize'
 import { constWords, hexHalf } from '../static-data.js'
 import {
   SIMD_PINNED, LANE_PINS, solveEffects,
@@ -189,7 +189,10 @@ export function resolveWatrOpts(cfg, { funcCount = 0, boundaryPins = [] } = {}) 
   // while caller-level constant propagation and hot-call removal become live.
   if (boundaryPins.length) watrOpts.pin = [...watrOpts.pin, ...boundaryPins]
   if (cfg.propagateLocals === false && watrOpts.propagate === undefined) watrOpts.propagate = false
-  if (cfg.coalesceLocals === false && watrOpts.coalesce === undefined) watrOpts.coalesce = false
+  // Two values share a local, and the locals take their order, once, behind every pass that reads
+  // what a local holds: the tail's last steps (pass-table.js), not each of watr's rounds.
+  if (watrOpts.coalesce === undefined) watrOpts.coalesce = false
+  if (watrOpts.sortLocals === undefined) watrOpts.sortLocals = false
   if (watrOpts.conditions === undefined) watrOpts.conditions = cfg.chainConditions !== false
   if (watrOpts.bool === undefined) watrOpts.bool = cfg.fusedRewrite !== false
   if (watrOpts.poolConstants === undefined) watrOpts.poolConstants = cfg.hoistConstantPool !== false
@@ -799,9 +802,6 @@ export const TAIL = [
   ['conditions', (t) => { t.time('watCleanup', () => conditions(t.m)) }],
   ['propagate', (t) => { t.m = t.time('watCleanup', () => mergeLocals(propagate(t.m))) }],
   ['bool', (t) => { t.m = t.time('watCleanup', () => mergeBlocks(vacuum(bool(t.m)))) }],
-  // (a config that optimizes shares every local's slot; the level off, its temporaries' alone)
-  ['coalesceLocals', (t, cfg) => { t.m = t.time('watCleanup', () => optimizes(cfg) ? coalesceLocals(t.m) : shareTemps(t.m)) }],
-  ['localReuse', (t) => { t.time('watCleanup', () => localReuse(t.m)) }],
   ['poolConstants', (t) => { t.m = t.time('watCleanup', () => poolConstants(t.m)) }],
   ['guardToInt32', (t, cfg) => { t.time('guardToInt32', () => guardToInt32(t.m, cfg.wordTruncation === 'add')) }],
   // (again, over what the optimizer's propagation and the truncation's lowering brought together:
@@ -877,6 +877,11 @@ export const TAIL = [
   ['quietReceivers', (t) => { t.time('quietReceivers', () => quietReceivers(t.m, DBG_INVARIANTS)) }],
   ['orderGlobals', (t) => { t.time('orderGlobals', () => orderGlobals(t.m)) }],
   ['hoistVectorConsts', (t) => { t.time('hoistVectorConsts', () => hoistVectorConsts(t.m)) }],
+  // (values that are never held at once in one local; the hottest locals under the one-byte indices. A config
+  // that optimizes shares every local; the level off, its temporaries alone)
+  ['coalesceLocals', (t, cfg) => { t.time('coalesceLocals', () => optimizes(cfg) ? coalesceLocals(t.m) : shareTemps(t.m)) }],
+  ['localReuse', (t) => { t.time('localReuse', () => localReuse(t.m)) }],
+  ['sortLocals', (t) => { t.time('sortLocals', () => sortLocals(t.m)) }],
   // (each spelling of a condition the engine places by: what reads conditions has read them)
   ['coldArms', (t, cfg, x) => { t.time('coldArms', () => coldArms(t.m, { hints: x.hints })) }],
 ]

@@ -15,7 +15,6 @@ import { ERR, errorCodeLiteral } from '../err-codes.js'
 import { stripLocalRenameSuffixes } from '../src/link/rename-locals.js'
 import { schemaSections } from '../src/link/sections.js'
 import { arenaRewind } from '../src/optimize/arena-rewind.js'
-import { sortLocalsByUse } from '../src/optimize/sort-locals.js'
 import { fold } from '../src/optimize/fold.js'
 import { rotateLoops } from '../src/optimize/rotate-loops.js'
 import { funcs } from '../src/optimize/fn.js'
@@ -360,22 +359,6 @@ test('arena rewind on the tape: a return inside another return operand runs clea
     is(f(early), early ? 17 : 23)
     is(heap.value, 1024, 'both exits release the allocation')
   }
-})
-
-test('locals sort on the tape: by type under 128 declarations, the hottest in the one-byte zone above; params stay', () => {
-  const m = ['module', ['func', '$f', ['export', '"f"'], ['param', '$p', 'f64'], ['local', '$a', 'f64'], ['local', '$b', 'i32'], ['local', '$c', 'v128'], ['local', '$d', 'i32'], ['local.set', '$c', ['local.get', '$c']]]]
-  const [out] = onTape(m, root => sortLocalsByUse(root))
-  is(out[1].slice(3, 8).map(l => l[1]).join(' '), '$p $b $d $a $c', 'an exported function sorts too')
-  const commented = ['module', ['func', '$t', ['local', '$a', 'f64'], ';; a template comment\n', ['local', '$b', 'i32'], ['nop']]]
-  const [c] = onTape(commented, root => sortLocalsByUse(root))
-  is(c[1].slice(2, 5).map(l => Array.isArray(l) ? l[1] : l).join(' '), '$b ;; a template comment\n $a', 'a comment atom in the header is transparent')
-  const many = ['func', '$g', ['result', 'i32']]
-  for (let i = 0; i < 130; i++) many.push(['local', `$l${i}`, i % 2 ? 'f64' : 'i32'])
-  many.push(['drop', ['local.get', '$l129']], ['drop', ['local.get', '$l129']], ['drop', ['local.get', '$l7']], ['local.get', '$l0'])
-  const [big] = onTape(['module', many], root => sortLocalsByUse(root))
-  const names = big[1].slice(3, 133).map(l => l[1]), types = big[1].slice(3, 133).map(l => l[2])
-  ok(names.indexOf('$l129') < 128 && names.indexOf('$l7') < 128 && names.indexOf('$l0') < 128, 'the used locals take one-byte indices')
-  ok(types.slice(0, 128).join('').match(/^(i32)+(f64)+$/) && types.slice(128).join('').match(/^(i32)+(f64)+$|^(i32)+$|^(f64)+$/), 'each side of the boundary groups by type')
 })
 
 // The remaining body passes on the tape (fold and loop rotation) rewrite functions in place.

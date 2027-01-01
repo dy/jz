@@ -74,7 +74,7 @@
  * @module optimize/inline-tiny
  */
 import { cloneIR } from '../ir.js'
-import { inline, inlineOnce, propagate, mergeBlocks, coalesceLocals, vacuum } from 'watr/optimize'
+import { inline, inlineOnce, propagate, mergeBlocks, vacuum } from 'watr/optimize'
 import { mathKernel } from './effects.js'
 import { IR_FULL, irSize } from '../growth.js'
 import { INDIRECT } from './op-sets.js'
@@ -227,7 +227,7 @@ export function inlineTiny(module, { pin = [], max = 16, loop = max, kernel = 0,
     for (const name of [...warm.keys()]) if (!called.has(warm.get(name))) warm.delete(name)
   }
   if (!tiny) {
-    if (kernelSites.length) { for (const f of kernelSites) propagate(f); coalesceLocals(vacuum(mergeBlocks(module))) }
+    if (kernelSites.length) { for (const f of kernelSites) propagate(f); vacuum(mergeBlocks(module)) }
     return module
   }
   // watr's inliner takes one callee a round, sixteen rounds a call: call it until no
@@ -252,6 +252,6 @@ export function inlineTiny(module, { pin = [], max = 16, loop = max, kernel = 0,
   for (const f of kernelSites) touched.add(f)
   if (!touched.size) return module
   for (const f of touched) propagate(f)
-  coalesceLocals(vacuum(mergeBlocks(module)))
+  vacuum(mergeBlocks(module))
   return module
 }

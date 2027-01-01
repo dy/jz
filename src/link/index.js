@@ -27,7 +27,6 @@ import { funcs } from '../optimize/fn.js'
 import { rotateLoops } from '../optimize/rotate-loops.js'
 import { fold } from '../optimize/fold.js'
 import { arenaRewind } from '../optimize/arena-rewind.js'
-import { sortLocalsByUse } from '../optimize/sort-locals.js'
 import { stage, on } from '../optimize/pass-table.js'
 
 
@@ -94,8 +93,6 @@ export const LINK = [
     })
   }],
   ['pruneThrowRuntime', (root, cfg, facts, st) => st.phase(() => pruneUnusedThrowRuntime(root, facts))],
-  // watr's `sortLocals` orders the final body's declarations; the tape orders them only when watr does not run
-  ['sortLocalsByUse', (root, cfg, facts, st) => st.phase(() => sortLocalsByUse(root))],
   ['orderFuncs', (root, cfg, facts, st) => st.phase(() => orderFuncs(root, st.callCount))],
   ['renameLocals', (root, cfg, facts, st) => st.phase(() => stripLocalRenameSuffixes(root))],
 ]

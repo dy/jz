@@ -5,7 +5,7 @@ import { is, ok } from 'tst/assert.js'
 import { onKernel, levels, belowOpt, ownedLevels } from './_matrix.js'
 import { solveEffects, resolveOptimize, optimizes, PASS_NAMES } from '../src/optimize/index.js'
 import { EQ_ZERO_KERNEL } from './_optimizer-kernels.js'
-import { optimize as watOptimize } from 'watr/optimize'
+import { optimize as watOptimize, coalesceLocals, localReuse } from 'watr/optimize'
 import parseWat from 'watr/parse'
 import { run, oracle, agree, jz, compile } from './util.js'
 import { parse, count } from '../scripts/wat-probe.mjs'
@@ -429,6 +429,28 @@ test('local slots: lightweight cleanup bounds recursive frames', () => {
     const { main } = jz(src, { optimize }).exports
     for (const n of [0, 1, 1024, 1024, 3, 0])
       is(main(n), n * 49, `${optimize}: fresh frame at depth ${n}`)
+  }
+})
+
+test('local slots: joined once, behind every pass that makes or reads one', () => {
+  // The conversions' lowering, the rounds and the inlined helpers declare locals of their own: none
+  // that could share another's is left, and past 128 the most read stand under the one-byte indices.
+  const src = `export function dither(src, out, n) { const e = new Float64Array(n + 2)
+    for (let y = 0; y < n; y++) { let err = 0
+      for (let x = 0; x < n; x++) { const v = src[y * n + x] * 255 + err + e[x + 1] * 0.5, q = v < 0 ? 0 : v > 255 ? 255 : v | 0
+        out[y * n + x] = q; err = (v - q) * 0.4375; e[x] += (v - q) * 0.1875 } }
+    for (let i = 0; i < n * n; i++) out[i] = (out[i] * 1.5 + Math.sin(i)) | 0
+    let s = 0; for (let i = 0; i < n * n; i++) s = (s + out[i] * (i % 7)) | 0
+    return s }
+    export function main(n) { const a = new Float64Array(n * n), o = new Uint8Array(n * n)
+      for (let i = 0; i < a.length; i++) a[i] = (i * 37 % 101) / 101
+      return dither(a, o, n) }`
+  const host = new Function(`${src.replaceAll('export ', '')}; return main`)()
+  const slots = (m) => m.flatMap(f => Array.isArray(f) && f[0] === 'func' ? [f.filter(n => n[0] === 'local').length] : [])
+  for (const optimize of levels(1, 2, 'size', 'speed')) {
+    const m = parseWat(compile(src, { optimize, wat: true })), had = slots(m)
+    is(had, slots(localReuse(coalesceLocals(m))), `${optimize}: no local another could hold`)
+    is(jz(src, { optimize }).exports.main(24), host(24), `${optimize}: as JavaScript`)
   }
 })
 

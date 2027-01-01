@@ -17,7 +17,6 @@
  * Passes:
  *   hoistPtrType      — repeated `(call $__ptr_type X)` on same X → single local.tee + local.get reuse
  *   fusedRewrite      — peephole rebox folds + inline ptr/is_* helpers + memarg-offset fold (one walk)
- *   sortLocalsByUse   — reorder local decls so hot ones get 1-byte LEB128 indices; a tape pass, run by src/link
  *   specializeMkptr   — `(call $__mkptr (i32.const T) (i32.const A) X)` → per-combo specialized helper (~4 B/site)
  *
  * Per-function passes run over sec.funcs + sec.stdlib + sec.start.

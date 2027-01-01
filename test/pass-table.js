@@ -43,6 +43,9 @@ test('pass table: a step out of its order fails the check', () => {
   ok(faults(table, `'nanCanon' drops the mark 'dvProp' before 'devirtSchemaReads'`).length === 0, 'a reader that lists the mark as lost acts on those left')
   const strict = table.map(e => e.id === 'devirtSchemaReads' ? { ...e, lost: [] } : e)
   ok(faults(strict, `'nanCanon' drops the mark 'dvProp' before 'devirtSchemaReads' reads it`).length, 'a dropped mark its reader does not list')
+  // two values in one local, before a step that asks what a local holds
+  ok(faults(moved('coalesceLocals', at('forwardChecked')), `'coalesceLocals' drops the mark 'lives' before 'forwardChecked'`).length, 'locals joined before their values are numbered')
+  ok(faults(moved('constBases', at('coldArms')), `'coalesceLocals' drops the mark 'lives' before 'constBases'`).length, 'intervals solved of joined locals')
   // twice
   ok(faults([...PASSES, PASSES[0]], 'twice').length, 'one entry a step')
 })
@@ -116,7 +119,7 @@ test('pass table: a step runs under its flags as the config reads them', () => {
   is([on(step('+sinkStores'), undefined), on(step('+sinkStores'), { sinkStores: 1 }), on(step('+sinkStores'), { sinkStores: true })], [false, false, true])
   // `?x` where truthy, `!x` where falsy, `a|b` either, and every test of a step
   is([on(step('?leanRuntime'), { leanRuntime: 1 }), on(step('?leanRuntime'), {})], [true, false])
-  is([on(step('sortLocalsByUse !watr'), { watr: { profile: 'speed' } }), on(step('sortLocalsByUse !watr'), { watr: false })], [false, true])
+  is([on(step('!watr chainConditions'), { watr: { profile: 'speed' } }), on(step('!watr chainConditions'), { watr: false })], [false, true])
   const either = step('hoistGlobalConstLoads|maskedSuffixGuard')
   is([on(either, { hoistGlobalConstLoads: false }), on(either, { hoistGlobalConstLoads: false, maskedSuffixGuard: false })], [true, false])
   is([on(step('intNarrow +specializeLoops'), { specializeLoops: true }), on(step('intNarrow +specializeLoops'), { specializeLoops: true, intNarrow: false })], [true, false])
