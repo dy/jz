@@ -37,6 +37,7 @@
  */
 import { ctx } from '../../ctx.js'
 import { MUTATE_OPS, EXACT_MATH, T } from '../../ast.js'
+import { numBinOp } from '../../static.js'
 import { setFuncBody } from '../analyze/body-facts.js'
 import { optimizing } from './common.js'
 
@@ -44,21 +45,21 @@ const isArr = Array.isArray
 const GONE = [';']
 const RECEIVER_OPS = new Set(['.', '[]', '()', 'new'])
 const LOGICAL = new Set(['&&', '||'])
-const COMPARE = new Set(['===', '!==', '==', '!=', '<', '<=', '>', '>='])
-const ARITH = new Set(['+', '-', '*', '/'])
+export const COMPARE = new Set(['===', '!==', '==', '!=', '<', '<=', '>', '>='])
+export const ARITH = new Set(['+', '-', '*', '/', '%', '&', '|', '^', '<<', '>>', '>>>'])
 const REGIONS = new Set(['for', 'while', 'label', 'catch', 'finally'])
 
 /** A literal the walk follows: a number (no NaN, whose node is its own), a truth value, `undefined`, `null`. */
-const isLit = (n) => isArr(n) && n.length === 2 && (
+export const isLit = (n) => isArr(n) && n.length === 2 && (
   n[0] === 'bool' ? n[1] === 0 || n[1] === 1 || typeof n[1] === 'boolean'
     : n[0] == null && (n[1] == null || typeof n[1] === 'boolean' || (typeof n[1] === 'number' && n[1] === n[1])))
-const valueOf = (n) => n[0] === 'bool' ? !!n[1] : n[1]
+export const valueOf = (n) => n[0] === 'bool' ? !!n[1] : n[1]
 const sameLit = (a, b) => Object.is(valueOf(a), valueOf(b))
 const bool = (b) => ['bool', b ? 1 : 0]
 const num = (v) => [null, v]
 
 /** `n`, an operator whose operands were walked, as its answer where they decide it. */
-const fold = (n, test) => {
+export const fold = (n, test) => {
   const op = n[0]
   if (COMPARE.has(op) && n.length === 3 && isLit(n[1]) && isLit(n[2])) {
     const a = valueOf(n[1]), b = valueOf(n[2])
@@ -72,11 +73,11 @@ const fold = (n, test) => {
   }
   if (op === '!' && n.length === 2 && isLit(n[1])) return bool(!valueOf(n[1]))
   if (ARITH.has(op) && n.length === 3 && isLit(n[1]) && isLit(n[2]) && typeof valueOf(n[1]) === 'number' && typeof valueOf(n[2]) === 'number') {
-    const a = valueOf(n[1]), b = valueOf(n[2])
-    const v = op === '+' ? a + b : op === '-' ? a - b : op === '*' ? a * b : a / b
+    const v = numBinOp(op, valueOf(n[1]), valueOf(n[2]))
     return v === v ? num(v) : n
   }
   if (op === 'u-' && n.length === 2 && isLit(n[1]) && typeof valueOf(n[1]) === 'number') return num(-valueOf(n[1]))
+  if (op === '~' && n.length === 2 && isLit(n[1]) && typeof valueOf(n[1]) === 'number') return num(numBinOp('^', valueOf(n[1]), -1))
   if (test && LOGICAL.has(op) && n.length === 3) {
     if (isLit(n[1])) return !!valueOf(n[1]) === (op === '||') ? bool(op === '||') : n[2]
     if (isLit(n[2]) && !!valueOf(n[2]) !== (op === '||')) return n[1]   // `a && true`, `a || false`: the test is `a`
@@ -85,7 +86,7 @@ const fold = (n, test) => {
 }
 
 /** A call of an exact function of `Math` over number literals as its value. */
-const foldCall = (n) => {
+export const foldCall = (n) => {
   if (n[0] !== '()' || n.length !== 3 || !EXACT_MATH.has(n[1])) return n
   const args = isArr(n[2]) && n[2][0] === ',' ? n[2].slice(1) : [n[2]]
   if (!args.every(a => isLit(a) && typeof valueOf(a) === 'number')) return n
