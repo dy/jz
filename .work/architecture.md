@@ -12997,6 +12997,24 @@ Three commits on `d2fda8933`: `0fc04475e` (.github/workflows/bench-probe.yml), `
 
 Checks: landing check 53040462456, six legs of six, on this tree but for the held-out lane's record: 115 cases, one moved, size 2,396,260 to 2,400,433 B, speed 5,221,842 to 5,256,277. The first one (53033025631) was red by the listing of silent cliffs, not rewritten with the pin, and by nothing else.
 
+## The hooks landing: one walk says what stands assigned before every read (31 December 2026)
+
+One commit on `f6a3e9aac`: `3b11fe906` (src/summary/definite.js and index.js, src/ast.js, src/normalize.js, and the readers of whether a statement completes; test/definite-assign-population.js).
+
+**What it asks.** Four proofs rest on the question: a bare declaration takes no undefined into its kinds, a parameter its body writes over is a local, a module variable the calls that run first give a value has that value's kind, a module's scratch array needs no cell kept between two calls. Two walks answered it, each with a reading of loops of its own. It came up as speed: jessie's parser calls its hooks as members of a function (`parse.space()`), and the proof gave up wherever a function's own member was called. It turned out as four wrong answers without a word.
+
+**The faults.** 176: a function filed under a key only the run knows, a literal's computed key or by `Object.fromEntries`, called by its name before the module variable it reads has a value, read 0 for undefined (1.0.3 and 1.0.4 too). 177: a `for` loop's step that reads what a `continue` went past the assignment of read 0 (1.0.3 and 1.0.4 too). 178: `do { if (c) break; x = 5 } while (c); return x` lost the argument `x` (main alone). 179: a module's scratch array read in a loop ahead of the call that writes it lost what the round before had stored (main alone, from level 2).
+
+**The cure.** `assignments` of src/summary/definite.js is the one walk: it joins what held on each way to a place, a test's two outcomes, each `break` and `continue` by its label, each throw; an endless loop ends by its breaks alone; a `do` is read before and after normalize lowers it. The proof by calls enters what the program keeps under a member's name, and once the kinds are settled each such call is asked whether its callee was among them: a declaration it refutes is given up alone, by a second solve. Whether a statement completes was three rules (`alwaysReturns`, the summary's `exits`, `alwaysLeaves`) and is one, as is a literal's truth.
+
+**What it gives.** Over the corpus 107 of 115 cases are the same bytes; the other eight are 1,051 smaller in all at size and 2,354 at speed, with 0.99978 of the operators. The compile takes 0.953 of the instructions on jessie, 0.991 on watr (level 2). On x64 neither jessie nor watr moves: 0.993 to 1.015 over five machines (53055162711), so this is a landing of right answers, not of speed: what is left of `parse.space` is a cursor held as a double, a frame opened for a path seldom taken and hooks called through a table.
+
+**How it was asked.** Random trees of statements proved a weak net and gave way to a dense grid: 168 loops (each kind of loop, each way out of it and round it, handlers and cleanups), each of 28 names with one place that writes and one place that reads it, held six ways; it stands as test/definite-assign-population.js, and on main it fails at every one of the four.
+
+Between this landing and the last the old branches were resolved: 108 worktrees became 11, 115 local branches 10, 73 remote ones 6; each head removed is on main or in the bundle `patches/2026-12-31/unlanded.bundle` of the other lane.
+
+Checks: the landing check 53069563151, six of six; the core armed on its four legs, the generated suite and the touched files hosted, 19 of 19 (53055115281, on `ab1267270`); each commit's diff unchanged by the rebase; on the text that lands 37 programs of the four faults beside Node in the closed, open and default model, none wrong (one the closed model refuses by name).
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
