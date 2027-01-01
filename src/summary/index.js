@@ -215,6 +215,36 @@ const BUILTIN_RECEIVERS = new Set([K.STRING, K.NUMBER, K.BOOL, K.BIGINT, K.TYPED
 const ONE_OF = new Set(['||', '&&', '??', '?', '?:', ','])
 // The operators besides `=` and `,` whose value is one of two operands' (a choice's two arms).
 const OPERAND_VALUE = new Set(['||', '&&', '??', '?:'])
+// The operators of two numbers and of one; a compound assignment stores its operation of the target and the value.
+const NUM_BINARY = new Set(['+', '-', '*', '/', '%', '&', '|', '^', '<<', '>>', '>>>']), NUM_UNARY = new Set(['u-', 'u+', '~'])
+const COMPOUND_NUM = new Set([...NUM_BINARY].map(op => op + '='))
+// Those that read an operand as its integer, and those a count under them still rises by.
+const WORD_OPS = new Set(['&', '|', '>>>', '>>', '<<']), RISING = new Set(['+', '*', '%', '&', '|', '>>>', 'postfix', '++'])
+// What an expression without effects is made of: a choice among its operands, arithmetic over them; the statements around it.
+const CHOICES = new Set(['?:', '&&', '||', '??', ',', '(', '!', 'typeof']), STATEMENTS = new Set([';', 'for', 'while', 'do', 'if'])
+const ARITHMETIC = new Set([...NUMBER_OPS, 'u-', 'u+', '+', '<', '>', '<=', '>=', '==', '!=', '===', '!==', 'strcat', '`'])
+// The operators that may change what a path reads, beside the assignments.
+const STILL = new Set(['()', 'new', 'delete', 'await', 'yield', '++', '--', '+1', '-1'])
+// The properties a number, a boolean or a BigInt has: `x.p` of one outside them is undefined.
+const PRIMITIVE_METHODS = new Set(['toString', 'toFixed', 'toExponential', 'toPrecision', 'valueOf', 'toLocaleString', 'constructor'])
+// The tests of `Object.prototype`: a truth value whatever the receiver's kind.
+const OBJECT_PROTO_TESTS = new Set(['hasOwnProperty', 'propertyIsEnumerable', 'isPrototypeOf'])
+const ARRAY_CALLBACKS = new Set(['map', 'filter', 'forEach', 'find', 'findLast', 'findIndex', 'findLastIndex', 'some', 'every', 'flatMap'])
+// A method of a Set's or a Map's table, or an array's push: on a receiver of that kind it runs none of the program's code
+// and shrinks no array.
+const TABLE_METHODS = { [K.MAP]: new Set(['get', 'has', 'set', 'delete']), [K.SET]: new Set(['has', 'add', 'delete']), [K.ARRAY]: new Set(['push']) }
+// The kinds walked without running the program's code.
+const WALKED = new Set([K.ARRAY, K.SET, K.MAP, K.TYPED, K.STRING]), PLAIN_OBJECTS = new Set([K.OBJECT])
+// The calls that make an array, and the literals that may hold one a function returns.
+const BUILDS = new Set(['Array.from', 'Array.of', 'new.Array']), RETURNED = new Set(['{}', '[', ':'])
+// A built-in class's tag (BigInt64Array and BigUint64Array share an aux); a tag's name; the tags `typeof` answers each text for.
+const INSTANCE_TAGS = new Map([['Array', K.ARRAY], ['Map', K.MAP], ['Set', K.SET], ['ArrayBuffer', K.BUFFER],
+  ...['Int8Array', 'Uint8Array', 'Uint8ClampedArray', 'Int16Array', 'Uint16Array', 'Int32Array', 'Uint32Array',
+    'Float16Array', 'Float32Array', 'Float64Array', 'BigInt64Array', 'BigUint64Array'].map(c => [c, K.TYPED])])
+const TAG_NAME = Object.fromEntries(Object.entries(K).map(([name, tag]) => [tag, name.toLowerCase()]))
+const TYPEOF_TAGS = new Map([['number', bitOf(K.NUMBER)], ['string', bitOf(K.STRING)], ['boolean', bitOf(K.BOOL)], ['bigint', bitOf(K.BIGINT)], ['function', bitOf(K.CLOSURE)],
+  ['object', TAGS & ~(bitOf(K.NUMBER) | bitOf(K.STRING) | bitOf(K.BOOL) | bitOf(K.BIGINT) | bitOf(K.CLOSURE) | bitOf(K.ABSENT))], ['undefined', NULL_BITS]])
+const TYPEOF_NAME = Object.fromEntries(Object.entries(TYPEOF).map(([name, code]) => [code, name]))
 
 function solveSummary(ast, { inits = [], openMembers = null, superReads = null, runtimeRoots = null, funcs, schemas, brandOf, classes, accessorNames = null, accessors = null, hidden = null, exported, answers = exported, imports, hostGlobals = [], moduleGlobals = new Map(), constString = () => null, constStrings = () => null, onLose = null, onOpen = null, discover = false, liftedProp = () => null, guardedClone = () => null, isConst = () => true, hasMethod = () => false, conversions = true, patternGroups = false, resizable = false, byCalls = true, byCallsNot = [], numericEntries = [] }) {
   // Numeric entry contracts restart the kind solve. Report its final losses,
@@ -580,7 +610,6 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
   // cause of a cascade names the root.
   let losing = null, site = null, giver = null   // the statement being walked names the site of a loss
   const losingAs = (why, f, value, state) => { if (losing) return f(value, state); losing = why; try { return f(value, state) } finally { losing = null } }
-  const TAG_NAME = Object.fromEntries(Object.entries(K).map(([name, tag]) => [tag, name.toLowerCase()]))
   const lose = (k, other = null) => {
     if (paramOf(k) === UNKNOWN) return
     // Joins run throughout the fixpoint; only an advisory needs their reason.
@@ -1243,7 +1272,6 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
   // where they are the operand's own: an assignment's value, a unary plus of
   // one, a typed array's element by its width (a miss reads undefined, which
   // ToInt32 and ToUint32 take for 0, inside every width's span).
-  const WORD_OPS = new Set(['&', '|', '>>>', '>>', '<<'])
   const wordSpanOf = (e, scope, integral) => {
     if (Array.isArray(e) && e[0] === '=' && e.length === 3 && typeof e[1] === 'string') return wordSpanOf(e[2], scope, integral)
     if (Array.isArray(e) && e[0] === 'u+' && e.length === 2) return wordSpanOf(e[1], scope, integral)
@@ -1290,10 +1318,6 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
   // numbers (`env`, its parameters: the only names it reads). NR_NONE where a
   // binding no number has reached yet decides it (a later round raises it);
   // null where the walk cannot bound it.
-  const NUM_BINARY = new Set(['+', '-', '*', '/', '%', '&', '|', '^', '<<', '>>', '>>>'])
-  // (a compound assignment stores its operation of the target and the value)
-  const COMPOUND_NUM = new Set([...NUM_BINARY].map(op => op + '='))
-  const NUM_UNARY = new Set(['u-', 'u+', '~'])
   let numDepth = 0
   /** The expression a function returns, its body being that one expression; else null. */
   const soleReturn = (body) => {
@@ -3733,8 +3757,6 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
   // A parameter no call has bound yet decides nothing: the conditional waits
   // for a later round rather than walking a default arm its arguments exclude.
   const paramKeys = new Set()
-  // The properties a number, a boolean or a BigInt has: `x.p` of one outside them is undefined.
-  const PRIMITIVE_METHODS = new Set(['toString', 'toFixed', 'toExponential', 'toPrecision', 'valueOf', 'toLocaleString', 'constructor'])
   // The kind a test of a name reads where it stands: what a read there sees
   // (readKey: a parameter before its first reassignment holds what its calls
   // pass, an exported or escaped function's ANY; a path's proof narrows it).
@@ -3910,10 +3932,7 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
   }
   // `x instanceof C` of a built-in class C, `Array.isArray(x)`: false where no
   // value of x has C's tag, true where every value is one (a typed array of C's
-  // element kind, owned or a view). BigInt64Array and BigUint64Array share an aux.
-  const INSTANCE_TAGS = new Map([['Array', K.ARRAY], ['Map', K.MAP], ['Set', K.SET], ['ArrayBuffer', K.BUFFER],
-    ...['Int8Array', 'Uint8Array', 'Uint8ClampedArray', 'Int16Array', 'Uint16Array', 'Int32Array', 'Uint32Array',
-      'Float16Array', 'Float32Array', 'Float64Array', 'BigInt64Array', 'BigUint64Array'].map(c => [c, K.TYPED])])
+  // element kind, owned or a view).
   const instanceTest = (name, cls) => {
     const entry = isBrand(cls) ? classes?.get(cls) : null, over = entry?.typed, tag = over ? K.TYPED : entry ? K.OBJECT : INSTANCE_TAGS.get(cls)
     if (tag == null) return undefined
@@ -3967,7 +3986,7 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
   // where every value's does. The nullish tag holds null ('object') and
   // undefined ('undefined') alike, so it decides neither of those two.
   const typeofTest = (name, t) => {
-    const may = TYPEOF_TAGS[t]
+    const may = TYPEOF_TAGS.get(t)
     if (may === undefined) return undefined
     let k
     if (typeof name === 'string') {
@@ -3979,8 +3998,6 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
     const tags = k & TAGS, sure = t === 'object' || t === 'undefined' ? may & ~bitOf(K.NULLISH) : may
     return (tags & may) === 0 ? false : (tags & ~sure) === 0 ? true : undefined
   }
-  // The tests of `Object.prototype`: a truth value whatever the receiver's kind.
-  const OBJECT_PROTO_TESTS = new Set(['hasOwnProperty', 'propertyIsEnumerable', 'isPrototypeOf'])
   const builtinReceiverTag = t => (bitOf(t) & BUILTIN_OWNERS) !== 0
   const builtinReceiverMayHaveOwn = (t, prop) => builtinReceiverTag(t) && (mayOwn(ownCalled, prop, bitOf(t)) || (meetNames(prop), false))
   // The open model (jzify/open-model.js) stores a prototype's members through the runtime: each name it
@@ -4085,7 +4102,6 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
   // call's own cell (a typed array's in a typed array of its kind), the
   // predicates keep the elements, `reduce` recurs through its accumulator. A
   // typed array has no hole: a search visits only its elements.
-  const ARRAY_CALLBACKS = new Set(['map', 'filter', 'forEach', 'find', 'findLast', 'findIndex', 'findLastIndex', 'some', 'every', 'flatMap'])
   const arrayCallback = (node, recv, name, base, n) => {
     const cb = argumentAt(base, n, 0), known = knownClosure(cb)
     for (let i = 2; i < n; i++) escape(ks[base + i])
@@ -5933,7 +5949,6 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
     (e[0] === '?:' && onlyBool(e[2]) && onlyBool(e[3])) || ((e[0] === ',' || e[0] === '()' && e.length === 2) && onlyBool(e[e.length - 1])))
   const emptyLit = (e) => Array.isArray(e) && e[0] === '{}' && e.length === 1
   const whole0 = (e) => { const k = literalInt(e); return k !== null && k >= 0 && k <= ARRAY_LENGTH_TOP }
-  const RISING = new Set(['+', '*', '%', '&', '|', '>>>', 'postfix', '++'])
   const storeBitsOf = (e) => e === undefined ? 10 : (whole0(e) || typeof e === 'string' || Array.isArray(e) && RISING.has(e[0]) ? 0 : 8) | (boolish(e) ? 1 : 0) | (onlyBool(e) ? 0 : 2) | (emptyLit(e) || isNullishLit(e) ? 0 : 4)
   const declareIn = (scope, name) => {
     let d = declared.get(scope)
@@ -6341,10 +6356,8 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
   // every mention indexes it, reads its length, pushes onto it or is the
   // value returned, as it is or inside literals; the body never suspends. So
   // only the return hands it out, and the call reads nothing after.
-  const BUILDS = new Set(['Array.from', 'Array.of', 'new.Array'])
   const makesArray = (e) => Array.isArray(e) && (e[0] === '[' && e.every((x, i) => i === 0 || !(Array.isArray(x) && x[0] === '...')) ||
     e[0] === '()' && BUILDS.has(e[1]))
-  const RETURNED = new Set(['{}', '[', ':'])
   const buildingMemo = new Map()   // binding key → whether it holds an array its call builds
   const buildingRead = (name) => {
     if (typeof name !== 'string' || current === null) return false
@@ -6421,15 +6434,11 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
     if (CONVERTING_RESULTS.has(e[0]) || e[0] === '?:' || e[0] === '&&' || e[0] === '||' || e[0] === '??' || e[0] === ',') { for (let i = 1; i < e.length; i++) if (!pureOperand(e[i])) return false; return true }
     return mathCall(e)
   }
-  // A method of a Set's or a Map's table, or an array's push, called on a name
-  // of that kind: it runs none of the program's code and shrinks no array.
-  const TABLE_METHODS = { [K.MAP]: new Set(['get', 'has', 'set', 'delete']), [K.SET]: new Set(['has', 'add', 'delete']), [K.ARRAY]: new Set(['push']) }
-  // So does walking a built-in sequence: a table built from one, or a `for...of`
+  // Walking a built-in sequence, a table built from one or a `for...of`
   // over one, runs no iterator of the program's. (A Map's entries are read by
   // index, which a getter on an element may answer: only a Map copies as a table.)
   // (a name no value has reached yet holds the question open: the read this
   // proves gives that name its value, and the round that sees it answers.)
-  const WALKED = new Set([K.ARRAY, K.SET, K.MAP, K.TYPED, K.STRING]), PLAIN_OBJECTS = new Set([K.OBJECT])
   const walksBuiltin = (name, of = WALKED) => { const k = typeof name === 'string' ? nameKind(name) : null; return k !== null && (k === K.NONE || of.has(tagOf(core(k)))) }
   const builtinCall = (m) => {
     const f = m[1], args = argList(m[2])
@@ -6475,9 +6484,6 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
   const OPERAND_BITS = bitOf(K.NUMBER) | bitOf(K.STRING) | bitOf(K.BOOL) | NULL_BITS
   const operandKind = (k) => k != null && (k & TAGS) !== 0 && (k & TAGS & ~OPERAND_BITS) === 0
   const thereKind = (e) => { const k = typeof e === 'string' ? nameKind(e) : null; return k !== null && (k & NULL_BITS) === 0 ? tagOf(k) : K.NONE }
-  const CHOICES = new Set(['?:', '&&', '||', '??', ',', '(', '!', 'typeof'])
-  const ARITHMETIC = new Set([...NUMBER_OPS, 'u-', 'u+', '+', '<', '>', '<=', '>=', '==', '!=', '===', '!==', 'strcat', '`'])
-  const STATEMENTS = new Set([';', 'for', 'while', 'do', 'if'])
   const literalValue = (m) => m[0] == null && (m[1] == null || typeof m[1] === 'number' || typeof m[1] === 'string' || typeof m[1] === 'boolean') || m[0] === 'str' || m[0] === 'bool' || m[0] === 'nan'
   // an operand of arithmetic that converts nothing and cannot throw: a Number, a string, a Boolean or a missing value, by its kind
   const plainOperand = (m) => {
@@ -6959,17 +6965,10 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
     const key = keyOf(n)
     return key === null ? null : '\0' + key + '\0' + keys.reverse().join('\0')
   }
-  const STILL = new Set(['()', 'new', 'delete', 'await', 'yield', '++', '--', '+1', '-1'])
   const still = (n) => !Array.isArray(n) || n[0] == null || n[0] === 'str' || n[0] === '=>' ||
     (!STILL.has(n[0]) && !MUTATE_OPS.has(n[0]) && n.every((c, i) => i === 0 || still(c)))
   let pathProofs = false
   const NOT_NULLISH = TAGS & ~NULL_BITS
-  const TYPEOF_TAGS = {
-    number: bitOf(K.NUMBER), string: bitOf(K.STRING), boolean: bitOf(K.BOOL), bigint: bitOf(K.BIGINT), function: bitOf(K.CLOSURE),
-    object: TAGS & ~(bitOf(K.NUMBER) | bitOf(K.STRING) | bitOf(K.BOOL) | bitOf(K.BIGINT) | bitOf(K.CLOSURE) | bitOf(K.ABSENT)),
-    undefined: NULL_BITS,
-  }
-  const TYPEOF_NAME = Object.fromEntries(Object.entries(TYPEOF).map(([name, code]) => [code, name]))
   const isNullishRef = (v) => isNullishLit(v) || v === 'undefined' || v === 'null'
   const typeofPredicates = new Map()   // only predicates allocate; other conditions are cheap shape misses
   const typeofPredicateOf = (c) => { let tp = typeofPredicates.get(c); if (tp === undefined) { tp = typeofPredicate(c, true); if (tp) typeofPredicates.set(c, tp) } return tp }
@@ -7105,12 +7104,12 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
     }
     const tp = typeofPredicateOf(c)
     if (tp && typeof tp.name === 'string') {
-      const bits = TYPEOF_TAGS[typeof tp.code === 'string' ? tp.code : TYPEOF_NAME[tp.code]]
+      const bits = TYPEOF_TAGS.get(typeof tp.code === 'string' ? tp.code : TYPEOF_NAME[tp.code])
       if (bits !== undefined) {
         const holds = tp.eq === when
         // A host function is a function too, and no closure kind names it: a
         // binding the summary cannot bound stays so where `function` holds.
-        if (holds && bits === TYPEOF_TAGS.function && unboundedPresent(kindAt(keyOf(tp.name)) ?? K.NONE)) return
+        if (holds && bits === bitOf(K.CLOSURE) && unboundedPresent(kindAt(keyOf(tp.name)) ?? K.NONE)) return
         // NULLISH conflates null (`typeof` object) and undefined. A negative
         // test against either category cannot remove that shared tag: one of
         // its runtime members still takes the branch.
@@ -7392,7 +7391,7 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
   // asks the kind of (a string's read, `typeof`, a test against what is no number), each itself or what it
   // flows into. `elemsOf`: a binding's key → the key of the elements of what it holds, where no cell names them.
   const computed = new Set(), asked = new Set(), elemsOf = new Map()
-  const OTHER = 0, COMPAT = 1, NUM = 2, FLOW = 3, NEUTRAL = 4, RECEIVER = 6   // NEUTRAL: a read that is no evidence
+  const OTHER = 0, COMPAT = 1, NUM = 2, FLOW = 3, NEUTRAL = 4, RECEIVER = 6   // RECEIVER: of its identity or length alone; NEUTRAL: a read that is no evidence
   // A read as a string: of a member a number has not (`x.slice( 1 )`). It denies like OTHER, and
   // flows back through what made the value: a copy, a call's argument, the operands of a `+`
   // (`x = s + s; x.slice( 1 )` concatenates, so `s` is used as a string).
@@ -7403,8 +7402,6 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
   // every tag and none: an exported parameter's, whose contract is the boundary's.
   const NUMBER_BIT = bitOf(K.NUMBER)
   const namesBeside = (k, allowed) => (k & TAGS) !== TAGS && (k & TAGS & ~allowed) !== 0
-  // RECEIVER observes identity/length without reading stored array values.
-  const NUMBER_MEMBERS = new Set(['toFixed', 'toPrecision', 'toExponential', 'toString', 'toLocaleString', 'valueOf', 'constructor'])
   // Capture structural metadata once. A retained reader must not consult
   // a subsequent compilation's registry through brandOf/classes.
   const methods = new Map()
@@ -7582,7 +7579,7 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
       return
     }
     if (!(Array.isArray(n) && n[0] === '.' && typeof n[2] === 'string')) { demand(n, cx, into); return }
-    demand(n[1], n[2] === 'length' && tagOf(kindOfExpr(n[1])) === K.ARRAY ? RECEIVER : NUMBER_MEMBERS.has(n[2]) ? OTHER : STR)
+    demand(n[1], n[2] === 'length' && tagOf(kindOfExpr(n[1])) === K.ARRAY ? RECEIVER : PRIMITIVE_METHODS.has(n[2]) ? OTHER : STR)
     const keys = slotKeysOf(n[1], n[2])
     if (!keys.length) return
     const level = cx === FLOW ? demandOf(into) : cx === RECEIVER ? OTHER : cx
