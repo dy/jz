@@ -38,7 +38,7 @@ import { reachOn } from '../../../module/core/reach.js'
 import { builtinGlobalOf, builtinValueMessage } from '../../prepare/state.js'
 import { CMP_SET, belowDivisorRem, boolEagerBody, eagerSelectOK, flowFact, isCanonicalBoolExpr, isCmp, nullableOperand, selectOK, sumOfNames, wrapsOf } from './shared.js'
 import { withInitializerScope } from '../flow-state.js'
-import { K, NUMBER, hasTag, isNullable, orAbsent, tagOf as summaryTagOf, tagsOf as summaryTagsOf, bitOf as summaryBitOf, NULL_BITS as SUMMARY_NULL_BITS } from '../../summary/kind.js'
+import { K, BOOL as SUMMARY_BOOL, NUMBER, hasTag, isNullable, orAbsent, tagOf as summaryTagOf, tagsOf as summaryTagsOf, bitOf as summaryBitOf, NULL_BITS as SUMMARY_NULL_BITS } from '../../summary/kind.js'
 import { durableArrSnapNode, hasDurableReset, madeByCall } from '../../../module/collection/durable.js'
 import { flatStoredValue, storedValue } from '../../bridge.js'
 import { noteFieldCacheGuard } from './field-caches.js'
@@ -701,13 +701,15 @@ export const TYPED_HI_MASK = '0xFFFFFFFF00000000'
  *  (setFlowVal), and the reads take the forms a mixed kind takes, a numeric
  *  one converting the atoms (ir/coerce.js toNumF64). A binding every read of
  *  which converts keeps the raw carrier and holds numbers: a value that may
- *  carry an atom (a field, an element, a result) lands as its ToNumber. */
+ *  carry an atom (a field, an element, a result) lands as its ToNumber. One of
+ *  Booleans alone holds them raw: a copy of a binding that holds a Boolean there
+ *  and a number later (`let x = b; … b = i`) lands as the atom's truth. */
 export function boolCarrier(name, node, ir) {
   if (typeof name !== 'string') return ir
   if (!boolTagged(name)) {
-    const view = ctx.summary?.at(ctx.func.current)
-    return view && ir.type === 'f64' && mixedBoolKind(view.bindingKindOf(name)) && view.numericDemand(name) && valTypeOf(node) !== VAL.NUMBER
-      ? toNumF64(node, ir) : ir
+    const view = ctx.summary?.at(ctx.func.current), kind = view && ir.type === 'f64' ? view.bindingKindOf(name) : 0
+    if (kind === SUMMARY_BOOL) return valTypeOf(node) === VAL.BOOL ? ir : unboxBoolIR(node, ir)
+    return mixedBoolKind(kind) && view.numericDemand(name) && valTypeOf(node) !== VAL.NUMBER ? toNumF64(node, ir) : ir
   }
   if (valTypeOf(node) !== VAL.BOOL) return ir
   const k = ctx.summary.at(ctx.func.current).kindOfExpr(node)

@@ -728,6 +728,26 @@ test('booleans: a copy of a captured truth value holds what it was, whatever is 
     for (const optimize of levels(0, 2, 3)) for (const args of [[3, 4], [0, 9], [2, 1]]) is(jz(src, { optimize }).exports.f(...args), oracle(src).f(...args), `${src} at ${optimize}`)
 })
 
+// A name that holds a Boolean here and a number later keeps its Booleans as atoms; what is read of it here is a Boolean
+// alone, held raw, in a word or a cell: it takes the atom's truth (emit/dispatch.js boolCarrier).
+test('booleans: what is read of a name ahead of the numbers it takes is the Boolean it held', () => {
+  const later = 'for (let i = 0; i < 4; i++) b = i'
+  for (const body of [
+    `let x = b; ${later}; return [x, typeof x, x + 1].join()`,
+    `const x = b; ${later}; return x ? 'y' : 'n'`,
+    `let x = c > 9; if (c < 99) x = b; ${later}; return x`,
+    `const x = c < 99 ? b : false; ${later}; return x`,
+    `const x = b || c > 50; ${later}; return x`,
+    `let x = false; const g = () => { x = !x }; x = b; ${later}; g(); g(); return x + 1`,
+    `let x = b; const g = () => { x = !x }; ${later}; g(); return [x, x + 1].join()`,
+    `const x = b, g = () => x; ${later}; return g()`,
+    `let x = b, y = x; ${later}; x = c > 5; return [x, y, x + y].join()`,
+  ]) for (const b of ['let b = c > 3', 'let b = true', 'let b; b = !c']) {
+    const src = `const h = (c) => { ${b}; ${body} }\nexport const f = () => [h(0), h(1), h(4), h(7)].join(';')`
+    for (const optimize of levels(0, 2, 3)) is(run(src, { optimize }).f(), oracle(src).f(), `${b}; ${body} at ${optimize}`)
+  }
+})
+
 // A literal is a word as a comparison is (type/expr-type.js): a flag set under tests, handed on or counted by, needs
 // no double, and beside a Number, a null or a string the name keeps its atom.
 test('booleans: a flag of literals is a word', () => {
