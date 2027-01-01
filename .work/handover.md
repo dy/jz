@@ -3958,12 +3958,12 @@ Every unmerged head of the lane is in tools/own/branches-2026-12-23.bundle (15 h
           lists    landed after the loop bounds of the other lane: a constant is what nobody changes, kept by its binding; a name's layout is the summary's to say.
           core10   landed after rows: subscript 10.10.0; a landing check that tells a bench case whose own source moved.
           hooks    landed after words: one walk says what stands assigned before every read; four silent faults.
-          mapped   open, on lists: a list made by `map` read as it was made (156). Costs bench/callback 2.44 times the operators: the owner's word.
           members  landed after hooks: a class and the classes behind it make one object; private names of a class its own; a literal's member by its slot. Left: 142, 143.
           keyed    landed after members: a class's member under a key of the run is the one its name gives; what a delete takes. Left: 185, 188, 189.
           bools    landed after keyed: a Boolean copied from a name that later holds a number is the Boolean (195).
           solver   landed after bools and the stack of the other lane: a round of the summary walks the scopes whose facts moved, and a layout met by the walks no longer begins the solve again.
           places   landed after solver: each node a program is lowered to stands at one place (212, silent); `instanceof` asks its operand once (213, 215); a label over a for-of beside an iterator (214).
+          mapped   landed after places, by the owner's word: a list made by `map` is read as it was made (156). bench/callback takes 2.44 times its operators for it.
           random   open, on main: what random programs beside Node found (196, 197, 199 to 211), most of it where a Boolean and a Number are one value's two kinds.
           sod      open, on main: the libsodium work, thirteen commits: words, pairs of words, calls that fold, functions that run once.
           seek, conj   open: the searches as one walk; the one form of a loop's test. Each to land on its own.

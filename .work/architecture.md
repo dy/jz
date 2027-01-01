@@ -13100,6 +13100,18 @@ Three commits on `401e701e0`, up to `bd80984a4` (jzify/transform.js, classes.js,
 
 Checks: the landing check 53200387375, six legs of six, on the tree that lands. The core on its four legs with level 3 armed, the generated suite, a build of the compiler by itself and the hosted files, nineteen jobs of nineteen (53194354463); the first such run (53183125979) was red in seven jobs, all but one by the maker in jzify/arguments.js, which it named, the other by a string build's timing that passed in the second. Each commit in its own tree by lint, file audit and the tests it names (53183103761, before that maker's cure). Corpus 53183172198, listings 53183148078: none moved.
 
+## The mapped landing: a list made by `map` is read as it was made (Friday 1 January 2027)
+
+One commit on `5ccc218b7`, `ab884626f` (src/prepare/sparse-map.js goes, with its call in src/prepare/entry.js; test/method-chains-population.js, test/array-methods.js).
+
+**The fault** (156, silent, in 1.0.3 and 1.0.4 too). A pass read `const old = a.map(f)` straight from `a` wherever the list was only indexed, and called `f` where the element was read. A loop that then writes `a` in place read what it had just stored: `a[j] = old[j] + old[j - 1]`, the plain way to keep a copy and smooth over it. It asked for no proof that nothing writes the source between.
+
+**The cure is the pass's removal.** It fired in one program of the corpus, `callback`, for which it was written, and in none of 6,170 published files; the plan's rule calls that the wrong pass. A sound one is another thing: a chain of array methods run without its lists, where the callbacks are pure and nothing between writes the source.
+
+**What it costs, and by whose word.** The pass made one bench faster. Without it `callback` runs 2.44 times the operators (126,761,324 for 51,940,613), takes 1.23 times the time on an EPYC 9V74 and 1.25 on a Xeon 6975P-C (52925378840), and is there still the fastest wasm: 349 µs for 674 of Rust's, 681 of C's and 846 of V8's (52925382457). It grows by 371 bytes at size and 4,070 at speed; the other 114 cases are the same to the byte. The landing check holds each case to a tenth of the base's operators and is red by this one; the owner was asked and allowed it on 1 January 2027.
+
+Checks: the commit by itself with lint, the file audit and four test files (53194819122); the landing check (53194838723, asked over 401e701e0, whose programs `places` left as they were), five of its six jobs green and `bench-base,bench-bytes` red by `callback` alone.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
