@@ -882,7 +882,8 @@ export const TAIL = [
   // (values that are never held at once in one local; the hottest locals under the one-byte indices. A config
   // that optimizes shares every local; the level off, its temporaries alone)
   ['coalesceLocals', (t, cfg) => { t.time('coalesceLocals', () => optimizes(cfg) ? coalesceLocals(t.m) : shareTemps(t.m)) }],
-  ['selfWrites', (t) => { t.time('selfWrites', () => dropSelfWrites(t.m)) }],
+  // (a level that optimizes: with it off no instruction is rewritten for the sharing)
+  ['selfWrites', (t, cfg) => { if (optimizes(cfg)) t.time('selfWrites', () => dropSelfWrites(t.m)) }],
   ['localReuse', (t) => { t.time('localReuse', () => localReuse(t.m)) }],
   ['sortLocals', (t) => { t.time('sortLocals', () => sortLocals(t.m)) }],
   // (each spelling of a condition the engine places by: what reads conditions has read them)
