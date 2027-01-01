@@ -25,6 +25,10 @@ import { funcWat, run, oracle, compile } from './util.js'
 import { parse, count, walk } from '../scripts/wat-probe.mjs'
 import { findFunc } from './_optimizer.js'
 
+// A level with each value in a local of its own: a local named by the step that made it is still there to ask for
+// (the tail's last steps join locals, and a shared slot has one of its names).
+const apart = (optimize) => ({ ...(typeof optimize === 'object' ? optimize : { level: optimize }), coalesceLocals: false })
+
 // (a helper whose one `if` a sweep decided leaves `[';', null]`: the stdlib's iterator callback
 // check under a known callback, in webaudio) The speed tier reads each nonzero float literal
 // from an immutable global: V8 rematerializes a float constant through an integer register at
@@ -776,7 +780,7 @@ test('leadGathers: a loop over items that searches from a gathered slot reads th
   }
   if (onKernel()) return
   // the gathers read ahead, by the locals that carry them
-  const ahead = (optimize) => count(parseWat(compile(src, { wat: true, optimize })), n => n[0] === 'local.set' && typeof n[1] === 'string' && n[1].startsWith('$__lg'))
+  const ahead = (optimize) => count(parseWat(compile(src, { wat: true, optimize: apart(optimize) })), n => n[0] === 'local.set' && typeof n[1] === 'string' && n[1].startsWith('$__lg'))
   ok(ahead('speed') >= 4, `both probe loops read a round ahead (${ahead('speed')} reads ahead)`)
   is(ahead({ level: 'speed', leadGathers: false }), 0, 'leadGathers: false keeps the loops as written')
   is(ahead(2), 0, 'level 2 keeps its loops')
@@ -857,6 +861,16 @@ test('earlyStores: a store ready before a long computation it does not read goes
   ok(ahead({ level: 'speed', keepLocations: false }), 'the first state store goes ahead of the first output')
   ok(!ahead({ level: 'speed', earlyStores: false, keepLocations: false }), 'earlyStores: false keeps it after')
 })
+
+// The writes of the sections' state that stand ahead of the fourth section's output `yd`, in the order evaluated:
+// locals, `a0` to `f1` or the cells of an array `z` the loop keeps in locals.
+const statesBefore = (text) => {
+  const writes = [], loops = []
+  const visit = (n) => { if (!Array.isArray(n)) return; for (let i = 1; i < n.length; i++) visit(n[i]); if (n[0] === 'local.set' || n[0] === 'local.tee') writes.push(n[1]) }
+  walk(parseWat(text), n => { if (n[0] === 'loop') loops.push(n) })
+  visit(loops.find(l => count(l, n => n[0] !== 'local.get' && n[1] === '$yd') > 0))
+  return writes.slice(0, writes.lastIndexOf('$yd')).filter(n => /^\$([a-f][01]|lc\d+_z)$/.test(n.replace(T, ''))).length
+}
 
 test('leadChains: a cascade computes its output chain ahead of the state updates hanging off it', () => {
   const g = (n) => ['local.get', n], c = (v) => ['f64.const', v]
@@ -950,9 +964,9 @@ test('leadChains: a cascade computes its output chain ahead of the state updates
   const want = oracle(src).f(500)
   for (const optimize of ownedLevels('speed', { level: 'speed', leadChains: false }, 2)) is(run(src, { optimize }).f(500), want, JSON.stringify(optimize))
   if (onKernel()) return
-  const fresh2 = (optimize) => count(parseWat(compile(src, { wat: true, optimize })), n => n[0] === 'local' && typeof n[1] === 'string' && /\$l\d+$/.test(n[1]))
-  ok(fresh2('speed') >= 4, `the sections' outputs lead (${fresh2('speed')} fresh locals)`)
-  is(fresh2({ level: 'speed', leadChains: false }), 0, 'leadChains: false keeps the sections as written')
+  const state = (optimize) => statesBefore(compile(src, { wat: true, optimize: apart(optimize) }))
+  is(state('speed'), 0, 'the sections\' outputs lead')
+  is(state({ level: 'speed', leadChains: false }), 6, 'leadChains: false keeps the sections as written')
 })
 
 test('leadChains: sections whose coefficients are read from memory lead as those of literals do', () => {
@@ -983,9 +997,9 @@ test('leadChains: sections whose coefficients are read from memory lead as those
   const want = oracle(src).f(500)
   for (const optimize of ownedLevels('speed', { level: 'speed', leadChains: false }, 2)) is(run(src, { optimize }).f(500), want, JSON.stringify(optimize))
   if (onKernel()) return
-  const fresh = (optimize) => count(parseWat(compile(src, { wat: true, optimize })), n => n[0] === 'local' && typeof n[1] === 'string' && /\$l\d+$/.test(n[1]))
-  ok(fresh('speed') >= 4, `the sections' outputs lead (${fresh('speed')} fresh locals)`)
-  is(fresh({ level: 'speed', leadChains: false }), 0, 'leadChains: false keeps the sections as written')
+  const state = (optimize) => statesBefore(compile(src, { wat: true, optimize: apart(optimize) }))
+  is(state('speed'), 0, 'the sections\' outputs lead')
+  is(state({ level: 'speed', leadChains: false }), 6, 'leadChains: false keeps the sections as written')
 })
 
 test('leadChains: a value a statement writes inside itself is read after it', () => {
@@ -1047,7 +1061,7 @@ test('issueOrder: an integrator step is written in the order that issues its cha
   for (const optimize of ownedLevels('speed', { level: 'speed', issueOrder: false }, 2)) is(run(rk4, { optimize }).f(5000), want, JSON.stringify(optimize))
   if (onKernel()) return
   // the loop's operations each a statement of their own, in a new order (fresh locals); as written when off
-  const fresh = (optimize) => count(parse(rk4, optimize), n => n[0] === 'local' && typeof n[1] === 'string' && /^\$io\d+$/.test(n[1]))
+  const fresh = (optimize) => count(parse(rk4, apart(optimize)), n => n[0] === 'local' && typeof n[1] === 'string' && /^\$io\d+$/.test(n[1]))
   ok(fresh('speed') >= 32, `the step's values take locals of their own (${fresh('speed')})`)
   is(fresh({ level: 'speed', issueOrder: false }), 0, 'issueOrder: false keeps the step as written')
   // a pass over the module twice changes nothing more; a run with a load, or too short a run, stays
