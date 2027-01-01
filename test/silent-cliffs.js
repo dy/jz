@@ -13,9 +13,11 @@
 // inline ahead of it (the value is a Number, the receiver an array). The loop pays the test each
 // round and the call where the test fails, and one advisory a loop names the lines of them all.
 //
-// The corpus is the bench cases (bench/<case>/<case>.js), each compiled at 'speed' as the bench
-// builds it, its functions read before watr inlines them into one another (`inspect.asked`), so a
-// function of the module is a function of the program. test/silent-cliffs.json lists the calls no
+// The corpus is the bench cases (bench/<case>/<case>.js) and the analogs (bench/_analogs: programs
+// written here from the public descriptions of the tasks the held-out lane runs, bundled as that
+// lane bundles a program, for no step here reads a held-out program), each compiled at 'speed' as
+// the bench builds it, its functions read before watr inlines them into one another
+// (`inspect.asked`), so a function of the module is a function of the program. test/silent-cliffs.json lists the calls no
 // advisory of their own stands at, each a named gap: a row is a function of a case, its helpers and
 // how many calls of each, written
 //
@@ -29,10 +31,9 @@
 // below it, or a row gone, fails too, until the listing is rewritten (`node test/silent-cliffs.js
 // --update`): it only shrinks.
 //
-// What it does not hold yet, said straight: memory's helpers (an allocation in a loop,
-// `heap-loop`) are no part of it; and the listing is the bench's alone: the data forms hold that
-// no call each round lost its position and no listing (test/data-forms.js), the held-out analogs
-// are no files of the repository.
+// What it does not hold, said straight: memory's helpers are no part of it (a loop that leaves what
+// its rounds make is told by `heap-loop`, test/warnings.js); and the data forms hold that no call
+// each round lost its position, with no listing (test/data-forms.js).
 // The table is the JS host's: under wasi the tests return.
 import test from 'tst'
 import { ok, is } from 'tst/assert.js'
@@ -45,27 +46,28 @@ import jzify from '../jzify/index.js'
 import { silentRows } from './_silent.js'
 
 const KNOWN = join(import.meta.dirname, 'silent-cliffs.json')
-const BENCH = join(import.meta.dirname, '..', 'bench')
-/** The calls of dynamic helpers in the loops of a case that no advisory stands at, { fn: { call: count } }. */
-const silentOf = (id) => {
+const BENCH = join(import.meta.dirname, '..', 'bench'), ANALOGS = join(BENCH, '_analogs')
+/** The calls of dynamic helpers in the loops of a program that no advisory stands at, { fn: { call: count } }. */
+const silentOf = ({ id, js }) => {
   let asked = null
   // (the session's own sink: what an advisory tells of is asked only where one is wired)
-  compileJzAt({ id, js: join(BENCH, id, `${id}.js`) }, { level: 'speed', watr: false }, (code, opts) => {
+  compileJzAt({ id, js }, { level: 'speed', watr: false }, (code, opts) => {
     const { wat, inspect } = compileInternal(code, { ...opts, wat: true, inspect: true, warnings: { entries: [] } }, jzify)
     asked = inspect.asked
     return wat
   })
   return silentRows(asked)
 }
-const cases = () => readdirSync(BENCH).sort().filter(id => id !== 'jz' && existsSync(join(BENCH, id, `${id}.js`)))
-const measure = () => Object.fromEntries(cases().flatMap(id => Object.entries(silentOf(id)).map(([fn, calls]) => [`${id}/${fn}`, calls])))
+const cases = () => readdirSync(BENCH).sort().filter(id => id !== 'jz').map(id => ({ id, js: join(BENCH, id, `${id}.js`) })).filter(c => existsSync(c.js))
+const analogs = () => readdirSync(ANALOGS).sort().map(file => ({ id: `_analogs/${file.slice(0, -3)}`, js: join(ANALOGS, file) }))
+const measure = () => Object.fromEntries([...cases(), ...analogs()].flatMap(c => Object.entries(silentOf(c)).map(([fn, calls]) => [`${c.id}/${fn}`, calls])))
 
 if (process.argv.includes('--update')) {
   const rows = measure()
   writeFileSync(KNOWN, JSON.stringify(rows, null, 1) + '\n')
   const count = (is) => Object.values(rows).reduce((s, c) => s + Object.entries(c).reduce((a, [h, n]) => a + (is(h) ? n : 0), 0), 0)
   console.log(`silent-cliffs.json: ${Object.keys(rows).length} functions, ${count(h => h.endsWith('?'))} calls on the other side of an inline path, ${count(h => h.endsWith('@'))} told of their function alone, ${count(h => !/[?@]$/.test(h))} each round of the compiler's own modules`)
-} else test('silent cliffs: no loop of the bench corpus calls a dynamic helper the listing does not hold', () => {
+} else test('silent cliffs: no loop of the bench corpus or the analogs calls a dynamic helper the listing does not hold', () => {
   if (onWasi()) return
   const known = JSON.parse(readFileSync(KNOWN, 'utf8')), now = measure()
   const added = []

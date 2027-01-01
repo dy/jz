@@ -573,5 +573,56 @@
   "is_truthy": 1,
   "is_truthy?": 1,
   "to_num?": 1
+ },
+ "_analogs/collisions/run": {
+  "arr_prop?": 4
+ },
+ "_analogs/collisions/Fleet.at": {
+  "cmp?": 22,
+  "dyn_set?": 8,
+  "to_num?": 4
+ },
+ "_analogs/fannkuch-1/fannkuch": {
+  "arr_prop?": 12
+ },
+ "_analogs/fannkuch-1/run": {
+  "to_num?": 2
+ },
+ "_analogs/fannkuch-2/fannkuch": {
+  "arr_prop?": 10
+ },
+ "_analogs/fannkuch-2/run": {
+  "to_num?": 2
+ },
+ "_analogs/fannkuch-3/run": {
+  "to_num?": 2
+ },
+ "_analogs/havlak/Node.find": {
+  "arr_prop?": 3
+ },
+ "_analogs/havlak/Vec.has": {
+  "arr_prop?": 7
+ },
+ "_analogs/havlak/Finder.dfs": {
+  "arr_prop?": 2
+ },
+ "_analogs/havlak/Finder.find": {
+  "arr_prop?": 37,
+  "cmp?": 2
+ },
+ "_analogs/havlak/Havlak.work": {
+  "arr_prop?": 2
+ },
+ "_analogs/json/Parser.word": {
+  "is_str_key?": 1
+ },
+ "_analogs/spectral-1/run": {
+  "to_num?": 2
+ },
+ "_analogs/spectral-2/run": {
+  "to_num?": 2
+ },
+ "_analogs/spectral-6/run": {
+  "to_num?": 2
  }
 }
