@@ -648,8 +648,8 @@ test('Number payload proofs: plain-array arithmetic stores raw, raw ingress stil
   // on them makes no payload: the store back needs no select.
   const kernel=(make,use='')=>`const a=${make};export function f(n){const o=[];for(let i=0;i<4;i++)a[i]=i*0.5+a[(i+1)&3];${use}
     for(let i=0;i<4;i++){const x=a[i];let y=x*2;y=y+a[i];o[i]=Math.sqrt(y)-x}return o}`
-  // canonicalNumberIR's own test of its temp: `cn != cn`
-  const normalized=src=>(funcWat(wat(src,{optimize:{level:2,sourceInline:false,watr:false}}),'f').match(/\(f64\.ne \(local\.get \$\S*cn\d+\S*\) \(local\.get \$\S*cn\d+\S*\)\)/g)||[]).length
+  // canonicalNumberIR's own test of its temp: `cn != cn`, or the same over two lanes where the loop is lifted
+  const normalized=src=>(funcWat(wat(src,{optimize:{level:2,sourceInline:false,watr:false}}),'f').match(/\(f64\.ne \(local\.get \$\S*cn\d+\S*\) \(local\.get \$\S*cn\d+\S*\)\)|\(f64x2\.ne \(local\.get (\$__lv\d+)\) \(local\.get \1\)\)/g)||[]).length
   // (`join` reads the elements as values: the array keeps the boxed layout; the fill leaves no hole)
   is(normalized(kernel('[0,0,0,0]','a.join();')),0,'boxed dense elements carry no payload')
   ok(normalized(kernel('[0,0,0,0]'))>0,'a raw Number element may')
