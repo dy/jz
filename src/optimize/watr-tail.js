@@ -784,6 +784,7 @@ export const TAIL = [
       t.watrOpts.keep = (name) => name.startsWith('$__') && !t.user(name)
       if (x.keptCheck) t.watrOpts.keptCheck = true
     }
+    if (t.watrOpts && x.threads) t.watrOpts.apart = x.threads.watr
   }],
   // (a wrapped word operation over extended words is the word operation: `avail & -avail` negates in the word)
   ['foldWrappedWords', (t) => { foldWrappedWords(t.m) }],
@@ -939,7 +940,7 @@ export function watrTail(module, cfg, {
   lazyDataSpans = [], staticDataSpan = null, dataRecords = null, callsNothing = null, noSimd = false, userFuncs = null, kept = null, keptCheck = false, hints = false, threads = null,
   each = (list, step) => list.forEach(step),
 } = {}) {
-  const x = { funcCount, boundaryPins, targetProfile, lazyDataSpans, staticDataSpan, dataRecords, callsNothing, noSimd, kept, keptCheck, hints, ranges: null }
+  const x = { funcCount, boundaryPins, targetProfile, lazyDataSpans, staticDataSpan, dataRecords, callsNothing, noSimd, kept, keptCheck, hints, threads, ranges: null }
   // (an export's boundary wrapper, `$name$exp` (compile/boundary-wrap.js), is the program's own:
   // the body it calls once is inlined there)
   const user = name => !!userFuncs?.has(name.slice(1)) || name.endsWith('$exp') && !!userFuncs?.has(name.slice(1, -4))

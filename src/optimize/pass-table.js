@@ -214,7 +214,7 @@ export const PASSES = [
   // -- the tail, around watr ----------------------------------------------------------------------------
   P('legalize', 'tail', 'runtime', '', { takes: 'targetProfile' }),
   P('shareSplitSlots', 'tail', 'names', 'splitBindings', { why: 'before watr: the generic optimizer then reads the function the source wrote' }),
-  P('watrOptions', 'tail', 'runtime', '', { takes: 'funcCount boundaryPins kept keptCheck', makes: 'watrOpts' }),
+  P('watrOptions', 'tail', 'runtime', '', { takes: 'funcCount boundaryPins kept keptCheck threads', makes: 'watrOpts' }),
   P('foldWrappedWords', 'tail', 'heap', '', { own, why: 'before watr: a wrapped word operation over extended words is the word operation' }),
   P('narrowBoxedLocals', 'tail', 'wat', '', { own, reads: 'lives' }),
   P('stillLoads', 'tail', 'runtime', '+stillLoads', { own, reads: 'lives', takes: 'callsNothing' }),

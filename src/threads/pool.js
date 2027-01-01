@@ -2,7 +2,8 @@
  * A large program's functions over the machine's cores.
  *
  * Most of a compile's time goes to work that reads and writes one function at a time: the function
- * stage (src/optimize/driver.js) and the tail's steps marked `own` (src/optimize/pass-table.js).
+ * stage (src/optimize/driver.js), the tail's steps marked `own` (src/optimize/pass-table.js) and
+ * most of watr's passes.
  * In a program past LIMITS.least nodes those functions go out in batches, the largest first to
  * threads, the smallest done on the compile's own, and each comes back in its own place; the
  * compile then waits for the last, as a call does. The bytes are the ones a single thread makes: a
@@ -141,7 +142,7 @@ const number = (n, site) => {
 
 /**
  * The threads of one compile, started where a section first is worth them, or null where the host
- * gives none. Each of `funcs` and `tail` answers whether it did the section: where it did not, the
+ * gives none. Each of `funcs`, `tail` and `watr` answers whether it did the section: where it did not, the
  * compile does.
  */
 export const threads = () => {
@@ -191,6 +192,8 @@ export const threads = () => {
     },
     /** A stretch of the tail's steps over `fns`, `start()` its facts (optimize/watr-tail.js tailStretch). */
     tail: (fns, start) => worth(fns) && over('tail', start(), fns) !== null,
+    /** A run of watr's passes over `fns` (its `apart`), `meanwhile()` what it does here. */
+    watr: (run, fns, meanwhile) => worth(fns) && over('watr', run, fns, null, meanwhile) !== null,
     close,
   }
 }
