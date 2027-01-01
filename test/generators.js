@@ -783,6 +783,27 @@ test('for-of: a body leaving early closes its iterator', () => agreeAll(`let log
   export let notCallable = () => trap(() => { for (const x of own(5)) break })
   export let notObject = () => trap(() => { for (const x of own(() => 5)) break })`))
 
+// A for-of is written as a loop for each kind of its source, or as steps around one: its labels go to each loop.
+test('for-of: a label names every loop the statement is written as', () => agreeAll(`let log = ''
+  const own = () => { let i = 0; return { next: () => i < 3 ? { value: i++, done: false } : { value: undefined, done: true }, return() { log += 'R'; return {} }, [Symbol.iterator]() { return this } } }
+  function* g() { try { yield 1; yield 4; yield 7 } finally { log += 'F' } }
+  const on = (xs) => { let t = 0; L: for (const u of xs) { for (let j = 0; j < 3; j++) { if (j * u > 5) continue L; t += j + u } t += 100 } return t + log + ';' }
+  const out = (xs) => { let t = 0; L: for (const u of xs) { for (let j = 0; j < 3; j++) { if (j * u > 3) break L; t += j + u } t += 100 } return t + log + ';' }
+  const two = (xs) => { let t = 0; M: L: for (const u of xs) { for (let j = 0; j < 4; j++) { if (j * u > 9) continue M; if (j * u > 5) continue L; t += j + u } t += 100 } return t + log + ';' }
+  const nest = (xs, ys) => { let t = 0; L: for (const u of xs) { for (const v of ys) { if (v * u > 5) continue L; if (v * u > 30) break L; t += v + u } t += 100 } return t + log + ';' }
+  const tried = (xs) => { let t = ''; L: for (const u of xs) { for (const w of [1, 2]) { try { if (w * u > 3) continue L; t += u } finally { t += '!' } } t += '|' } return t + log + ';' }
+  const chosen = (xs) => { let t = ''; L: for (const u of xs) { switch (u) { case 1: t += 'a'; continue L; case 4: t += 'b'; break; default: t += 'c'; continue } t += '|' } return t + log + ';' }
+  export let continued = () => { log = ''; return on([1, 4, 7]) + on(own()) + on(g()) }
+  export let broken = () => { log = ''; return out([1, 4, 7]) + out(own()) + out(g()) }
+  export let stacked = () => { log = ''; return two([1, 4, 7]) + two(own()) + two(g()) }
+  export let nested = () => { log = ''; return nest([1, 4, 7], [1, 2, 3]) + nest(own(), own()) + nest([1, 4, 7], g()) + nest(g(), [2, 1]) }
+  export let finallies = () => { log = ''; return tried([1, 4, 7]) + tried(own()) + tried(g()) }
+  export let switched = () => { log = ''; return chosen([1, 4, 7]) + chosen(own()) + chosen(g()) }
+  export let called = () => { log = ''; let t = 0; L: for (const u of g()) { for (let j = 0; j < 3; j++) { if (j * u > 5) continue L; t += j + u } t += 100 } return t + log }
+  export let chained = () => { log = ''; let t = 0; L: for (const u of g().map(x => x + 1).filter(x => x > 2)) { for (let j = 0; j < 3; j++) { if (j * u > 9) continue L; t += j + u } t += 100 } return t + log }
+  export let chainLeft = () => { log = ''; let t = 0; L: for (const u of g().map(x => x + 1)) { for (let j = 0; j < 3; j++) { if (j * u > 5) break L; t += j + u } t += 100 } return t + log }
+  export let assigned = () => { log = ''; let u, t = 0; L: for (u of own()) { for (let j = 0; j < 3; j++) { if (j * u > 1) continue L; t += j + u } t += 100 } return t + log + u }`))
+
 test('iterator helpers: fused loops close their generator; take() closes before another pull', () => agreeAll(`let log = ''
   function* g() { try { log += 1; yield 1; log += 2; yield 2; log += 3; yield 3 } finally { log += 'F' } }
   export let mapped = () => { log = ''; for (const x of g().map(v => v * 10)) { log += x; break } return log }

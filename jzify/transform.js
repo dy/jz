@@ -177,8 +177,8 @@ export function createTransform(opts) {
   const lowerObjectLiteralThis = (...a) => opts.lowerObjectLiteralThis()(...a)
   const shadowsBuiltin = opts.shadowsBuiltin
   const { enterBuiltinScope, leaveBuiltinScope } = opts
-  /** What `lower` makes of the parts of the function `fn`, in the scope of its parameters. */
-  const within = (fn, lower) => { const prior = enterBuiltinScope(fn); try { return lower() } finally { leaveBuiltinScope(prior) } }
+  /** What `lower` makes of the parts of a function, or of a loop, in the scope it opens. */
+  const within = (node, lower) => { const prior = enterBuiltinScope(node); try { return lower() } finally { leaveBuiltinScope(prior) } }
 
   // transformScopeInner recurses while its parent still reads operands, so
   // retain one reusable tail array per active depth rather than allocating a
@@ -299,12 +299,42 @@ export function createTransform(opts) {
   // and braces are a block, whatever follows them (`L: f()`, `{ x }`, `{ L: f() }`);
   // an object's colons and braces take the expression path.
   function transformStatement(node) {
-    if (Array.isArray(node) && node[0] === ':' && typeof node[1] === 'string')
-      return withLoc(['label', node[1], transformStatement(node[2])], node)
+    if (isLabel(node)) {
+      const labels = []
+      let loop = node
+      for (; isLabel(loop); loop = loop[2]) labels.push(loop[1])
+      const made = Array.isArray(loop) && loop[0] === 'for' ? within(loop, () => iterated(loop[1], loop[2], labels)) : null
+      return withLoc(made ?? ['label', node[1], transformStatement(node[2])], node)
+    }
     if (Array.isArray(node) && node[0] === '{}') return transformBlock(node)
     // a block of one resource declaration, which the parser keeps as the declaration
     if (isResourceDecl(node)) return withLoc(['{}', lowerUsing(node, [])], node)
     return transform(node)
+  }
+
+  const isLabel = (n) => Array.isArray(n) && n[0] === ':' && typeof n[1] === 'string'
+
+  // A for-of whose source makes its values as it goes: the steps and the loops over them, each loop under `labels`,
+  // the statement's, outermost first (a `continue` of one goes on with the loop it stands in). Undefined for any other loop.
+  function iterated(head, body, labels) {
+    if (!_gen || !Array.isArray(head) || head[0] !== 'of') return
+    const [, decl, source] = head
+    if (Array.isArray(source)) {
+      // for-of over a KNOWN generator call → while-next desugar (the generator
+      // object is plain closures + a fixed-shape result record).
+      if (source[0] === '()' && typeof source[1] === 'string' && _gen.isGenerator(source[1]))
+        return transform(_gen.desugarForOfGenerator(decl, transform(source), body, names.genTemp, labels))
+      // for-of over an iterator-HELPER CHAIN rooted at a known generator call
+      // → one fused while-next loop (map/filter/take/drop compose in place).
+      const chain = _gen.unwindChain(source)
+      if (chain && chain.stages.length && chain.stages.every(st => !_gen.isTerminal(st.h))) {
+        const x = names.genTemp('gx'), stmts = Array.isArray(body) && body[0] === ';' ? body.slice(1) : [body]
+        return transform(_gen.fusedLoop(chain.root, chain.stages, names.genTemp, x, () => [_gen.bindTo(decl, x), ...stmts], [], [], labels))
+      }
+    }
+    // for-of over an UNKNOWN source in an iterator-minting program → runtime
+    // protocol fork (probe once, drive next() lazily, else indexed path).
+    if (_gen.iterProto?.on) return transform(_gen.desugarForOfProtocol(decl, source, body, names.genTemp, labels))
   }
 
   // A block's statements lower as a list in the block's scope.
@@ -886,33 +916,11 @@ export function createTransform(opts) {
     // (`for (; i < n; i++)` ran zero/garbage iterations). for-of/for-in heads aren't
     // `;`-lists, so they pass through transform unchanged.
     'for'(head, body) {
-      // for-of over a KNOWN generator call → while-next desugar (the generator
-      // object is plain closures + a fixed-shape result record).
-      if (_gen && Array.isArray(head) && head[0] === 'of' &&
-          Array.isArray(head[2]) && head[2][0] === '()' &&
-          typeof head[2][1] === 'string' && _gen.isGenerator(head[2][1]))
-        return transform(_gen.desugarForOfGenerator(head[1], transform(head[2]), body, names.genTemp))
-      // for-of over an iterator-HELPER CHAIN rooted at a known generator call
-      // → one fused while-next loop (map/filter/take/drop compose in place).
-      if (_gen && Array.isArray(head) && head[0] === 'of' && Array.isArray(head[2])) {
-        const chain = _gen.unwindChain(head[2])
-        if (chain && chain.stages.length && chain.stages.every(st => !_gen.isTerminal(st.h))) {
-          const bodyStmts = Array.isArray(body) && body[0] === ';' ? body.slice(1) : [body]
-          const x = names.genTemp('gx')
-          const fused = _gen.fusedLoop(chain.root, chain.stages, names.genTemp, x,
-            () => [_gen.bindTo(head[1], x), ...bodyStmts])
-          return transform(fused)
-        }
-      }
+      const made = iterated(head, body)
+      if (made) return made
       // 'of-idx' — the protocol fork's array arm: plain indexed for-of, no re-fork.
-      if (Array.isArray(head) && head[0] === 'of-idx') {
-        const t = transform(['of', head[1], head[2]])
-        return ['for', t, transformStatement(body)]
-      }
-      // for-of over an UNKNOWN source in an iterator-minting program → runtime
-      // protocol fork (probe once, drive next() lazily, else indexed path).
-      if (_gen && _gen.iterProto?.on && Array.isArray(head) && head[0] === 'of')
-        return transform(_gen.desugarForOfProtocol(head[1], head[2], body, names.genTemp))
+      if (Array.isArray(head) && head[0] === 'of-idx')
+        return ['for', transform(['of', head[1], head[2]]), transformStatement(body)]
       if (Array.isArray(head) && head[0] === ';' && isResourceDecl(head[1]))
         return lowerUsing(head[1], [['for', [';', null, head[2], head[3]], body]])
       if (Array.isArray(head) && head[0] === ';')

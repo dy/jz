@@ -1552,7 +1552,7 @@ export function createGeneratorLowering({ transform, transformStatement, transfo
 
   // Fused loop skeleton: declares it/r (+stage counters), loops next(). A
   // stage callback, the body or a terminal leaving early closes the generator.
-  function fusedLoop(root, stages, temp, x, emitStmts, prologue = [], epilogue = []) {
+  function fusedLoop(root, stages, temp, x, emitStmts, prologue = [], epilogue = [], labels) {
     const it = temp('gi'), r = temp('gr'), closes = closesGenerator(root), held = []
     const build = stageBody(heldStages(stages, temp, held), x, temp, emitStmts)
     // a take() at its limit, a whole part of it, stops before another pull, closing the source
@@ -1563,7 +1563,7 @@ export function createGeneratorLowering({ transform, transformStatement, transfo
       ['let', ['=', x, [null, undefined]], ['=', r, [null, undefined]],
         ...(build.decls || []).map(([n, init]) => ['=', n, init])],
       ...prologue,
-      ...pullLoop(it, r, limits, [['=', x, ['.', r, 'value']], ...build()], closes, temp),
+      ...pullLoop(it, r, limits, [['=', x, ['.', r, 'value']], ...build()], closes, temp, labels),
       ...epilogue,
     ]]
   }
