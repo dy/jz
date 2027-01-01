@@ -211,6 +211,7 @@ const TESTS = [
   'offset-bound',
   'module-ends',
   'module-code',
+  'run-once',
   'select-order',
   'pointer-join',
   'union-kinds',

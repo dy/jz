@@ -2025,7 +2025,7 @@ test('delete: a name, and a builtin\'s member', () => {
   for (const place of ['Math.max', 'JSON.parse', 'Array.from']) throws(() => compile(`export let f = () => delete ${place}`), /`delete` of a member of/, place)
 })
 
-// An expression in a statement's place is the statements it stands for (jzify/steps.js): a minifier's spelling compiles
+// An expression in a statement's place is the statements it stands for (src/prepare/sequences.js): a minifier's spelling compiles
 // to the code of the one written out.
 test('steps: a comma, a choice and a short circuit whose value nobody reads are statements', () => {
   for (const [name, small, whole] of [
@@ -2037,6 +2037,7 @@ test('steps: a comma, a choice and a short circuit whose value nobody reads are 
       `(a, b) => { let s = 0, t = 0; if (a > b) { s = 1; t = a } if (!(a < b)) t += 2; return s + t }`],
     ['a choice', `(a, b) => { let s = 0; a > b ? s = a : a < 0 ? (s = b, s++) : s--; return s }`,
       `(a, b) => { let s = 0; if (a > b) s = a; else if (a < 0) { s = b; s++ } else s--; return s }`],
+    ['what opens a loop', `(n) => { let s, i; for (s = n, i = 0; i < 9; i++) s += i * n; return s }`, `(n) => { let s, i; s = n; for (i = 0; i < 9; i++) s += i * n; return s }`],
     ['a throw', `(a) => { try { let e; throw e = a + 1, e * 2 } catch (e) { return e } }`, `(a) => { try { let e; e = a + 1; throw e * 2 } catch (e) { return e } }`],
   ]) is(wat(`export let f = ${small}`), wat(`export let f = ${whole}`), name)
 })

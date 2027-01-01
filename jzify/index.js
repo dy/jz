@@ -23,7 +23,7 @@ import { createClassLowering, foldPrototypeStores, classBodyItems, constStringKe
 import { bindReceivers, definitions, foldConstructors, linksPrototypes, namedPrototypes } from './es5.js'
 import { classBinding, hoistVars, prependDecls, readsValue } from './hoist-vars.js'
 import { settleVars } from './settle-vars.js'
-import { intoSteps } from './steps.js'
+import { sequences } from '../src/prepare/sequences.js'
 import { renameThis, receiverless, usesThis } from '../src/prepare/rename.js'
 import { createArgumentsLowering } from './arguments.js'
 import { HELD, MAKER, ASKED, UNTOLD, createTransform, bindGenerators } from './transform.js'
@@ -1017,7 +1017,7 @@ export default function jzify(ast, { structs = true, importedBinding = null, std
   // One handed its receiver where it is written reads it by name (es5.js bindReceivers).
   const noReceiver = (member) => member ? 'this' : [null, undefined]
   const open = ctx.transform.open && !std
-  ast = intoSteps(ast)
+  if (std) ast = sequences(ast)   // (the program's own modules come so, src/prepare/lift-iife.js)
   if (!std) ast = sealBuiltins(ast)
   if (open) { activeBuiltinScope = null; builtinScopes = buildBuiltinScopes(ast); ast = openModel(ast, ctx.transform.openMembers ??= new Set(), ctx.transform.openBuiltins ??= openBuiltins()) }
   else if (!std) ast = dropAttributes(ast)

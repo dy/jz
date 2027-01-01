@@ -3,7 +3,7 @@
  * @module prepare/rename
  */
 
-import { withLoc, collectParamNames, extractParams, MUTATE_OPS } from '../ast.js'
+import { copyNode, withLoc, collectParamNames, extractParams, MUTATE_OPS } from '../ast.js'
 import { err } from '../ctx.js'
 
 // Every occurrence of a name as an identifier takes its new name: what binds it
@@ -24,7 +24,7 @@ import { err } from '../ctx.js'
 
 const FN = new Set(['function', 'function*'])
 // statements whose operands from `from` on are statements too
-const STMT_FROM = { if: 2, while: 2, try: 1, catch: 2, finally: 1, default: 1, case: 2, with: 2 }
+const STMT_FROM = { if: 2, while: 2, for: 2, 'for await': 2, switch: 2, function: 3, 'function*': 3, try: 1, catch: 2, finally: 1, default: 1, case: 2, with: 2 }
 // a module's own forms name bindings by a grammar of their own (`export { a as b }`)
 const MODULE_FORM = new Set(['import', 'export', 'from', 'as'])
 
@@ -38,21 +38,32 @@ function renameNode(node, map, stmt) {
   if (op == null || op === 'str' || op === '//' || op === 'break' || op === 'continue') return node
   if (MODULE_FORM.has(op)) err(`\`${op}\` inside a function or a block is not supported: a module's imports and exports stand at its top level`)
   const expr = (n) => rename(n, map, false), st = (n) => rename(n, map, true)
-  if (op === '.' || op === '?.') return [op, expr(node[1]), node[2]]
-  if (op === ';') return stmt ? node.map((n, i) => i ? st(n) : n) : node.map((n, i) => i ? expr(n) : n)
-  if (op === '{}') return stmt ? ['{}', ...node.slice(1).map(st)] : ['{}', ...node.slice(1).map(n => members(n, map))]
-  // a label where a statement stands, a pair of an object or a class elsewhere
-  if (op === ':') return [op, typeof node[1] === 'string' ? node[1] : expr(node[1]), stmt ? st(node[2]) : expr(node[2])]
-  if (op === 'get' || op === 'set') return [op, typeof node[1] === 'string' ? node[1] : expr(node[1]), ...node.slice(2, -1).map(expr), st(node[node.length - 1])]
-  if (FN.has(op)) return [op, expr(node[1]), expr(node[2]), st(node[3])]
-  if (op === '=>') return [op, expr(node[1]), Array.isArray(node[2]) && node[2][0] === '{}' ? st(node[2]) : expr(node[2])]
+  if (op === '{}' && !stmt) return ['{}', ...node.slice(1).map(n => members(n, map))]
   if (op === 'class') return [op, expr(node[1]), expr(node[2]), classBody(node[3], map)]
-  if (op === 'for') return [op, expr(node[1]), st(node[2])]
-  if (op === 'do') return [op, st(node[1]), expr(node[2])]
-  if (op === 'switch') return [op, expr(node[1]), ...node.slice(2).map(st)]
-  const from = STMT_FROM[op]
-  if (from != null) return node.map((n, i) => i === 0 ? n : i < from ? expr(n) : st(n))
-  return node.map((n, i) => i ? expr(n) : n)
+  return mapOperands(node, stmt, expr, st)
+}
+
+// What stands at operand `i`: a statement, an expression, or a property's name, a key or a label, which are neither.
+const TEXT = 0, EXPR = 1, STMT = 2
+const isBlock = (n) => Array.isArray(n) && n[0] === '{}'
+const standsAt = (node, i, stmt) => {
+  const op = node[0], of = (is) => is ? STMT : EXPR
+  if (op === '.' || op === '?.') return i === 1 ? EXPR : TEXT
+  if (op === ';' || op === '{}') return of(stmt)
+  // a label where a statement stands, a pair of an object or a class elsewhere
+  if (op === ':' || op === 'get' || op === 'set') return i === 1 ? typeof node[1] === 'string' ? TEXT : EXPR : of(op === ':' ? stmt : i === node.length - 1)
+  if (op === '=>' || op === 'static') return of(i === node.length - 1 && isBlock(node[i]))
+  return of(op === 'do' ? i === 1 : i >= STMT_FROM[op])
+}
+/** `node` with each operand that is an expression through `expr` and each that is a statement through `st`, the node
+ *  itself where neither changes one. `stmt`: the node stands where a statement does. */
+export function mapOperands(node, stmt, expr, st) {
+  let out = node
+  for (let i = 1; i < node.length; i++) {
+    const at = standsAt(node, i, stmt), c = at === TEXT ? node[i] : at === STMT ? st(node[i]) : expr(node[i])
+    if (c !== node[i]) { if (out === node) out = copyNode(node); out[i] = c }
+  }
+  return out
 }
 
 // An object's or a pattern's members: a shorthand is its key and a reference.
@@ -205,6 +216,25 @@ export const binds = (node, name, stmt = true) => bindsIn(renameNode(node, new M
 
 /** Whether the tree reads or writes a binding of `name` that it does not declare. */
 export const free = (node, name, stmt = true) => freeMark(renameNode(node, new Map([[name, MARK]]), stmt))
+
+/** How many times `name` stands in a statement for the binding of the scope the statement is in: under a function or
+ *  a block that binds the name it is another's. (A function's own name read in it counts, and what a lone statement
+ *  of a body declares: one too many, never one too few.) */
+export const loose = (node, name, stmt = true) => spells(node, name) ? looseMarks(renameNode(node, new Map([[name, MARK]]), stmt)) : 0
+const lexical = (s) => Array.isArray(s) && s[0] !== 'var' && declaresMark(s)
+const hoists = (n) => Array.isArray(n) && !FN.has(n[0]) && n[0] !== '=>' && (n[0] === 'var' ? declaresMark(n) : n.some((c, i) => i > 0 && hoists(c)))
+const looseMarks = (n) => {
+  if (n === MARK) return 1
+  if (!Array.isArray(n)) return 0
+  const op = n[0]
+  if (FN.has(op) || op === '=>') {
+    const params = n[n.length - 2], body = n[n.length - 1]
+    return (op !== '=>' && n[1] === MARK ? 1 : 0) + (takes(params) ? 0 : looseMarks(params) + (hoists(body) ? 0 : looseMarks(body)))
+  }
+  if ((op === ';' || op === '{}') && n.some((s, i) => i > 0 && lexical(s)) || op === 'for' && Array.isArray(n[1]) && n[1].some((h, i) => i > 0 && lexical(h)) ||
+    op === 'catch' && n[1] != null && bindsMark(n[1])) return 0
+  return n.reduce((k, c, i) => i > 0 ? k + looseMarks(c) : k, 0)
+}
 
 /** Whether `name` is spelled anywhere in the tree, as an identifier or as any other text of a node. */
 export const spells = (node, name) => node === name || Array.isArray(node) && node.some((n, i) => i > 0 && spells(n, name))

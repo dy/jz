@@ -13,7 +13,7 @@ const same = (src, calls = [[0], [1], [3], [10]], name = 'run') => {
   for (const a of calls) is(got(...a), want(...a), `${name}(${a.join(', ')})`)
 }
 // A closure that may meet several layouts tests which it has at each read: the module is larger.
-// The same call with the argument read another way (`(0, t.record)`, the same value) is the measure.
+// The same call with the argument read another way (`(i, t.record)`, the same value) is the measure.
 const bytes = (src) => compile(src, { optimize: true }).length
 
 const RECORDS = `class A { constructor() { this.count = 3; this.step = 2 } }
@@ -46,7 +46,7 @@ test('receiver arguments: each closure takes its own task\'s record', () => {
   // (an optional call goes through the general form of a call: 16,970 bytes where the plain call makes 2,272)
   same(NAMED + LOOP('(t.fn?.(t.v, t.record) ?? 0)'))
   if (onKernel()) return
-  const other = NAMED + LOOP('t.fn(t.v, (0, t.record))')
+  const other = NAMED + LOOP('t.fn(t.v, (i, t.record))')
   same(other)
   ok(bytes(src) < bytes(other), `a record of one layout is read at its places (${bytes(src)} bytes, ${bytes(other)} read another way)`)
 })
@@ -62,7 +62,7 @@ export let run = (n) => {
   return s
 }`
   same(src, [[0], [1], [2], [9]])
-  const other = src.replace('o.fn(o, i)', 'o.fn((0, o), i)')
+  const other = src.replace('o.fn(o, i)', 'o.fn((i, o), i)')
   same(other, [[0], [1], [2], [9]])
   if (!onKernel()) ok(bytes(src) < bytes(other), `each closure reads its own class (${bytes(src)} bytes, ${bytes(other)} handed another way)`)
 })

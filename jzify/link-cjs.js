@@ -32,7 +32,7 @@ import { bindingOf, moduleStmts, nodeEqual, literalString, withLoc, collectParam
 import { warn } from '../src/ctx.js'
 import { rename, occurs, free, spells, binds } from '../src/prepare/rename.js'
 import { readUndefined } from './hoist-vars.js'
-import { intoSteps } from './steps.js'
+import { sequences } from '../src/prepare/sequences.js'
 
 const LIT0 = [, 0]
 const OWN_NAMES = ['.', 'Object', 'getOwnPropertyNames']
@@ -50,11 +50,11 @@ const isRequireHelper = (init, nameFns) => {
   if (!Array.isArray(ps) || ps[0] !== ',' || ps.length !== 3 || typeof ps[1] !== 'string' || typeof ps[2] !== 'string') return false
   if (!Array.isArray(fn) || fn[0] !== 'function' || fn[2] != null) return false
   const cb = ps[1], mod = ps[2], body = fn[3]
-  // (as the statements they are by now, jzify/steps.js)
-  const returns = (n, names) => nodeEqual(n, intoSteps(['return', memoCall(cb, mod, names)]))
+  // (as the statements they are by now, src/prepare/sequences.js)
+  const returns = (n, names) => nodeEqual(n, sequences(['return', memoCall(cb, mod, names)]))
   const whole = (names) => returns(body, names) || Array.isArray(body) && body[0] === 'try' && body.length === 3 && returns(body[1], names) &&
     Array.isArray(body[2]) && body[2][0] === 'catch' && typeof body[2][1] === 'string' &&
-    nodeEqual(body[2][2], intoSteps(['throw', [',', ['=', mod, LIT0], body[2][1]]]))
+    nodeEqual(body[2][2], sequences(['throw', [',', ['=', mod, LIT0], body[2][1]]]))
   return whole(OWN_NAMES) || nameFns.some(whole)
 }
 

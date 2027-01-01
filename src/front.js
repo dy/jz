@@ -23,7 +23,7 @@ import { parse } from './parse.js'
 import { ctx } from './ctx.js'
 import { markSource } from './ast.js'
 import { liftIIFEs } from './prepare/lift-iife.js'
-import { runOnce } from './prepare/run-once.js'
+import { runOnce, bringFactories } from './prepare/run-once.js'
 import { moduleCode } from './prepare/module-code.js'
 import { liftCalled } from './prepare/lift-called.js'
 import { prepareImports, programModuleAsts, importedBinding } from './prepare/handlers.js'
@@ -50,6 +50,8 @@ export function frontHalf(code, { strict, sourceType = 'jz', jzify, time = (n, f
   // as their statements are met: the program's own text is all there is, and all that can change what it declares.)
   const full = !strict && !!jzify
   time('prepare', () => {
+    // (the graph parsed: a factory one module exports and another calls once is declared there)
+    if (full && programModuleAsts(parsed).length > 1) parsed = bringFactories(parsed, ctx.module.importAsts)
     const asts = full ? programModuleAsts(parsed) : [parsed]
     openProgram(asts)
     if (full) { jzify.witness?.(asts); prepareImports(parsed) }
