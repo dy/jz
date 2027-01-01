@@ -179,6 +179,15 @@ export const agree = (src, name, args = [], opts, label) => {
   return got
 }
 
+/** Each program of `rows`, `[label, src, ...args]`, answers `f(...args)` as the host at every level of `at`, asked twice
+ *  over one instance: what the first call stores the second reads. */
+export const alike = (rows, at) => {
+  for (const [label, src, ...args] of rows) for (const optimize of at) {
+    const got = run(src, { optimize }), want = oracle(src)
+    for (const nth of ['first', 'second']) is(got.f(...args), want.f(...args), `${label}, the ${nth} call at ${JSON.stringify(optimize)}`)
+  }
+}
+
 /** Whether `got`, an answer a float sum carries, is the host's `want` at `optimize`: its bits, or at a level whose
  *  floats are relaxed within what README's "Float results at `'speed'`" gives a sum, n·2^-52 of its terms' total
  *  magnitude for n terms. `total`: n times that magnitude, at most. */

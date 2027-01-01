@@ -6,7 +6,7 @@
 // self-compile mother bug.
 import test from 'tst'
 import { is, ok, throws } from 'tst/assert.js'
-import { run, oracle, jz, compile, funcWat } from './util.js'
+import { alike, run, oracle, jz, compile, funcWat } from './util.js'
 import { onKernel, levels } from './_matrix.js'
 
 const fn = (code) => run(code).f
@@ -759,3 +759,14 @@ test('booleans: a flag of literals is a word', () => {
     for (const optimize of levels(0, 2, 3)) for (const a of [0, 2, 9]) is(jz(mixed, { optimize }).exports.f(a), oracle(mixed).f(a), `${last} at ${optimize}`)
   }
 })
+
+const EVERY = levels(0, 1, 2, true, 3, 'size', 'speed')
+
+// What a copy of a function hands back is told by the calls of the copy it was made of (compile/program-index.js
+// resultContract), not by those of the function all of them came from, whose every call handed it a number.
+test('booleans: a copy of a copied function answers by the contract of its own', () => alike([
+  ['handed a number here and a truth value there', `const h2 = (a, b, c) => { c; return c }
+    const h1 = (a) => 0 >= h2(0, 0, 0)
+    const s = h2(0, 7, 0)
+    export const f = (u, v) => [0, h1(2), h2(0, u, u > v) | 0, v, 0].join(0)`, 5, 2.5],
+], EVERY))

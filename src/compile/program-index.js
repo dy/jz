@@ -593,8 +593,9 @@ export function buildProgramIndex(ctx, programFacts, ast, enrichCallSites) {
     ? variantOrigins[variantId] : null
   // The result contract (summary/contract.js) of every named callable, published
   // once from the summary the plan reads (narrow/results.js seedResultKinds). A
-  // specialization variant minted after that publication keeps its source's
-  // contract, as it keeps its source's other result facts.
+  // specialization variant minted after that publication keeps the contract of the
+  // function it was made from, as it keeps that one's other result facts: a copy of a
+  // copy the copy's, whose calls are other ones than the source's.
   const sourceResultContracts = new Array(sourceFunctions.length).fill(null)
   const variantResultContracts = []
   const publishResultContract = (func, contract) => {
@@ -612,7 +613,7 @@ export function buildProgramIndex(ctx, programFacts, ast, enrichCallSites) {
     const sourceId = sourceIdOf(funcOrName)
     if (sourceId >= 0) return sourceResultContracts[sourceId]
     const variantId = variantIdOf(funcOrName)
-    return variantId >= 0 ? variantResultContracts[variantId] ?? sourceResultContracts[variantSourceIds[variantId]] ?? null : null
+    return variantId >= 0 ? variantResultContracts[variantId] ?? resultContract(variantOrigins[variantId]) : null
   }
   const sourceIdForOrigin = func => {
     const sourceId = sourceObjectIds.get(func)
