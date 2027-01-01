@@ -4,7 +4,7 @@
 import test from 'tst'
 import { ok } from 'tst/assert.js'
 import { agree, jzWat, wat, funcWat } from './util.js'
-import { belowOpt } from './_matrix.js'
+import { belowOpt, OPT_LEVEL } from './_matrix.js'
 import parseWat from 'watr/parse'
 
 // The storage holds once the optimizer ran; every leg runs the differentials.
@@ -16,7 +16,8 @@ const storage = (src, name) => {
 
 const fastWord = src => {
   if (belowOpt(2)) return
-  const text = funcWat(wat(src), 'f')
+  // (read before locals share their slots: a shared one has the name of one of them)
+  const text = funcWat(wat(src, { optimize: { level: OPT_LEVEL, coalesceLocals: false } }), 'f')
   const words = new Set([...text.matchAll(/\(local (\$[^\s()]*sp(?:\.f\d+)?) i32\)/g)].map(m => m[1]))
   const operations = new Map()
   const scan = (n, inLoop = false) => {

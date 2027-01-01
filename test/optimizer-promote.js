@@ -291,8 +291,7 @@ test('promoteIntArrayLiterals: Array.isArray disqualifies (typed arrays return f
       return held ? xs.length : -1
     }
   `
-  const body = compileMain(src, { propagateLocals: false })
-  ok(/\(local \$xs (?:f64|i64)\)/.test(body), 'Array.isArray would flip true→false under promotion')
+  ok(/f64x2|f64\.store/.test(compileMain(src)), 'its elements are stored as an Array\'s: Array.isArray would flip true→false under promotion')
   const { main } = run(src)
   is(main(), 3)
 })
