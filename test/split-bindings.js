@@ -119,11 +119,13 @@ test('split bindings: an integer assigned after a float is held as one', () => {
   // the float converts once; whole, the binding is a float and every integer crosses it
   const conversions = (text) => (text.match(/\(word\b/g) || []).length
   // (foldWords reads a conversion by its literals, kept inline: the speed tier pools float literals otherwise)
-  const split = foldWords(wat(src, { optimize: { level: 3, poolFloats: false } })), whole = foldWords(wat(src, { optimize: { level: 3, splitBindings: false, poolFloats: false } }))
+  const at = (src, o) => foldWords(wat(src, { optimize: { level: 3, poolFloats: false, ...o } })), split = at(src)
   is(conversions(split), 1, 'one conversion from the float')
   is((split.match(/f64\.convert_i32_[su]/g) || []).length, 1, 'only the export converts back to Number')
   ok(/\(f64\.convert_i32_[su]\s+\(i32\.shr_u/.test(split), 'the final shift stays integer through the export conversion')
-  ok(conversions(whole) > 1, 'the binding left whole converts again')
+  // (round a loop: a straight line's writes that nothing reads are dropped, and the whole binding's conversions with them)
+  const loop = 'export let f = (x, n) => { let y = x * 0.5; y = y | 0; for (let i = 0; i < n; i++) y = (y ^ i) >>> 1; return y }'
+  ok(conversions(at(loop, { splitBindings: false })) > conversions(at(loop)), 'the binding left whole converts again each round')
 })
 
 test('split bindings: a parameter the list reassigns reads its constant argument', () => {
