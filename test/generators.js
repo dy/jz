@@ -437,6 +437,14 @@ test('iterator helpers: instanceof Iterator, protocol interplay', () => {
         export let f = () => [...g().map((x) => x * 3)].join('-')`), '3-6')
 })
 
+test('instanceof Iterator and Promise: the operand is evaluated once', () => agreeAll(`function* g() { yield 7 }
+  let n = 0
+  const next = () => { n++; return g() }, list = [g(), 5, null, [1], 'ab']
+  export let called = () => { n = 0; return (next() instanceof Iterator) + ' ' + (next() instanceof Promise) + ' ' + n }
+  export let stepped = () => { let i = 0, s = ''; while (i < 5) s += list[i++] instanceof Iterator; while (i) s += list[--i] instanceof Promise; return s + i }
+  export let assigned = () => { let x; return '' + ((x = next()) instanceof Iterator) + x.next().value }
+  export let inside = () => { n = 0; const k = 3; const h = (a) => (a > 1 ? next() : a) instanceof Iterator; return '' + h(k) + h(1) + n }`))
+
 test('generator arguments ownership: outer function is not rest-lowered for a nested generator', () => {
   const { exports } = jz(`export let _run = () => {
     function* g(a, b, c, d) { arguments[0] = 32; yield a; yield b }

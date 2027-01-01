@@ -112,6 +112,13 @@ export const bindGenerators = (g) => { _gen = g }
 
 export function createTransform(opts) {
   const { names, lowerArguments, transformPattern, normalizeCaseBody, transformSwitch } = opts
+  // `test` of a value it reads twice: a name as it is, any other evaluated once, as the argument of a function called in place
+  const asked = (val, test) => {
+    const v = ungroup(transform(val))
+    if (typeof v === 'string') return test(v)
+    const t = names.genTemp('is')
+    return ['()', ['=>', t, test(t)], v]
+  }
   // The global a constructor callee is rooted at, through parentheses and member reads.
   const hostRoot = (n) => {
     for (;;) {
@@ -828,16 +835,12 @@ export function createTransform(opts) {
       if (typeof rawName === 'string' && shadowsBuiltin(rawName))
         return ['instanceof', transform(val), transform(ctor)]
       // promise-shape probe — promises are fixed-shape objects, no ctor chain
-      if (ctor === 'Promise' && _gen) {
-        const t0 = transform(val)
-        return ['&&', ['!=', t0, [null, null]], ['==', ['.', t0, '__p'], [null, 1]]]
-      }
+      if (ctor === 'Promise' && _gen)
+        return asked(val, (v) => ['&&', ['!=', v, [null, null]], ['==', ['.', v, '__p'], [null, 1]]])
       // iterator-shape probe — anything driving the protocol (a callable next)
       // is an Iterator to jz; arrays/strings probe false (no `next` prop).
-      if (ctor === 'Iterator' && _gen) {
-        const t0 = transform(val)
-        return ['&&', ['===', ['typeof', t0], [null, 'object']], ['!=', ['.', t0, 'next'], [null, null]]]
-      }
+      if (ctor === 'Iterator' && _gen)
+        return asked(val, (v) => ['&&', ['&&', ['!=', v, [null, null]], ['===', ['typeof', v], [null, 'object']]], ['!=', ['.', v, 'next'], [null, null]]])
       // Every representable callable reports typeof 'function'.
       if (ctor === 'Function') {
         const t0 = transform(val)
