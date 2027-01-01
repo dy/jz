@@ -44,6 +44,8 @@
  *          of its own name alone. A step reads it that asks what a local's writes leave in it: its interval,
  *          the number of its value, the counter it steps, whether nothing else writes it. Joining two
  *          locals whose values are never held at once drops it, so it comes behind all of them.
+ *          And `exact`: a conversion to a word stands as the one form that says what it computes of every
+ *          number, until the lowering (optimize/to-int32.js) writes it as the target runs it fastest.
  *   drops  the marks it loses, rebuilding a node that carried one without it
  *          (measured, 2026-11-12: every bench case at three levels, the examples
  *          and the phase-4 review's features; other code may lose more)
@@ -207,7 +209,7 @@ export const PASSES = [
   P('narrowBoxedLocals', 'tail', '', { own, reads: 'lives' }),
   P('stillLoads', 'tail', '+stillLoads', { own, reads: 'lives', takes: 'callsNothing' }),
   P('laneExtremes', 'tail', '+selectBits', { own, takes: 'noSimd' }),
-  P('watOptimize', 'tail', '?watr', { reads: 'lives', after: [['shareSplitSlots', 'the function the source wrote'], ['foldWrappedWords', 'the words'], ['narrowBoxedLocals', 'the pointers'], ['stillLoads', 'the loads ahead of the loop'], ['laneExtremes', 'a lane choice as written: past it a local holds two values and an arm reads what the other writes']], takes: 'watrOpts' }),
+  P('watOptimize', 'tail', '?watr', { reads: 'lives exact', after: [['shareSplitSlots', 'the function the source wrote'], ['foldWrappedWords', 'the words'], ['narrowBoxedLocals', 'the pointers'], ['stillLoads', 'the loads ahead of the loop'], ['laneExtremes', 'a lane choice as written: past it a local holds two values and an arm reads what the other writes']], takes: 'watrOpts' }),
   P('deadWrites', 'tail', '', { own, reads: 'lives', after: [['watOptimize', 'what its strength reduction leaves unread']] }),
   P('guardTables', 'tail', '?watr', { own, reads: 'lives', after: [['watOptimize', 'the runs watr leaves, each read through the local its narrowing left']], takes: 'watrOpts' }),
   // (without watr's fixpoint: its cleanup passes, once)
@@ -215,7 +217,8 @@ export const PASSES = [
   P('propagate', 'tail', '!watr propagateLocals'),
   P('bool', 'tail', '!watr fusedRewrite'),
   P('poolConstants', 'tail', '!watr hoistConstantPool'),
-  P('guardToInt32', 'tail', '+guardedToInt32', { own, reads: 'lives', after: [['watOptimize', 'on what the optimizer left']] }),
+  P('guardToInt32', 'tail', '+guardedToInt32', { own, reads: 'lives', after: [['watOptimize', 'on what the optimizer left']], drops: 'exact',
+    why: 'the steps behind it read words, not conversions: with it behind the last interval solve the bench corpus executed 0.09% more operators (polytri 7.5%) in 0.06% more bytes' }),
   P('foldWrappedWords.late', 'tail', '', { own, after: [['guardToInt32', 'over what the propagation and the truncation\'s lowering brought together']] }),
   P('lowBits', 'tail', 'fusedRewrite', { own, after: [['foldWrappedWords.late', 'the products and masks its folds leave as words']] }),
   P('narrowFlagLocals', 'tail', '', { own, reads: 'lives', after: [['watOptimize', 'a flag of literals, read as the optimizer leaves it']] }),

@@ -46,6 +46,9 @@ test('pass table: a step out of its order fails the check', () => {
   // two values in one local, before a step that asks what a local holds
   ok(faults(moved('coalesceLocals', at('forwardChecked')), `'coalesceLocals' drops the mark 'lives' before 'forwardChecked'`).length, 'locals joined before their values are numbered')
   ok(faults(moved('constBases', at('coldArms')), `'coalesceLocals' drops the mark 'lives' before 'constBases'`).length, 'intervals solved of joined locals')
+  // a step that matches the exact conversion, where it is lowered
+  const late = PASSES.map(e => e.id === 'foldWrappedWords.late' ? { ...e, reads: ['exact'] } : e)
+  ok(faults(late, `'guardToInt32' drops the mark 'exact' before 'foldWrappedWords.late' reads it`).length, 'a conversion read by its form once lowered')
   // twice
   ok(faults([...PASSES, PASSES[0]], 'twice').length, 'one entry a step')
 })
