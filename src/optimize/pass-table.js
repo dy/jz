@@ -96,7 +96,6 @@ export const PASSES = [
   P('hoistLoopGlobalPtrOffset', 'globalPtr', 'heap', 'hoistLoopGlobalPtrOffset', {
     after: [['hoistGlobalPtrOffset', 'shares its function-entry snapshots']], takes: 'stableGlobals viewGlobals effects snapshots' }),
   P('pureFuncMap', 'module', 'runtime', '+vectorizeLaneLocal', { makes: 'pureFuncMap', why: 'the pure functions the lane lift may inline, as clean scalar bodies' }),
-  P('inlinePureFns', 'module', 'runtime', '+vectorizeLaneLocal +inlinePureFns', { takes: 'pureFuncMap', why: 'the vectorizer sees the callee arithmetic' }),
   P('dvArmFns', 'module', 'program', '', { takes: 'constFnArrays', makes: 'dvArmFns', why: 'a function pass cannot see its siblings' }),
   P('optimizeFuncs', 'module', 'runtime', '', { makes: 'effects vectorized loopVerdicts', why: 'each function by the func entries below, what each call does known; a kept function\'s lift handed back with it' }),
   // -- each function --------------------------------------------------------------------------------------
@@ -133,7 +132,6 @@ export const PASSES = [
   P('vectorizeLaneLocal', 'func', 'heap', '+vectorizeLaneLocal', {
     after: [['nanCanon', 'the lifts read the sums, a canon only arithmetic reads gone'], ['pureFuncMap', 'its inline candidates']],
     takes: 'pureFuncMap loweringLinks typedView shared warn effects globals exports freshTypedGlobals', reads: 'loweringLinks cold', makes: 'vectorized loopVerdicts', drops: 'loweringLinks irange mem' }),
-  P('foldV128Memargs', 'func', 'heap', '+vectorizeLaneLocal', { after: [['vectorizeLaneLocal', 'the v128 memargs it made'], ['fusedRewrite', 'whose memarg fold ran before the lift']] }),
   P('guardedUpdate', 'func', 'wat', '+guardedUpdate', { after: [['vectorizeLaneLocal', 'the vectorizer reads a conditional update in its branch form']], drops: 'irange' }),
   P('typedDecode', 'func', 'layout', '+typedDecode', { after: [['unswitchTypedParamLoop', 'the accesses it left to the helpers'], ['vectorizeLaneLocal', 'the same']], takes: 'resizable', drops: 'irange' }),
   P('devirtFnArrays', 'func', 'program', 'devirtFnArrays', {
@@ -199,8 +197,7 @@ export const PASSES = [
   P('appendLateStdlib', 'module', 'runtime', '+vectorizeLaneLocal', { after: [['vectorizeLaneLocal', 'the f64x2 mirrors the lift named']] }),
   // -- link, on the tape -----------------------------------------------------------------------------------
   P('bodies', 'link', 'walk', ''),
-  P('fold', 'bodies', 'wat', 'fusedRewrite'),
-  P('rotateLoops', 'bodies', 'wat', '+rotateLoops', { after: [['fold', 'fold before rotation']] }),
+  P('rotateLoops', 'bodies', 'wat', '+rotateLoops'),
   P('reduceThrowHelpers', 'link', 'runtime', '', { takes: 'throws userThrows noEhAbort rawAbi throwHelpers' }),
   P('arenaRewind', 'link', 'heap', '', {
     after: [['reduceThrowHelpers', 'a throw nothing observes allocates nothing']],

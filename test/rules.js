@@ -13,11 +13,10 @@ import { agree, compileInProcess } from './util.js'
 import { ctx } from '../src/ctx.js'
 import { resetTape, fromWat, toWat } from '../src/ir/tape.js'
 import { TABLE, EXACT, NAN, FEWER_TRAPS, NO_WRAP, AFTER_TRAP, rulesOf, rewriteBy, immediate } from '../src/optimize/rules.js'
-import { fusedRewrite, boolConvertToSelect, foldV128Memargs, refoldMemargs, foldLoadCasts, holdWordNumbers, lowerToInt32Tails } from '../src/optimize/peephole.js'
+import { fusedRewrite, boolConvertToSelect, refoldMemargs, foldLoadCasts, holdWordNumbers, lowerToInt32Tails } from '../src/optimize/peephole.js'
 import { guardToInt32 } from '../src/optimize/to-int32.js'
 import { foldWrappedWords, narrowInts } from '../src/optimize/int-narrow.js'
 import { joinReads } from '../src/optimize/byte-reads.js'
-import { fold } from '../src/optimize/fold.js'
 import { truncChoice } from '../src/optimize/trunc-choice.js'
 import { maskOperands } from '../src/optimize/mask-operands.js'
 import { foldShiftRemainder } from '../src/optimize/shift-remainder.js'
@@ -643,10 +642,7 @@ code('one operator by its operands (simplifyNode)', EXACT, walk, ['i32', 'i64'],
     }
   }), { only: [F64, [0, 1, -1, 2], [0, 1, -1, 2]] })
 }
-// foldV128Memargs and refoldMemargs: the memarg fold of the lane lift's accesses and of narrowed addresses
-code('memarg offset of a v128 access (foldV128Memargs)', NO_WRAP, foldV128Memargs, ['addr'], 'i32', table(a => {
-  for (const K of [0, 4, 16, 65520, 4294967295, -16]) { a(K, ['i32x4.extract_lane', 1, ['v128.load', ['i32.add', g(0), c(K)]]]); a(K, ['i32x4.extract_lane', 2, ['v128.load', ['i32.add', c(K), g(0)]]]) }
-}), { admit: noWrap })
+// refoldMemargs: the memarg fold of narrowed addresses
 {
   const KS = [0, 1, 4, 8, 100, -1, -4, -8, 0x7fffffff, -0x80000000, 4294967295, 65528], SS = [0, 2, 3, 31]
   const trees = []
@@ -717,21 +713,6 @@ for (const add of [false, true]) {
       a(`${n} folded ${k}`, bits(['f64.add', x, f(6755399441055744 + k)])); a(`${n} - 3 folded ${k}`, bits(['f64.add', ['f64.sub', x, f(3)], f(6755399441055744 + k)]))
     }
   }), { module: true })
-}
-// fold (fold.js), on the tape: constant comparisons, a finite value against NaN or an infinity, and/or/eqz/select of constants
-{
-  const onTape = (fn) => { resetTape(); const id = fromWat(fn); fold(id); const out = toWat(id); fn.length = 0; fn.push(...out) }
-  const KS = [0, -0, 1, -1, 2.5, NaN, Infinity, -Infinity, 1e300, 5e-324]
-  code('constant comparisons (fold)', EXACT, onTape, [], 'i32', table(a => { for (const op of ['eq', 'ne', 'lt', 'gt', 'le', 'ge']) for (const x of KS) for (const y of KS) a(`${op} ${x} ${y}`, [`f64.${op}`, f(x), f(y)]) }))
-  code('a finite value against NaN or an infinity (fold)', EXACT, onTape, ['i32', 'f64'], 'i32', table(a => {
-    for (const op of ['f64.eq', 'f64.ne']) for (const k of [Infinity, -Infinity, NaN, 'nan:0x7ff8000200000000']) for (const v of [['f64.convert_i32_s', g(0)], ['f64.convert_i32_u', g(0)], f(3), g(1), f(Infinity)]) {
-      a(`${op} ${printTree(v)} ${k}`, [op, v, f(k)]); a(`${op} ${k} ${printTree(v)}`, [op, f(k), v])
-    }
-  }))
-  code('and, or, eqz and select of constants (fold)', EXACT, onTape, ['i32', 'i32'], 'i32', table(a => {
-    for (const op of ['i32.and', 'i32.or']) for (const k of [0, -1, 1, 255]) for (const x of [g(0), ['i32.lt_s', g(0), c(0)], ['i32.eqz', g(0)], ['i32.load8_u', c(0)]]) { a(`${op} x ${k}`, [op, x, c(k)]); a(`${op} ${k} x`, [op, c(k), x]) }
-    for (const k of [0, 1, -1]) { a(`eqz ${k}`, ['i32.eqz', c(k)]); a(`select ${k}`, ['select', g(0), g(1), c(k)]); a(`select of a division ${k}`, ['select', ['i32.div_s', g(0), g(1)], g(1), c(k)]); a(`select of a remainder ${k}`, ['select', g(0), ['i32.rem_u', g(0), g(1)], c(k)]) }
-  }))
 }
 // the passes after watr: trunc-choice, mask-operands, shift-remainder, unsigned division by intervals
 {

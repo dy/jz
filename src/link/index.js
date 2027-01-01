@@ -25,7 +25,6 @@ import { orderFuncs } from './order.js'
 import { stripLocalRenameSuffixes } from './rename-locals.js'
 import { funcs } from '../optimize/fn.js'
 import { rotateLoops } from '../optimize/rotate-loops.js'
-import { fold } from '../optimize/fold.js'
 import { arenaRewind } from '../optimize/arena-rewind.js'
 import { stage, on } from '../optimize/pass-table.js'
 
@@ -53,13 +52,12 @@ export function link(module, facts) {
 export const linkTape = (root, facts) => { linkPasses(root, facts); return toWat(root) }
 
 // Each function's body passes on the tape (the 'bodies' steps of optimize/pass-table.js).
-export const BODIES = [['fold', (f) => fold(f)], ['rotateLoops', (f) => rotateLoops(f)]]
+export const BODIES = [['rotateLoops', (f) => rotateLoops(f)]]
 const BODY_STEPS = stage('bodies', BODIES)
 
 // Each step of link, `(root, cfg, facts, st)`: `st` holds the phase runner, the arena's
 // verdict and the call counts the treeshake leaves.
 export const LINK = [
-  // Fold before rotation; watr subsequently simplifies the resulting conditions.
   ['bodies', (root, cfg, facts, st) => {
     st.phase(() => { for (const f of funcs(root)) for (let i = 0; i < BODY_STEPS.length; i++) if (on(BODY_STEPS[i], cfg)) BODIES[i][1](f, cfg, facts, null) })
     if (DBG_INVARIANTS) check(root, 'after the body passes')

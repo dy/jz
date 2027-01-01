@@ -249,7 +249,6 @@ export const TUNING_KEYS = [
                               // (optimize/stage-memo.js): opt-out, for a test of what the stage makes without it
   'whyNotSimd',               // diagnostic: print vectorizer rejection reasons
   'crPow',                    // opt-in experimental pow vectorization
-  'inlinePureFns',            // opt-in pure-function WAT inlining (assemble)
   'approxPow',                // opt-in low-precision pow fifthroot gate (module/math.js emitPow)
   'noSimd',                   // suppress every jz-emitted v128 (lane vectorizer + SLP) — true scalar baseline
 ]

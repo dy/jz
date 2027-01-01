@@ -23,7 +23,7 @@
  * analysis, and never anything WAT-shaped (no `local.get`/`call` IR nodes).
  * That's the optimizer tier's job: pure, straight-line callees only, inlined
  * post-emission to expose arithmetic to the vectorizer/narrower/const-folder
- * — documented at optimize/vectorize.js's `inlinePureFnsInFn`/`inlinePureCallExpr`.
+ * — documented at optimize/vectorize/inline-pure.js's `inlinePureCallExpr`.
  *
  * Inlining never moves initializers out of branches or loops; the IR optimizer owns motion.
  *

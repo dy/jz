@@ -18,7 +18,7 @@ import { earlyStores } from './early-stores.js'
 import { vectorizeLaneLocal } from './vectorize/index.js'
 import { numberValues, narrowByteLoads, TAG, OFFSET, SUBSCRIPT, LOAD_AT, CONSTANT, STORED, SETTLED } from './numbering.js'
 import {
-  boolConvertToSelect, foldV128Memargs, inlinePtrOffsetFastPass, fusedRewrite, lowerToInt32Tails, refoldMemargs, foldLoadCasts, holdWordNumbers,
+  boolConvertToSelect, inlinePtrOffsetFastPass, fusedRewrite, lowerToInt32Tails, refoldMemargs, foldLoadCasts, holdWordNumbers,
 } from './peephole.js'
 import { hoistInvariantPtrOffset, splitLoopPrivateScratch, hoistInvariantLoop, narrowLoopBound } from './licm.js'
 import { promoteGlobals, settledGlobal } from './globals.js'
@@ -101,10 +101,6 @@ export const RUN = [
   // independently proven numeric (a per-lane typed-array read) — that's the only
   // place this fold is sound.
   ['vectorizeLaneLocal', (fn, cfg, facts) => { lift(fn, cfg, facts, false) }],
-  // The vectorizer emits `v128.load/store (i32.add base K)` for the unrolled
-  // multi-accumulator reduction (a[i],a[i+2],a[i+4]…) and stencil/strided reads:
-  // one fewer i32.add per accumulator per iteration in hot dot/sum-style reduction loops.
-  ['foldV128Memargs', (fn) => foldV128Memargs(fn)],
   ['guardedUpdate', (fn) => foldGuardedUpdates(fn)],
   // A view's length is fixed only where no buffer of the program resizes.
   ['typedDecode', (fn, cfg, facts) => { if (!facts.resizable) hoistTypedDecode(fn) }],
@@ -128,7 +124,7 @@ export const RUN = [
   ['narrowWrappedWords', (fn, cfg, facts, st) => { st.wrapped = narrowWrappedWords(fn) }],
   ['refoldMemargs', (fn, cfg, facts, st) => { if (st.wrapped) refoldMemargs(fn) }],
   // The loops specializeLoops copied for the values their reads found, no test left in them: their lanes.
-  ['liftCopies', (fn, cfg, facts, st) => { if (st.copies && lift(fn, cfg, facts, true)) foldV128Memargs(fn) }],
+  ['liftCopies', (fn, cfg, facts, st) => { if (st.copies) lift(fn, cfg, facts, true) }],
   // Wide fallback copies otherwise hide both the vector loop scaffold and checked-access i32 certificates.
   ['wideAccumulator', (fn) => wideAccumulator(fn)],
   ['narrowFloat32', (fn) => narrowFloat32(fn)],

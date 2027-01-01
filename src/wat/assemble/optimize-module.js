@@ -17,11 +17,10 @@
 
 import parseWat from 'watr/parse'
 import { ctx, checkpointed, eachChecked, declGlobal, warn, registerResetHook } from '../../ctx.js'
-import { walkAst } from '../../ast.js'
 import {
   optimizeFunc, takesFact, solveEffects, lazyEffects,
   hoistGlobalPtrOffset, hoistLoopGlobalPtrOffset, hoistStableGlobalConstLoads, guardMaskedVectorSuffix, typedGlobalByteLengths, hasIROp, stablePtrGlobalNames, viewGlobalNames,
-  specializeMkptr, scalarizeStaticScratch, dropStaticRoots, foldStaticArrays, buildPureFuncMap, inlinePureFnsInFn,
+  specializeMkptr, scalarizeStaticScratch, dropStaticRoots, foldStaticArrays, buildPureFuncMap,
 } from '../../optimize/index.js'
 import { stage, on } from '../../optimize/pass-table.js'
 import { dataLen, dataBytes } from '../../static-data.js'
@@ -131,34 +130,6 @@ export const MODULE = [
   // per-function vectorizer runs — the vectorizer is jz lowering (pre-watr), so it needs
   // its inline candidates now, not after watr. Bodies are still clean scalar here.
   ['pureFuncMap', (sec, cfg, facts, ms) => { const map = buildPureFuncMap(ms.funcs()); if (map.size) facts.pureFuncMap = map }],
-  // jz semantic inlining (LOWERING) — inline pure user functions into their call sites BEFORE the
-  // vectorizer, so it sees the callee arithmetic (the pow/decode a colour helper hides). jz owns
-  // this because the decision is purity+type-driven; watr keeps only mechanical residual inlining.
-  // Gated to SINGLE-CALLER pure functions: inlining the sole call site is a guaranteed win (removes
-  // the call AND the now-dead function, zero size cost). Multi-caller small helpers stay watr's
-  // size-gated mechanical job at the speed tier — jz doesn't duplicate that.
-  // SMALL single-caller only: inlining a small pure helper (a `spow`/`decode` colour term) into its
-  // sole caller exposes its arithmetic to the vectorizer at zero size cost. Inlining a LARGE function
-  // (a whole conversion loop) is neutral-to-harmful (worse layout/regalloc, measured on colorpq), and
-  // watr's own inlineOnce already handles the mechanical single-caller case — so jz stays out of it.
-  // OPT-IN (default off): correct + fuzz-clean, but inlining across the corpus changes a lot of
-  // pinned output-shape assertions for no measured bench win (the current regressions are outer-strip/
-  // widening recognition + watr wasm-opt-class, not inlining). Kept as the architectural home for
-  // semantic inlining, enabled per-compile via `optimize.inlinePureFns: true`, until a real case pays.
-  ['inlinePureFns', (sec, cfg, facts, ms) => {
-    const pureFuncMap = facts.pureFuncMap
-    if (pureFuncMap) ms.t('inlinePureFns', () => {
-      const callCount = new Map()
-      for (const s of ms.funcs()) walkAst(s, { enter: n => {
-        if ((n[0] === 'call' || n[0] === 'return_call') && typeof n[1] === 'string') callCount.set(n[1], (callCount.get(n[1]) || 0) + 1)
-      } })
-      const nodeCount = (n) => { let c = 0; walkAst(n, { enter: () => { c++ } }); return c }
-      const INLINE_MAX = 48
-      const canInline = new Set([...pureFuncMap.keys()].filter(name =>
-        callCount.get(name) === 1 && nodeCount(pureFuncMap.get(name)) <= INLINE_MAX))
-      if (canInline.size) { const idRef = { next: 0 }; for (const s of ms.funcs()) inlinePureFnsInFn(s, pureFuncMap, idRef, canInline) }
-    })
-  }],
   // Candidate bodies for devirt arm inlining and block-narrowing
   // (devirtConstFnArrayCalls): the UNFILTERED name→fn map of const-fn-array
   // element bodies. No purity filter: the inliner enforces

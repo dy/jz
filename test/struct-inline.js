@@ -425,9 +425,9 @@ test('union inline: packed carrier is JS-exact and fully devirtualized', () => {
   is(run(SRC, { optimize: 'speed' }).main(), host)
   const wat = compile(SRC, { optimize: { level: 'speed', watr: false }, wat: true })
   const seg = String(wat)
-  const mainSeg = funcWat(seg, 'main')
+  const mainSeg = seg.split(/^  (?=\(func )/m).filter(f => f.startsWith('(func $main')).join('')   // (its loop may be a function of its own)
   is((mainSeg.match(/__dyn_get/g) || []).length, 0, 'zero dynamic reads in the kernel')
-  ok(/i32\.load offset=/.test(mainSeg), 'raw packed-cell field reads')
+  ok(/i32\.load offset=/.test(mainSeg) && !/[fi]64\.load\b/.test(mainSeg), 'raw packed-cell field reads: words, no slot of eight bytes')
 })
 
 // The shapes-bench shape: rows born from a returning call, the element cursor
