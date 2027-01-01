@@ -927,13 +927,17 @@ export const tailStretch = ({ from, to, cfg, effects, noSimd, chainTable, rest, 
  * pass table (optimize/pass-table.js). See index.js's call-site comments
  * for why the global pointer repair exists (watr's inliner can merge stable-pointee decodes
  * into one caller past the multi-site hoist threshold) and why there is NO
- * post-watr generic optimizer. `time` is the host profiler hook; the kernel
- * passes none. `targetProfile` (src/session.js targetProfileFor) is threaded
- * through from both callers so a real legalization can consult it once landed.
+ * post-watr generic optimizer. `time` is the host profiler hook. `each` runs
+ * the steps in order: between two of them the walk holds the module and what
+ * its facts name, so the kernel lets the rest of its memory go there
+ * (scripts/self.js phaseEach). `targetProfile` (src/session.js
+ * targetProfileFor) is threaded through from both callers so a real
+ * legalization can consult it once landed.
  */
 export function watrTail(module, cfg, {
   funcCount = 0, boundaryPins = [], time = (n, f) => f(), targetProfile,
   lazyDataSpans = [], staticDataSpan = null, dataRecords = null, callsNothing = null, noSimd = false, userFuncs = null, kept = null, keptCheck = false, hints = false, threads = null,
+  each = (list, step) => list.forEach(step),
 } = {}) {
   const x = { funcCount, boundaryPins, targetProfile, lazyDataSpans, staticDataSpan, dataRecords, callsNothing, noSimd, kept, keptCheck, hints, ranges: null }
   // (an export's boundary wrapper, `$name$exp` (compile/boundary-wrap.js), is the program's own:
@@ -951,17 +955,18 @@ export function watrTail(module, cfg, {
     return solved.fx
   }
   const t = { m: module, watrOpts: null, user, time, effects }
-  let to = -1
-  for (let i = 0; i < TAIL_STEPS.length; i++) {
-    if (!on(TAIL_STEPS[i], cfg)) continue
+  // `to`: the last step of the stretch the walk stands in; `done`: the last step taken elsewhere
+  let to = -1, done = -1
+  each(TAIL_STEPS.map((_, i) => i), (i) => {
+    if (i <= done || !on(TAIL_STEPS[i], cfg)) return
     if (TAIL_STEPS[i].own && i > to) {
       to = stretchEnd(i, cfg)
       // (what each call does is solved ahead of a stretch that asks it: its functions read the same answers in any order)
       const fx = asksEffects(i, to, cfg) ? effects(x) : null
-      if (threads?.tail(t.m.filter(isFunc), () => stretchFacts(t, cfg, x, fx, i, to))) { i = to; continue }
+      if (threads?.tail(t.m.filter(isFunc), () => stretchFacts(t, cfg, x, fx, i, to))) { done = to; return }
     }
     TAIL[i][1](t, cfg, x, null)
-  }
+  })
   if (DBG_INVARIANTS) assertTree(t.m)
   return t.m
 }

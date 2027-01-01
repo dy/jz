@@ -38,8 +38,10 @@ import jzify from '../jzify/index.js'
 // compile context's facts read once (tailFacts), so it runs after the arena
 // was rewound; watr option policy remains owned by watr-tail.js.
 // `hints`: the bytes are the output, and say which arms seldom run (cold-arms.js).
+// Its steps are phases (`phaseEach`): what one made and left unreached goes before
+// a later one runs, and each is on the record by name.
 function optimizeTail(module, cfg, facts = tailFacts(), hints = false) {
-  return watrTail(module, cfg, { ...facts, hints })
+  return watrTail(module, cfg, { ...facts, hints, time: stageMarks.time, each: phaseEach })
 }
 
 // Shared front half of every kernel entry: reset ctx, apply the option JSON,
@@ -361,7 +363,8 @@ function checkpointPhase(run) {
  * A loop over items whose work keeps nothing of its own but what it stores into
  * the program (ctx.transform.phaseEach, src/ctx.js eachChecked: the plan's
  * steps, compile/plan/index.js, and the module optimizer's pass over each
- * function, optimize-module.js optimizeFuncs). Between two items this frame
+ * function, optimize-module.js optimizeFuncs; the final optimizer's steps,
+ * optimizeTail). Between two items this frame
  * holds nothing made since the loop began, so there the memory can be compacted
  * to the loop's own mark: what an item left for a later one, dead since (a
  * summary taken again, a body a pass rewrote), goes with what it left for none,
