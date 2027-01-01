@@ -1168,15 +1168,17 @@ function census(scopeView, roots, declRoots, params, typedParams = NO_NAMES, con
 }
 
 /** Every loop of a body, outermost first, with the nodes its iteration runs,
- *  its test, and whether a `try` of the function stands around it (`tried`).
- *  Nested function bodies are not entered: their loops belong to them. */
+ *  its test, and whether a `try` of the function stands around it (`tried`);
+ *  a loop is known by its body, so one of no body (a name alone, a statement
+ *  folded away) is none. Nested function bodies are not entered: their loops
+ *  belong to them. */
 function loopsOf(body) {
   const loops = []
   const walk = (n, tried) => {
     if (!isArr(n) || isFunctionNode(n)) return
     const op = n[0]
-    if (op === 'for' && n[4] !== undefined) loops.push({ body: n[4], roots: [n[2], n[3], n[4]].filter(x => x != null), test: n[2] ?? null, tried })
-    else if (op === 'while' && n[2] !== undefined) loops.push({ body: n[2], roots: [n[1], n[2]], test: n[1], tried })
+    if (op === 'for' && isArr(n[4])) loops.push({ body: n[4], roots: [n[2], n[3], n[4]].filter(x => x != null), test: n[2] ?? null, tried })
+    else if (op === 'while' && isArr(n[2])) loops.push({ body: n[2], roots: [n[1], n[2]], test: n[1], tried })
     const inner = tried || op === 'catch' || op === 'finally'
     for (let i = 1; i < n.length; i++) walk(n[i], inner)
   }

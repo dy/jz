@@ -2061,3 +2061,12 @@ test('steps: `??` takes no `||` or `&&` beside it without parentheses', () => {
       throws(() => compile(`export let f = (a, b, c) => ${at}`), /parentheses/, at)
   is(run(`export let f = (a, b) => { let c = 0; (a ?? b) || (c = 1); a ?? (b && (c += 2)); return c }`).f(undefined, 0), 1)
 })
+// a loop is known by its body where its rounds give their memory back (analyze/frame-effects.js): one whose body is a
+// name alone, or folds to nothing, has none, and its test may make a string a round still
+test('loops: a test that may make a value, over a body of nothing', () => {
+  const src = `export let folded = (x) => { var j; j = x; try { j += 1 } catch (e) { while (4 + j) if (0) {} } return j }
+export let run = (x) => { let s = x, n = 0; try { if (x > 1) throw 1 } catch (e) { while ((s + 'a' + n).length < 5 && n++ < 9) if (0) { n = 0 } for (; ('b' + s + n++).length < 6;) ; } return n }
+export let named = (x) => { let s = '', n = 0; try { if (x) throw 1 } catch (e) { while ((s += x).length < 40) n; } return s.length + n }`
+  const want = oracle(src)
+  for (const optimize of levels(0, 2, 3, 'size')) { const got = run(src, { optimize }); for (const name of Object.keys(want)) for (const a of [0, 1, 2, 'ab']) is(got[name](a), want[name](a), `${name}(${a}) at ${optimize}`) }
+})
