@@ -324,7 +324,7 @@ const TESTS = [
   'speculate',
   'unsigned',
   'word-locals',
-  'held-words', 'rotates', 'folded-calls',
+  'held-words', 'rotates', 'folded-calls', 'number-booleans',
   'tested-counter',
   'guard-views',
   'inline-pure-leaf',
