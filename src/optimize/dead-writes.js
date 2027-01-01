@@ -12,6 +12,9 @@
  * there a dead write has the name of a living one. A value that goes may be all that read another: asked
  * again until nothing goes.
  *
+ * A write of what the local holds already is a copy whose two locals that step made one: it goes after it
+ * (`dropSelfWrites`).
+ *
  * A load is a value of no effect here, and no trap: jz emits none an access of the program could reach past
  * the memory by (an index is checked, or proven, ahead of it).
  *
@@ -26,6 +29,15 @@ const LANES = /^(v128|[if]\d+x\d+)\./
 /** Whether evaluating `n` does nothing but make its value. */
 const idle = (n) => !isArr(n) || (n[0] === 'local.get' || n[0] === 'global.get' || n[0] === 'select' || (scalarOp(n[0]) || LANES.test(n[0]) && !n[0].includes('.store')) && !traps(n)) && n.every(idle)
 const isWrite = (n) => n[0] === 'local.set' || n[0] === 'local.tee'
+
+export function dropSelfWrites(node) {
+  for (let i = node.length - 1; i > 0; i--) {
+    const c = node[i]
+    if (!isArr(c)) continue
+    if (isWrite(c) && isArr(c[2]) && c[2][0] === 'local.get' && c[2][1] === c[1]) { if (c[0] === 'local.tee') node[i] = c[2]; else node.splice(i, 1) }
+    else dropSelfWrites(c)
+  }
+}
 
 export function dropDeadWrites(module) {
   for (const fn of module) {

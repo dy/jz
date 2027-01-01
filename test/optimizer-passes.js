@@ -501,6 +501,19 @@ test('dead writes: no step of the tail leaves one', () => {
   }
 })
 
+test('dead writes: no copy of a local onto itself is left where two locals became one', () => {
+  // a record's base read through a temporary, then held: the two are one local once they are joined
+  const src = `const ps = []
+    for (let i = 0; i < 8; i++) { const p = { x: i * 0.5, y: i + 1, vx: i % 3 - 1, vy: i % 5 * 0.25 }; ps.push(p) }
+    const st = ps[4]
+    export let f = (n) => { for (let i = 0; i < n; i++) { st.x += st.vx; st.y += st.vy } return st.x + st.y }
+    export let g = (n) => { let a = n, b = 0; for (let i = 0; i < 9; i++) { const t = a; a = b + t; b = t } return a + b }`
+  for (const optimize of levels(0, 2, 'size', 'speed')) {
+    const wat = compile(src, { optimize, wat: true })
+    is(wat.match(/\(local\.(?:set|tee) (\$\S+)\s+\(local\.get \1\)\)/g), null, `${optimize}: no write of what the local holds`)
+  }
+})
+
 test('propagateLocals: forwards single-use temps and tees the first of multiple uses', () => {
   // jz emits short-lived address/index temps; the shared pass (watr/optimize
   // `propagate`) forwards a pure single-use temp into its use and sinks a

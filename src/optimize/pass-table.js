@@ -266,6 +266,7 @@ export const PASSES = [
   P('hoistVectorConsts', 'tail', '+hoistVectorConsts', { after: [['splitFuncs', 'each vector loop where it will run'], ['loopPasses', 'the same'], ['packRawLanes', 'the vector constants it leaves'], ['relaxExtremes', 'the same']] }),
   P('deadWrites.late', 'tail', '', { own, reads: 'lives', after: [['hoistVectorConsts', 'the last reads to move']], why: 'a dead write in a local shared with a living value is no longer told from a living one' }),
   P('coalesceLocals', 'tail', 'coalesceLocals', { own, after: [['hoistVectorConsts', 'the locals it makes']], drops: 'lives', why: 'a large recursive function needs a compact frame at every level' }),
+  P('selfWrites', 'tail', 'coalesceLocals', { own, after: [['coalesceLocals', 'a copy whose two locals it made one']] }),
   P('localReuse', 'tail', 'coalesceLocals|propagateLocals', { own, after: [['coalesceLocals', 'the names it left']] }),
   P('sortLocals', 'tail', 'sortLocalsByUse', { own, after: [['localReuse', 'the declarations that stay']] }),
   P('coldArms', 'tail', '+coldArms', { last: true, takes: 'hints', why: 'the spelling of a condition, after all that read them and watr, which folds it back to the shorter one the engine turns round' }),
