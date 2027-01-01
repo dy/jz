@@ -6,7 +6,7 @@ import test from 'tst'
 import parseWat from 'watr/parse'
 import { is, ok, throws } from 'tst/assert.js'
 import { belowOpt, levels, onWasi } from './_matrix.js'
-import { oracle, wat, funcWat, run, compileInProcess, isSum, jz, jzWat, stripsOf } from './util.js'
+import { alike, oracle, wat, funcWat, run, compileInProcess, isSum, jz, jzWat, stripsOf } from './util.js'
 import { ctx } from '../src/ctx.js'
 import { T, TYPEOF, walkAst } from '../src/ast.js'
 import { createActiveFunction } from '../src/compile/active-function.js'
@@ -3058,3 +3058,18 @@ test('integral loops: a name stepped by a sum of an element that may miss is no 
     calls.forEach(([name, args], k) => is(got[k], want[k], `O${optimize} ${name}(${args})`))
   }
 })
+
+// A name of the module is a whole number by what starts it and by every function that writes it (plan/scope.js
+// inferModuleIntGlobals): the writes of the body at hand say nothing of a half it holds already.
+const HALVES = 'const A = new Float64Array([1, 2, 3, 4, 5, 6, 7, 8]); let o = 0; const put = (v) => { o = v }; '
+test('integral loops: a name of the module that starts at a fraction keeps it', () => alike([
+  ['stepped in a nest', 'let g = 0.5; const h = (r) => { for (let i = 0; i < 2; i++) for (let j = 0; j < 4; j++) r = ++g; return r }; export const f = () => String(h(0)) + String(g)'],
+  ['stepped in a loop', 'let g = 0.5; const h = (r, n) => { for (let i = 0; i < n; i++) r = ++g; return r }; export const f = (c) => String(h(0, c)) + String(g)', 9],
+  ['given by another function', 'let g = 0; const s = (x) => { g = x }; const h = (r, n) => { for (let i = 0; i < 2; i++) for (let j = 0; j < n; j++) r = ++g; return r }; export const f = (c) => { s(c / 2); return String(h(0, c)) + String(g) }', 9],
+  ['stepped by two', 'let g = 0.25; const h = (r, n) => { for (let i = 0; i < 2; i++) for (let j = 0; j < n; j++) r = (g += 2); return r }; export const f = (c) => String(h(0, c)) + String(g)', 9],
+  ['in a while', 'let g = 0.25; const h = (r, n) => { let j = 0; while (j < n) { r = ++g; j++ } return r }; export const f = (c) => String(h(0, c)) + String(g)', 9],
+  ['an index that misses', 'const A = new Float64Array([1, 2, 3, 4, 5, 6, 7, 8]); let g = 0.5; const h = (n) => { let s = 0; for (let i = 0; i < n; i++) { s += A[g] === undefined ? 100 : A[g]; g++ } return s }; export const f = (c) => h(c) + String(g)', 9],
+  ['a cursor read on', HALVES + 'const g = (n) => { let s = 0; for (let x = 0; x < n; x++) { const v = A[o++]; s += v === undefined ? 100 : v } return s }; export const f = (c) => { put(c / 2); return g(c) + o }', 3],
+  ['a cursor put into a local', HALVES + 'const g = (n) => { let p = o, s = 0; for (let x = 0; x < n; x++) { const v = A[p++]; s += v === undefined ? 100 : v } o = p; return s }; export const f = (c) => { put(c / 2); return g(c) + o }', 3],
+  ['a cursor written on', HALVES + 'const g = (n) => { for (let x = 0; x < n; x++) A[o++] = x + 10 }; export const f = (c) => { put(c / 2); g(c); return A.join() + o }', 3],
+], levels(0, 1, 2, true, 3, 'size', 'speed')))

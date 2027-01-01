@@ -240,6 +240,7 @@ import { closureCensus } from '../loop-model.js'
 import { isExported } from '../func-exports.js'
 import { constIntExpr, counterInit, forCounterRange, intExprRange, int32, nameShift } from '../../static.js'
 import { isExactDivision, markExactDivisions, scanIntervalIdx } from '../../type/interval-proof.js'
+import { repOfGlobal } from '../../reps.js'
 import { enterActiveFunction, restoreActiveFunction } from '../active-function.js'
 import { nrWord } from '../../summary/num-range.js'
 import { MAX_SMALL_FOR_UNROLL } from '../../type/loop-unroll.js'
@@ -1070,7 +1071,8 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     const already = (n, seen = new Set()) => {
       if (seen.has(n)) return true
       seen.add(n)
-      if (!locals.has(n) && constIntExpr(n) != null) return true
+      // (a module binding: by every write of the program and the value it starts with, plan/scope.js inferModuleIntGlobals)
+      if (!locals.has(n)) return constIntExpr(n) != null || ctx.scope.globals.get(n)?.type === 'i32' || repOfGlobal(n)?.intCertain === true
       const values = bodyWrites.get(n) ?? NO_WRITES, found = new Set()
       if (params.has(n) ? !integralEntry(n) : values.length === 0) return false
       return values.every(v => v !== null && integral(v, found, intArray) && !remainsNaN(v, nonzero)) && [...found].every(x => already(x, seen))
