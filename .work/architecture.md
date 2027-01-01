@@ -13015,6 +13015,22 @@ Between this landing and the last the old branches were resolved: 108 worktrees 
 
 Checks: the landing check 53069563151, six of six; the core armed on its four legs, the generated suite and the touched files hosted, 19 of 19 (53055115281, on `ab1267270`); each commit's diff unchanged by the rebase; on the text that lands 37 programs of the four faults beside Node in the closed, open and default model, none wrong (one the closed model refuses by name).
 
+## The members landing: a class and the classes behind it make one object (Friday 1 January 2027)
+
+Five commits on `db035fba3`, up to `5723ca665` (jzify/classes.js, index.js, transform.js, src/private-names.js, src/summary/index.js, src/compile/plan/unreached.js; test/class-chains-population.js, test/private-names-population.js).
+
+**The faults.** Six stand in 1.0.3 and 1.0.4 too, silent in most of their forms. 131: a class declared in a function, or over a base written any way but by its class's name, was made by its base's factory first, so a base's constructor that calls `this.init()` ran the base's `init`, and what a base's field read off `this` was the base's. 129: a member over its base's of another kind (a method over a getter, a field over an accessor) left the other standing. 130: a static field or block found no static method written below it. 132: the private name `#x` of a class and of the class deriving it were one field. 172: of an object literal with a number among its keys behind a name, a member read right off it was another's, and a fraction passed for a whole number. 141: a class expression whose body spells its own name read the function's variable of that name. Two were main's alone: 145, silent, a store through a value that may be one of two functions, recorded for neither where one of them had gone out of sight (the releases refuse the static and answer right of a function); 173, loud, `let c = 'a'; c ??= 'b'` with `c` compared as a text, refused as not in scope.
+
+**The cure.** ECMA-262 10.2.2 and 13.3.7.1 as they stand: one function puts the members of the whole chain on an instance, another makes it where the chain begins and hands it to the first ahead of any initializer. A base's two are found by its declaration, or read off the class where the run chooses it. A private name is spelled once, where a module is parsed. A literal's member is asked for by its slot of the layout, never by its place in the text.
+
+**What it costs and gives.** The compiler's source grows by 268 lines (770 in, 502 out), against the plan's rule, for a class of silent wrong answers: the order of a class's making had no code of its own before. Over the bench corpus 112 of 115 programs are the same bytes; in all 118 bytes more at size and 848 at speed, the operators at 0.99999; webaudio, whose errors are such classes, is 0.15% larger at size and 0.25% at speed with 0.1% fewer operators. A method's call on such a class takes 1.25 of V8's time where it took 2.00 (level 2, an M4); making one that derives another takes 58 ns where it took 53 to 59, and 64 to 76 for 58 at speed, where V8 takes 9: a class that captures nothing of its function could stand at the module's level and be a record there, a piece of its own.
+
+**How it was asked.** Relations of two and three classes by every kind of member, every way to write the base and every place, each program beside Node. On main 96 of 108 were wrong where the base is a value, 158 of 576 where a member stands over another, 70 of 184 of an accessor over a value's. What is left wrong is named: an inherited static that reads `this` through a base that is a value runs on the base (143, 20 of 1,584 programs), and `Object.keys` does not list a member replaced on the instance (142).
+
+The corpus caught an error of its own: five classes of web-audio-api's errors extend `globalThis.DOMException || Error`, and the first text gave every class of that program two hidden functions for them, 5.8% of webaudio at size. What nothing calls has no body now, in a module's own statements too.
+
+Checks: landing check 53079680884 (six of six, on the same text but for the held-out record and two changelog lines), each commit alone 53079705724 (5 of 5), the core suite armed with the generated and the hosted ones 53067498905 (18 of 19; the red one a listing rewritten since), the grids 53033360931 on the former base.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
