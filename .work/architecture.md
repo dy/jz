@@ -13031,6 +13031,20 @@ The corpus caught an error of its own: five classes of web-audio-api's errors ex
 
 Checks: landing check 53079680884 (six of six, on the same text but for the held-out record and two changelog lines), each commit alone 53079705724 (5 of 5), the core suite armed with the generated and the hosted ones 53067498905 (18 of 19; the red one a listing rewritten since), the grids 53033360931 on the former base.
 
+## The keyed landing: a member of a class under a key only the run knows is the member its name gives (Friday 1 January 2027)
+
+Five commits on `d1586fb82`, up to `fd138daa2` (src/compile/plan/keyed-members.js, byte-reads.js, src/prepare/conditionals.js, handlers.js, jzify/classes.js, transform.js, module/collection.js, schema.js, src/compile/typed-classes.js; test/keyed-members-population.js).
+
+**The faults.** Seven stand in 1.0.3 and 1.0.4 too, all silent but for a call of what was read. 144: a class's methods and accessors stand in its instances' layouts under names of their own, which a key of the run never met: `o[k]` read undefined, `this[key] = v` made a property beside the setter, `this[name]()` called nothing. 184: `Object.assign(this, options)` passed a setter by the same way. 181: a store under such a key to a literal's getter alone was dropped where JavaScript throws. 183: `'w' in m` was false of a getter of a class over a Map or a Set. 186, 187: `Object.hasOwn` by a key took a class's getter for the object's own, and `delete e.name` took an Error's name from its class. 190: `o[k] ||= v` read the name `o` again for its store, so a getter that gives `o` another object had the value stored into that one. Three were main's alone: 175, `o[k]?.(x)` ran a getter twice; 180, 182, `delete` took a method or an accessor its object only inherits, and left a static one standing.
+
+**The cure.** One function for each kind of receiver and use, written in the source's own forms ahead of the plan's sweeps: the key is asked against the names of that class's members, each answered as the program had spelled it, `k === 'm' ? o.m : … : o[k]`. So a member under a key is dispatched, called with its receiver, inlined and typed by what the compiler does for a name; nothing of the runtime knows of it. A Number key asks for the members named by numbers alone, and where the receivers have no such member the access stays as it was. `delete`, `in` and `hasOwn` ask what the object itself holds.
+
+**What it costs and gives.** The compiler's source grows by 384 lines (441 in, 57 out), against the plan's rule, for a class of silent wrong answers. Of the 115 cases of the corpus none moved a byte, at size or at speed. A visitor written `this[node.type](node)`, which threw, takes 0.43 to 0.29 of V8's time over four to sixteen kinds of node (an M4 under load, rough).
+
+**How it was asked.** Instances by every kind of member, key, use and place, 5,376 programs of a sample at each of the levels 0 and 2, and classes by their statics, 1,024 at each: none wrong, where main had 63 of 126 in a smaller sample of the first. The 1,584 programs over derived classes, by a key of the run: 20 wrong, the same 20 as by the name (143), where main had 1,004. Left, silent and small: a value that is no function stored under a key over a method is not seen by the method's name (189); a member stored over on the instance and then deleted does not come back to the class's; a function stored under a key over a method of a class over a typed array (185); an Error's `message`, once removed (188).
+
+Checks: landing check 53107345689 six of six; each commit by itself 53107329366, five of five; of the same code before it was cut the armed core, the generated and the hosted suites 53082035262, nineteen of nineteen, the grids 53081961685 and the listings 53081998695.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
