@@ -774,13 +774,11 @@ function lowerStruct({ name, heritage, base, nativeCollection, typed, species, c
   for (const [mname] of methods) entry.methods.set(mname, methodFn(cls, mname))
   // A prototype's data property, which a store on an instance shadows: a collection's instance holds it itself (below),
   // so no function of the class answers it; a typed array's is asked ahead of it (compile/typed-classes.js).
-  if (nativeCollection || typed) {
-    entry.shared = new Map(base?.shared)
-    for (const [mname] of methods) entry.shared.delete(mname.endsWith(ACCESSOR_GET) || mname.endsWith(ACCESSOR_SET) ? mname.slice(0, -ACCESSOR_GET.length) : mname)
-    for (const get of dataGetters) if (entry.methods.has(get)) {
-      entry.shared.set(get.slice(0, -ACCESSOR_GET.length), { fn: methodFn(cls, get), live: liveGetters.has(get) })
-      if (nativeCollection) entry.methods.delete(get)
-    }
+  entry.shared = new Map(base?.shared)
+  for (const [mname] of methods) entry.shared.delete(propOf(mname))
+  for (const get of dataGetters) if (entry.methods.has(get)) {
+    entry.shared.set(propOf(get), { fn: methodFn(cls, get), live: liveGetters.has(get) })
+    if (nativeCollection) entry.methods.delete(get)
   }
   // (nor a base's accessor through a field declared here, nor one of this class through a base's field)
   entry.declared = new Set([...base?.declared ?? [], ...fields.map(([f]) => f)])
@@ -1065,9 +1063,11 @@ function lowerClass(name, heritage, body, hoists, trailers) {
     if (it[0] === 'static') jzifyError(JC.staticMember)
     jzifyError(`unsupported class member shape (jz recognizes fields, methods, and static fields/methods/blocks only): ${JSON.stringify(it).slice(0, 60)}`)
   }
-  // A static property with a getter alone, where the program stores to its name.
-  for (const prop of getterOnly(statics.map(([slot]) => slot)))
-    if (written(prop) && !late.some(([slot]) => slot === prop)) statics.push([prop + ACCESSOR_SET, ['function', null, ...refusedStore(prop, `class ${name ?? ''}`)], true])
+  // A static property with a getter alone, where the program stores to its name; a store by a key finds it told (getterAlone).
+  for (const prop of getterOnly(statics.map(([slot]) => slot))) if (!late.some(([slot]) => slot === prop)) {
+    if (written(prop)) statics.push([prop + ACCESSOR_SET, ['function', null, ...refusedStore(prop, `class ${name ?? ''}`)], true])
+    else getterAlone(prop)
+  }
   statics.push(...late)
   // A field declared under an accessor's name is the instance's own property, which no accessor shows through.
   for (const [f] of fields) if (typeof f === 'string')
@@ -1101,9 +1101,11 @@ function lowerClass(name, heritage, body, hoists, trailers) {
     const prop = half ? mname.slice(0, -ACCESSOR_GET.length) : mname, was = descriptors.get(prop)
     descriptors.set(prop, !half ? 'data' : { get: half === 'get' ? !dataGetters.has(mname) : was?.get ?? false, set: half === 'set' || (was?.set ?? false) })
   }
-  for (const [prop, d] of descriptors) if (typeof d === 'object' && d.get && !d.set && written(prop) &&
-      !fields.some(([f]) => f === prop) && !base?.fields?.includes(prop))
-    methods.push([prop + ACCESSOR_SET, ...refusedStore(prop, `#<${name ?? 'Object'}>`)])
+  for (const [prop, d] of descriptors) if (typeof d === 'object' && d.get && !d.set &&
+      !fields.some(([f]) => f === prop) && !base?.fields?.includes(prop)) {
+    if (written(prop)) methods.push([prop + ACCESSOR_SET, ...refusedStore(prop, `#<${name ?? 'Object'}>`)])
+    else getterAlone(prop)
+  }
   const nativeCollection = base?.nativeCollection ??
     ((heritage === 'Map' || heritage === 'Set') && !shadowsBuiltin(heritage) ? heritage : null)
   // a member named at run time is no slot of a schema
@@ -1127,7 +1129,7 @@ function lowerClass(name, heritage, body, hoists, trailers) {
     return cls
   }
   if (structsOn && hoists && atModuleScope() && (heritage == null || base && !base.nominal && !typed) && staticsPlaced && !computed && !returnsValue)
-    return lowerStruct({ name, heritage, base, ctorParams, ctorBody, methods, fields, statics, superMethods, hoists, trailers })
+    return lowerStruct({ name, heritage, base, ctorParams, ctorBody, methods, fields, statics, superMethods, dataGetters, liveGetters, hoists, trailers })
   // The advisory names what kept the class from its schema lowering (`why`):
   // a class of closures reads and calls its members through the runtime.
   closureClasses.push(trailers ? name : null)

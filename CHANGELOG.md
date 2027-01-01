@@ -122,6 +122,8 @@
 - `o[k] ||= v`, `&&=` and `??=` under a key only the run knows store to the object they read, where its getter gives the name `o` another.
 - A store under a key only the run knows to a literal's getter that has no setter throws a TypeError, as it does by its name: it was dropped.
 - `'w' in m` is true of a getter or a setter `w` of a class over `Map` or `Set`.
+- A method, a getter or a setter of a class under a key only the run knows is what it is by its name: `this[name]()`, `visitor[node.type](node)`, `this[key] = value` over a setter, `key in o`. It read as undefined, and a store made a property beside the setter.
+- `Object.assign(o, options)` runs the setters of the class of `o`.
 - `warnings` names the expression that has a program compiled with its prototypes as objects, slower and several times larger, and what to write instead (`open-model`).
 - `arguments` in a getter or a setter is that call's own; it was the enclosing function's. `{ arguments }` and `{ [arguments[0]]: 1 }` compile.
 - What a getter, a setter or a generator of an object literal stores to its `this` is no field of the class whose constructor makes the literal, and its `super` is not that class's base.

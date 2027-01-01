@@ -39,16 +39,17 @@ const callOf = (fn, list) => callNode(fn, ...list)
 const memberOf = (n) => !isArr(n) ? null : n[0] === '.' && typeof n[2] === 'string' ? n[2]
   : n[0] === '[]' && isArr(n[2]) && (n[2][0] === 'str' || n[2][0] == null) && typeof n[2][1] === 'string' ? n[2][1] : null
 
-/** Writes the test ahead of each access that may be of an instance's member. Answers the accesses written, each the
- *  node, its tests and what stood there, for `settleTypedClassSites`; null where the program has no such class. */
-export function writeTypedClassSites(ast) {
+/** Writes the test ahead of each access that may be of an instance's member, in the whole program or in `funcs` alone.
+ *  Answers the accesses written, each the node, its tests and what stood there, for `settleTypedClassSites`; null where
+ *  the program has no such class. */
+export function writeTypedClassSites(ast, funcs = null) {
   const classes = typedClasses()
   const roots = [ast, ...(ctx.module.moduleInits ?? []), ...ctx.funcs.list.flatMap(f => f.raw ? [] : [...Object.values(f.defaults ?? {}), f.body])]
   let made = 0
   const temp = () => { made++; return `${T}tc${freshId(ctx)}` }
   // (a body that is an expression declares nothing: one given a local is a block)
   const bodied = (body, visit) => { const at = made; visit(); return made > at && !isBlockBody(body) ? ['{}', [';', ['return', body]]] : body }
-  const sites = [], names = new Set(), funcs = new Set(ctx.funcs.list.map(f => f.name)), stored = new Set()
+  const sites = [], names = new Set(), stored = new Set()
   for (const e of classes) for (const m of e.members.keys()) { names.add(m); if (isAccessorSlot(m)) names.add(m.slice(0, -ACCESSOR_GET.length)) }
   // a name some access stores under: the instance's own property of it is ahead of its class's method, or its prototype's data
   if (classes.length) for (const r of roots) some(r, n => { const m = MUTATE_OPS.has(n[0]) ? memberOf(n[1]) : null; if (m !== null && classes.some(e => e.members.has(m) || e.shared.has(m))) stored.add(m); return false }, { skipArrow: false })
@@ -65,7 +66,7 @@ export function writeTypedClassSites(ast) {
   /** `self`: the receiver of the member the walk stands in and its class. */
   const access = (n, recv, name, use, list, self, rest) => {
     const having = classes.filter(e => answer(e, name, use, recv, list) !== null)
-    if (!having.length || isLit(recv) || isArr(recv) && FORMS.has(recv[0]) || funcs.has(recv)) return
+    if (!having.length || isLit(recv) || isArr(recv) && FORMS.has(recv[0]) || ctx.funcs.names.has(recv)) return
     if (self && recv === self.name && having.every(e => e === self.entry || !derives(e, self.entry) || same(e, self.entry, name, use)) && !stored.has(name)) {
       const own = answer(self.entry, name, use, recv, list)
       if (own !== null) replace(n, own)
@@ -128,7 +129,7 @@ export function writeTypedClassSites(ast) {
     if (op === 'in' && n.length === 3 && isArr(n[1]) && (n[1][0] === 'str' || n[1][0] == null) && names.has(n[1][1])) {
       walk(n[2], self)
       const key = n[1]
-      if (typeof n[2] === 'string' && !funcs.has(n[2])) {
+      if (typeof n[2] === 'string' && !ctx.funcs.names.has(n[2])) {
         const was = n.slice(), x = n[2], having = classes.filter(e => ['', ACCESSOR_GET, ACCESSOR_SET].some(s => e.members.has(key[1] + s)))
         replace(n, ['?:', having.map(e => ['instanceof', x, e.brand]).reduce((a, b) => ['||', a, b]), ['bool', 1], ['in', key, x]])
         sites.push({ node: n, tests: [n], was })
@@ -141,8 +142,8 @@ export function writeTypedClassSites(ast) {
   }
   const selfOf = new Map()
   for (const e of classes) for (const fn of e.members.values()) if (!selfOf.has(fn) || derives(selfOf.get(fn), e)) selfOf.set(fn, e)
-  for (const r of [ast, ...(ctx.module.moduleInits ?? [])]) walk(r, null)
-  for (const f of ctx.funcs.list) if (!f.raw) {
+  if (funcs === null) for (const r of [ast, ...(ctx.module.moduleInits ?? [])]) walk(r, null)
+  for (const f of funcs ?? ctx.funcs.list) if (!f.raw) {
     const entry = selfOf.get(f.name), self = entry ? { entry, name: f.sig.params[0].name } : null
     for (const r of Object.values(f.defaults ?? {})) walk(r, self)
     f.body = bodied(f.body, () => walk(f.body, self))

@@ -34,6 +34,7 @@ import { isExported } from '../func-exports.js'
 import { invalidateBodies } from '../analyze.js'
 import { invalidateProgramFactsCache } from '../program-facts.js'
 import { nodeSize } from './common.js'
+import { underNumbers } from './keyed-members.js'
 import { copyLoop } from './versions.js'
 
 const isArr = Array.isArray
@@ -91,9 +92,10 @@ export const byteTest = ({ bytes, counts }) => [...bytes.map(n => ['instanceof',
 /** `body` under a test of the parameters it reads bytes through, or null. */
 const versioned = (body, params, frame, view) => {
   if (!view || !isArr(body) || !params.length || nodeSize(body) > MAX_SIZE || some(body, n => n[0] === '=>' || n[0] === 'yield' || n[0] === 'await')) return null
-  const found = readsBytes(body, params.filter(p => !isReassigned(frame, p)), view)
+  const plain = underNumbers(body, params), found = readsBytes(plain, params.filter(p => !isReassigned(frame, p)), view)
   if (!found.bytes.length) return null
-  const names = [...found.bytes, ...found.counts], fresh = new Map(names.map(n => [n, `${n}${T}b${freshId(ctx)}`])), copy = copyLoop(body, 'b', null, fresh)
+  const names = [...found.bytes, ...found.counts], fresh = new Map(names.map(n => [n, `${n}${T}b${freshId(ctx)}`]))
+  const copy = copyLoop(underNumbers(body, found.bytes), 'b', null, fresh)
   const test = byteTest(found), held = ['const', ...found.bytes.map(n => ['=', fresh.get(n), n]), ...found.counts.map(n => ['=', fresh.get(n), word(n)])]
   return isBlockBody(body) ? ['{}', [';', ['if', test, ['{}', [';', held, ...blockStmts(copy)]], ['{}', [';', ...blockStmts(body)]]]]]
     : ['{}', [';', ['if', test, ['{}', [';', held, ['return', copy]]]], ['return', body]]]

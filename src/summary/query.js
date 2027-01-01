@@ -1263,6 +1263,8 @@ export function summaryQueries(facts, internal = false) {
     // summary cannot see (a lost shape).
     grownSchema: sid => (sitesByLayout.get(sid) ?? [sid]).some(site => (sideProps.get(site)?.size ?? 0) > 0 ||
       (sideWild.get(site) ?? K.NONE) !== K.NONE || openSchemas.has(site) || facts.opaqueSchemas.has(site)),
+    // Whether a store under a key only the run knows may have put a property beside an object of the layout.
+    keyedSchema: sid => (sitesByLayout.get(sid) ?? [sid]).some(site => (sideWild.get(site) ?? K.NONE) !== K.NONE || lostSchema(site) && wildStore.all),
     // A layout a `delete` can reach: a deleted receiver's, or any lost layout
     // once a delete went through a receiver of unknown shape.
     deletableSchema: sid => { deletableLayouts ??= new Set([...facts.deletable ?? []].map(s => layouts[s])); return deletableLayouts.has(sid) || (facts.deleteReach?.unknown === true && (opaqueLayouts.has(sid) || hostLayouts.has(sid))) },

@@ -417,6 +417,7 @@ const TESTS = [
   'prototype-values-population',
   'private-names-population',
   'class-chains-population',
+  'keyed-members-population',
   'implicit-code-population',
   'bigint-values-population',
   'bigint-carriers-population',

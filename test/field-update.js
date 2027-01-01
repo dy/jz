@@ -36,7 +36,8 @@ test('field update: the staged receiver\'s slot is read and written as the recei
     const f = funcWat(wat(cls + '\n' + walk.replace('export let f', keyed + 'export let f'), { optimize: 'speed' }), 'f')
     is(count(f, MISSING), 0, `${form}${more}: no test for a missing field`)
     is(count(f, /\(select/g), 0, `${form}${more}: no choice of a value`)
-    is(count(f, /f64\.ne/g), 0, `${form}${more}: no NaN normalized into a Number slot`)
+    // (a key of the run may name the method that writes the slot, and who is handed it calls it with what it likes)
+    if (!form.startsWith('a setter') || !more.includes('a read')) is(count(f, /f64\.ne/g), 0, `${form}${more}: no NaN normalized into a Number slot`)
   }
 })
 

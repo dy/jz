@@ -107,8 +107,8 @@ export const ranImplicitly = (view, node) => runsImplicitly(view, node) ||
 /** Whether evaluating `node` itself may run a getter or a setter of the program's: one an object
  *  holds (`runsHeldAccessor`), or a class's, by a read or a store of its name (as `o.x` or
  *  `o['x']`) on a receiver the summary does not list to layouts that have none of the name
- *  (member-uses.js plainMember). A class's accessor under a key named at run time is unsupported
- *  (README), and enumeration and a spread list own properties, which it is not. */
+ *  (member-uses.js plainMember). One under a key only the run knows is asked for by its name
+ *  (plan/keyed-members.js), and enumeration and a spread list own properties, which it is not. */
 export function runsAccessor(view, node) {
   if (!isArr(node)) return false
   if (runsHeldAccessor(view, node)) return true

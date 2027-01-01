@@ -1013,7 +1013,8 @@ function accessorStore(obj, prop, val) {
   // getterAlone): the store throws, as one to a getter-only property
   // does in strict code, the receiver and the value evaluated first.
   const readOnly = `Cannot set property ${prop} of #<Object> which has only a getter`
-  if (sid != null && !known && !deletable && ctx.schema.slotOf(obj, getter) >= 0) {
+  // (a deriving class may put a setter beside it: asked below)
+  if (sid != null && !known && !deletable && ctx.schema.slotOf(obj, getter) >= 0 && !ctx.transform.dynamicAccessorNames?.has(prop)) {
     const pre = [['drop', asF64(emit(obj))], ['drop', asF64(emit(val))]]
     return ctx.func._expect === 'void' ? typed(['block', ...pre, ['drop', throwErrorIR('TypeError', readOnly)]], 'void')
       : typed(['block', ['result', 'f64'], ...pre, throwErrorIR('TypeError', readOnly)], 'f64')

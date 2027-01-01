@@ -54,6 +54,7 @@ import {
 import { declareWrittenKeys } from './declare-written-keys.js'
 import { indexArrayPatterns, splitMapPairs } from './index-array-patterns.js'
 import { dropUnreached } from './unreached.js'
+import { nameKeyedMembers, settleKeyedAccesses } from './keyed-members.js'
 import { dropAbsentCalls } from '../emit/to-primitive.js'
 import { copyMakers, joinCopies } from './maker-copies.js'
 import { resetBindingUsesCache, resetMutationNamesCache } from '../analyze-scans.js'
@@ -156,6 +157,11 @@ export default function plan(ast, profiler, summarize) {
   const typeExports = (open) => t('applyExportTypedArrayAbi', () => applyExportTypedArrayAbi(programFacts.paramReps, programFacts.callSites, programFacts.programIndex.addressTaken, open))
 
   const steps = [
+    // A class's member under a key only the run knows is asked for by its name: what that reaches is part of the program.
+    () => {
+      const state = { made: [], typed: null }
+      while (sweep('nameKeyedMembers', () => nameKeyedMembers(ast, state))) look()
+    },
     // What nothing runs is no part of the program the steps below read, and a name that
     // holds null or a truth value for good is that literal where it is read.
     () => {
@@ -378,6 +384,7 @@ export default function plan(ast, profiler, summarize) {
     () => sweep('unswitchLoops', unswitchLoops),
     // A body reading bytes through a parameter no caller gives a kind: a copy where it holds a Uint8Array.
     () => resweep('versionByteReads', () => versionByteReads(ast)),
+    () => sweep('settleKeyedAccesses', () => settleKeyedAccesses(ast)),
     // A loop reading a name of several kinds, a typed array among them: a copy where it holds that array.
     () => sweep('splitLoopKinds', () => splitLoopKinds(facts())),
     // Peel canonical tap domains before integral copies change their loop tests.

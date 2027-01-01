@@ -1148,8 +1148,9 @@ export function warnDeopt(code, message, meta = {}) {
   if (!ctx.warnings) return
   // the active frame names the function by its signature record
   const cur = ctx.func.current
-  // (a function every site of an operation calls says it at each of them: compile/emit/apart.js)
+  // (a function every site of an operation calls says it at each of them: compile/emit/apart.js, compile/plan/keyed-members.js)
   if (cur?.apart) { cur.apart.said.push([code, message, meta]); return }
+  if (cur?.sites) { for (const [fn, loc, recv] of cur.sites.at) warn(code, message.replaceAll(cur.sites.recv, recv ?? '<expr>'), { fn, ...meta }, loc); return }
   const fn = typeof cur === 'string' ? cur : cur?.name ?? ctx.funcs.list.find(f => f.sig === cur)?.name ?? ctx.closure.emitting
   warn(code, message, { fn, ...meta }, here())
 }
