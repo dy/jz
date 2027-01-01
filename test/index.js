@@ -179,6 +179,7 @@ const TESTS = [
   'index-words',
   'buffer-alias',
   'unswitch-loops',
+  'split-lives',
   'reciprocal-loops',
   'loop-versions',
   'field-update',

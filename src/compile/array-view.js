@@ -29,7 +29,7 @@
  * @module compile/array-view
  */
 import { ctx, PTR, inc } from '../ctx.js'
-import { walkAst, commaList } from '../ast.js'
+import { bindingOf, walkAst, commaList } from '../ast.js'
 import { typed, temp, tempI32, asF64, allocPtr, isGlobal, toNumF64 } from '../ir.js'
 import { NUMBER_OPERATORS, convertsNothing, readsUnit, runsAccessor, runsImplicitly } from '../evaluation-effects.js'
 
@@ -98,14 +98,6 @@ const DIRTY_MARK = ['__dirty']
 
 const contains = (n, target) => n === target || (isArr(n) && n.some(c => contains(c, target)))
 
-/** The definition `x = D` / `let x = D` a statement makes: [name, D] or null. */
-const definition = (s) => {
-  if (!isArr(s)) return null
-  if (s[0] === '=' && typeof s[1] === 'string') return [s[1], s[2]]
-  if ((s[0] === 'let' || s[0] === 'const') && s.length === 2 && isArr(s[1]) && s[1][0] === '=' && typeof s[1][1] === 'string') return [s[1][1], s[1][2]]
-  return null
-}
-
 /**
  * The view bindings of `body`: Map name → view record ({ start, count } i32
  * locals, set when the definition emits), or null when there are none.
@@ -147,7 +139,7 @@ export function arraySliceViews(body) {
     if (n[0] === '=>') return false
     if (n[0] !== ';') return
     for (let i = 1; i < n.length; i++) {
-      const d = definition(n[i])
+      const d = bindingOf(n[i])
       if (!d || !hasSliceArm(d[1])) continue
       const [name] = d, r = seen.get(name)
       if (!r || r.writes !== 1 || r.other || !r.spreads.length || isGlobal(name)) continue

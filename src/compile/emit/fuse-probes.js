@@ -17,7 +17,7 @@
  * @module compile/emit/fuse-probes
  */
 import { ctx } from '../../ctx.js'
-import { isBlockBody, isReassigned } from '../../ast.js'
+import { bindingOf, isBlockBody, isReassigned } from '../../ast.js'
 import { CONVERTS_NOTHING, NUMBER_OPERATORS, convertsNothing } from '../../evaluation-effects.js'
 import { freshId } from '../../ir.js'
 import { K, tagOf, core } from '../../summary/kind.js'
@@ -141,7 +141,7 @@ const JUMPS = new Set(['continue', 'break', 'return'])
 
 /** Adjacent statements that probe one key and store it, rewritten in `stmts`
  *  (a block's own copy) to probe once, as fuseProbeIf does for one statement:
- *  - `let x = m.get(k)` and `if (<test of x>) { <quiet assignments>; m.set(k, v); … }`
+ *  - `let x = m.get(k)` and `if (<test of x>) { <quiet bindings>; m.set(k, v); … }`
  *    (get-or-insert: the test is kept, so a present key holding undefined is stored too)
  *  - `const l = <quiet over m.get(k)>` and `m.set(k, v)` (a read, then a store)
  *  - `if (s.has(k)) <continue|break|return>` and `s.add(k)` (a Set's first sight). */
@@ -160,8 +160,7 @@ export function fuseProbePairs(stmts) {
       if (p && next[0] === 'if' && next.length === 3 && quiet(next[1], p.m, p.k, null, p.view)) {
         const [arm, rebuild] = armStatements(next[2])
         let j = 0
-        while (j < arm.length && isArr(arm[j]) && arm[j][0] === '=' && typeof arm[j][1] === 'string' && arm[j][1] !== p.m && arm[j][1] !== p.k &&
-          quiet(arm[j][2], p.m, p.k, null, p.view)) j++
+        for (let b; (b = bindingOf(arm[j])) && b[0] !== p.m && b[0] !== p.k && quiet(b[1], p.m, p.k, null, p.view);) j++
         const args = methodCall(arm[j], p.m, 'set')
         if (args?.length === 2 && sameKey(args[0], p.k) && quiet(args[1], p.m, p.k, null, p.view) &&
             x !== p.m && x !== p.k && !isReassigned(next, p.m) && !(typeof p.k === 'string' && isReassigned(next, p.k))) {

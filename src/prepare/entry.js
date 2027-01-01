@@ -41,6 +41,7 @@ import { defineValueExports, definer, prep, prepareText } from './handlers.js'
 import { fuseSparseMapReads } from './sparse-map.js'
 import { openPrepState, prepState } from './state.js'
 import { splitReassigned } from './split-bindings.js'
+import { splitLives } from './split-lives.js'
 import { settleModules } from './module-eval.js'
 import { settleHostFunctions } from './host-functions.js'
 
@@ -289,7 +290,7 @@ export default function prepare(node) {
 
   // Last: every scan above reads the bindings as the source wrote them.
   if (ctx.transform.optimize?.splitBindings !== false)
-    for (const f of ctx.funcs.list) if (f.body && !f.raw) f.body = splitReassigned(f)
+    for (const f of ctx.funcs.list) if (f.body && !f.raw) { f.body = splitLives(f); f.body = splitReassigned(f) }
 
   ctx.transform.jzify?.settle?.()
   return ast

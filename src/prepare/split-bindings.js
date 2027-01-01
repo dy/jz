@@ -36,7 +36,7 @@ const MAX_VERSION_SIZE = 2400   // nodes a version copies at most (three of plan
 
 
 // The names a node declares outside any closure, and every name a closure inside it mentions.
-const census = (n, own, captured, inArrow) => {
+export const census = (n, own, captured, inArrow) => {
   if (typeof n === 'string') { if (inArrow) captured.add(n); return }
   if (!Array.isArray(n) || n[0] === 'str') return
   const arrow = inArrow || n[0] === '=>'
@@ -55,13 +55,14 @@ const latest = (names, n) => {
   names.set(n, v)
   return v
 }
-// Apply the latest binding names to one statement. Property names and literal
-// keys are not bindings; unchanged nodes retain their identity and metadata.
-const rename = (n, names) => {
+// Apply the latest binding names to one statement. Property names, literal keys,
+// a label and a pattern's text are not bindings; unchanged nodes retain their identity and metadata.
+const TEXT = new Set(['str', '//', 'break', 'continue'])
+export const rename = (n, names) => {
   if (typeof n === 'string') return latest(names, n)
-  if (!Array.isArray(n) || n[0] === 'str') return n
+  if (!Array.isArray(n) || TEXT.has(n[0])) return n
   let out = n
-  const start = n[0] === ':' ? 2 : 1, end = n[0] === '.' || n[0] === '?.' ? 2 : n[0] === ':' ? 3 : n.length
+  const start = n[0] === ':' || n[0] === 'label' ? 2 : 1, end = n[0] === '.' || n[0] === '?.' ? 2 : n[0] === ':' ? 3 : n.length
   for (let i = start; i < end; i++) {
     const c = rename(n[i], names)
     if (c !== n[i]) { if (out === n) out = copyNode(n); out[i] = c }

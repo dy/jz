@@ -347,6 +347,11 @@ test('collection: a statement\'s find takes its key\'s form', () => {
   if (belowOpt(2)) return
   const wat = compile(src, { wat: true, optimize: { level: 2, watr: false } })
   ok(/call \$__map_find_or\b/.test(wat) && /call \$__map_find_os\b/.test(wat) && /call \$__set_find_or\b/.test(wat), 'an object\'s, a string\'s and a Set\'s object\'s find by their forms')
+  // (the value the arm stores in a name of its own: what an older name's new value is made, prepare/split-lives.js)
+  for (const put of ['c = i; ms.set(s, c); out += c', 'const d = i * 2; ms.set(s, d); out += d']) {
+    const kept = compile(`export let f = (n) => { const ms = new Map(), strs = ['a', 'bc', 'def']; let out = 0; for (let i = 0; i < n; i++) { const s = strs[i % 3]; let c = ms.get(s); if (c === undefined) { ${put} } } return out }`, { wat: true, optimize: { level: 2, watr: false } })
+    ok(/call \$__map_find_os\b/.test(kept) && !/call \$__map_get/.test(kept), put)
+  }
   const ints = compile(`export let f = (n) => { const m = new Map(); let c = 0; for (let i = 0; i < n; i++) { const k = i * 7 % 13; if (!m.has(k)) { m.set(k, i); c++ } } return c + m.size }`, { wat: true, optimize: { level: 2, watr: false } })
   ok(/call \$__map_find_ob\b/.test(ints) && !/call \$__map_find\b/.test(ints), 'a number\'s find by the bits form')
   ok(/call \$__map_put_at_ob\b/.test(ints) && !/call \$__map_put_at\b/.test(ints) && !/call \$__map_set\b/.test(ints), 'its insertion by the same form, a full table\'s by the bits form\'s upsert')

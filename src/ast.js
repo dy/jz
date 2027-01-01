@@ -1071,7 +1071,7 @@ export function moduleStmts(ast) {
   return ast[0] === ';' ? ast.slice(1).filter(Boolean) : [ast]
 }
 
-/** Unwrap esbuild module binding to `[name, init]`, or null. */
+/** The one binding a statement gives a value, `x = v` or a declaration of it: `[name, v]`, or null. */
 export function bindingOf(stmt) {
   if (!Array.isArray(stmt)) return null
   if (stmt[0] === '=' && typeof stmt[1] === 'string') return [stmt[1], stmt[2]]
