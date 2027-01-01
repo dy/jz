@@ -14,7 +14,7 @@ import { foldWrappedWords, narrowBoxedLocals, narrowFlagLocals } from './int-nar
  * @module optimize/watr-tail
  */
 import { shareSplitSlots } from './split-slots.js'
-import { dropDeadCopies } from './dead-copies.js'
+import { dropDeadWrites } from './dead-writes.js'
 import watOptimize, { vacuum, mergeBlocks, propagate, mergeLocals, coalesceLocals, localReuse, sortLocals, bool, conditions, poolConstants, deadcode, unbranch, normalize as watrPasses } from 'watr/optimize'
 import { constWords, hexHalf } from '../static-data.js'
 import {
@@ -795,8 +795,8 @@ export const TAIL = [
   // Fast mode uses the same passes without the full module fixpoint.
   ['laneExtremes', (t, cfg, x) => { if (!x.noSimd) laneExtremes(t.m) }],
   ['watOptimize', (t) => { t.m = t.time('watOptimize', () => watOptimize(t.m, t.watrOpts)) }],
-  // (an address held for accesses its strength reduction gave a pointer)
-  ['deadCopies', (t) => { t.time('deadCopies', () => dropDeadCopies(t.m)) }],
+  // (an address held for accesses its strength reduction gave a pointer: a write nothing reads)
+  ['deadWrites', (t) => { t.time('deadWrites', () => dropDeadWrites(t.m)) }],
   // (the dispatch watr's chainTable takes as an else-if chain, written as a run of guarded exits)
   ['guardTables', (t) => { if (watrPasses(t.watrOpts).chainTable) t.time('guardTables', () => guardTables(t.m)) }],
   ['conditions', (t) => { t.time('watCleanup', () => conditions(t.m)) }],
@@ -877,6 +877,8 @@ export const TAIL = [
   ['quietReceivers', (t) => { t.time('quietReceivers', () => quietReceivers(t.m, DBG_INVARIANTS)) }],
   ['orderGlobals', (t) => { t.time('orderGlobals', () => orderGlobals(t.m)) }],
   ['hoistVectorConsts', (t) => { t.time('hoistVectorConsts', () => hoistVectorConsts(t.m)) }],
+  // (and what every step since has left unread)
+  ['deadWrites.late', (t) => { t.time('deadWrites', () => dropDeadWrites(t.m)) }],
   // (values that are never held at once in one local; the hottest locals under the one-byte indices. A config
   // that optimizes shares every local; the level off, its temporaries alone)
   ['coalesceLocals', (t, cfg) => { t.time('coalesceLocals', () => optimizes(cfg) ? coalesceLocals(t.m) : shareTemps(t.m)) }],

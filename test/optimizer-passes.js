@@ -1,11 +1,13 @@
 // The optimize levels and per-pass switches, and pins of the generic passes: dead
 // stores, copy and forward propagation, local slots, dead tables, effects.
 import test from 'tst'
-import { is, ok } from 'tst/assert.js'
+import { is, ok, throws } from 'tst/assert.js'
 import { onKernel, levels, belowOpt, ownedLevels } from './_matrix.js'
 import { solveEffects, resolveOptimize, optimizes, PASS_NAMES } from '../src/optimize/index.js'
+import { dropDeadWrites } from '../src/optimize/dead-writes.js'
 import { EQ_ZERO_KERNEL } from './_optimizer-kernels.js'
 import { optimize as watOptimize, coalesceLocals, localReuse } from 'watr/optimize'
+import { compile as assemble } from 'watr'
 import parseWat from 'watr/parse'
 import { run, oracle, agree, jz, compile } from './util.js'
 import { parse, count } from '../scripts/wat-probe.mjs'
@@ -451,6 +453,51 @@ test('local slots: joined once, behind every pass that makes or reads one', () =
     const m = parseWat(compile(src, { optimize, wat: true })), had = slots(m)
     is(had, slots(localReuse(coalesceLocals(m))), `${optimize}: no local another could hold`)
     is(jz(src, { optimize }).exports.main(24), host(24), `${optimize}: as JavaScript`)
+  }
+})
+
+// A write no path reads: by the one liveness, whatever wrote it. Each module runs as it was written and as the pass left it.
+test('dead writes: a local nothing reads past a write keeps no value, and what the value did is done', () => {
+  const cases = {
+    'a value of no effect goes, and what it alone read': [`(func (export "f") (param $n i32) (result i32) (local $a i32) (local $b i32)
+      (local.set $a (i32.mul (local.get $n) (i32.const 3))) (local.set $b (i32.shl (local.get $a) (i32.const 2))) (local.get $n))`, 0],
+    'a write another covers': [`(func (export "f") (param $n i32) (result i32) (local $a i32)
+      (local.set $a (i32.const 5)) (local.set $a (i32.add (local.get $n) (i32.const 1))) (local.get $a))`, 1],
+    'a tee is its value': [`(func (export "f") (param $n i32) (result i32) (local $a i32) (i32.add (local.tee $a (local.get $n)) (i32.const 1)))`, 0],
+    'a call and a division that may trap stay, their value dropped': [`(global $g (mut i32) (i32.const 0)) (func $h (result i32) (global.set $g (i32.add (global.get $g) (i32.const 7))) (global.get $g))
+      (func (export "f") (param $n i32) (result i32) (local $a i32) (local.set $a (call $h)) (local.set $a (i32.div_s (i32.const 9) (local.get $n))) (global.get $g))`, 0],
+    'the next round reads it': [`(func (export "f") (param $n i32) (result i32) (local $a i32) (local $s i32)
+      (loop $l (local.set $s (i32.add (local.get $s) (local.get $a))) (local.set $a (local.get $n)) (br_if $l (local.tee $n (i32.sub (local.get $n) (i32.const 1))))) (local.get $s))`, 3],
+    'one arm reads it, the other writes again': [`(func (export "f") (param $n i32) (result i32) (local $a i32)
+      (local.set $a (i32.const 9)) (if (i32.and (local.get $n) (i32.const 1)) (then (local.set $a (i32.const 4)))) (local.get $a))`, 2],
+    'a handler reads what was written ahead of the throw': [`(tag $t) (func (export "f") (param $n i32) (result i32) (local $a i32)
+      (block $c (try_table (catch_all $c) (local.set $a (i32.const 3)) (if (i32.and (local.get $n) (i32.const 1)) (then (throw $t))) (local.set $a (i32.const 8)))) (local.get $a))`, 2],
+  }
+  const instance = (m) => new WebAssembly.Instance(new WebAssembly.Module(assemble(m))).exports.f
+  for (const [what, [src, left]] of Object.entries(cases)) {
+    const m = parseWat(`(module ${src})`), as = instance(structuredClone(m))
+    dropDeadWrites(m)
+    is((JSON.stringify(m).match(/"local\.(set|tee)"/g) ?? []).length, left, `${what}: the writes that stay`)
+    const now = instance(m)
+    for (const n of [1, 2, 3, 8]) is(now(n), as(n), `${what}: f(${n})`)
+    if (src.includes('div_s')) throws(() => now(0), /divide by zero/, what)
+  }
+})
+
+test('dead writes: no step of the tail leaves one', () => {
+  // an index of three-word records that steps or jumps: the pointer beside it takes its reads over (optimize/jump-pointers.js)
+  const src = `const code = new Int32Array([0, 1, 9, 1, 0, 5, 2, 1, 0, 0, 2, 3, 3, 0, 0])
+    export const f = (n) => { let pc = 0, acc = 0, k = n | 0
+      while (pc < 5) { const op = code[pc * 3], a = code[pc * 3 + 1], b = code[pc * 3 + 2]
+        if (op === 0) { acc = (acc + a * b) | 0; pc++ } else if (op === 1) { acc ^= b; pc++ }
+        else if (op === 2) { k--; pc = k > 0 ? b : pc + a } else pc = 5 }
+      return acc }`
+  for (const optimize of levels(2, 'size', 'speed')) {
+    const level = optimize === 2 ? {} : { level: optimize }
+    const m = parseWat(compile(src, { optimize: { ...level, coalesceLocals: false }, wat: true }))
+    const before = JSON.stringify(m)
+    dropDeadWrites(m)
+    is(JSON.stringify(m), before, `${optimize}: every write that is left has a reader`)
   }
 })
 

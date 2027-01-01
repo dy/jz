@@ -208,7 +208,7 @@ export const PASSES = [
   P('stillLoads', 'tail', '+stillLoads', { own, reads: 'lives', takes: 'callsNothing' }),
   P('laneExtremes', 'tail', '+selectBits', { own, takes: 'noSimd' }),
   P('watOptimize', 'tail', '?watr', { reads: 'lives', after: [['shareSplitSlots', 'the function the source wrote'], ['foldWrappedWords', 'the words'], ['narrowBoxedLocals', 'the pointers'], ['stillLoads', 'the loads ahead of the loop'], ['laneExtremes', 'a lane choice as written: past it a local holds two values and an arm reads what the other writes']], takes: 'watrOpts' }),
-  P('deadCopies', 'tail', '?watr', { own, after: [['watOptimize', 'the copies its strength reduction leaves unread']] }),
+  P('deadWrites', 'tail', '', { own, reads: 'lives', after: [['watOptimize', 'what its strength reduction leaves unread']] }),
   P('guardTables', 'tail', '?watr', { own, reads: 'lives', after: [['watOptimize', 'the runs watr leaves, each read through the local its narrowing left']], takes: 'watrOpts' }),
   // (without watr's fixpoint: its cleanup passes, once)
   P('conditions', 'tail', '!watr chainConditions'),
@@ -261,6 +261,7 @@ export const PASSES = [
   P('quietReceivers', 'tail', '+quietReceivers', { after: [['inlineTiny', 'every write of the log\'s bounds, those of the helpers it splices among them'], ['splitFuncs', 'a copy\'s stores are stores']] }),
   P('orderGlobals', 'tail', '', { after: [['quietReceivers', 'the word it keeps, read at every store'], ['poolFloats', 'the globals it makes, the most a float program has'], ['splitFuncs', 'a copy\'s uses are uses'], ['watOptimize', 'the size tier\'s pool of repeated literals']] }),
   P('hoistVectorConsts', 'tail', '+hoistVectorConsts', { after: [['splitFuncs', 'each vector loop where it will run'], ['loopPasses', 'the same'], ['packRawLanes', 'the vector constants it leaves'], ['relaxExtremes', 'the same']] }),
+  P('deadWrites.late', 'tail', '', { own, reads: 'lives', after: [['hoistVectorConsts', 'the last reads to move']], why: 'a dead write in a local shared with a living value is no longer told from a living one' }),
   P('coalesceLocals', 'tail', 'coalesceLocals', { own, after: [['hoistVectorConsts', 'the locals it makes']], drops: 'lives', why: 'a large recursive function needs a compact frame at every level' }),
   P('localReuse', 'tail', 'coalesceLocals|propagateLocals', { own, after: [['coalesceLocals', 'the names it left']] }),
   P('sortLocals', 'tail', 'sortLocalsByUse', { own, after: [['localReuse', 'the declarations that stay']] }),
