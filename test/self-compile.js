@@ -646,11 +646,11 @@ test('self-compile: heap marks name their phases, reset per call, and stay reada
   ok(a.heapFront > 0 && a.heapEmit > a.heapFront && a.heapOptimize >= a.heapEmit && a.heapCheckpoint >= a.heapOptimize, 'the stage marks, in order')
   const names = a.phases.map(p => p.name)
   is(names[0], 'summary', 'a phase carries its own name')
-  ok(names.includes('plan') && names.includes('emitFuncs') && names.includes('link'), 'the compile phases are named')
+  ok(['plan', 'emitFuncs', 'link', 'watOptimize', 'coalesceLocals'].every(p => names.includes(p)), 'the compile phases are named, the final optimizer\'s steps among them')
   ok(!names.includes('other'), 'every phase is in the table')
   // (a phase's mark stands in the call that ran it, which gives back its own memory as it returns: the next mark may
   // stand a few words lower, never below the front's)
-  ok(a.phases.every(p => p.heap >= a.heapFront) && a.phases[a.phases.length - 1].heap <= a.heapEmit, 'every mark above the front, the last below the stage\'s end')
+  ok(a.phases.every(p => p.heap >= a.heapFront) && a.phases[names.indexOf('link')].heap <= a.heapEmit && a.phases.slice(names.indexOf('link') + 1).every(p => p.heap >= a.heapEmit), 'every mark above the front, link\'s below the end of its stage, the final optimizer\'s above it')
   is(a.phasesDropped, 0)
   ok(a.tapeNodes > 0 && a.tapeCapacity >= a.tapeNodes, 'the tape after link')
   // the same source again: the same phases, counted afresh
@@ -697,7 +697,7 @@ test('self-compile: heap marks on empty work, an early failure, the other entry 
   s.exports.compileWarnings(s.memory.String(src), 0, s.memory.String('2'))
   is(readMarks(s).phasesDone, whole.phasesDone, 'compileWarnings the same')
   s.exports.compileDiag(s.memory.String(src), 0, s.memory.String('2'))
-  is(readMarks(s).phasesDone, whole.phasesDone, 'compileDiag also starts from zero')
+  is(readMarks(s).phasesDone, whole.phases.findIndex(p => p.name === 'link') + 1, 'compileDiag also starts from zero, and ends ahead of the final optimizer')
   is(readMarks(s).heapEmit, 0, 'compileDiag marks no binary stage')
   s.exports.default(s.memory.String(src), 0, s.memory.String('2'))
   const again = readMarks(s)
