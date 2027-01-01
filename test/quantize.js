@@ -31,7 +31,9 @@ test('quantize: word scales and associated byte addresses canonicalize exactly',
     const before = build(fn).f
     fusedRewrite(fn)
     const after = build(fn).f
-    ok(JSON.stringify(fn).includes('i32.shl'), `scale ${scale}, left ${left}`)
+    // (by 1 it is the word itself)
+    if (scale === 1) is(fn.at(-1), get('$x'), `scale 1, left ${left}`)
+    else ok(JSON.stringify(fn).includes('i32.shl'), `scale ${scale}, left ${left}`)
     for (const x of [0, 1, -1, 2147483647, -2147483648, 305419896])
       is(after(x), before(x), `word ${x} * ${scale}`)
   }

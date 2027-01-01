@@ -6,8 +6,9 @@
 // relation; and every rule that stays code, its own function run on patterns and the tree it
 // leaves compared the same way. Checked means run on that grid, not proven.
 import test from 'tst'
-import { ok } from 'tst/assert.js'
+import { ok, is } from 'tst/assert.js'
 import { compile as assemble } from 'watr'
+import * as watr from 'watr/optimize'
 import { agree, compileInProcess } from './util.js'
 import { ctx } from '../src/ctx.js'
 import { resetTape, fromWat, toWat } from '../src/ir/tape.js'
@@ -282,6 +283,29 @@ for (const row of TABLE) {
   })
 }
 
+// A rule stands once: in watr, which a walk of jz's asks at a node, or here. A row of which watr's own
+// single-node rules make the same of every instance is theirs.
+test('rules: no row stands in watr too', () => {
+  const passes = [watr.fold, watr.identity, watr.strength, watr.peephole]
+  const settled = (tree) => {
+    let m = ['module', ['func', '$f', ['drop', clone(tree)]]]
+    for (let round = 0; round < 3; round++) for (const pass of passes) m = pass(m) ?? m
+    return printTree(m)
+  }
+  const both = TABLE.filter((row) => {
+    const one = rulesOf([row])
+    let same = 0
+    for (const inst of expand(row[2], resultType(row[2][0]))) {
+      const { tree } = numbered(inst), out = rewriteBy(one, clone(tree))
+      if (out === null) continue
+      if (printTree(out) === printTree(tree) || settled(tree) !== settled(out)) return false
+      same++
+    }
+    return same > 0
+  })
+  is(both.map(r => r[0]).join(' '), '')
+})
+
 // the rules that stay code
 
 // A rule that stays code, run on patterns: `pass` rewrites `(func $f (param $x0 …) … body)` in
@@ -335,6 +359,23 @@ const walk = (fn) => fusedRewrite(fn)
 const F32 = [0, -0, 1, -1, 0.5, 1.5, 3.4028234663852886e38, -3.4028234663852886e38, 1e-45, -1e-45, 1.1754943508222875e-38, 16777216, 16777217, 0.1, Infinity, -Infinity, NaN, 2 ** 31]
 const f32Bits = (x) => { const b = new Float32Array([x]); return new Int32Array(b.buffer)[0] }
 GRID.f32 = [F32.map(f32Bits).concat([0x7fc00001, 0x7f800001 | 0, 0xffc00000 | 0]), () => f32Bits(Math.fround((rnd() - 0.5) * 2 ** (rnd() * 60 - 30)))]
+
+// fusedRewrite's walk asks watr's rules of a node ahead of the table's rows
+test('rules: a shift by zero is its operand, a sum under it whole', () => {
+  // (the index of a byte, `u8[i + 1]`: taken apart first, it stood as `(x << 0) + 1`)
+  const sum = ['i32.add', g(0), c(1)], fn = ['func', '$f', ['param', '$x0', 'i32'], ['result', 'i32'], ['i32.shl', clone(sum), c(0)]]
+  walk(fn)
+  is(printTree(fn.at(-1)), printTree(sum))
+})
+test('rules: the bits of a literal stay bits', () => {
+  // (a static array's box: decoded to a number, a loop over two of them asked each round whether they are one; made of a
+  // number, the missing value of a lookup was a number a loop computes with, and the loop had a copy for it)
+  const box = ['i32.wrap_i64', ['i64.reinterpret_f64', f('nan:0x7FFB000000000400')]], missing = ['f64.reinterpret_i64', ['i64.const', '0x7FF8000200000000']]
+  const a = ['func', '$f', ['result', 'i32'], clone(box)], b = ['func', '$g', ['result', 'f64'], clone(missing)]
+  walk(a); walk(b)
+  is(printTree(a.at(-1)), printTree(box))
+  is(printTree(b.at(-1)), printTree(missing))
+})
 
 // fusedRewrite's walk: two tests of one word against a range's ends, every spelling of each end
 {
@@ -574,7 +615,17 @@ code('mkptr offset (nanboxF64.peephole)', EXACT, walk, ['i32', 'i32'], 'i32', [
   ['call', ['i32.wrap_i64', ['i64.reinterpret_f64', ['call', '$__mkptr', c(4), g(1), g(0)]]]],
   ['block', ['i32.wrap_i64', ['i64.reinterpret_f64', ['block', ['result', 'f64'], ['global.set', '$g', g(1)], ['call', '$__mkptr', c(1), c(0), g(0)]]]]],
 ], { helpers: ['__mkptr'] })
-// watr's simplifyCast, which the walk asks: cast round trips of depth two over every type
+// watr's simplifyNode, which the walk asks: an operator by its operands
+code('one operator by its operands (simplifyNode)', EXACT, walk, ['i32', 'i64'], 'i32', table(a => {
+  const x = g(0), box = 0x7ffc000000000000n, K = [0, 1, 2, 8, 24, 31, 32, 33, -1, 0x40000000, -0x80000000]
+  for (const k of K) {
+    for (const op of ['add', 'or', 'mul', 'shl', 'shr_u']) { a(`x ${op} ${k}`, [`i32.${op}`, x, c(k)]); a(`${k} ${op} x`, [`i32.${op}`, c(k), x]); a(`4 ${op} ${k}`, [`i32.${op}`, c(4), c(k)]) }
+    for (const j of K) { a(`x << ${k} << ${j}`, ['i32.shl', ['i32.shl', x, c(k)], c(j)]); a(`(x | ${k}) | ${j}`, ['i32.or', ['i32.or', x, c(k)], c(j)]) }
+  }
+  for (const e of [['i64.extend_i32_u', x], ['i64.extend_i32_s', x], g(1)]) for (const h of [box, 0x100000000n, 0xffffffffn, 1n])
+    for (const op of ['i64.or', 'i64.and']) { a(`low word of ${h} ${op}`, ['i32.wrap_i64', [op, ['i64.const', h], e]]); a(`low word, ${op} ${h}`, ['i32.wrap_i64', [op, e, ['i64.const', h]]]) }
+}))
+// watr's simplifyCast, which it asks for a cast: round trips of depth two over every type
 {
   const CASTS = { i32: ['i64.extend_i32_s', 'i64.extend_i32_u', 'f64.convert_i32_s', 'f64.convert_i32_u', 'f32.reinterpret_i32', 'f64.convert_i32_u'],
     i64: ['i32.wrap_i64', 'f64.reinterpret_i64', 'f64.convert_i64_s'], f64: ['i64.reinterpret_f64', 'i32.trunc_sat_f64_s', 'i32.trunc_sat_f64_u', 'i64.trunc_sat_f64_s', 'f32.demote_f64', 'f64.floor', 'f64.trunc'],

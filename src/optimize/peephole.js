@@ -8,7 +8,7 @@
  *
  * @module optimize/peephole
  */
-import { simplifyCast } from 'watr/optimize'
+import { simplifyCast, simplifyNode } from 'watr/optimize'
 import { LAYOUT, PTR, FORWARDING_MASK, atomNanHex, encodePtrHi, STR_INTERN_BIT } from '../../layout.js'
 import { nanboxF64 } from '../abi/index.js'
 import { findBodyStart, isPureIR, hasExpensiveOp, f64Range, cloneIR, valueTruthyIR, numberNanIR, capWord, carry } from '../ir.js'
@@ -423,8 +423,8 @@ export function foldLoadCasts(fn) {
   const cast = (op, v) => {
     const n = [op, v]
     if (!Array.isArray(v)) return n
-    const r = rewriteBy(LOADS, n)
-    if (r !== null) return r
+    const r = rewriteBy(LOADS, n) ?? simplifyCast(n)
+    if (r) return r
     const type = op === 'i64.reinterpret_f64' ? 'i64' : op === 'f64.reinterpret_i64' ? 'f64' : 'i32'
     if (v[0] === 'block' && Array.isArray(v[1]) && v[1][0] === 'result' && v.length > 2) return ['block', ['result', type], ...v.slice(2, -1), cast(op, v[v.length - 1])]
     return n
@@ -752,6 +752,9 @@ function mergeByteStores(list, start, reads) {
 // (a range a truncation through i64 takes exactly: finite and below 2^63)
 const below63 = r => !!r && r.lo > -TWO_63 && r.hi < TWO_63
 
+/** A literal read by its bits, or made of them: of a box as often as of a number. */
+const literalBits = (n) => n[0] === 'i64.reinterpret_f64' && n[1]?.[0] === 'f64.const' || n[0] === 'f64.reinterpret_i64' && n[1]?.[0] === 'i64.const'
+
 function walkRewrite(node, doInline, freshI64, freshF64, get, bigint, inlineTruthy) {
   if (!Array.isArray(node)) return node
   for (let i = 0; i < node.length; i++) {
@@ -829,9 +832,14 @@ function walkRewrite(node, doInline, freshI64, freshF64, get, bigint, inlineTrut
     }
   }
 
-  // The table's rows (optimize/rules.js), the runtime's tag tests outside their own bodies.
-  const r = rewriteBy(WALK, node) ?? (doInline ? rewriteBy(HELPERS, node) : null)
-  if (r !== null) return r
+  // What watr knows of one operator by its operands (constants, a neutral operand, a scale as a shift, which
+  // exposes the byte stride to the lane recognizers, a cast undone): its rules, asked here ahead of its passes,
+  // and ahead of the table's: a row that takes a shift apart is given none by zero.
+  // Then the table's rows (optimize/rules.js), the runtime's tag tests outside their own bodies.
+  // (the bits of a literal stay its bits: a literal box's pointer decoded to a number is no array's any more, and a
+  // loop over two of them is not told they are two, optimize/address.js `unbox`)
+  const r = !literalBits(node) && simplifyNode(node) || (rewriteBy(WALK, node) ?? (doInline ? rewriteBy(HELPERS, node) : null))
+  if (r) return r
 
   // The shared runtime truthiness predicate, inline.
   if (doInline && inlineTruthy && op === 'call' && node[1] === '$__is_truthy' && node.length === 3 &&
@@ -844,9 +852,6 @@ function walkRewrite(node, doInline, freshI64, freshF64, get, bigint, inlineTrut
     return valueTruthyIR(ref, bigint)
   }
 
-  // The early SIMD preparation and final optimizer share exact cast rules.
-  const cast = simplifyCast(node)
-  if (cast) return cast
   // Rep-specific folds (NaN-box layout-aware reinterpret/wrap simplifications under
   // the nanbox preset). Each rep owns the rules depending on its carrier layout.
   if (op === 'i32.wrap_i64') {
