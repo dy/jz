@@ -513,6 +513,18 @@ test('summary: a declaration copying a conditional\'s candidates mixes nothing w
   is(jz(src, { optimize: 3 }).exports.f(1), 1); is(jz(src, { optimize: 3 }).exports.f(0), 5)
 })
 
+// A field holds a number or an array; a name given what it holds, and an object elsewhere, mixes nothing: the
+// copy's arrays once went in and out of its list at every round of the solve.
+test('summary: a name that takes a mix of a number and an array, and an object elsewhere, settles', () => {
+  const rounds = `export const f = (k) => { const out = []; for (let n = 0; n < k; n++) { const o = { memory: 16 }; if (n > 1) o.memory = [1, 2, 3]; take(o); out.push(look()); if (n > 2) { set({ length: 'abc' }); out.push(look()) } } return out.map(String).join() }`
+  const parts = { set: 'const set = (v) => { x = v }', take: 'const take = (o) => { x = o.memory }', look: 'const look = () => x.length' }
+  const through = { ...parts, take: 'const take = (o) => { let m = 8; if (typeof o.memory !== "number") m = [1, 2, 3, 4]; x = m }' }
+  for (const made of [parts, through]) for (const order of [['set', 'take', 'look'], ['look', 'take', 'set'], ['take', 'look', 'set']]) {
+    const src = `let x = 0; ${order.map(name => made[name]).join('; ')}; ${rounds}`, want = oracle(src).f(5)
+    for (const optimize of levels(0, 2, 3)) is(jz(src, { optimize }).exports.f(5), want, `${order}, O${optimize}`)
+  }
+})
+
 test('summary: kinds flow through calls, fields and results; the host boundary is ANY', () => {
   summarize(`const mk = (n, g) => ({ buf: new Float32Array(n), gain: g })
     const proc = (o) => { const b = o.buf, k = o.gain; return b[0] * k }
