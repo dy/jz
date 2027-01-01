@@ -286,8 +286,12 @@ function reachingWrites(fn, bodyStart, tracked) {
       const yes = arm(then), no = otherwise == null ? env : arm(otherwise)
       return merge(yes, no)
     }
-    if (op === 'br') { exit(n[1], env); return null }
-    if (op === 'br_if') { env = walk(n[2], env); exit(n[1], env); return env }
+    if (op === 'br' || op === 'br_if') {
+      // (the value it carries to its block is read on the way)
+      for (let i = 2; i < n.length; i++) env = walk(n[i], env)
+      exit(n[1], env)
+      return op === 'br' ? null : env
+    }
     if (op === 'br_table') {
       for (let i = 1; i < n.length; i++) if (isArr(n[i])) env = walk(n[i], env)
       for (let i = 1; i < n.length; i++) if (typeof n[i] === 'string') exit(n[i], env)

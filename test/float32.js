@@ -191,6 +191,24 @@ export function f(n, seed) {
   for (const n of [0, 1, 5, 64]) for (const seed of SEEDS) agree(srcBuilt, 'f', [n, seed])
 })
 
+test('float32: a value read on the way out of a block stays f64', () => {
+  // A call through a table of closures is a block each arm leaves with its
+  // value: the half of a word of 31 bits is read in that value alone.
+  const src = `const h = (p, q) => { let s = 1; for (let k = 0; k < 3; k++) s = (s * 7 + k) % 1000003; return (s * 3 + p) % 4294967291 + q }
+const t = [(w, j) => { const i = w | 0, x = i * 0.5; return h(x, j) }, (w, j) => { const x = w * 0.25; return h(x, j) }]
+export const f = (i, j) => { let s = 0; for (let k = 0; k < t.length; k++) s = s * 3 + t[k](i, j); return s }`
+  const built = jzWat(src)
+  for (const i of [2147483647, -2147483647, 33554433, 16777217, 5, 0]) for (const j of [0, -5, 0.25]) agree(built, 'f', [i, j])
+  // The same of a branch taken on a test, a value before its test.
+  const read = ['local.get', '$x'], half = ['f64.mul', ['f64.convert_i32_s', ['local.get', '$i']], ['f64.const', 0.5]]
+  for (const out of [['br', '$b', read], ['drop', ['br_if', '$b', read, ['local.get', '$i']]]]) {
+    const fn = ['func', '$f', ['param', '$i', 'i32'], ['result', 'f64'], ['local', '$x', 'f64'],
+      ['block', '$b', ['result', 'f64'], ['local.set', '$x', half], out, ['f64.const', 0]]]
+    narrowFloat32(fn)
+    ok(JSON.stringify(fn).includes('"$x","f64"'), `${out[0]}: the half of a word stays f64`)
+  }
+})
+
 test('float32: a read exact by its reaching write alone, of a local that stays f64', () => {
   // The store temp copies `v` while only the constant reaches it; `v` itself
   // keeps f64 for its later sum. The copy demotes the read without loss.
