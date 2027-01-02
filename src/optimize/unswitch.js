@@ -491,6 +491,14 @@ function unswitchTypedAccessLoop(fn, f16, large) {
   if (locals.length) fn.splice(start, 0, ...locals)
 }
 
+/** A unit's read that asks whether its string is packed in its value or stands in memory (abi/string.js
+ *  `emitDecompCharRead`, a choice of the two or a branch): [the flag it asks, the unit of either], or null. */
+export const packedRead = n => {
+  if (!Array.isArray(n) || (n[0] !== 'select' || n.length !== 4) && (n[0] !== 'if' || n.length !== 5 || n[3].length !== 2 || n[4].length !== 2)) return null
+  const [flag, packed, memory] = n[0] === 'if' ? [n[2], n[3][1], n[4][1]] : [n[3], n[1], n[2]]
+  return flag?.[0] === 'local.get' && typeof flag[1] === 'string' && flag[1].endsWith('$ccsso') && reads(packed, `${flag[1].slice(0, -6)}$ccp64`) ? [flag[1], packed, memory] : null
+}
+
 /** Hoist the SSO/heap choice out of a leaf byte-scan loop.
  *
  * `emitDecompCharRead` deliberately makes both select arms trap-free: SSO
@@ -505,14 +513,6 @@ export function unswitchStringRepLoop(fn) {
   // operands are deliberately unvisited, see src/ast.js), which would undercount
   // this I-cache guard against the original threshold's calibration below.
   const size = n => !Array.isArray(n) ? 1 : 1 + n.slice(1).reduce((s, x) => s + size(x), 0)
-  const match = n => {
-    if (!Array.isArray(n) || n[0] !== 'select' || n.length !== 4) return null
-    const c = n[3]
-    if (!Array.isArray(c) || c[0] !== 'local.get' || typeof c[1] !== 'string' || !c[1].endsWith('$ccsso')) return null
-    const stem = c[1].slice(0, -6)
-    if (!reads(n[1], `${stem}$ccp64`) || !reads(n[2], `${stem}$ccldb`)) return null
-    return c[1]
-  }
   const hasCallOrWrite = (n, flag) => {
     let found = false
     walkAst(n, { enter: x => {
@@ -525,14 +525,15 @@ export function unswitchStringRepLoop(fn) {
   const collect = (n, out) => {
     walkAst(n, { enter: (c, parent) => {
       if (parent && c[0] === 'loop') return false
-      const m = match(c)
-      if (m) out.push(m)
+      const m = packedRead(c)
+      if (m) out.push(m[0])
     } })
   }
   // (a copy, each matching select its arm)
   const choose = (n, flag, arm) => {
     if (!Array.isArray(n)) return n
-    if (match(n) === flag) return choose(n[arm], flag, arm)
+    const read = packedRead(n)
+    if (read?.[0] === flag) return choose(read[arm], flag, arm)
     return carry(n, n.map(x => choose(x, flag, arm)))
   }
   walkAst(fn, { enter: (n, parent, idx) => {

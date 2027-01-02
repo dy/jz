@@ -61,6 +61,21 @@ const shape = n => {
 // A NaN constant, a number's or a box's: what a truncation takes to zero.
 const nanConst = n => isArr(n) && n[0] === 'f64.const' && (plainNaN(n) || (typeof n[1] === 'number' && Number.isNaN(n[1])) || (typeof n[1] === 'string' && /^[-+]?nan/.test(n[1])))
 
+/** The whole multiple of `name` the value `n` takes (`name * 10 + d`), 0 where it takes none. */
+export const multipleOf = (n, name) => {
+  if (!isArr(n) || n.length !== 3) return 0
+  if (n[0] === 'f64.add' || n[0] === 'f64.sub') return Math.max(multipleOf(n[1], name), multipleOf(n[2], name))
+  if (n[0] !== 'f64.mul') return 0
+  const k = isArr(n[2]) && n[2][0] === 'f64.const' ? 2 : 1, of = n[3 - k]
+  if (!isArr(n[k]) || n[k][0] !== 'f64.const' || !isArr(of) || of[0] !== 'local.get' || of[1] !== name) return 0
+  const by = Math.abs(Number(n[k][1]))
+  return Number.isInteger(by) && by >= 2 && by <= 65536 ? by : 0
+}
+// What an integer saves a round that takes a multiple of itself to the next, in conversions: its
+// product and sum are the path the rounds wait on, four cycles for a float's eight, where a conversion off
+// that path is one operator.
+const CHAINED = 8
+
 const declsOf = fn => {
   let bodyStart = 2
   const decls = new Map()
@@ -216,7 +231,7 @@ export function integerPlan(fn, assume = null, regions = null) {
     // a narrowed local a write reads converts unless this one narrows too
     // (a copy made where a read leaves a specialized loop runs once: it
     // counts for the sign of a zero it would show, not for its conversion)
-    for (const w of writes.get(name)) { if (w.cold) continue; const t = tally(held(w[2])); n += (t.gain + t.held - t.cost) * weight(loops.get(w) ?? 0) }
+    for (const w of writes.get(name)) { if (w.cold) continue; const t = tally(held(w[2])); n += (t.gain + t.held - t.cost + (loops.get(w) && multipleOf(w[2], name) ? CHAINED : 0)) * weight(loops.get(w) ?? 0) }
     for (const [r, chain] of reads.get(name) ?? []) {
       const u = use(chain, r)
       if (r.cold) { if (u === 'f64') floats = true; continue }

@@ -752,7 +752,7 @@ test('specialize: a state written as a word of either sign is no word', () => {
 // dispatch) takes no test: nothing waits on its step. (each counter tested: its offset into the
 // range [-2^30, 2^30), the test of the range one unsigned comparison, optimize/range-tests.js)
 // (the bound is a number of the module's where its level pools one: read where it stands)
-const headTests = (text) => (unpooled(text).match(/\((i32|i64)\.(sub \(local\.get \$[^\s)]*\) \(\1\.const -1073741824\)|add \(local\.get \$[^\s)]*\) \(\1\.const 1073741824\))\)/g) || []).length
+const headTests = (text, end = 1073741824) => (unpooled(text).match(new RegExp(`\\((i32|i64)\\.(sub \\(local\\.get \\$[^\\s)]*\\) \\(\\1\\.const -${end}\\)|add \\(local\\.get \\$[^\\s)]*\\) \\(\\1\\.const ${end}\\))\\)`, 'g')) || []).length
 test('specialize: a counter the loop decides its rounds by is a word from the head of each round', () => {
   const kernels = {
     // a scan from an entry of any value, across 2^30 where it starts below it
@@ -901,6 +901,50 @@ test('specialize: a number the rounds index by is a word from the head of each r
 // A loop inside a copy steps a counter the copy reads after it (a partition's scans): the copy tests
 // it at the head of that loop's rounds, and holds it a word across the loop, where it took a float
 // from each scan and truncated it for the next read.
+// A number taken to the next round by a whole multiple of itself: the product and its sum are the path the rounds
+// wait on, half as long of an integer, so it is held one from the head of each round, tested below the magnitude its
+// multiple keeps exact (2^47 under ten, 2^50 under two). Past it, or of a fraction, the loop as written goes on.
+test('specialize: a number read digit by digit is an integer from the head of each round', () => {
+  const STARTS = [0, 5, -3, 2 ** 30, 2 ** 47 - 1, 2 ** 47, -(2 ** 47), -(2 ** 47) - 1, 2 ** 53, 1e300, 0.5, -0, NaN, Infinity, undefined]
+  const TEXTS = ['', '0', '7,', '12,34', '12,345,6789,0,10', ' 7;8', '140737488355327,14073748835532,140737488355328,3', '4503599627370495,4503599627370497,9',
+    '9007199254740993,1,18446744073709551617,2', '9'.repeat(40) + ',5', '-12,30', '\uffff\uffff\uffff,1', '12,345\u0416,6']
+  const digits = jzWat(`export function f(raw, b) {
+  const text = '' + raw, len = text.length
+  let n = b, sum = 0, fields = 0
+  for (let i = 0; i < len; i++) {
+    const c = text.charCodeAt(i)
+    if (c === 44) { sum = (sum + n) % 1000000007; fields++; n = 0 }
+    else n = n * 10 + (c - 48)
+  }
+  return sum * 7 + fields + n
+}`)
+  shapes(digits, w => {
+    is(headTests(w, 2 ** 47), 1, 'a copy tests the number at the head of each round')
+    ok(inCopies(w, ['i64.mul', 'i32.mul']) >= 1, 'its product is an integer one')
+    ok(!/\$ccsso/.test(w.slice(w.search(/\(loop \$[^\s)]*\.f\d+/)).split('\n').slice(0, 40).join('\n')), 'the copy asks no unit whether the text is packed')
+  })
+  for (const text of TEXTS) for (const b of STARTS) agree(digits, 'f', [text, b])
+  // a power, a sum beside it, the multiple on either side
+  const power = jzWat(`export function f(n, b) {
+  let p = b, s = 0
+  for (let i = 0; i < n; i++) { s = (s + p) % 1021; p = 3 * p - 1 }
+  return s * 4096 + p
+}`)
+  shapes(power, w => is(headTests(w, 2 ** 49), 1, 'power: tested below the magnitude three times it is exact'))
+  for (const n of [0, 1, 5, 29, 30, 31, 40, 700]) for (const b of STARTS) agree(power, 'f', [n, b])
+  // a multiple with a fraction, or one the run alone knows, is a float's
+  for (const [name, step] of [['half', 'n * 0.5 + c'], ['held', 'n * b + c']]) {
+    const other = jzWat(`export function f(raw, b) {
+  const text = '' + raw, len = text.length
+  let n = 1, s = 0
+  for (let i = 0; i < len; i++) { const c = text.charCodeAt(i); if (c === 44) { s += n; n = 1 } else n = ${step} }
+  return s + n
+}`)
+    shapes(other, w => is(headTests(w), 0, `${name}: no test at the head of each round`))
+    for (const text of TEXTS) for (const b of [0, 2, 10, 0.25, NaN]) agree(other, 'f', [text, b])
+  }
+})
+
 test('specialize: a counter a loop inside the copy carries is a word across it', () => {
   const built = jzWat(`export function f(n, b) {
   const keys = [], bounds = [0, n - 1]

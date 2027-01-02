@@ -49,6 +49,23 @@ export const rare = (n) => n[0] === 'call' ? RARE.has(n[1]) || n.some((c, i) => 
 const asks = (c) => INVERSE.has(c[0]) || c[0] === 'i32.eqz' || c[0] === 'i64.eqz'
 /** Whether `c` asks the escape log's word (optimize/quiet-receivers.js), past which a store seldom has anything to tell. */
 const told = (c) => c[0] === 'i32.lt_u' && isArr(c[2]) && c[2][0] === 'global.get' && c[2][1] === '$__quiet'
+// A number's own operation past the range its machine form holds: a remainder of 2^53 and more, a word of a number past
+// the conversion's ends, a number of what is none. The emitter tests the number, writes the form, and calls the runtime
+// for the rest; told that arm is the seldom one, V8 keeps the loop's numbers in registers across the call.
+const PAST = new Set(['$__rem', '$__to_int32', '$__to_num'])
+/** The arm of an `if` that calls the runtime for the number `c` found past its form: 1 the `then`, 0 the `else`, null neither.
+ *  `literal`: the value of a constant, a pooled one's too. */
+const past = (c, then, other, literal) => {
+  if (!FLOAT_TESTS.has(c[0]) || !other) return null
+  const named = (n) => isArr(n) && (n[0] === 'local.get' || n[0] === 'local.tee') ? n[1] : null
+  const range = isArr(c[1]) && c[1][0] === 'f64.abs' && literal(c[2]) >= 2 ** 31
+  const x = range ? named(c[1][1]) : c[0] === 'f64.eq' && named(c[1]) === named(c[2]) ? named(c[1]) : null
+  if (x === null) return null
+  const reads = (n) => isArr(n) && (n[0] === 'local.get' ? n[1] === x : n.length === 2 && reads(n[1]))
+  const calls = (n) => isArr(n) && (n[0] === 'call' ? PAST.has(n[1]) && reads(n[2]) : n.length === 2 && calls(n[1]))
+  const above = c[0] === 'f64.ge' || c[0] === 'f64.gt'
+  return calls(above ? then : other) ? +above : null
+}
 export const HINT = '@metadata.code.branch_hint'
 
 /** The condition `c` in a form V8 does not turn round; `c` itself where it has none. */
@@ -86,6 +103,8 @@ const opposite = (c) => {
 export function coldArms(ast, { hints = false } = {}) {
   const start = ast.find((n) => isArr(n) && n[0] === 'start')?.[1] ?? '$__start'
   let says = false
+  const pooled = new Map(hints ? ast.filter((n) => isArr(n) && n[0] === 'global' && isArr(n[3]) && n[3][0] === 'f64.const').map((n) => [n[1], n[3]]) : [])
+  const literal = (n) => isArr(n) && n[0] === 'f64.const' ? Number(n[1]) : isArr(n) && n[0] === 'global.get' && pooled.has(n[1]) ? Number(pooled.get(n[1])[1]) : NaN
   const walk = (n) => {
     for (let i = 1; i < n.length; i++) if (isArr(n[i])) walk(n[i])
     if (n[0] !== 'if') return
@@ -106,6 +125,7 @@ export function coldArms(ast, { hints = false } = {}) {
     }
     if (!says) return
     if (!a && !b && asks(test)) { a = told(test) || rare(n[t]); b = e > 0 && rare(n[e]) }
+    else if (!a && !b) { const far = past(test, n[t], e > 0 && n[e], literal); a = far === 1; b = far === 0 }
     // (in front of the `if` itself, past its condition: the instruction the hint is of)
     if (a !== b) n.splice(t, 0, [HINT, a ? '"\\00"' : '"\\01"'])
   }

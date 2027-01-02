@@ -50,7 +50,10 @@
 // twin of a loop the emitter versioned on its extents. So is a product of two
 // integers past what a double keeps exact, which the copy computes as an
 // integer: it leaves where the product's magnitude passes 2^51, as an engine
-// leaves its code where a multiply of small integers overflows.
+// leaves its code where a multiply of small integers overflows. So is a number
+// read digit by digit (`n = n * 10 + d`), and a string read a unit at a time,
+// which the copy takes for one in memory: one packed in its value has six
+// units at most.
 //
 // The copy's locals are its own, so the integer pass (int-narrow.js) types
 // them by the copy's values alone. A copy that narrows nothing is dropped.
@@ -60,7 +63,8 @@
 // Loops rewind by the label as written, so a copy rewinds with its original
 // (`optimize/loop-rewind.js`).
 
-import { integerPlan } from './int-narrow.js'
+import { integerPlan, multipleOf } from './int-narrow.js'
+import { packedRead } from './unswitch.js'
 import { plainNaN, conditional, boundOf, boxBits, constBits, pure, testedProduct, LIMIT } from './int-range.js'
 import { helperKind, mathKernel } from './effects.js'
 import { IR_FULL, kernelLoopIR } from '../growth.js'
@@ -94,8 +98,8 @@ const SMALL = 12, PLAIN = 32, LARGE = 24000
 // optimize/range-tests.js)
 const HEAD = 1073741824
 // Whether the plan holds a head-tested number where its test serves: a counter the loop decides its rounds by
-// in a word; a number the round steps by its own truncation (`wide`) in any integer register, its conversion
-// gone from the path one round hands the next.
+// in a word; a number the round steps by its own truncation or takes a multiple of (`wide`) in any integer
+// register, its conversion, or a float's product, gone from the path one round hands the next.
 const holds = (plan, h) => h.wide ? plan.N.has(h.own) : plan.N.get(h.own) === 'i32'
 
 const STORE = /\.store|^memory\.|^table\.|^atomic|^global\.set$/
@@ -202,6 +206,18 @@ const indexedIn = (loop) => {
   }
   const out = new Set()
   for (const [x, k] of places) if (k > (writes.get(x) ?? 0)) out.add(x)
+  return out
+}
+/** The numbers `loop` takes to the next round by a whole multiple of themselves, and the largest
+ *  multiple of each: a number read digit by digit (`n = n * 10 + d`), a power (`p = p * 2`). */
+const scaledIn = (loop) => {
+  const out = new Map()
+  const walk = n => {
+    if (!isArr(n)) return
+    if ((n[0] === 'local.set' || n[0] === 'local.tee') && n.length === 3) { const by = multipleOf(n[2], n[1]); if (by > (out.get(n[1]) ?? 0)) out.set(n[1], by) }
+    n.forEach(walk)
+  }
+  walk(loop)
   return out
 }
 /** The locals `loop` writes from what an integer operation on a truncation of their own value reads,
@@ -724,6 +740,18 @@ export function specializeLoops(fn, left = null) {
     }
     const named = new Map([...own].map(([name, mine]) => [mine, name]))   // a local of the copy → the one it renames
     const copy = rename(region)
+    // A string the copy reads a unit at a time is asked once, where it enters, whether it stands in memory: one
+    // packed in its value has six units at most, and the loop as written reads them.
+    const packed = new Set()
+    const inMemory = n => {
+      if (!isArr(n)) return
+      for (let i = 1; i < n.length; i++) {
+        const read = packedRead(n[i])
+        if (read && !written.has(read[0])) { packed.add(read[0]); n[i] = read[2] }
+        inMemory(n[i])
+      }
+    }
+    inMemory(copy)
     const fastLoop = region === loop ? copy : copy[copy.length - 1]
     const done = `$__sp${tag}d`, slow = `$__sp${tag}s`, go = `$__sp${tag}g`
     const from = `$__sp${tag}r`, taken = `$__sp${tag}t`
@@ -780,7 +808,9 @@ export function specializeLoops(fn, left = null) {
     // address with no conversion and each store's key with no test for an index. A sum, a count kept for
     // later, a cursor read once in several rounds are not: their test would cost each round for
     // nothing (a decoder's bit count, read at one shift and written at three places, ran 1.5% more
-    // operators tested). The test's reads weigh nothing (`cold`): a counter narrows for
+    // operators tested). A number the round takes a whole multiple of (`scaledIn`: `n = n * 10 + d`) is, whatever
+    // the rounds read it as: each waits for the product and the sum of the one before, eight cycles of a float's,
+    // four of an integer's (a scan of 8.8 MB of digits took 0.6 of its time). The test's reads weigh nothing (`cold`): a counter narrows for
     // what its other reads gain, and keeps its test only then. A round that calls a function of the
     // program waits on the call, which the counter's step does not hold up: no test there, where a
     // copy kept for it doubles the call (a decoder's frame loop, whose one call watr's inliner had
@@ -799,8 +829,8 @@ export function specializeLoops(fn, left = null) {
     // the branch back its last takes, where the loop was turned; not a guard the compiler put in,
     // which leaves under a test of its own)
     // (`carriedBy`: of a loop as written `at`, whose exit is `brk`, by the locals live where it starts,
-    // the ones it writes and the ones it reads: { name, own, wide }, the copy's own local and whether
-    // the round steps it by its own truncation)
+    // the ones it writes and the ones it reads: { name, own, wide, by }, the copy's own local, whether any
+    // integer register serves it, and the multiple of itself the round takes, 0 where it takes none)
     const gets = (n, out) => { if (!isArr(n)) return; if (n[0] === 'local.get' || n[0] === 'local.tee') out.add(n[1]); n.forEach(c => gets(c, out)) }
     const carriedBy = (at, brk, live, writes, reads, inside = false) => {
       if (callsProgram(at)) return []
@@ -819,15 +849,19 @@ export function specializeLoops(fn, left = null) {
       }
       // (and a number the round steps by what its own truncation reads: a bit cursor, `p >> 3` the byte
       // the step is read from, its conversion on the path one round hands the next)
-      const chained = selfTruncated(at), indexed = inside ? null : indexedIn(at)
-      return [...own].filter(([name]) => (steering.has(name) || chained.has(name) || indexed?.has(name)) && live.has(name) && writes.has(name) && reads.has(name) && !boxed.has(name) && !plan0.N.has(name) && !untested?.has(name))
-        .map(([name, mine]) => ({ name, own: mine, wide: chained.has(name) }))
+      const chained = selfTruncated(at), indexed = inside ? null : indexedIn(at), scaled = inside ? null : scaledIn(at)
+      return [...own].filter(([name]) => (steering.has(name) || chained.has(name) || indexed?.has(name) || scaled?.has(name)) && live.has(name) && writes.has(name) && reads.has(name) && !boxed.has(name) && !plan0.N.has(name) && !untested?.has(name))
+        .map(([name, mine]) => { const by = steering.has(name) ? 0 : scaled?.get(name) ?? 0; return { name, own: mine, wide: chained.has(name) || by > 0, by } })
     }
     const carried = carriedBy(loop, region === loop ? null : region[1], entering, written, loopReads)
     const heads = []
     let head = false
     const unweighed = name => Object.assign(['local.get', name], { cold: true })
-    const headTest = name => ['i32.eqz', ['i32.and', ['f64.ge', unweighed(name), ['f64.const', -HEAD]], ['f64.lt', unweighed(name), ['f64.const', HEAD]]]]
+    const headTest = (name, by = 0) => {
+      let end = HEAD
+      if (by) for (end = ASSUMED; end * by > ASSUMED;) end /= 2   // (a power of two its multiple is exact below)
+      return ['i32.eqz', ['i32.and', ['f64.ge', unweighed(name), ['f64.const', -end]], ['f64.lt', unweighed(name), ['f64.const', end]]]]
+    }
     /** The branch a read at this point leaves by, or null where its stretch
      *  cannot run again. A local the stretch read and then wrote is saved
      *  when the stretch starts. `worth`: what the copy gains by it. */
@@ -1040,7 +1074,7 @@ export function specializeLoops(fn, left = null) {
           rg = stretchAt(x, here, list)
           // (the head of a round: the first statement of the copy's loop, where nothing has run yet)
           if (list === fastLoop && i === start && !head && carried.length) {
-            for (const c of carried) { const by = leaveBy(rg, 'br_if', headTest(c.own), 0); if (by) heads.push({ ...c, node: by, list, first: x }) }
+            for (const c of carried) { const by = leaveBy(rg, 'br_if', headTest(c.own, c.by), 0); if (by) heads.push({ ...c, node: by, list, first: x }) }
             head = heads.length > 0
           }
         }
@@ -1060,7 +1094,7 @@ export function specializeLoops(fn, left = null) {
       const census = n => { if (!isArr(n)) return; if (n[0] === 'local.set' || n[0] === 'local.tee') writes.add(n[1]); else if (n[0] === 'local.get') reads.add(n[1]); n.forEach(census) }
       census(at)
       const rg = stretchAt(x, here, list)
-      for (const c of carriedBy(at, brk, live.in, writes, reads, true)) { const by = leaveBy(rg, 'br_if', headTest(c.own), 0); if (by) heads.push({ ...c, node: by, list: x, first: x[2], inner: true }) }
+      for (const c of carriedBy(at, brk, live.in, writes, reads, true)) { const by = leaveBy(rg, 'br_if', headTest(c.own, c.by), 0); if (by) heads.push({ ...c, node: by, list: x, first: x[2], inner: true }) }
     }
     // The local each value of the copy is written to: a write's value, and the value of each arm of a
     // conditional or of a block that is one (`handed`): a checked read whose key is computed first,
@@ -1092,7 +1126,7 @@ export function specializeLoops(fn, left = null) {
 
     // Entry: the integers the copy assumes, then its own locals' values.
     const get = name => ['local.get', name]
-    const entry = [], guardList = []
+    const entry = [...packed].map(flag => ['br_if', slow, get(flag)]), guardList = []
     for (const name of assumed) {
       const tests = [exact(name, slow, 'i64.trunc_sat_f64_s', 'f64.convert_i64_s'), ['br_if', slow, ['f64.gt', ['f64.abs', get(name)], ['f64.const', ASSUMED]]]]
       entry.push(...tests)
@@ -1306,8 +1340,9 @@ export function specializeLoops(fn, left = null) {
         for (const name of b.own) if (plan.N.has(name)) gain += Math.max(0, plan.score(name))
         // (an assumed integer the loop writes an integer's conversion to, in an integer register: the conversions
         // stood on the path one round hands the next, where each round waits for them, whatever their count. A
-        // counter stepped as a float waits for its sum alone, and is weighed by its uses.)
-        if (b.guards.some(g => plan.N.has(g.own) && convertedIn(b.fastLoop, g.own))) gain += PLAIN
+        // counter stepped as a float waits for its sum alone, and is weighed by its uses. So did the product and the
+        // sum of a number the round takes a multiple of.)
+        if (b.guards.some(g => plan.N.has(g.own) && convertedIn(b.fastLoop, g.own)) || b.heads.some(h => h.by && h.list.includes(h.node) && plan.N.has(h.own))) gain += PLAIN
         // (a loop inside a copy costs its own size alone: the copy around it is
         // there; a copy that tests no read is worth its size for more)
         if (gain < (depth ? 4 : b.reads ? SMALL : PLAIN)) { undo(b); continue }

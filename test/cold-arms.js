@@ -56,6 +56,25 @@ test('coldArms: an arm that ends some of its ways, or none, is no cold one', () 
   is(rare[2], [HINT, '"\\00"'], 'a moved pointer followed is hinted')
 })
 
+// The runtime's answer for a number past the range its machine form holds, called where the form's own test of that
+// number sends it: a loop that never goes there keeps its numbers in registers across the call (a scan of digits that
+// sums under a modulus took 0.58 of its time, an Apple M4, V8 14.1).
+test('coldArms: a number past its machine form is the seldom arm of the form\'s own test', () => {
+  const hint = (n) => { const m = coldArms(['module', ['func', '$f', ['param', '$x', 'f64'], ['param', '$y', 'f64'], ['drop', n]]], { hints: true })[1][4][1]; return m.find((c) => c[0] === HINT)?.[1] ?? null }
+  const x = g('$x'), abs = ['f64.abs', x], far = ['f64.const', 2 ** 53], own = ['f64.floor', x]
+  const of = (type, c, then, other) => ['if', ['result', type], c, ['then', then], ['else', other]]
+  const rem = (v) => ['call', '$__rem', v, ['f64.const', 7]], word = (v) => ['call', '$__to_int32', ['i64.reinterpret_f64', v]], num = (v) => ['call', '$__to_num', ['i64.reinterpret_f64', v]]
+  is(hint(of('f64', ['f64.lt', abs, far], own, rem(x))), '"\\01"', 'a remainder')
+  is(hint(of('i32', ['f64.ge', abs, far], word(x), one)), '"\\00"', 'a word, past')
+  is(hint(of('i32', ['f64.lt', abs, far], one, word(x))), '"\\01"', 'a word, below')
+  is(hint(of('f64', ['f64.eq', x, x], x, num(x))), '"\\01"', 'a number of what is none')
+  is(hint(of('f64', ['f64.lt', x, far], own, rem(x))), null, 'the program\'s own test of the number')
+  is(hint(of('f64', ['f64.lt', abs, ['f64.const', 5]], own, rem(x))), null, 'the program\'s own test of its magnitude')
+  is(hint(of('f64', ['f64.lt', abs, far], own, rem(g('$y')))), null, 'another number\'s remainder')
+  is(hint(of('f64', ['f64.eq', x, g('$y')], own, num(x))), null, 'two numbers compared')
+  is(hint(of('f64', ['f64.lt', abs, far], own, ['call', '$mine', x])), null, 'a call of the program\'s own')
+})
+
 const LIST = `
 class Disk { constructor(size) { this.size = size; this.next = null } }
 class Pile {
