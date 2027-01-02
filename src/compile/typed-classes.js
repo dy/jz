@@ -18,7 +18,7 @@
  *
  * @module compile/typed-classes
  */
-import { ACCESSOR_GET, ACCESSOR_SET, BIND, BUILTIN_MEMBER, COMPOUND_OPS, MUTATE_OPS, T, callNode, cloneNode, commaList, isAccessorSlot, isBlockBody, isBrand, some } from '../ast.js'
+import { ACCESSOR_GET, ACCESSOR_SET, BIND, BUILTIN_MEMBER, COMPOUND_OPS, MUTATE_OPS, T, callNode, cloneNode, commaList, isAccessorSlot, isBlockBody, isBrand, sequence, some } from '../ast.js'
 import { ctx } from '../ctx.js'
 import { freshId } from '../ir.js'
 import { NODE_BUFFER } from '../std/index.js'
@@ -59,7 +59,7 @@ export function writeTypedClassSites(ast, funcs = null) {
   /** The class's answer to an access of `name`: `use` 'call', 'read' or 'write'. Null where it has none. */
   const answer = (e, name, use, r, list) => {
     const get = e.members.get(name + ACCESSOR_GET), set = e.members.get(name + ACCESSOR_SET), fn = e.members.get(name)
-    if (use === 'write') return set ? [',', callOf(set, [r, ...list]), ...list] : null
+    if (use === 'write') return set ? sequence(callOf(set, [r, ...list]), ...list) : null
     const held = get ? callOf(get, [r]) : fn ? callOf(fn + BIND, [r]) : null
     return use === 'read' ? held : fn ? callOf(fn, [r, ...list]) : get ? callOf(['.', held, 'call'], [r, ...list]) : null
   }
@@ -85,7 +85,7 @@ export function writeTypedClassSites(ast, funcs = null) {
       tests.push(out)
     }
     // (the outermost test is the node itself where nothing is held ahead of it)
-    if (held.length) replace(n, ['(', [',', ['let', ...held], out]]); else { replace(n, out); tests[tests.length - 1] = n }
+    if (held.length) replace(n, sequence(['let', ...held], out)); else { replace(n, out); tests[tests.length - 1] = n }
     sites.push({ node: n, tests, was })
   }
   const derives = (e, base) => { for (let c = e; c; c = c.base ? ctx.transform.classes.get(c.base) : null) if (c.brand === base.brand) return true; return false }
@@ -120,7 +120,7 @@ export function writeTypedClassSites(ast, funcs = null) {
       const read = of(r), write = ['=', of(r), t]
       access(read, r, target, 'read', [], self, of)
       store(write, r, t)
-      replace(n, ['(', [',', ['let', ...(r === recv ? [] : [['=', r, recv]]), ['=', t, [by, read, n[2]]]], write]])
+      replace(n, sequence(['let', ...(r === recv ? [] : [['=', r, recv]]), ['=', t, [by, read, n[2]]]], write))
       // (one access of the program's: the node goes back whole, or not at all)
       const parts = sites.splice(from)
       if (parts.length) sites.push({ node: n, tests: parts.flatMap(s => s.tests), was })

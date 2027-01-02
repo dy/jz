@@ -1,8 +1,9 @@
 // A value in every argument place. A call's arguments are held in one node (`[',', a, b]`), which elsewhere is an
 // expression that yields its last part alone: a walk that took the one for the other read only the last argument, and
 // `const c = s[i]; if (c !== ' ') list.push(c, i)` pushed 0 (plan/unit-codes.js), `Math.max(T[1] = x, 1)` answered what
-// the element holds for what was stored (plan/literals.js, loop-cells.js). Each place has a function and bindings of its
-// own: a second read of a binding hides what the first one lost.
+// the element holds for what was stored (plan/literals.js, loop-cells.js). And `two(e ?? (k++, u))` with `e` known
+// missing was `two(k++, u)`, until a sequence whose value is asked stood grouped (src/normalize.js). Each place has a
+// function and bindings of its own: a second read of a binding hides what the first one lost.
 import test from 'tst'
 import { modules, sampled } from './_population.js'
 
@@ -17,11 +18,15 @@ const VALUES = {
   'a store to a typed array of the body': { before: `T[0] = i + n`, when: `i < 9`, V: `T[1] = T[0] + 0.5`, after: `out.push(T[1])` },
   'a store to a typed element the loop keeps': { before: `M[3] = M[3] + n`, when: `i < 9`, V: `M[3] = i + 0.5`, after: `out.push(M[3])` },
   'an update of such an element': { before: ``, when: `i < 9`, V: `M[4] += i * 77 + 0.5`, after: `out.push(M[4])` },
+  'a sequence a choice comes to': { before: `const e = null`, when: `i < 9`, V: `e ?? (k++, i)`, after: `out.push(k)` },
+  'a sequence a test of a kind comes to': { before: ``, when: `i < 9`, V: `typeof s === 'string' ? (k++, i + 0.5) : 2`, after: `out.push(k)` },
+  'a sequence a literal choice comes to': { before: ``, when: `i < 9`, V: `true ? (k++, i) : 2`, after: `out.push(k)` },
   'a step of a cursor': { before: `k = k + B[k & 15]`, when: `i < 9`, V: `k++`, after: `out.push(k)` },
 }
 // Where it is passed; what the call answers, or leaves in `out`, is the place's answer.
 const PLACES = {
   'a function, first': (v) => `out.push(two(${v}, i))`,
+  'a function of two, alone': (v) => `out.push(two(${v}))`,
   'a function, last': (v) => `out.push(two(i, ${v}))`,
   'a function, in the middle': (v) => `out.push(three(i, ${v}, 1))`,
   'a function, before a spread': (v) => `out.push(three(${v}, ...[i, 1]))`,
@@ -31,6 +36,7 @@ const PLACES = {
   'a method of an object': (v) => `out.push(O.join(${v}, i))`,
   'a constructor': (v) => `const p = new Pair(${v}, i); out.push(p.a, p.b)`,
   'push': (v) => `out.push(${v}, i)`,
+  'push, alone': (v) => `out.push(${v})`,
   'push, in the middle': (v) => `out.push(i, ${v}, 1)`,
   'concat': (v) => `out.push([0].concat(${v}, i).join())`,
   'splice': (v) => `const l = [0, 1]; l.splice(1, 0, ${v}, i); out.push(l.join())`,
@@ -50,6 +56,7 @@ const TEXT = {
 }
 const NUMBER = {
   'Math.max, first': (v) => `out.push(Math.max(${v}, 1))`,
+  'Math.max, alone': (v) => `out.push(Math.max(${v}))`,
   'Math.max, last': (v) => `out.push(Math.max(1, ${v}))`,
   'Math.max of three': (v) => `out.push(Math.max(0, ${v}, 1))`,
   'Math.min into a sum': (v) => `t += Math.min(${v}, 900); out.push(t)`,

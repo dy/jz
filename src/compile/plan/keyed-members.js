@@ -27,7 +27,7 @@
  *
  * @module compile/plan/keyed-members
  */
-import { ACCESSOR_GET, ACCESSOR_SET, ASSIGN_OPS, CLASS_T, MUTATE_OPS, T, TYPEOF, callNode, cloneNode, isAccessorSlot, isPrivate, isSpread, rewriteChildren, siteArgs, some, walkAst } from '../../ast.js'
+import { ACCESSOR_GET, ACCESSOR_SET, ASSIGN_OPS, CLASS_T, MUTATE_OPS, T, TYPEOF, callNode, cloneNode, isAccessorSlot, isPrivate, isSpread, rewriteChildren, sequence, siteArgs, some, walkAst } from '../../ast.js'
 import { PTR, ctx, declGlobal, exprText, userName } from '../../ctx.js'
 import { NUMBER_OPERATORS, primitiveKind, runsCode, runsImplicitly } from '../../evaluation-effects.js'
 import { HELD_METHOD, createFunction } from '../../function.js'
@@ -49,7 +49,7 @@ const text = (e) => isArr(e) && e[0] === 'str'
 const given = (count) => Array.from({ length: count }, (_, i) => ARG + i)
 const at = (node, from) => { if (from.loc != null) node.loc = from.loc; return node }
 /** An expression behind what it holds ahead. */
-const behind = (held, ...rest) => ['(', [',', ['let', ...held], ...rest]]
+const behind = (held, ...rest) => sequence(['let', ...held], ...rest)
 
 /** What each function takes, and what it does at a place: `at` the member by its name, or by the key. */
 const USES = {
@@ -59,7 +59,7 @@ const USES = {
   call: { takes: (count) => [RECV, KEY, ...given(count)], does: (at, count) => callNode(at, ...given(count)) },
   assign: { takes: (count) => [RECV, ...given(count)] },
   // (an accessor put on an object stands in the two halves of its name, which go with it)
-  drop: { takes: () => [RECV, KEY], does: ([op, recv, key]) => op === '[]' ? ['delete', recv, key] : [',', ...[...HALVES, ''].map(half => ['delete', recv, ['str', key + half]])] },
+  drop: { takes: () => [RECV, KEY], does: ([op, recv, key]) => op === '[]' ? ['delete', recv, key] : sequence(...[...HALVES, ''].map(half => ['delete', recv, ['str', key + half]])) },
 }
 
 /** The names the classes of what `recv` may hold have, each to what it is there (`ACCESSOR`, `HIDDEN`, `BESIDE`). */

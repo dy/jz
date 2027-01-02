@@ -37,7 +37,7 @@ const storeMember = (expr) => {
 // Operators that evaluate their first operand first, before anything else of
 // theirs runs (ast.js IN_ORDER, the literals, the calls, the tests, the sequences).
 const IN_ORDER = new Set(['+', '-', '*', '/', '%', '**', '&', '|', '^', '<<', '>>', '>>>', '<', '<=', '>', '>=',
-  '==', '!=', '===', '!==', 'u-', 'u+', '!', '~', 'typeof', 'void', '.', '[]', '[', '{}', ',', '?:', '&&', '||', '??', '()', '...', ':'])
+  '==', '!=', '===', '!==', 'u-', 'u+', '!', '~', 'typeof', 'void', '.', '[]', '[', '{}', ',', '(', '?:', '&&', '||', '??', '()', '...', ':'])
 /** The store a statement runs first, with nothing of its own evaluated
  *  before the store's receiver: the statement itself, or the leftmost
  *  operand the statement's operators and literals reach down to. */

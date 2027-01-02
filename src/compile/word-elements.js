@@ -52,7 +52,7 @@ export const wordCellsOf = (candidates, moduleRoots, funcs, views) => {
     const op = e[0]
     if (op === '[]' && e.length === 3) { const c = cellOf(view, e[1]); if (c !== null) out(c) }
     else if (op === '()' && e.length === 2 || op === '=') terms(view, e[e.length - 1], out)
-    else if (op === ',') terms(view, e[e.length - 1], out)
+    else if (op === ',' || op === '(') terms(view, e[e.length - 1], out)
     else if (op === '?:') { terms(view, e[2], out); terms(view, e[3], out) }
     else if (SUMS.has(op)) for (let i = 1; i < e.length; i++) terms(view, e[i], out)
   }

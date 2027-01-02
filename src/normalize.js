@@ -49,6 +49,10 @@
  *     literals the statement before it declares and the constants), else
  *     `let F = true; while (F || c) { F = false; B }`.
  *
+ * And one form of a sequence: where its value is asked it stands grouped, `['(', [',', a, b]]`, so that a bare
+ * comma is a call's arguments or statements in a row, whatever a later rewrite puts where. (`f(c ?? (k++, u))`
+ * with `c` known missing is `f((k++, u))`: bare, the sequence would be two arguments.)
+ *
  * `isNumber(name)`: the name holds a Number wherever the tree reads it; `isReal`,
  * never NaN either. `valueOf(name)`: the number a constant holds, or null. A
  * counter is a Number the tree writes that is no constant. It runs twice
@@ -57,7 +61,7 @@
  *
  * @module normalize
  */
-import { MUTATE_OPS, RELATIONAL_OPS, EQUALITY_OPS, FLIPPED, NEGATED, REFS_THROUGH_ARROWS, T, noted, copyLoc, collectAssignedNames, collectParamName, extractParams, isReassigned, literalTruth, refsName } from './ast.js'
+import { MUTATE_OPS, RELATIONAL_OPS, EQUALITY_OPS, FLIPPED, NEGATED, REFS_THROUGH_ARROWS, T, noted, copyLoc, collectAssignedNames, collectParamName, extractParams, isArgList, isReassigned, isStatementAt, literalTruth, refsName } from './ast.js'
 import { constNumExpr } from './static.js'
 import { ctx } from './ctx.js'
 import { K, tagOf, NULL_BITS } from './summary/kind.js'
@@ -384,6 +388,21 @@ export function normalize(node, isNumber, valueOf = () => null, isReal = isNumbe
   return node
 }
 
+/** Every sequence below `n` whose value is asked, grouped (the header). */
+const group = (n) => {
+  if (!isArr(n) || n[0] == null) return
+  // (an arrow's parameters are a list too)
+  for (let i = n[0] === '=>' ? 2 : 1; i < n.length; i++) {
+    const c = n[i]
+    if (!isArr(c)) continue
+    group(c)
+    if (c[0] !== ',' || isStatementAt(n, i)) continue
+    if (!isArgList(n, i)) n[i] = copyLoc(c, ['(', c])
+    // (a list of one, its argument grouped now, is the argument)
+    else if (c.length === 2) n[i] = c[1]
+  }
+}
+
 /** Every function body and module init in the one loop form: before the summary
  *  (src/front.js), over the Numbers of the syntax (`numberNames`) and the module's
  *  constants, and once it knows kinds (src/compile/index.js, `summary` given), over
@@ -410,9 +429,11 @@ export function normalizeProgram(ast, summary = null) {
   }
   for (const f of ctx.funcs.list) {
     if (f.raw || !isArr(f.body)) continue
+    if (!summary) { group(f.body); if (f.body[0] === ',') f.body = copyLoc(f.body, ['(', f.body]) }
     collectAssignedNames(f.body, written)
     each(f.body, (f.sig?.params ?? []).map(p => p.name), f.sig)
   }
+  if (!summary) group(inits)
   // (a module's name a function writes, or the host, is no Number of the module's own)
   each(inits, [], '', (x) => !written.has(x) && ctx.funcs.exports?.[x] == null)
   const mods = ctx.module.moduleInits ?? []

@@ -110,7 +110,7 @@ export function narrowI32Results(funcs, paramReps) {
     if (op === '>>>') return 'unsigned'
     if (op === '()' && typeof e[1] === 'string' && ctx.funcs.map?.get(e[1])?.sig?.unsignedResult === true) return 'unsigned'
     if (op === 'u+') return tailSign(e[1], unsignedLocals)
-    if (op === ',') return tailSign(e[e.length - 1], unsignedLocals)
+    if (op === ',' || op === '(') return tailSign(e[e.length - 1], unsignedLocals)
     if ((op === '?:' && e.length === 4) || ((op === '&&' || op === '||') && e.length === 3)) {
       const [a, b] = op === '?:' ? [e[2], e[3]] : [e[1], e[2]]
       const sa = tailSign(a, unsignedLocals), sb = tailSign(b, unsignedLocals)

@@ -22,7 +22,7 @@ import { TYPED_ELEM_CODE, TYPED_ELEM_BIGINT_FLAG, TYPED_ELEM_F16_FLAG } from '..
 import { valTypeOf } from './val-type-of.js'
 import { numericArrayExpr } from '../compile/numeric-arrays.js'
 
-const ARITH = new Set(['+', '-', '*', '/', 'u-', 'u+', '&&', '||', '??', ','])
+const ARITH = new Set(['+', '-', '*', '/', 'u-', 'u+', '&&', '||', '??', ',', '('])
 // An integer, a Boolean, a string: no NaN at all.
 const WORD = new Set(['&', '|', '^', '<<', '>>', '>>>', '~', '<', '<=', '>', '>=', '==', '!=', '===', '!==', '!', 'typeof', 'in', 'instanceof', 'str', 'bool', 'nan'])
 // The functions of Math one Wasm operator computes.

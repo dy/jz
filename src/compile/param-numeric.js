@@ -723,6 +723,7 @@ export function countingNames(body, params) {
     if (op === 'for' && n.length === 5) { visit(n[1], false); visit(n[2], true); visit(n[3], false); visit(n[4], false); return }
     if (op === 'return') { visit(n[1], true); return }
     if (op === '()' && isMath(n[1])) { for (let i = 2; i < n.length; i++) visit(n[i], true); return }
+    if (op === '(') { visit(n[1], numeric); return }
     if (op === ',') { for (let i = 1; i < n.length; i++) visit(n[i], numeric && i === n.length - 1); return }
     for (let i = 1; i < n.length; i++) visit(n[i], false)
   }

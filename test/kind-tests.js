@@ -125,6 +125,24 @@ export const f = () => g(3)`
   for (const optimize of levels(0, 2, 3)) is(jz(src, { optimize }).exports.f(), oracle(src).f(), `at ${optimize}`)
 })
 
+// So does a sequence of the program's that a choice decided ahead of the run comes to: `two(e ?? (k++, u))` with `e`
+// known missing passed `k++` and `u`. (`rest` counts what arrived.)
+test('kind tests: a sequence a decided choice comes to is one argument', () => {
+  const src = `const two = (a, b) => a + ':' + b, rest = (...a) => a.length
+export const nullish = (u) => { let k = 0; const e = null; return two(e ?? (k++, u)) + k }
+export const literal = (u) => { let k = 0; return two(null ?? (k++, u)) + k }
+export const kind = (u) => { let k = 0; const e = 'x'; return two(typeof e === 'string' ? (k++, u) : 2) + k }
+export const push = (u) => { let k = 0; const list = [], e = null; list.push(e ?? (k++, u)); return list.join() + k }
+export const most = (u) => { let k = 9; const e = null; return Math.max(e ?? (k++, u)) + k }
+export const nested = (u) => { let k = 0; const e = null; return two(two(e ?? (k++, u)), e ?? (k++, k)) + k }
+export const job = (u) => rest(queueMicrotask(() => {})) + u`
+  const host = oracle(src)
+  for (const optimize of levels(0, 2, 3, 'size')) {
+    const own = jz(src, { optimize }).exports
+    for (const f of ['nullish', 'literal', 'kind', 'push', 'most', 'nested', 'job']) is(own[f](3), host[f](3), `${f} at ${optimize}`)
+  }
+})
+
 // A closure's proof about a binding it captures holds past no call where a
 // closure beside it assigns the binding: `drop()` may store undefined, so the
 // guard `p == null` no longer says what `p` holds (summary outerAssigned).

@@ -212,7 +212,7 @@ const STRING_RESULTS = new Set(['slice', 'substring', 'trim', 'trimStart', 'trim
 // Receivers whose methods are the builtins' alone: no program code runs in them but what they are passed.
 const BUILTIN_RECEIVERS = new Set([K.STRING, K.NUMBER, K.BOOL, K.BIGINT, K.TYPED, K.MAP, K.SET, K.DATE, K.REGEX, K.BUFFER])
 // The operators whose value is one of their operands'.
-const ONE_OF = new Set(['||', '&&', '??', '?', '?:', ','])
+const ONE_OF = new Set(['||', '&&', '??', '?', '?:', ',', '('])
 // The operators besides `=` and `,` whose value is one of two operands' (a choice's two arms).
 const OPERAND_VALUE = new Set(['||', '&&', '??', '?:'])
 // The operators of two numbers and of one; a compound assignment stores its operation of the target and the value.
@@ -5450,6 +5450,7 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
       rejoin(mark)
       return merge(a, b)
     }
+    if (op === '(') return selectedExpr(n[1], mask)
     if (op === ',') { let k = NULLISH; for (let i = 1; i < n.length; i++) k = selectedExpr(n[i], i === n.length - 1 ? mask : 0); return k }
     if (op === 'typeof') { selectedExpr(n[1], 0); return STRING }
     if (op === 'void') { selectedExpr(n[1], 0); return NULLISH }
@@ -6012,7 +6013,7 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
     // Writes make an empty literal a dictionary unless it has a materialized schema.
     if (MUTATE_OPS.has(op) && Array.isArray(n[1]) && (n[1][0] === '[]' || n[1][0] === '.')) { let root = n[1][1]; while (Array.isArray(root) && root[0] === '[]') root = root[1]; if (typeof root === 'string') dictUses.push(scope, root) }
     if (op === '()' && n[1] === 'Object.assign') { const t = args(n[2])[0]; if (typeof t === 'string') dictUses.push(scope, t) }
-    for (let i = 1; i < n.length; i++) collect(n[i], scope, straight && (op === ';' || op === ','))
+    for (let i = 1; i < n.length; i++) collect(n[i], scope, straight && (op === ';' || op === ',' || op === '('))
   }
   const dictUses = [], dictKeys = new Set()   // flat scope/root pairs, then their resolved binding keys
   for (const f of funcs) {
@@ -8516,7 +8517,7 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
     const op = node[0]
     if (op === '?:') return certainBigint(scope, node[2]) || certainBigint(scope, node[3])
     if (op === '&&' || op === '||' || op === '??') return certainBigint(scope, node[1]) || certainBigint(scope, node[2])
-    if (op === ',') return certainBigint(scope, node[node.length - 1])
+    if (op === ',' || op === '(') return certainBigint(scope, node[node.length - 1])
     if (op === '=' && typeof node[1] === 'string') return certainBigint(scope, node[2])
     if (op === '()') { const c = q.calleeOf(node); return c !== null && calleeKeys(c).some(key => certain.has(key)) }
     return false

@@ -297,13 +297,6 @@
   "dyn_get_any?": 3,
   "typed_idx_tagged?": 3
  },
- "watr/fieldseq": {
-  "dyn_get_any?": 1,
-  "dyn_has?": 1,
-  "ext_has?": 1,
-  "is_str_key?": 1,
-  "typed_idx_tagged?": 1
- },
  "watr/limits": {
   "is_str_key?": 2
  },
@@ -328,6 +321,13 @@
   "is_str_key?": 3,
   "typed_idx?": 4,
   "typed_idx_tagged?": 2
+ },
+ "watr/fieldseq": {
+  "dyn_get_any?": 1,
+  "dyn_has?": 1,
+  "ext_has?": 1,
+  "is_str_key?": 1,
+  "typed_idx_tagged?": 1
  },
  "watr/instr": {
   "dyn_get_any?": 9,

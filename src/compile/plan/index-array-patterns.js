@@ -360,6 +360,7 @@ const cursorLoop = (loop, body, view, bindings) => {
       }
       if (op === '.') return walk(n[1], n, 1)
       if (op === ':') return walk(n[2], n, 2)
+      if (op === '(') return walk(n[1], n, 1, discarded)
       for (let i = 1; i < n.length; i++) {
         const unused = op === ';' || op === '{}' || op === ',' && (i < n.length - 1 || discarded)
         if (!walk(n[i], n, i, unused)) return false

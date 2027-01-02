@@ -601,6 +601,14 @@ export const callNode = (callee, ...args) => ['()', callee, argList(args)]
  *  Anywhere else a comma group is an expression: its value is its last part's, and nobody reads the others'. */
 export const isArgList = (parent, i) => parent[0] === '()' && i === 2
 
+/** Whether the part `i` of `parent` is a statement of its own; any other part is an expression, or the name a statement gives. */
+const STATEMENTS_FROM = new Map([[';', 1], ['{}', 1], ['if', 2], ['while', 2], ['label', 2], ['catch', 1], ['finally', 1]])
+export const isStatementAt = (parent, i) => parent[0] === 'for' ? i !== 2 : parent[0] === 'do' ? i === 1 : i >= (STATEMENTS_FROM.get(parent[0]) ?? parent.length)
+
+/** The expression that evaluates `parts` in turn and yields the last: grouped, as every sequence whose value is asked
+ *  is from src/normalize.js on, so that a bare comma is a list wherever it stands. */
+export const sequence = (...parts) => ['(', [',', ...parts]]
+
 /** The arguments of a call site, held in one slot (a comma group for several). */
 export const siteArgs = (node) => commaList(node[2])
 
@@ -781,7 +789,7 @@ export function carriesName(node, name) {
   if (!Array.isArray(node)) return false
   if (node[0] === '?:') return carriesName(node[2], name) || carriesName(node[3], name)
   if (node[0] === '&&' || node[0] === '||') return carriesName(node[1], name) || carriesName(node[2], name)
-  if (node[0] === ',') return carriesName(node[node.length - 1], name)
+  if (node[0] === ',' || node[0] === '(') return carriesName(node[node.length - 1], name)
   return false
 }
 

@@ -15,7 +15,7 @@ import { HOST_GLOBALS } from '../../autoload.js'
 import { DBG_INVARIANTS, assertNamed, assertTold } from '../../debug.js'
 import print from 'watr/print'
 import { STR_HCACHE_BIT, HEAP, ARRAY_RAW } from '../../../layout.js'
-import { ASSIGN_OPS, COMPOUND_OPS, JOIN_OPS, MUTATE_OPS, REFS_THROUGH_ARROWS, T, collectAssignedNames, commaList, firstRefs, isBlockBody, isNullishLit, isReassigned, isSpread, lazyWrite, onEveryPath, projectedElementInit, refsName, siteArgs, some, walkAst } from '../../ast.js'
+import { ASSIGN_OPS, COMPOUND_OPS, JOIN_OPS, MUTATE_OPS, REFS_THROUGH_ARROWS, T, collectAssignedNames, commaList, firstRefs, isBlockBody, isNullishLit, isReassigned, isSpread, isStatementAt, lazyWrite, onEveryPath, projectedElementInit, refsName, siteArgs, some, walkAst } from '../../ast.js'
 import { PTR, ctx, err, inc, emitArity, setLinkDemand, here, firstLoc, placeCalls, NOWHERE } from '../../ctx.js'
 import {
   keyIndex, callWithArgs, bindingCarrierIR, FALSE_NAN, MAX_CLOSURE_ARITY, NULL_NAN, TRUE_NAN, UNDEF_NAN, WASM_OPS, bitsOf, boundValue, holdsBits, taggedBigint, asF64, asI32, asI64, asParamType, asPtrOffset, behind, block64, boolAtom, boolBoxIR, boolIdentityIR, boolTruthIR, carrierF64, numberCarrierIR, emitNum, extractF64Bits, flat, isBoundName, isGlobal, boxedAddr, boxedPtrTypeEq, isLit, isNullish, isPresentBigint, factsOf, forkBigint, passedOn, rawBigInt, returnsBits, sameFacts, mayYieldUndefOf, mkPtrIR, nullExpr, ptrOffsetIR, readI64, readVar, wideBig, wideLiteral, temp, tempI32, tempI64, toI32, toNumF64, toStrI64, truthyIR, typed, unboxBoolIR, undefExpr, valKindToPtr,
@@ -1249,8 +1249,6 @@ function setFlowVal(name, vt, expr, value) {
 
 const PRESENT_INIT = { notNullish: true }
 const FLOW_LOOP_OPS = new Set(['while', 'for'])
-// (the place from which a statement's parts are statements themselves; any other part is an expression)
-const STATEMENTS_FROM = new Map([[';', 1], ['{}', 1], ['if', 2], ['label', 2], ['catch', 1], ['finally', 1]])
 
 // Names assigned at a NESTED position within `node` (anything except a
 // top-level `name = rhs` statement head or top-level decl head, both
@@ -1300,8 +1298,7 @@ function nestedWritesOf(node, loopWrites) {
       if (inLoop) loopWrites.add(n[1])
       else flatWrites.set(n[1], within || flatWrites.get(n[1]) === true)
     }
-    const from = STATEMENTS_FROM.get(op) ?? n.length
-    for (let i = 1; i < n.length; i++) walk(n[i], inLoop, within || i < from)
+    for (let i = 1; i < n.length; i++) walk(n[i], inLoop, within || !isStatementAt(n, i))
   }
   if (!Array.isArray(node)) return flatWrites
   const op = node[0]
@@ -2332,7 +2329,7 @@ function emitNode(node, expect) {
   }
 
   // A parenthesis kept as a value of its own.
-  if (op === '(') return emit(node[1])
+  if (op === '(') return emit(node[1], expect)
 
   // `let`/`const` dispatch directly to the imported emitDecl rather than through the
   // ctx.core.emit table reference: under self-compile the table reference is a closure value,

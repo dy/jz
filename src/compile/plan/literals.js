@@ -322,7 +322,7 @@ const safeScalarTypedArrayUse = (node, name, len, coerce = '', discarded = false
   if (op === '...' && node[1] === name) return false
   for (let i = 1; i < node.length; i++) {
     const unused = op === ';' || op === '{}' && node.length === 2 ||
-      op === ',' && !list && (i < node.length - 1 || discarded) || op === 'if' && i >= 2 ||
+      op === ',' && !list && (i < node.length - 1 || discarded) || op === '(' && discarded || op === 'if' && i >= 2 ||
       op === 'for' && i !== 2 || op === 'while' && i === 2 || op === 'do' && i === 1
     if (!safeScalarTypedArrayUse(node[i], name, len, coerce, unused, isArgList(node, i))) return false
   }

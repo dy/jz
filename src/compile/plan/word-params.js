@@ -25,7 +25,7 @@
  * @module compile/plan/word-params
  */
 import { ctx } from '../../ctx.js'
-import { T, callNode, cloneNode, isBlockBody, isReassigned, isSpread, siteArgs, some, walkAst } from '../../ast.js'
+import { T, callNode, cloneNode, isBlockBody, isReassigned, isSpread, sequence, siteArgs, some, walkAst } from '../../ast.js'
 import { frameNode, frameRoots } from '../../function.js'
 import { freshId } from '../../ir.js'
 import { VAL } from '../../reps.js'
@@ -149,7 +149,7 @@ const choose = (n, func, name, at, words, once, steady, temp) => {
   if (!tests.length && !sets.length) { n[1] = name; return true }
   const call = (f, list) => callNode(f, ...list.map(cloneNode))
   const choice = tests.length ? ['?:', tests.reduce((a, b) => ['&&', a, b]), call(name, handed), call(func.name, given)] : call(name, handed)
-  n.splice(0, n.length, ...sets.length ? [',', ...sets, choice] : choice)
+  n.splice(0, n.length, ...sets.length ? sequence(...sets, choice) : choice)
   return true
 }
 

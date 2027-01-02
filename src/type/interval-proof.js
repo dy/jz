@@ -512,6 +512,7 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
       hullInto(save)
       return a && b ? nrJoin(a, b) : null
     }
+    if (op === '(') return ev(x)
     if (op === ',') { for (let k = 1; k < e.length - 1; k++) visit(e[k]); return ev(e[e.length - 1]) }
     // A call's and a member read's carrier (callNumbers, memberNumbers).
     if (op === '()' && e.length === 3) { visit(e); return callNumbers(e, inBoundsCode) }

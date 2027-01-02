@@ -47,7 +47,7 @@ import { runsImplicitly, convertsNothing, NUMBER_ARITH, NUMBER_OPERATORS, opsBut
 import { mixesNumericKinds } from '../numeric-mix.js'
 import {
   callArgs, setCallArgs, some, walkAst, blockStmts, stmtList, T, BIND, refsName, refsAny, REFS_IN_EXPR, MUTATE_OPS,
-  extractParams, isBlockBody, REFS_THROUGH_ARROWS, withLoc, blockList, COMPARE_OPS,
+  extractParams, isBlockBody, REFS_THROUGH_ARROWS, withLoc, blockList, COMPARE_OPS, sequence,
 } from '../../ast.js'
 import { freshId } from '../../ir.js'
 import { cloneWithSubst } from '../../type.js'
@@ -293,18 +293,14 @@ const inlinedBody = (func, args) => {
   const clone = closures ? (n, sub, ren) => cloneWithSubst(n, sub, ren, true) : cloneWithSubst
 
   const mark = bodyHasCall(func.body) ? n => n : eagerCallFreeBooleans
-  // A sequence the body yields (`(node.type = type, node)`) is one value where the
-  // call stood: parenthesized, so an argument or element list around the site does
-  // not read its operands as arguments of its own.
-  const one = (v) => Array.isArray(v) && v[0] === ',' ? ['(', v] : v
   // Expression-bodied arrow `(c) => expr`: no statement block; the whole body
   // *is* the return value. Treat as zero-prefix + value.
-  if (!stmts) return { func, prefix: argPrefix, value: one(mark(clone(func.body, subst, rename))) }
+  if (!stmts) return { func, prefix: argPrefix, value: mark(clone(func.body, subst, rename)) }
   const last = stmts.length ? stmts[stmts.length - 1] : null
   const isTrailingReturn = Array.isArray(last) && last[0] === 'return'
   const prefixSrc = isTrailingReturn ? stmts.slice(0, -1) : stmts
   const prefix = prefixSrc.map(stmt => mark(clone(stmt, subst, rename)))
-  const value = isTrailingReturn && last.length > 1 ? one(mark(clone(last[1], subst, rename))) : null
+  const value = isTrailingReturn && last.length > 1 ? mark(clone(last[1], subst, rename)) : null
   return { func, prefix: argPrefix.length ? [...argPrefix, ...prefix] : prefix, value }
 }
 
@@ -771,7 +767,7 @@ const inlineInExpr = (node, candidates, hot = false) => {
       const keepsKernel = some(shape.value, n => n[0] === '()' && typeof n[1] === 'string' &&
         ctx.funcs.map.get(n[1])?.body && loopDepth(ctx.funcs.map.get(n[1]).body, 0) > 0)
       if (!keepsKernel && shape.prefix.every(s => stmtDeclName(s)))
-        return took(shape), ['(', [',', ...shape.prefix, shape.value]]
+        return took(shape), sequence(...shape.prefix, shape.value)
     }
   }
   return out

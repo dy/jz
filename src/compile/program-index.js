@@ -188,6 +188,7 @@ function collectValueEscapes(ast, moduleInits, funcsList, links) {
     }
     if (op === '?:') { walk(node[1], false); walk(node[2], safe); walk(node[3], safe); return }
     if (op === '&&' || op === '||' || op === '??') { walk(node[1], false); walk(node[2], safe); return }
+    if (op === '(') { walk(node[1], safe); return }
     if (op === ',') {
       for (let i = 1; i < node.length - 1; i++) walk(node[i], false)
       walk(node[node.length - 1], safe)
@@ -368,6 +369,7 @@ function collectNestedEscapes(ast, moduleInits, funcsList, nestedObjects) {
     }
     if (op === '?:') { walk(node[1]); walk(node[2], safe); walk(node[3], safe); return }
     if (op === '&&' || op === '||' || op === '??') { walk(node[1]); walk(node[2], safe); return }
+    if (op === '(') { walk(node[1], safe); return }
     if (op === ',') {
       for (let i = 1; i < node.length - 1; i++) walk(node[i])
       walk(node[node.length - 1], safe)

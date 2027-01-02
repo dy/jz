@@ -364,7 +364,7 @@ export function recordImperativeClosureTableWrite(name, emittedVal) {
 // Comma-sequence tail: `(a, b, c)` evaluates to `c`. Unwraps to the value an
 // expression-bodied arrow (or a `return` statement) actually produces —
 // subscript's `dispatch` returns `(fn.ops = ops, fn.tail = tail, fn)`.
-const commaTail = (e) => (Array.isArray(e) && e[0] === ',' ? commaTail(e[e.length - 1]) : e)
+const commaTail = (e) => (Array.isArray(e) && (e[0] === ',' || e[0] === '(') ? commaTail(e[e.length - 1]) : e)
 
 // Every `return <expr>` reachable in `body` without descending into a nested
 // `=>` — same extraction module/function.js's closureReturnExprs uses for its

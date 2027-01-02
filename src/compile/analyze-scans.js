@@ -479,6 +479,7 @@ function collectBindingUses(body, trackNames, bindingUses) {
       return
     }
     // (a sequence nothing reads: `i++, p = x` in a loop's step. One that is read may be an argument list.)
+    if (op === '(') { val(node[1], false, discarded, unread); return }
     if (op === ',' && unread) {
       for (let i = 1; i < node.length; i++) val(node[i], false, false, true)
       return
@@ -1311,6 +1312,7 @@ function bareEscapeScan(body, wide) {
       return
     }
     if (ESCAPE_ROOT_EDGE_OPS.has(op) && typeof node[1] === 'string') { walk(node[2], 'idx'); return }
+    if (op === '(') { walk(node[1], mode); return }
     if ((mode === 'idx' || mode === 'cmp' || mode === 'edge') && (op === ',' || AFFINE_INDEX_OPS.has(op))) {
       for (let i = 1; i < node.length; i++) walk(node[i], op === ',' ? mode : 'value')
       return

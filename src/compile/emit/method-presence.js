@@ -69,7 +69,7 @@ const methodAsked = (node) => {
 }
 
 // The parts of an expression whose value it passes on.
-const passedOn = (node) => !Array.isArray(node) ? [] : node[0] === ',' ? [node[node.length - 1]] : node[0] === '?:' ? [node[2], node[3]]
+const passedOn = (node) => !Array.isArray(node) ? [] : node[0] === ',' || node[0] === '(' ? [node[node.length - 1]] : node[0] === '?:' ? [node[2], node[3]]
   : node[0] === '&&' || node[0] === '||' ? [node[1], node[2]] : []
 /** Whether the value of `node` may be that of a member read a method answers for. */
 export const passesMethod = (node) => methodAsked(node) !== null || passedOn(node).some(passesMethod)
@@ -79,6 +79,7 @@ export function methodTest(node, there, read, type = 'i32') {
   if (!passedOn(node).some(passesMethod)) return methodRead(node, there, read, type)
   const [op, a, b] = node, at = (e) => methodTest(e, there, read, type) ?? read(asF64(storedValue(e)))
   const choose = (test, yes, no) => typed(['if', ['result', type], test, ['then', yes], ['else', no]], type)
+  if (op === '(') return at(a)
   if (op === ',') return typed(['block', ['result', type], ...emitVoid(node.slice(0, -1)), at(node[node.length - 1])], type)
   if (op === '?:') return choose(toBool(a), at(b), at(node[3]))
   const held = temp('held'), get = () => typed(['local.get', `$${held}`], 'f64'), holds = (v) => truthyIR(typed(['local.tee', `$${held}`, v], 'f64'))

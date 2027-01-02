@@ -100,7 +100,7 @@ const BIG = /^new\.Big/
 const MAX_PAIRS = 6, FLOAT_CELLS = 12, WORD_CELLS = 16
 const float = (code) => code === 6 || code === 7
 // The operators of code that runs to its end, where its receivers are there and no BigInt meets a Number.
-const QUIET = new Set([';', '{}', ',', 'let', 'const', 'if', 'while', 'for', 'do', 'break', 'continue',
+const QUIET = new Set([';', '{}', ',', '(', 'let', 'const', 'if', 'while', 'for', 'do', 'break', 'continue',
   'postfix', '?:', '&&', '||', '??', '__eager&&', '__eager||', '!', '~', 'u-', 'u+', '+1', '-1',
   '+', '-', '*', '/', '%', '**', '|', '&', '^', '<<', '>>', '>>>', '<', '>', '<=', '>=', '==', '===', '!=', '!==', 'typeof',
   ...MUTATE_OPS, '[]', '.', '()'])
@@ -207,6 +207,7 @@ function quietLoop(L, view) {
     else if (op === 'if') { visit(n[1], true, n, 1); for (let i = 2; i < n.length; i++) visit(n[i], false, n, i) }
     else if (op === 'for' && n.length === 5) { visit(n[1], false, n, 1); visit(n[2], true, n, 2); visit(n[3], false, n, 3); visit(n[4], false, n, 4) }
     else if (op === 'while' && n.length === 3) { visit(n[1], true, n, 1); visit(n[2], false, n, 2) }
+    else if (op === '(') visit(n[1], used, n, 1)
     else if (op === ',') for (let i = 1; i < n.length; i++) visit(n[i], used && (i === n.length - 1 || isArgList(holder, at)), n, i)
     else for (let i = 1; i < n.length; i++) visit(n[i], true, n, i)
   }

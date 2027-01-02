@@ -22,20 +22,17 @@
  * @module compile/plan/fold-kind-tests
  */
 import { ctx } from '../../ctx.js'
-import { RELATIONAL_OPS, isNullishLit } from '../../ast.js'
+import { RELATIONAL_OPS, isNullishLit, sequence } from '../../ast.js'
 import { truncateUnreachable } from '../../prepare/const-fold.js'
 import { primitiveKind, runsImplicitly } from '../../evaluation-effects.js'
 
 const isArr = Array.isArray
 const isLit = (e) => isArr(e) && (e[0] == null || e[0] === 'str' || e[0] === 'bool' || e[0] === 'nan')
-// `(a, b)` as one value: a bare comma where a call's sole argument stood
-// would read as two arguments (`h(x.isV ? 1 : 2)` passing `x.isV` and 2)
-const seq = (a, b) => ['(', [',', a, b]]
 const LOGICAL = new Set(['&&', '||', '??'])
 
 // What a logical operator the summary decided by `runs` becomes: its left alone where the right operand
 // never runs, the two in turn where it always does.
-const folded = (c, runs, view) => runs === false ? c[1] : inert(c[1], view) ? c[2] : seq(c[1], c[2])
+const folded = (c, runs, view) => runs === false ? c[1] : inert(c[1], view) ? c[2] : sequence(c[1], c[2])
 
 // A test whose evaluation can do nothing: a name, a literal, a field of an
 // object that is there (read by no accessor), typeof of these, instanceof or
@@ -81,7 +78,7 @@ export const foldKindTests = () => {
           // after the test where evaluating it may do something; an empty
           // statement leaves a sequence that keeps another
           const arm = (t ? c[2] : c[3]) ?? null
-          const out = inert(c[1], view) ? arm : c[0] !== 'if' ? seq(c[1], arm) : arm == null ? c[1] : ['{}', [';', c[1], arm]]
+          const out = inert(c[1], view) ? arm : c[0] !== 'if' ? sequence(c[1], arm) : arm == null ? c[1] : ['{}', [';', c[1], arm]]
           if (out == null && n[0] === ';' && n.length > 2) n.splice(j, 1)
           else n[j] = arrow && j === 2 ? bodyOf(out) : out
           changed = settled = true

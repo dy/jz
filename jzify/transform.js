@@ -572,7 +572,7 @@ export function createTransform(opts) {
         if (callee === 'queueMicrotask' && !shadowsBuiltin('queueMicrotask') && rest.length) {
           const args = rest[0] == null ? ['undefined'] : Array.isArray(rest[0]) && rest[0][0] === ',' ? rest[0].slice(1).map(transform) : [transform(rest[0])]
           const [fn, ...extra] = args
-          return [',', ['()', '__job', [',', fn, [null, 0], extra.length ? [',', ...extra, 'undefined'] : 'undefined']], 'undefined']
+          return ['()', [',', ['()', '__job', [',', fn, [null, 0], extra.length ? [',', ...extra, 'undefined'] : 'undefined']], 'undefined']]
         }
       }
       // `x.nextTick(f, …args)` where `x` may be the host's `process` is the runtime's (src/std/tick.js): the ticks

@@ -33,7 +33,7 @@
  * @module compile/plan/unit-codes
  */
 import { ctx } from '../../ctx.js'
-import { T, MUTATE_OPS, cloneNode, some, walkAst, callNode, isArgList } from '../../ast.js'
+import { T, MUTATE_OPS, cloneNode, some, walkAst, callNode, isArgList, sequence } from '../../ast.js'
 import { freshId } from '../../ir.js'
 import { includeModule } from '../../autoload.js'
 import { K, NUMBER, isNullable, tagOf } from '../../summary/kind.js'
@@ -257,7 +257,7 @@ const unitCodesIn = (body, view, frame) => {
     if (pos === VALUE) valued.add(name)
     if (!shadow.has(name)) return ['=', prime(name), encode(n[2])]
     const code = ['=', prime(name), encode(cloneNode(n[2]))]
-    return pos === TEST ? [',', n, code] : [',', code, n]
+    return pos === TEST ? sequence(n, code) : sequence(code, n)
   }
   const declare = (n) => {
     const out = []
@@ -344,6 +344,7 @@ const unitCodesIn = (body, view, frame) => {
     if (op === 'while' && n.length === 3) { put(n, 1, rw(n[1], TEST)); put(n, 2, rw(n[2], STMT)); return n }
     if (op === 'for' && n.length === 5) { put(n, 1, rw(n[1], STMT)); put(n, 2, rw(n[2], TEST)); put(n, 3, rw(n[3], STMT)); put(n, 4, rw(n[4], STMT)); return n }
     if (op === 'label' && n.length === 3) { put(n, 2, rw(n[2], STMT)); return n }
+    if (op === '(') { put(n, 1, rw(n[1], pos)); return n }
     if (op === ',') { for (let i = 1; i < n.length; i++) put(n, i, rw(n[i], !list && i < last ? STMT : pos)); return n }
     for (let i = 1; i < n.length; i++) put(n, i, rw(n[i], VALUE, isArgList(n, i)))
     return n

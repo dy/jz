@@ -427,7 +427,7 @@ const freshInit = (e) => {
   const op = e[0]
   if (isObjectLiteral(e) || op === '[') return true   // an object literal, an array literal (prepared spelling: `[` builds, `[]` indexes)
   if (op === '?:') return freshInit(e[2]) && freshInit(e[3])   // a choice between fresh values
-  if (op === ',') return freshInit(e[e.length - 1])   // what a list of expressions yields
+  if (op === ',' || op === '(') return freshInit(e[e.length - 1])   // what a list of expressions yields
   if (op === '=') return freshInit(e[2])   // an assignment yields the value it stores
   if (op === 'new' && isArr(e[1]) && e[1][0] === '()') return isName(e[1][1]) && (FRESH_CTORS.test(e[1][1]) || knownFunc(e[1][1]))
   if (op === '()' && isName(e[1])) { const c = ctorOf(e[1]); return e[1] === 'Array' || (c !== null && (FRESH_CTORS.test(c) || knownFunc(c))) }

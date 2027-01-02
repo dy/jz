@@ -106,7 +106,7 @@ export function typedStorageFact(expr, resolve, state) {
 
   const op = expr[0]
   if (op === '=') return typedStorageFact(expr[2], resolve, state)
-  if (op === ',') return typedStorageFact(expr[expr.length - 1], resolve, state)
+  if (op === ',' || op === '(') return typedStorageFact(expr[expr.length - 1], resolve, state)
   if (op === '?:') return joinCtor(
     typedStorageFact(expr[2], resolve, state), typedStorageFact(expr[3], resolve, state))
   if (op === '&&' || op === '||' || op === '??') return joinCtor(
