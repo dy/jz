@@ -617,10 +617,8 @@ test('bigint places: generic closure slots carry Number, Bool, and boxed BigInt 
 })
 
 test('closure: captured ambiguous BOOL∪NUMBER merge preserves identity (kernel-oracle.js "captured BOOL∪NUMBER merge" AGREE row)', () => {
-  // `let v = x > 0 && 1` (kind.js hasAmbiguousBoolMerge): the && collapses to
-  // NUMBER (v's own valTypeOf) but its runtime value is drawn from {coerced
-  // false, real number 1} — never a genuine 0. `v` is a tagged binding now
-  // (kind.js boolTagged: the closure's read observes it): its own storage
+  // `let v = x > 0 && 1` is false or the number 1, never a 0. `v` is a tagged
+  // binding (kind.js boolTagged: the closure's read observes it): its own storage
   // holds the atom, and the capture copies it.
   const src = `
     export let f = (x) => { let v = x > 0 && 1; const g = () => v; let arr = [g]; return arr[0]() }

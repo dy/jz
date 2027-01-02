@@ -9,9 +9,9 @@
  */
 
 import { ctx, emitter, registerName } from './ctx.js'
-import { callWithArgs, typed, block64, undefExpr, asF64, asI32, asI32Sat, asI64, carrierF64, carrierF64Narrow, taggedBigint, temp, tempI32, toNumF64, isUndef, flatSlotNumber, flatSlotRaw, rawBigInt, readI64, fromI64 } from './ir.js'
+import { asNumber, callWithArgs, typed, block64, undefExpr, asF64, asI32, asI32Sat, asI64, carrierF64, carrierF64Narrow, taggedBigint, temp, tempI32, toNumF64, isUndef, flatSlotNumber, flatSlotRaw, rawBigInt, readI64, fromI64 } from './ir.js'
 import { isNullishLit, isUndefinedLiteral } from './ast.js'
-import { hasAmbiguousBoolMerge, valTypeOf } from './kind.js'
+import { neverMissing, valTypeOf } from './kind.js'
 import { NUMBER } from './summary/kind.js'
 import { VAL } from './reps.js'
 
@@ -22,25 +22,13 @@ export const emitReference = (...a) => ctx.bridge.emitReference(...a)
 export const toBool = (...a) => ctx.bridge.toBool(...a)
 // A statement, or a block of them, its value dropped (an inlined callback's body, module/array/callback.js).
 export const emitVoid = (...a) => ctx.bridge.emitVoid(...a)
-// Identity-safe re-emission of an ambiguous BOOL-merge node (kind.js
-// hasAmbiguousBoolMerge, .work/archive/todo.md §deletion-sweep) — the
-// escape-site twin of `emit` for consumers (container/closure-arg boxing)
-// that need a merge's own BOOL arm to keep its atom identity. Bridged the
-// same way `emit` is (module/*.js and emit-assign.js can't import emit.js
-// directly — the acyclic bridge indirection) — bound alongside it at reset().
-export const emitIdentitySafe = (...a) => ctx.bridge.emitIdentitySafe(...a)
-
 /** `node` as a slot of any kind holds it (an element, a field, a key, a closure's argument): a Boolean its atom, a BigInt
- *  in a box, a Number with its NaN normalized. Emitted once, and a choice of a Boolean beside a Number with each side in
- *  that form: joined first, its `false` and a 0 are the same bits. */
-export const storedValue = (node) => hasAmbiguousBoolMerge(node) ? emitIdentitySafe(node) : carrierF64(node, taggedBigint(emit(node)))
+ *  in a box, a Number with its NaN normalized. */
+export const storedValue = (node) => carrierF64(node, taggedBigint(emit(node)))
 
-// Narrow-admission twin of storedValue — same single-emission/BOOL-identity
-// discipline, but routes the non-ambiguous fallback through carrierF64Narrow
-// (ir.js) instead of carrierF64: for a statically narrow slot (a typed or
-// numeric array's element; a flat SRoA field's value other than a BigInt,
-// whose carrier flatStoredValue below decides).
-export const storedValueNarrow = (node) => hasAmbiguousBoolMerge(node) ? emitIdentitySafe(node) : carrierF64Narrow(node, emit(node))
+/** `node` as a statically narrow slot holds it (a typed or numeric array's element; a flat SRoA field's value other than
+ *  a BigInt, whose carrier flatStoredValue below decides): a Number as it comes. */
+export const storedValueNarrow = (node) => carrierF64Narrow(node, emit(node))
 
 // A write of a flat (SRoA) slot `name.key` takes the slot's own carrier: a raw slot, one of
 // BigInts alone (compile/flat-slots.js flatSlotRaw), the payload, whatever carrier its value comes
@@ -60,16 +48,6 @@ export const storedFieldValue = (node, sid, prop) =>
   ctx.schema.slotBits(sid, prop) ? rawBigInt(fromI64(isNullishLit(node) ? ['i64.const', 0] : readI64(node, emit(node))))
     : ctx.summary?.fieldKind(sid, prop) === NUMBER && !ctx.summary.hostSchema(sid) ? storedValueNarrow(node) : asF64(storedValue(node))
 
-// Non-boxing twin of storedValue: for positions guarded by a static-kind-
-// driven fast path downstream (an i32-PROVEN emit shortcut, a typeof-operand
-// switch) that must keep firing unmodified for the overwhelmingly common
-// non-ambiguous case — the non-ambiguous branch is byte-identical to a plain
-// `emit(node)`. Reinvented inline at src/compile/emit.js:1176 (that file owns
-// emit/emitIdentitySafe directly, no bridge round-trip needed there) and at
-// module/core.js's typeof operand — this is the bridged copy for module/*.js
-// consumers (.work/archive/todo.md §deletion-sweep).
-export const argIR = (node) => hasAmbiguousBoolMerge(node) ? emitIdentitySafe(node) : emit(node)
-
 /** Capture argument values before reading a method's length or coercing its
  * positions. A conversion hook may mutate later arguments or throw; neither
  * can skip their evaluation. Numeric operands keep their existing carrier. */
@@ -77,13 +55,16 @@ export function positionArgs(nodes) {
   const setup = []
   const args = nodes.map(node => {
     if (node == null || isUndefinedLiteral(node)) return null
-    const kind = valTypeOf(node), numeric = kind === VAL.NUMBER || kind === VAL.BOOL
-    const ir = numeric ? emit(node) : storedValue(node)
+    // (a choice of a truth value and a number that is there is held as its Number: emit/logical.js choiceValue)
+    const kind = valTypeOf(node), v = emit(node), choice = typeof v.number === 'function' && neverMissing(node)
+    const numeric = choice || kind === VAL.NUMBER || kind === VAL.BOOL
+    const ir = choice ? v.number() : numeric ? v : carrierF64(node, taggedBigint(v))
     const word = numeric && ir.type === 'i32' && !ir.unsigned
     const name = word ? tempI32('pos') : temp('pos')
     setup.push(['local.set', `$${name}`, word ? ir : asF64(ir)])
     // (the temporary's own facts, not the source's: it holds any value as a slot does)
-    return { node: numeric ? node : name, numeric, value: typed(['local.get', `$${name}`], word ? 'i32' : 'f64') }
+    const value = typed(['local.get', `$${name}`], word ? 'i32' : 'f64')
+    return { node: numeric ? node : name, numeric, value: choice ? asNumber(value) : value }
   })
   return { setup, index(i, fallback) {
     const arg = args[i]

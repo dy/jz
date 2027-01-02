@@ -5,9 +5,9 @@
  */
 
 import { ctx, inc, LAYOUT } from '../../ctx.js'
-import { asF64, asI32, block64, coerceAtomsToNum, coerceNullishToNum, emitNum, f64rem, isGlobal, isLit, isPureIR, litVal, missToNaN, numberCarrierIR, payloadOp, storedElement, temp, tempI32, tempI64, toNumF64, toStrI64, typed, withTemp } from '../../ir.js'
+import { asF64, asI32, asNumber, block64, coerceAtomsToNum, coerceNullishToNum, emitNum, f64rem, isGlobal, isLit, isPureIR, litVal, missToNaN, numberCarrierIR, payloadOp, storedElement, temp, tempI32, tempI64, toNumF64, toStrI64, typed, withTemp } from '../../ir.js'
 import { MUTATE_OPS, isReassigned, walkAst, literalNumber } from '../../ast.js'
-import { censusMaybeUndefinedKind, hasAmbiguousBoolMerge, isPresentNumber, isPresentString, numericDenied, valTypeOf, stringMayMiss } from '../../kind.js'
+import { censusMaybeUndefinedKind, isPresentNumber, isPresentString, numericDenied, valTypeOf, stringMayMiss } from '../../kind.js'
 import { VAL, mayBeUndefined, repOf } from '../../reps.js'
 import { STRINGISH_KINDS, mayConvert } from '../../kind-traits.js'
 import { intExprRange, negRangeFitsI32, forCounterRange, cancelledIntExpr, constNumExpr, intLiteralValue } from '../../static.js'
@@ -187,9 +187,9 @@ const findCounterRanges = (body, m) => {
     }
   } })
 }
-import { argIR, storedValue } from '../../bridge.js'
+import { storedValue } from '../../bridge.js'
 import { bigIntBinary, bigIntDivIR, bigIntUnary, objectMayPrimitiveMethod } from './bigint.js'
-import { emit, emitBoolStr, tryConcatChain } from './dispatch.js'
+import { emit, emitBoolStr, emitOperand, tryConcatChain } from './dispatch.js'
 import {
   addBoundedFaithful, addFitsI32, addLiteralFitsI32, addRangeFitsI32, mulBoundedFaithful, mulFitsI32, mulRangeFitsI32, subLiteralFitsI32, subRangeFitsI32,
 } from './i32-bounds.js'
@@ -205,7 +205,7 @@ const peelI32 = (v) =>
       ? (Array.isArray(v[1]) ? typed(v[1], 'i32') : v[1])
       : null
 // The i32 whose signed reading is the value: no uint32 word, flagged or behind its widening.
-const signedWord = (v) => v.unsigned || Array.isArray(v) && v[0] === 'f64.convert_i32_u' ? null : peelI32(v)
+export const signedWord = (v) => v.unsigned || Array.isArray(v) && v[0] === 'f64.convert_i32_u' ? null : peelI32(v)
 
 // A source-inlined uint32 result may retain f64 storage. Its settled all-writes
 // fact still proves an exact unsigned word, provided the read is present.
@@ -293,7 +293,7 @@ export const stripCanon = (v) => {
 const emitNeg = (a) => {
   const big = bigIntUnary(a, x => payloadOp('sub', ['i64.const', 0], x), x => ['f64.neg', x])
   if (big) return big
-  const v = emit(a)
+  const v = emitOperand(a)
   // `.unsigned` carries its uint32 value as a signed i32 bit pattern (litVal/i32.sub
   // both read that raw pattern), so negating either fast path directly negates the
   // WRONG number for any magnitude ≥ 2^31 (e.g. `-h` on a `(…) >>> 0` accumulator
@@ -417,10 +417,9 @@ const stringOrNumericPrimitive = (node) => {
 
 // A side of known kind beside one of open kind enters the runtime's `+` as it is, a Number with its
 // NaN normalized: the concatenation and the helper read a box off the bits, and the sum, a value
-// of open kind, is stored as it comes (kind/payload.js). A choice of a Boolean and a Number, typed the Number
-// its Boolean converts to, is no side of known kind: a text it joins shows which it is.
+// of open kind, is stored as it comes (kind/payload.js).
 const knownSide = (vt, n) => asF64(vt === VAL.NUMBER ? numberCarrierIR(n, emit(n)) : emit(n))
-const openSide = (vt, n) => vt == null || vt === VAL.BOOL || hasAmbiguousBoolMerge(n)
+const openSide = (vt) => vt == null || vt === VAL.BOOL
 
 // Unknown addition shares one coercion path. The numeric guard keeps ordinary
 // numbers inline; the helper owns ToPrimitive, string precedence and BigInts.
@@ -526,7 +525,7 @@ export const arithmeticOps = {
       // inherited tag, a Date its time.
       // A BOOL operand renders "true"/"false" rather than its 0/1 carrier.
       const strOperand = (vt, n) => vt === VAL.OBJECT || STRINGISH_KINDS.has(vt) ? typed(['f64.reinterpret_i64', toStrI64(n, emit(n))], 'f64')
-        : vt === VAL.BOOL ? emitBoolStr(n) : hasAmbiguousBoolMerge(n) ? storedValue(n) : knownSide(vt, n)
+        : vt === VAL.BOOL ? emitBoolStr(n) : knownSide(vt, n)
       // Coercion-free sides are already strings: a known STRING is raw; OBJECT/BOOL
       // were stringified by `strOperand`. An unknown side still needs ToString, but
       // we can apply it *once* (explicit `__to_str` via `strI64`) and join with
@@ -542,7 +541,7 @@ export const arithmeticOps = {
       // falsify there).
       const coercionFree = (vt, isStr) => isStr || vt === VAL.OBJECT || vt === VAL.BOOL || STRINGISH_KINDS.has(vt)
       const cfA = coercionFree(vtA, strA), cfB = coercionFree(vtB, strB)
-      const strI64 = (n) => typed(['f64.reinterpret_i64', toStrI64(n, argIR(n))], 'f64')
+      const strI64 = (n) => typed(['f64.reinterpret_i64', toStrI64(n, emit(n))], 'f64')
       // (a build's append where the local read is the string itself, no conversion's result)
       const join = selfAccum && strA ? ctx.abi.string.ops.append : ctx.abi.string.ops.concatRaw
       if (cfA && cfB) return typed(join(strOperand(vtA, a), strOperand(vtB, b), ctx), 'f64')
@@ -573,30 +572,22 @@ export const arithmeticOps = {
     }
     // Numbers, booleans and missing values on both sides, one of them mixed:
     // the sum is numeric, each mixed side its own number (true 1, false and
-    // null 0, undefined NaN) behind the self-compare every real number passes.
-    if ((vtA == null || vtB == null) && (vtA === VAL.NUMBER || vtA == null && numericPrimitive(a)) &&
-        (vtB === VAL.NUMBER || vtB == null && numericPrimitive(b))) {
-      const side = (vt, n) => {
-        if (vt === VAL.NUMBER) return toNumF64(n, emit(n))
-        const t = temp('add')
-        return typed(['block', ['result', 'f64'], ['local.set', `$${t}`, asF64(emit(n))], coerceAtomsToNum(['local.get', `$${t}`])], 'f64')
-      }
-      const x = side(vtA, a)
-      return typed(['f64.add', x, side(vtB, b)], 'f64')
-    }
+    // null 0, undefined NaN).
+    const numeric = (vtA == null || vtB == null) && (vtA === VAL.NUMBER || vtA == null && numericPrimitive(a)) &&
+      (vtB === VAL.NUMBER || vtB == null && numericPrimitive(b))
     // Runtime string dispatch when at least one side could be a string. When one side has
     // a known non-STRING vtype, skip its `__is_str_key` (statically false). Common in
     // chained additions `s + a*b + c.d` — left grows as `+` (=NUMBER), only the new right
     // operand needs the runtime check.
     // A side that may join as text takes the string module, then the runtime dispatch.
-    if ((vtA == null && mayJoin(a)) || (vtB == null && mayJoin(b))) ctx.module.include('string')
-    if ((vtA == null || vtB == null) && ctx.core.stdlib['__str_concat_fresh']) {
+    if (!numeric && (vtA == null && mayJoin(a) || vtB == null && mayJoin(b))) ctx.module.include('string')
+    if (!numeric && (vtA == null || vtB == null) && ctx.core.stdlib['__str_concat_fresh']) {
       const tA = temp('add'), tB = temp('add')
       inc('__is_str_key')
       // A known BOOL side enters as its atom: concat renders "true", the
       // numeric arm converts it, and neither sees a raw 0/1 carrier.
-      const eA = openSide(vtA, a) ? storedValue(a) : null
-      const eB = openSide(vtB, b) ? storedValue(b) : null
+      const eA = openSide(vtA) ? storedValue(a) : null
+      const eB = openSide(vtB) ? storedValue(b) : null
       // A number literal beside the side tested (`x + 1`, `0.5 + x`) joins the
       // string that side is as its digits, its ToString taken at compile time:
       // the concatenation converts nothing at run time.
@@ -615,7 +606,7 @@ export const arithmeticOps = {
       // keeps floatbeat kernels at their box-free ratchet counts).
       // A numeric shape names the kind of a value that is there: an operand the
       // summary lets be missing keeps the guard, and takes the runtime `+` when it is.
-      const numCheck = (t, e, node) => !e || (isNumArm(e, node) && !mayBeMissing(node) && !hasAmbiguousBoolMerge(node)) ? null : ['f64.eq', ['local.get', `$${t}`], ['local.get', `$${t}`]]
+      const numCheck = (t, e, node) => !e || (isNumArm(e, node) && !mayBeMissing(node)) ? null : ['f64.eq', ['local.get', `$${t}`], ['local.get', `$${t}`]]
       const cA = numCheck(tA, eA, a), cB = numCheck(tB, eB, b)
       // A side of known kind enters raw, so the concatenation renders it as it
       // is; the sum takes its number: a Number binding a missing element may
@@ -637,7 +628,13 @@ export const arithmeticOps = {
       return block64(...steps, pick(cA && cB ? ['i32.and', cA, cB] : cA || cB, fastAdd,
         pick(text, concat, ['call', '$' + slow, ['i64.reinterpret_f64', ['local.get', `$${tA}`]], ['i64.reinterpret_f64', ['local.get', `$${tB}`]]])))
     }
-    const va = emit(a), vb = emit(b), _f = foldConst(va, vb, (a, b) => a + b)
+    const addend = (vt, n) => {
+      const v = emitOperand(n)
+      if (!numeric || vt === VAL.NUMBER || typeof v.number === 'function') return v
+      const t = temp('add')
+      return asNumber(typed(['block', ['result', 'f64'], ['local.set', `$${t}`, asF64(v)], coerceAtomsToNum(['local.get', `$${t}`])], 'f64'))
+    }
+    const va = addend(vtA, a), vb = addend(vtB, b), _f = foldConst(va, vb, (a, b) => a + b)
     if (_f) return _f
     // Neither side is a string here (string paths handled above), but either may
     // still be null/undefined/pointer — numeric `+` performs ToNumber like `-`/`*`.
@@ -661,7 +658,7 @@ export const arithmeticOps = {
     // (a difference whose names cancel: `2 * q - 2 * (q - 1)`, a lagging copy of a counter's)
     const cancelled = cancelledIntExpr(['-', a, b], x => ctx.func.locals?.get(x) === 'i32' && valTypeOf(x) === VAL.NUMBER && !mayBeUndefined(x))
     if (cancelled != null) return emitNum(cancelled)
-    const va = emit(a), vb = emit(b), _f = foldConst(va, vb, (a, b) => a - b)
+    const va = emitOperand(a), vb = emitOperand(b), _f = foldConst(va, vb, (a, b) => a - b)
     if (_f) return _f
     // `x - 0` is x; `x - -0` is x for an integer x alone (a float -0 gives +0, as `+` above)
     if (isLit(vb) && (Object.is(litVal(vb), 0) || litVal(vb) === 0 && isI32Num(va))) return toNumF64(a, va)
@@ -681,7 +678,7 @@ export const arithmeticOps = {
   '*': (a, b) => {
     const big = bigIntBinary('*', a, b, (x, y) => payloadOp('mul', x, y), (x, y) => ['f64.mul', x, y])
     if (big) return big
-    const va = emit(a), vb = emit(b), _f = foldConst(va, vb, (a, b) => a * b)
+    const va = emitOperand(a), vb = emitOperand(b), _f = foldConst(va, vb, (a, b) => a * b)
     if (_f) return _f
     if (isLit(vb) && litVal(vb) === 1) return toNumF64(a, va)
     if (isLit(va) && litVal(va) === 1) return toNumF64(b, vb)
@@ -708,7 +705,7 @@ export const arithmeticOps = {
   '/': (a, b) => {
     const big = bigIntBinary('/', a, b, (x, y) => bigIntDivIR('/', x, y), (x, y) => ['f64.div', x, y])
     if (big) return big
-    const va = emit(a), vb = emit(b), _f = foldConst(va, vb, (a, b) => a / b, b => b !== 0)
+    const va = emitOperand(a), vb = emitOperand(b), _f = foldConst(va, vb, (a, b) => a / b, b => b !== 0)
     if (_f) return _f
     if (isLit(vb) && litVal(vb) === 1) return toNumF64(a, va)
     // Division by an exact power of two is a BIT-EXACT multiply by its
@@ -732,7 +729,7 @@ export const arithmeticOps = {
   '%': (a, b) => {
     const big = bigIntBinary('%', a, b, (x, y) => bigIntDivIR('%', x, y), f64rem)
     if (big) return big
-    const range = intExprRange(a), va = emit(a), divisorRange = intExprRange(b), vb = emit(b)
+    const range = intExprRange(a), va = emitOperand(a), divisorRange = intExprRange(b), vb = emitOperand(b)
     const _f = foldConst(va, vb, (a, b) => a % b, b => b !== 0)
     if (_f) return _f
     // ES remainder by zero is NaN; only the f64 path yields that (a - trunc(a/0)*0).

@@ -10,10 +10,10 @@
  * @module compile/emit/method-presence
  */
 import { DATA_VIEW_FLAG, LAYOUT } from '../../../layout.js'
-import { emit, emitIdentitySafe, emitVoid, storedValue, toBool } from '../../bridge.js'
+import { emit, emitVoid, storedValue, toBool } from '../../bridge.js'
 import { PTR, ctx, inc } from '../../ctx.js'
 import { asF64, asI64, boxedPtrTypeEq, cloneIR, isNullish, isNumberIR, isUndef, mkPtrIR, nullableBoolBoxIR, resolveValType, taggedBigint, temp, throwTypeErrorIR, truthyIR, typed, undefExpr } from '../../ir.js'
-import { hasAmbiguousBoolMerge, valTypeOf } from '../../kind.js'
+import { valTypeOf } from '../../kind.js'
 import { VAL, lookupValType } from '../../reps.js'
 import { alwaysHasMethod, anyMethod, builtinGetter, builtinMethod, objectMethod, viewMethod } from '../../kind/methods.js'
 import { staticPropertyKey } from '../../static.js'
@@ -142,7 +142,7 @@ export function inherits(recv, name) {
   return test && typed(test, 'i32')
 }
 
-/** The operand of `typeof` in a carrier that says its kind: a Boolean is its atom, beside a Number or a missing value
- *  too, a BigInt its box, and a method reads as a function's box, tested and never called. */
+/** The operand of `typeof` in a carrier that says its kind: a Boolean is its atom, beside a missing value too, a BigInt
+ *  its box, and a method reads as a function's box, tested and never called. */
 export const typeofOperand = (e) => methodTest(e, () => mkPtrIR(PTR.CLOSURE, 0, 0), (v) => v, 'f64') ??
-  (hasAmbiguousBoolMerge(e) ? emitIdentitySafe(e) : resolveValType(e, valTypeOf, lookupValType) === VAL.BOOL ? nullableBoolBoxIR(emit(e)) : taggedBigint(emit(e)))
+  (resolveValType(e, valTypeOf, lookupValType) === VAL.BOOL ? nullableBoolBoxIR(emit(e)) : taggedBigint(emit(e)))

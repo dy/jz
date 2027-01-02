@@ -10,11 +10,11 @@ import {
 } from '../../ir.js'
 import { ASSIGN_OPS, REFS_THROUGH_ARROWS, blockList, refsName } from '../../ast.js'
 import { K, bitOf, tagOf, tagsOf } from '../../summary/kind.js'
-import { hasAmbiguousBoolMerge, isPresentNumber, valTypeOf } from '../../kind.js'
+import { isPresentNumber, valTypeOf } from '../../kind.js'
 import { VAL } from '../../reps.js'
 import { isTerminator } from '../../type.js'
 import { withFinallyStack, withTryState } from '../flow-state.js'
-import { bindTuple, emit, emitBlockBody, emitDecl, emitIdentitySafe, emitVoid, markDropped, toBool } from './dispatch.js'
+import { bindTuple, emit, emitBlockBody, emitDecl, emitVoid, markDropped, toBool } from './dispatch.js'
 import { storedValue, storedValueNarrow } from '../../bridge.js'
 import { numericArrayExpr } from '../numeric-arrays.js'
 import { runsImplicitly, storeMayReject } from '../../evaluation-effects.js'
@@ -38,15 +38,12 @@ export function emitResult(expr) {
   if (pk == null && ty === 'i32' && val === VAL.BOOL) return toBool(expr)
   const tagged = pk == null && ty === 'f64'
   const boxes = tagged && (ctx.func.boxedResult || val !== VAL.BOOL)
-  // a Boolean beside a number is boxed where its arm is emitted: joined, it is a number
-  const mixed = boxes && hasAmbiguousBoolMerge(expr)
-  let ir = mixed ? emitIdentitySafe(expr) : emit(expr)
+  let ir = emit(expr)
   // (a BigInt in its bits where the function answers nothing else, as its contract tells its callers)
   ir = ctx.func.bitsResult ? bitsOf(ir) : taggedBigint(ir)
   if (tagged && val === VAL.BOOL && ctx.func.valResultMayBeUndefined) ir = boolIdentityIR(expr, ir)
   if (tagged && (ctx.func.boxedResult || val !== VAL.NUMBER || ctx.func.valResultMayBeUndefined)) ir = numberCarrierIR(expr, ir)
   if (pk != null) return asPtrOffset(ir, pk)
-  if (mixed) return ir
   return boxes ? carrierF64Narrow(expr, ir, 'return') : asParamType(ir, ty)
 }
 
@@ -264,9 +261,8 @@ export const statementOps = {
     // plain 0.0/1.0 float — bit-identical to a genuinely thrown 0/1 number —
     // so `catch (e) { e === true }` reads false and `typeof e` reads
     // 'number', both wrong per ES 12.13 (audit-#12, BOOL_CARRIER family).
-    // storedValue also correctly boxes an AMBIGUOUS BOOL∪NUMBER throw
-    // (`throw cond && 1`) via emitIdentitySafe, and leaves every other kind
-    // (number/string/object/BigInt) byte-identical to the old asF64(emit()).
+    // storedValue leaves every other kind (number/string/object/BigInt)
+    // byte-identical to the old asF64(emit()).
     return typed(['block',
       ['local.set', `$${thrown}`, storedValue(expr)],
       ['global.set', '$__jz_last_err_bits', ['i64.reinterpret_f64', ['local.get', `$${thrown}`]]],

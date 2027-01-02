@@ -79,7 +79,7 @@ const CASES = ['mat4', 'fft', 'biquad', 'sort', 'crc32', 'mandelbrot']
 // path — this is the ring-ratchet precedent, not a silent loosening). The
 // 0.99 strict-win era (0.965–0.973, "WARM CAP ATTAINED 2026-07-28") predates
 // ~90 commits of correctness machinery: the BOOL-merge carrier invariant
-// (hasAmbiguousBoolMerge at 50+ emission sites), the dict campaign's
+// (a predicate asked at 50+ emission sites, gone since), the dict campaign's
 // census/classification passes, the error-code registry, member-desugar. The
 // warm-margin hunt (ledger 2026-08-01) profiled the cost (str_hash +174%,
 // map_hash/dyn_get newly top-tier — the compiler's own Map probes hash-priced

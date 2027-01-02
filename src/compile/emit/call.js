@@ -16,14 +16,14 @@ import { LAYOUT, OPTF, PTR, ctx, err, inc, emitArity, setLinkDemand } from '../.
 import {
   MAX_CLOSURE_ARITY, allocPtr, asF64, freshId, isBoundName, isNumericIR, reconstructArgsWithSpreads, temp, tempI32, typed, undefExpr, lenWord, capWord,
 } from '../../ir.js'
-import { censusMaybeUndefined, hasAmbiguousBoolMerge, valTypeOf } from '../../kind.js'
+import { censusMaybeUndefined, valTypeOf } from '../../kind.js'
 import { VAL } from '../../reps.js'
 import { K, core, tagOf, hasTag, isNullable } from '../../summary/index.js'
 import { findFreeVars } from '../analyze.js'
 import { plannedTypedStorageCtor } from '../typed-storage-plan.js'
 import { attachSigMeta, buildArrayWithSpreads, builtinArity, callMaybeHost, emitNonCallable, materializeMulti, materializeMultiIR, mayBeHostFn, parseCallArgs, withSurplusArgs } from './call-args.js'
 import { INTRINSIC_VARIADIC } from '../../builtin-signatures.js'
-import { TYPED_HI_MASK, argIR, coerceArg, emit, emitReference, emitCallArgs, emitVoid } from './dispatch.js'
+import { TYPED_HI_MASK, coerceArg, emit, emitReference, emitCallArgs, emitVoid } from './dispatch.js'
 import { emitMethodCall, handsPrimitives } from './method-dispatch.js'
 import { isHeldMethod } from '../../function.js'
 
@@ -35,8 +35,8 @@ const isUserFunc = name => !!ctx.funcs.map.get(name)?.body
 /** An argument a closure's body may take for a Number that is there (the parameter lattices
  *  below): its kind is a Number's, and the summary does not hold it a Number or nothing. A read
  *  that may miss (an element past the end, a hole, a key a Map lacks) has its elements' kind and
- *  is undefined where it misses; a choice of a Boolean and a Number hands on the Boolean (argIR). */
-const numericArg = (arg) => valTypeOf(arg) === VAL.NUMBER && !hasAmbiguousBoolMerge(arg) && !isNullable(ctx.summary?.at(ctx.func.current).kindOfExpr(arg) ?? 0)
+ *  is undefined where it misses. */
+const numericArg = (arg) => valTypeOf(arg) === VAL.NUMBER && !isNullable(ctx.summary?.at(ctx.func.current).kindOfExpr(arg) ?? 0)
 
 // Whether a function may grow the array its parameter `k` holds: a push, unshift or
 // splice of the name, a store to its length or to an element, or the name passed where a
@@ -118,7 +118,7 @@ function emitSpeculativeCall(callee, spec, argNodes, func) {
   const seq = [], slots = []
   for (let k = 0; k < params.length; k++) {
     if (k < argNodes.length) {
-      const ir = coerceArg(argIR(argNodes[k]), params[k], argNodes[k], func)
+      const ir = coerceArg(emit(argNodes[k]), params[k], argNodes[k], func)
       // Temp width follows the PARAM's ABI (coerceArg's contract), not the IR
       // tag — pointer-ABI coercions (`__ptr_offset`) come back untagged i32.
       const pt = params[k].ptrKind != null || params[k].type === 'i32' ? 'i32' : 'f64'
@@ -297,7 +297,7 @@ function emitDirectFunctionCall(callee, parsed, callArgs) {
   // Multi-value return: materialize as heap array (caller expects single pointer).
   if (func?.sig.results.length > 1) return materializeMulti(callNode(callee, ...commaList(callArgs)))
   const args = func ? emitCallArgs(parsed.normal, func.sig.params, func)
-                    : parsed.normal.map(a => coerceArg(argIR(a), undefined, a))
+                    : parsed.normal.map(a => coerceArg(emit(a), undefined, a))
   // attachSigMeta also handles the unsigned-uint32 flag (every tail was `>>>`),
   // so consumer's asF64 uses `f64.convert_i32_u` instead of `_s` ([0, 2^32) range).
   const rt = func?.sig.results[0] || 'f64'
@@ -354,8 +354,7 @@ function tryDirectClosureCall(callee, parsed) {
   // Slots are untyped boxed-value positions: a BOOL arg crosses as its atom box
   // (the paramTypes numeric lattice above already poisons on non-NUMBER args, so
   // the body never assumes raw numerics for these slots). Each argument takes the
-  // closure ABI's edge as call_indirect's does (ctx.closure.argIR): an ambiguous
-  // BOOL merge its identity, a BigInt the body reads tagged its box.
+  // closure ABI's edge as call_indirect's does (ctx.closure.argIR): a BigInt the body reads tagged its box.
   const slots = parsed.normal.map(a => ctx.closure.argIR(a))
   while (slots.length < W) slots.push(undefExpr())
   return typed(['call', `$${bodyName}`,

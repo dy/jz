@@ -24,8 +24,8 @@
  * # Families (src/compile/emit/*.js)
  *   - shared.js          — cross-family helpers (Arithmetic + Bitwise + Logical + dispatch)
  *   - i32-bounds.js       — i32-overflow-safety proofs + the loop-guard-hull channel
- *   - dispatch.js         — the SCC-forced core: emit, emitDecl, toBool, emitIdentitySafe,
- *                           emitVoid, emitBlockBody, and everything only they call
+ *   - dispatch.js         — the SCC-forced core: emit, emitDecl, toBool, emitVoid,
+ *                           emitBlockBody, and everything only they call
  *   - bigint.js           — a BigInt among an operator's operands
  *   - call-args.js        — spread/argument marshalling for calls
  *   - method-dispatch.js  — the 12-strategy obj.method(args) dispatch chain
@@ -44,15 +44,15 @@
  * @module emit
  */
 
-import { emit, emitReference, emitVoid, toBool, emitIdentitySafe, emitBoolStr, emitIndex } from './emit/dispatch.js'
+import { emit, emitReference, emitVoid, toBool, emitBoolStr, emitIndex } from './emit/dispatch.js'
 import { buildArrayWithSpreads } from './emit/call-args.js'
 import { numericType, sumType } from './emit/bigint.js'
 
-export { emit, emitReference, toBool, emitIdentitySafe, emitVoid, emitBlockBody, emitBoolStr, emitIndex, resolveClosureTableParamLattice, bindingStore } from './emit/dispatch.js'
+export { emit, emitReference, toBool, emitVoid, emitBlockBody, emitBoolStr, emitIndex, resolveClosureTableParamLattice, bindingStore } from './emit/dispatch.js'
 export { buildArrayWithSpreads } from './emit/call-args.js'
 export { emitter } from './emit/index.js'
 
 // Both compiler hosts bind the same bridge after module initialization.
 export function emissionHooks() {
-  return { emit, emitReference, emitVoid, toBool, bool: emitBoolStr, idx: emitIndex, spread: buildArrayWithSpreads, emitIdentitySafe, numericType, sumType }
+  return { emit, emitReference, emitVoid, toBool, bool: emitBoolStr, idx: emitIndex, spread: buildArrayWithSpreads, numericType, sumType }
 }

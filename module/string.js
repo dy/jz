@@ -24,8 +24,8 @@
 import print from 'watr/print'
 import { isUndefinedLiteral, T } from '../src/ast.js'
 import { typed, wideBig, asF64, asI32Sat, asI64, asPtrOffset, isLit, toInt32, NULL_NAN, UNDEF_NAN, FALSE_NAN, TRUE_NAN, mkPtrIR, temp, tempI32, walk, toNumF64, toStrI64, fromI64, numberNanIR, ptrTypeEq } from '../src/ir.js'
-import { emit, argIR, storedValue, positionArgs, withIgnoredArgs, bool, method, deps, general, wat, bind } from '../src/bridge.js'
-import { valTypeOf, hasAmbiguousBoolMerge, censusMaybeUndefined, isPresentString } from '../src/kind.js'
+import { emit, storedValue, positionArgs, withIgnoredArgs, bool, method, deps, general, wat, bind } from '../src/bridge.js'
+import { valTypeOf, censusMaybeUndefined, isPresentString } from '../src/kind.js'
 import { intExprRange } from '../src/static.js'
 import { wholeKey } from '../src/type.js'
 import { hasEffect } from '../src/evaluation-effects.js'
@@ -1998,7 +1998,7 @@ export default (ctx) => {
 
   // String operands share the interpolation conversion: preserve mixed-value
   // identities, with no runtime conversion for proven strings.
-  const partStrI64 = (p, v) => toStrI64(p, v ?? argIR(p))
+  const partStrI64 = (p, v) => toStrI64(p, v ?? emit(p))
   const searchArg = (search) => partStrI64(search ?? [, undefined])
 
   bind('.string:indexOf', (str, search, from) => {
@@ -2187,7 +2187,7 @@ export default (ctx) => {
       ['local.set', `$${l}`, storedValue(len ?? [, undefined])],
       ['local.set', `$${p}`, storedValue(pad ?? [, undefined])],
       ['local.set', `$${n}`, asI32Sat(toNumF64(
-        valTypeOf(len) === VAL.NUMBER && !hasAmbiguousBoolMerge(len) ? len : l, get(l)))],
+        valTypeOf(len) === VAL.NUMBER ? len : l, get(l)))],
       ['if', ['result', 'f64'],
         ['i32.le_s', ['local.get', `$${n}`], ['call', '$__str_length', asI64(get(s))]],
         ['then', get(s)],
@@ -2235,11 +2235,7 @@ export default (ctx) => {
     for (let i = 0; i < parts.length; i++) {
       if (lits[i] != null) { litTotal += lits[i].length; continue }
       const vt = valTypeOf(parts[i])
-      // argIR (not emit): an ambiguous BOOL∪NUMBER merge (.work/archive/todo.md
-      // §deletion-sweep) must come back f64-typed (emitIdentitySafe) so the i32-
-      // PROVEN fast-path check below structurally can't fire on it — that
-      // check is an IR-shape test, so this alone fixes it, no extra guard.
-      const v = vt === VAL.BOOL ? null : argIR(parts[i])
+      const v = vt === VAL.BOOL ? null : emit(parts[i])
       // i32-PROVEN part (exactly toStrI64's __i32_to_str class): keep the raw value,
       // not a temp string — __ilen joins the total and __itoa_sn renders the digits
       // directly at dst in that width. Drops the per-number __i32_to_str
@@ -2347,7 +2343,7 @@ export default (ctx) => {
   })
 
   // (a Number that is there goes to the Number formatter: ir/coerce.js toStrI64)
-  const stringOf = (value) => fromI64(toStrI64(value, argIR(value)))
+  const stringOf = (value) => fromI64(toStrI64(value, emit(value)))
   // `String(symbol)` is its descriptive string, where ToString throws (ECMA-262 22.1.1.1 step 2a).
   bind('String', (value) => value === undefined ? emit(['str', ''])
     : symbolFork(value, stringOf) ?? stringOf(value))

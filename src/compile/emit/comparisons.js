@@ -12,14 +12,14 @@ import { mayHoldHostValue } from '../func-exports.js'
 import {
   asF64, asI32, asI64, carrierF64, cloneIR, emitNum, freshId, isBoolAtom, isLit, isLiteralStr, isMissing, isNull, isNullish, isPresentBigint, isPureIR, isUndef, litVal, forkBigint, holdBigint, payloadEq, wideBig, wideCall, nullableBoolBoxIR, numberNanIR, ptrTypeEq, boxedPtrTypeEq, readI64, resolveValType, taggedBigint, temp, tempI32, tempI64, throwTypeErrorIR, toNumF64, truthyIR, typed,
 } from '../../ir.js'
-import { hasAmbiguousBoolMerge, valTypeOf } from '../../kind.js'
+import { neverMissing, valTypeOf } from '../../kind.js'
 import { K, NUMBER, bitOf, core, hasTag, isNullable, tagOf, tagsOf } from '../../summary/kind.js'
 import { VAL, lookupValType, intCertainOf } from '../../reps.js'
 import { foldIntCompare } from '../../ir/numeric.js'
 import { nonNegIntLiteral, intExprRange } from '../../static.js'
 import { exprType } from '../../type.js'
 import { mayBeBigint, numLiteralNode } from './bigint.js'
-import { emit, emitIdentitySafeArms } from './dispatch.js'
+import { emit, emitOperand } from './dispatch.js'
 import { numberOrMissing } from './arithmetic.js'
 import { emitInstanceof } from './instanceof.js'
 import { methodTest, typeofOperand } from './method-presence.js'
@@ -73,15 +73,7 @@ function emitTypeofCmp(a, b, cmpOp) {
   else return null
   if (typeof code !== 'number') return null
 
-  const t = temp()
-  // Ambiguous BOOL-merge operand (.work/archive/todo.md §deletion-sweep): the
-  // collapsed NUMBER kind is unsound for typeof, which must tell a genuine
-  // number apart from a coerced-to-0/1 boolean — emitIdentitySafe re-emits
-  // the merge with its own BOOL arm boxed to its atom, so the dynamic bit
-  // checks below (and the general typeof dispatch, module/core.js $__typeof)
-  // read the correct per-branch representation instead of a raw collapsed bit.
-  const ambiguous = hasAmbiguousBoolMerge(typeofExpr)
-  const vt = typeofKind(typeofExpr)
+  const t = temp(), vt = typeofKind(typeofExpr)
   const va = asF64(vt === VAL.BIGINT ? emit(typeofExpr) : typeofOperand(typeofExpr))
   const eq = cmpOp === 'eq'
   // Trailing eqz-wrapper for atomic checks: `check` if eq, `!check` if ne.
@@ -89,8 +81,6 @@ function emitTypeofCmp(a, b, cmpOp) {
   // Full box-prefix/tag test, shared by every pointer-valued typeof branch.
   const isPtrKind = kind => wrap(boxedPtrTypeEq(va, kind))
   // Static fold for known-VAL operands of "boolean"/"bigint" — saves a runtime branch.
-  // Never trusted for an ambiguous merge: its collapsed NUMBER kind is exactly
-  // the unsound fact this whole design routes around.
   // Effect-preserving constant fold (re-audit P0, twin of effectFoldSeq below):
   // JS evaluates the typeof operand before comparing, so a statically-decided
   // fold must still run that evaluation once. `va` is ALREADY emitted above —
@@ -104,7 +94,7 @@ function emitTypeofCmp(a, b, cmpOp) {
   // matching one. Keep the already-emitted operand's effects in every fold.
   // (a read the emitter proved present is a Number where the summary's kind joins
   // its miss: a loop's version inside the bounds; its NaN may spell any bits)
-  if (!ambiguous && (va.presentNumRead || ctx.summary?.at(ctx.func.current).kindOfExpr(typeofExpr) === NUMBER))
+  if (va.presentNumRead || ctx.summary?.at(ctx.func.current).kindOfExpr(typeofExpr) === NUMBER)
     return foldConst((code === TYPEOF.number) === eq ? 1 : 0)
   if (vt === VAL.BOOL || vt === VAL.BIGINT) {
     const typeCode = vt === VAL.BOOL ? TYPEOF.boolean : TYPEOF.bigint
@@ -374,12 +364,10 @@ const STRICT_PRIM = new Set([VAL.NUMBER, VAL.BOOL, VAL.STRING, VAL.BIGINT])
 // Its carrier (the atom or the sentinel) keeps the identity for `===`; loose
 // `==` converts the present boolean and rejects the nullish (looseNumberEq).
 const boolOrNullish = (n) => resolveValType(n, valTypeOf, lookupValType) === VAL.BOOL && nullableOperand(n)
-// The kind equality may hold `n` to: strictly, none where it is a choice of a Boolean beside a Number, typed the
-// Number its Boolean converts to, which `===` does not.
-const equalityKind = (n, strict) => boolOrNullish(n) || strict && hasAmbiguousBoolMerge(n) ? null : resolveValType(n, valTypeOf, lookupValType)
-// `n` as strict equality reads it, a Boolean apart from the Number 0 or 1 of its raw bits: in a choice that holds one, or
-// beside a missing value, it is its atom.
-const identityOf = (n) => mayCarryRawBool(n) ? emitIdentitySafeArms(n) : boolOrNullish(n) ? nullableBoolBoxIR(emit(n)) : emit(n)
+// The kind equality may hold `n` to.
+const equalityKind = (n) => boolOrNullish(n) ? null : resolveValType(n, valTypeOf, lookupValType)
+// `n` as strict equality reads it, a Boolean apart from the Number 0 or 1 of its raw bits: beside a missing value it is its atom.
+const identityOf = (n) => boolOrNullish(n) ? nullableBoolBoxIR(emit(n)) : emit(n)
 
 // Equality with a BigInt on at least one side, by the operands' types; null where neither is one. Two BigInts compare their
 // bits, and one that is missing equals what is missing alone. Beside a partner of another kind, loosely (IsLooselyEqual
@@ -554,11 +542,15 @@ function emitLooseEq(a, b, negate, strict) {
   if (isNullishLit(b)) return nullishOf(a)
   // typeof x == 'string' → compile-time type check (prepare rewrites string to type code)
   const tc = emitTypeofCmp(a, b, eqOp); if (tc) return tc
-  const va = strict ? identityOf(a) : emit(a), vb = strict ? identityOf(b) : emit(b)
+  // (loosely a choice of a truth value and a number is the Number of either, where it is there: IsLooselyEqual steps 9 and 10)
+  const side = (n) => {
+    const v = strict ? identityOf(n) : emit(n), numeric = !strict && typeof v.number === 'function' && neverMissing(n)
+    return { v: numeric ? v.number() : v, kind: numeric ? VAL.NUMBER : equalityKind(n) }
+  }
+  // Keep semantic kinds separate from numeric Boolean coercion.
+  const { v: va, kind: rawA } = side(a), { v: vb, kind: rawB } = side(b)
   const intCmp = foldIntCompare(eqOp, va, vb)
   if (intCmp) return intCmp
-  // Keep semantic kinds separate from numeric Boolean coercion.
-  const rawA = equalityKind(a, strict), rawB = equalityKind(b, strict)
   const vta = numericVal(rawA)
   const vtb = numericVal(rawB)
   const numA = () => rawA === VAL.BOOL ? toNumF64(a, va) : asF64(va)
@@ -790,18 +782,6 @@ function emitLooseEq(a, b, negate, strict) {
   return negate ? typed(['i32.eqz', eq], 'i32') : eq
 }
 
-// Whether `node` is a choice one side of which is a Boolean, whatever the others are (`true || x` of a name nothing kinds):
-// emitted plainly, that side may be a raw 0 or 1.
-function mayCarryRawBool(node) {
-  if (!Array.isArray(node)) return false
-  const op = node[0]
-  if (op === '?:') return valTypeOf(node[2]) === VAL.BOOL || valTypeOf(node[3]) === VAL.BOOL ||
-    mayCarryRawBool(node[2]) || mayCarryRawBool(node[3])
-  if (op === '&&' || op === '||' || op === '??') return valTypeOf(node[1]) === VAL.BOOL || valTypeOf(node[2]) === VAL.BOOL ||
-    mayCarryRawBool(node[1]) || mayCarryRawBool(node[2])
-  return false
-}
-
 function emitStrictEq(a, b, negate) {
   // `typeof x === 'type'` (prepare rewrote the literal to a numeric code) — typeof
   // always yields a string, so strict and loose agree; reuse the loose lowering.
@@ -829,7 +809,7 @@ function emitStrictEq(a, b, negate) {
   if (sa) return strictSentinel(b, sa === 'undef')
   // Known, differing primitive classes can never be strictly equal — but the
   // operands still evaluate, in order (effectFoldSeq).
-  const strictA = equalityKind(a, true), strictB = equalityKind(b, true)
+  const strictA = equalityKind(a), strictB = equalityKind(b)
   if (strictA && strictB && strictA !== strictB && (STRICT_PRIM.has(strictA) || STRICT_PRIM.has(strictB)))
     return effectFoldSeq([a, b], emitNum(negate ? 1 : 0))
   // Both sides statically BOOL: compare TRUTH VALUES, not raw bits — a boolean's
@@ -941,11 +921,11 @@ function textOrder(a, b, va, vb, i32op, f64op) {
 const cmpOp = (i32op, f64op, fn) => (a, b) => {
   // Number/Boolean payload kinds can still carry nullish atoms. Compare
   // their numeric values; ToNumber elides conversion for present carriers.
-  const scalarNum = (n, v) => {
-    const kind = resolveValType(n, valTypeOf, lookupValType)
+  const scalarNum = (n) => {
+    const v = emitOperand(n), kind = resolveValType(n, valTypeOf, lookupValType)
     return v.type === 'f64' && (kind === VAL.NUMBER || kind === VAL.BOOL) ? toNumF64(n, v) : v
   }
-  const va = scalarNum(a, emit(a)), vb = scalarNum(b, emit(b))
+  const va = scalarNum(a), vb = scalarNum(b)
   // Skip the const-fold for `.unsigned` operands: `litVal` is the signed bit pattern
   // (-1, not 4294967295), so folding the order would be wrong. Fall through to the
   // f64 widen path below, which converts each operand by its own signedness.
@@ -954,8 +934,8 @@ const cmpOp = (i32op, f64op, fn) => (a, b) => {
   // (always false), so without this the spec-correct `"a" < "b"` returns 0.
   // Route both-STRING operands through __str_cmp's three-way result, then apply
   // the same i32 sign op as numeric (lt_s/gt_s/le_s/ge_s vs 0).
-  const vta = numericVal(resolveValType(a, valTypeOf, lookupValType))
-  const vtb = numericVal(resolveValType(b, valTypeOf, lookupValType))
+  const kindOfSide = (n, v) => typeof v.number === 'function' ? VAL.NUMBER : numericVal(resolveValType(n, valTypeOf, lookupValType))
+  const vta = kindOfSide(a, va), vtb = kindOfSide(b, vb)
   // Date conversion may run own hooks and return either numeric domain.
   // Keep its number hint in the shared primitive comparator, before selecting
   // a BigInt payload or the timestamp-only fast path.

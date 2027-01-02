@@ -1,5 +1,5 @@
 /**
- * The Tarjan-verified 15-member SCC (emit/emitDecl/liftOptionalChain/toBool/emitIdentitySafe/emitIdentitySafeArms/argIR/emitCallArgs/emitBoolStr/tryConcatChain/tryConcatBufferDecl/tryI32Index + the 2-member emitVoid⇄emitBlockBody SCC) plus every small helper whose only caller lives inside that SCC. emit() dispatches via ctx.core.emit[op], never a direct call into any family module - this is why every other family module can import from here without a back-edge.
+ * The Tarjan-verified SCC (emit/emitDecl/liftOptionalChain/toBool/emitCallArgs/emitBoolStr/tryConcatChain/tryConcatBufferDecl/tryI32Index + the 2-member emitVoid⇄emitBlockBody SCC) plus every small helper whose only caller lives inside that SCC. emit() dispatches via ctx.core.emit[op], never a direct call into any family module - this is why every other family module can import from here without a back-edge.
  *
  * The right operand is asked under what the left proved, as the value form did, so a guard's `x < W
  * && a[x]` indexes in bounds; a loop test's facts merge into the counter's own hull rather than
@@ -18,9 +18,9 @@ import { STR_HCACHE_BIT, HEAP, ARRAY_RAW } from '../../../layout.js'
 import { ASSIGN_OPS, COMPOUND_OPS, JOIN_OPS, MUTATE_OPS, REFS_THROUGH_ARROWS, T, collectAssignedNames, commaList, firstRefs, isBlockBody, isNullishLit, isReassigned, isSpread, lazyWrite, onEveryPath, projectedElementInit, refsName, siteArgs, some, walkAst } from '../../ast.js'
 import { PTR, ctx, err, inc, emitArity, setLinkDemand, here, firstLoc, placeCalls, NOWHERE } from '../../ctx.js'
 import {
-  keyIndex, callWithArgs, bindingCarrierIR, FALSE_NAN, MAX_CLOSURE_ARITY, NULL_NAN, TRUE_NAN, UNDEF_NAN, WASM_OPS, bitsOf, boundValue, holdsBits, taggedBigint, asF64, asI32, asI64, asParamType, asPtrOffset, behind, block64, boolAtom, boolBoxIR, boolIdentityIR, boolTruthIR, carrierF64, numberCarrierIR, emitNum, extractF64Bits, flat, isBoundName, isGlobal, boxedAddr, boxedPtrTypeEq, isLit, isNullish, isPresentBigint, litVal, factsOf, forkBigint, passedOn, rawBigInt, returnsBits, sameFacts, mayYieldUndefOf, mkPtrIR, nullExpr, ptrOffsetIR, readI64, readVar, resolveValType, wideBig, wideLiteral, temp, tempI32, tempI64, toI32, toNumF64, toStrI64, truthyIR, typed, unboxBoolIR, undefExpr, valKindToPtr,
+  keyIndex, callWithArgs, bindingCarrierIR, FALSE_NAN, MAX_CLOSURE_ARITY, NULL_NAN, TRUE_NAN, UNDEF_NAN, WASM_OPS, bitsOf, boundValue, holdsBits, taggedBigint, asF64, asI32, asI64, asParamType, asPtrOffset, behind, block64, boolAtom, boolBoxIR, boolIdentityIR, boolTruthIR, carrierF64, numberCarrierIR, emitNum, extractF64Bits, flat, isBoundName, isGlobal, boxedAddr, boxedPtrTypeEq, isLit, isNullish, isPresentBigint, factsOf, forkBigint, passedOn, rawBigInt, returnsBits, sameFacts, mayYieldUndefOf, mkPtrIR, nullExpr, ptrOffsetIR, readI64, readVar, wideBig, wideLiteral, temp, tempI32, tempI64, toI32, toNumF64, toStrI64, truthyIR, typed, unboxBoolIR, undefExpr, valKindToPtr,
 } from '../../ir.js'
-import { isPresentNumber, isPresentString, hasAmbiguousBoolMerge, valTypeOf, boolTagged, takesRawBool, mixedBoolKind } from '../../kind.js'
+import { isPresentNumber, isPresentString, valTypeOf, boolTagged, takesRawBool, mixedBoolKind } from '../../kind.js'
 import { mayConvert } from '../../kind-traits.js'
 import { VAL, lookupValType, repOf, repOfGlobal, numericStorage, mayBeUndefined, builderCapacity } from '../../reps.js'
 import { constIntExpr, staticArrayElems, staticObjectProps, intExprRange } from '../../static.js'
@@ -36,11 +36,11 @@ import { SITE, allocatesNothing } from '../analyze/frame-effects.js'
 import { TO_PRIMITIVE, primitiveKind, hasEffect } from '../../evaluation-effects.js'
 import { reachOn } from '../../../module/core/reach.js'
 import { builtinGlobalOf, builtinValueMessage } from '../../prepare/state.js'
-import { CMP_SET, belowDivisorRem, boolEagerBody, eagerSelectOK, flowFact, isCanonicalBoolExpr, isCmp, nullableOperand, selectOK, sumOfNames, wrapsOf } from './shared.js'
+import { CMP_SET, belowDivisorRem, boolEagerBody, eagerSelectOK, flowFact, isCanonicalBoolExpr, isCmp, sumOfNames, wrapsOf } from './shared.js'
 import { withInitializerScope } from '../flow-state.js'
 import { K, BOOL as SUMMARY_BOOL, NUMBER, hasTag, isNullable, orAbsent, tagOf as summaryTagOf, tagsOf as summaryTagsOf, bitOf as summaryBitOf, NULL_BITS as SUMMARY_NULL_BITS } from '../../summary/kind.js'
 import { durableArrSnapNode, hasDurableReset, madeByCall } from '../../../module/collection/durable.js'
-import { flatStoredValue, storedValue } from '../../bridge.js'
+import { flatStoredValue } from '../../bridge.js'
 import { noteFieldCacheGuard } from './field-caches.js'
 import { methodRead, passesMethod } from './method-presence.js'
 
@@ -330,6 +330,8 @@ export function kindTruthyIR(node, ir) {
  *  f64 to ask (a negative one spells a NaN): its bits are compared. Any other value by its IR and, where that
  *  alone asks the generic test, by the summary's kind of `node`. */
 export function truthOf(node, ir) {
+  // (a choice of a truth value and a number is as true as its Number: emit/logical.js choiceValue)
+  if (typeof ir?.number === 'function') return truthyIR(ir.number())
   const nonzero = (bits) => typed(['i64.ne', bits, ['i64.const', 0]], 'i32')
   if (isPresentBigint(node)) return nonzero(readI64(node, ir))
   if (ir?.bigintRaw === true || typeof ir?.bigintFork === 'function') return forkBigint(ir, nonzero, truthyIR, 'i32')
@@ -389,17 +391,6 @@ export function toBool(node) {
   return truthOf(node, emit(node))
 }
 
-/** Emit a call argument ONCE, choosing emit vs emitIdentitySafe up front — the
- *  same single-emission discipline as bridge.js's storedValue chokepoint
- *  (research.md §Carrier invariant), inlined here because emit.js IS emit/
- *  emitIdentitySafe's home module (no bridge indirection needed, but no
- *  after-the-fact carrierF64 rescue is possible either: calling coerceArg
- *  with a plain `emit(node)` result and branching on hasAmbiguousBoolMerge
- *  AFTER the fact would emit `node` a SECOND time via emitIdentitySafe for
- *  the ambiguous case — a real side-effecting double-eval for an arg like
- *  `f() > 0 && 1`). Callers pass this instead of a bare `emit(a)`. */
-export const argIR = (node) => hasAmbiguousBoolMerge(node) ? emitIdentitySafe(node) : emit(node)
-
 /** Coerce an emitted arg IR to match a callee param. Param may carry ptrKind (pointer-ABI
  *  i32 offset), else falls back to numeric WASM type coercion.
  *  `node` (the arg's AST, when the caller has it): a Boolean argument crosses
@@ -407,10 +398,7 @@ export const argIR = (node) => hasAmbiguousBoolMerge(node) ? emitIdentitySafe(no
  *  read, but into a parameter that holds Booleans alone (kind.js takesRawBool):
  *  that one's body reads 0 or 1. Number arguments normalize only for generic or
  *  nullable parameters, including an active default's incoming undefined lane.
- *  i32/pointer params retain their representation. `ir` must
- *  already be argIR(node)'s result (or ptrKind-appropriate) — this function
- *  itself never emits, only coerces, so it cannot re-decide emit vs
- *  emitIdentitySafe after the fact (see argIR's comment). */
+ *  i32/pointer params retain their representation. `ir` is `emit(node)`'s: this function never emits, only coerces. */
 export function coerceArg(ir, param, node, func = null) {
   if (param?.ptrKind != null) {
     // PTR.OBJECT never forwards (FORWARDING_MASK — only ARRAY/HASH/SET/MAP
@@ -454,7 +442,7 @@ function padArgs(args, params) {
 /** Emit a node list as call arguments for the given param list: per-param
  *  coercion then arity padding. Used at every direct-call site. */
 export function emitCallArgs(argNodes, params, func) {
-  return padArgs(argNodes.map((a, k) => coerceArg(argIR(a), params[k], a, func)), params)
+  return padArgs(argNodes.map((a, k) => coerceArg(emit(a), params[k], a, func)), params)
 }
 
 /** Fuse `a + b` when it tops a string-concat chain of ≥3 leaves: evaluate
@@ -532,8 +520,8 @@ export function tryConcatChain(a, b, selfAccum, bufTarget) {
   leaves.forEach((n, k) => {
     if (lits[k] != null) { litTotal += lits[k].length; return }
     const vt = valTypeOf(n)
-    // BOOL renders through emitBoolStr(node); every other leaf emits its value once here, a Boolean of a choice as one.
-    const v = vt === VAL.BOOL ? null : argIR(n)
+    // BOOL renders through emitBoolStr(node); every other leaf emits its value once here.
+    const v = vt === VAL.BOOL ? null : emit(n)
     // i32-PROVEN leaf (exactly toStrI64's __i32_to_str class): keep the raw value,
     // not a temp string — __ilen joins the total and __itoa_sn renders the digits
     // directly at the cursor in that width. Drops the per-number __i32_to_str
@@ -695,28 +683,32 @@ export const TYPED_HI_MASK = '0xFFFFFFFF00000000'
 /** The value a store into `name` lands. A binding that holds a Boolean beside
  *  another kind (`let v; if (k) v = true; else v = 1`, `let x = c && 1`)
  *  carries its Booleans as atoms where a read may observe which (kind.js
- *  boolTagged): every store boxes a Boolean, a merge keeps its Boolean arm
- *  boxed (emitIdentitySafe), the storage is the tagged f64
+ *  boolTagged): every store boxes a Boolean, the storage is the tagged f64
  *  (analyze/body-facts.js Pass E), a Boolean store records no flow fact
  *  (setFlowVal), and the reads take the forms a mixed kind takes, a numeric
  *  one converting the atoms (ir/coerce.js toNumF64). A binding every read of
- *  which converts keeps the raw carrier and holds numbers: a value that may
- *  carry an atom (a field, an element, a result) lands as its ToNumber. One of
+ *  which converts holds numbers: a value that may carry an atom (a field, an
+ *  element, a result, a choice) lands as its ToNumber. One of
  *  Booleans alone holds them raw: a copy of a binding that holds a Boolean there
  *  and a number later (`let x = b; … b = i`) lands as the atom's truth. */
 export function boolCarrier(name, node, ir) {
   if (typeof name !== 'string') return ir
-  if (!boolTagged(name)) {
-    const view = ctx.summary?.at(ctx.func.current), kind = view && ir.type === 'f64' ? view.bindingKindOf(name) : 0
-    if (kind === SUMMARY_BOOL) return valTypeOf(node) === VAL.BOOL ? ir : unboxBoolIR(node, ir)
-    return mixedBoolKind(kind) && view.numericDemand(name) && valTypeOf(node) !== VAL.NUMBER ? toNumF64(node, ir) : ir
-  }
-  return valTypeOf(node) === VAL.BOOL ? boolIdentityIR(node, ir) : ir
+  if (boolTagged(name)) return valTypeOf(node) === VAL.BOOL ? boolIdentityIR(node, ir) : ir
+  if (ir.type !== 'f64') return ir
+  if (ctx.summary?.at(ctx.func.current).bindingKindOf(name) === SUMMARY_BOOL) return valTypeOf(node) === VAL.BOOL ? ir : unboxBoolIR(node, ir)
+  return valTypeOf(node) !== VAL.NUMBER && holdsNumbers(name) ? toNumF64(node, ir) : ir
 }
+/** Whether the binding `name`, which is given Booleans beside other values, holds the Number of each. */
+const holdsNumbers = (name) => {
+  const view = ctx.summary?.at(ctx.func.current)
+  return view != null && !boolTagged(name) && mixedBoolKind(view.bindingKindOf(name)) && view.numericDemand(name)
+}
+/** `node` as an operator that converts it takes it: the Number of a choice of a truth value and a number
+ *  (emit/logical.js choiceValue), any other value as it is, for ir/coerce.js toNumF64 to convert. */
+export const emitOperand = (node) => { const v = emit(node); return typeof v.number === 'function' ? v.number() : v }
 /** `node` emitted as the value a store into the binding `name` lands: a BigInt in the form the
  *  binding holds (ir/bigint.js boundValue), a Boolean in its own (boolCarrier). */
-export const bindingStore = (name, node) => boolCarrier(name, node, boundValue(
-  boolTagged(name) && hasAmbiguousBoolMerge(node) ? emitIdentitySafe(node) : emit(node), name))
+export const bindingStore = (name, node) => boolCarrier(name, node, boundValue(emit(node), name))
 
 // An element read `node` the emitter loaded bare as `v` (its index proven inside the array), widened to f64 where
 // the element is narrower: present where the array holds no missing value, as a typed array never does. A checked
@@ -930,8 +922,7 @@ export function emitDecl(...inits) {
         const v = valueOf ? valueOf.get(flatDecl.names[j]) : flatDecl.values[j]
         // research.md §Carrier invariant: a flat/SRoA field local is the same
         // untyped value slot a heap object's schema store is: a proven-BOOL
-        // value boxes to its atom, an ambiguous BOOL∪NUMBER merge re-emits
-        // through emitIdentitySafe, and a BigInt takes the slot's own carrier,
+        // value boxes to its atom, and a BigInt takes the slot's own carrier,
         // raw only where every value the slot holds is a BigInt (bridge.js
         // flatStoredValue, ir/bigint.js flatSlotRaw).
         result.push(['local.set', `$${name}#${j}`, v === undefined ? undefExpr() : flatStoredValue(name, flatDecl.names[j], v)])
@@ -982,11 +973,9 @@ export function emitDecl(...inits) {
     // storage below. A generic argument carrier would box booleans before
     // numeric storage and change the ABI of captured values. Pointer metadata
     // describes the IR node's own storage; a boxed f64 is never an i32 offset.
-    // A tagged Boolean binding (boolTagged): a merge keeps its Boolean arm
-    // boxed (emitIdentitySafe), a Boolean initializer boxes below. A closure
-    // capturing it copies the atom; an untagged one every read of which
+    // A tagged Boolean binding (boolTagged) has a Boolean initializer boxed below.
+    // A closure capturing it copies the atom; an untagged one every read of which
     // converts holds the numeric image, in the closure as well.
-    const tagged = boolTagged(name)
     let val = viewInit
     if (!val) {
       if (Array.isArray(init) && init[0] === '[' && builderCapacity(name) != null)
@@ -997,7 +986,7 @@ export function emitDecl(...inits) {
         // (an arrow that names its own binding reads the closure it runs as, compile/analyze-scans.js)
         ctx.func.arrowBinding = Array.isArray(init) && init[0] === '=>' ? name : null
         // (a value the round hands to a name the loop carries wraps it as the write would: emit/shared.js wrapsOf)
-        val = withInitializerScope(null, wrapsOf(name, init), () => tagged && hasAmbiguousBoolMerge(init) ? emitIdentitySafe(init) : emit(init))
+        val = withInitializerScope(null, wrapsOf(name, init), () => emit(init))
         ctx.func.declInit = null
       }
     }
@@ -1246,10 +1235,11 @@ function setFlowVal(name, vt, expr, value) {
   // instead, in emitBlockBody's own per-statement loop.
   if (ctx.func.flowValBlocked?.has(name)) return
   // A tagged Boolean binding (boolTagged) holds a Boolean as its atom: a flow
-  // fact that the value is a Boolean, or a number where a Boolean merge's
-  // arm may be its atom, would read the atom as a raw number. A store of
+  // fact that the value is a Boolean would read the atom as a raw number. A store of
   // another kind (an array, a number) is that kind until the next.
-  if (boolTagged(name) && (vt === VAL.BOOL || hasAmbiguousBoolMerge(expr))) { ctx.func.localValTypesOverlay?.delete(name); return }
+  if (vt === VAL.BOOL && boolTagged(name)) { ctx.func.localValTypesOverlay.delete(name); return }
+  // (one that holds the Number of whatever it is given: boolCarrier)
+  if (vt == null && holdsNumbers(name)) { ctx.func.localValTypesOverlay.set(name, NUMBER); return }
   const k = value?.checkedNumRead || vt === VAL.NUMBER && mayYieldUndefOf(expr, value) ? orAbsent(NUMBER)
     : value?.presentNumRead || vt === VAL.NUMBER && isPresentNumber(ctx, expr) ? NUMBER : ctx.summary?.at(ctx.func.current).kindOfExpr(expr)
   if (vt) ctx.func.localValTypesOverlay.set(name, flowFact(vt, k))
@@ -1597,9 +1587,6 @@ export function emitBlockBody(node, value, sink) {
   return out
 }
 
-/** `node` as a reader that tells a Boolean from a Number takes it (a slot, `===`, `typeof`): a choice of one beside the
- *  other is typed a Number (kind.js hasAmbiguousBoolMerge), its Boolean the raw 0 or 1 that arithmetic asks for. */
-export const emitIdentitySafe = (node) => hasAmbiguousBoolMerge(node) ? emitIdentitySafeArms(node) : emit(node)
 /** An arm's value by `emitter`, under what the guard ahead of it proves (`refs`). A Boolean that
  *  alone types (`isArray(x) && x.includes(y)` where an object of the program holds an `includes` of
  *  its own) is its atom: the join and its reader type the arm without the guard, a value of any kind. */
@@ -1611,39 +1598,6 @@ export function armUnder(refs, arm, emitter = emit) {
 // A literal `undefined` or `null`, as emitted: never the value of `||` or `??`, whose right side is then the value
 // (`opts.tolerance || EPS` over a literal that declares no tolerance, its read `undefined` once it is scalarized).
 export const nullishConst = (v) => Array.isArray(v) && v[0] === 'f64.const' && (v[1] === `nan:${UNDEF_NAN}` || v[1] === `nan:${NULL_NAN}`)
-/** The choice `node` (or a group or a sequence that ends in one) as a slot of any kind holds a value: each side in that
- *  form, by `side`, a Boolean its atom and a BigInt in a box, and so whichever side it is. */
-export function emitIdentitySafeArms(node, side = storedValue) {
-  const [op, a, b, c] = node
-  if (op === '(') return side(a)
-  if (op === ',') return block64(...node.slice(1, -1).flatMap(emitVoid), side(node[node.length - 1]))
-  if (!JOIN_OPS.has(op)) return emit(node)
-  const when = (sense) => extractRefinements(a, new Map(), sense), under = (refs, e) => withRefinements(refs, e, () => side(e))
-  if (op === '?:') {
-    const test = toBool(a)
-    if (isLit(test)) { const taken = litVal(test) !== 0; markDropped(taken ? c : b); return side(taken ? b : c) }
-    const then = when(true), other = when(false), vb = under(then, b), vc = under(other, c)
-    const ib = ['i64.reinterpret_f64', vb], ic = ['i64.reinterpret_f64', vc]
-    return typed(['f64.reinterpret_i64', selectOK(test, vb, vc) ? ['select', ib, ic, test] : ['if', ['result', 'i64'], test, ['then', ib], ['else', ic]]], 'f64')
-  }
-  const and = op === '&&', t = temp(), left = typed(['local.get', `$${t}`], 'f64'), tee = (v) => typed(['local.tee', `$${t}`, v], 'f64')
-  const choose = (test, then, other) => typed(['if', ['result', 'f64'], test, ['then', then], ['else', other]], 'f64')
-  // (a builtin's method, where the receiver has it, is there and never the value: `x.slice && x.slice(1)`)
-  const there = and ? methodRead(a, () => ['i32.const', 1], (v) => truthOf(a, tee(v))) : null
-  if (there) return choose(there, under(when(true), b), left)
-  // A Boolean on the left of `&&` or `||` is its own test: where it is the answer, it is the truth value that ends there.
-  const bool = op !== '??' && resolveValType(a, valTypeOf, lookupValType) === VAL.BOOL && !nullableOperand(a)
-  const va = bool ? toBool(a) : side(a), own = bool ? boolBoxIR(typed(['i32.const', and ? 0 : 1], 'i32')) : left
-  // Whether the right side runs, where a constant on the left says so.
-  const falsy = isLit(va) ? litVal(va) === 0 || litVal(va) !== litVal(va) : nullishConst(va) ? true : null
-  const runs = falsy === null ? null : op === '??' ? !isLit(va) : falsy !== and
-  if (runs === false) { markDropped(b); return bool ? own : va }
-  const right = under(when(and), b)
-  if (runs) return right
-  const test = bool ? va : op === '??' ? typed(['i32.eqz', isNullish(tee(va), a)], 'i32') : truthOf(a, tee(va))
-  return and ? choose(test, right, own) : choose(test, own, right)
-}
-
 /** Closure-TABLE call-site PARAM lattice — resolution side. Called once, when
  *  the `const NAME = [...arrows]` decl itself emits (isGlobal path above) —
  *  `elements` is module/array.js's `fnElements` (`{idx, name: bodyName}` per

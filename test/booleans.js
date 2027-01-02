@@ -313,10 +313,8 @@ test('bool: RegExp flag getters preserve boolean identity (audit-#12, was WRONG)
 })
 
 test('bool: strict-eq boxes a short-circuited BOOL arm even when the sibling arm is unresolved (audit-#12, was WRONG)', () => {
-  // emitStrictEq's "one side proven BOOL, other side dynamic-unknown" branch
-  // assumed an unresolved (null) static kind can never carry a raw BOOL bit.
-  // Fixed via mayCarryRawBool + the gate/body-split emitIdentitySafeArms
-  // (test262 logical-or/S11.11.2_A4_T4).
+  // (test262 logical-or/S11.11.2_A4_T4: a side of no known kind never holds a
+  // Boolean's raw bit, emit/logical.js choiceValue)
   const cases = [
     'export let f = () => (true || undefined) === true',
     'export let f = () => (true || null) === true',
@@ -840,4 +838,17 @@ test('booleans: a name a callback declares, or its parameter, holds what it is g
   ["its parameter, an integer list's", "export const f = (c) => { let s = ''; new Int32Array([3, 9]).forEach((x) => { if (x > 5) x = x > c; s += typeof x + x }); return s }", 7],
   ['its index', "export const f = (c) => { let t = ''; [3, 9].forEach((x, i) => { if (i > 0) i = x > c; t += typeof i + i }); return t }", 7],
   ["a fold's accumulator", "export const f = (c) => { let t = ''; const a = [3, 9, 4].reduce((s, x) => { t += typeof s + s; s = s + x; if (x > c) s = x > 5; return s }, 0); return t + typeof a + a }", 7],
+], EVERY))
+
+// Such a choice has no kind of its own (kind/val-type-of.js): a method of it is found by the value, and an assignment of it
+// gives the value (ES2024 13.15.2), where its binding may keep the number of it.
+test('booleans: a method of a choice, and an assignment of one, are of the value it took', () => alike([
+  ['a method', 'export const f = (c) => [(c > 2 ? c > 5 : 9).toString(), (c > 9 && 5).toString(), (c > 5 || 9)?.toString(), String((c > 90 ? c : c > 5).valueOf())].join()', 7],
+  ['an assignment a callback answers', `let u = true
+    export const f = (c) => { let z = 0; const a = [1, 2].map(() => (u = c > 5 ? true : c))[1]; for (let i = 0; i < 2; i++) z += u * 1; return typeof a + a + z }`, 7],
+  ['one a function answers', `let u = true
+    const g = (c) => (u = c > 5 ? true : c)
+    export const f = (c) => { let z = 0; const a = g(c); for (let i = 0; i < 2; i++) z += u * 1; return typeof a + a + z }`, 7],
+  ['one a closure answers', `let u = true
+    export const f = (c) => { let z = 0; const g = () => (u = c > 5 || c), a = g(); for (let i = 0; i < 2; i++) z += u * 1; return typeof a + a + z }`, 7],
 ], EVERY))

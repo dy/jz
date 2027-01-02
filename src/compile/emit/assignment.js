@@ -12,7 +12,7 @@ import {
   behind, boundValue, asF64, asI32, block64, isBoundName, isConst, isLit, isNullish, litVal, temp, tempI32, throwTypeErrorIR, toStrI64, typed, writeVar,
 } from '../../ir.js'
 import { storedValue } from '../../bridge.js'
-import { hasAmbiguousBoolMerge, valTypeOf, boolTagged, isPresentNumber } from '../../kind.js'
+import { valTypeOf, isPresentNumber } from '../../kind.js'
 import { VAL, repOf, builderCapacity } from '../../reps.js'
 import { numericConstruction } from '../numeric-arrays.js'
 import { intExprRange } from '../../static.js'
@@ -20,7 +20,7 @@ import { wholeKey, typedIdxProven } from '../../type.js'
 import { emitElementAssign, emitPropertyAssign } from '../emit-assign.js'
 import { withInitializerScope } from '../flow-state.js'
 import { plannedTypedStorageCtor } from '../typed-storage-plan.js'
-import { emit, emitIdentitySafe, boolCarrier, toBool, keptAs, buildPlace } from './dispatch.js'
+import { emit, boolCarrier, toBool, keptAs, buildPlace } from './dispatch.js'
 import { emitArrayViewDef } from '../array-view.js'
 import { primitiveKind, runsImplicitly, runsConversion } from '../../evaluation-effects.js'
 import { flowFact, isSideEffectFree, wrapsOf, writesNothing } from './shared.js'
@@ -93,10 +93,7 @@ function stagedReference(name, update = true, rhs) {
     // array moves its storage, and the binding, where it still names the old
     // block, follows it with the temp (emit-assign.js persistBindingPtr).
     if (tag === 'ref' && typeof node === 'string' && !ctx.func.flatObjects?.has(node)) (ctx.func.stagedBindings ??= new Map()).set(h, node)
-    // A Boolean beside a Number is held as itself, of no one kind: as a key
-    // it names a property (`W[c ? true : i] = v`), where its number names an element.
-    const merge = hasAmbiguousBoolMerge(node)
-    const vt = merge ? null : valTypeOf(node)
+    const vt = valTypeOf(node)
     if (vt) ctx.func.localValTypesOverlay.set(h, flowFact(vt, ctx.summary?.at(ctx.func.current).kindOfExpr(node)))
     const ctor = vt === VAL.TYPED ? plannedTypedStorageCtor(ctx, node) : null
     if (ctor) (ctx.func.localTypedElemsOverlay ||= new Map()).set(h, ctor)
@@ -109,7 +106,7 @@ function stagedReference(name, update = true, rhs) {
     const len = tag === 'key' && valTypeOf(recv) === VAL.TYPED
       ? ctx.func.typedLen?.get(name[1]) ?? ctx.scope.globalTypedLen?.get(name[1]) ?? repOf(name[1])?.arrayLen : null
     const extent = len > 0 && typedIdxProven(name[1], node, name) ? len : null
-    const value = merge ? emitIdentitySafe(node) : emit(node)
+    const value = emit(node)
     // A captured Number keeps its actual carrier and current hull. Staging
     // fixes the value before later operand effects; it must not erase the
     // integer/extent proof that already justified the original expression.
@@ -204,7 +201,6 @@ export const assignmentOps = {
       const def = ctx.func._expect === 'void' ? emitArrayViewDef(name, val, { emit, toBool }) : (ctx.func.arrayViews.delete(name), null)
       if (def) return typed(['block', ...def], 'void')
     }
-    const tagged = boolTagged(name)
     if (isNullishLit(val)) (ctx.func.maybeNullish ??= new Set()).add(name)   // null-flow: later arithmetic on this var coerces
     const void_ = ctx.func._expect === 'void'
     // `name = name + …` over a plain binding is an append of the binding's build: the
@@ -219,7 +215,7 @@ export const assignmentOps = {
     if (objectLiteral) ctx.schema.targetStack.push({ name, active: true })
     // (a literal the binding's function then builds takes the build's room, as a declared builder's does: dispatch.js)
     const reserved = Array.isArray(val) && val[0] === '[' && builderCapacity(name) != null
-    try { ev = reserved ? numericConstruction(val, ctx.core.emit['[capacity'](name, val.slice(1), val)) : withInitializerScope(selfAccum ? name : null, wrapsOf(name, val), () => tagged && hasAmbiguousBoolMerge(val) ? emitIdentitySafe(val) : emit(val)) }
+    try { ev = reserved ? numericConstruction(val, ctx.core.emit['[capacity'](name, val.slice(1), val)) : withInitializerScope(selfAccum ? name : null, wrapsOf(name, val), () => emit(val)) }
     finally { if (objectLiteral) ctx.schema.targetStack.pop() }
     ev = boundValue(ev, name)
     const kept = boolCarrier(name, val, ev)

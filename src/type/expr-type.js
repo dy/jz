@@ -14,7 +14,7 @@ import { ctx } from '../ctx.js'
 import { K, NUMBER, BOOL, core, hasTag } from '../summary/kind.js'
 import { VAL, lookupValType, repOf, intCertainOf } from '../reps.js'
 import {
-  hasAmbiguousBoolMerge, censusShapedNode,
+  censusShapedNode,
 } from '../kind.js'
 import { propValType, CMP_OPS } from '../kind-traits.js'
 import { NO_VALUE, staticValue, intExprRange, constIntExpr, mulRangeFitsI32, negRangeFitsI32, unsignedShiftFitsI32, roundedQuotient } from '../static.js'
@@ -249,21 +249,9 @@ export function exprType(expr, locals, valTypes, strict, bodyRoot, readPresent) 
     const branches = op === '?:' ? [expr[2], expr[3]] : [expr[1], expr[2]]
     const ta = exprType(branches[0], locals, valTypes, strict, bodyRoot, readPresent), tb = exprType(branches[1], locals, valTypes, strict, bodyRoot, readPresent)
     if (ta !== 'i32' || tb !== 'i32') return 'f64'
-    // research.md §Carrier invariant: both branches are i32-REPRESENTABLE (a
-    // comparison's 0/1 and a NUMBER literal both answer 'i32' here — this
-    // function only asks "does the WASM storage type fit", not "do the two
-    // branches carry the same represented VALUE"), but a BOOL∪NUMBER merge
-    // (`cond && 1`, `cond ? 1 : false`) needs its BOOL arm to keep its
-    // TRUE/FALSE atom identity — an i32-classification is exactly what lets
-    // a caller narrow this expression's storage to i32 and permanently lose
-    // that atom (narrowI32Results' return-tail narrowing, the param lattice's
-    // argWasmType — both consult exprType, both would otherwise commit to a
-    // narrowing no downstream boxing fix could recover from). hasAmbiguousBoolMerge
-    // is the same locals-aware resolver Phase E's BigInt gate two branches up
-    // already needed (this phase runs before ctx.func.localReps is populated).
-    if (hasAmbiguousBoolMerge(expr, e => ctx.summary?.at(bodyRoot ?? ctx.func.current).valOfExpr(e)))
-      return 'f64'
-    return 'i32'
+    // Two words, but a truth value beside a number is told from it (`c > 5 && 1` is false or 1): no word holds both.
+    const view = ctx.summary?.at(bodyRoot ?? ctx.func.current)
+    return view && (view.valOfExpr(branches[0]) === VAL.BOOL) !== (view.valOfExpr(branches[1]) === VAL.BOOL) ? 'f64' : 'i32'
   }
   if (op === '[') return 'f64'
   // Builtin calls with known i32 result. Math.imul / Math.clz32 always produce

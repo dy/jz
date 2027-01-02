@@ -32,7 +32,7 @@
 
 export { I32_MIN, I32_MAX, isLiteralStr, isFuncRef } from './ast.js'
 
-export { typed, uncanonIR, rawBigInt, sameFacts, factsOf, bitLocals } from './ir/tag.js'
+export { typed, asNumber, uncanonIR, rawBigInt, sameFacts, factsOf, bitLocals } from './ir/tag.js'
 export { freshId, temp, tempI32, tempI64, block64, withTemp } from './ir/locals.js'
 export { mkPtrIR, ptrOffsetIR, fwdOffsetIR, lenWord, capWord, storeLen, valKindToPtr, extractF64Bits, ptrTypeEq, boxedPtrTypeEq, dispatchByPtrType } from './ir/pointers.js'
 export { MAX_CLOSURE_ARITY, MEM_OPS, WASM_OPS, isLit, litVal, isPureIR, hasExpensiveOp, dataDependentFlag, isNumericIR, resolveValType, emitNum } from './ir/classify.js'

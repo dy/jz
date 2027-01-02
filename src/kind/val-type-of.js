@@ -1,6 +1,6 @@
 /**
  * The VT dispatch table + `valTypeOf` — the kind
- * lattice's join rules (`?:`/`&&`/`||`/`??`, `hasAmbiguousBoolMerge`) and
+ * lattice's join rules (`?:`/`&&`/`||`/`??`) and
  * per-op value-KIND resolution, including call-node resolution for both
  * bare-name callees (`kind-traits.js`'s `calleeValType`) and same-module
  * `.`-member callees via frozen ProgramIndex IDs
@@ -118,31 +118,16 @@ const conditionValue = node => {
   return op === '!==' || op === '!='
 }
 
+// A choice is of the kind both its sides are of, and of none where they differ: a Boolean beside a number is a Boolean
+// where it is the answer (emit/logical.js mixedChoice, whose value has a second form for a reader that converts it).
 VT['?:'] = (args) => {
   const truthy = conditionValue(args[0])
   if (truthy != null) return valTypeOf(truthy ? args[1] : args[2])
-  const ta = valTypeOf(args[1]), tb = valTypeOf(args[2])
-  if (ta && ta === tb) return ta
-  // A boolean branch coerces to 0/1 in NUMERIC context: when the other branch is a
-  // known NUMBER, the conditional carries NUMBER — the raw 0/1 bool carrier IS its
-  // ToNumber image, so the claim is benign and keeps `num + (cond ? num : num>k)`
-  // off the polymorphic string-concat dispatch (which pins the whole number→string
-  // formatter — __str_concat → __to_str → __static_str, a pure-int program
-  // ballooning 1 → ~19 funcs; see test/wat-invariants.js, .work/archive/todo.md).
-  // Any OTHER mix is null: both ternary arms are "the value", so claiming the
-  // non-bool arm's kind would let strict-eq's differing-class fold constant-fold
-  // `x === true` on a value that IS sometimes a boolean (watr's `i ? true :
-  // [from,len]` rec marker); the bool arm materializes as its atom at emit
-  // (emit.js '?:') and stays observable. (&&/||/?? below keep the full carry —
-  // there the bool side is a GUARD whose value surfaces only when falsy, and the
-  // carry is what types `cond && typedArr` guarded-use idioms.)
-  if (ta === VAL.BOOL && tb && tb !== VAL.BOOL) return tb === VAL.NUMBER ? VAL.NUMBER : null
-  if (tb === VAL.BOOL && ta && ta !== VAL.BOOL) return ta === VAL.NUMBER ? VAL.NUMBER : null
-  return null
+  const ta = valTypeOf(args[1])
+  return ta && ta === valTypeOf(args[2]) ? ta : null
 }
 
 // Value-preserving logical: `&&`/`||` return one of their operands.
-// A boolean can share the numeric carrier, but cannot prove a pointer kind:
 // `false && array` is false, and must remain falsy when stored and read back.
 // `a && b` / `a || b` / `a ?? b` all yield one of the two operands, so the result
 // type is their common type (else unknown). Giving `??` a type — not just ||/&& —
@@ -155,14 +140,13 @@ VT['?:'] = (args) => {
 // A fused read's value is a temp the summary never saw (compile/slot-update.js).
 const slotRead = (n) => ctx.func.slotReads?.get(n) ?? n
 /** Whether the summary holds `node` to a Number or a Boolean, never missing: `node ?? x` is `node`. */
-export const neverMissing = (node) => { const k = ctx.summary?.at(ctx.func.current).kindOfExpr(node); return k === NUMBER || k === BOOL }
+export const neverMissing = (node) => { const k = ctx.summary?.at(ctx.func.current).kindOfExpr(node); return k === NUMBER || k === BOOL || k === (NUMBER | BOOL) }
 // A left operand the summary holds to one answer leaves the right unread, and so does one that is never missing under `??`.
 const logicalVT = op => (args, node) => {
   const ta = valTypeOf(args[0])
   if (ctx.summary?.decisionOf(node) === false || op === '??' && neverMissing(slotRead(args[0]))) return ta
   const tb = valTypeOf(args[1])
   if (ta && ta === tb) return ta
-  if (ta === VAL.BOOL && tb === VAL.NUMBER || tb === VAL.BOOL && ta === VAL.NUMBER) return VAL.NUMBER
   if (ctx.summary && (ta == null || tb == null) && ta !== VAL.BOOL && tb !== VAL.BOOL) {
     const whole = ctx.summary.at(ctx.func.current).valOfExpr([op, slotRead(args[0]), slotRead(args[1])])
     if (whole === VAL.NUMBER || whole === VAL.BIGINT) return whole
@@ -172,59 +156,6 @@ const logicalVT = op => (args, node) => {
 VT['&&'] = logicalVT('&&')
 VT['||'] = logicalVT('||')
 VT['??'] = logicalVT('??')
-
-// .work/archive/todo.md §deletion-sweep — pure structural predicate: true exactly
-// where a `?:`/`&&`/`||`/`??` node's own VT rule above takes the BOOL-vs-NUMBER
-// benign coercion branch (142-179's `?:` "the raw 0/1 bool carrier IS its
-// ToNumber image" lie, mirrored by `&&`/`||`/`??` above) — sound for arithmetic,
-// unsound at an identity-observing consumer (===, typeof), which sees the
-// collapsed NUMBER kind and cannot tell a genuine 0/1 from a coerced false/true.
-// NO timing dependency — every input is a literal AST shape or an already-
-// established valTypeOf, categorically unlike the reverted "kind not yet proven
-// non-BOOL" trigger that boxed uniform-NUMBER self-host helpers on a fixpoint
-// race (see design doc "Why the reverted broad fix broke 190+ kernel rows").
-// BIGINT+nullish-literal (162-177) is a DIFFERENT VT branch — a BIGINT arm never
-// satisfies `ta === VAL.BOOL`/`tb === VAL.BOOL` here, so it's excluded for free,
-// not by special-casing.
-//
-// Recursive through nested merges: when this node's own arms do not take the
-// coercion branch themselves, the join is STILL ambiguous if either arm is
-// itself an ambiguous merge: an outer NUMBER kind may carry a nested coerced
-// bool's bits, and an outer open kind (`k ? (b || 5) : x`, an arm of no single
-// kind) yields that arm's value, whose Boolean an identity-observing consumer
-// must see as itself. A statically-resolved `?:` condition (VT['?:'])
-// only ever evaluates its own live arm, so this mirrors that: recurse into the
-// live arm instead of returning early.
-// Narrowing supplies its scoped summary resolver before local representations exist.
-export function hasAmbiguousBoolMerge(node, vt = valTypeOf) {
-  // Direct indexing throughout — NO rest-destructure. This predicate runs at
-  // 50+ emission sites on every stored/compared/returned node; the previous
-  // `const [op, ...args] = node` allocated a fresh array per call, which the
-  // self-hosted kernel pays as a real __alloc in its hottest loops while V8
-  // escape-analyzes it away (the OPTF-bitmask asymmetry class: +33% alloc,
-  // the gate's dominant regression).
-  if (!Array.isArray(node)) return false
-  const op = node[0]
-  if (op === '(') return hasAmbiguousBoolMerge(node[1], vt)
-  if (op === ',') return hasAmbiguousBoolMerge(node[node.length - 1], vt)
-  if (op === '?:') {
-    const cond = node[1], a = node[2], b = node[3]
-    const truthy = conditionValue(cond)
-    if (truthy != null) return hasAmbiguousBoolMerge(truthy ? a : b, vt)
-    const ta = vt(a), tb = vt(b)
-    if (ta === VAL.BOOL && tb === VAL.NUMBER) return true
-    if (tb === VAL.BOOL && ta === VAL.NUMBER) return true
-    return hasAmbiguousBoolMerge(a, vt) || hasAmbiguousBoolMerge(b, vt)
-  }
-  if (op === '&&' || op === '||' || op === '??') {
-    const a = node[1], b = node[2]
-    const ta = vt(a), tb = vt(b)
-    if (ta === VAL.BOOL && tb === VAL.NUMBER) return true
-    if (tb === VAL.BOOL && ta === VAL.NUMBER) return true
-    return hasAmbiguousBoolMerge(a, vt) || hasAmbiguousBoolMerge(b, vt)
-  }
-  return false
-}
 
 // The concrete typed constructor of an element receiver, a name or an
 // expression, through the one provenance grammar (typed-provenance.js): a
@@ -237,11 +168,8 @@ const typedReceiverCtor = recv =>
     resolveName: name => typedCtorRawOf(name) ?? repOf(name)?.typedCtor ?? null,
   }) ?? summaryTypedCtor(ctx, recv)
 
-// A dissolved slot's kind is its initializer's, but a Boolean-or-Number merge
-// lands there as its identity (emit/dispatch.js storedValueNarrow): no NUMBER.
-// One that names a module's function holds that function.
-const flatSlotVal = (value) => typeof value === 'string' && ctx.funcs.map.has(value) ? VAL.CLOSURE
-  : hasAmbiguousBoolMerge(value) ? null : valTypeOf(value)
+// A dissolved slot's kind is its initializer's. One that names a module's function holds that function.
+const flatSlotVal = (value) => typeof value === 'string' && ctx.funcs.map.has(value) ? VAL.CLOSURE : valTypeOf(value)
 
 // `[]` op covers both array literals (1 arg) and index access (2 args).
 // Array literal: `[]` → ['[]', null]; `[1,2]` → ['[]', [',', ...]]; `[x]` → ['[]', x].
@@ -561,12 +489,7 @@ VT[','] = (args) => {
 // Assignment & compound-assign expressions return the rhs value. Without this,
 // `(a = x*x) + (b = y*y)` falls through to null and `+` emits the polymorphic
 // string-concat dispatch on two pure-numeric subexpressions.
-// An assignment yields what it stored: where the right side is a Boolean or a Number
-// (hasAmbiguousBoolMerge) and the target keeps a Boolean as its atom (a binding that is
-// boolTagged, a field, an element), the value is that atom and no Number: a Number's test
-// read `if (t = x === 3 || x & 1)` false where t became true, and `+` added a NaN.
-VT['='] = (args) => hasAmbiguousBoolMerge(args[1]) && (typeof args[0] !== 'string' || boolTagged(args[0]))
-  ? null : valTypeOf(args[1])
+VT['='] = (args) => valTypeOf(args[1])
 VT.postfix = (args) => valTypeOf(args[0])
 // Any other assignment yields its operator's value: `x += v` what `x + v` does.
 for (const op of [...COMPOUND_OPS.values(), '&&', '||', '??']) VT[op + '='] = VT[op]
@@ -669,11 +592,9 @@ VT['()'] = (args, node) => {
 }
 
 /** A typed array's key that is a Number or missing, where the program stores
- *  no property on a typed array: it reads an element or undefined. A Boolean
- *  beside a Number is no such key, though the merge's value type is NUMBER
- *  (hasAmbiguousBoolMerge): `W[true]` names no element. */
+ *  no property on a typed array: it reads an element or undefined. */
 export const typedNumberOrMissingKey = (key) =>
-  (valTypeOf(key) === VAL.NUMBER && !hasAmbiguousBoolMerge(key) || censusMaybeUndefinedKind(key) === VAL.NUMBER) && ctx.summary?.typedPropertiesAbsent()
+  (valTypeOf(key) === VAL.NUMBER || censusMaybeUndefinedKind(key) === VAL.NUMBER) && ctx.summary?.typedPropertiesAbsent()
 
 /** An index's payload kind alone does not exclude a missing value's named key. */
 export function isPresentNumber(ctx, key, scope = ctx.func.current) {

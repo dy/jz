@@ -8,7 +8,7 @@
  *   kind/lattice.js      — literal-lattice helpers + the nullish-arm join predicate
  *   kind/dict-census.js  — whole-program dict/Map value-kind census
  *   kind/shape.js        — the strings known at compile time + object-spread schema
- *   kind/val-type-of.js  — the VT dispatch table, valTypeOf, hasAmbiguousBoolMerge
+ *   kind/val-type-of.js  — the VT dispatch table, valTypeOf
  *   kind/payload.js      — which values can carry a NaN payload
  *
  * @module kind
@@ -21,6 +21,6 @@ export {
 } from './kind/dict-census.js'
 export { conditionalSpreadGroup, spreadSchema, spreadSourceSchemas } from './kind/shape.js'
 export {
-  hasAmbiguousBoolMerge, valTypeOf, neverMissing, isPresentNumber, isPresentString, typedNumberOrMissingKey, numericDenied, mixedBoolKind, holdsBoolBeside, boolTagged, takesRawBool, stringMayMiss,
+  valTypeOf, neverMissing, isPresentNumber, isPresentString, typedNumberOrMissingKey, numericDenied, mixedBoolKind, holdsBoolBeside, boolTagged, takesRawBool, stringMayMiss,
 } from './kind/val-type-of.js'
 export { payloadFree } from './kind/payload.js'

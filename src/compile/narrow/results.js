@@ -13,7 +13,6 @@ import { isBlockBody, alwaysLeaves, hasBareReturn, returnExprs, walkAst, isReass
 import { analyzeBody, analyzeValueFacts, reanalyzeBody, clearBodyFacts } from '../analyze.js'
 import { exprType, typedStaticLen } from '../../type.js'
 import { ctorFromElemAux, DATA_VIEW_FLAG, TYPED_ELEM_ANY_VIEW_FLAG } from '../../../layout.js'
-import { hasAmbiguousBoolMerge } from '../../kind.js'
 import { VAL, KIND_UNIVERSE } from '../../reps.js'
 import { paramFactsOf } from '../../param-reps.js'
 import { isExported } from '../func-exports.js'
@@ -156,23 +155,6 @@ export function narrowI32Results(funcs, paramReps) {
     const valTypes = bodyFacts?.valTypes
     for (const p of func.sig.params) if (!locals.has(p.name)) locals.set(p.name, p.type)
     const allV128 = exprs.every(e => exprType(e, locals, valTypes) === 'v128')
-    // research.md §Carrier invariant: exprType's own '&&'/'||'/'?:' conciliation
-    // (src/type.js) only asks "is each branch i32-representable", the same
-    // question CMP_OPS-vs-NUMBER-literal both answer 'i32' to — it has no
-    // notion of hasAmbiguousBoolMerge's BOOL∪NUMBER identity concern, so
-    // `return (x>0)&&1` narrowed this func's WASM result to i32 even though
-    // the false-branch value is a genuine JS `false`, not the NUMBER 0: the
-    // i32→f64 export rebox (`f64.convert_i32_s`) can only ever produce a raw
-    // number, permanently losing the FALSE atom no downstream fix could
-    // recover (e.g. `f(-1)` returns 0, where the JS oracle is `false`). A
-    // locals-aware hasAmbiguousBoolMerge (this phase runs before
-    // ctx.func.localReps is populated for the func under analysis — mirrors
-    // the BigInt gate two lines below) vetoes i32-narrowing for any such
-    // tail, leaving the function at f64 so the return-tail boxing this
-    // design's step 1 covers (emit.js 'return', ctx.func.mixedAtomReturn)
-    // still gets a chance to run.
-    const summary = ctx.summary?.at(body)
-    const anyAmbiguous = exprs.some(e => hasAmbiguousBoolMerge(e, ex => summary?.valOfExpr(ex) ?? null))
     // `body` as `exprType`'s optional `bodyRoot` (§14 point 4 fallout, src/type.js's
     // own doc comment on the parameter): this whole-program pre-pass runs before
     // ctx.func.localReps is live, so the bitwise-ops BigInt guard's bare-name arm
@@ -180,7 +162,7 @@ export function narrowI32Results(funcs, paramReps) {
     const unsignedLocals = bodyFacts?.unsignedLocals
     // A result slot preserves missing values just like a local slot. A proven
     // unsigned tail already has a canonical word and its own result sign flag.
-    const allI32 = !allV128 && !anyAmbiguous && exprs.every(e => exprType(e, locals, valTypes, true, body,
+    const allI32 = !allV128 && exprs.every(e => exprType(e, locals, valTypes, true, body,
       isUnsignedTail(e, unsignedLocals) ? undefined : bodyFacts?.readPresent ?? NO_PRESENT_READS) === 'i32')
     return {
       allV128, allI32,

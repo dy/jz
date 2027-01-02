@@ -14,7 +14,7 @@ import { ctx, inc, PTR, LAYOUT, OPTF } from '../ctx.js'
 import { ERR_CLASS_NAMES, ERR } from '../../err-codes.js'
 import { ptrBits, i64Hex, OBJECT_SCHEMA_HI_MASK, objectSchemaGuardHex } from '../../layout.js'
 import { VAL, repOf, numericStorage, mayBeUndefined, intCertainOf } from '../reps.js'
-import { valTypeOf, censusMaybeUndefined, censusMaybeUndefinedKind, numericDenied, payloadFree, hasAmbiguousBoolMerge, isPresentNumber } from '../kind.js'
+import { valTypeOf, censusMaybeUndefined, censusMaybeUndefinedKind, numericDenied, payloadFree, isPresentNumber } from '../kind.js'
 import { intExprRange } from '../static.js'
 import { K, bitOf, hasTag, tagOf, NULL_BITS, TAGS, NUMBER_OPS } from '../summary/kind.js'
 import { COMPOUND_NUMERIC_OPS } from '../kind-traits.js'
@@ -302,6 +302,8 @@ export function toNumF64(node, v, word = false) {
   // a global. Recognize them before asking whether a runtime helper is loaded.
   if (Array.isArray(node) && node[0] == null && node.length === 2 && node[1] == null)
     return typed(['f64.const', node[1] === null ? 0 : 'nan'], 'f64')
+  // (a value that has the Number of itself to give: a choice of a truth value and a number, emit/logical.js choiceValue)
+  if (typeof v.number === 'function') return asF64(v.number())
   if (numericStorage(node)) return asF64(v)
   // Only a read of the current local may use its numeric shadow. A captured
   // value can outlive a later write to that local and must convert itself.
@@ -595,7 +597,7 @@ export function toStrI64(node, v) {
   }
   // A Number that is there is formatted as one: $__to_str reads a box off its bits, and a NaN's
   // payload may spell one (kind/payload.js). A word keeps its own formatter (coerceRest).
-  if (vt === VAL.NUMBER && v.type !== 'i32' && !hasAmbiguousBoolMerge(node) && isPresentNumber(ctx, node)) {
+  if (vt === VAL.NUMBER && v.type !== 'i32' && isPresentNumber(ctx, node)) {
     ctx.module.include('string')
     inc('__ftoa')
     return typed(['i64.reinterpret_f64', ['call', '$__ftoa', asF64(v), ['i32.const', 0], ['i32.const', 0]]], 'i64')

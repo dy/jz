@@ -6,7 +6,7 @@
 
 import { OPTF, ctx } from '../../ctx.js'
 import {
-  numberCarrierIR, isNumericIR, asF64, bigintEraseErr, bigintStrict, block64, boolIdentityIR, flagBigint, flat, forkBigint, fromI64, isLit, isNullish, isPresentBigint, litVal, asI64, asIs, rawBigInt, readI64, resolveValType, temp, tempI32, tempI64, toldBigint, truthyIR, typed, undefExpr,
+  numberCarrierIR, isNumericIR, asF64, asNumber, bigintEraseErr, bigintStrict, block64, boolBoxIR, carrierF64, coerceAtomsToNum, flagBigint, flat, forkBigint, fromI64, isLit, isNullish, isPresentBigint, litVal, asI64, asIs, rawBigInt, readI64, resolveValType, taggedBigint, temp, tempI32, tempI64, toldBigint, toNumF64, typed, undefExpr,
 } from '../../ir.js'
 import { neverMissing, valTypeOf } from '../../kind.js'
 import { VAL, lookupValType } from '../../reps.js'
@@ -14,11 +14,12 @@ import { K, NULL_BITS, NUMBER, bitOf, hasTag, tagsOf } from '../../summary/kind.
 import { intLiteralValue } from '../../static.js'
 import { extractRefinements, withRefinements } from '../flow-types.js'
 import { storedValue } from '../../bridge.js'
+import { signedWord } from './arithmetic.js'
 import { tagFnArrayDispatch } from './call.js'
-import { armUnder, emit, emitIdentitySafeArms, foldsDrop, markDropped, nullishConst, toBool, truthOf } from './dispatch.js'
+import { armUnder, emit, foldsDrop, markDropped, nullishConst, toBool, truthOf } from './dispatch.js'
 import { emitTagSet } from './comparisons.js'
 import { kindOf, methodRead } from './method-presence.js'
-import { REF_EQ_KINDS, boolEagerBody, eagerSelectOK, i32JoinRep, isCanonicalBoolExpr, isCmp, isNumArm, selectOK } from './shared.js'
+import { REF_EQ_KINDS, boolEagerBody, eagerSelectOK, i32JoinRep, isCanonicalBoolExpr, isCmp, isI32Num, isNumArm, nullableOperand, selectOK } from './shared.js'
 
 
 // A join stays raw only when the other arm is also a present Number. Nullable
@@ -28,28 +29,89 @@ const canonArm = (node, value, other, otherValue) =>
   isNumericIR(otherValue) || otherValue.presentNumRead || ctx.summary?.at(ctx.func.current).kindOfExpr(other) === NUMBER
     ? value : numberCarrierIR(node, value)
 
-// The one side a settled choice leaves, as the whole carries it: a truth value is
-// its atom where the whole is of no one kind, and its ToNumber where it is a Number.
-const settled = (self, side, ir) => {
-  if (resolveValType(side, valTypeOf, lookupValType) !== VAL.BOOL) return ir
-  const whole = resolveValType(self, valTypeOf, lookupValType)
-  return whole === VAL.BOOL ? ir : whole === VAL.NUMBER ? numericBoolArm(ir) : boolIdentityIR(side, ir)
-}
-// the right side of a settled left one, under what the left proves
-const rightOf = (self, a, b, sense) => settled(self, b, armUnder(extractRefinements(a, new Map(), sense), b))
+// A choice every value of which is a Number, a truth value or missing: what it is as a Number is told of each side alone.
+const NUMERIC = bitOf(K.NUMBER) | bitOf(K.BOOL) | NULL_BITS
+const numericChoice = (self) => { const tags = tagsOf(kindOf(self)); return (tags & ~NULL_BITS) !== 0 && (tags & ~NUMERIC) === 0 }
+const isBool = (node) => resolveValType(node, valTypeOf, lookupValType) === VAL.BOOL
 
-/** A choice (`?:`, `&&`, `||`, `??`) that may be a BigInt, null for any other. Where every value of it is one, it is their
- *  bits; where a value of another kind may stand in its place, a BigInt is in a box, as a slot of any kind holds one
- *  (dispatch.js emitIdentitySafeArms, each side by `side`). */
-function bigintChoice(self, side) {
-  if (!ctx.plans.bigint) return null
+/** A choice (`?:`, `&&`, `||`, `??`) whose sides are not of one kind, where a truth value or a BigInt is among them; null for
+ *  any other, whose sides join as they are. One of BigInts alone is their bits. `emitter` emits a side. */
+function mixedChoice(self, emitter = emit) {
   const vt = valTypeOf(self)
-  if (vt === VAL.BIGINT) return bigintBits(self)
-  if (vt != null || !hasTag(kindOf(self), K.BIGINT)) return null
-  if (self[0] === '?:' && bigintStrict() && (valTypeOf(self[2]) === VAL.BIGINT || valTypeOf(self[3]) === VAL.BIGINT))
-    bigintEraseErr('ternary-nullish', 'this ternary\'s BigInt arm')
-  return emitIdentitySafeArms(self, side)
+  if (ctx.plans.bigint) {
+    if (vt === VAL.BIGINT) return bigintBits(self)
+    if (vt == null && hasTag(kindOf(self), K.BIGINT)) {
+      if (self[0] === '?:' && bigintStrict() && (valTypeOf(self[2]) === VAL.BIGINT || valTypeOf(self[3]) === VAL.BIGINT))
+        bigintEraseErr('ternary-nullish', 'this ternary\'s BigInt arm')
+      return choiceValue(self, emitter)
+    }
+  }
+  if (vt != null) return null
+  const at = self[0] === '?:' ? 2 : 1
+  return isBool(self[at]) !== isBool(self[at + 1]) || numericChoice(self) && hasTag(kindOf(self), K.BOOL) ? choiceValue(self, emitter) : null
 }
+
+/** The value of such a choice: each side as a slot of any kind holds it, a truth value its atom and a BigInt in a box. Its
+ *  other form, where every value has a Number (numericChoice), is that Number, each side converted where it stands: a reader
+ *  that converts takes it by `number()` in place of the value (ir/coerce.js toNumF64). Each side is emitted once, and one
+ *  of the two forms stands in the tree. */
+function choiceValue(self, emitter) {
+  const [op, a, b, c] = self, and = op === '&&', when = (sense) => extractRefinements(a, new Map(), sense)
+  const side = (e, refs = null) => {
+    const ir = withRefinements(refs, e, () => emitter(e))
+    return (form) => withRefinements(refs, e, () => form(e, ir))
+  }
+  const slot = (e, ir) => carrierF64(e, taggedBigint(ir))
+  const number = (e, ir) => { if (isI32Num(ir)) return ir; const n = toNumF64(e, ir); return signedWord(n) ?? n }
+  const numeric = numericChoice(self)
+  const both = (value, number) => { if (numeric) value.number = number; return value }
+  // (the side a constant test picks: where a slot holds it as it is, it is converted as itself)
+  const alone = (part) => part((e, ir) => { const v = slot(e, ir); return v === ir ? v : both(v, () => asNumber(number(e, ir))) })
+  // two Numbers joined: a word where both are words of one sign
+  const joined = (p, q, join) => {
+    const word = p.type === 'i32' && q.type === 'i32' && !!p.unsigned === !!q.unsigned, type = word ? 'i32' : 'f64'
+    const out = typed(join(word ? p : asF64(p), word ? q : asF64(q), type), type)
+    if (!word) out.valKind = VAL.NUMBER
+    else if (p.unsigned) out.unsigned = true
+    return asNumber(out)
+  }
+  if (op === '?:') {
+    const test = toBool(a)
+    if (isLit(test)) { const taken = litVal(test) !== 0; markDropped(taken ? c : b); return alone(side(taken ? b : c)) }
+    const then = when(true), other = when(false), x = side(b, then), y = side(c, other)
+    const join = (p, q, type) => selectOK(test, p, q) ? ['select', p, q, test] : ['if', ['result', type], test, ['then', p], ['else', q]]
+    const bits = (part) => ['i64.reinterpret_f64', part(slot)]
+    return both(typed(['f64.reinterpret_i64', join(bits(x), bits(y), 'i64')], 'f64'), () => joined(x(number), y(number), join))
+  }
+  // The left's value `p` is the answer of `&&` where it is false, of `||` where it is true, of `??` where it is there.
+  const join = (test) => (p, q, type) => ['if', ['result', type], test, ['then', and ? q : p], ['else', and ? p : q]]
+  const held = temp(), left = () => typed(['local.get', `$${held}`], 'f64'), tee = (v) => typed(['local.tee', `$${held}`, v], 'f64')
+  // (a builtin's method, where the receiver has it, is there and never the value: `x.slice && x.slice(1)`)
+  const there = and ? methodRead(a, () => ['i32.const', 1], (v) => truthOf(a, tee(v))) : null
+  if (there) return typed(join(there)(left(), side(b, when(true))(slot), 'f64'), 'f64')
+  // A truth value on the left of `&&` or `||` is its own test: where it is the answer, it is the one that ends there.
+  const ends = op !== '??' && isBool(a) && !nullableOperand(a) ? () => typed(['i32.const', and ? 0 : 1], 'i32') : null
+  const x = ends ? null : side(a), va = ends ? toBool(a) : x(slot)
+  // Whether the right side runs, where a constant on the left says so.
+  const falsy = isLit(va) ? litVal(va) === 0 || litVal(va) !== litVal(va) : nullishConst(va) ? true : null
+  const runs = falsy === null ? null : op === '??' ? !isLit(va) : falsy !== and
+  if (runs === false) { markDropped(b); return ends ? both(boolBoxIR(ends()), () => asNumber(ends())) : alone(x) }
+  const y = side(b, when(and))
+  if (runs) return alone(y)
+  const test = ends ? va : op === '??' ? typed(['i32.eqz', isNullish(tee(va), a)], 'i32') : truthOf(a, tee(va))
+  return both(typed(join(test)(ends ? boolBoxIR(ends()) : left(), y(slot), 'f64'), 'f64'), () => {
+    const q = y(number)
+    if (ends) return joined(ends(), q, join(test))
+    if (op === '??') return joined((tagsOf(kindOf(a)) & ~NULL_BITS) === bitOf(K.NUMBER) ? left() : coerceAtomsToNum(left()), q, join(test))
+    // (what a value is as a Number is as true as the value: 0 or NaN of what is false or missing)
+    const p = x(number), word = p.type === 'i32'
+    if (and && word) { const zero = typed(['i32.const', 0], 'i32'); if (q.unsigned) zero.unsigned = true; return joined(zero, q, join(p)) }
+    const h = word ? tempI32() : temp(), kept = ['local.tee', `$${h}`, p]
+    const get = () => { const n = typed(['local.get', `$${h}`], p.type); if (p.unsigned) n.unsigned = true; return n }
+    return joined(get(), q, join(word ? kept : ['i32.and', ['f64.ne', kept, ['f64.const', 0]], ['f64.eq', get(), get()]]))
+  })
+}
+
 // Each side's bits, read under what the test says of it; where the choice may be missing (`c ? 5n : null` is typed a BigInt),
 // each side's value with a flag beside it, by which the choice is taken apart.
 function bigintBits(self) {
@@ -81,17 +143,6 @@ function bigintBits(self) {
   }
   return !misses ? rawBigInt(fromI64(chosen)) : toldBigint(rawBigInt(chosen), (hit, other, t) => typed(['block', ['result', t], ['local.set', `$${held}`, chosen],
     ['if', ['result', t], ['local.get', `$${flag}`], ['then', hit(asI64(get))], ['else', other(get)]]], t))
-}
-
-// A BOOL arm beside a NUMBER arm carries its ToNumber image (VT's BOOL∪NUMBER
-// rule): a raw i32 0/1, or its conversion, already is that image. A boxed atom
-// (a field read, a boxed local, a call's result) becomes it here; left as the
-// atom, the NUMBER-typed consumer reads its NaN bits as NaN.
-const numericBoolArm = (ir) => {
-  if (ir.type === 'i32' || (Array.isArray(ir) && (ir[0] === 'f64.convert_i32_s' || ir[0] === 'f64.convert_i32_u'))) return ir
-  const n = typed(['f64.convert_i32_u', truthyIR(ir)], 'f64')
-  n.valKind = VAL.NUMBER
-  return n
 }
 
 // One half of a two-sided range test against a compile-time constant, normalized to
@@ -236,15 +287,15 @@ export const logicalOps = {
   '!': a => typed(['i32.eqz', toBool(a)], 'i32'),
 
   '?:': (a, b, c, self) => {
-    const big = bigintChoice(self, storedValue)
-    if (big) return big
+    const mixed = mixedChoice(self)
+    if (mixed) return mixed
     // Constant condition → emit only the live branch. A logical or negated
     // condition is a boolean question: toBool tests its operands in place.
     const ca = toBool(a)
     if (isLit(ca)) {
       const v = litVal(ca), truthy = v !== 0 && v === v, arm = truthy ? b : c
       markDropped(truthy ? c : b)
-      return settled(self, arm, emit(arm))
+      return emit(arm)
     }
     const cond = ca
     // Flow-sensitive refinement: each arm sees narrowing consistent with `a` being truthy / falsy.
@@ -252,27 +303,6 @@ export const logicalOps = {
     const elseRefs = extractRefinements(a, new Map(), false)
     const vb = armUnder(thenRefs, b)
     const vc = armUnder(elseRefs, c)
-    // A BOOL arm beside a non-BOOL, non-NUMBER arm: the merge kills the static
-    // type, so the boolean's identity is observable only through its atom box —
-    // materialize it per-arm here, BEFORE the raw-bit collapses below erase it
-    // (`i ? true : [from, len]` — watr's rec-type marker — must yield TRUE_NAN,
-    // not 1.0). BOOL∪NUMBER stays raw: VT['?:'] carries NUMBER there (the raw
-    // 0/1 IS the bool's ToNumber image — the benign numeric-context lie), and
-    // both-BOOL arms keep vt BOOL and stay raw 0/1 by design.
-    {
-      const vtbM = resolveValType(b, valTypeOf, lookupValType)
-      const vtcM = resolveValType(c, valTypeOf, lookupValType)
-      if ((vtbM === VAL.BOOL) !== (vtcM === VAL.BOOL) &&
-          (vtbM === VAL.BOOL ? vtcM : vtbM) !== VAL.NUMBER) {
-        const fb = vtbM === VAL.BOOL ? boolIdentityIR(b, vb) : asF64(vb)
-        const fc = vtcM === VAL.BOOL ? boolIdentityIR(c, vc) : asF64(vc)
-        const ib = ['i64.reinterpret_f64', fb], ic = ['i64.reinterpret_f64', fc]
-        const bits = selectOK(cond, fb, fc)
-          ? ['select', ib, ic, cond]
-          : ['if', ['result', 'i64'], cond, ['then', ib], ['else', ic]]
-        return typed(['f64.reinterpret_i64', bits], 'f64')
-      }
-    }
     // `cond ? 1 : 0` is the condition bit itself; `cond ? 0 : 1` its negation. `cond`
     // (truthyIR) is already canonical 0/1, so the select + two const arms collapse to
     // the bit. (Both arms are literals here, so dropping their emitted IR is side-effect
@@ -329,8 +359,7 @@ export const logicalOps = {
     }
     const vtb = resolveValType(b, valTypeOf, lookupValType)
     const vtc = resolveValType(c, valTypeOf, lookupValType)
-    const fb = asF64(vtb === VAL.BOOL && vtc === VAL.NUMBER ? numericBoolArm(vb) : vb)
-    const fc = asF64(vtc === VAL.BOOL && vtb === VAL.NUMBER ? numericBoolArm(vc) : vc)
+    const fb = asF64(vb), fc = asF64(vc)
     const isNaNBoxLit = n => Array.isArray(n) && n[0] === 'f64.const' && typeof n[1] === 'string' && n[1].startsWith('nan:')
     const refPayload = (vtb && vtb === vtc && REF_EQ_KINDS.has(vtb))
       || vb.closureFuncIdx != null || vc.closureFuncIdx != null
@@ -384,8 +413,8 @@ export const logicalOps = {
       typeof a[2][1] === 'string' && ctx.scope.dynFnTableCandidates?.has(a[2][1]) &&
       Array.isArray(b) && b[0] === '()' && b[1] === a[1] ? a[2][1] : null
     const devirt = (e, ir) => dvArrName && e === b ? tagFnArrayDispatch(ir, dvArrName) : ir
-    const big = bigintChoice(self, (e) => devirt(e, storedValue(e)))
-    if (big) return big
+    const mixed = mixedChoice(self, (e) => devirt(e, emit(e)))
+    if (mixed) return mixed
     // Range-check fusion: `x >= LO && x <= HI` (x a pure i32 local, LO ≤ HI compile-time
     // constants) collapses to one unsigned compare `(x - LO) <=u (HI - LO)` — a subtract
     // plus a branch instead of two compares, an AND, and a short-circuit branch. This is
@@ -405,36 +434,18 @@ export const logicalOps = {
     // Constant-folded literal: b runs only when a was truthy.
     if (isLit(va)) {
       const v = litVal(va)
-      if (v !== 0 && v === v) return rightOf(self, a, b, true)
+      if (v !== 0 && v === v) return armUnder(extractRefinements(a, new Map(), true), b)
       markDropped(b)
-      return settled(self, a, va)
+      return va
     }
     // a is truthy in the right-arm — narrow b accordingly. Matches `?:`'s then-arm threading
     // (`Array.isArray(x) && x[0]` → x[0] sees x as ARRAY, eliding union-rep fallbacks).
     const rightRefs = extractRefinements(a, new Map(), true)
     const emitRight = () => devirt(b, armUnder(rightRefs, b))
-    // Mixed BOOL/non-NUMBER sides: the merge kills the static type (VT['&&']
-    // returns null), so a surfacing bool must carry its atom box — same rule as
-    // the `?:` arm materialization above. Both-BOOL and BOOL∪NUMBER stay raw.
-    {
-      const vtA = resolveValType(a, valTypeOf, lookupValType)
-      const vtB = resolveValType(b, valTypeOf, lookupValType)
-      if ((vtA === VAL.BOOL) !== (vtB === VAL.BOOL) && (vtA === VAL.BOOL ? vtB : vtA) !== VAL.NUMBER) {
-        const t = temp()
-        const fa = vtA === VAL.BOOL ? boolIdentityIR(a, va) : asF64(va)
-        const fb0 = emitRight()
-        const fb = vtB === VAL.BOOL ? boolIdentityIR(b, fb0) : asF64(fb0)
-        return typed(['if', ['result', 'f64'],
-          truthOf(a, typed(['local.tee', `$${t}`, fa], 'f64')),
-          ['then', fb],
-          ['else', ['local.get', `$${t}`]]], 'f64')
-      }
-    }
     // i32 fast path: use i32 tee as cond directly (nonzero=truthy in wasm `if`),
     // skip f64 round-trip and __is_truthy call entirely.
     if (va.type === 'i32') {
-      let vb = emitRight()
-      if (resolveValType(b, valTypeOf, lookupValType) === VAL.BOOL && resolveValType(a, valTypeOf, lookupValType) === VAL.NUMBER) vb = numericBoolArm(vb)
+      const vb = emitRight()
       // Match toBool's eager comparison rule even when the surrounding body
       // calls functions: canonical conditions share this value lowering.
       // Longer chains keep the call-free-body cost guard.
@@ -468,15 +479,10 @@ export const logicalOps = {
           ['else', typed(['f64.convert_i32_s', ['local.get', `$${t}`]], 'f64')]], 'f64')
       }
     }
-    const t = temp()
-    const vtA = resolveValType(a, valTypeOf, lookupValType), vtB = resolveValType(b, valTypeOf, lookupValType)
-    const fa = vtA === VAL.BOOL && vtB === VAL.NUMBER ? numericBoolArm(va) : va
-    const numA = isNumArm(fa, a)
-    let vb = emitRight()
-    if (vtB === VAL.BOOL && vtA === VAL.NUMBER) vb = numericBoolArm(vb)
+    const t = temp(), numA = isNumArm(va, a), vb = emitRight()
     // `a` is the else-arm result (returned when falsy — incl NaN), so canon a lone-numeric
     // `a` before the tee: `$t` then feeds both the result and the cond canonically.
-    const teed = typed(['local.tee', `$${t}`, canonArm(a, asF64(fa), b, vb)], 'f64')
+    const teed = typed(['local.tee', `$${t}`, canonArm(a, asF64(va), b, vb)], 'f64')
     // A numeric left arm tests truthiness by value, including pointer-looking
     // NaN payloads that remain raw in a uniform Number join.
     if (numA) teed.valKind = VAL.NUMBER
@@ -486,8 +492,8 @@ export const logicalOps = {
   },
 
   '||': (a, b, self) => {
-    const big = bigintChoice(self, storedValue)
-    if (big) return big
+    const mixed = mixedChoice(self)
+    if (mixed) return mixed
     // Outside-range fusion (the complement of `&&`): `x < LO || x > HI` → one unsigned
     // compare `(x - LO) >u (HI - LO)`. Common in validation (`if (c < 'a' || c > 'z') …`).
     const fusedOr = fuseRangeCheckOr(a, b)
@@ -499,32 +505,15 @@ export const logicalOps = {
     // Constant-folded literal: b runs only when a was falsy.
     if (isLit(va)) {
       const v = litVal(va)
-      if (v !== 0 && v === v) { markDropped(b); return settled(self, a, va) }
-      return rightOf(self, a, b, false)
+      if (v !== 0 && v === v) { markDropped(b); return va }
     }
-    if (nullishConst(va)) return rightOf(self, a, b, false)
     // a is falsy in the right-arm — `x == null || ...` proves x is null/undefined in b;
     // De Morgan'd via the sense=false branch of extractRefinements (mirrors the ?: else-arm).
     const rightRefs = extractRefinements(a, new Map(), false)
     const emitRight = () => armUnder(rightRefs, b)
-    // Mixed BOOL/non-NUMBER sides — see `&&`: a surfacing bool carries its atom box.
-    {
-      const vtA = resolveValType(a, valTypeOf, lookupValType)
-      const vtB = resolveValType(b, valTypeOf, lookupValType)
-      if ((vtA === VAL.BOOL) !== (vtB === VAL.BOOL) && (vtA === VAL.BOOL ? vtB : vtA) !== VAL.NUMBER) {
-        const t = temp()
-        const fa = vtA === VAL.BOOL ? boolIdentityIR(a, va) : asF64(va)
-        const fb0 = emitRight()
-        const fb = vtB === VAL.BOOL ? boolIdentityIR(b, fb0) : asF64(fb0)
-        return typed(['if', ['result', 'f64'],
-          truthOf(a, typed(['local.tee', `$${t}`, fa], 'f64')),
-          ['then', ['local.get', `$${t}`]],
-          ['else', fb]], 'f64')
-      }
-    }
+    if (isLit(va) || nullishConst(va)) return emitRight()
     if (va.type === 'i32') {
-      let vb = emitRight()
-      if (resolveValType(b, valTypeOf, lookupValType) === VAL.BOOL && resolveValType(a, valTypeOf, lookupValType) === VAL.NUMBER) vb = numericBoolArm(vb)
+      const vb = emitRight()
       // Boolean twin of && above: eager pure RHS + canonical 0/1 values make
       // bitwise OR exactly equivalent to short-circuit OR.
       if (vb.type === 'i32' && eagerSelectOK(va, vb) &&
@@ -561,16 +550,11 @@ export const logicalOps = {
           ['else', asF64(vb)]], 'f64')
       }
     }
-    const t = temp()
-    const vtA = resolveValType(a, valTypeOf, lookupValType), vtB = resolveValType(b, valTypeOf, lookupValType)
-    const fa = vtA === VAL.BOOL && vtB === VAL.NUMBER ? numericBoolArm(va) : va
-    const numA = isNumArm(fa, a)
-    let vb = emitRight()
-    if (vtB === VAL.BOOL && vtA === VAL.NUMBER) vb = numericBoolArm(vb)
+    const t = temp(), numA = isNumArm(va, a), vb = emitRight()
     // `a` (then-arm) is returned only when truthy — hence never NaN — so it needs no canon;
     // the cond's NaN-safety comes from the valKind tag. Only the else (b) arm can surface
     // as a numeric NaN.
-    const teed = typed(['local.tee', `$${t}`, asF64(fa)], 'f64')
+    const teed = typed(['local.tee', `$${t}`, asF64(va)], 'f64')
     if (numA) teed.valKind = VAL.NUMBER   // numeric left arm: NaN-safe truthiness (see `&&`)
     return typed(['if', ['result', 'f64'], truthOf(a, teed),
       ['then', ['local.get', `$${t}`]],
@@ -580,25 +564,11 @@ export const logicalOps = {
   // a ?? b: returns b only if a is nullish
   '??': (a, b, self) => {
     if (neverMissing(a)) { markDropped(b); return emit(a) }
-    const big = bigintChoice(self, storedValue)
-    if (big) return big
-    let va = emit(a)
-    if (nullishConst(va)) return rightOf(self, a, b, false)
-    let vb = emit(b)
-    const t = temp()
-    const vtA = resolveValType(a, valTypeOf, lookupValType)
-    const vtB = resolveValType(b, valTypeOf, lookupValType)
-    // Mixed BOOL/non-NUMBER sides — see `&&`: a surfacing bool carries its atom box.
-    if ((vtA === VAL.BOOL) !== (vtB === VAL.BOOL) && (vtA === VAL.BOOL ? vtB : vtA) !== VAL.NUMBER) {
-      const fa = vtA === VAL.BOOL ? boolIdentityIR(a, va) : asF64(va)
-      const fb = vtB === VAL.BOOL ? boolIdentityIR(b, vb) : asF64(vb)
-      return typed(['if', ['result', 'f64'],
-        ['i32.eqz', isNullish(['local.tee', `$${t}`, fa], a)],
-        ['then', ['local.get', `$${t}`]],
-        ['else', fb]], 'f64')
-    }
-    if (vtA === VAL.BOOL && vtB === VAL.NUMBER) va = numericBoolArm(va)
-    if (vtB === VAL.BOOL && vtA === VAL.NUMBER) vb = numericBoolArm(vb)
+    const mixed = mixedChoice(self)
+    if (mixed) return mixed
+    const va = emit(a)
+    if (nullishConst(va)) return armUnder(extractRefinements(a, new Map(), false), b)
+    const t = temp(), vb = emit(b)
     // Both arms can surface as the (untyped) result — `a` when non-nullish (a NaN is not
     // nullish, so it IS returned), `b` otherwise. Canon a lone-numeric arm; `a` before the
     // tee so `local.get $t` is canonical. A present Number skipped this guard above.

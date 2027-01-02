@@ -3361,13 +3361,6 @@ export default (ctx) => {
     inc('__typeof')
     // Receiver type unknown; enable branches that wouldn't otherwise be reachable.
     setLinkDemand('closure')
-    // Ambiguous BOOL-merge operand (.work/archive/todo.md §deletion-sweep):
-    // valTypeOf(a) reads NUMBER here (the merge's benign coercion), so the
-    // VAL.BOOL fold above correctly stays silent — but plain `emit(a)` still
-    // collapses the merge's own BOOL arm to a raw 0/1 bit (the '?:'/'&&' handlers'
-    // deliberate BOOL∪NUMBER-stays-raw rule), which $__typeof's dynamic dispatch
-    // then reads as "number" even on the branch that's really `false`/`true`.
-    // emitIdentitySafe re-emits the merge with that arm boxed to its atom first.
     const av = typeofOperand(a)
     // (a read the emitter proved present is a Number, whatever bits its NaN spells)
     if (av.presentNumRead) return typed(['block', ['result', 'f64'], ['drop', asF64(av)], asF64(emit(['str', 'number']))], 'f64')

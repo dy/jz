@@ -9,6 +9,7 @@ const SHARED = {
   show: `const show = (v) => v === undefined ? 'U' : v === null ? 'N' : typeof v === 'object' ? 'O' + v[0] : typeof v + String(v)`,
   MIX: 'const MIX = [0, true, -1, false, 2.5, undefined, null, 1]', BITS: 'const BITS = [true, false]', NUMS: 'const NUMS = [0, 1, 2]', TEXTS: "const TEXTS = ['', 'b']",
   ASKED: 'const ASKED = new Map([[0, true], [1, false]])', WORDS: 'const WORDS = new Int32Array(4)', held: 'let held = null', over: 'const over = (c) => c > 5',
+  mix: 'const mix = (c) => { if (c > 5) return true; return c }',
   any: "const any = (c) => c > 5 ? 'x' : c > 2 ? 4 : c > 1 ? true : null",
 }
 const OWN = [...Object.keys(SHARED), 'h', 'u', 'run', 'Kept', 'table']
@@ -25,7 +26,7 @@ const grid = (sides, thin, make) => {
 
 // The ways of reading `@`: an expression, or a body that returns.
 const READS = [
-  'typeof @', '"" + @', '@ + "s"', '"a" + @ + "b" + c', 'any(c) + @', '`<${@}>`', 'String(@)', '[@, 1].join("-")', 'JSON.stringify([@])', '"ab".concat(@)', '"atrueb1c0d".split(@).join("|")',
+  'typeof @', '"" + @', '@ + "s"', '"a" + @ + "b" + c', 'any(c) + @', '`<${@}>`', 'String(@)', '(@ ?? "n").toString()', '@?.toString()', '[@, 1].join("-")', 'JSON.stringify([@])', '"ab".concat(@)', '"atrueb1c0d".split(@).join("|")',
   '@ === true', '@ === 1', '@ == 1', '@ == null', '@ === (c > 5)', 'Object.is(@, true)', '@ > 0', '@ < "b"', '"" <= @', '!@', '@ ? 7 : 8', '@ | 0', '~@', '-@', '@ + 1', '@ * 2', 'Number(@)', 'Math.max(@, 0)',
   'Number.isInteger(@)', 'isNaN(@)', '@ ?? 9', '@ || 9', '@ && 9', 'c > 2 && @', 'c > 90 ? 3 : @', '[true, 0, 1, false].indexOf(@)', '[1, 0].includes(@)', 'new Set([true, 1]).has(@)',
   'new Map([[true, 3], [1, 4]]).get(@)', '({ true: 3, 1: 4, false: 5, 0: 6 })[@]', '(held = @, held)', '(WORDS[0] = @, WORDS[0])', '[1].concat(@)[1]', '[1, 2].map(() => @)[1]',
@@ -54,14 +55,19 @@ const HOLDERS = [
   ['a result', (v, body) => `const h = (c) => { if (c > 50) return; return ${v} }\nexport const f = (c) => { ${body('h(c)')} }`], ['a field', (v, body) => `export const f = (c) => { const y = { u: ${v}, k: 1 }; ${body('y.u')} }`],
   ['an element', (v, body) => `export const f = (c) => { const y = [${v}]; ${body('y[0]')} }`], ['a walk', (v, body) => `export const f = (c) => { for (const u of [${v}]) { ${body('u')} } }`], ['a pattern', (v, body) => `const h = ({ u }, c) => { ${body('u')} }\nexport const f = (c) => h({ u: ${v} }, c)`],
   ['what a list gives back', (v, body) => `export const f = (c) => { const y = [${v}]; const u = y.pop(); ${body('u')} }`], ['an instance', (v, body) => `class Kept { constructor(c) { this.u = ${v} } }\nexport const f = (c) => { const y = new Kept(c); ${body('y.u')} }`],
+  ["a callback's name", (v, body) => `export const f = (c) => [1, 2].map(() => { const u = ${v}; ${body('u')} })[1]`],
+  ["a callback's name written again", (v, body) => `export const f = (c) => Array.from({ length: 2 }, (_, x) => { let u = 3; if (x) u = ${v}; ${body('u')} })[1]`],
+  ["a callback's parameter", (v, body) => `export const f = (c) => [4, 5].map((u, x) => { if (x) u = ${v}; ${body('u')} })[1]`],
+  ["an integer list's callback's parameter", (v, body) => `export const f = (c) => Array.from(new Int32Array([4, 5]), (u, x) => { if (x) u = ${v}; ${body('u')} })[1]`],
+  ["a fold's accumulator", (v, body) => `export const f = (c) => [4, 5].reduce((u, x) => { if (x > 4) { u = ${v}; ${body('u')} } return u }, 0)`],
+  ["a callback's answer", (v, body) => `export const f = (c) => { const y = [1, 2].map(() => { let u = ${v}; if (c > 90) u = 3; for (let i = 0; i < 2; i++) if (u * 2 > 90) u = 4; return u }); ${body('y[1]')} }`],
   ["a table's function", (v, body) => `const h = (u, c) => { ${body('u')} }\nconst table = [h, (u, c) => 'q']\nexport const f = (c) => table[c > 90 ? 1 : 0](${v}, c)`],
 ]
 const kept = grid([LATE, HOLDERS, READS], 1, (v, [holder, hold], read) => [`\`${read}\` of ${v}, held by ${holder}`, hold(v, (e) => reading(read, e))])
 
-// An assignment, its value read beside what its binding is read for, which settles the form the binding keeps. (No choice of
-// a truth value and a number among the values: the kind such an assignment is told still is its number's.)
+// An assignment, its value read beside what its binding is read for, which settles the form the binding keeps.
 const FIRST = ['0', 'undefined', 'null', 'false', 'c > 0', '"3"', 'c / 4']
-const GIVEN = ['MIX[c & 7]', 'c > 5', 'c / 2', '(c > 5 ? undefined : c)', '(c > 5 ? null : c)', '(c > 5 ? "1" : c)', 'null', 'undefined', '1.5', 'NaN', 'true', '"7"', '4294967297', '-0', '(0 != 0)']
+const GIVEN = ['MIX[c & 7]', 'c > 5', '(c > 5 || c)', '(c > 5 && c)', 'mix(c)', 'c / 2', '(c > 5 ? undefined : c)', '(c > 5 ? null : c)', '(c > 5 ? "1" : c)', 'null', 'undefined', '1.5', 'NaN', 'true', '"7"', '4294967297', '-0', '(0 != 0)']
 const BESIDES = [() => '', (b) => `z += ${b} & 3`, (b) => `z += ${b} * 2`, (b) => `z += String(${b}).length`, (b) => `z += ${b} ? 1 : 0`, (b) => `for (let i = 0; i < 2; i++) z += ${b} * 1`, (b) => `${b}++`, (b) => `z += WORDS[${b} & 3]`]
 const BINDINGS = [
   ['a local', (first, body) => `export const f = (c) => { let z = 0, u = ${first}; ${body} }`], ['a parameter', (first, body) => `const h = (u, c) => { let z = 0; ${body} }\nexport const f = (c) => h(${first}, c)`],

@@ -9,7 +9,7 @@
 
 import { typed, asF64, asI32, asI64, UNDEF_NAN, NULL_NAN, TRUE_IR, FALSE_IR, mkPtrIR, allocPtr, freshId, temp, tempI32, tempI64, toInt32, toNumF64, toStrI64 } from '../src/ir.js'
 import { walkAst, callNode, regexGroups } from '../src/ast.js'
-import { emit, argIR, deps, storedValue } from '../src/bridge.js'
+import { emit, deps, storedValue } from '../src/bridge.js'
 import { ctx, err, inc, PTR, LAYOUT, registerGetter, declGlobal, registerResetHook } from '../src/ctx.js'
 import { OBJECT_SCHEMA_HI_MASK, objectSchemaGuardHex, encodePtrHi } from '../layout.js'
 import print from 'watr/print'
@@ -1821,7 +1821,7 @@ export default (ctx) => {
     if (subst) inc(put)
     if (m.sticky && !m.global) {
       const r = temp('rcr'), n = subst ? tempI64('rcn') : null
-      return replaceInline(m, str, search, [['local.set', `$${r}`, ['f64.reinterpret_i64', toStrI64(text, argIR(text))]], ...(n ? [['local.set', `$${n}`, namesIR()]] : [])],
+      return replaceInline(m, str, search, [['local.set', `$${r}`, ['f64.reinterpret_i64', toStrI64(text, emit(text))]], ...(n ? [['local.set', `$${n}`, namesIR()]] : [])],
         (s, at, end) => subst ? ['i64.reinterpret_f64', ['call', '$__sb_seal', ['call', `$${put}`, asF64(emit(['str', ''])), textOf(s), get(at), get(end), textOf(r), get(n)]]] : textOf(r))
     }
     if (!ctx.core.stdlib[name]) {
@@ -1844,7 +1844,7 @@ export default (ctx) => {
         (call $__sb_seal ${rest('(local.get $len)')}))`
       inc(name)
     }
-    const value = typed(['call', `$${name}`, asI64(emit(str)), toStrI64(text, argIR(text)), ...(subst ? [namesIR()] : [])], 'f64')
+    const value = typed(['call', `$${name}`, asI64(emit(str)), toStrI64(text, emit(text)), ...(subst ? [namesIR()] : [])], 'f64')
     return m.global ? rewound(search, value) : value
   }
 

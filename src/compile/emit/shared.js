@@ -9,7 +9,7 @@ import { jsstring } from '../../abi/string.js'
 import { ctx, getFactStore, holds } from '../../ctx.js'
 import { pureMath } from '../../evaluation-effects.js'
 import { dataDependentFlag, hasExpensiveOp, isPureIR, mintsBigint, resolveValType, tempI32, tempI64, typed } from '../../ir.js'
-import { censusMaybeUndefined, hasAmbiguousBoolMerge, valTypeOf } from '../../kind.js'
+import { censusMaybeUndefined, valTypeOf } from '../../kind.js'
 import { VAL, lookupValType, repOf, repOfGlobal } from '../../reps.js'
 import { plannedTypedStorageCtor } from '../typed-storage-plan.js'
 import { typedIdxProven } from '../../type.js'
@@ -76,7 +76,6 @@ export const nullableSide = (n) => {
 /** What `typeof e` answers without the run: a BigInt or a Boolean that is there, whose raw carrier spells
  *  any tag, or another kind the operand's type names. Null where it may be missing. */
 export const typeofKind = (e) => {
-  if (hasAmbiguousBoolMerge(e)) return null
   const vt = resolveValType(e, valTypeOf, lookupValType)
   if (vt !== VAL.BIGINT && vt !== VAL.BOOL) return vt
   // (`-x` is typed the BigInt x is, and is a Number where x is missing)

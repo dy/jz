@@ -104,6 +104,17 @@ export let f = (x) => { let b = x > 1, o = { a: b }; keep.push(o)
 
 // The binding stays a number where every read converts, and a Boolean where
 // every store is one: the atoms cost nothing there.
+// Where a round of an unrolled loop decides the test, the choice is the side it takes, held and converted as that side.
+test('bool or number: a choice whose test its round decides', () => {
+  const choices = ['i % 4294967296 ? c !== i : 0.5', 'i % 4294967296 && c !== i', 'i % 4294967296 || c !== i', 'i % 4294967296 ? c !== i && k : c === 1 ? true : 3']
+  const src = choices.map((e, n) => `export const f${n} = (c, k) => { let r = ''; for (let i = 0; i < 3; i++) { const v = ${e}; r += [(${e}) == 1, (${e}) + 1, (${e}) * 2, typeof (${e}), \`\${${e}}\`, typeof v, v + 1] + ';' } return r }`).join('\n')
+  const js = oracle(src)
+  for (const optimize of levels(0, 2, 'speed')) {
+    const got = jz(src, { optimize }).exports
+    for (let n = 0; n < choices.length; n++) for (const [c, k] of [[1, 2], [0, 5], [2, 0]]) is(got['f' + n](c, k), js['f' + n](c, k), `${choices[n]} at ${optimize}, c = ${c}, k = ${k}`)
+  }
+})
+
 test('bool or number: a binding every read of which converts keeps the raw carrier', () => {
   const wat = compile(`export let f = (k, n) => { let v = k > 0 && n; return v * 2 + (v | 0) }`, { wat: true })
   is(/nan:0x7FF800050/.test(wat) || /nan:0x7FF800040/.test(wat), false, 'no Boolean atom in a numeric-only binding')

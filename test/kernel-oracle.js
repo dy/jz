@@ -120,17 +120,8 @@ const AGREE = [
   // correct home now, not a PENDING-FIX not()-tripwire.
   { name: 'boolconst', src: CORPUS.boolconst,
     calls: [{ fn: 'f', args: [5] }, { fn: 'f', args: ['hi'] }, { fn: 'f', args: [true] }] },
-  // FLIPPED from PENDING-FIX (the ambiguous BOOL-merge identity fix): `cond ? 1
-  // : false` used as a return value, observed via `=== false` at a DIFFERENT
-  // function's call site (the function-boundary mechanism, distinct from
-  // boolconst's own — this one routes through kind.js's hasAmbiguousBoolMerge +
-  // emit.js emitIdentitySafe, wired at the return-tail (src/compile/index.js
-  // emitFunc's mixedAtomReturn additive single-return admission + the top-level
-  // expression-body site) and at emitStrictEq's differing-class fold/box
-  // decision. Was previously documented as an open, different-mechanism gap
-  // from boolconst (its own comment lived here); now fixed at the same
-  // conceptual root (an atom must cross unboxed at NO identity-observing site),
-  // generalized rather than patched per-shape.
+  // `cond ? 1 : false` returned, observed by `=== false` at another function's
+  // call: the choice is the value of the side it took (emit/logical.js choiceValue).
   { name: 'ternary-bool-merge-return', src: `const g = (s) => s ? 1 : false
 export let f = (s) => g(s) === false`,
     calls: [{ fn: 'f', args: [true] }, { fn: 'f', args: [false] }] },
@@ -189,9 +180,7 @@ export let f = (x) => g(x > 0 && 1)`,
   { name: 'parenthesized-&&',
     src: `export let f = (x) => { let a = [(x > 0) && 1]; return a[0] }`,
     calls: [{ fn: 'f', args: [1] }, { fn: 'f', args: [-1] }] },
-  // FLIPPED from PENDING-FIX (formatter/ ToPropertyKey carrier-dispatch fix): the
-  // same MECHANISM A/argIR producer-side collapse, un-swept at three consumer
-  // chokepoints.
+  // The same choice where a text is made of it.
   { name: 'String()',
     src: `export let f = (x) => String(x > 0 && 1)`,
     calls: [{ fn: 'f', args: [1] }, { fn: 'f', args: [-1] }] },
@@ -465,11 +454,8 @@ test('kernel oracle: heterogeneous BigInt array element — strict-mode (opt-in)
 })
 
 test('kernel oracle: ternary BOOL|NUMBER return — AGREE (closed by the ambiguous-BOOL-merge identity work)', async () => {
-  // Was PENDING FIX: g(false) returned the `false` atom collapsed to raw 0.0,
-  // so `g(s) === false` read false for both arguments. Closed —
-  // hasAmbiguousBoolMerge admits the single-return ternary at the return tail,
-  // and emitStrictEq's differing-class fold defers to the identity-safe path
-  // for ambiguous operands.
+  // g(false) once returned the number 0 for `false`, so `g(s) === false` read
+  // false for both arguments.
   if (onWasi()) return
   const src = `const g = (s) => s ? 1 : false
 export let f = (s) => g(s) === false`

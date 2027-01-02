@@ -21,13 +21,13 @@
 import { persistBindingPtr } from '../src/compile/emit-assign.js'
 import { throwCodeIR, flatSlotRead, numberCarrierIR, canonicalNumberIR, isNumberIR, typed, asF64, asI64, asI32, keyIndex, exactWord, UNDEF_NAN, TOMB_NAN, temp, tempI32, tempI64, allocPtr, staticArrayPtr, walk, arrayLoop, arrayValue, behind, elemStore, throwTypeErrorIR, extractF64Bits, slotAddr, isLiteralStr, resolveValType, isGlobal, undefExpr, ptrTypeEq, boxedPtrTypeEq, isPureIR, freshId, isNullish, isMissing, isUndef, toStrI64, fwdOffsetIR, ptrOffsetIR, cloneIR, lenWord, capWord, storeLen } from '../src/ir.js'
 import { arrIdxInBounds, typedIdxProven, wholeKey } from '../src/type.js'
-import { emit, argIR, spread, deps, idx as emitIndex, storedValue, storedFieldValue, storedValueNarrow, positionArgs } from '../src/bridge.js'
+import { emit, spread, deps, idx as emitIndex, storedValue, storedFieldValue, storedValueNarrow, positionArgs } from '../src/bridge.js'
 import { numericArrayExpr, numericArraysOn, builtCount } from '../src/compile/numeric-arrays.js'
 import { wordArrayExpr } from '../src/compile/word-elements.js'
 import { wordValue, wordBits, LEAST } from '../src/ir/word-slot.js'
 import { arrCellWat, arrCellHelper, HEAP_EXHAUSTED_THROW } from './core.js'
 import { arrayKeysOn, noteProbeKeyOf } from './collection/identity.js'
-import { hasAmbiguousBoolMerge, isPresentNumber, typedNumberOrMissingKey, valTypeOf } from '../src/kind.js'
+import { isPresentNumber, typedNumberOrMissingKey, valTypeOf } from '../src/kind.js'
 import { extractParams, classifyParam, PARAM_NAME, ASSIGN_OPS, isArrayIndexKey, isReassigned, some } from '../src/ast.js'
 import { staticPropertyKey, staticObjectProps, inlineArraySid, inlineArrayUnion, staticIndexKey, intLiteralValue, structLiteralFields, intExprRange } from '../src/static.js'
 import { VAL, lookupValType, lookupNotString, isDisjointFrom, KIND_UNIVERSE, mayBeUndefined, repOf, keptLen, builderCapacity } from '../src/reps.js'
@@ -413,7 +413,7 @@ export default (ctx) => {
     // DENSE_MAX is an array linear memory cannot hold, as `a.length = n` finds
     // (its header held the length in an i32 and the slots the capacity's
     // wrapped size: `new Array(3e9).length` read -1294967296).
-    const kind = len == null ? VAL.NUMBER : hasAmbiguousBoolMerge(len) ? null : valTypeOf(len)
+    const kind = len == null ? VAL.NUMBER : valTypeOf(len)
     if (len != null && kind != null && kind !== VAL.NUMBER) return emit(['[', len])
     const v = temp('alv'), vGet = ['local.get', `$${v}`]
     if (len != null) inc('__dense_check')
@@ -432,7 +432,7 @@ export default (ctx) => {
     // The kind settles at run time: a Number sizes (the number NaN included:
     // it throws), anything else, a missing number too, is one element.
     const single = kind == null || !isPresentNumber(ctx, len) && ctx.summary?.at(ctx.func.current).mayBeNullishExpr(len) !== false ? ['if', ['result', 'f64'], isNumberIR(vGet), ['then', sized], ['else', asF64(emit(['[', ['__raw_local', v]]))]] : sized
-    return typed(['block', ['result', 'f64'], ['local.set', `$${v}`, asF64(argIR(len))], single], 'f64')
+    return typed(['block', ['result', 'f64'], ['local.set', `$${v}`, asF64(emit(len))], single], 'f64')
   }
 
   // An array's property under a Number that is no index (`events[i]` past a
@@ -3127,7 +3127,7 @@ export default (ctx) => {
   const searchMatch = (arr, val, value, zero) => {
     const v = typed(['local.get', `$${value}`], 'f64'), bits = (x) => ['i64.reinterpret_f64', x]
     const view = ctx.summary?.at(ctx.func.current)
-    if (resolveValType(val, valTypeOf, lookupValType) === VAL.NUMBER && !hasAmbiguousBoolMerge(val)) {
+    if (resolveValType(val, valTypeOf, lookupValType) === VAL.NUMBER) {
       const same = (item) => ['f64.eq', item, v]
       if (zero) return { setup: [], eq: (item) => ['i32.or', same(item), ['i64.eq', bits(item), bits(v)]] }
       if (isPresentNumber(ctx, val) || view?.mayBeNullishExpr(val) === false || typeof arr === 'string' && view?.elemKindOf(arr) === NUMBER)

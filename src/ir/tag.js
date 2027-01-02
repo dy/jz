@@ -14,6 +14,9 @@ import { isWordOp } from '../../layout.js'
 /** Tag a WASM node with its result type. */
 export const typed = (node, type) => (node.type = type, node)
 
+/** Mark `ir`, a Number, its own numeric form: the value a reader that converts takes of an IR by `number()`. */
+export const asNumber = (ir) => (ir.number = () => ir, ir)
+
 /** Mark `ir`, an f64, a BigInt's bits as it stands (ir/bigint.js). */
 export const rawBigInt = (ir) => (ir.bigintRaw = true, ir)
 

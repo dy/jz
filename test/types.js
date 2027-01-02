@@ -13,7 +13,7 @@ import { analyzeValTypes, analyzeBody } from '../src/compile/analyze.js'
 import { repOf, updateRep, VAL } from '../src/reps.js'
 import { T } from '../src/ast.js'
 import { summarize, K, kind } from '../src/summary/index.js'
-import { hasAmbiguousBoolMerge, censusMaybeUndefinedKind, censusMaybeUndefined, censusShapedNode } from '../src/kind.js'
+import { valTypeOf, censusMaybeUndefinedKind, censusMaybeUndefined, censusShapedNode } from '../src/kind.js'
 import { PRESENCE, contractVal } from '../src/summary/index.js'
 import { cases, run, jz, compile, funcWat, oracle } from './util.js'
 
@@ -1610,85 +1610,15 @@ test('untyped receiver: own-property toFixed closure shadows the builtin', () =>
   is(f(), 'custom')
 })
 
-// hasAmbiguousBoolMerge — pure structural predicate, mirroring kind.js
-// VT['?:']/VT['&&']/['||']/['??']'s own truth table branch-for-branch. No
-// ctx/reset() needed: every case below is a literal AST shape or a bare-name cond
-// whose literalTruthiness is unresolved (`valTypeOf`/`lookupValType` degrade to
-// null without a live ctx.func, which is exactly the "no claim" case both VT and
-// the predicate already handle).
-
-// AST node shorthands mirroring parser output: bigint/string literals are
-// self-describing op-tagged nodes (kind.js VT.bigint / VT.strcat); a bare
-// numeric/boolean primitive is its own AST leaf (kind.js valTypeOf's op==null
-// fast path); 's'/'t' are unresolved bare names (no literalTruthiness, no
-// lookupValType fact — the "condition/operand unknown" case).
-const bigint5 = ['bigint', '5']
-const str_ = ['str', 'x']
-const undef = []
-
-test('hasAmbiguousBoolMerge ?: — BOOL-then/NUMBER-else fires (the s?1:false shape, arms swapped)', () => {
-  ok(hasAmbiguousBoolMerge(['?:', 's', false, 1]))
-})
-
-test('hasAmbiguousBoolMerge ?: — NUMBER-then/BOOL-else fires (s?1:false itself)', () => {
-  ok(hasAmbiguousBoolMerge(['?:', 's', 1, false]))
-})
-
-test('hasAmbiguousBoolMerge ?: — both-BOOL arms: sound, does not fire', () => {
-  ok(!hasAmbiguousBoolMerge(['?:', 's', true, false]))
-})
-
-test('hasAmbiguousBoolMerge ?: — both-NUMBER arms: sound, does not fire', () => {
-  ok(!hasAmbiguousBoolMerge(['?:', 's', 1, 2]))
-})
-
-test('hasAmbiguousBoolMerge ?: — BOOL vs STRING (opaque, not NUMBER): already boxed elsewhere, not this predicate\'s trigger', () => {
-  ok(!hasAmbiguousBoolMerge(['?:', 's', str_, false]))
-})
-
-test('hasAmbiguousBoolMerge ?: — BIGINT + nullish-literal carve-out stays excluded', () => {
-  ok(!hasAmbiguousBoolMerge(['?:', 's', bigint5, undef]))
-})
-
-test('hasAmbiguousBoolMerge ?: — literally-resolved (truthy) condition recurses into the live arm only', () => {
-  // cond=true → VT['?:'] resolves valTypeOf(thenArm) alone (line 143-144); the
-  // else arm (never live) must not spuriously trigger the predicate.
-  ok(!hasAmbiguousBoolMerge(['?:', true, false, 1]))
-  ok(hasAmbiguousBoolMerge(['?:', true, ['?:', 't', false, 1], 2]))
-})
-
-test('hasAmbiguousBoolMerge ?: — literally-resolved (falsy) condition recurses into the live (else) arm', () => {
-  ok(hasAmbiguousBoolMerge(['?:', false, 2, ['?:', 't', false, 1]]))
-})
-
-test('hasAmbiguousBoolMerge ?: — recursive through nested merges: a same-kind (NUMBER) collapse inherits a nested arm\'s ambiguity', () => {
-  ok(hasAmbiguousBoolMerge(['?:', 's', ['?:', 't', false, 1], 2]))
-})
-
-test('hasAmbiguousBoolMerge ?: — same-kind collapse of two NON-ambiguous merges stays sound', () => {
-  ok(!hasAmbiguousBoolMerge(['?:', 's', ['?:', 't', 1, 2], 3]))
-})
-
-test('hasAmbiguousBoolMerge && — BOOL guard beside a NUMBER value fires (the (x>0)&&1 live-bug shape)', () => {
-  ok(hasAmbiguousBoolMerge(['&&', ['>', 'x', 0], 1]))
-})
-
-test('hasAmbiguousBoolMerge && — BOOL guard beside a STRING value: opaque, not this predicate\'s trigger', () => {
-  ok(!hasAmbiguousBoolMerge(['&&', ['>', 'x', 0], str_]))
-})
-
-test('hasAmbiguousBoolMerge || — NUMBER-then-BOOL fires symmetrically', () => {
-  ok(hasAmbiguousBoolMerge(['||', 1, false]))
-})
-
-test('hasAmbiguousBoolMerge ?? — both-NUMBER: sound, does not fire', () => {
-  ok(!hasAmbiguousBoolMerge(['??', 1, 2]))
-})
-
-test('hasAmbiguousBoolMerge — non-merge nodes and non-array leaves never fire', () => {
-  ok(!hasAmbiguousBoolMerge(['+', 1, 2]))
-  ok(!hasAmbiguousBoolMerge('s'))
-  ok(!hasAmbiguousBoolMerge(1))
-  ok(!hasAmbiguousBoolMerge(false))
-  ok(!hasAmbiguousBoolMerge(null))
+// No ctx: every case is a literal shape, or a name nothing is known of.
+test('valTypeOf: a choice is of the kind its sides share, and of none where a truth value stands beside another kind', () => {
+  const flag = ['>', 'x', 0], text = ['str', 'x'], mixed = ['?:', 't', false, 1]
+  for (const [node, kind] of [
+    [['?:', 's', true, false], VAL.BOOL], [['?:', 's', 1, 2], VAL.NUMBER], [['?:', 's', ['?:', 't', 1, 2], 3], VAL.NUMBER],
+    [['?:', 's', false, 1], null], [['?:', 's', 1, false], null], [['?:', 's', text, false], null], [['?:', 's', mixed, 2], null],
+    [['&&', flag, ['<', 'x', 9]], VAL.BOOL], [['&&', flag, 1], null], [['&&', flag, text], null],
+    [['||', 1, false], null], [['??', 1, 2], VAL.NUMBER], [['=', 'a', ['&&', flag, 1]], null], [[',', 0, mixed], null],
+    // (the side a condition known here takes is the choice: the other never is)
+    [['?:', true, false, 1], VAL.BOOL], [['?:', true, mixed, 2], null], [['?:', false, 2, mixed], null],
+  ]) is(valTypeOf(node), kind, JSON.stringify(node))
 })
