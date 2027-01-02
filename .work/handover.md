@@ -14,12 +14,10 @@ may change where a piece waits for somebody.
 
 | | Branch | What it is | State |
 |---|---|---|---|
-| 1 | pull request 125 (Filip Nowakowicz) | `Date.parse` and `new Date` read the time and the offset of a date-time string | read and asked beside Node; goes in by a merge commit, right behind the random landing |
-| 2 | `unit` | one unit of a string is read by one helper, however it is spelled | written; its checks run |
-| 3 | `choice` | a choice of a Boolean and a number has no kind: a reader that converts asks it for its number (faults 211, 220, 221) | written; its checks run |
-| 4 | `work/one-rule` (the other session) | what is left of S7: a rule jz and watr both hold stands in watr alone | written; waits for watr 5.13.14, which the owner publishes |
-| 5 | `sod2` | the libsodium work, eighteen commits: words, pairs of words, functions that run once | lands in pieces |
-| 6 | none yet (the other session) | what an object takes in memory: no header, narrow slots | measured and designed; begun once `work/one-rule` is in |
+| 1 | `choice` | a choice of a Boolean and a number has no kind: a reader that converts asks it for its number (faults 211, 220, 221); a count that starts at a parameter starts at what the call gave it (223, silent, main's alone since 28 December) | written; its last checks run; lands next |
+| 2 | `work/one-rule` (the other session) | what is left of S7: a rule jz and watr both hold stands in watr alone | written; waits for watr 5.13.14, which the owner publishes |
+| 3 | `sod2` | the libsodium work, in pieces: four cures and the rotates; calls whose literals leave little of the body; functions that run once; words over the whole program; Booleans among numbers; words an index may miss; pairs of words | every piece laid over `choice`; their checks run |
+| 4 | none yet (the other session) | what an object takes in memory: no header, narrow slots | measured and designed; begun once `work/one-rule` is in |
 
 Kept as patches, each to be laid anew at its turn: `seek` (the searches as one walk) and `conj` (the one form of a loop's
 test). S6, S8 and phase 15 are closed; the other session asks before S4 and before a moved array.

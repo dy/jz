@@ -13235,6 +13235,26 @@ Four were main's alone: a copy of a copied function that answered by the contrac
 
 Checks: the landing check over `0a363b4a0`, six legs green (the record of the boundary landing is all that came between); the core suite at level 3 armed, the generated suite, and the touched files on the compiler compiled by itself, 19 of 19 jobs; each of the nine commits with its own test files; no listing moved; 230 compiles of the bench corpus armed. 1,147,580 answers of programs over choices, missing values and assignments beside Node's: 4 wrong, all of fault 211.
 
+## The unit landing: one unit of a string is read by one helper, however it is spelled (2 January 2027)
+
+Three commits on `92f8e57f0`, up to `849bd55e7` (src/string-units.js and test/unit-reads-population.js are new; module/string.js, src/compile/emit/{bigint, dispatch}.js, src/type/expr-type.js, src/evaluation-effects.js; the third is fault 222's alone: src/optimize/numbering.js and src/optimize/vectorize/access.js).
+
+**Why.** The one held-out program past 1.5 times V8 (`json`, 1.53) reads its text a unit at a time by `substring(i, i + 1)`. Two thirds of its operators went to the general range of a string: two ends put in bounds, three lengths, a loop that packs the units. The reading itself was paid for by the spelling: in a loop over digits `s[i]` takes 0.04 of V8's time and `s.charAt(i)` took 5.70.
+
+**The rule.** src/string-units.js says which calls read one unit and what each reads where none stands. They are equal only so far (ECMA-262 22.1.3.25, 22.1.3.22, B.2.2.1): `substring(i, i + 1)` is `charAt(i)` for a whole `i`; for a fraction `i + 1` may round and the range hold two units, and for NaN it holds none where `charAt` gives the first. `slice(i, i + 1)` counts from the end below zero, and is empty at -1. `substr(i, 1)` converts its index once and holds for any. An index no proof holds whole is asked at run time; the size tier keeps the call there. Each read then goes through one helper that tells a string with a header of its own from a short one by one test.
+
+**Two faults beside it** (217, silent, and 218, loud, both in 1.0.3 and 1.0.4): `const t = s.slice(a, b, f())` of a known string never ran `f`, and `s.slice(...range)` there was refused.
+
+**A third, main's alone** (222, silent, from level 2 up; in no release: it came in on 12 December with 9aa930911): `let x = next(); x = 0`, with `x` held by a closure, never called `next`. A store overwritten before anything reads it went together with what computes its value, unless that held a write read elsewhere. Now the value goes only where it computes and reads alone (`idle`, optimize/numbering.js): a call, a write to memory or to a global, or what may throw stays, and its result is dropped. Found by a random program beside Node; the grid of stores overwritten unread asks 5,616 programs at two levels, and every one answers what Node does (53249842915).
+
+**What it gives.** A parser of JSON of the same shape (S's own text, `an-jsonp`) takes 0.57 of its operators and 0.46 of its time against V8 (1.17 before, 0.54 now, M4 Max under load). The held-out program itself is asked on main once this stands there; its figure goes into the next record.
+
+**What it costs.** The helper's own text. Of 115 bench cases 92 keep every byte; 23 grow, nearly all by 30 to 46 bytes at each tier, 962 at the size tier and 1,294 at the speed tier over the whole corpus. A module that reads past the end of a text both ways (`s[i]`, undefined there, and `charAt`, '' there) holds two helpers: `stdlib-dists` takes 166. No case runs more operators; `jessie` runs 0.9989 of its own, `watr` 0.9961.
+
+**What is left for its turn.** `charAt(i)` compared with a literal is still read as a string of one unit; as a code it would be `charCodeAt`'s price (src/compile/plan/unit-codes.js, which knows `s[i]` and `charCodeAt` alone).
+
+Checks: the landing check over the three commits, 6 legs of 6 (53249829102); the suite's files a leg each (53242369588); the suite armed, 18 jobs of 19 over the first two before pull request 125 was under them (53239264344): its one red, `self-compile-includes`, told a helper's dependency nobody named, named since; 82,560 programs that read one unit in every spelling at every index, at two levels, none wrong (53242429863); the listings as they were. The third commit moves no byte of the corpus (53249867176).
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
