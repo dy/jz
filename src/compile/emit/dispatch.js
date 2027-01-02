@@ -1249,6 +1249,8 @@ function setFlowVal(name, vt, expr, value) {
 
 const PRESENT_INIT = { notNullish: true }
 const FLOW_LOOP_OPS = new Set(['while', 'for'])
+// (the place from which a statement's parts are statements themselves; any other part is an expression)
+const STATEMENTS_FROM = new Map([[';', 1], ['{}', 1], ['if', 2], ['label', 2], ['catch', 1], ['finally', 1]])
 
 // Names assigned at a NESTED position within `node` (anything except a
 // top-level `name = rhs` statement head or top-level decl head, both
@@ -1274,9 +1276,13 @@ const FLOW_LOOP_OPS = new Set(['while', 'for'])
 //     needlessly retroactive for this case (audit: `var`-hoisted `object =
 //     {…}` reassigned a second time inside an unrelated try/catch elsewhere
 //     in the function blinded even the FIRST, textually-dominating read).
+//
+// A flat write in the middle of an expression (`(x = c > 2) === x`: the value true in the map) ends
+// the fact ahead of the whole statement: an operator asks what its operands are before it emits them,
+// and the operand that reads the name after the write would be told what the name held before it.
 function nestedWritesOf(node, loopWrites) {
-  const flatWrites = new Set()
-  const walk = (n, inLoop) => {
+  const flatWrites = new Map()
+  const walk = (n, inLoop, within) => {
     if (!Array.isArray(n)) return
     const op = n[0]
     // A decl's `['=', name, init]` pairs are DECLARATIONS, not reassignments
@@ -1285,26 +1291,29 @@ function nestedWritesOf(node, loopWrites) {
     if (op === 'let' || op === 'const') {
       for (let i = 1; i < n.length; i++) {
         const d = n[i]
-        if (Array.isArray(d) && d[0] === '=' && d[2] != null) walk(d[2], inLoop)
+        if (Array.isArray(d) && d[0] === '=' && d[2] != null) walk(d[2], inLoop, true)
       }
       return
     }
     if (FLOW_LOOP_OPS.has(op)) inLoop = true
-    if ((ASSIGN_OPS.has(op) || op === '++' || op === '--') && typeof n[1] === 'string')
-      (inLoop ? loopWrites : flatWrites).add(n[1])
-    for (let i = 1; i < n.length; i++) walk(n[i], inLoop)
+    if ((ASSIGN_OPS.has(op) || op === '++' || op === '--') && typeof n[1] === 'string') {
+      if (inLoop) loopWrites.add(n[1])
+      else flatWrites.set(n[1], within || flatWrites.get(n[1]) === true)
+    }
+    const from = STATEMENTS_FROM.get(op) ?? n.length
+    for (let i = 1; i < n.length; i++) walk(n[i], inLoop, within || i < from)
   }
   if (!Array.isArray(node)) return flatWrites
   const op = node[0]
-  if (op === '=' && typeof node[1] === 'string') { walk(node[2], false); return flatWrites }   // top-level target re-records
+  if (op === '=' && typeof node[1] === 'string') { walk(node[2], false, true); return flatWrites }   // top-level target re-records
   if (op === 'let' || op === 'const') {
     for (let i = 1; i < node.length; i++) {
       const d = node[i]
-      if (Array.isArray(d) && d[0] === '=' && d[2] != null) walk(d[2], false)   // decl head re-records; walk init
+      if (Array.isArray(d) && d[0] === '=' && d[2] != null) walk(d[2], false, true)   // decl head re-records; walk init
     }
     return flatWrites
   }
-  walk(node, false)
+  walk(node, false, false)
   return flatWrites
 }
 
@@ -1482,6 +1491,7 @@ export function emitBlockBody(node, value, sink) {
       // (`whileEntry`, the versioning of the loop, control-flow.js)
       const prevEntry = frame.whileEntry, entry = declaredEntry(stmts, i)
       if (entry != null) frame.whileEntry = { body: s[2], entry }
+      for (const [name, within] of flatWrites[i]) if (within) frame.localValTypesOverlay.delete(name)
       try { out.push(...emitVoid(s)) } finally { frame.throwAbsent = prevThrow; frame.whileEntry = prevEntry }
       if (saves.has(i)) save(saves.get(i))
       // A receiver the statement read an element of or stored one into on
@@ -1529,7 +1539,7 @@ export function emitBlockBody(node, value, sink) {
       // state and must win over a same-statement nested self-write (e.g. a
       // closure IIFE'd into its own RHS that also happens to assign the
       // target name) — an edge case, but cheap to order correctly.
-      for (const name of flatWrites[i]) frame.localValTypesOverlay.delete(name)
+      for (const name of flatWrites[i].keys()) frame.localValTypesOverlay.delete(name)
       // `let`/`const` decls self-record via emitDecl; a bare write needs it here: an assignment's
       // value, or a compound's operation (`x -= v` leaves in `x` what `x = x - v` does).
       if (Array.isArray(s) && s.length === 3 && typeof s[1] === 'string') {

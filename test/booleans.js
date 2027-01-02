@@ -852,3 +852,19 @@ test('booleans: a method of a choice, and an assignment of one, are of the value
   ['one a closure answers', `let u = true
     export const f = (c) => { let z = 0; const g = () => (u = c > 5 || c), a = g(); for (let i = 0; i < 2; i++) z += u * 1; return typeof a + a + z }`, 7],
 ], EVERY))
+
+// What a name holds at a read is what the writes before it gave it, those earlier in the same expression among them: an
+// operator asks the kinds of both sides before either is emitted, and was told what the name held ahead of the statement.
+test('a name written in the middle of an expression is read as what it holds from there', () => {
+  const src = `export let same = (n) => { let a = n; const q = () => { a = 0 }; q(); return (a = n > 2) === a }
+    export let kind = (n) => { let a = n; a = n + 1; return (a = n > 2, typeof a) + typeof (a = 'x' + n) + typeof a }
+    export let sum = (n) => { let a = n > 1; a = n > 2; return (a = 'v' + n) + a }
+    export let arg = (n) => { let a = 'v'; a = n > 2; return [(a = n * 2), a, (a = n > 2), a].join() }
+    export let arm = (n) => { let a = n; a = n * 2; if ((a = n > 2) === a) a = 'x'; return typeof a + (a === 'x' ? (a = 5) + a : a) }
+    export let held = (n) => { let a = n; a = n * 2; const o = { p: (a = n > 2), q: a }; return o.p === o.q }`
+  const host = oracle(src)
+  for (const optimize of levels(0, 2, 3, 'size')) {
+    const own = run(src, { optimize })
+    for (const f of ['same', 'kind', 'sum', 'arg', 'arm', 'held']) for (const n of [0, 2, 3]) is(own[f](n), host[f](n), `${f}(${n}) at ${optimize}`)
+  }
+})
