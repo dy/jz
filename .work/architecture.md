@@ -12261,6 +12261,8 @@ Not run: a timing on x64.
 | S7 | each pass under src/optimize names the fact of jz's it reads; one that reads none goes to watr; a rule both have stands in one (ruled 2026-12-27, "Decisions taken") | a column of the pass table, no row of it empty; no rule in both |
 | S8 | slot sharing and the conversions' lowering after the passes that read values (ruled 2026-12-27) | the pass table refuses a pass that reads values after them |
 
+Closed since ("The boundary landing", 1 January 2027): 15, S6, S8, and the column of S7.
+
 ### The owner's rulings of 2026-12-25, as the session that prepares the release relays them
 
 - "land the fixes once they're green. v1 should be ready only when our full 16 phases architecture is finished and attains max generic optimization."
@@ -13112,6 +13114,104 @@ One commit on `5ccc218b7`, `ab884626f` (src/prepare/sparse-map.js goes, with its
 
 Checks: the commit by itself with lint, the file audit and four test files (53194819122); the landing check (53194838723, asked over 401e701e0, whose programs `places` left as they were), five of its six jobs green and `bench-base,bench-bytes` red by `callback` alone.
 
+## The walks landing: a megabyte's questions asked in one walk (Friday 1 January 2027)
+
+Three commits on `e53952f5d`, no byte of any build moved by them: `b1fb3acb9` (src/vector/abreast.js, its liveness), `ca81c61f9` (four questions of whole bodies), `aa54ab102` (the function splitter's liveness).
+
+**The aim.** The bundle of discussion 124, a megabyte of minified source, builds in about 15 minutes on a CI machine of four processors. The user's aim is one minute. This is the first part: work that cannot reach the output is not done.
+
+**What it was.** Each of these asked a whole body once a name, once a line or once a loop, where one walk answers for all: what is live past each statement (one set changed in place, copied only where two ways share it), the first reference of each bare `let`, what an arrow captures of inline arrays and records, where a typed argument comes from, which constants a function or an earlier statement reads.
+
+**How it was asked.** The bundle's default build is 11,086,624 bytes, sha256 314cecd9e9072157, before and after; the bench corpus the same.
+
+Checks: landing check 53123996135, six of six; the battery on `aa54ab102`: test262 and examples-perf green, test red in `claims` and bench in `gate rest` alone, as before it; the self-compile red in hosted suite 10 of 10, out of memory. That one was this landing's own fault, and the next section cures it.
+
+## The packer landing: what is read past a list's lines is asked once a function (Friday 1 January 2027)
+
+One commit, `1e2147b40` (src/optimize/vectorize/abreast.js, vectorize/index.js; test/straight-lines.js).
+
+**What was wrong.** The walks landing (`b1fb3acb9`) kept a copy of the live set at each statement a line of stores may end at. The hosted compiler frees nothing within a function, so a program's start of 1,300 statements took memory by their square: the hosted audio-filter tests ran out at 4,096 MB. The native legs do not show it.
+
+**The cure.** One table a function, made at its first packed line, of the statements that read each local, and where: a line asks it. No set is copied, nor the function's types.
+
+**How it was asked.** The hosted compiler takes 740 MB on the program that ran out, and 495 MB on the next largest (2,396 before the walks landing). The pin counts the walks: 4 and 8 on two lists, where the earlier texts make 64 and 128. The corpus: 115 cases, no byte moved.
+
+Checks: landing check 53143383442, six of six; self-compile 53143383408, thirteen of thirteen; the battery on main: self-compile, test262 and examples-perf green, test red in `claims` and bench in `gate rest` alone, as before it.
+
+## The threads landing: a large program's functions go over threads (Friday 1 January 2027)
+
+Two commits: `6b6ede281` (the hosted compiler's record of its phases holds 512 entries: two phases more filled the 256, and its last went unrecorded) and `c4a5050f4` (src/threads/; src/optimize/{driver,watr-tail,guard-tables,effects}.js).
+
+**What goes over.** The function stage of the optimizer, and those steps of the tail that take one function at a time. A section is handed over in parcels: functions as flat numbers and words (wire.js), the facts they read as they stand before the first function. What a pass hands back beside the function it changed (a helper it asked for, a table, a count) is taken down with it and done on the compile's own thread in the functions' order. So the bytes do not depend on how many threads there are, or on which finished first.
+
+**What stays.** The summary (80 of the 211 seconds below), the plan, the emission, watr's passes over the module; functions that hold a dispatch over a constant array, the table's arrows, the runtime's own functions; a program under 50,000 nodes; the compiler compiled by itself, which has no threads.
+
+**What it gives.** On an M4 Max, three threads beside the compile's: 211 s with the next watr, 417 before this work began. On CI's machines of four processors, two cores: 602 s over threads and 705 alone on an EPYC 9V74; with the next watr 686 and 810 on an EPYC 7763. Far from a minute there: the summary is the largest part left, and no thread can take it.
+
+**Settings.** `JZ_THREADS=<n>` is how many threads beside the compile's own, 0 none; else a processor less than the machine has, seven at most. Where a thread cannot start, the compile does the work itself.
+
+**How it was asked.** 115 programs of the bench corpus (all but the compiler, which is below) at the size and the speed tier, built over three threads with no least size, and alone: the same bytes, 230 of 230 (run 53179462926). The bundle: 11,086,624 bytes, sha256 314cecd9e9072157, over threads and alone, on four CPUs. The compiler compiled by itself grows by 103,425 bytes (0.26%).
+
+Checks: with the do-while landing, below.
+
+## The do-while landing: a name is a binding for each of its values, and a loop entered under its test is a while (Friday 1 January 2027)
+
+Nine commits, four of them cures and tests (below): `67b0d3f75` (an element declared into a local), `0447fb11c` (src/compile/plan/counted-loops.js), `c2979b0ba` (src/prepare/split-lives.js; emit/fuse-probes.js), `21e12184d` (src/compile/plan/entered-loops.js), `485f25a5f` (analyze/frame-effects.js).
+
+**The case.** Of the held-out programs two stood at or over the bar of 1.5 times V8 for one cause: clbg-fannkuchredux-node-4 (1.971) and clbg-fannkuchredux (1.496), whose records execute the same operators class by class. A spelling of my own, the sign walk with its reversals in do-whiles over `var i, j, t`, executes what those records do (64-bit loads 35.4, stores 33.5, branches 205 a permutation); all the work was done on it, none on a program of a set.
+
+**Two causes.** A do-while is written for the plan as `while (flag || test)`, so no pass knew what a round starts with. And a `var` that serves several loops was one binding of every kind it ever held. Apart, each cure gives little: the counters of the loop are words only where both hold.
+
+**The cures.** An assignment in a nested list, or a `for`'s start, whose name nothing reads past that list, starts a binding of its own: liveness asked backward over the prepared tree, with breaks, continues, labels, returns, handlers and `finally`; names a closure holds stay whole. A do-while whose test the intervals at its entry decide is the while alone; where they do not and asking the test again does no harm, the while stands under the test beside the loop as written (`enterLoops`, off at the size tier).
+
+**What it gives.** Against V8 on eight CI machines (EPYC 9V45, 9V74, 7763), my spelling: 1.08 to 1.15, was 1.67 to 2.19; the count-and-rotate spelling 1.08 to 1.16, was 1.62 to 1.69. The bundle of discussion 124 is 5,176 bytes larger in 11 MB and builds in the same time. The compiler compiled by itself grows by 72,675 bytes (0.18%).
+
+**How it was asked.** 3,600 random programs over five reused names, with do-whiles, labels, `try` and `finally`, at three levels beside Node: no answer differs but where a word is taken of a number past 2^63, which README names. Two of them did not compile, on main either: a loop in a `try` whose body folds to nothing and whose test may make a value. `485f25a5f` cures it.
+
+**Two faults of main's own, met on the way.** `let i = 0; for (; i < 3; i++) s += i; if (i = x) …` did not compile: a counter moved into its loop's head lost its declaration, though something past the loop assigned it (`0447fb11c`). `let p = x[i]; p--` refused a string at the host's boundary where `p = x[i]` converted it (`67b0d3f75`). A random program found the first and a hosted test the second.
+
+**A fault of the split, before it landed.** It took the compiler's own names for the iterator of a `for…of` apart as well, and the walk of a list then carried the generic iterator beside it. A name the compiler made stays whole.
+
+**Two faults of these landings, found by CI on the way and cured before main.** `185509791`: a labelled do-while lowered with its label on the block about the loop and not on the loop (src/normalize.js, since before), so the driver of the versions, which passes over a labelled loop, copied this one, and the `continue` of its label from a loop inside had no loop to name: refused at level 2 and over. The label stands on its loop now, the first round's flag ahead of both. 128 programs of labelled loops at six settings: 108 of 768 builds failed beside Node before, none after. `1625dae58`: a host that takes `process` away after the compiler is loaded (test/wasi.js does) ended in an error that left the compile open for good.
+
+**Two tests that held a spelling.** `f8e4764d8` (the tap a stencil peels by, where two loops over one name are two bindings) and `881b96a62` (a normalization done over two lanes).
+
+Checks, on `1625dae58`: landing check 53166193638, six of six; self-compile 53166193600, thirteen of thirteen; test262 53166193593, eight of eight; test 53166193458, 39 green and `claims` red as before it; the battery on main the same: test 53179000513, 39 green and `claims` red as before it; self-compile 53179000622, thirteen of thirteen; test262 53179000429 and examples-perf 53179000497 green; bench 53179000567, `gate rest` red as before it (Porffor's floor).
+
+## The boundary landing: S6, S8, the column of S7, and the loop that keeps what it makes (Friday 1 January 2027)
+
+Twenty-four commits on `d69e1ba09`, `0a363b4a0` the last (branch `work/superword`). src, module and scripts: 35 files, 580 lines more and 595 fewer; test and bench: 50 files, 2,749 and 184.
+
+**S6 is closed.** `pair-iterations.js` had an account of its own of what two rounds may share (locals, stores, calls). It asks the one legality now (src/optimize/vectorize/legality.js) and names the one fact it reads alone: an inner loop that ends on its own recurrence. `pack-raw.js` stands, a rewrite of lanes and no second vectorizer. test/vector-coverage.json is not below.
+
+**S8 is closed: a local holds the values of its own name until the tail's last steps.** watr joined locals in its rounds, ahead of some forty steps that ask what a local holds (its interval, its number, the counter it steps); the locals those steps made were never joined. The joining, the unused declarations and the order are the tail's last steps, once. The table has the mark `lives`, which the joining drops: a step that reads it placed behind is refused (test/pass-table.js, three faults).
+
+The other half of the ruling, the conversions' lowering behind every pass that reads values, was built and measured: behind the last solve of the intervals the corpus executes 0.09% more operators (polytri 7.5% more) in 0.06% more bytes, for the steps between read words and not conversions. Refused. The table states it as the mark `exact`, which the lowering drops, and refuses a step that matches the exact conversion behind it.
+
+**A write nothing reads goes, whatever step left it** (src/optimize/dead-writes.js, in place of dead-copies.js): after watr, whose strength reduction leaves the holders its pointers took the reads of, and ahead of the joining, past which a dead write has a living name. And a copy whose two locals the joining made one goes after it. The liveness walk it asks copied a set wherever two ways part. Native, nothing showed; the compiler compiling itself, which frees nothing within a step, ran out of its 4 GB in that one, where main's has 962 MB to spare. My first cure (a dead write asked at the write, not of a set kept past each) was taken for the answer before it was measured, and was not: the hosted compiler's marks did not name the steps after link. They do now, and the step stood there alone. The live set is a row of bits, in one array a walk (src/optimize/liveness.js; 606 functions, 96,353 nodes, and 741 with 142,287: the old walk's answer at every one; test/liveness.js holds it to the textbook's equations, dead writes and functions of 200 locals included). 958 MB to spare, the compiler's own build 1.5% smaller than main's, the same bytes for every program but at level 1. And each step of the tail is a phase there: what it made and left unreached goes before a later one runs (scripts/self.js `phaseEach`).
+
+**S7, the first part: the column.** Each of the 145 rows names what of jz's its step reads (`kind`, `layout`, `proof`, `runtime`, `heap`, `program`, `names`), or `wat`: nothing, WAT alone licenses it. test/_reads.js makes a graph of the compiler's own source, a declaration an edge to each name it reads free, and the test holds each row against what its runner reaches: the runtime's functions and globals named there, the layout, the marks, the compile's facts. 42 steps read WAT alone. Ten more would if two analyses took jz's facts as an argument and did not name them: the intervals (int-range.js: what `__eq_strict`, the `__is_` tests, `__gc_fwd` and the allocator answer) and the address sums (address.js: a box's offset under its mask). The rules of rules.js stand by what licenses them: WAT, the heap (a slot read lies inside memory), the runtime.
+
+**Left of S7.** No rule in both: seven rows of rules.js stand whole in watr as well, and thirteen in part (asked of watr itself: each row's left side given to it). jz needs them ahead of watr, so one home means watr exports its rule for a node: the branch after this one, with a watr release.
+
+**A fault of the stack's own, found by the whole core.** A function whose typed variants took its every call is in the list until link drops it, and no walk of the summary reached it: its sum read as one that may be text, its loop was given a release, and the collector's state came into the module (2,002 bytes for 1,540). A function the summary never reached has no loop to release.
+
+**Two faults of main's own, found by the advisory.**
+- `s += x` of two values of no known kind was no allocation to the census, which counted `a + b` alone; prepare writes `s = s + x` so. Its loop had no release: a text grown and dropped each round left 1.7 GB after 40,000 rounds and ran out of memory after 19 s; 78 pages and a second now.
+- A loop inside a callback emitted in place lost its release wherever its body names the callback's parameter: the body is copied, and the census's sets hold the nodes it was asked of. The copy carries them: 2,048 pages, now 136; 256, now 1.
+
+**Phase 15: a loop that keeps what it makes is told from the arena's verdict.** `heap-loop` was a guess from the source. It is read off what the arena proves of each loop now, at the loop's own line: a loop that gives back is told nothing, a loop of an array's method around a callback is told. 245 cells (what is made, how the loop is written), grown to 300,000 rounds: 193 stand still and are told nothing, 25 grow and are told, 4 grow with the heap of a call only, 1 is told and stands still (a generator under `reduce`).
+
+Left: an array's method around a callback has no release of its own rounds; a closure's own properties (`c.z = i`) are held by a side table, 42.9 MB in 300,000 rounds though the loop gives back.
+
+**Phase 15 is closed: the silent-cliffs gate reads nineteen programs more** (bench/_analogs): the tasks the held-out lane runs, written here from their public descriptions. None makes a call each round that is told nowhere; 16 functions of theirs are listed for calls on the other side of an inline path.
+
+**Tests that asked for a local by its name** failed wherever the joining renamed it: they ask for what the code does now (a lane product, two fetches on one base, the order of state writes, a unit read where it lies), so that the next renaming costs nothing.
+
+**What it gives.** 115 programs against `1625dae58`: bytes 0.991 at the size tier, 0.994 at level 2, 0.993 at speed; operators executed 0.997; every checksum the same. The largest growths are the releases: movavg 5.2% at level 2 and polytri 3.7%. In time, of thirteen cases on three x64 machines each: provenance 0.79 to 0.90, fft 0.93 to 0.96, wordcount 0.87 to 0.97, the rest 0.95 to 1.02.
+
+Checks, on `0a363b4a0`: landing check 53218110039, six of six; self-compile 53218110108, thirteen of thirteen; test262 53218110089, eight of eight; examples-perf 53218110126 green; test 53218110081, 39 green and `claims` red as before it; bench 53218110065, `gate rest` red as before it (Porffor's floor). The battery on main the same: test 53230652408, 39 green and `claims` red as before it; self-compile 53230652422, thirteen of thirteen; test262 53230652808, eight of eight; examples-perf 53230652360 and pages 53230652359 green; bench 53230652482, `gate rest` red as before it.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
@@ -13239,6 +13339,16 @@ Checks: the commit by itself with lint, the file audit and four test files (5319
   of the case, so the gate reads it unmeasured until the next reference run (phase 11). On main with land-c52.
 - Short-lived probe branches may be pushed to origin, so a change is timed on x64 before it lands (the owner,
   2026-11-30: "you can push probes to the ci"). Done since: a probe's battery is read whole before main moves.
+- Build time comes after the architecture (the owner, 2027-01-01: "I would ideally first come to perfect architecture and
+  then try to squeeze processing into fastest possible way"; "yes we need to optimize that optimizing time as much as we
+  can, more than 1min compile time for bundles is unacceptible"). The bar: the bundle of discussion 124, a megabyte of
+  source, in a minute of wall time on a CI machine of four processors, the program as fast as now. Until the phases are
+  done nothing is landed for build time alone that other branches would have to be rebased over; the repeated solves of
+  the summary are the architecture's own work and go on. No quick setting (`optimize` keeps true, false, 'size' and
+  'speed'): asked and put off the same day, to be asked again once the summary is solved a few times and not twenty.
+  Where it stands, over three threads beside the compile's own: 356 s on an EPYC 9V45, 629 on a 7763; of the 356 the
+  summary takes 67. With every optimization off the build took 77 s on CI, so the analysis and the emission have to
+  come down too, not the optimizer alone.
 
 ## Open questions
 

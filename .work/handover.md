@@ -3964,6 +3964,8 @@ Every unmerged head of the lane is in tools/own/branches-2026-12-23.bundle (15 h
           solver   landed after bools and the stack of the other lane: a round of the summary walks the scopes whose facts moved, and a layout met by the walks no longer begins the solve again.
           places   landed after solver: each node a program is lowered to stands at one place (212, silent); `instanceof` asks its operand once (213, 215); a label over a for-of beside an iterator (214).
           mapped   landed after places, by the owner's word: a list made by `map` is read as it was made (156). bench/callback takes 2.44 times its operators for it.
+          walks, packer, threads, do-while   the other lane's stack, landed between bools and solver: whole-body questions asked in one walk, a large program's functions over threads, a name as a binding for each of its values.
+          boundary landed after mapped, the other lane's: S6, S8 and phase 15 closed, and each pass's fact in the table. Left of S7: branch work/one-rule, a rule both hold in watr alone; it waits for watr 5.13.14.
           random   open, on main: what random programs beside Node found (196, 197, 199 to 211), most of it where a Boolean and a Number are one value's two kinds.
           sod      open, on main: the libsodium work, thirteen commits: words, pairs of words, calls that fold, functions that run once.
           seek, conj   open: the searches as one walk; the one form of a loop's test. Each to land on its own.
