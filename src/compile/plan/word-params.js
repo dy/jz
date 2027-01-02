@@ -30,7 +30,8 @@ import { frameNode, frameRoots } from '../../function.js'
 import { freshId } from '../../ir.js'
 import { VAL } from '../../reps.js'
 import { K, core, tagOf } from '../../summary/kind.js'
-import { nrBinary, nrInts, nrPoint, nrUnary, nrWord } from '../../summary/num-range.js'
+import { exprNums } from '../../summary/expr-nums.js'
+import { nrInts, nrWord } from '../../summary/num-range.js'
 import { invalidateBodies } from '../analyze.js'
 import { isDispatcher } from '../emit/class-dispatch.js'
 import { invalidateProgramFactsCache } from '../program-facts.js'
@@ -39,7 +40,7 @@ import { LOOP_OPS, nodeSize } from './common.js'
 
 const MOST = 1000            // (nodes: what a copy repeats)
 const HALF = 2 ** 29         // (a word of 30 bits: from -HALF to HALF - 1)
-const SUMS = new Set(['+', '-']), BITS = new Set(['|', '&', '^', '<<', '>>', '>>>']), SIGNS = new Set(['u-', 'u+'])
+const SUMS = new Set(['+', '-']), SIGNS = new Set(['u-', 'u+'])
 const SHORT = nrInts(-HALF, HALF - 1), WORD = nrInts(-(2 ** 31), 2 ** 31 - 1)
 const lit = (v) => [null, v]
 const bare = (n) => Array.isArray(n) && n[0] === '()' && n.length === 2 ? bare(n[1]) : n
@@ -103,16 +104,8 @@ const positions = (func, sites) => {
 }
 
 /** The numbers of `e` where each name in `words` holds one of `word` and `once` tells a name's one value; null for any. */
-const numbersOf = (e, words, once, word = SHORT) => {
-  e = bare(e)
-  if (typeof e === 'string') return words.has(e) ? word : once.has(e) ? numbersOf(once.get(e), words, once, word) : null
-  if (!Array.isArray(e)) return null
-  if (e[0] == null) return typeof e[1] === 'number' ? nrPoint(e[1]) : null
-  if (e.length === 2 && SIGNS.has(e[0])) { const a = numbersOf(e[1], words, once, word); return a && nrUnary(e[0], a) }
-  if (e.length !== 3 || !SUMS.has(e[0]) && !BITS.has(e[0]) && e[0] !== '*') return null
-  const a = numbersOf(e[1], words, once, word), b = numbersOf(e[2], words, once, word)
-  return BITS.has(e[0]) || a && b ? nrBinary(e[0], a, b) : null
-}
+const numbersOf = (e, words, once, word = SHORT) => exprNums(e, (x) =>
+  typeof x !== 'string' ? null : words.has(x) ? word : once.has(x) ? numbersOf(once.get(x), words, once, word) : null)
 const within = (r) => r !== null && r.int && r.nz && !r.nan && r.lo >= -HALF && r.hi < HALF
 
 /** Whether `e` reads names of the frame and literals alone: evaluated again, or after another argument, it is the same
