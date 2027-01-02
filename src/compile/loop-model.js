@@ -12,7 +12,7 @@
 import { MUTATE_OPS, walkAst, isReassigned } from '../ast.js'
 import { ctx } from '../ctx.js'
 import { findMutations } from './analyze-scans.js'
-import { guardCounterName, forCounterRange, intExprRange, counterInit, constIntExpr, nameShift, counterStep, counterMove, unitIncVar } from '../static.js'
+import { guardCounterName, intExprRange, nameShift, counterMove, standing, unitIncVar } from '../static.js'
 
 // Fresh id for a loop transform's generated locals (`__lsrx<id>`, `__pks<id>`, …). Backed by
 // a per-compile counter (reset in ctx.reset), NOT a module-global: a module-`let` counter
@@ -159,83 +159,31 @@ export function rewriteBlocks(body, tryStmt) {
 // versioned arm's magnitude proofs), so they are exactly the facts its body is emitted with.
 // The emitter hands them to the optimizer through the loop's lowering link
 // (ctx.plans.loweringLinks, src/ir/control.js): one derivation, read at every level.
-//   iv, hull, step: the counter the guard tests, the range {lo, hi} it holds in the body, and
-//     its step per iteration. Hull and step only when the step alone moves the counter (the
-//     body never writes it), so the body runs at most ⌊(hi - lo) / step⌋ + 1 times per entry.
-//   test: the counter's range where the guard reads it — its initial value, or a body value
-//     one step on (`i + 3 <= n` stays integer when that range keeps the sum in i32).
-//   counters: the loop's other counters, `k` of `for (let j = 0, k = 0; …; j++, k += s)`: each
-//     moves by an invariant amount per pass, so in the body it holds k₀ + t·s for a pass t
-//     below the trip bound: [lo, hi] per counter. Only with a counter hull (the trip bound).
-//   guard, guardRange, boundConst: the name a `<`/`<=` guard bounds, its bound's range, and
-//     that bound when the range is one point. The first write to the name ends the fact,
-//     so it needs no counter discipline.
+//   iv, hull: the counter the guard tests and the range {lo, hi} the proof holds it to in the
+//     body (type/interval-proof.js), where the body never writes it.
+//   test: its range where the guard reads it, one step on from a body value or its first
+//     (`i + 3 <= n` stays integer when that range keeps the sum in i32).
 //   cmp, shift, boundRange: the guard's relation as written (`<`, `<=`, `>`, `>=`), the
-//     constant its counter is shifted by (`i + 1 < n` is 1), and its bound's range, with `iv`.
+//     constant its counter is shifted by (`i + 1 < n` is 1), and its bound's range.
+//   boundConst: the bound of `i < B` or `i <= B` where its range is one point.
 //   dir, by: the way the counter's one step moves it (+1 up, −1 down) and by how much, a
 //     positive integer: the loop's step (`++i`, `i -= 2`), or a `while`'s last statement
 //     where the body writes the counter nowhere else. Null where no such step moves it.
-//   trips: the most passes one entry runs, from the hull, where it has one.
-export function loopFacts(init, cond, step, body) {
-  const iv = guardCounterName(cond)
-  const range = iv && !isReassigned(body, iv) ? forCounterRange(init, cond, step, iv, undefined, body) : null
-  const guard = Array.isArray(cond) && (cond[0] === '<' || cond[0] === '<=') && typeof cond[1] === 'string' ? cond[1] : null
-  const guardRange = guard ? intExprRange(cond[2]) : null
-  const moved = iv ? counterMove(step, body, iv) : null
-  const trips = range ? Math.floor((range[1] - range[0]) / range.step) + 1 : null
+//   trips: the most passes one entry runs: the hull holds each pass's value, `by` from the last.
+export function loopFacts(cond, step, body) {
+  const iv = guardCounterName(cond), moved = iv ? counterMove(step, body, iv) : null
+  const range = iv && !isReassigned(body, iv) ? standing(body, () => intExprRange(iv)) : null
+  const test = iv ? standing(cond, () => intExprRange(iv)) : null, bound = iv ? intExprRange(cond[2]) : null
   return Object.freeze({
     iv,
     hull: range ? Object.freeze({ lo: range[0], hi: range[1] }) : null,
-    test: range && Number.isFinite(range.test[0]) && Number.isFinite(range.test[1]) ? Object.freeze({ lo: range.test[0], hi: range.test[1] }) : null,
-    step: range ? range.step : null,
-    counters: range ? Object.freeze(secondaryCounters(init, step, body, iv, trips)) : [],
-    guard,
-    guardRange,
-    boundConst: guardRange && guardRange[0] === guardRange[1] ? guardRange[0] : null,
+    test: test ? Object.freeze({ lo: test[0], hi: test[1] }) : null,
     cmp: iv ? cond[0] : null,
     shift: iv ? nameShift(cond[1], iv) : null,
-    boundRange: guard ? guardRange : iv ? intExprRange(cond[2]) : null,
+    boundRange: bound,
+    boundConst: bound && bound[0] === bound[1] && cond[1] === iv && (cond[0] === '<' || cond[0] === '<=') ? bound[0] : null,
     dir: moved ? moved.sign : null,
     by: moved ? moved.by : null,
-    trips,
+    trips: range && moved && step != null ? Math.floor((range[1] - range[0]) / moved.by) + 1 : null,
   })
-}
-
-
-/** The refinements a loop's facts give its body: each counter's range there. */
-export function counterRefinements(facts) {
-  const refs = new Map()
-  if (facts.hull) refs.set(facts.iv, { rlo: facts.hull.lo, rhi: facts.hull.hi })
-  for (const { name, lo, hi } of facts.counters) refs.set(name, { rlo: lo, rhi: hi })
-  return refs
-}
-
-/** The refinement a loop's facts give its guard: the counter's range at the test. */
-export function testRefinements(facts) {
-  return facts.test ? new Map([[facts.iv, { rlo: facts.test.lo, rhi: facts.test.hi }]]) : null
-}
-
-
-// The loop's secondary counters and their body ranges, given at most `trips` passes per entry.
-// A step amount is a literal or a name that neither the body nor the step writes.
-function secondaryCounters(init, step, body, iv, trips) {
-  const steps = Array.isArray(step) && step[0] === ',' ? step.slice(1) : [step]
-  const moves = steps.map(counterStep)
-  const written = new Set(moves.filter(Boolean).map(m => m.name))
-  const out = []
-  for (let i = 0; i < moves.length; i++) {
-    const m = moves[i]
-    if (!m || m.name === iv || moves.filter(x => x?.name === m.name).length !== 1 || isReassigned(body, m.name)) continue
-    if (steps.some((s, j) => j !== i && isReassigned(s, m.name))) continue
-    if (typeof m.by === 'string' && (written.has(m.by) || isReassigned(body, m.by) || steps.some(x => isReassigned(x, m.by)))) continue
-    if (typeof m.by !== 'string' && constIntExpr(m.by) == null && typeof m.by !== 'number') continue
-    const from = counterInit(init, m.name)
-    const k0 = from == null ? null : intExprRange(from)
-    const by = typeof m.by === 'number' ? [m.by, m.by] : intExprRange(m.by)
-    if (!k0 || !by) continue
-    const [sLo, sHi] = m.sign > 0 ? by : [-by[1], -by[0]]
-    const lo = k0[0] + Math.min(0, sLo * (trips - 1)), hi = k0[1] + Math.max(0, sHi * (trips - 1))
-    if (Number.isSafeInteger(lo) && Number.isSafeInteger(hi)) out.push(Object.freeze({ name: m.name, lo, hi }))
-  }
-  return out
 }

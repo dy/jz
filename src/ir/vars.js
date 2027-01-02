@@ -265,15 +265,6 @@ export function bindingCarrierIR(name, valIR, source) {
 
 export function writeVar(name, valIR, void_, source) {
   valIR = bindingCarrierIR(name, valIR, source)
-  // Loop-guard hull channel invalidation (emit.js's loopGuardHi/boundedHi,
-  // sort lever): a `while(name < bound)`-derived upper-bound fact for `name`
-  // is only valid until the FIRST write to `name` — writeVar is the single
-  // choke point every bare-name write path (`=`, `+=`, `++`/`--`, a for-loop
-  // step) funnels through, so one delete here covers all of them. Emission
-  // order matches evaluation order up to this point, so any comparison that
-  // already READ the fact (via boundedHi, before this write emitted) stays
-  // sound — only what's emitted AFTER this write loses it.
-  ctx.types.loopGuardHi?.delete(name)
   // Nested assignments also end the previous value fact. Their enclosing
   // expression may read the binding before the block driver runs again.
   // A direct declaration/statement publishes its new fact after this write.

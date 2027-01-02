@@ -22,10 +22,9 @@
  */
 
 import { ctx, getFactStore } from '../ctx.js'
-import { VAL, intCertainOf, lookupValType, repOf } from '../reps.js'
+import { VAL } from '../reps.js'
 import { isReassigned, isLiteralStr, isNullishLit, TYPEOF, typeofPredicate, isNumberGuard, walkAst, MUTATE_OPS, isBrand, some, collectAssignedNames } from '../ast.js'
-import { constIntExpr, intExprRange, standing } from '../static.js'
-import { exprType } from '../type/expr-type.js'
+import { standing } from '../static.js'
 import { TYPED_ELEM_NAMES } from '../../layout.js'
 import { mayHoldHostValue } from './func-exports.js'
 import { runsCode } from '../evaluation-effects.js'
@@ -126,17 +125,9 @@ export function extractRefinements(cond, out, sense = true) {
   if ((op === '&&' || eager && op === '__eager&&') && sense)  { extractRefinements(cond[1], out, true);  moved(cond[2], out); extractRefinements(cond[2], out, true);  return out }
   if ((op === '||' || eager && op === '__eager||') && !sense) { extractRefinements(cond[1], out, false); moved(cond[2], out); extractRefinements(cond[2], out, false); return out }
   // typeof x == 'number' | 'string' | 'function' — sense must be positive for "==", negative for "!="
-  // Ordered int compares refine an integer name's closed hull for the guarded
-  // arm (`x >= 0 && x < W` → x ∈ [0, W-1] inside the chain — the int twin of
-  // the discriminant refinements; trace's dominating bounds conjuncts).
-  if (op === '<' || op === '<=' || op === '>' || op === '>=') {
-    refineIntCompareRange(op, cond[1], cond[2], out, sense)
-    return out
-  }
   if ((op === '==' || op === '===' || op === '!=' || op === '!==')) {
     const positiveEq = (op === '==' || op === '===') ? sense : !sense, strict = op.length === 3
     refineTag(cond[1], cond[2], out, positiveEq, strict)
-    refineBitField(cond[1], cond[2], out, positiveEq)
     // `x != null` on its arm, `x == null` off it: x is neither undefined nor null
     const missing = positiveEq ? null : strict ? strictlyMissing(cond) : missingOf(cond)
     if (missing) mergeRefinement(out, missing, { notNullish: true })
@@ -342,59 +333,6 @@ function instanceofRefinement(rhs) {
   return null
 }
 
-/** `a OP b` under `sense` → the tightest closed int bound of each side that is a name of integers.
- *  Against a constant (constIntExpr: literals + module const-ints, so a named W/H/MASK
- *  proves like a literal); or, where both sides are signed words, against the other
- *  name's end as the test finds it: under `i < n` with `i` no less than 0, `n` is 1 or
- *  more, so the remainder by a loop's own bound has a divisor that is no zero.
- *  Repeated conjuncts intersect. */
-function refineIntCompareRange(op, a, b, out, sense) {
-  if (!sense) op = op === '<' ? '>=' : op === '<=' ? '>' : op === '>' ? '<=' : '<'
-  // a ≤ b + d on the arm, or a ≥ b + d: one off for a strict test
-  const below = op === '<' || op === '<=', d = op === '<' ? -1 : op === '>' ? 1 : 0
-  const names = signedWord(a) && signedWord(b)
-  if (integerWhere(a, sense)) boundBy(a, b, below, d, names, out)
-  if (integerWhere(b, sense)) boundBy(b, a, !below, -d, names, out)
-}
-/** Whether `e` names an integer where a comparison of it came out `sense`: a word, a name of an integer hull, or,
- *  where the comparison holds, one integral but for NaN. A NaN holds of none, so a guard that leaves (`if (j < 0 ||
- *  j >= n) return`) lets it by; a fraction inside the hull is no value of it (`a[j]` of 2.5 is undefined). */
-const integerWhere = (e, sense) => typeof e === 'string' &&
-  (exprType(e, ctx.func.locals) === 'i32' || repOf(e)?.range != null || sense && intCertainOf(e))
-const signedWord = (e) => typeof e === 'string' && ctx.func.locals?.get(e) === 'i32' && lookupValType(e) === VAL.NUMBER && !repOf(e)?.unsigned
-
-/** `(x & M) === V` on the arm where it holds (`eq`) or fails: the signed word `x` takes the least and
- *  the greatest values of its hull that come out so, at most 65,536 of them enumerated. A counter's
- *  `(i & 7) === 0 ? root : list[i - 1]` reads `list[i - 1]` with `i` at 1 or more, in bounds. */
-function refineBitField(a, b, out, eq) {
-  let and = a, v = constIntExpr(b)
-  if (v == null) { and = b; v = constIntExpr(a) }
-  if (v == null || !Array.isArray(and) || and[0] !== '&' || and.length !== 3) return
-  const m = constIntExpr(and[2]) ?? constIntExpr(and[1]), x = typeof and[1] === 'string' ? and[1] : typeof and[2] === 'string' ? and[2] : null
-  if (m == null || m < 0 || !signedWord(x)) return
-  const hull = intExprRange(x), held = out.get(x)
-  if (!hull) return
-  const lo = Math.max(hull[0], held?.rlo ?? -Infinity), hi = Math.min(hull[1], held?.rhi ?? Infinity)
-  if (!(hi - lo <= 65536)) return
-  let least = null, most = null
-  for (let k = lo; k <= hi; k++) if (((k & m) === v) === eq) { if (least == null) least = k; most = k }
-  if (least != null) mergeRefinement(out, x, { rlo: least, rhi: most })
-}
-// `name` is no more (`upper`) or no less than `other + d`: by the constant `other` is, or by the end of its hull
-function boundBy(name, other, upper, d, names, out) {
-  let k = constIntExpr(other)
-  if (k == null && names) {
-    const hull = intExprRange(other), held = out.get(other), end = upper ? held?.rhi : held?.rlo
-    k = hull ? hull[upper ? 1 : 0] : null
-    if (end != null && (k == null || (upper ? end < k : end > k))) k = end
-  }
-  if (k == null || !Number.isInteger(k)) return
-  k += d
-  const cur = out.get(name)
-  if (upper) mergeRefinement(out, name, { rhi: cur?.rhi != null ? Math.min(cur.rhi, k) : k })
-  else mergeRefinement(out, name, { rlo: cur?.rlo != null ? Math.max(cur.rlo, k) : k })
-}
-
 /** Merge a refinement fact into the per-name slot. Later facts override; non-overlapping
  *  fields union. Keeps the call-side simple (always assign through this). */
 export function mergeRefinement(out, name, fact) {
@@ -408,15 +346,13 @@ export const bothFacts = (f, g) => {
   if (f.rhi < g.rhi) fact.rhi = f.rhi
   return fact
 }
-/** What holds of a name where `f` or `g` does, or null: an object of either's layouts, a range over both. */
+/** What holds of a name where `f` or `g` does, or null: an object of either's layouts. */
 const eitherFact = (f, g) => {
   let fact = null
   if (f.schemaIds && g.schemaIds) fact = layoutFact([...f.schemaIds, ...g.schemaIds.filter(id => !f.schemaIds.includes(id))])
   if (f.notNullish && g.notNullish) fact = { ...fact, notNullish: true }
   if (f.val && f.val === g.val) fact = { ...fact, val: f.val }
   if (f.notString && g.notString) fact = { ...fact, notString: true }
-  if (f.rlo != null && g.rlo != null) fact = { ...fact, rlo: Math.min(f.rlo, g.rlo) }
-  if (f.rhi != null && g.rhi != null) fact = { ...fact, rhi: Math.max(f.rhi, g.rhi) }
   return fact
 }
 

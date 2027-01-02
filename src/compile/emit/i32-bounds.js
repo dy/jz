@@ -1,5 +1,5 @@
 /**
- * i32-overflow-safety proofs for +/-/* (opBound, mulFitsI32/mulBoundedFaithful/mulRangeFitsI32, addFitsI32/addBoundedFaithful/addRangeFitsI32, subRangeFitsI32, addLiteralFitsI32/subLiteralFitsI32) plus the loop-guard-hull channel (loopGuardHi/boundedHi/boundedLo) - shared by Assignment's compoundAssign, Arithmetic's +/-/*, and control-flow's 'for' (via loopGuardHi).
+ * i32-overflow-safety proofs for +/-/* (opBound, mulFitsI32/mulBoundedFaithful/mulRangeFitsI32, addFitsI32/addBoundedFaithful/addRangeFitsI32, subRangeFitsI32, addLiteralFitsI32/subLiteralFitsI32) - shared by Assignment's compoundAssign and Arithmetic's +/-/*.
  *
  * @module compile/emit/i32-bounds
  */
@@ -7,7 +7,7 @@
 import { ctx } from '../../ctx.js'
 import { isLit, litVal, maskBound } from '../../ir.js'
 import { repOf } from '../../reps.js'
-import { constIntExpr, intExprRange, keyRange, mulRangesKeepZeroSign } from '../../static.js'
+import { constIntExpr, intExprRange, numsAt, mulRangesKeepZeroSign } from '../../static.js'
 
 
 // JS `*` is an f64 multiply; `i32.mul` yields only the exact product mod 2^32.
@@ -73,77 +73,33 @@ export const subRangeFitsI32 = (aAst, bAst) => {
   return !!ra && !!rb && ra[0] - rb[1] >= -0x80000000 && ra[1] - rb[0] <= 0x7fffffff
 }
 
-// Loop-guard hull channel (sibling to the loop-analysis hull channel's
-// forCounterRange): `while (name < bound)` / `for (…; name < bound; …)` proves
-// an upper bound for `name` for the DURATION the guard has just passed and
-// `name` hasn't been written since — unlike forCounterRange's whole-body
-// induction hull (sound only for a monotone counter with a known init/step),
-// this needs NEITHER: it's a per-EMISSION-POSITION fact, torn down the moment
-// (in emission order — which matches evaluation order for straight-line code
-// and both arms of a branch) a write to `name` is emitted (see writeVar's
-// invalidation, ir.js). A comparison textually inside the loop body BEFORE
-// any write to `name` (heapify's `if (child + 1 < n && …) child++` — the
-// guard's own condition, read before its consequent's `child++` runs) sees
-// the fact; anything after the first write does not. Keyed by NAME (not AST
-// position) — nesting is handled by ordinary save/restore, same discipline as
-// withRefinements, just on a dedicated map so it never interacts with the
-// scope-lifetime `ctx.func.refinements` channel (whose own reassignment
-// refusal this deliberately bypasses, being sound for a different reason).
-export const loopGuardHi = () => (ctx.types.loopGuardHi ??= new Map())
-
-/** Bare-name (or AST) upper bound ONLY — tolerates an unknown/unbounded lower
- *  side, unlike intExprRange's two-sided contract. Sound to use standalone
- *  (not as an intExprRange replacement) exactly where the caller only needs
- *  the upper side — see addLiteralFitsI32's doc for why that's enough for a
- *  known-sign literal addend. */
-function boundedHi(n) {
-  if (typeof n !== 'string') { const r = intExprRange(n); return r ? r[1] : null }
-  const rf = ctx.func?.refinements?.get(n)
-  const rep = repOf(n)?.range
-  let hi = rep ? rep[1] : Infinity
-  if (rf?.rhi != null && rf.rhi < hi) hi = rf.rhi
-  const gh = ctx.types.loopGuardHi?.get(n)
-  if (gh != null && gh < hi) hi = gh
-  return Number.isFinite(hi) ? hi : null
-}
-/** A key's hull at this emission position: keyRange's, a bare name's top lowered to what
- *  a loop's test proves of it until its first write (loopGuardHi). For a decision made of one
- *  read where it is emitted (an element read's bounds), never for one about a whole body: there
- *  the name's later writes are in scope. */
-export const rangeHere = (n) => {
-  const r = keyRange(n), top = r && typeof n === 'string' ? ctx.types.loopGuardHi?.get(n) : null
-  return top != null ? [r[0], Math.min(r[1], top)] : r
-}
-/** Symmetric lower-bound-only resolver (subtraction's mirror of boundedHi). */
-function boundedLo(n) {
-  if (typeof n !== 'string') { const r = intExprRange(n); return r ? r[0] : null }
-  const rf = ctx.func?.refinements?.get(n)
-  const rep = repOf(n)?.range
-  let lo = rep ? rep[0] : -Infinity
-  if (rf?.rlo != null && rf.rlo > lo) lo = rf.rlo
-  return Number.isFinite(lo) ? lo : null
+// An end of the numbers a word holds where it is read, or null: one alone may be known
+// (`child` under `child + 1 < n`).
+const endOf = (e, top) => {
+  const r = numsAt(e), end = r && !r.nan && r.lo <= r.hi ? top ? r.hi : r.lo : null
+  return Number.isFinite(end) ? end : null
 }
 // `X + k` (k a compile-time integer constant) can ONLY overflow i32 at the
 // extreme the addend pushes TOWARD: a positive k risks the TOP edge
 // (I32_MAX), a negative k risks the BOTTOM edge (I32_MIN) — the OTHER edge
 // moves AWAY from, so it needs no bound at all. This is why a ONE-SIDED
-// resolver (boundedHi/boundedLo) suffices here where addRangeFitsI32 needs a
+// resolver (endOf) suffices here where addRangeFitsI32 needs a
 // full closed hull on BOTH operands: X's un-provable far side is provably
 // irrelevant for THIS specific shape, not assumed away. That far side is a
 // signed word's: an unsigned word's top is past 2^31 (`a = k >>> 0; a - 1` at
 // 4294967295 is 4294967294, which no signed word holds), so its far side is
 // bounded as its near one is.
 const unsignedWord = (n) => typeof n === 'string' && !!(repOf(n)?.unsigned || ctx.func?.refinements?.get(n)?.unsigned)
-const topFits = (n, k) => { if (!unsignedWord(n)) return true; const hi = boundedHi(n); return hi != null && hi + k <= 0x7fffffff }
+const topFits = (n, k) => { if (!unsignedWord(n)) return true; const hi = endOf(n, true); return hi != null && hi + k <= 0x7fffffff }
 export const addLiteralFitsI32 = (aAst, bAst) => {
   const k = constIntExpr(bAst)
   if (k == null || !Number.isInteger(k)) return false
-  if (k >= 0) { const hi = boundedHi(aAst); return hi != null && hi + k <= 0x7fffffff }
-  const lo = boundedLo(aAst); return lo != null && lo + k >= -0x80000000 && topFits(aAst, k)
+  if (k >= 0) { const hi = endOf(aAst, true); return hi != null && hi + k <= 0x7fffffff }
+  const lo = endOf(aAst, false); return lo != null && lo + k >= -0x80000000 && topFits(aAst, k)
 }
 export const subLiteralFitsI32 = (aAst, bAst) => {
   const k = constIntExpr(bAst)
   if (k == null || !Number.isInteger(k)) return false
-  if (k >= 0) { const lo = boundedLo(aAst); return lo != null && lo - k >= -0x80000000 && topFits(aAst, -k) }
-  const hi = boundedHi(aAst); return hi != null && hi - k <= 0x7fffffff
+  if (k >= 0) { const lo = endOf(aAst, false); return lo != null && lo - k >= -0x80000000 && topFits(aAst, -k) }
+  const hi = endOf(aAst, true); return hi != null && hi - k <= 0x7fffffff
 }

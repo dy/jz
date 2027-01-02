@@ -48,7 +48,6 @@ import { DATA_VIEW_FLAG, nanPrefixHex, numTypedElemWat, ptrIsWat, arrBaseWat } f
 const NAN_BITS = nanPrefixHex()
 import { withRefinements } from '../src/compile/flow-types.js'
 import { runsOnce } from '../src/compile/flow-state.js'
-import { rangeHere } from '../src/compile/emit/i32-bounds.js'
 import { plannedTypedStorageCtor } from '../src/compile/typed-storage-plan.js'
 import { scanBindingUses, USE, BINDING_USE_USES, BINDING_USE_KIND, BINDING_USE_KEY } from '../src/compile/analyze-scans.js'
 import { restViewRead } from '../src/compile/rest-view.js'
@@ -1582,7 +1581,7 @@ export default (ctx) => {
       // (the index's hull at this read: a loop's test bounds its counter until the counter's first
       // write, so a read ahead of a step the body ends in is under the test, as a `for`'s is)
       const fixedProven = keyIsNum && fixedLen != null
-        && (range => range != null && range[0] >= 0 && range[1] < fixedLen)(rangeHere(idx))
+        && (range => range != null && range[0] >= 0 && range[1] < fixedLen)(keyRange(idx))
       const idxProvenInBounds = fixedProven || keyIsNum && typeof arr === 'string' && (staticProven || summaryPresent || arrIdxInBounds(ctx, arr, idx) ||
         ((fixedLen ?? rep?.arrayLen) != null && typedIdxProven(arr, idx)))
       // structInline Array<S>: element i is K consecutive inline f64 schema

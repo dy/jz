@@ -20,8 +20,8 @@ import {
 import { durableArrSnapNode, hasDurableReset, madeByCall } from '../../../module/collection/durable.js'
 import { markHeader } from '../../ir/mem-alias.js'
 import { VAL, lookupValType, repOf, repOfGlobal, keptLen } from '../../reps.js'
-import { constIntExpr, constNumExpr, intExprRange, intLiteralValue, counterInit, mulRangesKeepZeroSign, nameShift, typedElemWidth } from '../../static.js'
-import { loopFacts, counterRefinements, testRefinements } from '../loop-model.js'
+import { constIntExpr, constNumExpr, intExprRange, intLiteralValue, counterInit, mulRangesKeepZeroSign, nameShift, standing, typedElemWidth } from '../../static.js'
+import { loopFacts } from '../loop-model.js'
 import {
   MAX_NESTED_FOR_UNROLL, MAX_SMALL_FOR_UNROLL, SLOT_OPS, cloneWithSubst, containsDeclOf, containsKnownTypedArrayIndex, sumsTypedElements, laneKernel, containsNestedClosure, containsNestedLoop, exprType, idxKey, nestedSmallLoopBudget, smallConstForTripCount, versionableTypedNest, arrIdxInBounds } from '../../type.js'
 import { withControlFrame, withFinallyStack, withPendingLabel, withSchemaSpeculation } from '../flow-state.js'
@@ -30,7 +30,6 @@ import { plannedTypedStorageCtor, plannedTypedStorageInfo } from '../typed-stora
 import { emit, emitVoid, markDropped, provedPresent, toBool, untoldSites } from './dispatch.js'
 import { isOneLayout } from './class-dispatch.js'
 import { fuseProbeIf } from './fuse-probes.js'
-import { loopGuardHi } from './i32-bounds.js'
 import { emitFinalizers } from './statements.js'
 import { isNullable, core, valOf } from '../../summary/kind.js'
 import { runsImplicitly } from '../../evaluation-effects.js'
@@ -93,7 +92,7 @@ function renameScalarBindings(ir, rename) {
   // vectorize.js's assertLoopPlanAgrees): this rename mutates local names IN
   // PLACE on the ALREADY-linked block node the nested loop's own 'for' emission
   // linked. The block's IDENTITY survives (same array), so its link still resolves
-  // it, but its `lowering.ivName`/`lowering.guardName` (captured pre-rename) would go STALE if a
+  // it, but its `lowering.ivName` (captured pre-rename) would go STALE if a
   // renamed name was the loop's own induction/guard variable — exactly the small-const-unrolled-
   // outer-loop-with-nested-loop shape (`splitScratch`'s only use case). Keep the fact accurate
   // rather than evict it: a `block` descendant with a link gets its `lowering` name fields
@@ -110,8 +109,6 @@ function renameScalarBindings(ir, rename) {
           const { lowering } = link
           const ivKey = lowering.ivName != null ? `$${lowering.ivName}` : null
           if (ivKey && rename.has(ivKey)) lowering.ivName = rename.get(ivKey).slice(1)
-          const gKey = lowering.guardName != null ? `$${lowering.guardName}` : null
-          if (gKey && rename.has(gKey)) lowering.guardName = rename.get(gKey).slice(1)
         }
       }
     },
@@ -824,30 +821,22 @@ export const controlFlowOps = {
     if (!entered && !labeledContinue && !cold && !ctx.func.versioned?.has(body) && !getFactStore().sourceVersioned.has(body)
         && (!ctx.transform.optimize || ctx.transform.optimize.versionTypedBounds !== false)
         && !(sole?.size && some(body, n => n[0] === '()' && typeof n[1] === 'string' && sole.has(n[1])))) {
-      // The scan reads the body's counter ranges (loopFacts), so an access they
-      // already bound is no candidate for a runtime guard.
-      const topFacts = loopFacts(init, cond, step, body)
       const entry = init == null && ctx.func.whileEntry?.body === body ? ctx.func.whileEntry.entry : null
-      const levels = withRefinements(counterRefinements(topFacts), body, () => versionableTypedNest(init, cond, step, body, ctx.func.locals, entry))
+      // (an access the proof holds in bounds where the body stands is no candidate for a runtime guard)
+      const levels = standing(body, () => versionableTypedNest(init, cond, step, body, ctx.func.locals, entry))
       if (levels) {
         const versioned = ctx.func.versioned ??= new Set()
         versioned.add(body)
         // every LIFTED level is proven by THIS guard — brake their own intercepts
         // (re-versioning per level compounds 2^depth checked twins)
         for (const vs of levels) if (vs.bodyNode && !vs.partial) versioned.add(vs.bodyNode)
-        // The counters' ranges hold unconditionally in either arm (same init, cond and
-        // step; only the body's access forms differ), unlike the bound-name magnitude
-        // lever below, which holds only once the guard passed. They cover each arm whole,
-        // so the counters' own step arithmetic (`j++, k += step`) stays integer too.
-        const topCounterRefs = counterRefinements(topFacts)
         const result = []
         const checkedFrom = ctx.func.checkedRecv?.length ?? 0
         if (init != null) result.push(...emitVoid(init))
         const guardFrom = result.length
         const initRefs = init != null ? initPresent(checkedFrom) : new Map()
         if (levels.checkedOnly) {
-          const checked = withRefinements(initRefs, body, () => withRefinements(topCounterRefs, body,
-            () => controlFlowOps['for'](init, cond, step, body, true)))
+          const checked = withRefinements(initRefs, body, () => controlFlowOps['for'](init, cond, step, body, true))
           // Preserve the checked twin's existing no-respecialization contract
           // after deleting its impossible sibling and now-unneeded guard.
           const stmts = Array.isArray(checked[0]) ? checked : [checked]
@@ -1335,17 +1324,15 @@ export const controlFlowOps = {
         // unrefined. withRefinements (flow-types.js) itself re-checks isReassigned
         // against `body` as a second, independent safety net.
         const emitArm = () => controlFlowOps['for'](init, cond, step, body, true)
-        // topCounterRefs (the counter's own [lo, hi], unconditional) wraps BOTH
-        // arms; freeRefs (bound-name magnitude, sound only once the guard has
-        // passed) wraps the fast arm alone — see comments above each.
+        // freeRefs (bound-name magnitude, sound only once the guard has
+        // passed) wraps the fast arm alone.
         // (the body's own bindings take fresh locals in this arm: the checked arm's
         // missing reads then cannot keep a fast arm's element in its f64 carrier)
-        const fast = freshenUnrolledScalarBindings(body, emitGuardedWords(words, () => withRefinements(initRefs, body, () => withRefinements(topCounterRefs, body,
-          () => freeRefs.size ? withRefinements(freeRefs, body, emitArm) : emitArm()))))
+        const fast = freshenUnrolledScalarBindings(body, emitGuardedWords(words, () => withRefinements(initRefs, body, () => freeRefs.size ? withRefinements(freeRefs, body, emitArm) : emitArm())))
         ctx.types.assumedBounds = saved
         ctx.types.assumedConstHull = savedHull
         // (`optimize.checkedTrap`, a diagnostic: the checked arm traps, so a run shows the guard held)
-        const checked = ctx.transform.optimize?.checkedTrap ? ['unreachable'] : withRefinements(initRefs, body, () => withRefinements(topCounterRefs, body, emitArm))
+        const checked = ctx.transform.optimize?.checkedTrap ? ['unreachable'] : withRefinements(initRefs, body, emitArm)
         const stmts = (r) => Array.isArray(r[0]) ? r : [r]
         // (the arm a failing guard runs, marked for the passes that copy loops:
         // a copy of it would run as rarely as it does, optimize/specialize.js)
@@ -1414,39 +1401,11 @@ export const controlFlowOps = {
         condForLoop = cond.slice(); condForLoop[side] = lt
       }
     }
-    // Loop-counter RANGE-PROOF lever: `for (let i = C; i < B; i++)` proves a real
-    // [lo, hi] hull for `i` (forCounterRange's own doc), scoped to exactly this body
-    // via withRefinements (flow-types.js), the machinery an `if (x >= 0 && x < W)`
-    // guard already uses for its own int-range refinement, so intExprRange(i) (and
-    // every addFitsI32/mulFitsI32 caller that routes through it) sees the fact for
-    // the duration of this emit only.
-    // Loop-guard hull channel (addLiteralFitsI32's doc, above near addRangeFitsI32):
-    // `while(name < bound)` / `for(…; name < bound; …)` proves an upper bound for
-    // `name`, sound without the counter's monotone-step induction (heapify's reassigned
-    // `child` guard): an emission-position fact the first write to `name` ends
-    // (writeVar, ir.js). The bound's own intExprRange needs both sides (the typed
-    // `.length` fact supplies them for a typed receiver); only the upper half is installed.
-    // The same facts ride this loop's lowering link to the optimizer (loopFacts' doc).
-    const facts = loopFacts(init, cond, step, body)
-    const { iv: counterName, guard: guardName, guardRange: guardBoundRange } = facts
-    // A name an enclosing loop's test bounds and this loop writes: the bound holds on this loop's
-    // first pass alone, and a read in it is emitted once for every pass. The write ends the fact
-    // for the rest of the enclosing body, as writeVar would where the write is emitted.
-    const outer = loopGuardHi()
-    if (outer.size) for (const name of [...outer.keys()])
-      if (isReassigned(body, name) || step != null && isReassigned(step, name) || cond != null && isReassigned(cond, name)) outer.delete(name)
-    let guardHadPrev = false, guardPrev
-    if (guardBoundRange) {
-      const map = loopGuardHi()
-      guardHadPrev = map.has(guardName)
-      guardPrev = map.get(guardName)
-      const hi = cond[0] === '<' ? guardBoundRange[1] - 1 : guardBoundRange[1]
-      map.set(guardName, guardHadPrev ? Math.min(guardPrev, hi) : hi)
-    }
+    // (the facts ride this loop's lowering link to the optimizer, loopFacts' doc)
+    const facts = loopFacts(cond, step, body)
     // The test guards the body: what it proves about a name (a truthy assignment, a
-    // typeof, a bound) holds on every iteration's entry, merged into the counter's
-    // own hull (a second map for the same name would replace its lower bound).
-    const bodyRefs = counterRefinements(facts)
+    // typeof) holds on every iteration's entry.
+    const bodyRefs = new Map()
     if (condForLoop) extractRefinements(condForLoop, bodyRefs, true)
     for (const [name, fact] of initRefs) bodyRefs.set(name, bodyRefs.has(name) ? { ...bodyRefs.get(name), ...fact } : fact)
     // A loop whose rounds are released by the escape flag, and one whose rounds keep some of what they
@@ -1463,14 +1422,10 @@ export const controlFlowOps = {
     const emitLoopBody = held ? () => withFinallyStack((ctx.func.finallyStack || []).concat([{ cleanup: held.cleanup, depth: ctx.func.stack.length - 1, place: ctx.func.place }]), bodyOf) : bodyOf
     const loopBody = []
     if (condForLoop) loopBody.push(['br_if', brk, ['i32.eqz',
-      withRefinements(initRefs, condForLoop, () => withRefinements(testRefinements(facts), condForLoop, () => toBool(condForLoop)))]])
+      withRefinements(initRefs, cond, () => toBool(condForLoop))]])
     loopBody.push(...freshBoxed)
     if (needsCont) loopBody.push(['block', cont, ...emitLoopBody()])
     else loopBody.push(...emitLoopBody())
-    if (guardBoundRange) {
-      const map = loopGuardHi()
-      if (guardHadPrev) map.set(guardName, guardPrev); else map.delete(guardName)
-    }
     if (step) loopBody.push(...withRefinements(initRefs, step, () => emitVoid(step)))
     loopBody.push(['br', loop])
     if (kind) loopBody.unshift(...untoldSites(bodyNode0))
@@ -1506,9 +1461,9 @@ export const controlFlowOps = {
     // could name the older memory its iterations wrote into: the loop keeps all.
     else if (compacting) (ctx.func.loopCompacts ??= new Map()).set(loop, held.state)
     // The lowering link hands this loop's facts to the optimizer (src/ir/control.js):
-    // `plan` the facts, `lowering` the WAT names of its counter and guard, which a rename
+    // `plan` the facts, `lowering` the WAT name of its counter, which a rename
     // of this block's locals keeps current (freshenUnrolledScalarBindings).
-    ctx.plans.loweringLinks.set(loopBlockNode, { plan: facts, lowering: { ivName: counterName, guardName }, loc: bodyNode0?.loc })
+    ctx.plans.loweringLinks.set(loopBlockNode, { plan: facts, lowering: { ivName: facts.iv }, loc: bodyNode0?.loc })
     result.push(loopBlockNode)
     if (held) result.push(held.post)
     return result.length === 1 ? result[0] : result

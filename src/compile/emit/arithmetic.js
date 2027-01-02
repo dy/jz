@@ -6,187 +6,13 @@
 
 import { ctx, inc, LAYOUT } from '../../ctx.js'
 import { asF64, asI32, asNumber, block64, coerceAtomsToNum, coerceNullishToNum, emitNum, f64rem, isGlobal, isLit, isPureIR, litVal, missToNaN, numberCarrierIR, payloadOp, storedElement, temp, tempI32, tempI64, toNumF64, toStrI64, typed, withTemp } from '../../ir.js'
-import { MUTATE_OPS, isReassigned, walkAst, literalNumber } from '../../ast.js'
+import { literalNumber } from '../../ast.js'
 import { censusMaybeUndefinedKind, isPresentNumber, isPresentString, numericDenied, valTypeOf, stringMayMiss } from '../../kind.js'
 import { VAL, mayBeUndefined, repOf } from '../../reps.js'
 import { STRINGISH_KINDS, mayConvert } from '../../kind-traits.js'
-import { intExprRange, negRangeFitsI32, forCounterRange, cancelledIntExpr, constNumExpr, intLiteralValue } from '../../static.js'
-import { NUMBER as NUMBER_NUMS, nrBinary, nrPoint, nrReals } from '../../summary/num-range.js'
-import { K, core, hasTag, tagsOf, tagOf, typedAux, bitOf, TAGS, NULL_BITS } from '../../summary/kind.js'
-import { ctorFromElemAux } from '../../../layout.js'
+import { intExprRange, numsAt, negRangeFitsI32, cancelledIntExpr, intLiteralValue } from '../../static.js'
+import { K, core, hasTag, tagsOf, tagOf, bitOf, TAGS, NULL_BITS } from '../../summary/kind.js'
 import { exprType, wholeKey } from '../../type.js'
-import { scanBindingUses, BINDING_USE_INIT } from '../analyze-scans.js'
-// whether an expression is at least one in magnitude: a literal, or a name or expression the range solver holds off (-1, 1)
-const atLeastOne = (e) => {
-  if (Array.isArray(e) && e[0] == null) return typeof e[1] === 'number' && Math.abs(e[1]) >= 1
-  if (typeof e === 'number') return Math.abs(e) >= 1
-  const body = ctx.func.body
-  const r = intExprRange(e) ?? (typeof e === 'string' && Array.isArray(body) ? counterRanges(body).get(e) : null)
-  return !!r && (r[0] >= 1 || r[1] <= -1)
-}
-// An element of an integer typed array stays within its element type (a read
-// past the end is NaN, which no magnitude test needs to catch).
-const INT_ELEM_MAGNITUDE = { Int8Array: 128, Uint8Array: 255, Uint8ClampedArray: 255, Int16Array: 32768, Uint16Array: 65535, Int32Array: 2 ** 31, Uint32Array: 2 ** 32 - 1 }
-const typedElemMagnitude = (recv) => {
-  const k = ctx.summary?.at(ctx.func.current)?.kindOfExpr(recv)
-  if (k == null || tagOf(k) !== K.TYPED) return null
-  const ctor = ctorFromElemAux(typedAux(k))
-  return typeof ctor === 'string' ? INT_ELEM_MAGNITUDE[ctor.split('.')[1]] ?? null : null
-}
-// The values a body assigns `name`: each declaration's initializer and each plain
-// assignment's value, or null where another write (`+=`, `++`, a destructuring) moves it.
-const plainWrites = (body, name) => {
-  const out = []
-  let other = false
-  walkAst(body, { enter: (n) => {
-    if (other) return false
-    if ((n[0] === 'let' || n[0] === 'const' || n[0] === 'var')) {
-      for (let i = 1; i < n.length; i++) {
-        const d = n[i]
-        if (d === name) out.push(undefined)
-        else if (Array.isArray(d) && d[0] === '=' && d[1] === name) out.push(d[2])
-      }
-      return
-    }
-    if (n[0] === '=' && n[1] === name) { out.push(n[2]); return }
-    if (MUTATE_OPS.has(n[0]) && n[1] === name) other = true
-  } })
-  return other ? null : out
-}
-// What `f` answers of no place in particular: the range the branch being emitted holds a name in is that branch's
-// alone, where a write of a name or a loop's head may stand outside it (type/interval-proof.js scans a body so).
-const anywhere = (f) => {
-  const held = ctx.func.refinements
-  ctx.func.refinements = null
-  try { return f() } finally { ctx.func.refinements = held }
-}
-// a body → the magnitude each name's writes keep it below, or null; ASKED while they are read, `asking` of them
-const magnitudes = new WeakMap(), ASKED = -1
-let asking = 0
-// the largest of a name's writes, each a plain assignment of an expression of int32 words and literals
-const writtenMagnitude = (body, name, depth) => {
-  let of = magnitudes.get(body)
-  if (!of) magnitudes.set(body, of = new Map())
-  const known = of.get(name)
-  // (a name its own writes read has no bound of its own there: `h = (h * 31 + c) % m` is m's)
-  if (known !== undefined) return known === ASKED ? null : known
-  of.set(name, ASKED)
-  asking++
-  let m = null
-  try { m = anywhere(() => largestOf(isReassigned(body, name) ? plainWrites(body, name) : [scanBindingUses(body).get(name)?.[BINDING_USE_INIT] ?? null], depth + 1)) } finally { asking-- }
-  // (none, where another name's writes ask: that name may have been the one without a bound)
-  if (m === null && asking > 0) of.delete(name); else of.set(name, m)
-  return m
-}
-const largestOf = (writes, depth) => {
-  if (!writes?.length) return null
-  let m = 0
-  for (const w of writes) {
-    // (a declaration without a value holds undefined, NaN to arithmetic: no magnitude to bound)
-    if (w === undefined) continue
-    const x = w === null ? null : i32Magnitude(w, depth)
-    if (x == null || x !== x) return null
-    if (x > m) m = x
-  }
-  return m
-}
-// the magnitude an expression of int32 words and literals stays below, by their widths alone
-const i32Magnitude = (e, depth = 0) => {
-  if (typeof e === 'number') return Math.abs(e)
-  if (typeof e === 'string') {
-    const body = ctx.func.body
-    if (!Array.isArray(body)) return null
-    // a hull the range solver holds (a counter under its bound, a stamped declaration)
-    const r = intExprRange(e) ?? counterRanges(body).get(e)
-    if (r) return Math.max(-r[0], r[1])
-    // an int32 word (a name whose every number is one has its range above, the proof's)
-    if (ctx.func.locals?.get(e) === 'i32') return 2 ** 31
-    // a name only its declaration writes, from such an expression (`srcIdx = upIdx - k`), is bounded as it is;
-    // one every write of which is a plain assignment of such an expression by the largest of them
-    return depth >= 4 ? null : writtenMagnitude(body, e, depth)
-  }
-  if (!Array.isArray(e)) return null
-  if (e[0] == null) return typeof e[1] === 'number' ? Math.abs(e[1]) : null
-  if ((e[0] === '+' || e[0] === '-' || e[0] === '*') && e.length === 3) { const x = i32Magnitude(e[1], depth), y = i32Magnitude(e[2], depth); return x == null || y == null ? null : e[0] === '*' ? x * y : x + y }
-  if (e[0] === 'u-' && e.length === 2) return i32Magnitude(e[1], depth)
-  // a quotient stays below its dividend's magnitude where the divisor is at least one in magnitude
-  // (`len / d` with `d` 1e-20 is 1e23: a bound read off the dividend alone would let its
-  // rounding take a word's remainder)
-  if (e[0] === '/' && e.length === 3) return atLeastOne(e[2]) ? i32Magnitude(e[1], depth) : null
-  // a rounding moves a value by less than one; a length is below 2^32
-  if (e[0] === '()' && e.length === 3 && typeof e[1] === 'string' && /^math\.(floor|ceil|round|trunc)$/.test(e[1])) { const x = i32Magnitude(e[2], depth); return x == null ? null : x + 1 }
-  if (e[0] === '.' && e.length === 3 && e[2] === 'length') return 2 ** 32
-  if (e[0] === '[]' && e.length === 3) return typedElemMagnitude(e[1])
-  // a remainder by a nonzero constant stays below it and its dividend (or is NaN, where its dividend is not finite)
-  if (e[0] === '%' && e.length === 3) {
-    const k = constNumExpr(e[2], intLiteralValue), x = i32Magnitude(e[1], depth)
-    if (!k || !Number.isFinite(k)) return null
-    const r = nrBinary('%', x == null ? NUMBER_NUMS : nrReals(-x, x), nrPoint(k))
-    return Math.max(-r.lo, r.hi)
-  }
-  return null
-}
-// a body → the hull of each `for` counter under its bound (static.js forCounterRange), where the bound hulls
-const counterHulls = new WeakMap()
-// the hull a bound of known magnitude keeps a counter below (plus the step that ends the loop)
-const boundBelow = (e) => { const m = i32Magnitude(e); return m == null || !Number.isFinite(m) ? null : [-m, m + 1] }
-const counterRanges = (body) => {
-  let m = counterHulls.get(body)
-  if (!m) { counterHulls.set(body, m = new Map()); anywhere(() => findCounterRanges(body, m)) }
-  return m
-}
-const findCounterRanges = (body, m) => {
-  // the declaration of `name` among the statements before index `at` of `list`, with no loop, arm or write of it between
-  const hoistedInit = (list, at, name) => {
-    if (!Array.isArray(list)) return null
-    for (let k = at - 1; k >= 1; k--) {
-      const prev = list[k]
-      if (!Array.isArray(prev) || prev[0] === 'for' || prev[0] === 'while' || prev[0] === 'do' || prev[0] === 'if' || prev[0] === '{}') return null
-      if (prev[0] === 'let' && prev.length === 2 && Array.isArray(prev[1]) && prev[1][0] === '=' && prev[1][1] === name) return prev
-      if (isReassigned(prev, name)) return null
-    }
-    return null
-  }
-  walkAst(body, { enter: (n, parent, index) => {
-    if (n[0] === '=>') return false
-    // A while over a counter declared before it and stepped up inside by literals
-    // (the unroller's `let k = 0; while (k < n - 1) { …; k += 2 }`): from its start
-    // to the bound plus the largest step, where the bound hulls.
-    if (n[0] === 'while' && n.length === 3 && Array.isArray(n[1]) && (n[1][0] === '<' || n[1][0] === '<=') && typeof n[1][1] === 'string') {
-      const name = n[1][1], init = hoistedInit(parent, index, name), bound = intExprRange(n[1][2]) ?? boundBelow(n[1][2])
-      const startNode = init?.[1][2], start = typeof startNode === 'number' ? (Number.isInteger(startNode) ? startNode : null) : Array.isArray(startNode) && startNode[0] == null && Number.isInteger(startNode[1]) ? startNode[1] : null
-      if (start == null || !bound || !Number.isFinite(bound[1])) return
-      let step = 0, ok = true
-      walkAst(n[2], { enter: (w) => {
-        if (w[0] === '=>') { if (isReassigned(w, name)) ok = false; return false }
-        if (!MUTATE_OPS.has(w[0]) || w[1] !== name) return
-        // `++k`, `k += c` (a Number's steps, src/normalize.js), a word copy's `k = (k + c) | 0`: a step up by a literal
-        const lit = (e) => typeof e === 'number' ? (Number.isInteger(e) && e > 0 ? e : null) : Array.isArray(e) && e[0] == null && Number.isInteger(e[1]) && e[1] > 0 ? e[1] : null
-        const rhs = w[0] === '=' && Array.isArray(w[2]) && w[2][0] === '|' && w[2].length === 3 && Array.isArray(w[2][2]) && w[2][2][0] == null && w[2][2][1] === 0 ? w[2][1] : null
-        const k = w[0] === '++' ? 1 : w[0] === '+=' ? lit(w[2]) : Array.isArray(rhs) && rhs[0] === '+' && rhs.length === 3 && rhs[1] === name ? lit(rhs[2]) : null
-        if (k == null) ok = false; else step = Math.max(step, k)
-      } })
-      if (ok && step > 0) m.set(name, [start, Math.max(start, bound[1] + step)])
-      return
-    }
-    if (n[0] !== 'for' || n.length !== 5) return
-    // (a counter declared by the statement before its loop, the plan's hoisted head: `let k = 0; for (; k < n; k++)`)
-    let init = n[1]
-    if (init == null && typeof n[2]?.[1] === 'string') init = hoistedInit(parent, index, n[2][1])
-    if (!Array.isArray(init) || init[0] !== 'let') return
-    for (let i = 1; i < init.length; i++) {
-      const d = init[i]
-      if (!Array.isArray(d) || d[0] !== '=' || typeof d[1] !== 'string' || isReassigned(n[4], d[1])) continue
-      const r = forCounterRange(init, n[2], n[3], d[1], undefined, n[4])
-      if (r) { m.set(d[1], [r[0], r[1]]); continue }
-      // (a bound of no hull but a known magnitude, `i < len` under `len = samples.length`: the counter stays below it, stepped up by one)
-      const startNode = d[2], start = Array.isArray(startNode) && startNode[0] == null && Number.isInteger(startNode[1]) ? startNode[1] : typeof startNode === 'number' && Number.isInteger(startNode) ? startNode : null
-      const below = Array.isArray(n[2]) && (n[2][0] === '<' || n[2][0] === '<=') && n[2][1] === d[1] ? boundBelow(n[2][2]) : null
-      const unit = Array.isArray(n[3]) && n[3][0] === '++' && n[3][1] === d[1]
-      if (start != null && below && unit) m.set(d[1], [start, Math.max(start, below[1])])
-    }
-  } })
-}
 import { storedValue } from '../../bridge.js'
 import { bigIntBinary, bigIntDivIR, bigIntUnary, objectMayPrimitiveMethod } from './bigint.js'
 import { emit, emitBoolStr, emitOperand, tryConcatChain } from './dispatch.js'
@@ -817,7 +643,7 @@ export const arithmeticOps = {
     // word cannot hold, `n * down - k`) by a positive i32 divisor: the i64
     // remainder of the exact integers, exact below 2^63, an i32 below the
     // divisor; a non-negative dividend leaves no sign to keep.
-    const magnitude = range ? Math.max(-range[0], range[1]) : i32Magnitude(a)
+    const held = numsAt(a), magnitude = held && Math.max(-held.lo, held.hi)
     // (dividend and divisor both with i32 views take the hardware remainder of words below)
     if (!isLit(vb) && !vb.unsigned && !va.unsigned && !(peelI32(va) && peelI32(vb)) && magnitude != null && magnitude < 2 ** 63 && wholeKey(a) && (!divisorRange || divisorRange[1] <= 0x7fffffff)) {
       // A divisor integral with no i32 view (`seg = Math.floor(len / ch)`) is its saturating

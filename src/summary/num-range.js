@@ -53,9 +53,6 @@ export const nrValue = (lo, hi, int, nz, nan, whole = int) => make(lo, hi, int, 
 /** The integers from lo to hi: a counter's, an index's (-0 only where an end is). */
 export const nrInts = (lo, hi) => make(lo, hi, true, !Object.is(lo, -0) && !Object.is(hi, -0), false)
 
-/** The numbers from lo to hi, of any fraction (-0 where zero is): a hull no integrality is known of. */
-export const nrReals = (lo, hi) => make(lo, hi, false, false, false)
-
 export const nrPoint = (v) => typeof v !== 'number' ? null : Number.isNaN(v) ? NAN
   : make(v, v, Number.isInteger(v), !Object.is(v, -0), false, Math.abs(v), !Number.isFinite(v))
 
