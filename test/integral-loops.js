@@ -3111,3 +3111,23 @@ test('integral loops: an element the guard of a copy proves present is read bare
     ok(leafLoops(wat(TEN(ctor, round), { optimize: 2 })).some(l => /load(8_u|16_s)/.test(l) && !/"f64\.|trunc_sat/.test(l)), `${round}, ${ctor}: a loop of words`)
   }
 })
+
+// A bound the loop itself moves is read every round: a list it grows or cuts, an element, a masked name it writes, what a
+// call answers, a view whose buffer it resizes. A counter entering from no literal kept the bound of its first round.
+const LIST = 'const b = Array.from({ length: n }, (_, k) => k * 5 % 7)', BUF = 'const buf = new ArrayBuffer(40, { maxByteLength: 80 }), v = new Int32Array(buf)'
+const moved = (decl, test, round, entry = 'w & 1') => `const a = new Int32Array(40).map((_, i) => i * 5 % 7); let g = 0; const lim = () => g & 31
+  export const f = (n, w) => { ${decl}; let s = 0, i = ${entry}; while (${test}) { ${round} } return s * 100 + i }`
+test('integral loops: a bound the loop moves is read every round', () => alike([
+  ['a list it fills', moved(LIST, 'i < b.length', 's = s * 3 + b[i] | 0; i++; if (i < 15) b.push(i)')],
+  ['a list it fills by a store', moved(LIST, 'i <= b.length', 's = s * 3 + (b[i] ?? 1) | 0; i++; if (i < 15) b[i] = s')],
+  ['a list it empties', moved(LIST, 'i < b.length', 's = s * 3 + b[i] | 0; i++; b.pop()')],
+  ['a list it cuts', moved(LIST, 'i < b.length', 's = s * 3 + b[i] | 0; i++; if (i === 3) b.length = 5')],
+  ['another name of the list', moved(LIST + ', d = b', 'i < b.length', 's = s * 3 + b[i] | 0; i++; if (i < 15) d.push(i)')],
+  ['an element', moved('const c = new Int32Array(1); c[0] = n', 'i < c[0]', 's = s * 3 + a[i] | 0; i++; if (i === 3) c[0] = 5')],
+  ['a masked name', moved('let m = n', 'i < (m & 31)', 's = s * 3 + a[i] | 0; i++; if (i === 3) m = 5')],
+  ['a masked name, down', moved('let m = 0', 'i > (m & 31)', 's = s * 3 + a[i] | 0; i--; if (i === 9) m = 5', 'n + 8')],
+  ['what a call answers', moved('g = n', 'i < lim()', 's = s * 3 + a[i] | 0; i++; if (i === 3) g = 5')],
+  ['a view cut short', moved(BUF, 'i < v.length', 's += v[i] + 1; i++; if (i === 3) buf.resize(20)')],
+  ['a view grown', moved(BUF, 'i < v.length', 's += v[i] + 1; i++; if (i === 3) buf.resize(80)')],
+  ['a view cut short, tested at an offset', `export const f = (n, w) => { ${BUF}; let s = 0; for (let i = 0; i + w < v.length; i++) { s += v[i + w] + 1; if (i === 3) buf.resize(20) } return s }`],
+].flatMap(([label, src]) => [[label, src, 12, 1], [label, src, 3, 0]]), levels(0, 2, 'speed')))

@@ -1197,6 +1197,18 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
       seen.add(n)
       return intExprRange(v[0], x => declaredHull(x, seen))
     }
+    // Whether an array's length is one value through the loop: a text's, and a typed array's but where
+    // the loop may run code that resizes the buffer under it. A plain array's moves with a push, or with
+    // a store past its end.
+    const lengthLasts = (a) => { const t = tagOf(core(kindOfExpr(a))); return t === K.STRING || t === K.TYPED && (!ctx.features.resizable || quietNames() != null) }
+    // An int32 as written that is one value through the loop: a name the emitter holds to one, or bit
+    // operations, sums and such lengths of Numbers the loop does not write. (An element and a field move
+    // with a store, a call's answer with anything; a name that reads as an int32 as written may be a
+    // fraction, `{ length: 2.5 }`'s, and an operand that is no Number runs its valueOf on every trip.)
+    const steadyInt = (e) => typeof e === 'string' ? stableBound(e) && !loopWrites.has(e) && (int32Held(e) || isNumberKind(e))
+      : !Array.isArray(e) ? false : e[0] == null ? typeof e[1] === 'number'
+      : e[0] === '.' ? e[2] === 'length' && e.length === 3 && typeof e[1] === 'string' && stableBound(e[1]) && !loopWrites.has(e[1]) && lengthLasts(e[1])
+      : (BITWISE.has(e[0]) || e[0] === '+' || e[0] === '-' || e[0] === '*') && e.length === 3 && steadyInt(e[1]) && steadyInt(e[2])
     // (the names whose values reach an element index: indexNames)
     const reaching = indexNames(loop, loopWrites, intArray)
     let counterBound = null
@@ -1249,14 +1261,6 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
       const c = by?.name
       if (c != null && c !== n && stableBound(c) && !loopWrites.has(c) && mayBeNumber(c) && !captured.has(counter) && !writesIn(loop[4]).has(counter)) {
         const heldC = int32Held(c)
-        // (an int32 as written: a name the emitter holds to one, or bit operations, sums and lengths of
-        // Numbers the loop does not write, a typed array's length one value through it; a name that reads
-        // as one as written may be a fraction, `{ length: 2.5 }`'s, and an operand that is no Number runs
-        // its valueOf on every trip, so neither is taken)
-        const steadyInt = (e) => typeof e === 'string' ? stableBound(e) && !loopWrites.has(e) && (int32Held(e) || isNumberKind(e))
-          : !Array.isArray(e) ? false : e[0] == null ? typeof e[1] === 'number'
-          : e[0] === '.' ? e[2] === 'length' && e.length === 3 && typeof e[1] === 'string' && stableBound(e[1]) && !loopWrites.has(e[1]) && tagOf(core(kindOfExpr(e[1]))) === K.TYPED
-          : (BITWISE.has(e[0]) || e[0] === '+' || e[0] === '-' || e[0] === '*') && e.length === 3 && steadyInt(e[1]) && steadyInt(e[2])
         const nRange = typeof n === 'string' ? null : intExprRange(n)
         const intN = typeof n === 'string' ? int32Held(n) && steadyInt(n) : !!nRange && nRange[0] >= I32_MIN && nRange[1] <= I32_MAX && steadyInt(n)
         const nTerms = intN ? [] : stableTerms(n)
@@ -1307,8 +1311,8 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     // own word, is tested only within the word by the loop's advance. A literal entry the emitter proves.
     const wordBound = (counter, n) => {
       if (typeof counter !== 'string' || entryOf(counter) != null || !reaching.has(counter)) return false
-      if (typeof n === 'string') return int32Held(n) && stableBound(n) && !loopWrites.has(n)
-      const r = intExprRange(n)
+      if (typeof n === 'string') return int32Held(n) && steadyInt(n)
+      const r = steadyInt(n) ? intExprRange(n) : null
       return !!r && r[0] >= I32_MIN && r[1] <= I32_MAX
     }
     // (the copy's word of such a bound is the bound, named after it, a literal's 'word')
