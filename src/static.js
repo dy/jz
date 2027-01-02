@@ -12,7 +12,8 @@ import { keptLen, repOf, VAL } from './reps.js'
 import { STRING, K, tagOf, paramOf, typedAux, UNKNOWN, ARRAY_LENGTH_TOP, STRING_LENGTH_TOP, typedLengthTop } from './summary/kind.js'
 import { TYPED_ELEM_CODE, TYPED_ELEM_BYTES, DATA_VIEW_FLAG } from '../layout.js'
 import { typedCtorName } from './typed-provenance.js'
-import { nrBinary, nrInts, nrSpan, int32 } from './summary/num-range.js'
+import { nrInts, nrPoint, nrSpan, nrUnary, nrValue, nrWord, int32 } from './summary/num-range.js'
+import { binaryNums, exprNums } from './summary/expr-nums.js'
 
 // A loop guard's relational operators.
 
@@ -177,190 +178,78 @@ export function cancelledIntExpr(n, isInt) {
   return t.k
 }
 
-/** Closed integer hull [lo, hi] of an int expression, or null. Resolves names
- *  through constIntExpr (module const-ints + per-function intConst reps) and
- *  models the range-bearing operators: masks (`x & m` ⇒ [0, m]), unsigned
- *  shifts, ternary hulls, and ± / * interval arithmetic. The canonical range
- *  evaluator — narrow's typed-value-range walk and emit's i32-provability
- *  (product safety, power-of-two division strength reduction) share it.
- *  `nameRange` supplies a caller's bounds when a binding has no stored hull. */
-const ROUNDINGS = { 'math.floor': Math.floor, 'math.ceil': Math.ceil, 'math.trunc': Math.trunc, 'math.round': Math.round }
-export function intExprRange(n, nameRange = null) {
-  const c = constIntExpr(n)
-  // (an integer hull holds no -0: a remainder's sign and a reciprocal's keep it)
-  if (c != null && Number.isInteger(c) && !Object.is(c, -0)) return [c, c]
-  if (typeof n === 'string') {
-    // Branch-local range refinements (flow-types: `x >= 0 && x < W` inside the
-    // guarded arm) intersect with the binding's durable range rep. Analyze-time
-    // stamping never sees refinements (they install only during emit), so decl
-    // range reps stay context-free.
-    const rf = ctx.func?.refinements?.get(n)
-    const rep = repOf(n)?.range ?? nameRange?.(n)
-    let lo = rep ? rep[0] : -Infinity, hi = rep ? rep[1] : Infinity
-    if (rf?.rlo != null && rf.rlo > lo) lo = rf.rlo
-    if (rf?.rhi != null && rf.rhi < hi) hi = rf.rhi
-    return Number.isFinite(lo) && Number.isFinite(hi) ? [lo, hi] : null
-  }
-  if (!Array.isArray(n)) return null
-  const op = n[0]
-  if (op === 'u+' && n.length === 2) return intExprRange(n[1], nameRange)
-  // A present typed element retains the all-writers hull proved for its
-  // receiver. A possible miss is undefined, not an integer in that hull.
-  if (op === '[]' && n.length === 3 && typeof n[1] === 'string') {
-    // (an element of a dense array of words read inside its length: summary wordReadRange)
-    const view = ctx.summary?.at(ctx.func.current), words = view?.wordReadRange?.(n)
-    if (words) return words
-    const rep = repOf(n[1]), range = rep?.arrayElemRange
+// ---- The numbers of an expression where the emitter stands ----
+
+const I32_WORD = nrInts(I32_MIN, I32_MAX), U32_WORD = nrInts(0, 0xffffffff)
+const ints = (r) => r ? nrInts(r[0], r[1]) : null
+
+/** What is known of a name: its one value; the hull of every write of it (or the
+ *  caller's, `nameRange`, where none is stored) inside what the branch being emitted
+ *  holds it to (flow-types.js, which bounds integers alone: at one end, a number
+ *  integral wherever finite); the word of an unsigned one. */
+const nameNums = (name, nameRange) => {
+  const c = intLiteralValue(name)
+  if (c != null) return nrPoint(c)
+  const rf = ctx.func?.refinements?.get(name), rep = repOf(name), held = rep?.range ?? nameRange?.(name)
+  const lo = Math.max(held ? held[0] : -Infinity, rf?.rlo ?? -Infinity), hi = Math.min(held ? held[1] : Infinity, rf?.rhi ?? Infinity)
+  if (Number.isFinite(lo) && Number.isFinite(hi)) return nrInts(lo, hi)
+  if (rep?.unsigned) return nrInts(Math.max(lo, 0), Math.min(hi, 0xffffffff))
+  return lo > -Infinity || hi < Infinity ? nrValue(lo, hi, false, lo > 0 || hi < 0, false, true) : null
+}
+
+const leafNums = (e, nameRange) => {
+  if (typeof e === 'string') return nameNums(e, nameRange)
+  if (!Array.isArray(e) || e.length !== 3 || typeof e[1] !== 'string') return null
+  const op = e[0], recv = e[1]
+  // An element present keeps the hull of every write of its receiver; a miss is
+  // undefined, no integer of it.
+  if (op === '[]') {
+    // (of a dense array of words read inside its length: summary wordReadRange)
+    const view = ctx.summary?.at(ctx.func.current), words = view?.wordReadRange?.(e)
+    if (words) return ints(words)
+    const rep = repOf(recv), range = rep?.arrayElemRange
     if (range) {
-      const len = ctx.func?.typedLen?.get(n[1]) ?? rep.arrayLen
-      const index = intExprRange(n[2], nameRange)
-      if (len != null && index && index[0] >= 0 && index[1] < len) return range
+      const len = ctx.func?.typedLen?.get(recv) ?? rep.arrayLen, at = len != null ? keyRange(e[2], nameRange) : null
+      if (at && at[0] >= 0 && at[1] < len) return ints(range)
     }
-    // (no hull of its writers: a typed array's integers are its width's, where the summary
+    // (none of its writers: a typed array's integers are its width's, where the summary
     // holds the read inside the count, typedReadRange)
-    return view?.typedReadRange?.(n) ?? null
+    return ints(view?.typedReadRange?.(e))
   }
-  // A typed array's `.length` (element count) is bounded by wasm32's own hard
-  // linear-memory ceiling: a SINGLE allocation can span at most the whole
-  // address space, 2^32 BYTES (WebAssembly core spec, memory32 limit — 65536
-  // pages × 64 KiB), less the 8-byte length word before its data and the
-  // word at address 0 no allocation takes, and elemCount = byteLength /
-  // elementByteWidth exactly (no rounding — layout.js's SHIFT/stride
-  // convention). This is universal and unconditional (no allocator-size-class
-  // assumption, no `--memory` flag assumption) — it holds even for a receiver
-  // that later grows to fill all of memory. Useful (≤ i32 range) for element
-  // widths ≥ 2 bytes: a 1-byte element's ceiling is near 2^32, left unbounded.
-  if (op === '.' && n.length === 3 && n[2] === 'length' && typeof n[1] === 'string') {
-    const len = ctx.func?.typedLen?.get(n[1]) ?? repOf(n[1])?.arrayLen ?? keptLen(n[1])
-    if (len != null) return [len, len]
-    // An array's elements are eight bytes each in the same 2^32-byte memory:
-    // its count is below 2^29, whatever it grows to. A string's is an i32.
-    // (or what a test ahead of the read holds the name to there: summary/query.js lengthTop)
-    const own = lengthTop(n[1]) ?? ctx.summary?.at?.(ctx.func?.current)?.lengthTop?.(n)
-    if (own != null && own <= I32_MAX) return [0, own]
-    // A typed array of a width the program does not name (a constructor a
-    // table picks) reads its length as the signed word of its byte count's
-    // shift (module/core.js `__len`): a word, whatever the count.
-    if (typedElements(n[1])) return [I32_MIN, I32_MAX]
-  }
-  if (op === '?:' && n.length === 4) {
-    const a = intExprRange(n[2], nameRange), b = intExprRange(n[3], nameRange)
-    return a && b ? [Math.min(a[0], b[0]), Math.max(a[1], b[1])] : null
-  }
-  if (op === '|' && n.length === 3 && constIntExpr(n[2]) === 0) {
-    const x = n[1]
-    let a
-    if (Array.isArray(x) && x[0] === '/' && x.length === 3) {
-      const v = intExprRange(x[1], nameRange), d = constNumExpr(x[2])
-      if (!v || !Number.isFinite(d) || d === 0) return null
-      const lo = Math.trunc(v[0] / d), hi = Math.trunc(v[1] / d)
-      a = [Math.min(lo, hi), Math.max(lo, hi)]
-    } else a = intExprRange(x, nameRange)
-    // ToInt32 is monotone only inside one signed word; a wrapped hull must
-    // stay unknown. Keeping the quotient bound also bounds its later products.
-    return a && a[0] >= I32_MIN && a[1] <= I32_MAX ? a : null
-  }
-  if (op === '&' && n.length === 3) {
-    const m = constIntExpr(n[1]) ?? constIntExpr(n[2])
-    // `&` is ToInt32: for m ≥ 2^31 the mask bit is the SIGN bit, so the result
-    // can be negative (x & 0x80000000 → 0 or -2^31) — only i31-safe masks
-    // yield the [0, m] hull.
-    if (m != null && m >= 0 && m <= 0x7fffffff) return [0, m]
-    // A non-negative word operand bounds the result the same way: `&` only
-    // clears its bits (`x & (63 & y)` is [0, 63]).
-    const a = intExprRange(n[1], nameRange), b = intExprRange(n[2], nameRange)
-    const ha = a && a[0] >= 0 && a[1] <= 0x7fffffff ? a[1] : Infinity
-    const hb = b && b[0] >= 0 && b[1] <= 0x7fffffff ? b[1] : Infinity
-    if (Math.min(ha, hb) !== Infinity) return [0, Math.min(ha, hb)]
-  }
-  if (op === '>>>' && n.length === 3) {
-    const sh = constIntExpr(n[2])
-    if (sh != null) {
-      const shift = sh & 31, a = intExprRange(n[1], nameRange)
-      // ToUint32 is monotone within either half of one word, but crosses a
-      // discontinuity at zero for a signed interval. Otherwise use the full
-      // operator bound (only a nonzero shift fits signed integer storage).
-      if (a && (a[0] >= 0 && a[1] <= 0xFFFFFFFF || a[0] >= I32_MIN && a[1] < 0))
-        return [a[0] >>> shift, a[1] >>> shift]
-      if (shift !== 0) return [0, 0xFFFFFFFF >>> shift]
-    }
-  }
-  // `>>` is ToInt32 then a SIGNED shift: the result is always a genuine i32,
-  // shifted — sound for ANY operand (even one with no known range of its own,
-  // e.g. an unbounded param) purely from the operator's own semantics, same
-  // "derive from the op, not the operand" reasoning as `&`/`>>>` just above.
-  // Tightened against the operand's own hull when one is known.
-  if (op === '>>' && n.length === 3) {
-    const sh = constIntExpr(n[2])
-    if (sh != null) {
-      const s = sh & 31
-      const a = intExprRange(n[1], nameRange)
-      return a && a[0] >= I32_MIN && a[1] <= I32_MAX
-        ? [a[0] >> s, a[1] >> s] : [I32_MIN >> s, I32_MAX >> s]
-    }
-  }
-  // (the negation of a hull that holds 0 may be -0, which no integer hull holds)
-  if ((op === 'u-' || op === '-') && n.length === 2) {
-    const a = intExprRange(n[1], nameRange)
-    return a && (a[0] > 0 || a[1] < 0) ? [-a[1], -a[0]] : null
-  }
-  // `x % y` of integer hulls (summary/num-range.js): the dividend's sign, below
-  // the divisor's magnitude (a `>>>`/`&` form is non-negative by the rules
-  // above, so `(s >>> 8) % 6` is [0, 5]). A uint32 dividend (`x >>> 0`, or a
-  // name carrying that draw, beyond the i32 hull) is non-negative by
-  // construction: `rnd() % 101` is [0, 100].
-  if (op === '%' && n.length === 3) {
-    const a = intExprRange(n[1], nameRange) ?? ((Array.isArray(n[1]) && n[1][0] === '>>>' && n[1].length === 3)
-      || (typeof n[1] === 'string' && repOf(n[1])?.unsigned === true) ? [0, 0xFFFFFFFF] : null)
-    const b = a && intExprRange(n[2], nameRange)
-    return b ? nrSpan(nrBinary('%', nrInts(a[0], a[1]), nrInts(b[0], b[1]))) : null
-  }
-  // A rounding is monotone: of a hull, the rounded ends; of a quotient by a
-  // literal (`Math.floor(len / 2)`), the quotient's ends rounded.
-  if (op === '()' && n.length === 3 && ROUNDINGS[n[1]] && !(Array.isArray(n[2]) && n[2][0] === ',')) {
-    const x = n[2]
-    let a
-    if (Array.isArray(x) && x[0] === '/' && x.length === 3) {
-      const v = intExprRange(x[1], nameRange), d = constNumExpr(x[2])
-      if (!v || !Number.isFinite(d) || d === 0) return null
-      a = [Math.min(v[0] / d, v[1] / d), Math.max(v[0] / d, v[1] / d)]
-    } else a = intExprRange(x, nameRange)
-    return a ? [ROUNDINGS[n[1]](a[0]), ROUNDINGS[n[1]](a[1])] : null
-  }
-  // Postfix yields the operand's old numeric value; prefix yields the update.
-  if (op === 'postfix' && Array.isArray(n[1]) &&
-      (n[1][0] === '++' || n[1][0] === '--') && typeof n[1][1] === 'string')
-    return intExprRange(n[1][1], nameRange)
-  if ((op === '++' || op === '--') && n.length === 2 && typeof n[1] === 'string') {
-    const a = intExprRange(n[1], nameRange)
-    return a ? (op === '++' ? [a[0] + 1, a[1] + 1] : [a[0] - 1, a[1] - 1]) : null
-  }
-  // `Math.imul(a, b)`: the product where it fits one signed word (exact there), any word otherwise
-  if (op === '()' && n.length === 3 && n[1] === 'math.imul' && Array.isArray(n[2]) && n[2][0] === ',' && n[2].length === 3) {
-    const a = intExprRange(n[2][1], nameRange), b = intExprRange(n[2][2], nameRange)
-    if (a && b) {
-      const p = [a[0] * b[0], a[0] * b[1], a[1] * b[0], a[1] * b[1]], lo = Math.min(...p), hi = Math.max(...p)
-      if (lo >= I32_MIN && hi <= I32_MAX) return [lo, hi]
-    }
-    return [I32_MIN, I32_MAX]
-  }
-  if ((op === '+' || op === '-' || op === '*') && n.length === 3) {
-    const a = intExprRange(n[1], nameRange), b = intExprRange(n[2], nameRange)
-    if (!a || !b) return null
-    if (op === '+') return [a[0] + b[0], a[1] + b[1]]
-    if (op === '-') return [a[0] - b[1], a[1] - b[0]]
-    const p = [a[0] * b[0], a[0] * b[1], a[1] * b[0], a[1] * b[1]]
-    return [Math.min(...p), Math.max(...p)]
+  if (op === '.' && e[2] === 'length') {
+    const len = ctx.func?.typedLen?.get(recv) ?? repOf(recv)?.arrayLen ?? keptLen(recv)
+    if (len != null) return nrPoint(len)
+    // The most elements its kind holds in a memory of 2^32 bytes (summary/kind.js), or
+    // what a test ahead of the read holds the name to there (summary/query.js lengthTop).
+    const own = lengthTop(recv) ?? ctx.summary?.at?.(ctx.func?.current)?.lengthTop?.(e)
+    if (own != null && own <= I32_MAX) return nrInts(0, own)
+    // A typed array of a width the program does not name (a constructor a table picks)
+    // reads its length as the signed word of its byte count's shift (module/core.js `__len`).
+    if (typedElements(recv)) return I32_WORD
   }
   return null
 }
+const leafHere = (e) => leafNums(e, null)
 
-/** A rounding of a word by a positive literal that one word holds
+/** The numbers `e` can be (summary/num-range.js), or null for any value: what its tree
+ *  says (summary/expr-nums.js) over what is known of its names, elements and lengths
+ *  where the emitter stands. `nameRange`: a caller's hull of a name that has none. */
+export const numsAt = (e, nameRange = null) => exprNums(e, nameRange ? (x) => leafNums(x, nameRange) : leafHere)
+
+/** The closed hull [lo, hi] of an expression that is an integer and never -0, or null:
+ *  what a word can hold in its place, and a binding's every reader take for granted. */
+export function intExprRange(e, nameRange = null) {
+  const r = numsAt(e, nameRange)
+  return r?.nz ? nrSpan(r) : null
+}
+
+/** The same of a key, to which -0 is 0. */
+export const keyRange = (e, nameRange = null) => nrSpan(numsAt(e, nameRange))
+
+/** A rounding of a word by a positive literal that is a word itself
  *  (`Math.floor(len / 2)`): `{ op, x, d }`, `x` the dividend `isWord` answers
- *  for, where the result's hull fits i32 and no -0 comes out: a floor keeps a
- *  word's zero positive under a positive divisor, a ceiling or a truncation
- *  needs a dividend that is no negative. Storage (type/expr-type.js) and
- *  emission (module/math.js) read the same answer. */
+ *  for. Storage (type/expr-type.js) and emission (module/math.js) read the
+ *  same answer. */
 const WORD_ROUNDINGS = { 'math.floor': 'f64.floor', 'math.ceil': 'f64.ceil', 'math.trunc': 'f64.trunc' }
 export function roundedQuotient(e, isWord) {
   if (!Array.isArray(e) || e[0] !== '()' || e.length !== 3 || !WORD_ROUNDINGS[e[1]]) return null
@@ -368,11 +257,7 @@ export function roundedQuotient(e, isWord) {
   if (!Array.isArray(q) || q[0] !== '/' || q.length !== 3) return null
   const d = constNumExpr(q[2])
   if (!Number.isFinite(d) || d <= 0 || !isWord(q[1])) return null
-  const r = intExprRange(e)
-  if (!r || r[0] < I32_MIN || r[1] > I32_MAX) return null
-  const a = intExprRange(q[1])
-  if (e[1] !== 'math.floor' && (!a || a[0] < 0)) return null
-  return { op: WORD_ROUNDINGS[e[1]], x: q[1], d, nonNegative: !!a && a[0] >= 0 }
+  return nrWord(numsAt(e)) ? { op: WORD_ROUNDINGS[e[1]], x: q[1], d, nonNegative: numsAt(q[1]).lo >= 0 } : null
 }
 
 /** Multiplying integer carriers cannot produce -0 when no zero-valued
@@ -380,22 +265,9 @@ export function roundedQuotient(e, isWord) {
 export const mulRangesKeepZeroSign = (a, b) =>
   !(a[0] <= 0 && a[1] >= 0 && b[0] < 0 || b[0] <= 0 && b[1] >= 0 && a[0] < 0)
 
-/** A numeric product that preserves both signed-i32 magnitude and zero sign.
- *  The callers separately require i32 operands; squaring the same i32 binding
- *  therefore cannot produce -0, even when its interval spans both signs. */
-export function mulRangeFitsI32(a, b) {
-  const ra = intExprRange(a), rb = intExprRange(b)
-  if (!ra || !rb) return false
-  if (!(typeof a === 'string' && a === b) && !mulRangesKeepZeroSign(ra, rb)) return false
-  const p = [ra[0] * rb[0], ra[0] * rb[1], ra[1] * rb[0], ra[1] * rb[1]]
-  return Math.min(...p) >= I32_MIN && Math.max(...p) <= I32_MAX
-}
-
-/** Negation must neither overflow signed i32 nor erase the sign of zero. */
-export function negRangeFitsI32(a) {
-  const r = intExprRange(a)
-  return !!r && r[0] > I32_MIN && r[1] <= I32_MAX && (r[1] < 0 || r[0] > 0)
-}
+/** Whether `a * b`, or `-a`, of Numbers is a signed word: its magnitude and the sign of its zero. */
+export const mulRangeFitsI32 = (a, b) => nrWord(binaryNums('*', a, b, leafHere))
+export const negRangeFitsI32 = (a) => nrWord(nrUnary('u-', numsAt(a)))
 
 /** Interval hull (min-of-los, max-of-his) — null-safe, a missing side returns
  *  the other side's own range unchanged. Generic interval-merge shared by the
@@ -416,35 +288,10 @@ export function typedValueLiteral(n) {
   return Number.isInteger(value) ? value : null
 }
 
-/** Closed integer hull of an expression, restricted to typedValueLiteral's own
- *  literal-composition-only resolution — see the doc comment above it. */
-export function typedValueExprRange(n) {
-  const c = typedValueLiteral(n)
-  if (c != null) return [c, c]
-  if (!Array.isArray(n)) return null
-  const op = n[0]
-  if (op === '?:') { const a = typedValueExprRange(n[2]), b = typedValueExprRange(n[3]); return a && b ? hull(a, b) : null }
-  if (op === '&') {
-    const m = typedValueLiteral(n[1]) ?? typedValueLiteral(n[2])
-    if (m != null && m >= 0 && m <= 0x7fffffff) return [0, m]
-  }
-  if (op === '>>>') {
-    const s = typedValueLiteral(n[2])
-    if (s != null && (int32(s) & 31) !== 0) return [0, 0xFFFFFFFF >>> (int32(s) & 31)]
-  }
-  if (op === 'u-' || op === '-') {
-    if (n.length === 2) { const a = typedValueExprRange(n[1]); return a ? [-a[1], -a[0]] : null }
-  }
-  if (op === '+' || op === '-' || op === '*') {
-    const a = typedValueExprRange(n[1]), b = typedValueExprRange(n[2])
-    if (!a || !b) return null
-    if (op === '+') return [a[0] + b[0], a[1] + b[1]]
-    if (op === '-') return [a[0] - b[1], a[1] - b[0]]
-    const p = [a[0] * b[0], a[0] * b[1], a[1] * b[0], a[1] * b[1]]
-    return [Math.min(...p), Math.max(...p)]
-  }
-  return null
-}
+const moduleLeaf = (e) => nrPoint(typeof e === 'string' ? ctx.scope.constInts?.get(e) : null)
+/** The closed hull of an expression that is an integer and never -0 by its tree and
+ *  the module's constants alone, or null. */
+export const typedValueExprRange = (e) => { const r = exprNums(e, moduleLeaf); return r?.nz ? nrSpan(r) : null }
 
 // Loop-counter RANGE-PROOF lever (audit-#8 P1-2 follow-up to 3b50d504/16f2d7c8):
 // a bare counted loop `for (let i = C; i < B; i++)` proves nothing about `i` to

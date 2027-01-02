@@ -16,7 +16,7 @@ import { neverMissing, valTypeOf } from '../../kind.js'
 import { K, NUMBER, bitOf, core, hasTag, isNullable, tagOf, tagsOf } from '../../summary/kind.js'
 import { VAL, lookupValType, intCertainOf } from '../../reps.js'
 import { foldIntCompare } from '../../ir/numeric.js'
-import { nonNegIntLiteral, intExprRange } from '../../static.js'
+import { nonNegIntLiteral, keyRange } from '../../static.js'
 import { exprType } from '../../type.js'
 import { mayBeBigint, numLiteralNode } from './bigint.js'
 import { emit, emitOperand } from './dispatch.js'
@@ -180,7 +180,7 @@ function intIndexIR(key) {
   if (lit != null) return ['i32.const', lit]
   if (core(ctx.summary?.at(ctx.func.current)?.kindOfExpr(key) ?? K.NONE) !== NUMBER) return null
   // a word local (a counter) or a name whose integers the test reads exactly
-  if (typeof key === 'string' && (exprType(key, ctx.func.locals) === 'i32' || indexHull(intExprRange(key)))) return asI32(emit(key))
+  if (typeof key === 'string' && (exprType(key, ctx.func.locals) === 'i32' || indexHull(keyRange(key)))) return asI32(emit(key))
   // an integral name of no such bound (a counter under a length of no known
   // receiver): its word below 2^31, else -1, which names no element (NaN, an
   // infinity and an integer past it read none)

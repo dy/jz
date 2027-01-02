@@ -19,7 +19,7 @@ import { isNullable } from '../summary/kind.js'
 import { repOf, keptLen, intCertainOf } from '../reps.js'
 import { typedStorageNameCtor, ownTypedMember } from '../typed-context.js'
 import { typedElemCtor, keepsTypedLength } from '../typed-provenance.js'
-import { intLiteralValue, intExprRange, constIntExpr, counterInit } from '../static.js'
+import { intLiteralValue, keyRange, constIntExpr, counterInit } from '../static.js'
 import {
   idxKey, typedIndexKnown, activeBoundsAssumption, redeclaresName, lengthRecv,
   isUnitIncrement, isUnitDecrement, writesOf, stepsWord, minAdvanceBudget, maxAdvanceBudget,
@@ -135,7 +135,7 @@ export function typedIdxProven(recv, idx, node = null) {
   //    `typedReadPresent`: a view of a sized buffer, an index a module constant
   //    fixes, a counter its loop bounds by the array's own length).
   const integral = exprType(idx, ctx.func.locals) === 'i32' ||
-    (typeof idx === 'string' && intCertainOf(idx)) || intExprRange(idx) != null
+    (typeof idx === 'string' && intCertainOf(idx)) || keyRange(idx) != null
   if (integral && ownNode && ctx.summary?.at(ctx.func.current)?.presentTypedRead?.(node)) return true
   // Range-only loop facts need an integer value. The interval interpreter below
   // proves both at the access, including a parameter overwritten by a bit mask.
@@ -150,7 +150,7 @@ export function typedIdxProven(recv, idx, node = null) {
   //    The i32 gate makes the int-tightened refinement bounds sound (a
   //    fractional value cannot type i32).
   if (exprType(idx, ctx.func.locals) === 'i32') {
-    const r = intExprRange(idx)
+    const r = keyRange(idx)
     if (r && r[0] >= 0 && r[1] < len) return true
   }
   return false

@@ -26,7 +26,7 @@ import { isUndefinedLiteral, T } from '../src/ast.js'
 import { typed, wideBig, asF64, asI32Sat, asI64, asPtrOffset, isLit, toInt32, NULL_NAN, UNDEF_NAN, FALSE_NAN, TRUE_NAN, mkPtrIR, temp, tempI32, walk, toNumF64, toStrI64, fromI64, numberNanIR, ptrTypeEq } from '../src/ir.js'
 import { emit, storedValue, positionArgs, withIgnoredArgs, bool, method, deps, general, wat, bind } from '../src/bridge.js'
 import { valTypeOf, censusMaybeUndefined, isPresentString } from '../src/kind.js'
-import { intExprRange } from '../src/static.js'
+import { keyRange } from '../src/static.js'
 import { wholeKey } from '../src/type.js'
 import { hasEffect } from '../src/evaluation-effects.js'
 import { unitRange } from '../src/string-units.js'
@@ -1953,7 +1953,7 @@ export default (ctx) => {
   const unitSlice = (fn, method, str, args) => {
     const unit = args.length > 2 ? null : unitRange(method, args)
     if (!unit) return null
-    const { at, below } = unit, view = ctx.summary?.at(ctx.func.current), range = intExprRange(at)
+    const { at, below } = unit, view = ctx.summary?.at(ctx.func.current), range = keyRange(at)
     // (an end of another kind converts each time it is read, and an undefined one is the length)
     if (unit.whole && (args.some((e) => view?.kindOfExpr(e) !== NUMBER) || hasEffect(view, at))) return null
     const whole = !unit.whole || wholeKey(at), counted = below !== 'none' && !(range && range[0] >= 0)
@@ -2461,7 +2461,7 @@ export default (ctx) => {
     }
     const one = (node, ir) => ['call', `$${make}`, unit(toNumF64(node, ir))]
     // (a code the range holds to ASCII is the one inline unit: no test, no heap arm)
-    const r = charCodes && codes.length === 1 ? intExprRange(codes[0]) : null
+    const r = charCodes && codes.length === 1 ? keyRange(codes[0]) : null
     if (r && r[0] >= 0 && r[1] < 0x80) return mkPtrIR(PTR.STRING, ssoAux(1), toInt32(toNumF64(codes[0], emit(codes[0]))))
     if (codes.length === 1) return typed(one(codes[0], emit(codes[0])), 'f64')
     const raw = codes.map(() => temp('cu')), out = temp('cls')

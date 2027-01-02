@@ -15,7 +15,7 @@ import { storedValue } from '../../bridge.js'
 import { valTypeOf, isPresentNumber } from '../../kind.js'
 import { VAL, repOf, builderCapacity } from '../../reps.js'
 import { numericConstruction } from '../numeric-arrays.js'
-import { intExprRange } from '../../static.js'
+import { intExprRange, keyRange } from '../../static.js'
 import { wholeKey, typedIdxProven } from '../../type.js'
 import { emitElementAssign, emitPropertyAssign } from '../emit-assign.js'
 import { withInitializerScope } from '../flow-state.js'
@@ -102,7 +102,7 @@ function stagedReference(name, update = true, rhs) {
     if (sid != null) (ctx.func.refinements ??= new Map()).set(h, { schemaId: sid, notNullish: ctx.summary.at(ctx.func.current).mayBeNullishExpr(node) === false })
     // (one of a few shapes: the store through the temp takes the slot of the shape a guard proves, emit-assign.js shapesOf)
     else if (vt === VAL.OBJECT) { const shapes = ctx.summary?.at(ctx.func.current).shapesOfExpr(node); if (shapes?.length) (ctx.func.refinements ??= new Map()).set(h, { shapes }) }
-    let range = vt === VAL.NUMBER ? intExprRange(node) : null
+    let range = vt !== VAL.NUMBER ? null : tag === 'key' ? keyRange(node) : intExprRange(node)
     const len = tag === 'key' && valTypeOf(recv) === VAL.TYPED
       ? ctx.func.typedLen?.get(name[1]) ?? ctx.scope.globalTypedLen?.get(name[1]) ?? repOf(name[1])?.arrayLen : null
     const extent = len > 0 && typedIdxProven(name[1], node, name) ? len : null

@@ -16,7 +16,7 @@
  */
 import { I32_MAX, isReassigned, some, walkAst, MUTATE_OPS, callArgs, refsName, REFS_THROUGH_ARROWS, nodeKey, nodeEqual } from '../ast.js'
 import { ctx, getFactStore } from '../ctx.js'
-import { intLiteralValue, constIntExpr, intExprRange, counterInit, affineIn } from '../static.js'
+import { intLiteralValue, constIntExpr, keyRange, counterInit, affineIn } from '../static.js'
 import { K, bitOf, tagsOf, NULL_BITS } from '../summary/kind.js'
 
 const ABSENT_BIT = bitOf(K.ABSENT)
@@ -827,7 +827,7 @@ export function typedIndexKnown(ctx, recv, idx) {
     const B = litBoundArrIdx(ctx).get(recv + '\x00' + idx)
     if (B != null) return B <= len
     if (ctx.func.locals?.get(idx) === 'i32') {
-      const range = intExprRange(idx)
+      const range = keyRange(idx)
       if (range && range[0] >= 0 && range[1] < len) return true
     }
   }

@@ -22,7 +22,7 @@ import {
   stmtList, walkAst, some, someDeep, REFS_THROUGH_ARROWS, REFS_IN_EXPR, refsName, callArgs, alwaysLeaves, collectAssignedNames, effectiveWriteValue, nodeEqual,
 } from '../ast.js'
 import { ctx, getFactStore } from '../ctx.js'
-import { intLiteralValue, typedCtorRawOf, typedLengthCap, intExprRange, staticObjectProps } from '../static.js'
+import { intLiteralValue, typedCtorRawOf, typedLengthCap, intExprRange, numsAt, staticObjectProps } from '../static.js'
 import { typedElemAux, intElemSpan } from '../../layout.js'
 import { nrBinary, nrUnary, nrMath, nrInts, nrPoint, nrValue, nrJoin, nrEqual, nrSpan, nrWord, NR_WHOLE } from '../summary/num-range.js'
 import { exprType } from './expr-type.js'
@@ -427,8 +427,8 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     if (op === '[]' && e.length === 3 && typeof x === 'string') {
       const held = visit(e) || !!present?.(e)
       // (a read another prover holds in bounds: its element hull, a word's)
-      const w = held ? null : intExprRange(e)
-      if (w) return nrInts(w[0], w[1])
+      const w = held ? null : numsAt(e)
+      if (w) return w
       // (a receiver no frame fact types: the summary's constructor, a plan's walk ahead of emission)
       const ctor = typedCtorRawOf(x) ?? view?.typedCtorOf?.(x), r = ctx.func.localReps?.get(x)?.arrayElemRange
       const v = r ? nrInts(r[0], r[1]) : elementNumbers(ctor)

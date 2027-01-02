@@ -29,7 +29,7 @@ import { arrCellWat, arrCellHelper, HEAP_EXHAUSTED_THROW } from './core.js'
 import { arrayKeysOn, noteProbeKeyOf } from './collection/identity.js'
 import { isPresentNumber, typedNumberOrMissingKey, valTypeOf } from '../src/kind.js'
 import { extractParams, classifyParam, PARAM_NAME, ASSIGN_OPS, isArrayIndexKey, isReassigned, some } from '../src/ast.js'
-import { staticPropertyKey, staticObjectProps, inlineArraySid, inlineArrayUnion, staticIndexKey, intLiteralValue, structLiteralFields, intExprRange } from '../src/static.js'
+import { staticPropertyKey, staticObjectProps, inlineArraySid, inlineArrayUnion, staticIndexKey, intLiteralValue, structLiteralFields, keyRange } from '../src/static.js'
 import { VAL, lookupValType, lookupNotString, isDisjointFrom, KIND_UNIVERSE, mayBeUndefined, repOf, keptLen, builderCapacity } from '../src/reps.js'
 import { structInline } from '../src/abi/index.js'
 import { stubLogIR } from './core/stub-log.js'
@@ -1112,7 +1112,7 @@ export default (ctx) => {
         if (!(typeof idx === 'string' || (Array.isArray(idx) && (idx[0] == null || idx[0] === 'str')))) {
           // (a key of one hull of array indices, a byte a table is indexed by, keeps it in a word: the read's range proof
           // sees it; a name read directly keeps the key its own path takes)
-          const hull = direct ? null : (r => r && r[0] >= 0 && r[1] <= 0x7fffffff ? r : null)(intExprRange(idx))
+          const hull = direct ? null : (r => r && r[0] >= 0 && r[1] <= 0x7fffffff ? r : null)(keyRange(idx))
           key = hull ? tempI32('key') : temp('key')
           const keyType = valTypeOf(idx)
           const presentNumber = isPresentNumber(ctx, idx)
@@ -1365,8 +1365,8 @@ export default (ctx) => {
     }
     // Numbers outside the array-index domain name own properties. Keep their
     // original value for ToPropertyKey; keyIndex's -1 sentinel loses it.
-    const keyRange = numericKey ? intExprRange(idx) : null
-    const elementKey = wholeKey(idx) && keyRange && keyRange[0] >= 0 && keyRange[1] < 0xffffffff
+    const keySpan = numericKey ? keyRange(idx) : null
+    const elementKey = wholeKey(idx) && keySpan && keySpan[0] >= 0 && keySpan[1] < 0xffffffff
     const numericProps = !elementKey && !ctx.summary?.at(ctx.func.current).arrayNumericPropertiesAbsent(arr)
     const stringLoad = () => (inc('__str_idx'), ['call', '$__str_idx', ['i64.reinterpret_f64', ptrExpr], vi()])
     // A numeric index on an unknown receiver is array/typed access by design — kept
@@ -1578,7 +1578,7 @@ export default (ctx) => {
       const stLen = keyIsNum && typeof arr === 'string' ? ctx.scope.staticArrs?.get(arr)?.len ?? ctx.scope.staticLitLens?.get(arr) : null
       const staticProven = stLen != null && !!ctx.types.arrResized && !!ctx.types.nameEscapes
         && !ctx.types.arrResized.has(arr) && !ctx.types.nameEscapes.has(arr)
-        && (range => range != null && range[0] >= 0 && range[1] < stLen)(intExprRange(idx))
+        && (range => range != null && range[0] >= 0 && range[1] < stLen)(keyRange(idx))
       // (the index's hull at this read: a loop's test bounds its counter until the counter's first
       // write, so a read ahead of a step the body ends in is under the test, as a `for`'s is)
       const fixedProven = keyIsNum && fixedLen != null

@@ -47,7 +47,7 @@ import { ASSIGN_OPS, walkAst, isReassigned, nodeKey, alwaysLeaves, some } from '
 import { NUMERIC_BINARY_OPS, NUMERIC_UNARY_OPS } from '../kind-traits.js'
 import { scanBindingUses, USE, BINDING_USE_DECLS, BINDING_USE_INIT, BINDING_USE_USES, BINDING_USE_KIND } from './analyze-scans.js'
 import { unitIncVar } from './loop-model.js'
-import { counterInit, intExprRange } from '../static.js'
+import { counterInit, keyRange } from '../static.js'
 import { typedCtorView } from '../typed-provenance.js'
 import { fitting } from './fp-registers.js'
 
@@ -144,7 +144,7 @@ const isPositive = (e, F, scope) => {
 const positiveWordOffset = (off, F, scope) => {
   const binding = isName(off) ? F.bindings.get(off) : null
   if (isName(off) && (binding?.[BINDING_USE_DECLS] !== 1 || !stableBinding(binding))) return false
-  const range = intExprRange(binding ? binding[BINDING_USE_INIT] : off)
+  const range = keyRange(binding ? binding[BINDING_USE_INIT] : off)
   return range && range[1] < 0x100000000 && (range[0] > 0 || isPositive(off, F, scope))
 }
 

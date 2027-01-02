@@ -7,7 +7,7 @@
 import { ctx } from '../../ctx.js'
 import { isLit, litVal, maskBound } from '../../ir.js'
 import { repOf } from '../../reps.js'
-import { constIntExpr, intExprRange, mulRangesKeepZeroSign } from '../../static.js'
+import { constIntExpr, intExprRange, keyRange, mulRangesKeepZeroSign } from '../../static.js'
 
 
 // JS `*` is an f64 multiply; `i32.mul` yields only the exact product mod 2^32.
@@ -106,12 +106,12 @@ function boundedHi(n) {
   if (gh != null && gh < hi) hi = gh
   return Number.isFinite(hi) ? hi : null
 }
-/** An integer hull at this emission position: intExprRange's, a bare name's top lowered to what
+/** A key's hull at this emission position: keyRange's, a bare name's top lowered to what
  *  a loop's test proves of it until its first write (loopGuardHi). For a decision made of one
  *  read where it is emitted (an element read's bounds), never for one about a whole body: there
  *  the name's later writes are in scope. */
 export const rangeHere = (n) => {
-  const r = intExprRange(n), top = r && typeof n === 'string' ? ctx.types.loopGuardHi?.get(n) : null
+  const r = keyRange(n), top = r && typeof n === 'string' ? ctx.types.loopGuardHi?.get(n) : null
   return top != null ? [r[0], Math.min(r[1], top)] : r
 }
 /** Symmetric lower-bound-only resolver (subtraction's mirror of boundedHi). */

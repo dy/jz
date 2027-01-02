@@ -23,7 +23,7 @@ import {
 import { isPresentNumber, isPresentString, valTypeOf, boolTagged, takesRawBool, mixedBoolKind } from '../../kind.js'
 import { mayConvert } from '../../kind-traits.js'
 import { VAL, lookupValType, repOf, repOfGlobal, numericStorage, mayBeUndefined, builderCapacity } from '../../reps.js'
-import { constIntExpr, staticArrayElems, staticObjectProps, intExprRange } from '../../static.js'
+import { constIntExpr, staticArrayElems, staticObjectProps, intExprRange, keyRange } from '../../static.js'
 import { functionLength, isHostField } from '../../function.js'
 import { exprType, wholeKey, wholeOrMissKey, isTerminator, containsDeclOf, declaredEntry } from '../../type.js'
 import {
@@ -85,7 +85,7 @@ function tryI32Index(e) {
   // its hull one an unsigned length test reads exactly; the test runs first, as written.
   if (Array.isArray(e) && e[0] === '?:' && e.length === 4) {
     for (const arm of [e[2], e[3]]) if (Array.isArray(arm) && I32_INDEX_OP[arm[0]]) {
-      const r = intExprRange(arm, indexWordRange)
+      const r = keyRange(arm, indexWordRange)
       if (!r || r[0] < -2147483648 || r[1] >= 4294967296) return null
     }
     const a = tryI32Index(e[2]); if (a == null) return null
@@ -99,7 +99,7 @@ function tryI32Index(e) {
     // (`buf[(w + len - d) % len]`, a ring's tap behind its cursor). A dividend of none below
     // zero is the emitter's own word (emit/arithmetic.js).
     if (e[0] === '%' && e.length === 3) {
-      const n = intExprRange(e[1], indexWordRange), d = intExprRange(e[2], indexWordRange)
+      const n = keyRange(e[1], indexWordRange), d = keyRange(e[2], indexWordRange)
       if (!n || !d || n[0] >= 0 || d[0] < 1 || d[1] > 2147483647) return null
       const b = tryI32Index(e[2]); if (b == null) return null
       // (a cursor's sum stays near its divisor: the compares first, emit/shared.js)
@@ -119,7 +119,7 @@ function tryI32Index(e) {
     if (inner && e[2] != null) {
       // Every intermediate must agree with JS integer arithmetic: a large
       // rounded product can cancel into a small final hull.
-      const range = intExprRange(e, indexWordRange)
+      const range = keyRange(e, indexWordRange)
       if (!range || range[0] < -9007199254740991 || range[1] > 9007199254740991) return null
       const a = tryI32Index(e[1]); if (a == null) return null
       const b = tryI32Index(e[2]); if (b == null) return null
@@ -189,7 +189,7 @@ const markRest = (index, ir) => {
   if (!Array.isArray(index) || index[0] !== '+' || index.length !== 3) return ir
   const kr = constIntExpr(index[2]), k = kr ?? constIntExpr(index[1])
   if (!(k > 0)) return ir
-  const r = intExprRange(kr != null ? index[1] : index[2])
+  const r = keyRange(kr != null ? index[1] : index[2])
   if (r && r[0] >= 0) ir.rest0 = true
   return ir
 }
@@ -202,7 +202,7 @@ export const emitIndex = (index, whole = false, wide = false, bounded = false) =
   // An unsigned bounds test rejects negative words and positive values past
   // 2^31 alike. A hull within [-2^31, 2^32) therefore keeps its low word;
   // beyond it, e.g. 65536 * 65536 would wrap into element zero.
-  const range = Array.isArray(index) && I32_INDEX_OP[index[0]] ? intExprRange(index, indexWordRange) : null
+  const range = Array.isArray(index) && I32_INDEX_OP[index[0]] ? keyRange(index, indexWordRange) : null
   const exact = whole || !Array.isArray(index) || !I32_INDEX_OP[index[0]] ||
     range && range[0] >= -2147483648 && range[1] < 4294967296
   const direct = exact && tryI32Index(index)

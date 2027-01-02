@@ -102,7 +102,8 @@ test('element numbers: values that are not words read as they are', () => {
 // points (NaN, -0, the infinities and magnitudes past 2^53 among them) and
 // integers of an open end, the intervals a loop's widening leaves.
 test('element numbers: the transfer rules hold of the values they bound', async () => {
-  const { nrPoint, nrInts, nrJoin, nrBinary, nrUnary, nrMath, NUMBER } = await import('../src/summary/num-range.js')
+  const { nrPoint, nrInts, nrJoin, nrBinary, nrUnary, nrSquare, nrMath, NUMBER } = await import('../src/summary/num-range.js')
+  const { exprNums } = await import('../src/summary/expr-nums.js')
   const { powRuntime } = await import('../src/prepare/math-kernel.js')
   const POOL = [-0, 0, 0.25, -0.5, 0.5, 0.75, -0.75, 1, -1, 1.5, -2.5, 3, 7, -7, 16, -16, 31, 33, 255, 2048, -14336, 2 ** 31 - 1, 2 ** 31, -(2 ** 31), 2 ** 32,
     1e-200, -1e-200, 2 ** 53 + 2, -(2 ** 60), 1e300, -1e300, 1.7e308, NaN, Infinity, -Infinity]
@@ -128,6 +129,19 @@ test('element numbers: the transfer rules hold of the values they bound', async 
     '&': (x, y) => x & y, '|': (x, y) => x | y, '^': (x, y) => x ^ y, '<<': (x, y) => x << y, '>>': (x, y) => x >> y, '>>>': (x, y) => x >>> y }
   const UN = { 'u-': x => -x, 'u+': x => +x, '~': x => ~x }
   const MATH = ['abs', 'sign', 'round', 'floor', 'ceil', 'trunc', 'sqrt']
+  const OPS = Object.keys(BIN).filter(op => op !== '**'), from = (list) => list[Math.floor(rnd() * list.length)]
+  const tree = (depth) => {
+    const t = depth === 0 ? rnd() * 0.3 : rnd(), sub = () => tree(depth - 1)
+    return t < 0.2 ? from(['a', 'b']) : t < 0.3 ? [null, from([0, 1, 2, 3, 7, 8, 255, 0.5, 2 ** 31])] : t < 0.7 ? [from(OPS), sub(), sub()]
+      : t < 0.76 ? [from(['u-', 'u+', '~']), sub()] : t < 0.82 ? ['?:', sub(), sub(), sub()] : t < 0.86 ? [from(['&&', '||', '??']), sub(), sub()]
+      : t < 0.94 ? ['()', `math.${from(MATH)}`, sub()] : t < 0.98 ? ['()', `math.${from(['min', 'max', 'imul'])}`, [',', sub(), sub()]] : ['(', [',', sub(), sub()]]
+  }
+  const valueOf = (e, a, b) => {
+    if (typeof e === 'string') return e === 'a' ? a : b
+    const [op, x, y, z] = e, v = (n) => valueOf(n, a, b)
+    return op === null ? x : op === '(' ? v(x[2]) : op === '?:' ? v(x) ? v(y) : v(z) : op === '&&' ? v(x) && v(y) : op === '||' ? v(x) || v(y) : op === '??' ? v(x) ?? v(y)
+      : op === '()' ? Math[x.slice(5)](...(y[0] === ',' ? y.slice(1) : [y]).map(v)) : e.length === 2 ? UN[op](v(x)) : BIN[op](v(x), v(y))
+  }
   let checked = 0, bad = []
   const check = (label, r, v) => { if (r === null) return; checked++; if (!holds(r, v)) bad.push(`${label} = ${Object.is(v, -0) ? '-0' : v} outside ${JSON.stringify(r)}`) }
   for (let t = 0; t < 600 && bad.length < 5; t++) {
@@ -139,8 +153,38 @@ test('element numbers: the transfer rules hold of the values they bound', async 
     for (const f of MATH) { const r = nrMath(f, [a]); for (const x of xs) check(`Math.${f}(${x})`, r, Math[f](x)) }
     for (const f of ['min', 'max', 'imul']) { const r = nrMath(f, [a, b]); for (const x of xs) for (const y of ys) check(`Math.${f}(${x}, ${y})`, r, Math[f](x, y)) }
     const e = nrPoint(sb[0]), rp = nrMath('pow', [a, e]); for (const x of xs) check(`Math.pow(${x}, ${sb[0]})`, rp, Math.pow(x, sb[0]))
+    { const r = nrSquare(a); for (const x of xs) check(`${x} squared`, r, x * x) }
+    // (an argument of any value is any number)
+    for (const f of ['min', 'max']) { const r = nrMath(f, [null, b, a]); for (const x of xs) for (const y of ys) for (const z of [NaN, -0, 1e300, -3]) check(`Math.${f}(${z}, ${y}, ${x})`, r, Math[f](z, y, x)) }
+    // a tree of those, read off as one expression
+    for (let k = 0; k < 8; k++) {
+      const e = tree(3), r = exprNums(e, n => n === 'a' ? a : n === 'b' ? b : null, powRuntime)
+      for (const x of xs) for (const y of ys) { const v = valueOf(e, x, y); if (r === null || holds(r, v)) checked++; else check(`${JSON.stringify(e)} of a ${x}, b ${y}`, r, v) }
+    }
   }
   is(bad, [], `${checked} values inside their ranges`)
+})
+
+// What no tree says is the leaf's, and a value no leaf knows bounds nothing but what every value does.
+test('element numbers: a tree over values of no known numbers', async () => {
+  const { nrSpan, nrInts } = await import('../src/summary/num-range.js')
+  const { exprNums } = await import('../src/summary/expr-nums.js')
+  const any = (e) => exprNums(e, () => null), span = (e, leaf = () => null) => nrSpan(exprNums(e, leaf))
+  is(any(['&', 'x', 'y']), null, 'two values that may be BigInts')
+  is(any(['~', 'x']), null, 'and one')
+  is(any(['+', 'x', [null, 1]]), null, 'a sum that may be a string')
+  is(span(['>>>', 'x', 'y']), [0, 2 ** 32 - 1], 'an unsigned shift: no BigInt has one')
+  is(span(['|', 'x', [null, 0]]), [-(2 ** 31), 2 ** 31 - 1], 'beside a Number, a word')
+  is(span(['&', ['[]', 'a', 'i'], [null, 15]]), [0, 15], 'an element under a mask')
+  is(span(['|', ['()', 'math.max', [',', [null, 0], ['()', 'math.min', [',', [null, 255], 'x']]]], [null, 0]]), [0, 255], 'a clamp of any value')
+  const i = nrInts(-4, 9), leaf = (n) => n === 'i' ? i : null
+  is(span(['*', 'i', 'i'], leaf), [0, 81], 'a binding by itself')
+  is(span(['postfix', ['++', 'i']], leaf), [-4, 9], 'a postfix step: the value before it')
+  is(span(['++', 'i'], leaf), [-3, 10], 'a prefix one: the value after')
+  is(span(['()', 'math.floor', ['/', 'i', [null, 2]]], leaf), [-2, 4], 'a rounded quotient')
+  ok(exprNums(['()', 'math.floor', ['/', 'i', [null, 2]]], leaf).nz, 'a floor keeps the sign of a zero')
+  ok(!exprNums(['()', 'math.trunc', ['/', 'i', [null, 2]]], leaf).nz, 'a truncation of -0.5 is -0')
+  is(any(['()', 'math.min', ['...', 'xs']]), null, 'a spread: arguments of no count')
 })
 
 // The bitwise operators read each operand's word: a field of non-negative words

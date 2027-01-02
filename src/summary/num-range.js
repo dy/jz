@@ -24,7 +24,6 @@ export const NR_NONE = Object.freeze({ lo: Infinity, hi: -Infinity, int: true, w
 export const NUMBER = Object.freeze({ lo: -Infinity, hi: Infinity, int: false, whole: false, nz: false, nan: true, gap: 0 })
 /** Any number integral wherever finite: -0, NaN and the infinities among them (what `Math.floor` makes of any value). */
 export const NR_WHOLE = Object.freeze({ lo: -Infinity, hi: Infinity, int: false, whole: true, nz: false, nan: true, gap: 0 })
-const WHOLE = NR_WHOLE
 const NAN = Object.freeze({ lo: Infinity, hi: -Infinity, int: true, whole: true, nz: true, nan: true, gap: Infinity })
 
 const I32_MIN = -0x80000000, I32_MAX = 0x7fffffff
@@ -104,6 +103,9 @@ const words = (lo, hi) => make(lo, hi, true, true, false)
 const toWord = (v, top = I32_MAX) => {
   const all = top === I32_MAX ? WORD : UWORD
   if (v && v.lo === v.hi && !v.nan) { const w = top === I32_MAX ? int32(v.lo) : int32(v.lo) >>> 0; return words(w, w) }
+  // (the other half of the 2^32 values a word has: of an unsigned one from 2^31, or of a signed one below zero)
+  const half = top === I32_MAX ? -(2 ** 32) : 2 ** 32
+  if (v && !v.nan && !empty(v) && (half < 0 ? v.lo >= 2 ** 31 && v.hi <= U32_MAX : v.lo >= I32_MIN && v.hi <= -1)) return words(Math.trunc(v.lo) + half, Math.trunc(v.hi) + half)
   if (!v || !(v.lo >= (top === I32_MAX ? I32_MIN : 0) && v.hi <= top || empty(v))) return all
   if (empty(v)) return words(0, 0)
   const lo = Math.trunc(v.lo) || 0, hi = Math.trunc(v.hi) || 0
@@ -174,11 +176,16 @@ export function nrBinary(op, a, b, powOf) {
       nan || zero(a) && (posInf(b) || negInf(b)) || zero(b) && (posInf(a) || negInf(a)), a.gap * b.gap, whole)
   }
   if (op === '/') {
+    // (two numbers, each one sign of zero or none: their own quotient)
+    if (a.lo === a.hi && b.lo === b.hi && a.nz && b.nz && !nan) return nrPoint(a.lo / b.lo)
     if (!(b.gap > 0)) return NUMBER
     // (a divisor on both sides of zero is monotone on each side of its gap)
     const p = [a.lo / b.lo, a.lo / b.hi, a.hi / b.lo, a.hi / b.hi]
     if (b.lo < 0 && b.hi > 0) p.push(a.lo / b.gap, a.lo / -b.gap, a.hi / b.gap, a.hi / -b.gap)
-    return make(Math.min(...p), Math.max(...p), false, nonNegative(a) && b.lo > 0, nan || (posInf(a) || negInf(a)) && (posInf(b) || negInf(b)))
+    // (an integer but zero by a finite divisor is no zero: 1 / 2^1024 is above the least number; zero by one above zero is +0)
+    const exact = a.int && a.nz && !posInf(b) && !negInf(b)
+    return make(Math.min(...p), Math.max(...p), false, nonNegative(a) && b.lo > 0 || exact && (b.lo > 0 || a.gap > 0),
+      nan || (posInf(a) || negInf(a)) && (posInf(b) || negInf(b)))
   }
   // A remainder keeps the dividend's sign (a zero dividend, -0 among them, its own)
   // under the divisor's magnitude, one less between integers, whatever the
@@ -191,6 +198,14 @@ export function nrBinary(op, a, b, powOf) {
       nonNegative(a), nan || !(b.gap > 0) || posInf(a) || negInf(a))
   }
   return null
+}
+
+/** A value by itself: the sign it has is both operands'. */
+export function nrSquare(a) {
+  if (a === NR_NONE) return NR_NONE
+  if (empty(a)) return NAN
+  const top = Math.max(-a.lo, a.hi), m = top * top
+  return make(a.gap * a.gap, m, a.int && Number.isFinite(m), true, a.nan, a.gap * a.gap, a.whole)
 }
 
 export function nrUnary(op, a) {
@@ -212,6 +227,12 @@ export function nrUnary(op, a) {
 // (test/passes.js); with no `powOf`, a power other than 0 has no bound.
 const POW_SLACK = 2 ** -40
 
+// The lesser of two, or the greater: -0 is less than +0, so one below zero keeps a minimum
+// off it, and one of zero and up a maximum.
+const least = (a, b, min) => empty(a) || empty(b) ? NAN
+  : make(min ? Math.min(a.lo, b.lo) : Math.max(a.lo, b.lo), min ? Math.min(a.hi, b.hi) : Math.max(a.hi, b.hi), a.int && b.int,
+    a.nz && b.nz || (min ? a.hi < 0 || b.hi < 0 : nonNegative(a) || nonNegative(b)), a.nan || b.nan, Math.min(a.gap, b.gap), a.whole && b.whole)
+
 /** `Math.<name>(...args)` over the arguments' ranges. */
 export function nrMath(name, args, powOf) {
   if (args.some(a => a === NR_NONE)) return args.every(a => a) ? NR_NONE : null
@@ -223,9 +244,10 @@ export function nrMath(name, args, powOf) {
     return lo >= I32_MIN && hi <= I32_MAX ? words(lo, hi) : WORD
   }
   if (name === 'clz32') return make(0, 32, true, true, false)
+  // (`Math` reads each argument by ToNumber: any value is any number)
+  if (args.some(a => !a)) args = args.map(a => a ?? NUMBER)
   const a = args[0]
-  // (a rounding of any value is a number integral wherever finite: ToNumber first)
-  if (!a) return args.length === 1 && (name === 'round' || name === 'floor' || name === 'ceil' || name === 'trunc') ? WHOLE : null
+  if (!a) return null
   if (name === 'pow') return pow(a, args, powOf)
   if (empty(a)) return NAN
   // (a rounding of an integer is the integer, -0, NaN and an infinity their own; of a finite number an integer)
@@ -244,10 +266,9 @@ export function nrMath(name, args, powOf) {
     // (the root of a negative is NaN, of -0 itself)
     case 'sqrt': return args.length === 1 ? a.hi < 0 ? NAN : make(Math.sqrt(Math.max(0, a.lo)), Math.sqrt(a.hi), false, a.nz, a.nan || a.lo < 0, a.lo >= 0 ? Math.sqrt(a.gap) : 0) : null
     case 'min': case 'max': {
-      if (args.length !== 2 || !args[1]) return null
-      const b = args[1], min = name === 'min'
-      if (empty(b)) return NAN
-      return make(min ? Math.min(a.lo, b.lo) : Math.max(a.lo, b.lo), min ? Math.min(a.hi, b.hi) : Math.max(a.hi, b.hi), a.int && b.int, a.nz && b.nz, a.nan || b.nan, Math.min(a.gap, b.gap), a.whole && b.whole)
+      let r = a
+      for (let i = 1; i < args.length; i++) r = least(r, args[i], name === 'min')
+      return r
     }
     default: return null
   }

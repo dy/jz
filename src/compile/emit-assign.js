@@ -19,7 +19,7 @@ import { accessorName, primitiveKind } from '../evaluation-effects.js'
 import { ctx, err, strictCode, inc, warnDeopt, holds, exprText, PTR, LAYOUT, setLinkDemand } from '../ctx.js'
 import { T, ACCESSOR_GET, ACCESSOR_SET, callNode } from '../ast.js'
 import { classAccessor, classesWith, lacksSlot } from './emit/class-dispatch.js'
-import { staticPropertyKey, staticIndexKey, staticObjectProps, inlineArraySid, structLiteralFields, inplaceKey, intExprRange } from '../static.js'
+import { staticPropertyKey, staticIndexKey, staticObjectProps, inlineArraySid, structLiteralFields, inplaceKey, intExprRange, keyRange } from '../static.js'
 import { packedI32, structInline } from '../abi/index.js'
 import { i64Hex, encodePtrHi, OBJECT_SCHEMA_HI_MASK, objectSchemaGuardHex, ARRAY_RAW } from '../../layout.js'
 import { recordDynFnTableWrite, recordImperativeClosureTableWrite } from './dyn-closure-tables.js'
@@ -630,7 +630,7 @@ export function emitElementAssign(arr, idx, val, node = null) {
 function emitElementStore(arr, idx, val, node) {
   const prim = primitiveStore(arr, idx, val)
   if (prim) return prim
-  const indexRange = intExprRange(idx)
+  const indexRange = keyRange(idx)
   // Canonical array loops prove an element key even on tiers that skip the
   // interval solve. An ordinary array's wasm32 cells also bound it below i32.
   // (a key of the counter, `out[o + 2]` under `const o = i * 6`, by what it computes)
@@ -806,7 +806,7 @@ function emitElementStore(arr, idx, val, node) {
     //     cell's own store at the computed offset, no length test.
     const len = keptLen(arr)
     // (or one the summary's walk holds there: a parameter whose every argument is an integer of the length, query.js presentArrayStore)
-    if (len > 0) { const r = intExprRange(idx); if (boundedArray || r && r[0] >= 0 && r[1] < len || node != null && view.presentArrayStore(node)) return storeFixedElement(arr, asI32(emit(idx)), kept(), view.mayBeNullishExpr(arr)) }
+    if (len > 0) { const r = keyRange(idx); if (boundedArray || r && r[0] >= 0 && r[1] < len || node != null && view.presentArrayStore(node)) return storeFixedElement(arr, asI32(emit(idx)), kept(), view.mayBeNullishExpr(arr)) }
   }
   // 3c. The store that fills an array its function builds (summary arrayFill), in the room its literal reserved.
   if (numericKey && typeof arr === 'string' && node != null && view?.arrayFill(node) && builderCapacity(arr) != null)

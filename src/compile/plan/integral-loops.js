@@ -238,11 +238,12 @@ import { SOURCE_FULL, kernelLoop } from '../../growth.js'
 import { occursOutside } from './counted-loops.js'
 import { closureCensus } from '../loop-model.js'
 import { isExported } from '../func-exports.js'
-import { constIntExpr, counterInit, forCounterRange, intExprRange, int32, nameShift } from '../../static.js'
+import { constIntExpr, counterInit, forCounterRange, intExprRange, int32, nameShift, numsAt } from '../../static.js'
 import { isExactDivision, markExactDivisions, scanIntervalIdx } from '../../type/interval-proof.js'
 import { repOfGlobal } from '../../reps.js'
 import { enterActiveFunction, restoreActiveFunction } from '../active-function.js'
-import { nrWord } from '../../summary/num-range.js'
+import { nrInts, nrSpan, nrWord } from '../../summary/num-range.js'
+import { exprNums } from '../../summary/expr-nums.js'
 import { MAX_SMALL_FOR_UNROLL } from '../../type/loop-unroll.js'
 import { maxAdvanceBudget, minAdvanceBudget, maxMovementBudget } from '../../type/canonical-bounds.js'
 import { runsImplicitly, runsCode, pureMath } from '../../evaluation-effects.js'
@@ -1171,12 +1172,14 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     // stable numeric bound fits i32, round that bound once in a private copy;
     // the shared counter-range proof then includes its final increment. The
     // original bound stays unchanged for uses in the body (including fractions).
+    // (a hull that holds a counter under it, or above it, to a word leaves nothing to guard)
+    const unbounded = (n) => { const r = intExprRange(n); return !r || r[0] <= I32_MIN || r[1] >= I32_MAX }
     // a bound of stable names, each held to a Number by the guard: one value through the loop
     // (an expression of them, where some term's integrality is unknown: of integers it is one already)
     const stableTerms = (n) => {
       const ns = boundTerms(n)
       return ns?.length && ns.every(x => stableBound(x) && !loopWrites.has(x)) &&
-        (typeof n === 'string' || ns.some(x => !already(x) && !intExprRange(x))) ? ns : null
+        (typeof n === 'string' || ns.some(x => !already(x) && unbounded(x))) ? ns : null
     }
     // the range of a counter of a `for` around this loop, its own step its one write
     const aroundCounter = (n) => {
@@ -1252,7 +1255,7 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
       // (the trips: a literal start, a unit step up, a Number's `++i`: src/normalize.js; the counter itself tested)
       const counts = up && init?.[0] == null && Number.isInteger(init[1]) && COUNTS.has(loop[3]?.[0]) && !/^-/.test(loop[3][0])
       if (terms && !captured.has(counter) && !writesIn(loop[4]).has(counter) && fits &&
-          !alreadyBounded && !intExprRange(n) && !(typeof n === 'string' && readsHeld(n)))
+          !alreadyBounded && unbounded(n) && !(typeof n === 'string' && readsHeld(n)))
         counterBound = { name: n, terms, bound, comparison, testAt: 2, min, max, words: entryWords, starts,
           trip: counts && shift === 0 ? { n, adj: inclusive ? 1 : 0, entry: init[1] } : null }
       // A counter tested at the offset of a name the loop only reads (`i + lag < n`): against the bound
@@ -1286,17 +1289,11 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     // misses is no Number, and a sum, a difference or a product of it none, so the name it steps is NaN
     // as written where a word would step by nothing; under a mask or a shift it is an int32 either way.
     // A count may be no Number: the loop it bounds runs no round)
-    const elementRange = (e, held = false) => {
-      if (!Array.isArray(e)) return intExprRange(e)
-      if (e[0] === '[]' && e.length === 3 && typeof e[1] === 'string' && intArray(e[1])) return held ? null : ELEMENT_RANGES[ctorOf(e[1])] ?? null
-      if ((e[0] === '+' || e[0] === '-') && e.length === 3) { const a = elementRange(e[1], held), b = elementRange(e[2], held); return a && b ? (e[0] === '+' ? [a[0] + b[0], a[1] + b[1]] : [a[0] - b[1], a[1] - b[0]]) : null }
-      if (e[0] === '*' && e.length === 3) { const k = constIntExpr(e[1]) ?? constIntExpr(e[2]); const a = k != null ? elementRange(constIntExpr(e[1]) != null ? e[2] : e[1], held) : null; return a && k != null ? (k >= 0 ? [a[0] * k, a[1] * k] : [a[1] * k, a[0] * k]) : null }
-      // (a mask, an unsigned shift, a conditional of such: a code's field, `(code & 15) + 3`)
-      if (e[0] === '&' && e.length === 3) { const m = constIntExpr(e[1]) ?? constIntExpr(e[2]); return m != null && m >= 0 && m <= 0x7fffffff ? [0, m] : null }
-      if (e[0] === '>>>' && e.length === 3) { const k = constIntExpr(e[2]); return k != null && (k & 31) >= 1 ? [0, 2 ** (32 - (k & 31)) - 1] : null }
-      if (e[0] === '?:' && e.length === 4) { const a = elementRange(e[2], held), b = elementRange(e[3], held); return a && b ? [Math.min(a[0], b[0]), Math.max(a[1], b[1])] : null }
-      return intExprRange(e)
-    }
+    const elementRange = (e, held = false) => nrSpan(exprNums(e, (x) => {
+      if (!Array.isArray(x) || x[0] !== '[]' || x.length !== 3 || typeof x[1] !== 'string' || !intArray(x[1])) return numsAt(x)
+      const r = held ? null : ELEMENT_RANGES[ctorOf(x[1])]
+      return r ? nrInts(r[0], r[1]) : null
+    }))
     const heldRange = (e) => elementRange(e, true)
     // (the round's own test: a nested loop entered under it runs at least once, canonical-bounds.js)
     const budget = { constInt: constIntExpr, evRange: elementRange, stepRange: heldRange, closureWrites: captured, roundTest: loop[0] === 'while' ? loop[1] : loop[0] === 'for' ? loop[2] : null }
@@ -1321,7 +1318,7 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     if (loop[0] === 'while' && (loop[1]?.[0] === '<' || loop[1]?.[0] === '<=')) {
       const counter = loop[1][1], n = loop[1][2], inclusive = loop[1][0] === '<='
       const word = wordBound(counter, n), terms = word ? [] : stableTerms(n)
-      if (typeof counter === 'string' && outerOk(counter) && mayBeNumber(counter) && terms && (word || !intExprRange(n) && !(typeof n === 'string' && readsHeld(n)))) {
+      if (typeof counter === 'string' && outerOk(counter) && mayBeNumber(counter) && terms && (word || unbounded(n) && !(typeof n === 'string' && readsHeld(n)))) {
         const advance = maxAdvanceBudget(loop[2], counter, budget)
         if (advance > 0 && advance <= 2147483647) {
           const rounded = word ? n : callNode(inclusive ? 'math.floor' : 'math.ceil', n)
@@ -1340,7 +1337,7 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     if (loop[0] === 'while' && (loop[1]?.[0] === '>' || loop[1]?.[0] === '>=')) {
       const counter = loop[1][1], n = loop[1][2], inclusive = loop[1][0] === '>='
       const word = wordBound(counter, n), terms = word ? [] : stableTerms(n)
-      if (typeof counter === 'string' && outerOk(counter) && mayBeNumber(counter) && terms && (word || !intExprRange(n) && !(typeof n === 'string' && readsHeld(n))) &&
+      if (typeof counter === 'string' && outerOk(counter) && mayBeNumber(counter) && terms && (word || unbounded(n) && !(typeof n === 'string' && readsHeld(n))) &&
           steps(loop, counter, true)) {
         const descent = maxMovementBudget(loop[2], counter, budget)
         if (descent > 0 && descent <= 2147483647) {
@@ -1357,7 +1354,7 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     const nested = some(loop, n => n !== loop && LOOPS.has(n[0]))
     // a module binding the loop cannot change reads as a local would: the copy snapshots it
     // (one the program already holds to an integer range, a constant, needs no copy)
-    const stableGlobal = (n) => !outerOk(n) && !inner.has(n) && !locals.has(n) && ctx.scope.globals.has(n) && !intExprRange(n) && stableBound(n)
+    const stableGlobal = (n) => !outerOk(n) && !inner.has(n) && !locals.has(n) && ctx.scope.globals.has(n) && unbounded(n) && stableBound(n)
     const indexed = [...reaching].filter(n => (outerOk(n) || stableGlobal(n)) && !already(n) && mayBeNumber(n))
     // the names a counter is tested against (`i < n`, n read from a parameter): the
     // counter is an int32 only where they are
@@ -1626,7 +1623,7 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
       const asWord = (n) => locals.has(n) && !params.has(n) && some(body, m => (m[0] === 'let' || m[0] === 'const') && m.slice(1).some(d => Array.isArray(d) && d[0] === '=' && d[1] === n)) &&
         !some(body, m => MUTATE_OPS.has(m[0]) && m[1] === n && m[0] !== '=') && (bodyWrites.get(n) ?? NO_WRITES).every(v => selects(v, false, new Set([n])))
       const stable = [...reads].filter(n => typeof n === 'string' && !held.includes(n) && !inner.has(n) && !loopWrites.has(n) && (outerOk(n) || stableGlobal(n)) &&
-        mayBeNumber(n) && !intExprRange(n) && !fractional(n))
+        mayBeNumber(n) && unbounded(n) && !fractional(n))
       // every name the loop's test reads is held, in the box, or a literal: its test reads no conversion
       if (some(loop[1], m => m.some((x, i) => i > 0 && typeof x === 'string' && !held.includes(x) && !stable.includes(x)))) return null
       // Each held name's value where the loop is entered: a literal, a word an operator made of names

@@ -26,7 +26,7 @@ import { hasDurableReset } from './collection/durable.js'
 import { valTypeOf } from '../src/kind.js'
 import { K, NUMBER, STRING, BIGINT, NULLISH, ANY, hasTag, tagOf, tagsOf, bitOf, typedElemKind, unknownKind } from '../src/summary/kind.js'
 import { typedIdxProven, typedIdxWhole, heldElemLen, idxKey, exprType } from '../src/type.js'
-import { constIntExpr, intExprRange } from '../src/static.js'
+import { constIntExpr, keyRange } from '../src/static.js'
 import { VAL, lookupValType, repOf, intCertainOf } from '../src/reps.js'
 import { nanPrefixHex, TYPED_ELEM_NAMES, TYPED_ELEM_CODE, TYPED_ELEM_VIEW_FLAG, TYPED_ELEM_BIGINT_FLAG, TYPED_ELEM_F16_FLAG, TYPED_ELEM_CLAMPED_FLAG, DATA_VIEW_AUX, DATA_VIEW_FLAG, encodeTypedElemAux, RESIZABLE_MARK, VIEW_TRACKS, VIEW_CLASS_SHIFT, VIEW_HI_MASK, encodePtrHi } from '../layout.js'
 import { ctx as ctxRef, err, inc, PTR, LAYOUT, HEAP, registerGetter, setLinkDemand, getFactStore } from '../src/ctx.js'
@@ -2733,7 +2733,7 @@ export default (ctx) => {
       rd.valKind = VAL.NUMBER
       return rd
     }
-    const integral = exprType(i, ctx.func.locals) === 'i32' || (typeof i === 'string' && intCertainOf(i)) || intExprRange(i) != null
+    const integral = exprType(i, ctx.func.locals) === 'i32' || (typeof i === 'string' && intCertainOf(i)) || keyRange(i) != null
     const proven = typedIdxProven(arr, i, node) || (integral && key != null && ctx.types.rmwBounds?.has(key))
     const loadOf = (off) => elemLoadIR(r, off)
     // A read that may miss joins its Number to the miss's undefined: there a NaN of
@@ -2744,7 +2744,7 @@ export default (ctx) => {
     if (!proven) {
       const recvKind = typeof arr === 'string' ? ctx.summary?.at(ctx.func.current).kindOfExpr(arr) : null
       const presentName = recvKind != null && tagOf(recvKind) === K.TYPED && !isNullable(recvKind)
-      const len = staticTypedLen(arr), range = exprType(i, ctx.func.locals) === 'i32' ? intExprRange(i) : null
+      const len = staticTypedLen(arr), range = exprType(i, ctx.func.locals) === 'i32' ? keyRange(i) : null
       if (presentName && len != null && range && (range[1] < 0 || range[0] >= len))
         return missingElementRead(isBigInt, emit(arr), emit(i))
       const bundleIn = integral ? typedBundleGuard(arr, i) : null

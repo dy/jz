@@ -17,7 +17,7 @@ import {
   censusShapedNode,
 } from '../kind.js'
 import { propValType, CMP_OPS } from '../kind-traits.js'
-import { NO_VALUE, staticValue, intExprRange, constIntExpr, mulRangeFitsI32, negRangeFitsI32, unsignedShiftFitsI32, roundedQuotient } from '../static.js'
+import { NO_VALUE, staticValue, intExprRange, numsAt, constIntExpr, mulRangeFitsI32, negRangeFitsI32, unsignedShiftFitsI32, roundedQuotient } from '../static.js'
 import { typedElemAux } from '../../layout.js'
 import { typedStorageNameCtor } from '../typed-context.js'
 import { isPresentNumber } from '../kind.js'
@@ -200,11 +200,7 @@ export function exprType(expr, locals, valTypes, strict, bodyRoot, readPresent) 
     if (expr[2] == null) return op === '+' || negRangeFitsI32(expr[1]) ? 'i32' : 'f64'
     if (!strict) return 'i32'
     if (sv !== NO_VALUE && typeof sv === 'number') return isI32(sv) ? 'i32' : 'f64'
-    const bound = e => {
-      const r = intExprRange(e)
-      return r != null ? Math.max(Math.abs(r[0]), Math.abs(r[1])) : 0x80000000
-    }
-    return bound(expr[1]) + bound(expr[2]) <= 0x7fffffff ? 'i32' : 'f64'
+    return nrWord(numsAt(expr)) ? 'i32' : 'f64'
   }
   // `%` fits i32 where the remainder is a word (summary/num-range.js: no zero
   // divisor, no -0 of a negative dividend) by a divisor emission takes to an
