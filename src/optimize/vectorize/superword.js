@@ -31,7 +31,7 @@ import { byCounter, difference, index, termsKey } from '../address.js'
 import { f32Const, scaled } from '../float32.js'
 import { collectWrites, constNum, hasSideEffect, isI32Const, isLocalGet, laneAccess, readExit } from './addr-model.js'
 import { pairedProducts } from './paired-products.js'
-import { ASIDE, BITS, BRIEF, GROWS, PACK, REORDER, SHORT, UNZIP, bounds, farArm, isLighter, isLong, isWorthRun, idleCost, isWorthTail, saving, isProfitable, isZero, rare, runCost, stripCost } from './cost-model.js'
+import { ASIDE, BITS, BRIEF, GROWS, PACK, REORDER, SHORT, UNZIP, bounds, farArm, hasLanes, isLighter, isLong, isWorthRun, idleCost, isWorthTail, saving, isProfitable, isZero, rare, runCost, stripCost } from './cost-model.js'
 import { flatten } from './flat.js'
 import { askingOf, partings } from './idle.js'
 import { branches, hasLoop, nestOf, setsIn, strays } from './nest.js'
@@ -2447,7 +2447,8 @@ function lifted(own, nest, tail = NONE) {
       // (a strip that first finds how far its inner loops take a word is made again by what it found)
       let s = make()
       if (spans.grew) s = make()
-      if (!s) continue
+      // (every pass's work run one by one is the loop written out, no strip)
+      if (!s || !hasLanes(s.body)) continue
       if (m > 1) s.body = s.body.map(n => atStart(n, bl.incVar))
       s.body = pairedProducts(s.body)
       const cost = stripCost(s.body, N, by) * worthOf(s) * (how.stop ? ONE_TEST : 1)

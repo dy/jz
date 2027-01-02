@@ -94,6 +94,8 @@ const scales = (n) => isArr(n) && n[0] === 'i32.shl' && isArr(n[2]) && n[2][0] =
 const isLoad = (n) => typeof n[0] === 'string' && n[0].includes('.load'), isStore = (n) => typeof n[0] === 'string' && n[0].includes('.store')
 const isFloat = (op) => /^f(32|64)\./.test(op)
 const isLanes = (op) => /^(v128|[if]\d+x\d+)\./.test(op)
+/** Whether `n` holds an op of lanes at all. */
+export const hasLanes = (n) => isArr(n) && (typeof n[0] === 'string' && isLanes(n[0]) || n.some(hasLanes))
 const own = (table, key) => Object.hasOwn(table, key) ? table[key] : undefined
 const NONE = new Map()
 // What a loop over the bits of a mask costs beside its rounds: no core foretells how many it makes, nor learns it before
