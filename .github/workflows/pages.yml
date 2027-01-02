@@ -28,9 +28,10 @@ permissions:
   pages: write
   id-token: write
 
-# One deploy at a time; never cancel an in-flight deploy.
+# One deploy at a time; never cancel an in-flight deploy. Of the runs that wait, a group keeps the newest alone: the one
+# that follows a push's bench run, which deploys nothing (`if` below), stands outside it, or the push's deploy went for it.
 concurrency:
-  group: pages
+  group: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' && github.run_id || 'pages' }}
   cancel-in-progress: false
 
 jobs:
