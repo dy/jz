@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `v instanceof k.m` of a generator method nothing calls is false; it threw a TypeError.
 - `for (const k in o)` and `Object.getOwnPropertyNames(o)` over a list of objects gave an object without added properties those of the object before it.
 - An object with a layout of its own could lose every field, silently, by where its names lay in the module's data: its names were dropped as unused.
 - `Date.parse(s)` and `new Date(s)` read the time and offset of a date-time string, and `YYYY`, `YYYY-MM` and `±YYYYYY` dates: `2024-02-29T10:20:30Z` was midnight of its day, and `2024-02` was NaN.

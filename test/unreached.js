@@ -80,6 +80,14 @@ test('unreached: a closure nothing runs is another value each time it is made, a
   }
 })
 
+// A generator has a prototype whether it runs or not (ECMA-262 15.5.3, 27.3.4.3), a method none (10.2.5).
+test('unreached: a generator nothing calls still answers `instanceof`', () => {
+  const src = `class K { *g() { yield 1 } *h() { yield 2 } async *a() { yield 3 } m() { return 1 } }
+    const asked = (v, g) => { try { return v instanceof g } catch (e) { return e.name } }
+    export const run = () => { const k = new K(), it = k.g(); return [asked(it, k.g), asked(it, k.h), asked({}, k.h), asked({}, k.a), asked({}, k.m), asked(1, k.h)].join() }`
+  for (const optimize of LEVELS) is(jz(src, { optimize }).exports.run(), oracle(src).run(), `O${optimize}`)
+})
+
 // Two closures that return one name were one body to the summary, and the later one's answer was the first's.
 test('unreached: a closure whose body is a bare name is known apart from another of that name', () => {
   const src = `const kept = []

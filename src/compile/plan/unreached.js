@@ -22,7 +22,7 @@
  * @module compile/plan/unreached
  */
 import { ctx } from '../../ctx.js'
-import { ALL, BIND, CLASS_T, collectAllBoundNames, MAKE, trapBody, trapValue } from '../../ast.js'
+import { ALL, BIND, CLASS_T, collectAllBoundNames, genMarkOf, MAKE, trapBody, trapValue } from '../../ast.js'
 import { findFreeVars } from '../analyze-scans.js'
 import { invalidateRewrittenBody, setFuncBody } from '../analyze/body-facts.js'
 
@@ -72,7 +72,8 @@ export const dropUnreached = (ast) => {
     if (!f.body || f.raw || isTrap(f.body)) continue
     if (summary.unreached(f.name) && !(f.name.endsWith(CONSTRUCTOR) && summary.reaches(f.name + BIND))) {
       if (f.defaults) for (const p of Object.keys(f.defaults)) f.defaults[p] = UNDEF()
-      setFuncBody(f, trapBody())
+      const mark = genMarkOf(f.body)
+      setFuncBody(f, trapBody(mark && ['str', mark]))
       changed = true
       continue
     }

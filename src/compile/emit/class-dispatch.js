@@ -18,7 +18,7 @@ import { DBG_INVARIANTS } from '../../debug.js'
 import { TYPED_CTORS } from '../../std/typed.js'
 import { createFunction, keyName } from '../../function.js'
 import { argCount, memberUses } from '../../member-uses.js'
-import { BIND, CLASS_T, ACCESSOR_GET, ACCESSOR_SET, T, isAccessorSlot, isPrivate, callNode, trapValue } from '../../ast.js'
+import { BIND, CLASS_T, ACCESSOR_GET, ACCESSOR_SET, T, isAccessorSlot, isPrivate, callNode, genMarkOf, trapValue } from '../../ast.js'
 import { asF64, asI64, boolBoxIR, boxedPtrTypeEq, isBits, isNullish, isUndef, passedOn, ptrOffsetIR, rawBigInt, taggedBigint, temp, tempI32, throwCodeIR, throwTypeErrorIR, typed } from '../../ir.js'
 import { hasDurableReset } from '../../../module/collection/durable.js'
 import { valTypeOf } from '../../kind.js'
@@ -390,16 +390,6 @@ export function valueInstanceof(val, ctor) {
     ['local.set', `$${c}`, asF64(emit(ctor))], test], 'i32')
 }
 
-// A generator factory's mark: the `__gen_mark` its body runs on the object it returns.
-const genMarkOf = (body) => {
-  const stmts = Array.isArray(body) && body[0] === '{}' && Array.isArray(body[1]) && body[1][0] === ';' ? body[1].slice(1) : []
-  for (const st of stmts) {
-    if (!Array.isArray(st) || st[0] !== '()' || st[1] !== '__gen_mark') continue
-    const args = st.length > 3 ? st.slice(2) : Array.isArray(st[2]) && st[2][0] === ',' ? st[2].slice(1) : [st[2]]
-    if (Array.isArray(args[1]) && args[1][0] === 'str') return args[1][1]
-  }
-  return null
-}
 // A class's method read as a value: the closure its binder makes, `(…a) =>
 // m(self, …a)` (jzify/classes.js), whose function is the method's; null for
 // any other body. The method is the value (ECMA-262 7.3.22 follows a bound

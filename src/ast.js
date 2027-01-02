@@ -187,12 +187,25 @@ export const isBlockBody = (body) =>
 
 /** The body of what nothing runs (compile/plan/unreached.js): one trap, with what the closure's value still answers: for a
  *  method's bound form the method's name (`['str', m]`), for any other that held what varies that each making of it is
- *  another value (`[, 1]`), null where every making is one value. */
+ *  another value (`[, 1]`), for a generator's factory its mark (genMarkOf), null where every making is one value. */
 export const trapBody = (value = null) => ['{}', [';', value === null ? ['unreachable'] : ['unreachable', value]]]
 /** What the trap in a body's place says of the closure's value, undefined where the body is its own. */
 export const trapValue = (body) => {
   const s = Array.isArray(body) && body[0] === '{}' && Array.isArray(body[1]) && body[1].length === 2 ? body[1][1] : null
   return Array.isArray(s) && s[0] === 'unreachable' ? s.length > 1 ? s[1] : null : undefined
+}
+/** A generator factory's mark, null for any other body: the `__gen_mark` its body runs on the object it returns, or what
+ *  the trap in its place says (the function still has a prototype, which no object has). */
+export const genMarkOf = (body) => {
+  const kept = trapValue(body)
+  if (kept !== undefined) return kept?.[0] === 'str' && kept[1].startsWith(CLASS_T + 'gen') ? kept[1] : null
+  const stmts = Array.isArray(body) && body[0] === '{}' && Array.isArray(body[1]) && body[1][0] === ';' ? body[1].slice(1) : []
+  for (const st of stmts) {
+    if (!Array.isArray(st) || st[0] !== '()' || st[1] !== '__gen_mark') continue
+    const args = st.length > 3 ? st.slice(2) : Array.isArray(st[2]) && st[2][0] === ',' ? st[2].slice(1) : [st[2]]
+    if (Array.isArray(args[1]) && args[1][0] === 'str') return args[1][1]
+  }
+  return null
 }
 
 /** `stmts`, a list, a statement or null, as the `;` list a block holds (isBlockBody). */
