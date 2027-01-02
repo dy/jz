@@ -3073,3 +3073,30 @@ test('integral loops: a name of the module that starts at a fraction keeps it', 
   ['a cursor put into a local', HALVES + 'const g = (n) => { let p = o, s = 0; for (let x = 0; x < n; x++) { const v = A[p++]; s += v === undefined ? 100 : v } o = p; return s }; export const f = (c) => { put(c / 2); return g(c) + o }', 3],
   ['a cursor written on', HALVES + 'const g = (n) => { for (let x = 0; x < n; x++) A[o++] = x + 10 }; export const f = (c) => { put(c / 2); g(c); return A.join() + o }', 3],
 ], levels(0, 1, 2, true, 3, 'size', 'speed')))
+
+// A name a loop's copy steps lies where its read stands: past the counter's step, past a step inside an expression, or
+// where another write of the name does. Held where the walk began, an element one past the end was proven present: 0 for undefined.
+const NINE = 'const a = new Uint8Array(9), b = new Uint8Array(40), w = new Int32Array(40), c = new Uint8Array(1); '
+const upTo = (round) => NINE + `export const f = (n) => { let s = 1, i = 0; while (i < n) { ${round} } return s }`
+const held = (round) => NINE + `export const f = (n) => { const m = a.length; let s = 1, r = 0; for (let i = 0; i < n; i++) { if (r < m) { ${round} } } return s }`
+const inner = (round) => NINE + `export const f = (n) => { let s = 1; for (let i = 0; i < n; i++) { let k = 0; ${round} } return s }`
+const ask = 's = (s + (x ?? 7)) | 0'
+test('integral loops: an element is read where its index stands, past a step of it', () => alike([
+  ['a step', upTo(`i++; const x = a[i]; ${ask}`), 9],
+  ['a step in a declaration', upTo(`const y = b[i++]; const x = a[i]; s += y; ${ask}`), 9],
+  ['two reads of one declaration', upTo(`const y = a[i++], x = a[i]; s += y; ${ask}`), 9],
+  ['a step in a sum', upTo(`s = (s + b[i++]) | 0; const x = a[i]; ${ask}`), 9],
+  ['a step in a store', upTo(`b[i++] = 3; const x = a[i]; ${ask}`), 9],
+  ['a step in a test', upTo(`if (b[i++] === 0) { const x = a[i]; ${ask} }`), 9],
+  ['a step in a choice', upTo(`const x = b[i++] === 0 ? a[i] : 4; ${ask}`), 9],
+  ['a step in an arm', upTo(`if (b[i] === 0) i++; const x = a[i]; ${ask}; i++`), 9],
+  ['two steps', upTo(`i++; const x = a[i]; ${ask}; i++`), 9],
+  ['a product of it', upTo(`i++; const x = w[i * 4 + 4]; ${ask}`), 9],
+  ['a name written again', upTo(`let x = w[i] + 1; s = (s + x) | 0; i++; x = a[i]; ${ask}`), 9],
+  ['a cursor', held(`const y = b[r++]; const x = a[r]; s += y; ${ask}`), 20],
+  ['a cursor in a test', held(`if (b[r++] === 0) { const x = a[r]; ${ask} }`), 20],
+  ['a name of the round', inner(`const y = b[k++]; const x = c[k]; s += y; ${ask}`), 9],
+  ['a name of the round in a test', inner(`if (b[k++] === 0) { const x = c[k]; ${ask} }`), 9],
+  ['a name of the round assigned', inner(`const y = b[k = k + 1]; const x = c[k]; s += y; ${ask}`), 9],
+  ['a name of the round in a sum', inner(`s = (s + b[k++]) | 0; const x = c[k]; ${ask}`), 9],
+], levels(0, 2, 'speed')))

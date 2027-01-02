@@ -27,6 +27,7 @@
 - A text read past the end of its array orders with nothing (`undefined < "2"` was true), and `text.split(undefined)` of one leaves the text whole: it was split into its characters.
 - `"a-b".split(by)`, `replace`, `replaceAll`, `match` and `search` of a text written in place, by a value that is a pattern or a text by the run: the pattern was taken for a text.
 - `A[o++]` of a typed array under a variable of the module that holds a fraction is undefined: it read the element of the whole number below.
+- An element read past a step of its index, kept in a name, is undefined where an integer typed array ends (`const c = s[i++], d = s[i]`): it read 0 at the default level.
 - A copy of a parameter a guard proves a BigInt (`if (typeof v !== 'bigint') throw …; let b = v; return b * b`) is its value: the address of its box was read as the BigInt.
 - `x.m.apply(x, list)` calls a builtin's method; it threw.
 - In a program whose prototypes are values, a builtin held as a value has its static functions (`T.from`, `T.isArray`) and those every object has (`typeof T.valueOf` answered `number`), the array `slice`, `map`, `filter`, `subarray` make is of the receiver's class, and `o.#x` throws where `o` is no object of the class.

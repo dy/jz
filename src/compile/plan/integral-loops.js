@@ -1965,11 +1965,18 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     const sub = (a, b) => isLit(a) && isLit(b) ? lit(a[1] - b[1]) : isLit(b) && b[1] === 0 ? a : opened(a, b) || isLit(b) && past(a, -b[1]) ? null : ['-', a, b]
     const mul = (a, b) => isLit(a) && isLit(b) ? lit(a[1] * b[1]) : isLit(a) && a[1] === 0 || isLit(b) && b[1] === 0 ? lit(0) : isLit(a) && a[1] === 1 ? b : isLit(b) && b[1] === 1 ? a : opened(a, b) ? null : ['*', a, b]
     const neg = (a) => a == null ? null : isLit(a) ? lit(-a[1]) : ['u-', a]
+    // An end as another and the literal it stands from it at: `n - 1` is n and -1.
+    const apart = (a) => Array.isArray(a) && (a[0] === '+' || a[0] === '-') && a.length === 3 && isLit(a[2]) ? [a[1], a[0] === '+' ? a[2][1] : -a[2][1]] : [a, 0]
+    // the end of a name's hull a step of `k` on (an integer's by one literal; a float's sums round one by one)
+    const on = (a, k, int) => {
+      const [x, j] = int ? apart(a) : [a, 0], by = j + k
+      return by < 0 ? sub(x, lit(-by)) : add(x, lit(by))
+    }
     // (the extreme absorbs the least of ends above the floor, the most below the ceiling)
     // (a literal end the other's span answers is the least or most itself: `min(0, max(x, 0))` is 0)
-    const least = (a, b) => a == null || b == null ? null : isLit(a) && isLit(b) ? lit(Math.min(a[1], b[1])) : same(a, b) ? a
+    const least = (a, b) => a == null || b == null ? null : isLit(a) && isLit(b) ? lit(Math.min(a[1], b[1])) : same(apart(a)[0], apart(b)[0]) ? apart(a)[1] <= apart(b)[1] ? a : b
       : isLit(a) && span(b)[0] >= a[1] ? a : isLit(b) && span(a)[0] >= b[1] ? b : isLit(a) && span(b)[1] <= a[1] ? b : isLit(b) && span(a)[1] <= b[1] ? a : ['()', 'math.min', [',', a, b]]
-    const most = (a, b) => a == null || b == null ? null : isLit(a) && isLit(b) ? lit(Math.max(a[1], b[1])) : same(a, b) ? a
+    const most = (a, b) => a == null || b == null ? null : isLit(a) && isLit(b) ? lit(Math.max(a[1], b[1])) : same(apart(a)[0], apart(b)[0]) ? apart(a)[1] >= apart(b)[1] ? a : b
       : isLit(a) && span(b)[1] <= a[1] ? a : isLit(b) && span(a)[1] <= b[1] ? b : isLit(a) && span(b)[0] >= a[1] ? b : isLit(b) && span(a)[0] >= b[1] ? a : ['()', 'math.max', [',', a, b]]
     const whole = (h) => h != null && h[0] != null && h[1] != null
     const point = (h) => whole(h) && same(h[0], h[1])
@@ -1990,6 +1997,31 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
       return n && typeof ownTrip.entry === 'number' ? [lit(ownTrip.entry), lit(n[1] + ownTrip.adj - 1)] : null
     }
     const env = new Map()   // name → its hull where the walk stands, null for none known
+    // A write of a name is judged, for a read of the name elsewhere, where it stands itself (`where`, null where the walk
+    // stands): AHEAD of the loop, where a name the loop writes has no hull of the walk's; or in the ROUND, where a cursor
+    // has its range, a name the loop writes once (`once`) that write's hull, and the counter its own past the test that
+    // bounds it, ahead of the first statement that moves it (EARLY).
+    const AHEAD = 1, ROUND = 2, EARLY = 3
+    let where = null, unmoved = null
+    const once = new Map()
+    const early = (v) => {
+      if (!unmoved) {
+        const body = loop[loop[0] === 'for' ? 4 : 2], list = body?.[0] === '{}' && body.length === 2 && body[1]?.[0] === ';' ? body[1] : [';', body]
+        const at = list.findIndex((st, i) => i > 0 && writesIn(st).has(counter))
+        const bounds = (c) => BOUND_TESTS.has(c?.[0]) && c[1] === counter, past = []
+        let test = loop[loop[0] === 'for' ? 2 : 1]
+        unmoved = [';']
+        if (!writesIn(test).has(counter)) {
+          for (; test?.[0] === '&&' && !bounds(test[2]); test = test[1]) past.push(test[2])
+          unmoved.push(...at < 0 ? list.slice(1) : list.slice(1, at), ...bounds(test?.[0] === '&&' ? test[2] : test) ? past : [])
+        }
+      }
+      return some(unmoved, n => n === v)
+    }
+    // the hull of a name the loop writes where it is read; undefined for another
+    const standing = (e) => where && (e === counter || loopWrites.has(e) || inner.has(e))
+      ? where === AHEAD ? null : e === counter ? where === EARLY ? counterHull() : null : cursorRange.get(e) ?? once.get(e) ?? null
+      : env.has(e) ? env.get(e) : e === counter ? counterHull() : undefined
     const words = new Map(), used = new Set(), prods = [], floats = new Set()   // decl name → hull; guard names the hulls read; product hulls; names hulls read as floats
     // (a name a copy minted is declared in that copy's block: no guard out here reads it)
     const guardable = (n) => !loopWrites.has(n) && !inner.has(n) && !origin.has(n) && mayBeNumber(n) && (outerOk(n) || stableGlobal(n)) && !(func && isExported(func) && params.has(n))
@@ -2050,8 +2082,8 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     // the hull of `e`, its products' hulls to `ps`
     const hullOf = (e, ps = null) => {
       if (typeof e === 'string') {
-        if (e === counter) return counterHull()
-        if (env.has(e)) return isIntName(e) || wordName(e) ? env.get(e) : null
+        const h = standing(e)
+        if (h !== undefined) return h && (isIntName(e) || wordName(e)) ? h : null
         if (loopWrites.has(e) || inner.has(e)) return null
         const r = intExprRange(e)
         if (r && Number.isFinite(r[0]) && Number.isFinite(r[1]) && !loopWrites.has(e)) return [lit(r[0]), lit(r[1])]
@@ -2135,7 +2167,8 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     // sums and differences by their ends, the least and most of a conditional's arms
     const floatHull = (e) => {
       if (typeof e === 'string') {
-        if (env.has(e) || e === counter) return env.has(e) ? env.get(e) : counterHull()
+        const h = standing(e)
+        if (h !== undefined) return h
         if (loopWrites.has(e) || inner.has(e)) return null
         const r = intExprRange(e)
         if (r && Number.isFinite(r[0]) && Number.isFinite(r[1])) return [lit(r[0]), lit(r[1])]
@@ -2311,7 +2344,38 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
       for (const t of extra) accept([t])
       absorbs.set(s, { subst, extra, rest })
     }
-    const forget = (s) => { for (const n of writesIn(s).keys()) if (env.has(n) || inner.has(n) || outerOk(n)) env.set(n, null) }
+    // How far the steps of `name` inside the expression `e` have moved it, least and most: at its reads in `e`, and past
+    // `e` (one in an arm runs or not); null where `e` writes it otherwise.
+    const drift = (e, name) => {
+      const reads = [0, 0], past = [0, 0]
+      const go = (n, arm) => {
+        if (n === name) { reads[0] = Math.min(reads[0], past[0]); reads[1] = Math.max(reads[1], past[1]); return true }
+        if (!Array.isArray(n) || n[0] == null || n[0] === 'str' || n[0] === '=>') return true
+        if (n[1] === name && MUTATE_OPS.has(n[0])) {
+          const k = n[0] === '--' || n[0] === '-1' ? -1 : litStep(n, name)
+          if (k == null) return false
+          go(name)
+          past[0] += arm ? Math.min(0, k) : k; past[1] += arm ? Math.max(0, k) : k
+          return true
+        }
+        return n.every((c, i) => i === 0 || go(c, arm || i > 1 && CHOICES.has(n[0])))
+      }
+      return go(e, false) ? { reads, past } : null
+    }
+    // The names the expression `e` steps (`a[i++]`): each lies where its reads in `e` see it while the walk reads `e`, and
+    // past its steps after (`exit`). A cursor's range over the loop holds its steps already.
+    const enter = (e) => {
+      const after = []
+      if (Array.isArray(e)) for (const n of writesIn(e).keys()) {
+        const h = env.get(n), d = h ? drift(e, n) : null, range = cursorRange.get(n) ?? []
+        const int = isIntName(n), at = ([lo, hi]) => [lo < 0 && same(h[0], range[0]) ? h[0] : on(h[0], lo, int), hi > 0 && same(h[1], range[1]) ? h[1] : on(h[1], hi, int)]
+        after.push([n, d && at(d.past)])
+        env.set(n, d && at(d.reads))
+      }
+      return after
+    }
+    const exit = (after) => { for (const [n, h] of after) env.set(n, h) }
+    const forget = (s) => { for (const n of writesIn(s).keys()) env.set(n, null) }
     const join = (a, b) => {
       if (!a) return b; if (!b) return a
       const out = new Map()
@@ -2411,7 +2475,7 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     // an int32 as every write leaves it: a literal, an element of an int array the guard proves
     // present (one read before the loop at a literal index), a bit operation, a conditional, a
     // minimum or a maximum of such, a sum the copy tests, or a name so written
-    const int32Valued = (e, ps, seen = new Set(), before = false) => {
+    const int32Valued = (e, ps, seen = new Set()) => {
       if (typeof e === 'string') {
         if (e === counter || names.includes(e) || cursors.has(e) || words.has(e) || used.has(e)) return true
         if (!locals.has(e)) { const g = ctx.scope.globals.get(e); return g != null && (g.type === 'i32' || !g.mut && Number.isInteger(g.init) && g.init >= I32_MIN && g.init <= I32_MAX) }
@@ -2421,21 +2485,29 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
         // (a name declared with no value holds undefined until a write of it runs: no int32 where a read may come first)
         if ((bare ??= declaredBare()).has(e) && !isNumberKind(e)) return false
         const values = reachingWrites(e), inLoop = loopWrites.get(e) ?? NO_WRITES
-        return values.length > 0 && values.every(v => v !== null && int32Valued(v, ps, seen, !inLoop.includes(v)))
+        return values.length > 0 && values.every(v => v !== null && valuedThere(v, ps, seen, inLoop.includes(v)))
       }
       if (!Array.isArray(e)) return false
       const op = e[0]
       if (op == null) return Number.isInteger(e[1]) && e[1] >= I32_MIN && e[1] <= I32_MAX
-      if (op === '()' && e.length === 2) return int32Valued(e[1], ps, seen, before)
+      if (op === '()' && e.length === 2) return int32Valued(e[1], ps, seen)
       if (op === '[]') {
-        if (before) { const ix = e.length === 3 ? hullOf(e[2]) : null; if (!whole(ix) || !isLit(ix[0]) || !isLit(ix[1])) return false }
+        if (where === AHEAD) { const ix = e.length === 3 ? hullOf(e[2]) : null; if (!whole(ix) || !isLit(ix[0]) || !isLit(ix[1])) return false }
         const h = hullOf(e, ps)
         return whole(h) && fits(h)
       }
-      if (op === '?:' && e.length === 4) return int32Valued(e[2], ps, seen, before) && int32Valued(e[3], ps, seen, before)
-      if (op === '()' && e.length === 3 && (e[1] === 'math.min' || e[1] === 'math.max') && e[2]?.[0] === ',' && e[2].length === 3) return int32Valued(e[2][1], ps, seen, before) && int32Valued(e[2][2], ps, seen, before)
+      if (op === '?:' && e.length === 4) return int32Valued(e[2], ps, seen) && int32Valued(e[3], ps, seen)
+      if (op === '()' && e.length === 3 && (e[1] === 'math.min' || e[1] === 'math.max') && e[2]?.[0] === ',' && e[2].length === 3) return int32Valued(e[2][1], ps, seen) && int32Valued(e[2][2], ps, seen)
       if ((op === '+' || op === '-') && e.length === 3) return siteSums.has(e) || wordHull(e, ps, seen) != null
       return BITWISE.has(op) && (op !== '>>>' || isLit(e[2]) && (int32(e[2][1]) & 31) >= 1)
+    }
+    // (a write `v` of a name read elsewhere, judged where it stands)
+    const valuedThere = (v, ps, seen, round = true) => {
+      const was = where
+      where = !round ? AHEAD : early(v) ? EARLY : ROUND
+      const yes = int32Valued(v, ps, seen)
+      where = was
+      return yes
     }
     // the hull of a word the copy reads, its ends literal: a word of the copy within its hull, a literal,
     // an element the guard proves present, a name every write of which is an int32, a conditional, a sum or a difference of such within int32
@@ -2530,17 +2602,18 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
         return
       }
       if (op === ';' || op === '{}') { for (let i = 1; i < s.length; i++) { slot = [s, i]; step(s[i]) } return }
-      if (LEAVES.has(op)) { if (s[1] != null) indexWords(s[1]); endCands(s); if (op === 'continue') continues.push(new Map(env)); dead = true; return }
+      if (LEAVES.has(op)) { enter(s[1]); if (s[1] != null) indexWords(s[1]); endCands(s); if (op === 'continue') continues.push(new Map(env)); dead = true; return }
       if (op === 'if') {
+        const after = enter(s[1])
         indexWords(s[1])
         endCands(s[1])
         if (impure(s[1])) prefixImpure = true
         const before = new Map(env)
         arms++
-        refine(s[1], true); step(s[2])
+        refine(s[1], true); exit(after); step(s[2])
         const a = dead ? null : new Map(env); dead = false
         env.clear(); for (const [k, h] of before) env.set(k, h)
-        refine(s[1], false); if (s[3] != null) step(s[3])
+        refine(s[1], false); exit(after); if (s[3] != null) step(s[3])
         arms--
         const b = dead ? null : new Map(env); dead = false
         const out = join(a, b)
@@ -2553,7 +2626,8 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
         for (let i = 1; i < s.length; i++) {
           const d = s[i]
           if (!Array.isArray(d) || d[0] !== '=' || typeof d[1] !== 'string') { if (typeof d === 'string') env.set(d, null); continue }
-          const name = d[1], e = d[2]
+          const name = d[1], e = d[2], after = enter(e)
+          const holds = (h) => { exit(after); env.set(name, h); if (loopWrites.get(name)?.length === 1) once.set(name, h) }
           indexWords(e)
           const found = new Set(), leaves = new Set(), ok = (Array.isArray(e) || typeof e === 'string') && integral(e, found, intArray) && [...found].every(x => isIntName(x, leaves))
           const trunc = Array.isArray(e) && e[0] === '|' && e.length === 3 && isLit(e[2]) && e[2][1] === 0
@@ -2562,14 +2636,15 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
           // of the copy where every other write of the name is one)
           const site = h && fits(h) && ps.every(fits) ? null : sumSite(s, d, 2)
           if (site) {
-            env.set(name, site); wraps.push([d, 2, e])
+            holds(site); wraps.push([d, 2, e])
             const more = []
-            if ((loopWrites.get(name) ?? NO_WRITES).every(v => v === e || v !== null && int32Valued(v, more)) && more.every(fits)) { words.set(name, site); prods.push(...more); accept(more) }
+            if ((loopWrites.get(name) ?? NO_WRITES).every(v => v === e || v !== null && valuedThere(v, more)) && more.every(fits)) { words.set(name, site); prods.push(...more); accept(more) }
             continue
           }
-          env.set(name, h ?? (ok ? null : floatHull(e)))
           // (a truncation holds its hull by the tests on it, taken here: its name is an int32 already)
-          if (trunc && h && ps.length) { if (ps.every(fits)) { prods.push(...ps); accept(ps) } else env.set(name, [lit(I32_MIN), lit(I32_MAX)]) }
+          const tested = trunc && h && ps.length > 0, untested = tested && !ps.every(fits)
+          if (tested && !untested) { prods.push(...ps); accept(ps) }
+          holds(untested ? FULL() : h ?? (ok ? null : floatHull(e)))
           // (a word where the name would otherwise be a Number: a product in it, a word or a guarded name read, an element)
           const needs = hasProduct(e) || e[0] === '[]' || [...found].some(x => x !== counter && (names.includes(x) || words.has(x) || cursors.has(x) || used.has(x) || guardable(x) && !(locals.has(x) && !ctx.scope.globals.has(x) && already(x))))
           if (!h || !needs || !inner.has(name) || !reaching.has(name) && !stepFeeds.has(name) || captured.has(name) || loopWrites.get(name)?.length !== 1 || !mayBeNumber(name) ||
@@ -2581,12 +2656,13 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
         return
       }
       if (MUTATE_OPS.has(op) && typeof s[1] === 'string') {
+        const after = enter(s[2])
         if (s[2] != null) indexWords(s[2])
         // (a sum no hull holds within int32, assigned: the copy tests its wide side and takes the word)
         const held = () => { if (boxed(s[1])) return true; const f = new Set(), h = integral(s[2], f) && [...f].every(isIntName) ? hullOf(s[2]) : null; return whole(h) && fits(h) }
         const site = op === '=' && !stepCands.has(s[1]) && !cursors.has(s[1]) && !held() ? sumSite(s, s, 2) : null
         if (impure(s)) prefixImpure = true
-        if (site) { env.set(s[1], site); wraps.push([s, 2, s[2]]); return }
+        if (site) { exit(after); env.set(s[1], site); wraps.push([s, 2, s[2]]); return }
         const cand = stepCands.get(s[1])
         if (cand) {
           const h = (writesIn(s).get(s[1])?.length ?? 0) === 1 ? stepHull(s, s[1]) : null
@@ -2594,19 +2670,20 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
           if (h) { cand.lo += arms ? Math.min(0, h[0]) : h[0]; cand.hi += arms ? Math.max(0, h[1]) : h[1] } else stepCands.delete(s[1])
         }
         if (s[2] != null) for (const n of writesIn(s[2]).keys()) stepCands.delete(n)
-        const cur = env.get(s[1]), k = litStep(s, s[1]), r = litReset(s, s[1])
-        if (r != null) env.set(s[1], [lit(r), lit(r)])
-        else if (k != null) env.set(s[1], cur ? [add(cur[0], lit(k)), add(cur[1], lit(k))] : null)
-        else if (op === '=' ) { const f = new Set(); env.set(s[1], integral(s[2], f) && [...f].every(isIntName) ? hullOf(s[2]) : floatHull(s[2])) }
-        else if (op === '--' || op === '-1') env.set(s[1], cur ? [sub(cur[0], lit(1)), sub(cur[1], lit(1))] : null)
-        else env.set(s[1], null)
+        const cur = env.get(s[1]), k = op === '--' || op === '-1' ? -1 : litStep(s, s[1]), r = litReset(s, s[1]), f = new Set()
+        const h = r != null ? [lit(r), lit(r)] : k != null ? cur && [on(cur[0], k, isIntName(s[1])), on(cur[1], k, isIntName(s[1]))]
+          : op === '=' ? integral(s[2], f) && [...f].every(isIntName) ? hullOf(s[2]) : floatHull(s[2]) : null
+        exit(after)
+        env.set(s[1], h)
         return
       }
       if (op === 'postfix') return step(s[1])
       if (impure(s)) prefixImpure = true
+      // (a store or a call steps the names in it; any other statement may not run what it writes)
+      const after = MUTATE_OPS.has(op) || op === '()' ? enter(s) : forget(s)
       indexWords(s)
       endCands(s)
-      forget(s)
+      if (after) exit(after)
     }
     for (const n of loopWrites.keys()) env.set(n, null)
     // (a seeded name enters each round within its seed)
@@ -2617,6 +2694,8 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     if (box) refine(loop[1], true)
     if (typeof counter === 'string') env.set(counter, counterHull())
     for (const [c, r] of cursorRange) env.set(c, r)
+    // (past the steps of the loop's own test, `i < n && s[i++] > 32`)
+    exit(enter(loop[loop[0] === 'for' ? 2 : 1]))
     // (a version in the body, a loop in it: the prefix is impure from there, as `step` reads)
     step(loop[loop[0] === 'for' ? 4 : 2])
     // The seeds. A demand past the seeds the walk ran under: the loop again, under it. Else each seed is
