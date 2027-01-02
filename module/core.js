@@ -59,6 +59,7 @@ import { kindInBounds } from '../src/type/canonical-bounds.js'
 import { sidecarOverride } from '../src/compile/emit/own-method.js'
 import { markField } from '../src/ir/mem-alias.js'
 import { heldRead } from '../src/compile/emit/open-objects.js'
+import { WORD, EITHER_WORD } from '../src/summary/num-range.js'
 import { RECEIVER, apartFn, apartCall, isAnything, isApart } from '../src/compile/emit/apart.js'
 
 const NAN_BITS = nanPrefixHex()
@@ -2089,13 +2090,10 @@ export default (ctx) => {
     return node
   }
 
-  // What the slot census holds a named receiver's field to: a signed word, a word of
-  // either sign, nothing.
-  const SLOT_WORD = 2, SLOT_EITHER_WORD = 1
   const EITHER_WORD_HULL = Object.freeze({ lo: -0x80000000, hi: 0xffffffff, int: true, nz: true, raw: null })
-  const slotWordAt = (obj, prop) => typeof obj !== 'string' ? 0
-    : ctx.schema.slotI32CertainAt?.(obj, prop) ? SLOT_WORD : ctx.schema.slotEitherWordAt?.(obj, prop) ? SLOT_EITHER_WORD : 0
-  const slotWordBySid = (sid, prop) => ctx.schema.slotI32CertainBySid?.(sid, prop) ? SLOT_WORD : ctx.schema.slotEitherWordBySid?.(sid, prop) ? SLOT_EITHER_WORD : 0
+  // What every write of a named receiver's field keeps to (module/schema.js slotRungAt).
+  const slotRungAt = (obj, prop) => typeof obj !== 'string' ? 0 : ctx.schema.slotRungAt?.(obj, prop) ?? 0
+  const slotRungBySid = (sid, prop) => ctx.schema.slotRungBySid?.(sid, prop) ?? 0
 
   // Known-schema fields live in the object payload. Dynamic sidecars are only
   // for ad-hoc props on pointer-backed values, so schema reads should bypass it.
@@ -2103,9 +2101,9 @@ export default (ctx) => {
   // (read on the AST `.prop` node), not via tagging this IR node.
   // `obj`: the receiver expression, whose layouts mark the load for the optimizer's alias
   // test (src/ir/mem-alias.js); a packed union cell's read stays unmarked.
-  // `word`: what the slot census holds the slot to (SLOT_WORD, SLOT_EITHER_WORD, 0).
+  // `rung`: what every write of the slot keeps to.
   // `bits`: it holds BigInts in their bits (module/schema.js slotBits), and the read says so.
-  function emitSchemaSlotRead(baseExpr, idx, word, bits, obj = null) {
+  function emitSchemaSlotRead(baseExpr, idx, rung, bits, obj = null) {
     // An unboxed proven-non-ARRAY pointer (a structInline element cell, a narrowed local)
     // reaches ptrOffsetIR raw so it returns the offset directly — no `__ptr_offset` call.
     // Pre-boxing via asF64 strips ptrKind and forces every field read onto the call path
@@ -2119,18 +2117,18 @@ export default (ctx) => {
     // (every slot of such a layout is i32-certain, so none holds a BigInt)
     if (baseExpr?.cellI32) return typed(packedI32.ops.load(ptrOffsetIR(base, VAL.OBJECT), idx), 'i32')
     const load = markField(ctx.abi.object.ops.load(ptrOffsetIR(base, VAL.OBJECT), idx), obj, idx)
-    // Strict-int32 slot (ctx.schema.slotI32CertainAt — every censused write is
+    // A word's slot (every write is
     // exactly-int32, never -0): land the value directly in i32. trunc_sat of
     // such an f64 is a value-exact round-trip, and every int consumer skips
     // the ToInt32 guard/convert battery the f64 route pays (the immutable
     // kernel's per-field cost). A float consumer reads the load itself
     // (ir/numeric.js asF64, `wordOf`), not the truncation converted back.
-    if (word === SLOT_WORD) return Object.assign(typed(['i32.trunc_sat_f64_s', load], 'i32'), { wordOf: typed(load, 'f64') })
+    if (rung === WORD) return Object.assign(typed(['i32.trunc_sat_f64_s', load], 'i32'), { wordOf: typed(load, 'f64') })
     // A word of either sign (every censused write an integer from -2^31 to 2^32 - 1,
     // never -0) stays the float it is stored as, bounded: its ToInt32 is its low word
     // with no test, and a sum of such under ToInt32 adds words (ir/numeric.js hullWord,
     // narrowI32).
-    if (word === SLOT_EITHER_WORD) return Object.assign(typed(load, 'f64'), { numHull: EITHER_WORD_HULL })
+    if (rung === EITHER_WORD) return Object.assign(typed(load, 'f64'), { numHull: EITHER_WORD_HULL })
     return bits ? rawBigInt(typed(load, 'f64')) : typed(load, 'f64')
   }
 
@@ -2442,7 +2440,7 @@ export default (ctx) => {
       const i = ctx.schema.list[sid]?.indexOf(prop) ?? -1
       if (i < 0 || (slot >= 0 && i !== slot)) return null
       const fk = ctx.summary.fieldKind?.(sid, prop), numberOnly = fk != null && summaryTagOf(fk) === K.NUMBER && !isNullable(fk)
-      const c = numberOnly && !!ctx.schema.slotI32CertainBySid?.(sid, prop), b = ctx.schema.slotBits(sid, prop)
+      const c = numberOnly && slotRungBySid(sid, prop) === WORD, b = ctx.schema.slotBits(sid, prop)
       if (slot >= 0 && (c !== i32Certain || b !== bits)) return null
       slot = i; i32Certain = c; bits = b
     }
@@ -2529,7 +2527,7 @@ export default (ctx) => {
       // closure) stores a string under the same schema.
       const fk = ctx.summary?.fieldKind?.(va.ptrAux, prop)
       const numberOnly = fk != null && summaryTagOf(fk) === K.NUMBER && !isNullable(fk)
-      if (si >= 0) return emitSchemaSlotRead(va, si, numberOnly ? slotWordBySid(va.ptrAux, prop) : 0,
+      if (si >= 0) return emitSchemaSlotRead(va, si, numberOnly ? slotRungBySid(va.ptrAux, prop) : 0,
         ctx.schema.slotBits(va.ptrAux, prop), obj)
     }
     let schemaIdx = typeof obj === 'string' ? ctx.schema.slotOf(obj, prop) : ctx.schema.slotOf(null, prop)
@@ -2573,7 +2571,7 @@ export default (ctx) => {
       if (common) {
         const base = typed(['i32.wrap_i64', ['i64.reinterpret_f64', va]], 'i32')
         base.ptrKind = VAL.OBJECT
-        return emitSchemaSlotRead(base, common.slot, common.i32Certain ? SLOT_WORD : 0, common.bits, obj)
+        return emitSchemaSlotRead(base, common.slot, common.i32Certain ? WORD : 0, common.bits, obj)
       }
     }
     // No object the receiver may be ever holds the name: undefined, the
@@ -2604,7 +2602,7 @@ export default (ctx) => {
         base.ptrAux = sid ?? guardedIds?.[0]
         if (va.cellI32) { base.cellI32 = true; base.unionKey = va.unionKey }
       }
-      return emitSchemaSlotRead(base, schemaIdx, slotWordAt(obj, prop),
+      return emitSchemaSlotRead(base, schemaIdx, slotRungAt(obj, prop),
         typeof obj === 'string' && ctx.schema.slotBits(ctx.schema.idOf(obj), prop), va?.cellI32 ? null : obj)
     }
     if (typeof obj === 'string') {

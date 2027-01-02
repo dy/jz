@@ -14,6 +14,7 @@ import { forEachFunctionPlanRep, functionPlanRepField } from '../function-plan.j
 import { isExported } from '../func-exports.js'
 import { staticArrayElems, objLiteralSchemaId } from '../../static.js'
 import { scanBoundedArrIdx, isTerminator } from '../../type.js'
+import { WORD } from '../../summary/num-range.js'
 
 /** Closed heterogeneous unions as max-K-stride packed i32 cell arrays — the
  *  tagged-record stream layout (shapes class): `rows.push({k, …variant})` over
@@ -516,7 +517,7 @@ export function unionInlinePass(programFacts) {
   for (const [key, sids] of cand) {
     if (black.has(key)) continue
     const stride = Math.max(...sids.map(sid => propsOf(sid).length))
-    const packed = stride >= 2 && sids.every(sid => propsOf(sid).every(p => ctx.schema.slotI32CertainBySid?.(sid, p)))
+    const packed = stride >= 2 && sids.every(sid => propsOf(sid).every(p => ctx.schema.slotRungBySid?.(sid, p) === WORD))
     if (!packed) continue
     registry.set(key, { sids, stride })
   }

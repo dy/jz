@@ -33,7 +33,8 @@ import { analyzeFuncNamespaces } from '../analyze.js'
 import { invalidateRewrittenBody, setFuncBody } from '../analyze/body-facts.js'
 import { liftedPropOf } from '../analyze/func-namespaces.js'
 import { collectGlobalBareEscapes } from '../analyze-scans.js'
-import { bindingFlows, flowNumbers, flowRanges, WORD_VALUE } from '../../type/interval-proof.js'
+import { numberCell, openCell, cellFlows, settleCells, cellHulls } from '../../type/cell-numbers.js'
+import { WORD } from '../../summary/num-range.js'
 import { invalidateProgramFactsCache } from '../program-facts.js'
 import { includeForNamedCall, includeForGenericMethod, isNamedCallee } from '../../autoload.js'
 import { liveFunctions } from './scratch.js'
@@ -235,7 +236,7 @@ export const unboxConstTypedGlobals = () => {
 // values are the interval proof's at each write, in the flow the write runs
 // in: the module's own statements, each function and each closure, every
 // candidate still standing on its rung wherever a walk knows no more of it
-// (type/interval-proof.js flowNumbers). A parameter, a host import's result, a
+// (type/cell-numbers.js). A parameter, a host import's result, a
 // field or an element read and a dynamic callee's result hold the numbers the
 // summary and the walk give them, none where they give none. An i32 `width`
 // makes `mem[y*width+x]` a fully-i32 index and an i32 `N` the guard `i < N`
@@ -278,32 +279,35 @@ export const inferModuleIntGlobals = (ast, again = false) => {
   // candidates each writes. A write no walk values (a pattern's, a
   // loop head's) proves nothing, nor does a read that may find none.
   const funcs = ctx.funcs.list.filter(f => f.body && !f.raw)
-  const roots = [{ body: ast, sig: null }, ...(ctx.module.moduleInits || []).map(body => ({ body, sig: null })), ...funcs.flatMap(f => frameRoots(f).map(body => ({ body, sig: f.sig })))]
-  const { flows, unvalued } = bindingFlows(roots, candidates)
+  const names = new Map()
+  for (const name of candidates) names.set(name, numberCell())
+  const roots = [{ body: ast, sig: null, names }, ...(ctx.module.moduleInits || []).map(body => ({ body, sig: null, names })), ...funcs.flatMap(f => frameRoots(f).map(body => ({ body, sig: f.sig, names })))]
+  const flows = cellFlows(roots)
   // The ends a binding stays within, where its writes prove them over every flow (a ring's index
   // kept in the module, stored back by the function that stepped it): what a read of it holds
   // wherever a walk knows no more (type/interval-proof.js `carried`), and a word by that alone,
   // whatever one step of it may reach. (The host writes no module binding: an exported one is
   // read through a function, prepare/handlers.js defineValueExports.)
+  for (const name of missing) openCell(names.get(name))
   const settled = new Set()
-  for (const name of candidates) if (!missing.has(name) && !unvalued.has(name)) settled.add(name)
-  const ends = flowRanges(flows, settled)
+  for (const [name, c] of names) if (c.rung) settled.add(name)
+  const ends = cellHulls(flows, settled)
   // (published before the rungs are asked: a walk reads a ranged binding's ends, `carried`)
   for (const [name, range] of ends) {
     const was = repOfGlobal(name)?.range
     updateGlobalRep(name, { range: was ? [Math.max(was[0], range[0]), Math.min(was[1], range[1])] : range })
   }
-  const start = new Map()
-  for (const name of settled) if (!ends.has(name) && float(name)) start.set(name, WORD_VALUE)
-  const held = flowNumbers(flows, start)
-  for (const name of ends.keys()) held.set(name, WORD_VALUE)
+  // (one with ends is a word by them: its writes are not asked again)
+  for (const name of settled) if (ends.has(name) || !float(name)) names.delete(name)
+  settleCells(cellFlows(roots))
   const bodies = [ast, ...(ctx.module.moduleInits || []), ...funcs.flatMap(f => frameRoots(f).map(n => isBlockBody(n) ? n : ['return', n]))]
   const escaped = collectGlobalBareEscapes(bodies, name => ctx.scope.globals.has(name), ALL_WIDE)
   let retyped = false
   for (const name of candidates) {
     if (!float(name)) continue
-    if (held.has(name)) updateGlobalRep(name, { intCertain: true })
-    if (held.get(name) === WORD_VALUE || !escaped.has(name)) { declGlobal(name, 'i32'); retyped = true }
+    const rung = ends.has(name) ? WORD : names.get(name).rung
+    if (rung) updateGlobalRep(name, { intCertain: true })
+    if (rung === WORD || !escaped.has(name)) { declGlobal(name, 'i32'); retyped = true }
   }
   return retyped
 }

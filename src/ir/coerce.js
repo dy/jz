@@ -441,7 +441,7 @@ export function toNumF64(node, v, word = false) {
   // intCertain schema slot reads `o.x`: every observed write is integer-shaped,
   // so the loaded f64 is a plain number — same justification as the local case.
   if (Array.isArray(node) && node[0] === '.' && typeof node[1] === 'string' && typeof node[2] === 'string') {
-    if (ctx.schema.slotIntCertainAt?.(node[1], node[2]) === true) return asF64(v)
+    if (ctx.schema.slotRungAt?.(node[1], node[2]) > 0) return asF64(v)
   }
   // Guarded schema-slot read whose ONE schema censuses the slot NUMBER
   // (emitSchemaSlotGuarded's stamp): SINK the coercion into the arms — the

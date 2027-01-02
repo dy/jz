@@ -71,7 +71,7 @@ const FACT_KEYS = new Set([
 
 /** Read-only view of a `paramReps`-shaped `Map<funcName, Map<paramIdx, rep>>`
  *  — exposes `.get`, the sole method every reader strictly after plan's
- *  round 3 needs (`analyzeSchemaSlotIntCertain`'s `collectBodyElemSids`,
+ *  round 3 needs (`censusCells`'s `collectBodyElemSids`,
  *  .work/archive/program-facts-split.md §7.1's table) — plus `.raw`, a plain (non-
  *  accessor) data property carrying the real Map back for `plan/index.js`'s
  *  OWN restore before it returns. `.raw` is a deliberately weaker guard than

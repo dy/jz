@@ -15,7 +15,7 @@
  *   tagged  — today's layout: schema-tagged, every field one 8-byte f64 cell.
  *
  * A future `packed` carrier (narrowing per-field width from
- * `ctx.schema.slotIntCertain` / `slotTypes`) slots in here without touching a
+ * `ctx.schema.slotRungs` / `slotTypes`) slots in here without touching a
  * single call site — that is the seam this file exists to provide.
  *
  * `flat` (SRoA) is the third object strategy but lives outside this seam: a
@@ -38,7 +38,7 @@ const addr4 = (base, i) => i === 0 ? base : ['i32.add', base, ['i32.const', i * 
 
 /** Packed i32 field cells — the carrier for structInline arrays whose schema
  *  is all-strict-int32 (ctx.schema.inlineCellI32): field `i` is a raw i32 at
- *  `base + i*4`. Values are exact by the slotI32Certain census (every write
+ *  `base + i*4`. Values are exact by the census of cells (every write
  *  provably int32, never -0), so loads/stores skip the f64 boxing layer
  *  entirely. Reached only through cursor/cell nodes tagged `.cellI32` — a
  *  standalone object of the same schema keeps `tagged` f64 slots. */

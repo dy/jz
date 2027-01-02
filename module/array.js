@@ -2232,7 +2232,7 @@ export default (ctx) => {
       // Packed i32 cells: per element, K raw i32 stores at `base + len*8 + j*4`
       // (schema order — structLiteralFields already ordered the flatten), then
       // len advances by ⌈K/2⌉ physical cells. Values are exact by the
-      // slotI32Certain census (packing precondition).
+      // census of cells (packing precondition).
       for (let e = 0; e < vals.length; e += inlK) {
         for (let j = 0; j < inlK; j++) {
           const off = ['i32.add', ['local.get', `$${pushBase}`], ['i32.shl', ['local.get', `$${len}`], ['i32.const', 3]]]

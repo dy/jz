@@ -32,7 +32,9 @@ import { carryElements } from './carry-elements.js'
 import { holdLoopCells } from './loop-cells.js'
 import { withBodyTypedFacts } from './flow-state.js'
 import { typedIdxProven, receiverMayBeAbsent } from '../type/loop-versioning.js'
-import { invalidateIntervalProof, bindingFlows, flowNumbers, WORD_VALUE, WHOLE_VALUE } from '../type/interval-proof.js'
+import { invalidateIntervalProof } from '../type/interval-proof.js'
+import { numberCell, openCell, cellFlows, settleCells } from '../type/cell-numbers.js'
+import { WORD } from '../summary/num-range.js'
 import { arraySliceViews } from './array-view.js'
 import { invalidateLocalsCache, invalidateRewrittenBody } from './analyze/body-facts.js'
 import { runsImplicitly } from '../evaluation-effects.js'
@@ -370,7 +372,7 @@ export function analyzeFuncForEmit(func, programFacts) {
     else {
       fieldCaches.set(name, read)
       // the temp holds the field's value: a field every store of which is integral is an integer here too
-      if (typeof read[1] === 'string' && ctx.schema.slotIntCertainAt?.(read[1], read[2]) === true) updateRep(name, { intCertain: true })
+      if (typeof read[1] === 'string' && ctx.schema.slotRungAt?.(read[1], read[2]) > 0) updateRep(name, { intCertain: true })
     }
     return name
   }
@@ -505,11 +507,11 @@ export function analyzeFuncForEmit(func, programFacts) {
   // analyzeBody's locals slice (line above bodyFacts) ran BEFORE inferLocals
   // bound elem-alias schema ids (`const p = ps[i]` → p.schemaId via
   // analyzeValTypes). With strict-int32 slots in the program, re-derive the
-  // widths so exprType's slotI32CertainAt consult resolves through p — then
+  // widths so exprType's slotRungAt consult resolves through p — then
   // `const x = hitX ? p.x : nx` declares i32 and the raw i32 slot load lands
   // without an f64 round-trip. Gated: programs without strict slots skip the
   // extra walk.
-  if (block && ctx.schema.slotI32Certain?.size) {
+  if (block && ctx.schema.slotRungs.size) {
     ctx.func.locals = reanalyzeBody(body).locals
   }
   declareDefaults(func)
@@ -548,7 +550,7 @@ export function analyzeFuncForEmit(func, programFacts) {
     const words = uint32Cells(body, boxedNames)
     for (const name of boxedNames) {
       if (sig.params.some(p => p.name === name)) continue
-      if (held.get(name) === WORD_VALUE) (cellTypes ??= new Set()).add(name)
+      if (held.get(name) === WORD) (cellTypes ??= new Set()).add(name)
       else if (words.has(name)) { (cellTypes ??= new Set()).add(name); updateRep(name, { unsigned: true }) }
     }
   }
@@ -600,26 +602,25 @@ export function analyzeFuncForEmit(func, programFacts) {
   }
 }
 
-/** The numbers of a frame's cells (`names`: the bindings its closures write)
- *  as rungs: the meet of their writes in the frame and in every closure
- *  (type/interval-proof.js flowNumbers), walked in the active frame. A
+/** What a frame's cells (`names`: the bindings its closures write) are held to,
+ *  name → rung: every write of one in the frame and in every closure
+ *  (type/cell-numbers.js), walked in the active frame. A
  *  parameter starts from what it carries; a binding declared bare only where
  *  the summary holds it to numbers before any read; a scanner's position its
  *  closures advance under a test of a length steps no wider than it holds
  *  (type/bounded-counters.js). One integral wherever finite is intCertain in
  *  the frame, and in each closure that captures it (module/function.js). */
 export function cellNumbers(body, names, params) {
-  const { flows, unvalued, bare } = bindingFlows([{ body, current: true }], names)
-  const view = ctx.summary?.at(body), start = new Map()
+  const view = ctx.summary?.at(body), cells = new Map()
   for (const name of names) {
-    if (unvalued.has(name) || bare.has(name) && view?.bindingKindOf(name) !== NUMBER) continue
     const p = params.find(q => q.name === name)
-    const top = !p ? WORD_VALUE : p.ptrKind != null || core(view?.bindingKindOf(name) ?? K.NONE) !== NUMBER ? null
-      : p.type === 'i32' ? WORD_VALUE : p.intLevel ? WHOLE_VALUE : null
-    if (top) start.set(name, top)
+    cells.set(name, numberCell(!p ? WORD : p.ptrKind != null || core(view?.bindingKindOf(name) ?? K.NONE) !== NUMBER ? 0 : p.type === 'i32' ? WORD : p.rung ?? 0))
   }
-  const held = flowNumbers(flows, start, boundedSteps(body, names))
-  for (const name of held.keys()) if (!boolTagged(name)) updateRep(name, { intCertain: true })
+  const flows = cellFlows([{ body, current: true, names: cells }], null, boundedSteps(body, names))
+  for (const [name, c] of cells) if (c.bare && view?.bindingKindOf(name) !== NUMBER) openCell(c)
+  settleCells(flows)
+  const held = new Map()
+  for (const [name, c] of cells) if (c.rung) { held.set(name, c.rung); if (!boolTagged(name)) updateRep(name, { intCertain: true }) }
   return held
 }
 

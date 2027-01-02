@@ -95,6 +95,7 @@ import { transitiveFrameEffects, SITE } from './analyze/frame-effects.js'
 import { reachOn } from '../../module/core/reach.js'
 import { compactOn } from '../../module/core/compact.js'
 import { analyzeClosureBodyForEmit, emitClosureBody } from './closure-emit.js'
+import { WORD } from '../summary/num-range.js'
 
 // Optional profiling; pass behavior is identical without a profiler.
 const timePhase = (profiler, name, fn) => profiler?.time ? profiler.time(name, fn) : fn()
@@ -1296,8 +1297,8 @@ export function assemble(ast, profiler) {
     const tag = tagOf(k), param = paramOf(k)
     const detail = (tag === K.TYPED || tag === K.OBJECT) && param !== UNKNOWN ? param : -1
     // (4: a BigInt in its bits, which the host reads and writes as they are)
-    const integer = ctx.schema.slotBits(sid, prop) ? 4
-      : ctx.schema.slotI32Certain.get(sid)?.[i] ? 2 : ctx.schema.slotIntCertain.get(sid)?.[i] ? 1 : 0
+    const rung = ctx.schema.slotRungs.get(sid)?.[i] ?? 0
+    const integer = ctx.schema.slotBits(sid, prop) ? 4 : rung === WORD ? 2 : rung ? 1 : 0
     return [k && k !== ANY ? mask : FIELD.ANY, detail, integer]
   }))
   return { module, link: {

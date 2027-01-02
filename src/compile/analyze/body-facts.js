@@ -702,7 +702,7 @@ function computeBodyFacts(body, bodyFacts, elemOrigin, storage) {
  *  Deliberately NARROW, not a full recompute-and-compare: JZ_DEBUG_CACHE
  *  tried that and was abandoned (.work/archive/todo.md) because it fired on ambient
  *  staleness the design accepts as benign (ctx.func.localReps /
- *  ctx.func.typedElem overlay swaps, ctx.schema.slotI32Certain rounds — the
+ *  ctx.func.typedElem overlay swaps, ctx.schema.slotRungs rounds — the
  *  bodyFacts row's own "intentionally staleable" comment above analyzeBody).
  *  A signature fingerprint mismatch is never benign: the cached
  *  locals/valTypes were derived from param/result WASM types that no longer

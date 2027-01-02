@@ -463,6 +463,7 @@ const TESTS = [
   'unit-reads-population',
   'empty-receivers-population',
   'loop-bounds-population',
+  'branch-population',
   'loop-heads-population',
   'tallies-population',
   'own-members-population',

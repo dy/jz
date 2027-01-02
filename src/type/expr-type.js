@@ -23,7 +23,7 @@ import { typedStorageNameCtor } from '../typed-context.js'
 import { isPresentNumber } from '../kind.js'
 import { typedElementKey } from '../typed-provenance.js'
 import { inBoundsCharCodeAt } from './canonical-bounds.js'
-import { nrBinary, nrInts, nrWord } from '../summary/num-range.js'
+import { nrBinary, nrInts, nrWord, WORD } from '../summary/num-range.js'
 
 // The bitwise and signed-shift operators: i32 on numbers, f64 (the i64 carrier) on BigInts.
 const SIGNED_BIT_OPS = new Set(['&', '|', '^', '~', '<<', '>>'])
@@ -157,7 +157,7 @@ export function exprType(expr, locals, valTypes, strict, bodyRoot, readPresent) 
     // (emitSchemaSlotRead's trunc route), so the static local-slot classifier
     // must agree — `const x = hitX ? p.x : nx` then declares x i32 instead of
     // f64, and the whole ternary/arith chain stays in int registers.
-    if (typeof expr[1] === 'string' && ctx.schema?.slotI32CertainAt?.(expr[1], expr[2])) return 'i32'
+    if (typeof expr[1] === 'string' && ctx.schema?.slotRungAt?.(expr[1], expr[2]) === WORD) return 'i32'
     return 'f64'
   }
   // Comparisons always yield i32. Unsigned shifts have an i32 payload, but
@@ -297,7 +297,7 @@ export const wholeKey = (e) => {
   if (!Array.isArray(e)) return false
   if (e[0] == null) return Number.isInteger(e[1])
   // a field every store of which is integral (the slot census: `ch.k0` stepped by one from a literal)
-  if (e[0] === '.' && e.length === 3 && typeof e[1] === 'string') return ctx.schema?.slotIntCertainAt?.(e[1], e[2]) === true
+  if (e[0] === '.' && e.length === 3 && typeof e[1] === 'string') return ctx.schema?.slotRungAt?.(e[1], e[2]) > 0
   if ((BIT_OPS.has(e[0]) && e.length === 3) || (e[0] === '~' && e.length === 2))
     return core(ctx.summary?.at(ctx.func.current)?.kindOfExpr(e) ?? K.NONE) === NUMBER
   // A cursor stepped in place (`buf[r++]`, `buf[++r]`): its old and new

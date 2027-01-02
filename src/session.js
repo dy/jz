@@ -131,11 +131,11 @@ export function targetProfileFor(host) {
  *                                (b) invalidateProgramFactsCache(root) for an
  *                                    in-place AST rewrite of one root (plan's
  *                                    flattenFuncNamespaces and friends).
- *   programFacts.slotWalks       per-flow-root interval-proof values of the slot
- *                                census's early mode, with the slot levels each
- *                                walk read (analyzeSchemaSlotIntCertain). Same
- *                                DEPS as walkCache, PLUS: an entry answers only
- *                                while every level it read stands.
+ *   programFacts.slotWalks       what each flow's stores of fields store, by its
+ *                                body, with the rungs its walk read
+ *                                (program-facts/cell-census.js, the one taken with
+ *                                the program's facts). Same DEPS as walkCache, PLUS:
+ *                                an entry answers only while every rung it read stands.
  *   programFacts.hazard          slotWriteHazards memo, keyed by (gen, late)
  *                                (collectSlotWriteHazards). Same DEPS as
  *                                walkCache; the `late` flag is compared on
@@ -188,7 +188,7 @@ export function targetProfileFor(host) {
  *                                (JZ_DEBUG_CACHE) was tried and abandoned —
  *                                see analyzeBody's own module comment for why.
  *                                Ambient-overlay staleness (ctx.func.localReps
- *                                / ctx.func.typedElem / ctx.schema.slotI32Certain
+ *                                / ctx.func.typedElem / ctx.schema.slotRungs
  *                                changing without a signature retype) remains
  *                                under the explicit phase/overlay invalidation
  *                                contract in analyze/body-facts.js's header. A global flush

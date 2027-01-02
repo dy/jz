@@ -1,5 +1,5 @@
 // A module's number keeps the ends its writes prove over every flow (plan/scope.js
-// inferModuleIntGlobals, type/interval-proof.js flowRanges): a ring's index kept in the module is
+// inferModuleIntGlobals, type/cell-numbers.js cellHulls): a ring's index kept in the module is
 // inside its ring at every call, so the buffer is read and stored at it with no test. A function
 // that runs nothing else steps the binding as a local and stores it once where it returns
 // (plan/module-scalars.js), so the value between a step and its wrap is no write of the binding.

@@ -6,7 +6,7 @@
  *   - `ARR_RESIZE_METHODS`: walk-facts.js's `observeNodeFacts` (arrResized)
  *     and param-never-grown.js's `analyzeParamNeverGrown` (growth-freedom scan).
  *   - `collectBodyElemSids`: slot-write-hazards.js's `collectSlotWriteHazards`
- *     and slot-int-census.js's `analyzeSchemaSlotIntCertain` (late-mode
+ *     and cell-census.js's `censusCells` (late-mode
  *     body-local element-alias sids — both must resolve receivers identically
  *     or the hazard scan poisons slots the census just proved).
  * @module program-facts/shared
@@ -32,7 +32,7 @@ export const ARR_RESIZE_METHODS = new Set(['push', 'pop', 'shift', 'unshift', 's
  *  and the parameters narrowing pinned to one schema that the body never
  *  rebinds (`decodeValue(br, ch, …)` storing `ch.k0`: the store writes the
  *  slot of the schema every caller passes, as the emitter lowers it).
- *  Shared by the late slot-int census and the hazard scan so both resolve
+ *  Shared by the late census of cells and the hazard scan so both resolve
  *  receivers equally (a hazard scan weaker than the census would poison the
  *  very slots the census just proved). */
 export function collectBodyElemSids(func, paramReps) {

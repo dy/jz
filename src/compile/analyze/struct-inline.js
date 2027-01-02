@@ -18,6 +18,7 @@ import { K, core, tagOf } from '../../summary/kind.js'
 import { forEachFunctionPlanRep, functionPlanRepField } from '../function-plan.js'
 import { isExported } from '../func-exports.js'
 import { staticArrayElems, objLiteralSchemaId, inplaceKey } from '../../static.js'
+import { WORD } from '../../summary/num-range.js'
 
 const NO_PARAMS = new Map(), NO_KS = []
 
@@ -806,7 +807,7 @@ export function structInlinePass(programFacts) {
 
   for (const sid of cand) if (!black.has(sid)) inlineArray.add(sid)
 
-  // Packed i32 cells (inlineCellI32): all slots strict-int32 (slotI32Certain —
+  // Packed i32 cells (inlineCellI32): all slots words (slotRungs:
   // every censused write exactly-int32, never -0, hazard-belted), K ≥ 2 (a
   // 1-field element still occupies one 8-byte cell — packing buys nothing),
   // and no bracket-keyed cursor reads (those route through the boxed dyn
@@ -818,7 +819,7 @@ export function structInlinePass(programFacts) {
   for (const sid of inlineArray) {
     const props = propsOf(sid)
     if (props.length >= 2 && !bracketKeyed.has(sid) && !noPack.has(sid) &&
-        props.every(p => ctx.schema.slotI32CertainBySid?.(sid, p)))
+        props.every(p => ctx.schema.slotRungBySid?.(sid, p) === WORD))
       ctx.schema.inlineCellI32.add(sid)
   }
   for (const [sig, cur] of cursorsByFunc) {

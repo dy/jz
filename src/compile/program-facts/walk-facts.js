@@ -3,7 +3,7 @@
  * escapes): `observeNodeFacts` (single-node observer, also called directly
  * by prepare/index.js) and `collectProgramFacts` (the orchestrator —
  * sweeps `ast` + every function body + module inits, then conditionally
- * triggers slot-int-census.js). See
+ * triggers cell-census.js). See
  * `../program-facts.js` for the full module map and build order.
  * @module program-facts/walk-facts
  */
@@ -13,7 +13,7 @@ import { accessorName } from '../../evaluation-effects.js'
 import { VAL } from '../../reps.js'
 import { nullishArm } from '../../kind.js'
 import { staticObjectProps } from '../../static.js'
-import { analyzeSchemaSlotIntCertain } from './slot-int-census.js'
+import { censusCells } from './cell-census.js'
 import { ARR_RESIZE_METHODS } from './shared.js'
 import { linkedBase, linkedClasses } from '../analyze/func-namespaces.js'
 import { FUNCTION_MEMBERS } from '../../summary/kind.js'
@@ -615,7 +615,7 @@ export function collectProgramFacts(ast) {
   }
 
   if (doSchema && f.hasSchemaLiterals) {
-    analyzeSchemaSlotIntCertain(ast)
+    censusCells(ast)
   }
 
   // Emit-time consumers (the static object-literal fast path) read this off

@@ -15,6 +15,7 @@ import { BRAND, isBrand, isPrivate, canonicalKeyOrder, isArrayIndexKey, schemaKe
 import { ERR_CLASS_NAMES, ERR_SCHEMA_PROPS, CAUSED_ERR_PROPS } from '../err-codes.js'
 import { PROMISE_KEYS } from '../src/std/async.js'
 import { hostValueIngress } from '../src/compile/func-exports.js'
+import { WORD } from '../src/summary/num-range.js'
 
 // A promise (std/async.js) keeps its state in slots, none its own property
 // in JS (`then`, `catch` and `finally` are Promise.prototype's): own-property
@@ -518,39 +519,26 @@ export function initSchema(ctx) {
    *  a load nothing has tested. */
   ctx.schema.readSidOf = (name) => ctx.schema.idOf(name) ?? (typeof name === 'string' ? ctx.summary?.at(ctx.func.current)?.objectSidOfExpr(name) : null) ?? null
 
-  /** Whether a fact of the slot census holds of a layout's slot (`mapOf`, the
-   *  projection: schemaId → Array<boolean>), and of `varName.prop`: precise
-   *  path only, a refined set of layouts, the bound one, or a closed union the
-   *  rep names. The claim is per value, so the layouts need not agree on the
-   *  slot, but the prop must exist in every one (a miss reads undefined, no
-   *  integer). A wrong answer is a wrong value: every fail-closed belt applies. */
-  const slotFactBySid = (mapOf) => (id, prop) => {
-    if (id == null || slotHazarded(id, prop)) return false
+  /** What every write of a layout's slot keeps to (program-facts/cell-census.js), as a rung (src/summary/num-range.js
+   *  `RUNGS`): 3 a word, so the slot's f64 converts to one exactly; 2 a word of either sign, whose ToInt32 is its low
+   *  word; 1 an integer wherever finite; 0 nothing. And of `varName.prop`: precise path only, a refined set of
+   *  layouts, the bound one, or a closed union the rep names. The claim is per value, so the layouts need not agree
+   *  on the slot, but the prop must exist in every one (a miss reads undefined, no integer). A wrong answer is a wrong
+   *  value: every fail-closed belt applies. */
+  ctx.schema.slotRungBySid = (id, prop) => {
+    if (id == null || slotHazarded(id, prop)) return 0
     const idx = ctx.schema.list[id]?.indexOf(prop) ?? -1
-    return idx >= 0 && mapOf().get(id)?.[idx] === true
+    return idx < 0 ? 0 : ctx.schema.slotRungs.get(id)?.[idx] ?? 0
   }
-  const slotFactAt = (bySid) => (varName, prop) => {
-    const holds = (id) => bySid(id, prop)
+  ctx.schema.slotRungAt = (varName, prop) => {
+    const least = (ids) => { let r = WORD; for (const id of ids) r = Math.min(r, ctx.schema.slotRungBySid(id, prop)); return r }
     const ids = ctx.func.refinements?.get(varName)?.schemaIds
-    if (ids?.length) return ids.every(holds)
+    if (ids?.length) return least(ids)
     const id = ctx.schema.readSidOf(varName)
-    if (id != null) return holds(id)
+    if (id != null) return ctx.schema.slotRungBySid(id, prop)
     const set = repOf(varName)?.schemaIdSet
-    return set?.length ? set.every(holds) : false
+    return set?.length ? least(set) : 0
   }
-  /** Every observed write to `varName.prop` is integer-shaped. Consumers
-   *  (Math.floor elision, toNumF64 skip, intIndexIR) treat `false`/`null`
-   *  identically (no narrowing). */
-  ctx.schema.slotIntCertainAt = slotFactAt(slotFactBySid(() => ctx.schema.slotIntCertain))
-  /** Every write is an integer of a word of either sign, never -0: the
-   *  slot's ToInt32 is its low word (module/core.js, the load's `numHull`). */
-  ctx.schema.slotEitherWordBySid = slotFactBySid(() => ctx.schema.slotEitherWord)
-  ctx.schema.slotEitherWordAt = slotFactAt(ctx.schema.slotEitherWordBySid)
-  /** Every write is exactly-int32 and never -0, so
-   *  `i32.trunc_sat_f64_s(f64.load(slot))` is value-exact. Feeds raw i32 slot
-   *  loads + i32 local typing. */
-  ctx.schema.slotI32CertainBySid = slotFactBySid(() => ctx.schema.slotI32Certain)
-  ctx.schema.slotI32CertainAt = slotFactAt(ctx.schema.slotI32CertainBySid)
 
   /** Whether the slot `prop` of the layout `sid` holds BigInts in their bits (src/ir/bigint.js): a BigInt is all the
    *  summary finds it given, never a missing one, and every object of the layout is known for one where it is read. A

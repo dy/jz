@@ -30,7 +30,7 @@ import { ctx, checkpointed, eachChecked, getFactStore } from '../../ctx.js'
 import { clearBodyFacts } from '../analyze.js'
 import { checkStaticCopies } from '../analyze/func-namespaces.js'
 import {
-  collectProgramFacts, analyzeSchemaSlotIntCertain, collectSlotWriteHazards, analyzeParamNeverGrown,
+  collectProgramFacts, censusCells, collectSlotWriteHazards, analyzeParamNeverGrown,
   synthesizeComputedDispatchCallSites, synthesizeMemberDispatchCallSites, readonlyParamReps, freezeCallSites,
   assertProgramFactsShape,
 } from '../program-facts.js'
@@ -566,8 +566,8 @@ export default function plan(ast, profiler, summarize) {
       freezeCallSites(programFacts.callSites)
       programFacts.paramReps = readonlyParamReps(programFacts.paramReps)
     },
-    // Rebuild slot ranges with the final parameter and element-alias facts.
-    () => t('refineSlotIntCensus', () => analyzeSchemaSlotIntCertain(ast, {
+    // What every store of a parameter and of a field keeps to, with the final parameters and element layouts.
+    () => t('censusCells', () => censusCells(ast, {
       paramReps: programFacts.paramReps, callSites: programFacts.callSites,
       addressTaken: programFacts.programIndex.addressTaken,
     })),

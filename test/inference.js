@@ -2630,7 +2630,7 @@ test('convergence caps: 150-deep self-referential schema domino compiles (domain
   if (onKernel()) return
   // Each schema is a fresh literal shape (`vN`) rebuilt from a read of the
   // PREVIOUS schema's own slot — the exact "self-referential immutable-update
-  // idiom" analyzeSchemaSlotIntCertain's doc comment names as the reason its
+  // idiom" the census of cells' doc comment names as the reason its
   // optimistic fixpoint exists.
   let src = 'let s0 = { v0: 1 }\n'
   for (let i = 1; i <= 150; i++) src += `let s${i} = { v${i}: s${i - 1}.v${i - 1} }\n`

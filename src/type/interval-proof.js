@@ -22,9 +22,9 @@ import {
   stmtList, walkAst, some, someDeep, REFS_THROUGH_ARROWS, REFS_IN_EXPR, refsName, callArgs, alwaysLeaves, collectAssignedNames, effectiveWriteValue, nodeEqual,
 } from '../ast.js'
 import { ctx, getFactStore } from '../ctx.js'
-import { intLiteralValue, typedCtorRawOf, typedLengthCap, intExprRange, numsAt, staticObjectProps, arrayKindOf } from '../static.js'
+import { intLiteralValue, typedCtorRawOf, typedLengthCap, numsAt, staticObjectProps, arrayKindOf } from '../static.js'
 import { typedElemAux, intElemSpan } from '../../layout.js'
-import { nrBinary, nrUnary, nrMath, nrInts, nrPoint, nrValue, nrJoin, nrMeet as meet, nrEqual, nrSpan, nrWord, NR_WHOLE, NUMBER as ANY_NUMBER } from '../summary/num-range.js'
+import { nrBinary, nrUnary, nrMath, nrInts, nrPoint, nrValue, nrJoin, nrMeet as meet, nrEqual, nrSpan, nrWord, NR_WHOLE, NR_WORD, RUNGS, NUMBER as ANY_NUMBER } from '../summary/num-range.js'
 import { idxKey, collectRedeclared, collectDecls, maxAdvanceBudget, mostRounds, stepsWord, scanBoundedLoops } from './canonical-bounds.js'
 import { exprNums } from '../summary/expr-nums.js'
 import { K, NUMBER, STRING, ARRAY_LENGTH_TOP, core, hasTag, tagOf, lengthTop } from '../summary/kind.js'
@@ -68,9 +68,7 @@ const widen = (a, b, K = null) => nrValue(
 const opened = (v) => v.lo === -Infinity || v.lo === I32_MIN || v.hi === Infinity || v.hi === I32_MAX
 // A theorem that caps a name from above alone: no fact of its values but the cap.
 const capOnly = (hi) => nrValue(-Infinity, hi, false, false, true)
-const WORD_VALUE = nrInts(I32_MIN, I32_MAX), UWORD_VALUE = nrInts(0, 2 ** 32 - 1)
-export const EITHER_WORD_VALUE = nrInts(I32_MIN, 2 ** 32 - 1)
-export const WHOLE_VALUE = NR_WHOLE
+const UWORD_VALUE = nrInts(0, 2 ** 32 - 1)
 // A carrier's word holds a number only where the summary holds the value to
 // numbers: a test's word is a Boolean, which no arithmetic reads as its 0 or 1
 // before converting it (`t[a < b]` reads the key "true").
@@ -83,9 +81,9 @@ const callNumbers = (e, inBounds) => {
   const c = e[1]
   if (Array.isArray(c)) return c[0] === '.' && c[2] === 'charCodeAt' && inBounds(c) ? nrInts(0, 65535) : null
   if (typeof c !== 'string' || !numeric(e)) return null
-  if (I32_LANES.has(c)) return WORD_VALUE
+  if (I32_LANES.has(c)) return NR_WORD
   const sig = ctx.funcs.map?.get(c)?.sig
-  return sig?.results?.length === 1 && sig.results[0] === 'i32' && sig.ptrKind == null ? sig.unsignedResult ? UWORD_VALUE : WORD_VALUE : null
+  return sig?.results?.length === 1 && sig.results[0] === 'i32' && sig.ptrKind == null ? sig.unsignedResult ? UWORD_VALUE : NR_WORD : null
 }
 // What a member read's carrier holds: a sized property of a receiver its
 // representation knows (`.length` of a string, `.size`, `.byteLength`: a
@@ -94,9 +92,8 @@ const callNumbers = (e, inBounds) => {
 // holds it to numbers (a Boolean field's word is none): the slot census's
 // (`slot`, while it decides).
 const memberNumbers = (e, slot) => {
-  if (propValType(e[2], lookupValType(e[1]), e[2] === 'length' ? typedStorageNameCtor(ctx, e[1]) : null) === VAL.NUMBER) return WORD_VALUE
-  const v = slot ? slot(e) : ctx.schema?.slotI32CertainAt?.(e[1], e[2]) ? WORD_VALUE : ctx.schema?.slotEitherWordAt?.(e[1], e[2]) ? EITHER_WORD_VALUE
-    : ctx.schema?.slotIntCertainAt?.(e[1], e[2]) === true ? WHOLE_VALUE : null
+  if (propValType(e[2], lookupValType(e[1]), e[2] === 'length' ? typedStorageNameCtor(ctx, e[1]) : null) === VAL.NUMBER) return NR_WORD
+  const v = slot ? slot(e) : RUNGS[ctx.schema?.slotRungAt?.(e[1], e[2]) ?? 0]
   return v && numeric(e) ? v : null
 }
 // The one integer a value is, or null; whether a pair is inside one word.
@@ -244,9 +241,10 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
   const stepLog = new Map(), stepSide = new Map()   // write → value; `x ± v` → [write, the side v is]
   const logStep = (write, v) => { if (!stepLog.has(write)) return; const p = stepLog.get(write); stepLog.set(write, p === undefined ? v ?? null : p && v ? nrJoin(p, v) : null) }
   const recordWrite = (n, value) => {
-    if (!recording || !written) return
-    const prev = written.get(n)
-    written.set(n, prev === undefined ? value ?? null : prev && value ? nrJoin(prev, value) : null)
+    const into = written ?? (values?.has(n) ? values : null)
+    if (!recording || !into) return
+    const prev = into.get(n)
+    into.set(n, prev === undefined ? value ?? null : prev && value ? nrJoin(prev, value) : null)
   }
   const joinValue = (prev, v) => prev === undefined ? v ?? null : prev && v ? nrJoin(prev, v) : null
   const recordValue = (n, v) => {
@@ -354,8 +352,8 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
   // what its carrier holds, as exprType reads it: a word parameter's or a word
   // module binding's word (a call can write the binding, never past its word),
   // and what the binding holds over every flow that writes it: a parameter
-  // every call and every write gives an integral Number (compile/narrow/
-  // int-params.js), a module binding every write of which is one (plan/scope.js).
+  // every call and every write keeps to a rung (program-facts/cell-census.js), a
+  // module binding every write of which is a word or an integer (plan/scope.js).
   const params = ctx.func.current?.params, view = ctx.summary?.at(ctx.func.current)
   const numbered = (name) => view?.bindingKindOf(name) === NUMBER ? ANY_NUMBER : null
   const carries = new Map()
@@ -363,11 +361,11 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
   const carriedBy = (name) => {
     if (closureWrites.has(name)) return null
     const p = params?.find(q => q.name === name)
-    if (p && !owned.has(name)) return p.ptrKind != null || !numeric(name) ? null : p.type === 'i32' ? WORD_VALUE : p.intLevel ? WHOLE_VALUE : numbered(name)
+    if (p && !owned.has(name)) return p.ptrKind != null || !numeric(name) ? null : p.type === 'i32' ? NR_WORD : p.rung ? RUNGS[p.rung] : numbered(name)
     // (a pointer a word carries is no number)
-    if (owned.has(name)) return ctx.func.locals?.get(name) === 'i32' && ctx.func.localReps?.get(name)?.ptrKind == null && numeric(name) ? WORD_VALUE : numbered(name)
+    if (owned.has(name)) return ctx.func.locals?.get(name) === 'i32' && ctx.func.localReps?.get(name)?.ptrKind == null && numeric(name) ? NR_WORD : numbered(name)
     if (ctx.scope?.globalValTypes?.get(name) !== VAL.NUMBER) return null
-    const held = ctx.scope.globalTypes?.get?.(name) === 'i32' ? WORD_VALUE : repOfGlobal(name)?.intCertain === true ? WHOLE_VALUE : null
+    const held = ctx.scope.globalTypes?.get?.(name) === 'i32' ? NR_WORD : repOfGlobal(name)?.intCertain === true ? NR_WHOLE : null
     // (a module binding's hull is a fact of it wherever it is read: every write keeps it, summary keepHull;
     // so are the ends its writes prove over every flow, plan/scope.js inferModuleIntGlobals)
     const hull = view?.hullOf?.(name) ?? repOfGlobal(name)?.range
@@ -375,7 +373,7 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
   }
   const valueOf = (name) => env.get(name) ?? assume?.(name) ?? carried(name)
   // A parameter's entry: the range its callers prove, else what it carries.
-  if (entry) for (const [name, range] of entry) if (!range) { const c = carried(name); if (c) env.set(name, c) }
+  if (entry) for (const [name, range] of entry) if (!range && !closureWrites.has(name)) { const c = assume?.(name) ?? carried(name); if (c) env.set(name, c) }
   // (one a closure reads may be read before the body writes it: what it enters with is of its lifetime)
   if (entry) for (const name of closureReads) if (entry.has(name)) recordBinding(name, env.get(name))
   // The code unit reads this body's loops hold in bounds, as the walk finds
@@ -1802,15 +1800,6 @@ export function intervalMisses(ctx, body = ctx.func?.body) {
   return misses
 }
 
-/** What each write in `body` stores, by node, where every name `assume(name)`
- *  answers holds that value wherever the walk knows no more of it (`own`: the
- *  flow's own parameters, a closure's). A write the walk does not reach is absent. */
-export function writtenNumbers(body, assume, own = null) {
-  const written = new Map()
-  scanIntervalIdx(body, () => null, { entry: paramEntry(), written, assume, own })
-  return written
-}
-
 /** The numbers each local and parameter of `func` holds over its lifetime,
  *  walked in a frame of its own: a plan's question, ahead of emission. */
 export function bindingNumbers(func) {
@@ -1827,172 +1816,6 @@ export function bindingNumbers(func) {
   try { scanIntervalIdx(func.body, () => null, { entry: paramEntry(), bindings }) } finally { restoreActiveFunction(ctx, prev) }
   return bindings
 }
-
-/** The flows the bindings `names` are written in, from `roots` ([{ body, sig,
- *  current }]: `current` walks in the active function's frame, with its local
- *  facts): each root, and each closure inside one (a flow of its own, which
- *  runs whenever it is called, its parameters its own), with the names it
- *  writes. `unvalued`: a name a pattern, a loop head or a closure's parameter
- *  default writes, which no walk values; `bare`: a name declared with no initializer (undefined until a
- *  write). A declaration of a name counts as a write of it (a shadow holds no less). */
-export function bindingFlows(roots, names) {
-  const flows = [], unvalued = new Set(), bare = new Set()
-  const drop = (n) => someDeep(n, x => { if (typeof x === 'string' && names.has(x)) unvalued.add(x); return false })
-  const gather = (root, sig, own, current) => {
-    const writes = new Set()
-    walkAst(root, { enter: n => {
-      if (n[0] === '=>') {
-        const params = []
-        // (a parameter's default runs with the call, outside the body a walk values: its writes are unvalued)
-        someDeep(n[1], x => {
-          if (typeof x === 'string') params.push(x)
-          else if (Array.isArray(x) && MUTATE_OPS.has(x[0]) && typeof x[1] === 'string' && names.has(x[1])) unvalued.add(x[1])
-          return false
-        })
-        gather(n[2], sig, params, current)
-        return false
-      }
-      if (MUTATE_OPS.has(n[0])) {
-        if (typeof n[1] === 'string') { if (names.has(n[1])) writes.add(n[1]) }
-        else if (Array.isArray(n[1]) && n[1][0] !== '[]' && n[1][0] !== '.') drop(n[1])
-      }
-      else if (n[0] === 'for' && Array.isArray(n[1]) && (n[1][0] === 'of' || n[1][0] === 'in')) drop(n[1][1])
-      else if (n[0] === 'let' || n[0] === 'const') for (let i = 1; i < n.length; i++) {
-        const d = n[i]
-        if (Array.isArray(d) && d[0] === '=') { if (typeof d[1] === 'string') { if (names.has(d[1])) writes.add(d[1]) } else drop(d[1]) }
-        else if (typeof d === 'string' && names.has(d)) bare.add(d)
-      }
-    } })
-    if (writes.size) flows.push({ body: root, sig, own, current, writes })
-  }
-  for (const { body, sig, current = false } of roots) gather(body, sig, null, current)
-  return { flows, unvalued, bare }
-}
-
-/** The numbers each binding of `start` holds over every flow that writes it
- *  (`flows`, bindingFlows'), as a rung: a word (WORD_VALUE), an integer
- *  wherever finite (WHOLE_VALUE), or none (absent from the result). `start`
- *  maps each name to the highest rung it may take. A greatest fixpoint down
- *  that chain: every flow is walked under the hypothesis that each name still
- *  standing holds its rung wherever the walk knows no more of it (a call's or
- *  a closure's writes notwithstanding), and a write the walk values below a
- *  rung lowers it; a write no walk values is the caller's to remove first, and
- *  one of `exempt` stores no wider than its binding holds (a step a loop test
- *  bounds: type/bounded-counters.js). */
-export function flowNumbers(flows, start, exempt = null) {
-  const held = new Map(start)
-  const assume = name => held.get(name)
-  for (let lowered = true; lowered && held.size;) {
-    lowered = false
-    for (const { body, sig, own, current, writes } of flows) {
-      let live = false
-      for (const name of writes) if (held.has(name)) { live = true; break }
-      if (!live) continue
-      const prev = current ? null : enterActiveFunction(ctx, { sig, body })
-      let written
-      try { written = writtenNumbers(body, assume, own) } finally { if (!current) restoreActiveFunction(ctx, prev) }
-      for (const [node, v] of written) {
-        const name = node[1], h = held.get(name)
-        if (!h || exempt?.has(node) || (h === WORD_VALUE ? nrWord(v) : !!v?.whole)) continue
-        if (h === WORD_VALUE && v?.whole) held.set(name, WHOLE_VALUE)
-        else held.delete(name)
-        lowered = true
-      }
-    }
-  }
-  return held
-}
-export { WORD_VALUE }
-
-/** The ends each binding of `names` stays within over every flow that writes it (`flows`,
- *  bindingFlows'), where its writes prove any: name -> [lo, hi], both int32s, the binding an
- *  integer between them and never -0. An inductive hull: a binding holds its guess wherever a
- *  walk knows no more of it (a function's entry, past a call), and the guess stands where every
- *  write under it stores inside it. The guess rises from what the module's own statements store
- *  by what each round's writes store under the round before; an end still rising after two
- *  rounds goes to the next mark past it, one of the integers the flows compare against and its
- *  neighbours (`w++; if (w >= n) w = 0` stands at n - 1, which no count of rounds reaches), and
- *  after two more to the word's end, from where the guess comes down once to what the writes
- *  store under that.
- *  A name with a write no walk gives such ends, or whose guess never stands, has none. */
-export function flowRanges(flows, names) {
-  const guess = new Map(), live = new Set(names)
-  const assume = name => { const g = guess.get(name); return g && live.has(name) ? nrInts(g[0], g[1]) : undefined }
-  // what the writes of the names still standing store under the guesses, joined by name
-  const stored = (first) => {
-    const out = new Map()
-    for (const { body, sig, own, current, writes } of flows) {
-      // (the module's statements: no function's flow, nor a closure's among them)
-      if (first && (sig != null || own != null)) continue
-      let any = false
-      for (const name of writes) if (live.has(name)) { any = true; break }
-      if (!any) continue
-      const prev = current ? null : enterActiveFunction(ctx, { sig, body })
-      let written
-      try { written = writtenNumbers(body, assume, own) } finally { if (!current) restoreActiveFunction(ctx, prev) }
-      for (const [node, v] of written) {
-        const name = node[1]
-        if (!live.has(name)) continue
-        const s = nrWord(v) ? nrSpan(v) : null
-        if (!s) { live.delete(name); continue }
-        const h = out.get(name)
-        out.set(name, h ? [Math.min(h[0], s[0]), Math.max(h[1], s[1])] : s)
-      }
-    }
-    return out
-  }
-  // (a name that leaves was read under its guess by the writes asked before it: they are asked again until none leaves)
-  const standing = () => { for (;;) { const asked = live.size, out = stored(false); if (live.size === asked) return out } }
-  // the module's own statements first: what each binding holds before any function runs
-  for (const [name, s] of stored(true)) guess.set(name, s)
-  for (const name of [...live]) if (!guess.has(name)) live.delete(name)
-  if (!live.size) return new Map()
-  // the marks: each integer a flow that writes one of the names compares against, and its neighbours
-  const marks = new Set()
-  for (const { body, writes } of flows) {
-    let any = false
-    for (const name of writes) if (live.has(name)) { any = true; break }
-    if (any) walkAst(body, { enter: n => {
-      if (!COMPARISONS.has(n[0]) || n.length !== 3 || marks.size > 48) return
-      for (let i = 1; i < 3; i++) {
-        const e = n[i], c = Array.isArray(e) && e[0] === '.' && e[2] === 'length' && typeof e[1] === 'string' ? ctx.scope?.globalTypedLen?.get(e[1]) : intExprRange(e)
-        const k = Array.isArray(c) ? c[0] === c[1] ? c[0] : null : c
-        if (Number.isInteger(k) && k > I32_MIN && k < I32_MAX) { marks.add(k - 1); marks.add(k); marks.add(k + 1) }
-      }
-    } })
-  }
-  const above = (h) => { let best = I32_MAX; for (const m of marks) if (m >= h && m < best) best = m; return best }
-  const below = (l) => { let best = I32_MIN; for (const m of marks) if (m <= l && m > best) best = m; return best }
-  const inside = (s, g) => s[0] >= g[0] && s[1] <= g[1]
-  let stands = false
-  // (two rounds as stored, two to a mark, then the word's end, the way down and the last asking: eight at most)
-  for (let round = 0; live.size && round < 8; round++) {
-    const now = standing()
-    let rose = false
-    for (const name of [...live]) {
-      const s = now.get(name), g = guess.get(name)
-      if (!s || inside(s, g)) continue
-      rose = true
-      guess.set(name, round < 2 ? [Math.min(g[0], s[0]), Math.max(g[1], s[1])]
-        : round < 4 ? [s[0] < g[0] ? below(s[0]) : g[0], s[1] > g[1] ? above(s[1]) : g[1]]
-        : [s[0] < g[0] ? I32_MIN : g[0], s[1] > g[1] ? I32_MAX : g[1]])
-    }
-    if (rose) continue
-    // every write inside its guess. A guess at the word's end comes down first, to what the writes
-    // store under it (the module's statements' among them), and is asked again.
-    let narrowed = false
-    for (const name of live) {
-      const g = guess.get(name), s = now.get(name)
-      if (!s || g[0] !== I32_MIN && g[1] !== I32_MAX) continue
-      if (s[0] !== g[0] || s[1] !== g[1]) { guess.set(name, s); narrowed = true }
-    }
-    if (!narrowed) { stands = true; break }
-  }
-  const out = new Map()
-  if (stands) for (const name of live) out.set(name, guess.get(name))
-  return out
-}
-const COMPARISONS = new Set(['<', '<=', '>', '>=', '==', '===', '!=', '!=='])
 
 /** Drop the memoized proofs of a body rewritten in place. */
 export function invalidateIntervalProof(body) {

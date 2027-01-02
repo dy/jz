@@ -634,33 +634,15 @@ export function reset(proto, globals, bridge) {
     dateSid: null,
     ensureDateSid: null,
     targetStack: [],
-    slotIntLevels: new Map(),   // schemaId → Array<0|1|2|3 | undefined> — the int
-                                //   census's WORKING state (1 integral, 2 a word
-                                //   of either sign, 3 strict-int32). Consumers read
-                                //   the three projections below, published when
-                                //   `analyzeSchemaSlotIntCertain`'s rounds settle.
-    slotIntCertain: new Map(),  // schemaId → Array<boolean | undefined>
-                                //   undefined: no write observed, true: all observed
-                                //   writes are integer-shaped, false: poisoned by at
-                                //   least one non-int write. Populated by
-                                //   `analyzeSchemaSlotIntCertain` (whole-program
-                                //   walk over `{}` literals + `obj.prop = expr`
-                                //   writes). Read by `ctx.schema.slotIntCertainAt`
-                                //   so Math.floor/toNumF64/intIndexIR consumers fire
-                                //   on `.prop` reads of provably-integer slots.
-    slotEitherWord: new Map(),  // schemaId → Array<boolean> — (≥2): every write an
-                                //   integer from -2^31 to 2^32 - 1, never -0, so
-                                //   the slot's ToInt32 is its low word untested and
-                                //   a sum of such under ToInt32 adds words. Read by
-                                //   `ctx.schema.slotEitherWordAt` (module/core.js:
-                                //   the load's `numHull`).
-    slotI32Certain: new Map(),  // schemaId → Array<boolean> — the strict (=3)
-                                //   projection: every write is exactly-int32 and
-                                //   never -0, so `i32.trunc_sat_f64_s` of the slot's
-                                //   f64 is an exact round-trip. Read by
-                                //   `ctx.schema.slotI32CertainAt` → raw i32 slot
-                                //   loads (module/core.js) + i32 local typing
-                                //   (type.js exprType '.').
+    slotCells: new Map(),       // schemaId → cells (type/cell-numbers.js), one a slot: the working state of
+                                //   the census of what every write of a slot keeps to
+                                //   (program-facts/cell-census.js). A census in progress holds rungs no
+                                //   write has yet lowered: nothing but the census reads them.
+    slotRungs: new Map(),       // schemaId → Array<0|1|2|3>, what it found, by slot: 3 every write a word,
+                                //   2 a word of either sign, 1 an integer wherever finite, 0 nothing (or no
+                                //   write seen). Read through `ctx.schema.slotRungAt` and `slotRungBySid`:
+                                //   raw i32 loads of a slot (module/core.js), a name's width (exprType '.'),
+                                //   a rounding elided (module/math.js).
     externSlotSids: new Set(),  // schemaId set — sids whose slot VALUES can be
                                 //   written by machinery the write censuses never
                                 //   see: the JSON const emitter / shaped runtime
@@ -671,7 +653,7 @@ export function reset(proto, globals, bridge) {
                                 //   (+ belts at the emit registration sites); the
                                 //   slot censuses pre-poison these sids and every
                                 //   census reader (slotVT / slotTypedCtor* /
-                                //   slotIntCertainAt / guardedNumSlot stamp)
+                                //   slotRungAt / guardedNumSlot stamp)
                                 //   answers null/false for them.
     inlineArray: new Set(),     // schemaId set — schemas whose `Array<S>` instances
                                 //   use the `structInline` SRoA carrier (K f64
@@ -680,7 +662,7 @@ export function reset(proto, globals, bridge) {
                                 //   (default-disqualify); read by the array
                                 //   push/index/length codegen.
     inlineCellI32: new Set(),   // inlineArray subset — every slot strict-int32
-                                //   (slotI32Certain) and K ≥ 2, so the element
+                                //   (slotRungs) and K ≥ 2, so the element
                                 //   packs K raw i32 cells (⌈K/2⌉ physical 8-byte
                                 //   cells, C's exact record layout): raw i32
                                 //   loads/stores, no trunc_sat/convert per field.

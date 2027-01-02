@@ -39,7 +39,7 @@ export const PHASE_NAMES = [
   'plan:materializeAutoBoxSchemas', 'plan:resolveClosureWidth', 'plan:applyExportTypedArrayAbi', 'plan:splitByListKinds',
   'plan:narrowSignatures', 'plan:analyzeParamDistinctness', 'plan:analyzeFreshTypedGlobals', 'plan:refineSlotWriteHazards',
   'plan:analyzeParamNeverGrown', 'plan:scanInplaceStores', 'plan:specializeBimorphicTyped', 'plan:specializeValKindDichotomy',
-  'plan:speculateTypedParams', 'plan:refineDynKeys', 'plan:refineSlotIntCensus',
+  'plan:speculateTypedParams', 'plan:refineDynKeys', 'plan:censusCells',
   'optMod:specializeMkptr', 'optMod:volatileGlobals', 'optMod:effects', 'optMod:hoistGlobalPtr',
   'optMod:hoistLoopGlobalPtr', 'optMod:inlinePureFns', 'optMod:optimizeFuncs', 'optMod:hoistGlobalConstLoads', 'optMod:appendLateStdlib',
   'frameEffects', 'frameEffectsRefresh', 'optMod:loopRewinds', 'optMod:dropStaticRoots', 'optMod:staticArrays', 'optMod:staticScratch', 'analyzeClosures', 'shareSplitSlots', 'watOptimize', 'watCleanup', 'guardToInt32', 'effects', 'deadWrites', 'forwardChecked', 'unrollTrips', 'unrollRounds', 'packOperands', 'unsignedDivision', 'poolFloatConstants', 'truncChoice', 'selectArms', 'testedChoices', 'branchChoices', 'wordReads', 'shortAnds', 'shareQuotients', 'selectBits', 'ringLaps', 'branchWraps', 'pointerExits', 'jumpPointers', 'leadChains', 'issueOrder', 'maskOperands', 'searchLoops', 'leadGathers', 'carryStores', 'skipLatches', 'guardExtremes', 'stillLoads', 'guardTables', 'pairTests', 'inlineTiny', 'constBases', 'loopPasses', 'splitFuncs', 'coalesceLocals', 'selfWrites', 'localReuse', 'sortLocals', 'relaxExtremes', 'packRawLanes', 'hoistVectorConsts', 'quietReceivers', 'coldArms', 'optMod:forwardHops', 'optMod:quietCopies', 'orderGlobals', 

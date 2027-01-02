@@ -434,7 +434,7 @@ const classifyWriteRhs = (node, val) => {
  *  only the "call to a known function" shape is provable there; a bare
  *  closure-literal arm falls through to poison (see classifyWriteRhs). Any
  *  other RHS shape poisons the table PERMANENTLY (poison fixpoint — mirrors
- *  analyzeSchemaSlotIntCertain's program-facts.js global poison semantics:
+ *  censusCells's (program-facts/cell-census.js) global poison semantics:
  *  once poisoned, stays poisoned; never re-examined). */
 export function recordDynFnTableWrite(name, rhsNode, emittedVal) {
   const facts = (ctx.scope.dynFnTableWrites ||= new Map())

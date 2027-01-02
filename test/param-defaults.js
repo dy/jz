@@ -283,7 +283,7 @@ test('param defaults: a scan split keeps a bound or a receiver a closure of the 
 })
 
 // A module binding holds a word only where every write of it is one (plan/scope.js
-// inferModuleIntGlobals over type/interval-proof.js bindingFlows). A write in a
+// inferModuleIntGlobals over type/cell-numbers.js cellFlows). A write in a
 // function's parameter default is a write of its frame, and one in a closure's
 // default runs with the closure's call: neither is in a body.
 test('param defaults: a module binding a default writes a fraction into keeps its Number', () => {

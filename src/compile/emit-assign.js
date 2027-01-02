@@ -542,7 +542,7 @@ function tryStructInlineReplaceStore(arr, idx, val) {
   const body = [
     ['local.set', `$${kT}`, emitIndex(idx)],
     ...(boxT ? [['local.set', `$${boxT}`, asF64(emit(arr))]] : []),
-    // (a packed value is int32-exact by the slotI32Certain census; any other is stored as its layout's slot holds it)
+    // (a packed value is int32-exact by the census of cells; any other is stored as its layout's slot holds it)
     ...fields.map((v, i) => ['local.set', `$${vTs[i]}`, packed ? asI32(emit(v))
       : storedFieldValue(v, sid, schema[i])]),
     ['local.set', `$${cT}`, cellIdx],
@@ -1264,7 +1264,7 @@ export function emitPropertyAssign(obj, prop, val, raw = false) {
       if (si >= 0) {
         // Packed i32 cells (structInline cursor, `.cellI32` node tag): the
         // field is a raw i32 at +si*4 — i32.store, no f64 boxing. The store
-        // value is int32-exact by the slotI32Certain census (packing
+        // value is int32-exact by the census of cells (packing
         // precondition); the expression result converts back at one op.
         if (vaProbe.cellI32) {
           const t = tempI32('pcw')

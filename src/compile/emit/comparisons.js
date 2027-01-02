@@ -26,6 +26,7 @@ import { methodTest, typeofOperand } from './method-presence.js'
 import { REF_EQ_KINDS, foldOperandPure, nullableOperand, nullableSide, stringOps, typeofKind } from './shared.js'
 import { positionArgs } from '../../bridge.js'
 import { withRefinements } from '../flow-types.js'
+import { WORD } from '../../summary/num-range.js'
 
 // The kinds whose storage moves as it grows (layout.js FORWARDING_MASK; a
 // HASH compares through the dynamic helpers).
@@ -192,7 +193,7 @@ function intIndexIR(key) {
   }
   // a schema slot every store of which is a word
   if (Array.isArray(key) && key[0] === '.' && typeof key[1] === 'string' && typeof key[2] === 'string' &&
-      ctx.schema.slotI32CertainAt?.(key[1], key[2])) return asI32(emit(key))
+      ctx.schema.slotRungAt?.(key[1], key[2]) === WORD) return asI32(emit(key))
   return null
 }
 const indexHull = (r) => !!r && r[0] >= -0x80000000 && r[1] <= 0xffffffff

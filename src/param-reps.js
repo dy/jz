@@ -153,7 +153,7 @@ export const ensureParamRep = (paramReps, funcName, k) => {
  *   string `'ALL'` as an abstract top sentinel (never a materialized snapshot —
  *   §1.3). Join = ∪, with `'ALL'` absorbing.
  * @property {{level: 0|1|2, range: [number,number]|null}} numeric  MEET-semilattice,
- *   unchanged polarity from today's `slotIntLevels` (§1.4) — a universal claim
+ *   unchanged polarity from today's `slotRungs` (§1.4) — a universal claim
  *   ("every observed write fits i32"), so this field alone stays a meet, not a join.
  * @property {Set<'raw'|'boxed'|'tagged'>} rep  Powerset over carrier class. Join = ∪.
  */

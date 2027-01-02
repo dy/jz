@@ -38,6 +38,7 @@ import { nodeEqual, callNode } from '../src/ast.js'
 import { registerMathSimd } from './math/simd.js'
 import { registerSumPrecise } from './math/sum-precise.js'
 import { registerMathRandom } from './math/random.js'
+import { WORD } from '../src/summary/num-range.js'
 
 export default (ctx) => {
   // `**`/Math.pow kernel select — see the single authoritative comment block just above
@@ -85,11 +86,11 @@ export default (ctx) => {
   // arg is a local whose every def is integer-valued (intCertain lattice),
   // skip the wasm op and just hand back the operand cast to f64. Same elision
   // fires for schema-field reads `o.x` when every observed write to that slot
-  // is integer-shaped (ctx.schema.slotIntCertainAt).
+  // is an integer wherever finite (ctx.schema.slotRungAt).
   const isIntCertain = a => {
     if (typeof a === 'string') return intCertainOf(a)
     if (Array.isArray(a) && a[0] === '.' && typeof a[1] === 'string' && typeof a[2] === 'string') {
-      return ctx.schema.slotIntCertainAt?.(a[1], a[2]) === true
+      return ctx.schema.slotRungAt?.(a[1], a[2]) > 0
     }
     return false
   }
@@ -203,7 +204,7 @@ export default (ctx) => {
   // cost from the common integer-clamp idiom Math.min(idx, len) / Math.max(x|0, lo).
   const neverNaN = (src, v) =>
     (typeof src === 'string' && repOf(src)?.range != null) ||
-    (Array.isArray(src) && src[0] === '.' && typeof src[1] === 'string' && typeof src[2] === 'string' && !!ctx.schema.slotI32CertainAt?.(src[1], src[2])) ||
+    (Array.isArray(src) && src[0] === '.' && typeof src[1] === 'string' && typeof src[2] === 'string' && ctx.schema.slotRungAt?.(src[1], src[2]) === WORD) ||
     (typeof src === 'number' && src === src) ||
     (v.type === 'i32' && v.ptrKind == null) || (isLit(v) && litVal(v) === litVal(v))
   const minmax = (op, ident) => (a, b, ...rest) => {

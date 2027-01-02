@@ -10,7 +10,8 @@
 import { ctx } from '../../ctx.js'
 import { withCurrentFunction } from '../flow-state.js'
 import { findMutations, reanalyzeBody, clearBodyFacts, invalidateBodies } from '../analyze.js'
-import { bindingFlows, flowNumbers, WORD_VALUE } from '../../type/interval-proof.js'
+import { numberCell, cellFlows, settleCells } from '../../type/cell-numbers.js'
+import { WORD } from '../../summary/num-range.js'
 import { typedElemAux } from '../../../layout.js'
 import { VAL } from '../../reps.js'
 import { PTR_ABI_KINDS } from './caller-ctx.js'
@@ -29,14 +30,15 @@ import { mixesNumericKinds } from '../numeric-mix.js'
 // A mutable i32 parameter holds a signed word over its lifetime only where
 // every write of it is one: `p++`, arithmetic, unsigned shifts and negation
 // can exceed signed width or produce -0. The writes are the interval proof's,
-// in the function and in each closure that writes it (type/interval-proof.js
-// flowNumbers), under the hypothesis that the parameter is the word.
+// in the function and in each closure that writes it (type/cell-numbers.js),
+// under the hypothesis that the parameter is the word.
 function isIntSafeMutatedParam(func, p) {
   const saved = p.type
   p.type = 'i32'
   const word = withCurrentFunction(func.sig, () => {
-    const { flows, unvalued } = bindingFlows([{ body: frameNode(func), sig: func.sig }], new Set([p.name]))
-    return !unvalued.has(p.name) && flowNumbers(flows, new Map([[p.name, WORD_VALUE]])).get(p.name) === WORD_VALUE
+    const cell = numberCell()
+    settleCells(cellFlows([{ body: frameNode(func), sig: func.sig, names: new Map([[p.name, cell]]) }]))
+    return cell.rung === WORD
   })
   if (!word) { p.type = saved; return false }
   return true

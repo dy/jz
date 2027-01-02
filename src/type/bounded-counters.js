@@ -7,7 +7,7 @@
  * since the test. A string's UTF-16 units fill less than the 4 GiB above the
  * 1 KiB the heap starts past, so its length is under 2^31 - 2^9, and the steps
  * add at most STEP_BUDGET: the value stays an exact int32 however long the loop
- * runs. The cell's numbers (type/interval-proof.js flowNumbers) then read the
+ * runs. The cell's numbers (type/cell-numbers.js) then read the
  * step as no wider than the binding, and a cell whose every write is an int32
  * keeps its word (compile/analyze-for-emit.js cellNumbers). An array's
  * length bounds nothing here: the proof's own walk bounds a step under one

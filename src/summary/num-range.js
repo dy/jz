@@ -76,6 +76,14 @@ export const nrWord = (r) => !!r && !empty(r) && r.int && r.nz && !r.nan && r.lo
 /** The integers of a word of either sign, never -0: what `| 0` and `>>> 0` leave between them. ToInt32 of one is its low word. */
 export const nrEitherWord = (r) => !!r && !empty(r) && r.int && r.nz && !r.nan && r.lo >= I32_MIN && r.hi <= 2 ** 32 - 1
 
+/** What a place many stores write is held to, as rungs: a word, a word of either sign, an integer wherever finite, or
+ *  nothing (0). Each rung holds every value of the one above it. */
+export const WHOLE = 1, EITHER_WORD = 2, WORD = 3
+export const NR_WORD = nrInts(I32_MIN, I32_MAX)
+export const RUNGS = [null, NR_WHOLE, nrInts(I32_MIN, 2 ** 32 - 1), NR_WORD]
+/** The highest rung that holds a value (one no execution gives is held by each). */
+export const nrRung = (r) => !r ? 0 : nrWord(r) || empty(r) && !r.nan ? WORD : nrEitherWord(r) ? EITHER_WORD : r.whole ? WHOLE : 0
+
 /** The integer hull `[lo, hi]` of a value that is a finite integer and never NaN, or null. */
 export const nrSpan = (r) => r && !empty(r) && r.int && !r.nan && Number.isFinite(r.lo) && Number.isFinite(r.hi) ? [r.lo, r.hi] : null
 
@@ -91,7 +99,6 @@ const U32_MAX = 0xffffffff
  *  conversion takes a number past 2^63 for -1 (README, "Bitwise operands under 2^63"),
  *  so a number of the source is reduced below 2^32 before it is converted. */
 export const int32 = n => (n > -0x100000000 && n < 0x100000000 ? n : n % 0x100000000) | 0
-const WORD = make(I32_MIN, I32_MAX, true, true, false)
 const UWORD = make(0, U32_MAX, true, true, false)
 const nonNegative = v => v.lo >= 0 && v.nz
 const words = (lo, hi) => make(lo, hi, true, true, false)
@@ -100,7 +107,7 @@ const words = (lo, hi) => make(lo, hi, true, true, false)
 // integer part where the type holds every value (NaN and -0 to 0), one
 // number's own word (a shift by -1 is by 31), any word else.
 const toWord = (v, top = I32_MAX) => {
-  const all = top === I32_MAX ? WORD : UWORD
+  const all = top === I32_MAX ? NR_WORD : UWORD
   if (v && v.lo === v.hi && !v.nan) { const w = top === I32_MAX ? int32(v.lo) : int32(v.lo) >>> 0; return words(w, w) }
   // (the other half of the 2^32 values a word has: of an unsigned one from 2^31, or of a signed one below zero)
   const half = top === I32_MAX ? -(2 ** 32) : 2 ** 32
@@ -136,15 +143,15 @@ function bitwise(op, a, b) {
     // (a shift that stays in the word scales it; one past it wraps to any)
     const [k0, k1] = countOf(b), p = [x.lo * 2 ** k0, x.lo * 2 ** k1, x.hi * 2 ** k0, x.hi * 2 ** k1]
     const lo = Math.min(...p), hi = Math.max(...p)
-    return lo >= I32_MIN && hi <= I32_MAX ? words(lo, hi) : WORD
+    return lo >= I32_MIN && hi <= I32_MAX ? words(lo, hi) : NR_WORD
   }
   const y = toWord(b)
   // (`&` clears bits: a non-negative operand bounds the result; `|` and `^`
   // set none above the higher of two non-negative operands' highest bit)
-  if (op === '&') return x.lo >= 0 || y.lo >= 0 ? words(0, Math.min(x.lo >= 0 ? x.hi : I32_MAX, y.lo >= 0 ? y.hi : I32_MAX)) : WORD
+  if (op === '&') return x.lo >= 0 || y.lo >= 0 ? words(0, Math.min(x.lo >= 0 ? x.hi : I32_MAX, y.lo >= 0 ? y.hi : I32_MAX)) : NR_WORD
   if (y.lo === 0 && y.hi === 0) return x
   if (x.lo === 0 && x.hi === 0) return y
-  if (x.lo < 0 || y.lo < 0) return WORD
+  if (x.lo < 0 || y.lo < 0) return NR_WORD
   return words(op === '|' ? Math.max(x.lo, y.lo) : 0, fieldAbove(Math.max(x.hi, y.hi)))
 }
 
@@ -237,10 +244,10 @@ export function nrMath(name, args, powOf) {
   if (args.some(a => a === NR_NONE)) return args.every(a => a) ? NR_NONE : null
   // (the product of the two words where one word holds it: exact there, any word else)
   if (name === 'imul') {
-    if (args.length !== 2) return WORD
+    if (args.length !== 2) return NR_WORD
     const x = toWord(args[0]), y = toWord(args[1]), p = [x.lo * y.lo, x.lo * y.hi, x.hi * y.lo, x.hi * y.hi]
     const lo = Math.min(...p), hi = Math.max(...p)
-    return lo >= I32_MIN && hi <= I32_MAX ? words(lo, hi) : WORD
+    return lo >= I32_MIN && hi <= I32_MAX ? words(lo, hi) : NR_WORD
   }
   if (name === 'clz32') return make(0, 32, true, true, false)
   // (`Math` reads each argument by ToNumber: any value is any number)

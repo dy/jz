@@ -1,7 +1,7 @@
 /**
  * program-facts split — slot-write hazard census: every way a schema slot's
  * value can change OTHER than a `{}` literal or a resolvable `obj.prop =`
- * write (the summary and slot-int-census.js's own province), which
+ * write (the summary and cell-census.js's own province), which
  * those two censuses must poison or a consumer bakes a stale fact into
  * codegen. `collectSlotWriteHazards` is called by BOTH — see
  * `../program-facts.js` for the full module map and build order.
@@ -20,7 +20,7 @@ import { K, tagOf, paramOf, hasTag, UNKNOWN } from '../../summary/index.js'
 import { frameNode } from '../../function.js'
 
 // ————————————————————————————— slot-write hazards —————————————————————————————
-// The slot censuses (slotIntCertain here, slotTypes/slotTypedCtors in
+// The slot censuses (slotRungs in cell-census.js, slotTypes/slotTypedCtors in
 // observeProgramSlots) observe `{}` literals and resolvable `obj.prop =`
 // writes — every OTHER way a schema slot's value can change is a HAZARD the
 // censuses must poison, or a consumer bakes a stale fact into codegen
@@ -58,7 +58,7 @@ const KEYED_EXEMPT_VALS = new Set([VAL.ARRAY, VAL.TYPED, VAL.HASH, VAL.MAP, VAL.
  *  guarded-constructor slot KINDS (the JSON shaped/const parsers — any runtime
  *  shape divergence falls back to the generic parser's disjoint runtime sids,
  *  so the sample's kinds hold for every object carrying the sid): slotTypes
- *  OBSERVES those kinds, slotIntCertain still poisons (a JSON number is any
+ *  OBSERVES those kinds, the census of rungs still poisons (a JSON number is any
  *  double).
  *
  *  `dynPointsTo` (dyn-reach slice) is `pointsTo`'s READ-side sibling, same

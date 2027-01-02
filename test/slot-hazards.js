@@ -119,7 +119,7 @@ export let run = (reps) => { let s = 0; for (let r = 0; r < reps; r++) { s += c.
   for (const optimize of LEVELS) is(run(src, { optimize }).run(40), oracle(src).run(40), `O${optimize}`)
   compileInProcess(src, { optimize: 2 })
   const sid = ctx.schema.list.findIndex(l => l.join() === 'i,n,buf')
-  ok(ctx.schema.slotIntLevels.get(sid)?.[0] >= 1, 'the counter slot is integral')
+  ok(ctx.schema.slotRungs.get(sid)?.[0] >= 1, 'the counter slot is integral')
 })
 
 test('slot-hazards: plain string write clashes the literal NUMBER kind', () => {
@@ -209,9 +209,9 @@ export let main = () => {
     is(run(src, { optimize }).main(), '3000000001,4294967291,5', `O${optimize}: no i32 saturation`)
   // Level verdicts via the compiler's schema state: only the bitwise slot is strict.
   compile(src, { optimize: 2 })
-  const arr = [...ctx.schema.slotI32Certain.values()].find(a => a.length === 5)
+  const arr = [...ctx.schema.slotRungs.values()].find(a => a.length === 5)
   ok(arr, 'census ran on the 5-slot schema')
-  is(arr.join(','), 'false,false,false,false,true', 'only the & slot is strict-i32')
+  is(arr.map(rung => rung === 3).join(','), 'false,false,false,false,true', 'only the & slot is a word')
 })
 
 test('slot-hazards: strict-i32 slots load raw i32 on the immutable kernel', () => {
@@ -506,7 +506,7 @@ test('slot-hazards: a closure store poisons the integer census of its maker lite
 const slotLevels = (src, keys, optimize = 2) => {
   compileInProcess(src, { optimize })
   const sid = ctx.schema.list.findIndex(l => l.join() === keys)
-  return ctx.schema.slotIntLevels.get(sid) ?? []
+  return ctx.schema.slotRungs.get(sid) ?? []
 }
 
 // A parameter narrowing pins to one layout (`step(ch, v)`, every call passing
