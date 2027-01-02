@@ -13212,6 +13212,29 @@ Left: an array's method around a callback has no release of its own rounds; a cl
 
 Checks, on `0a363b4a0`: landing check 53218110039, six of six; self-compile 53218110108, thirteen of thirteen; test262 53218110089, eight of eight; examples-perf 53218110126 green; test 53218110081, 39 green and `claims` red as before it; bench 53218110065, `gate rest` red as before it (Porffor's floor). The battery on main the same: test 53230652408, 39 green and `claims` red as before it; self-compile 53230652422, thirteen of thirteen; test262 53230652808, eight of eight; examples-perf 53230652360 and pages 53230652359 green; bench 53230652482, `gate rest` red as before it.
 
+## The random landing: what programs drawn at random beside Node found (2027-01-01)
+
+Nine commits on `76b84e785`, up to `2ceba4c02` (src/compile/program-index.js, emit/{arithmetic, assignment, call, comparisons, dispatch, logical, statements}.js, plan/integral-loops.js; src/ir/sentinels.js, src/kind/val-type-of.js; src/optimize/{int-range, unroll-rounds}.js; module/{array, number, regex, string}.js; test/value-reads-population.js is new).
+
+**The faults.** Fifteen, all but one silent. Eleven stand in 1.0.3 and 1.0.4 too:
+
+- a choice of a Boolean and a number joined to a text, searched for, handed to a closure that computes, asked by `Number.isInteger` or taken for a length (202, 205, 210): it was its number, `"" + (flag && 5)` gave "0";
+- an assignment answered what its binding keeps, not what was assigned (197, 206): `"" + (b = list[i])` gave "1" for true, `return (g = null)` gave 0;
+- a Boolean that may be missing, held by a rest or a default (203), or returned beside nothing and then counted (219): false for undefined, 0 for NaN;
+- a text that may be missing ordered as a text (204), or given to `split` (208);
+- a literal text split, replaced or searched by a value of no known kind (209): loud on main, silent in the releases;
+- a variable of the module that holds a fraction, stepped as a whole number (207).
+
+Four were main's alone: a copy of a copied function that answered by the contract of the first (196), a condition that is -1 taken for never true (199), a store on the way to a number nobody reads, lost in a round of an unrolled loop (200), `(c > 5) ?? 9` read as 1 (201).
+
+**What four of them share** (201, 202, 205, 210). The kinds call a choice of a Boolean and a number a number, and every reader has to remember that it may not be one. These commits mend the readers that forgot. The rule itself is turned round on the branch `choice`: such a choice has no kind, and a reader that converts asks it for its number. Three faults wait for that branch (211, a method on such a choice; 220, the value of an assignment of one; 221, a name a callback declares, given a Boolean beside a number).
+
+**What holds it.** test/value-reads-population.js: a value made in every way, held in every way, read in every way, each beside Node, every pair of any two entries met.
+
+**What it costs.** Of 115 bench cases 113 keep every byte and every operator. `stdlib-dists` takes 4 bytes more; `watr` 48 at the size tier and 463 at the speed tier, and 1.0018 times its operators.
+
+Checks: the landing check over `0a363b4a0`, six legs green (the record of the boundary landing is all that came between); the core suite at level 3 armed, the generated suite, and the touched files on the compiler compiled by itself, 19 of 19 jobs; each of the nine commits with its own test files; no listing moved; 230 compiles of the bench corpus armed. 1,147,580 answers of programs over choices, missing values and assignments beside Node's: 4 wrong, all of fault 211.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

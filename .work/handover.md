@@ -6,6 +6,30 @@ decode session (the @audio/decode work, landed on main). This file holds the sta
 they reported and what was checked. "Reported" is their statement; "checked" was run
 or read by jz-52 on the date above.
 
+## The queue (one feature at a time, since 2027-01-01)
+
+The owner's word: fewer branches and worktrees at once, one feature at a time. Nothing new is begun while this table holds
+something. A piece is laid on main, checked and landed alone; a probe branch is deleted once its run is read. The order
+may change where a piece waits for somebody.
+
+| | Branch | What it is | State |
+|---|---|---|---|
+| 1 | pull request 125 (Filip Nowakowicz) | `Date.parse` and `new Date` read the time and the offset of a date-time string | read and asked beside Node; goes in by a merge commit, right behind the random landing |
+| 2 | `unit` | one unit of a string is read by one helper, however it is spelled | written; its checks run |
+| 3 | `choice` | a choice of a Boolean and a number has no kind: a reader that converts asks it for its number (faults 211, 220, 221) | written; its checks run |
+| 4 | `work/one-rule` (the other session) | what is left of S7: a rule jz and watr both hold stands in watr alone | written; waits for watr 5.13.14, which the owner publishes |
+| 5 | `sod2` | the libsodium work, eighteen commits: words, pairs of words, functions that run once | lands in pieces |
+| 6 | none yet (the other session) | what an object takes in memory: no header, narrow slots | measured and designed; begun once `work/one-rule` is in |
+
+Kept as patches, each to be laid anew at its turn: `seek` (the searches as one walk) and `conj` (the one form of a loop's
+test). S6, S8 and phase 15 are closed; the other session asks before S4 and before a moved array.
+
+Faults known and left open by what landed, all small: `Object.keys` does not list a member replaced on the instance (142); an
+inherited static that reads `this` through a base that is a value runs on the base (143); a function stored under a key of
+the run over a method of a class over a typed array is not called by its name (185); an Error's `message` under a key of the
+run, once removed, reads undefined (188); a value that is no function stored under a key over a method is not seen by the
+method's name (189); `toString` or `valueOf` called through one of two objects by a key of the run may throw at speed (216).
+
 ## State after the takeover (same day)
 
 - main was fast-forwarded to `v1` (b33e45ec7). Checked before it: the stride-cursor
@@ -3937,40 +3961,4 @@ Every unmerged head of the lane is in tools/own/branches-2026-12-23.bundle (15 h
           order, dead   landed. Can be removed.
           sod      open: libsodium. Its 64-bit halves are read; to be rebased on main and landed in pieces.
           an2, lens, dx, bh, pb   open, as the dead landing left them.
-```
-
-## Branches of the ctor landing (2026-12-29)
-
-```
-          watr11, ring, arms   landed, and main's battery on them read. Can be removed.
-          ctor     the commit and the records of both landings.
-          quiet    landed after it: a loop that allocates only on its way to a throw keeps no books of its memory.
-          same     landed after quiet: an equality with one side a Number, null or undefined is decided where it stands.
-          acc      landed after same: an accessor and a static block are functions to every pass that asks; a name declared for a function or a builtin is that one.
-          scopes   landed after acc: what a function that is lowered anew declares, takes or catches is its own.
-          opened   landed after scopes: a program compiled with its prototypes as objects is told so (advisory `open-model`).
-          costs    landed with scopes: CI's slices time the test files, scripts/suite-costs.mjs writes the table they are cut by.
-          proto    landed after opened: a prototype handed on as a value is the object it is; a name of one and a descriptor written out are folded.
-          tier     landed after proto: the quick tier chosen anew by CI's times, the cost table of two runs, the script that writes it cured.
-          names    landed after nests: a function's local is its own over all the modules of a program.
-          run-keys landed after names: what the language calls by itself is found under a key only the run knows; dotprod and poly do every pass; Node 26 in CI.
-          parser   landed after run-keys: the language is read by a grammar of jz's own over subscript's expression core, pinned at 10.9.3.
-          lists    landed after the loop bounds of the other lane: a constant is what nobody changes, kept by its binding; a name's layout is the summary's to say.
-          core10   landed after rows: subscript 10.10.0; a landing check that tells a bench case whose own source moved.
-          hooks    landed after words: one walk says what stands assigned before every read; four silent faults.
-          members  landed after hooks: a class and the classes behind it make one object; private names of a class its own; a literal's member by its slot. Left: 142, 143.
-          keyed    landed after members: a class's member under a key of the run is the one its name gives; what a delete takes. Left: 185, 188, 189.
-          bools    landed after keyed: a Boolean copied from a name that later holds a number is the Boolean (195).
-          solver   landed after bools and the stack of the other lane: a round of the summary walks the scopes whose facts moved, and a layout met by the walks no longer begins the solve again.
-          places   landed after solver: each node a program is lowered to stands at one place (212, silent); `instanceof` asks its operand once (213, 215); a label over a for-of beside an iterator (214).
-          mapped   landed after places, by the owner's word: a list made by `map` is read as it was made (156). bench/callback takes 2.44 times its operators for it.
-          walks, packer, threads, do-while   the other lane's stack, landed between bools and solver: whole-body questions asked in one walk, a large program's functions over threads, a name as a binding for each of its values.
-          boundary landed after mapped, the other lane's: S6, S8 and phase 15 closed, and each pass's fact in the table. Left of S7: branch work/one-rule, a rule both hold in watr alone; it waits for watr 5.13.14.
-          random   open, on main: what random programs beside Node found (196, 197, 199 to 211), most of it where a Boolean and a Number are one value's two kinds.
-          sod      open, on main: the libsodium work, thirteen commits: words, pairs of words, calls that fold, functions that run once.
-          seek, conj   open: the searches as one walk; the one form of a loop's test. Each to land on its own.
-          S6, S7, S8 and the rest of phase 15 are the other lane's since 1 January 2027 (branch `work/superword`); it asks before S4 and before a moved array.
-          tell     dropped: src/optimize/quiet-receivers.js of the other lane is the same rule, further along.
-          fields, empty, order, dead   landed. Can be removed.
-          sod, an2, lens, dx, bh, pb   open, as the fields landing left them.
 ```
