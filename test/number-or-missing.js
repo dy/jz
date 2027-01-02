@@ -39,6 +39,22 @@ test('number or missing: the sum agrees with the host', () => {
 })
 
 // `Object.is` compares what its operands hold (ECMA-262 7.2.10 SameValue): a missing value is undefined, or null, and no NaN.
+test('number or missing: a nullish choice tests its left arm, its answer read or not', () => {
+  // (every other read of `a` converts it: held as its number, the missing value would be a NaN and the right arm never run)
+  const src = `export let store = (n) => { let a, q = 1; if (n > 3) a = n * 1; const x = a ?? (q = 7); return q * 10 + (a | 0) }
+export let own = (n) => { let a; if (n > 3) a = n * 1; const x = (a ??= 7); return a | 0 }
+export let once = (n) => { let t = 0, a; for (let i = 0; i < 3; i++) { const x = (a ??= i + n); t += a } return t }
+export let element = (n) => { const l = [1, 2, 3]; let a = l[n]; const x = (a ??= 9); return a * 2 }`
+  const host = oracle(src)
+  for (const optimize of levels(0, 2, 'size', 'speed')) {
+    const mod = jz(src, { optimize }).exports
+    for (const name of Object.keys(host)) for (const n of [2, 5]) {
+      const want = host[name](n), got = mod[name](n)
+      ok(Object.is(want, got), `${name}(${n}) at ${optimize}: ${String(got)} for ${String(want)}`)
+    }
+  }
+})
+
 test('number or missing: Object.is tells a missing value from a NaN', () => {
   const values = ['xs[n]', 'xs[1]', 'xs[9]', 'ta[1]', 'ta[9]', 'm.get("z")', 'm.get("b")', 'NaN', '-0', 'n * 0', 'undefined', 'null', 'o.b', 'd.z', 'find(5)', 'xs.at(9)', '(n > 2 ? undefined : 1)', '(n > 2 ? null : NaN)']
   const pairs = values.flatMap(a => values.map(b => `${a}, ${b}`))

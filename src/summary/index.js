@@ -7752,10 +7752,10 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
       return
     }
     // A value-carrying operator reads its arms in the context of its own read;
-    // `??` tests its left arm for nullish, which ToNumber would make NaN.
+    // `??` tests its left arm for nullish, which ToNumber would make NaN, whether its answer is read or not (`(a ??= 7)` stores by the test).
     if (op === '?' || op === '?:') { demand(n[1]); provenArm(n[2], numericProofs(n[1], true, isNumberExprHere), cx, into); provenArm(n[3], numericProofs(n[1], false, isNumberExprHere), cx, into); return }
     if (op === '&&' || op === '||') { useOf(n[1], cx, into); useOf(n[2], cx, into); return }
-    if (op === '??') { useOf(n[1], atMost(COMPAT, cx, into)); useOf(n[2], cx, into); return }
+    if (op === '??') { useOf(n[1], atMost(COMPAT, cx, into) ?? COMPAT); useOf(n[2], cx, into); return }
     // For number|undefined locals, equality with a definite number cannot
     // distinguish undefined from numeric NaN. Other kinds still require the
     // compatible (non-coercing) contract: null/boolean identity must survive.
