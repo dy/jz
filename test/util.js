@@ -170,11 +170,22 @@ export const agreeScript = (body, opts = {}, label = body) => {
   return want
 }
 
-/** Assert that jz and the host agree on `exports[name](...args)`; returns the value.
- *  `src` may be a jzWat() result: its one compile, an instance of its own a call. */
+// The last program `instanceOf` compiled: one asked over many arguments at a level is compiled once there.
+let asked = null
+/** A new instance of a program, its exports: `run`, but for the compile the same source at the same level just had.
+ *  (Under any option but the level it is `run`: what else a compile or an instance takes is told by no text.) */
+const instanceOf = (code, opts = {}) => {
+  if (Object.keys(opts).some(k => k !== 'optimize')) return run(code, opts)
+  const level = JSON.stringify(opts.optimize), folded = foldOptions(opts)
+  if (asked?.code !== code || asked.level !== level) asked = { code, level, wasm: compile(code, folded) }
+  return start(asked.wasm, folded).exports
+}
+
+/** Assert that jz and the host agree on `exports[name](...args)`; returns the value. Each call has an instance of its
+ *  own, the calls of one source at one level one compile. `src` may be a jzWat() result. */
 export const agree = (src, name, args = [], opts, label) => {
   const built = typeof src === 'string' ? null : src, code = built ? built.src : src
-  const want = oracle(code)[name](...args), got = (built ? built.fresh().exports : run(code, opts))[name](...args)
+  const want = oracle(code)[name](...args), got = (built ? built.fresh().exports : instanceOf(code, opts))[name](...args)
   is(got, want, label || `${name}(${args.map(String).join(', ')}): ${code.replace(/\s+/g, ' ').trim().slice(0, 72)}`)
   return got
 }
