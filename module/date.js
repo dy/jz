@@ -14,6 +14,7 @@ import { typed, asF64, toNumF64, allocPtr, temp, tempI32, NULL_WAT } from '../sr
 import { emit, deps } from '../src/bridge.js'
 import { inc, PTR } from '../src/ctx.js'
 import { VAL } from '../src/reps.js'
+import { valTypeOf } from '../src/kind.js'
 import { ERR } from '../err-codes.js'
 import { throwCodeName } from './core/error-object.js'
 
@@ -77,10 +78,10 @@ export default (ctx) => {
   }
   ctx.schema.ensureDateSid = dateSid
 
-  const dateArg = (node, fallback, required = false) => {
+  const dateArg = (node, fallback, required = false, v = null) => {
     if (node === undefined) return typed(['f64.const', required ? NaN : fallback], 'f64')
     if (Array.isArray(node) && node[0] == null && node[1] === undefined) return typed(['f64.const', NaN], 'f64')
-    return toNumF64(node, emit(node))
+    return toNumF64(node, v ?? emit(node))
   }
 
   const missingArg = (node) => node === undefined
@@ -402,12 +403,16 @@ export default (ctx) => {
     (f64.store (local.get $ptr) (local.get $v))
     (local.get $v))`
 
+  // (the time value read was NaN: nothing is stored, whatever a `valueOf` stored since)
+  const invalidStays = '(if (f64.ne (local.get $t) (local.get $t)) (then (return (local.get $t))))'
   ctx.core.stdlib['__date_set_utc_date'] = `(func $__date_set_utc_date (param $ptr i32) (param $t f64) (param $dt f64) (result f64)
+    ${invalidStays}
     (call $__date_set_time (local.get $ptr)
       (call $__date_make_day (call $__date_year_from_time (local.get $t)) (call $__date_month_from_time (local.get $t)) (local.get $dt))
       (call $__date_time_within_day (local.get $t))))`
 
   ctx.core.stdlib['__date_set_utc_month'] = `(func $__date_set_utc_month (param $ptr i32) (param $t f64) (param $m f64) (param $dt f64) (result f64)
+    ${invalidStays}
     (call $__date_set_time (local.get $ptr)
       (call $__date_make_day (call $__date_year_from_time (local.get $t)) (local.get $m) (local.get $dt))
       (call $__date_time_within_day (local.get $t))))`
@@ -420,21 +425,25 @@ export default (ctx) => {
       (call $__date_time_within_day (local.get $t))))`
 
   ctx.core.stdlib['__date_set_utc_hours'] = `(func $__date_set_utc_hours (param $ptr i32) (param $t f64) (param $h f64) (param $m f64) (param $s f64) (param $ms f64) (result f64)
+    ${invalidStays}
     (call $__date_set_time (local.get $ptr)
       (call $__date_day (local.get $t))
       (call $__date_make_time (local.get $h) (local.get $m) (local.get $s) (local.get $ms))))`
 
   ctx.core.stdlib['__date_set_utc_minutes'] = `(func $__date_set_utc_minutes (param $ptr i32) (param $t f64) (param $m f64) (param $s f64) (param $ms f64) (result f64)
+    ${invalidStays}
     (call $__date_set_time (local.get $ptr)
       (call $__date_day (local.get $t))
       (call $__date_make_time (call $__date_hour_from_time (local.get $t)) (local.get $m) (local.get $s) (local.get $ms))))`
 
   ctx.core.stdlib['__date_set_utc_seconds'] = `(func $__date_set_utc_seconds (param $ptr i32) (param $t f64) (param $s f64) (param $ms f64) (result f64)
+    ${invalidStays}
     (call $__date_set_time (local.get $ptr)
       (call $__date_day (local.get $t))
       (call $__date_make_time (call $__date_hour_from_time (local.get $t)) (call $__date_min_from_time (local.get $t)) (local.get $s) (local.get $ms))))`
 
   ctx.core.stdlib['__date_set_utc_milliseconds'] = `(func $__date_set_utc_milliseconds (param $ptr i32) (param $t f64) (param $ms f64) (result f64)
+    ${invalidStays}
     (call $__date_set_time (local.get $ptr)
       (call $__date_day (local.get $t))
       (call $__date_make_time (call $__date_hour_from_time (local.get $t)) (call $__date_min_from_time (local.get $t)) (call $__date_sec_from_time (local.get $t)) (local.get $ms))))`
@@ -712,14 +721,14 @@ export default (ctx) => {
 
   const emitDateSetTime = (dateExpr, ms) => {
     inc('__date_time_clip')
-    const d = asF64(emit(dateExpr))
-    // Clip once into a temp: the result feeds both the store and the block
-    // value, and sharing one IR node across two tree positions miscompiles
+    // The receiver ahead of the argument (ECMA-262 13.3.6.1); the time clipped once into a temp: it
+    // feeds both the store and the block's value, and one IR node in two places miscompiles
     // under CSE (it hoists the arg without emitting its local.set).
-    const t = temp('st')
+    const p = tempI32('dp'), t = temp('st')
     return typed(['block', ['result', 'f64'],
+      ['local.set', `$${p}`, emitDatePtr(dateExpr)],
       ['local.set', `$${t}`, typed(['call', '$__date_time_clip', dateArg(ms, 0, true)], 'f64')],
-      ['f64.store', ['i32.wrap_i64', ['i64.reinterpret_f64', d]], ['local.get', `$${t}`]],
+      ['f64.store', ['local.get', `$${p}`], ['local.get', `$${t}`]],
       ['local.get', `$${t}`]], 'f64')
   }
 
@@ -817,34 +826,46 @@ export default (ctx) => {
   const emitDatePtr = (dateExpr) =>
     ['i32.wrap_i64', ['i64.reinterpret_f64', asF64(emit(dateExpr))]]
 
-  const withDateSet = (dateExpr, fn, rawArgs, buildArgs) => {
-    const p = tempI32('dp')
-    const t = temp('dt')
+  // ECMA-262 21.4.4.20 to 21.4.4.28: the date and the arguments once, in their order, then the time value, then each
+  // argument's ToNumber, which may run a `valueOf` that sets the same date.
+  const PLAIN = new Set([VAL.NUMBER, VAL.STRING, VAL.BOOL, VAL.BIGINT])
+  const mayRun = (node, v) => !(node === undefined || Array.isArray(node) && node[0] == null || PLAIN.has(valTypeOf(node)))
+    && !(v.type === 'i32' && v.ptrKind == null) && typeof v.number !== 'function' && v.bigintRaw !== true
+  const withDateSet = (dateExpr, fn, args, buildArgs) => {
+    const p = tempI32('dp'), t = temp('dt')
     const ptr = () => ['local.get', `$${p}`]
     const time = () => typed(['local.get', `$${t}`], 'f64')
-    const slots = rawArgs.map((arg, i) => arg === null ? null : { local: temp(`da${i}`), value: arg })
+    const ahead = [], behind = []
+    const values = args.map((arg, i) => {
+      if (i > 0 && missingArg(arg)) return null
+      const held = typed(['local.get', `$${temp(`da${i}`)}`], 'f64'), set = (v) => ['local.set', held[1], v]
+      const v = arg === undefined ? null : emit(arg), late = mayRun(arg, v)
+      ahead.push(set(late ? asF64(v) : dateArg(arg, 0, true, v)))
+      if (late) behind.push(set(toNumF64(arg, held)))
+      return held
+    })
     inc(fn)
     return typed(['block', ['result', 'f64'],
       ['local.set', `$${p}`, emitDatePtr(dateExpr)],
-      ...slots.filter(Boolean).map(({ local, value }) => ['local.set', `$${local}`, value]),
+      ...ahead,
       ['local.set', `$${t}`, ['f64.load', ptr()]],
-      ['call', `$${fn}`, ptr(), time(),
-        ...buildArgs(time, slots.map(s => s ? typed(['local.get', `$${s.local}`], 'f64') : null))]], 'f64')
+      ...behind,
+      ['call', `$${fn}`, ptr(), time(), ...buildArgs(time, values)]], 'f64')
   }
 
   ctx.core.emit['.setUTCDate'] = (dateExpr, dt) =>
-    withDateSet(dateExpr, '__date_set_utc_date', [dateArg(dt, 0, true)], (_, [d]) => [d])
+    withDateSet(dateExpr, '__date_set_utc_date', [dt], (_, [d]) => [d])
   ctx.core.emit[`.${VAL.DATE}:setUTCDate`] = ctx.core.emit['.setUTCDate']
 
   ctx.core.emit['.setUTCMonth'] = (dateExpr, month, dt) =>
     withDateSet(dateExpr, '__date_set_utc_month',
-      [dateArg(month, 0, true), missingArg(dt) ? null : dateArg(dt, 0, true)],
+      [month, dt],
       (time, [m, d]) => [m, d ?? (inc('__date_date_from_time'), typed(['call', '$__date_date_from_time', time()], 'f64'))])
   ctx.core.emit[`.${VAL.DATE}:setUTCMonth`] = ctx.core.emit['.setUTCMonth']
 
   ctx.core.emit['.setUTCFullYear'] = (dateExpr, year, month, dt) =>
     withDateSet(dateExpr, '__date_set_utc_full_year',
-      [dateArg(year, 0, true), missingArg(month) ? null : dateArg(month, 0, true), missingArg(dt) ? null : dateArg(dt, 0, true)],
+      [year, month, dt],
       (time, [y, m, d]) => [
         y,
         m ?? (inc('__date_month_from_time'), typed(['if', ['result', 'f64'],
@@ -860,7 +881,7 @@ export default (ctx) => {
 
   ctx.core.emit['.setUTCHours'] = (dateExpr, hour, min, sec, ms) =>
     withDateSet(dateExpr, '__date_set_utc_hours',
-      [dateArg(hour, 0, true), missingArg(min) ? null : dateArg(min, 0, true), missingArg(sec) ? null : dateArg(sec, 0, true), missingArg(ms) ? null : dateArg(ms, 0, true)],
+      [hour, min, sec, ms],
       (time, [h, m, s, msec]) => [
         h,
         m ?? (inc('__date_min_from_time'), typed(['call', '$__date_min_from_time', time()], 'f64')),
@@ -871,7 +892,7 @@ export default (ctx) => {
 
   ctx.core.emit['.setUTCMinutes'] = (dateExpr, min, sec, ms) =>
     withDateSet(dateExpr, '__date_set_utc_minutes',
-      [dateArg(min, 0, true), missingArg(sec) ? null : dateArg(sec, 0, true), missingArg(ms) ? null : dateArg(ms, 0, true)],
+      [min, sec, ms],
       (time, [m, s, msec]) => [
         m,
         s ?? (inc('__date_sec_from_time'), typed(['call', '$__date_sec_from_time', time()], 'f64')),
@@ -881,7 +902,7 @@ export default (ctx) => {
 
   ctx.core.emit['.setUTCSeconds'] = (dateExpr, sec, ms) =>
     withDateSet(dateExpr, '__date_set_utc_seconds',
-      [dateArg(sec, 0, true), missingArg(ms) ? null : dateArg(ms, 0, true)],
+      [sec, ms],
       (time, [s, msec]) => [
         s,
         msec ?? (inc('__date_ms_from_time'), typed(['call', '$__date_ms_from_time', time()], 'f64')),
@@ -889,7 +910,7 @@ export default (ctx) => {
   ctx.core.emit[`.${VAL.DATE}:setUTCSeconds`] = ctx.core.emit['.setUTCSeconds']
 
   ctx.core.emit['.setUTCMilliseconds'] = (dateExpr, ms) =>
-    withDateSet(dateExpr, '__date_set_utc_milliseconds', [dateArg(ms, 0, true)], (_, [msec]) => [msec])
+    withDateSet(dateExpr, '__date_set_utc_milliseconds', [ms], (_, [msec]) => [msec])
   ctx.core.emit[`.${VAL.DATE}:setUTCMilliseconds`] = ctx.core.emit['.setUTCMilliseconds']
 
   // ── Stringification ───────────────────────────────────────────────────────
@@ -931,11 +952,11 @@ export default (ctx) => {
   }
   ctx.core.emit[`.${VAL.DATE}:toTimeString`] = ctx.core.emit['.toTimeString']
 
-  // Typed-key only: users legitimately define `toJSON` on plain objects, so the
-  // bare generic key stays free — only a *proven* Date routes here.
-  ctx.core.emit[`.${VAL.DATE}:toJSON`] = (dateExpr, ...ignored) => {
+  // (an object's own, which a program may write, is asked first: compile/emit/method-dispatch.js `forked`)
+  ctx.core.emit['.toJSON'] = (dateExpr, ...ignored) => {
     inc('__date_to_json')
     return withIgnoredDateArgs(dateExpr, ignored,
       d => typed(['call', '$__date_to_json', dateLoadIR(d)], 'f64'))
   }
+  ctx.core.emit[`.${VAL.DATE}:toJSON`] = ctx.core.emit['.toJSON']
 }

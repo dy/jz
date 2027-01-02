@@ -1147,7 +1147,8 @@ export default (ctx) => {
               ['i32.load', ['i32.add', ['local.get', `$${t}`], ['i32.const', 4]]],
               ['i32.load', ['i32.add', ['local.get', `$${t}`], ['i32.const', 8]]]]]], 'f64')
       }
-      if (ctor?.startsWith('new.') && TYPED_ELEM_CODE[ctor.slice(4)] != null) return typed(['f64.const', 0], 'f64')
+      if (ctor?.startsWith('new.') && TYPED_ELEM_CODE[ctor.slice(4)] != null)
+        return typed(typeof obj === 'string' ? ['f64.const', 0] : ['block', ['result', 'f64'], ['drop', asF64(emit(obj))], ['f64.const', 0]], 'f64')
     }
     return boffDyn(obj)
   })

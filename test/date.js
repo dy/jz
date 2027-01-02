@@ -503,6 +503,21 @@ test('Date UTC setters: evaluate receiver once and read slot after arguments', (
   is(mutated, [5, 45])
 })
 
+// ECMA-262 21.4.4.20 to 21.4.4.28: thisTimeValue is read ahead of the arguments' ToNumber, and a time that was NaN
+// stores nothing. V8 (Node 26) reads it after the year's ToNumber in setUTCFullYear; JavaScriptCore as written here.
+test('Date UTC setters: the time is read ahead of an argument\'s valueOf, which may set the same date', () => {
+  const calls = ['setUTCDate(o)', 'setUTCMonth(o)', 'setUTCMonth(1, o)', 'setUTCHours(o)', 'setUTCHours(1, o)', 'setUTCMinutes(o)', 'setUTCMinutes(1, 2, o)', 'setUTCSeconds(o)', 'setUTCMilliseconds(o)', 'setUTCFullYear(2001, 1, o)']
+  const src = (call) => `(t) => {
+    const d = new Date(t), o = { valueOf() { d.setTime(0); return 5 } }
+    const r = d.${call}
+    return [r, d.getTime()]
+  }`
+  batch(calls.map((call) => `export let f = ${src(call)}`)).forEach((f, i) => {
+    if (calls[i].startsWith('setUTCFullYear')) return is(f(1e12), Array(2).fill(Date.UTC(2001, 1, 5, 1, 46, 40)), calls[i])
+    for (const t of [1e12, NaN]) is(f(t), new Function(`return ${src(calls[i])}`)()(t), `${calls[i]} of ${t}`)
+  })
+})
+
 test('Date toISOString', () => {
   const [r0, r1] = runMany([
     'export let f = () => { let d = new Date(Date.UTC(2025, 0, 15, 10, 30, 45, 123)); return d.toISOString() }',
