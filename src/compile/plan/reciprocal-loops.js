@@ -38,7 +38,7 @@
 import { ctx } from '../../ctx.js'
 import { T, numberGuard, walkAst } from '../../ast.js'
 import { freshId } from '../../ir.js'
-import { normalizeLoop, closureMutatedVars, loopHazards } from '../loop-model.js'
+import { normalizeLoop, loopHazards } from '../loop-model.js'
 import { kernelLoop } from '../../growth.js'
 import { BARE, copyLoop, versionLoops } from './versions.js'
 
@@ -69,8 +69,7 @@ function reciprocals(stmt, at) {
   // (a loop that calls spends its passes in the callees: a kernel loop's alone is the divider's pace)
   if (!L || !kernelLoop(stmt)) return null
   // what the loop declares holds a value of one pass (or of the loop's own init)
-  const cm = at.memo ??= closureMutatedVars(at.frame)
-  const hz = loopHazards(cm, [';', L.body, L.cond ?? lit(0), ...(L.step ? [L.step] : []), ...(L.init ? [L.init] : [])])
+  const hz = loopHazards(at.assigned, [';', L.body, L.cond ?? lit(0), ...(L.step ? [L.step] : []), ...(L.init ? [L.init] : [])])
   const divisor = (n) => at.locals.has(n) && !at.inner.has(n) && !ctx.funcs.names.has(n) && !hz.mutated(n)
   const ws = []
   ownDivisions(L.body, divisor, (n) => { if (!ws.includes(n[2])) ws.push(n[2]) })

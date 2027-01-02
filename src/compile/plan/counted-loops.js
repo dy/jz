@@ -47,9 +47,8 @@ import { closureCensus } from '../loop-model.js'
 import { freshId } from '../../ir.js'
 import { includeModule } from '../../autoload.js'
 import { cloneWithSubst } from '../../type.js'
-import { optimizing, nodeSize } from './common.js'
-import { copyLoop, versionLoops } from './versions.js'
-import { SOURCE_FULL, kernelLoop } from '../../growth.js'
+import { optimizing, occursOutside } from './common.js'
+import { NEST, ONE, UNTRIED, copyLoop, versionLoops } from './versions.js'
 import { bindingNumbers } from '../../type/interval-proof.js'
 import { K, NUMBER, core, tagOf } from '../../summary/kind.js'
 import { NUMBER_ARITH, opsBut } from '../../evaluation-effects.js'
@@ -429,18 +428,18 @@ function reroll(stmts, k, q) {
   return null
 }
 
-function canonicalize(node, parent, idx, live, captured, view) {
+function canonicalize(node, { live, captured, view }) {
   const [, init, test, step, body] = node
-  if (!Array.isArray(init) || init[0] !== 'let' || init.length !== 2 || !Array.isArray(init[1]) || init[1][0] !== '=' || typeof init[1][1] !== 'string') return false
+  if (!Array.isArray(init) || init[0] !== 'let' || init.length !== 2 || !Array.isArray(init[1]) || init[1][0] !== '=' || typeof init[1][1] !== 'string') return null
   const i = init[1][1], start = init[1][2]
-  if (!Array.isArray(test) || (test[0] !== '<' && test[0] !== '<=') || test[1] !== i) return false
+  if (!Array.isArray(test) || (test[0] !== '<' && test[0] !== '<=') || test[1] !== i) return null
   const bound = test[2], incl = test[0] === '<='
   const s = stepOf(step, i)
-  if (s <= 0 || !pure(bound, view) || !pure(start, view) || mentions(bound, i) || captured.has(i)) return false
-  for (const name of namesOf(bound)) if (captured.has(name) || ctx.scope.globals.has(name) && !ctx.scope.constInts?.has(name)) return false
-  if (some(body, n => n[0] === '=>' || n[0] === 'break' || n[0] === 'continue' || n[0] === ':' || n[0] === 'label')) return false
-  if (writes(body, i)) return false
-  for (const name of namesOf(bound)) if (writes(body, name)) return false
+  if (s <= 0 || !pure(bound, view) || !pure(start, view) || mentions(bound, i) || captured.has(i)) return null
+  for (const name of namesOf(bound)) if (captured.has(name) || ctx.scope.globals.has(name) && !ctx.scope.constInts?.has(name)) return null
+  if (some(body, n => n[0] === '=>' || n[0] === 'break' || n[0] === 'continue' || n[0] === ':' || n[0] === 'label')) return null
+  if (writes(body, i)) return null
+  for (const name of namesOf(bound)) if (writes(body, name)) return null
 
   // cursors: one constant step, a statement of the body, no other write
   const stmts = stmtList(body) ?? [body]
@@ -457,11 +456,11 @@ function canonicalize(node, parent, idx, live, captured, view) {
     if (!rest.every(r => indexOnly(r, name))) continue
     cursors.push({ name, K, at })
   }
-  if (cursors.length === stmts.length) return false   // nothing but steps
+  if (cursors.length === stmts.length) return null   // nothing but steps
   const reads = [i, ...cursors.map(c => c.name)]
-  if (!some(body, n => n[0] === '[]' && n.length === 3 && reads.some(r => mentions(n[2], r)))) return false
+  if (!some(body, n => n[0] === '[]' && n.length === 3 && reads.some(r => mentions(n[2], r)))) return null
   const startAt = intOf(start)
-  if (Object.is(startAt, -0)) return false
+  if (Object.is(startAt, -0)) return null
   const computed = startAt == null
 
   // The body over the trip number `k`: the counter is `a + s·k`, a cursor `c + K·k`.
@@ -487,7 +486,7 @@ function canonicalize(node, parent, idx, live, captured, view) {
   // addresses, a start that is a value the integral copy's to test (plan/integral-loops.js).
   // Float cursors need this guarded rewrite before lane matching.
   // (a tally, `k++` that no index of the loop reads, is no such cursor)
-  if (!roll && (!computed || s === 1) && !cursors.some(c => stmts.some((st, at) => at !== c.at && mentions(st, c.name)))) return false
+  if (!roll && (!computed || s === 1) && !cursors.some(c => stmts.some((st, at) => at !== c.at && mentions(st, c.name)))) return null
   const own = false
 
   includeModule('math')
@@ -556,8 +555,7 @@ function canonicalize(node, parent, idx, live, captured, view) {
     ]
     out = [...pre, ['if', guard, ['{}', [';', ...fast]], ['{}', [';', asWritten]]]]
   }
-  parent[idx] = out.length === 1 ? out[0] : ['{}', [';', ...out]]
-  return true
+  return { stmts: out }
 }
 
 /** The integers `e` lies among whatever it reads, as their least and greatest, or null where it may be none: an
@@ -646,31 +644,30 @@ const noMinusZero = (e, numberOf) => typeof e === 'string' ? !!numberOf(e)?.nz
  * runs. Not under a test of inequality, which a start below its constant passes.
  */
 const WORD_MIN = -0x80000000, WORD_MAX = 0x7fffffff
-function wordStart(node, parent, idx, live, captured, view, numberOf) {
+function wordStart(node, at) {
+  const { live, captured, view } = at, numberOf = (name) => (at.memo ??= bindingNumbers(at.func)).get(name)
   const loop = node[0] === 'for', init = loop ? node[1] : null, step = loop ? node[3] : null, body = node[loop ? 4 : 2]
   // the loop's own counter, or one it found declared (`let i = n; for (; i >= 0; --i)`, as a countdown in a
   // `while`'s test is written out, src/normalize.js; `while (i >= 0) { …; i-- }`): its value as the loop begins
   // is the start
   const own = Array.isArray(init) && init[0] === 'let' && init.length === 2 && Array.isArray(init[1]) && init[1][0] === '=' && typeof init[1][1] === 'string'
-  // (a loop under its label stays the label's statement: a `continue` of the label names a loop)
-  if (!own && init != null || parent[0] === 'label') return false
+  if (!own && init != null) return null
   const t = downTest(node[loop ? 2 : 1])
-  if (!t) return false
+  if (!t) return null
   const { i, B, rel, stepped } = t, start = own ? init[1][2] : i
-  if (own ? init[1][1] !== i : ctx.scope.globals.has(i)) return false
+  if (own ? init[1][1] !== i : ctx.scope.globals.has(i)) return null
   // every write of the counter a step down by a constant: the test's own, the `for`'s step, or statements of a
   // `while`'s body
   let falls = stepped || step != null && stepOf(step, i) < 0 ? 1 : 0, other = step != null && (stepped || !falls)
   walkAst(body, { enter: n => { if (MUTATE_OPS.has(n[0]) && n[1] === i) { if (!stepped && !loop && stepOf(n, i) < 0) falls++; else other = true } } })
-  if (!falls || other || captured.has(i)) return false
-  if (some(body, n => n[0] === '=>')) return false
+  if (!falls || other || captured.has(i)) return null
   // (the counter an element's index: what an integer counter buys)
-  if (!some(body, n => n[0] === '[]' && n.length === 3 && mentions(n[2], i))) return false
+  if (!some(body, n => n[0] === '[]' && n.length === 3 && mentions(n[2], i))) return null
   // the least the counter is left at, as an offset from the bound: its last step passes a bound it may reach
   const K = intOf(B), under = rel === '>=' ? -1 : 0
   // (a bound that is a literal and no int32, `i >= 0.5`: a copy's test of it never holds, and the loop as written
   // keeps what its own ranges prove)
-  if (K == null && Array.isArray(B) && B[0] == null) return false
+  if (K == null && Array.isArray(B) && B[0] == null) return null
   // the first value the counter holds in a round: the start, a step below it where the test steps
   const first = (e) => stepped ? ['-', e, lit(1)] : e
   const hull = hullOf(first(start), numberOf, view), wordly = hull != null && hull[0] >= WORD_MIN && hull[1] <= WORD_MAX
@@ -683,16 +680,15 @@ function wordStart(node, parent, idx, live, captured, view, numberOf) {
   if (wordly && bWord && above && !stepped) {
     // words as written: the loop is its own copy, a `while` in the `for`'s form
     const list = stmtList(body)
-    if (!ends(list, i)) return false
-    parent[idx] = noted(node, ['for', null, node[1], list[list.length - 1], ['{}', [';', ...list.slice(0, -1)]]])
-    return true
+    if (!ends(list, i)) return null
+    return { stmts: [noted(node, ['for', null, node[1], list[list.length - 1], ['{}', [';', ...list.slice(0, -1)]]])] }
   }
   // the bound: a constant, or what the loop leaves alone (a local no closure names and nothing in the loop writes)
   const still = (n) => typeof n === 'string' ? n !== i && (ctx.scope.constInts?.has(n) || !ctx.scope.globals.has(n) && !captured.has(n) && !writes(node, n))
     : !Array.isArray(n) || n[0] == null || (n[0] === '.' ? still(n[1]) : n.every((x, j) => j === 0 || still(x)))
   // (an integral copy's words are named after the summary was taken: Numbers by the integers their bindings hold)
   const held = (name) => !!numberOf(name)?.int
-  if (!pure(start, view, held) || K == null && !(pure(B, view, held) && still(B))) return false
+  if (!pure(start, view, held) || K == null && !(pure(B, view, held) && still(B))) return null
   // (the loop's own first test for the guard: an integer start no minus zero, a bound that needs no test)
   const entered = !wordly && hull != null && hull[1] <= WORD_MAX && !t.met && above && (K != null || bWord && typeof B === 'string') && (stepped || noMinusZero(start, numberOf))
   const ahead = [], tests = []
@@ -726,8 +722,7 @@ function wordStart(node, parent, idx, live, captured, view, numberOf) {
   // (under its own first test the loop that fails it has run: a test that steps has stepped once)
   const arms = entered ? ['if', [rel, v, kb], ['{}', [';', ...run]], ...(stepped && lands ? [['{}', [';', ['=', i, v]]]] : [])]
     : tests.length ? ['if', tests.reduce((l, r) => ['&&', l, r]), ['{}', [';', ...run]], ['{}', [';', node]]] : ['{}', [';', ...run]]
-  parent[idx] = ahead.length ? ['{}', [';', ...ahead, arms]] : arms
-  return true
+  return { stmts: [...ahead, arms] }
 }
 
 /**
@@ -737,31 +732,30 @@ function wordStart(node, parent, idx, live, captured, view, numberOf) {
  * reads like any other. Not where the same test, on an arm that leaves,
  * already stands ahead of the loop: there it cannot hold.
  */
-function versionUnitStride(node, parent, idx, captured) {
+function unitStride(node, { parent, idx, captured }) {
+  if (node[0] !== 'for' || node.length !== 5) return null
   const body = node[4]
-  if (some(body, n => n[0] === '=>')) return false
   const names = new Set()
   const stmts = stmtList(body) ?? [body]
   for (let at = 0; at < stmts.length; at++) {
     const st = stmts[at], name = strideOf(st)
     if (name == null) continue
-    if (ctx.scope.globals.has(name) || ctx.scope.globals.has(st[1]) || captured.has(name) || captured.has(st[1]) || writes(node, name)) return false
+    if (ctx.scope.globals.has(name) || ctx.scope.globals.has(st[1]) || captured.has(name) || captured.has(st[1]) || writes(node, name)) return null
     // a cursor indexes an array; an accumulator stepped by a parameter (`acc = acc + p`) is none
     if (!stmts.some((r, j) => j !== at && some(r, n => n[0] === '[]' && n.length === 3 && mentions(n[2], st[1])))) continue
     if (!stmts.every((r, j) => j === at || indexOnly(r, st[1]))) continue
     names.add(name)
   }
-  if (!names.size) return false
+  if (!names.size) return null
   const key = [...names].sort().join()
-  if (Array.isArray(parent) && parent[0] === ';') for (let j = 1; j < idx; j++) {
+  if (parent[0] === ';') for (let j = 1; j < idx; j++) {
     const st = parent[j]
-    if (Array.isArray(st) && st[0] === 'if' && [...guarded(st[1]).entries()].filter(([, v]) => v === 1).map(([n]) => n).sort().join() === key && alwaysLeaves(st[2])) return false
+    if (Array.isArray(st) && st[0] === 'if' && [...guarded(st[1]).entries()].filter(([, v]) => v === 1).map(([n]) => n).sort().join() === key && alwaysLeaves(st[2])) return null
   }
   const consts = new Map([...names].map(n => [n, 1]))
   const unit = substitute(cloneNode(node), consts)
   const test = [...names].map(n => ['===', n, lit(1)]).reduce((l, r) => ['&&', l, r])
-  parent[idx] = ['if', test, ['{}', [';', unit]], ['{}', [';', node]]]
-  return true
+  return { arms: [[test, [unit]]] }
 }
 
 // ── one form for a loop that steps a name ───────────────────────────────────
@@ -940,6 +934,13 @@ export const settleLoopCounters = (ast) => {
   return changed
 }
 
+/** A counted loop in its forms: its test taken past a constant offset, its cursors read off its one counter. */
+const counted = (node, at) => {
+  if (node[0] !== 'for' || node.length !== 5) return null
+  const moved = offsetTest(node, at.func, () => at.memo ??= bindingNumbers(at.func), at.assigned)
+  return canonicalize(node, at) ?? (moved ? { stmts: [node] } : null)
+}
+
 export const canonicalizeCountedLoops = () => {
   const cfg = ctx.transform.optimize
   if (!cfg || !cfg.countedLoops) return false
@@ -948,48 +949,9 @@ export const canonicalizeCountedLoops = () => {
   // (relaxedFloat, README "Float sums in lanes"). Rolled at level 2, stdlib's ddot answered other
   // than JavaScript on any input but integers.
   sums = !!cfg.relaxedFloat && !!cfg.vectorizeLaneLocal && !cfg.noSimd
-  let changed = false
-  for (const func of ctx.funcs.list) {
-    if (func.raw || !func.body) continue
-    const census = closureCensus(frameNode(func)), captured = census.mentioned, guarded = new Set()
-    let protectedDepth = 0
-    const strided = []
-    walkAst(func.body, { enter: (node, parent, idx) => {
-      if (node[0] === '=>') return false
-      if (TRY.has(node[0])) protectedDepth++
-      if (node[0] === 'for' && node.length === 5 && parent) {
-        // An exception bypasses delayed cursor writeback; its handler must
-        // observe every update made before the throwing operation.
-        if (protectedDepth) guarded.add(node)
-        else strided.push([node, parent, idx])
-      }
-    }, exit: node => { if (TRY.has(node[0])) protectedDepth-- } })
-    // a version is a copy: past its growth budget a function versions its kernel loops alone (src/growth.js)
-    let size = nodeSize(func.body)
-    for (const [node, parent, idx] of strided) {
-      if (size > SOURCE_FULL && !kernelLoop(node)) continue
-      if (parent[idx] === node && versionUnitStride(node, parent, idx, captured)) { size += nodeSize(node); changed = true }
-    }
-    const loops = []
-    walkAst(func.body, { enter: (node, parent, idx) => {
-      if (node[0] === '=>') return false
-      if (guarded.has(node)) return false
-      if (node[0] === 'for' && node.length === 5 && parent) loops.push([node, parent, idx])
-    } })
-    let levels = null
-    const view = loops.length ? ctx.summary.at(func.sig) : null
-    for (const [node] of loops) if (offsetTest(node, func, () => levels ??= bindingNumbers(func), census.assigned)) changed = true
-    // innermost first: an outer loop is matched over its rewritten body
-    for (let n = loops.length - 1; n >= 0; n--) {
-      const [node, parent, idx] = loops[n]
-      if (parent[idx] !== node) continue
-      // a cursor lives on when anything outside the loop names it, or an enclosing loop runs the loop again
-      const nested = loops.some(([outer]) => outer !== node && some(outer, m => m === node))
-      const live = (name) => nested || occursOutside(func.body, node, name)
-      if (canonicalize(node, parent, idx, live, captured, view)) changed = true
-    }
-  }
-  return changed
+  // (an exception bypasses a cursor's delayed write, and its handler reads every update made ahead of the throw)
+  const strided = versionLoops(unitStride, Infinity, NEST | UNTRIED)
+  return versionLoops(counted, Infinity, UNTRIED) || strided
 }
 
 /** A jump out of a round of the loop with the body `n`: its own `break` or `continue`, or one to a label. */
@@ -1035,40 +997,45 @@ const wordStep = (s, name) => {
  * A Number of no known value (`loose`: a count of the module's, a parameter) is stepped once where a test past the loop
  * finds it an integer below 2^52, and as often as the loop went round where it is not, in a loop of its own.
  */
-function settleTally(node, parent, idx, counts, numberOf, view, loose) {
+function settleTally(node, at) {
+  if (node[0] === 'for' ? node.length !== 5 : node.length !== 3) return null
+  const { func, captured, view } = at, memo = at.memo ??= { counts: countsOf(func, captured, view), levels: null }
+  const counts = memo.counts, numberOf = (name) => (memo.levels ??= bindingNumbers(func)).get(name)
+  // (for the lanes the loop may take without it: its test and its loop are more text than its step)
+  const loose = (name) => !!ctx.transform.optimize?.vectorizeLaneLocal && !captured.has(name) && !ctx.scope.globals.has(name) && view?.kindOfExpr(name) === NUMBER
   const isFor = node[0] === 'for', init = isFor ? node[1] : null, test = node[isFor ? 2 : 1], body = node[isFor ? 4 : 2]
   const stmts = stmtList(body)
   const count = (s) => typeof s?.[1] === 'string' && (!!stepOf(s, s[1]) && (counts.has(s[1]) || loose(s[1])) || counts.get(s[1]) === true && !!wordStep(s, s[1]))
-  if (!stmts || !Array.isArray(test) || parent[0] !== ';' || !stmts.some(count) || jumps(body)) return false
+  if (!stmts || !Array.isArray(test) || !stmts.some(count) || jumps(body)) return null
   const steps = [...stmts, ...isFor && node[3] != null ? Array.isArray(node[3]) && node[3][0] === ',' ? node[3].slice(1) : [node[3]] : []]
   const near = (name) => { const r = numberOf(name); return !!r && r.whole && Math.max(Math.abs(r.lo), Math.abs(r.hi)) < 2 ** 52 }
   const once = (name) => { let k = 0; walkAst(node, { enter: n => { if (MUTATE_OPS.has(n[0]) && n[1] === name) k++ } }); return k === 1 }
   const own = isFor && init != null ? test[1] : steps.find(s => (stepOf(s, s?.[1]) || ((test[0] === '<' || test[0] === '<=') && test[1] === s?.[1] ? wordStep(s, s[1]) : 0)) === 1 && mentions(test, s[1]) && once(s[1]))?.[1]
-  if (typeof own !== 'string' || ctx.scope.globals.has(own)) return false
+  if (typeof own !== 'string' || ctx.scope.globals.has(own)) return null
   // the rounds: what the counter of a `while` moved by; a head's, its bound less its start
   let rounds, before = null, ends = false
   if (isFor && init != null) {
     const b = test[2], start = init[0] === 'let' && init.length === 2 && init[1]?.[1] === own ? init[1][2] : null
     // (a value the loop leaves alone; the start an integer: a literal, a name of one, or a word of such)
     const still = (e) => intOf(e) != null || typeof e === 'string' && !ctx.scope.globals.has(e) && !writes(node, e), from = Array.isArray(start) && start[0] === '|' && intOf(start[2]) === 0 ? start[1] : start
-    if (test[0] !== '<' && test[0] !== '<=' || !still(from) || intOf(from) == null && !near(from) || stepOf(node[3], own) !== 1 || writes(body, own) || !still(b)) return false
+    if (test[0] !== '<' && test[0] !== '<=' || !still(from) || intOf(from) == null && !near(from) || stepOf(node[3], own) !== 1 || writes(body, own) || !still(b)) return null
     const whole = intOf(b) != null || near(b), up = test[0] === '<'
-    if (!whole && view?.kindOfExpr(b) !== NUMBER) return false
+    if (!whole && view?.kindOfExpr(b) !== NUMBER) return null
     if (!whole) includeModule('math')
     ends = whole
     const last = whole ? b : callNode(up ? 'math.ceil' : 'math.floor', b), past = up ? last : ['+', last, lit(1)]
     rounds = () => ['?:', [test[0], cloneNode(start), cloneNode(b)], intOf(start) === 0 ? cloneNode(past) : ['-', cloneNode(past), cloneNode(start)], lit(0)]
   } else {
-    if (!near(own)) return false
+    if (!near(own)) return null
     const from = fresh('clf')
     before = ['let', ['=', from, own]]
     rounds = () => ['-', own, from]
   }
   const tallies = stmts.filter(s => count(s) && s[1] !== own && [test, node[isFor ? 3 : 1], ...stmts].every(n => n === s || !mentions(n, s[1])))
-  if (!tallies.length) return false
+  if (!tallies.length) return null
   node[isFor ? 4 : 2] = noted(body, [';', ...stmts.filter(s => !tallies.includes(s))])
   // (rounds that only counted, to a whole bound by a counter of the head's own: none is left to run)
-  parent.splice(idx, 1, ...before ? [before] : [], ...ends && tallies.length === stmts.length ? [] : [node], ...tallies.flatMap(s => {
+  return { stmts: [...before ? [before] : [], ...ends && tallies.length === stmts.length ? [] : [node], ...tallies.flatMap(s => {
     const name = s[1], K = stepOf(s, name)
     if (!K) return [['=', name, ['|', ['+', name, scale(wordStep(s, name), rounds())], lit(0)]]]
     if (counts.has(name)) return [['+=', name, scale(K, rounds())]]
@@ -1078,34 +1045,11 @@ function settleTally(node, parent, idx, counts, numberOf, view, loose) {
     includeModule('math')
     const whole = ['&&', ['&&', ['>', went, lit(0)], ['===', callNode('math.floor', name), name]], ['<', callNode('math.abs', name), lit(2 ** 52)]]
     return [['let', ['=', went, rounds()]], ['if', whole, ['+=', name, scale(K, went)], alone]]
-  }))
-  return true
+  })] }
 }
-/** Plan sweep, after the integral copies, whose counters are words: every tally past its loop (settleTally). */
-export const settleTallies = () => {
-  let changed = false
-  for (const func of ctx.funcs.list) {
-    if (func.raw || !func.body) continue
-    const loops = []
-    let guarded = 0
-    // (a loop a `try` guards may leave by a throw, its tallies read past it)
-    walkAst(func.body, { enter: (node, parent) => {
-      if (node[0] === '=>') return false
-      if (TRY.has(node[0])) guarded++
-      if (!guarded && !node.cold && (node[0] === 'for' && node.length === 5 || node[0] === 'while' && node.length === 3) && parent) loops.push([node, parent])
-    }, exit: node => { if (TRY.has(node[0])) guarded-- } })
-    if (!loops.length) continue
-    let counts = null, levels = null
-    const captured = closureCensus(frameNode(func)).mentioned, view = ctx.summary?.at(func.sig)
-    // (for the lanes the loop may take without it: its test and its loop are more text than its step)
-    const loose = (name) => !!ctx.transform.optimize?.vectorizeLaneLocal && !captured.has(name) && !ctx.scope.globals.has(name) && view?.kindOfExpr(name) === NUMBER
-    for (let n = loops.length - 1; n >= 0; n--) {
-      const [node, parent] = loops[n]
-      if (settleTally(node, parent, parent.indexOf(node), counts ??= countsOf(func, captured, view), (name) => (levels ??= bindingNumbers(func)).get(name), view, loose)) changed = true
-    }
-  }
-  return changed
-}
+/** Plan sweep, after the integral copies, whose counters are words: every tally past its loop (settleTally;
+ *  a loop a `try` guards may leave by a throw, its tallies read past it). */
+export const settleTallies = () => versionLoops(settleTally, Infinity, UNTRIED | ONE)
 
 /**
  * Plan sweep, after the integral copies: a copy from the start's word to the bound's for every loop that counts
@@ -1114,34 +1058,7 @@ export const settleTallies = () => {
  * here, a counter of it that starts one below the words takes its copy inside, and the loop left as written
  * beside such a copy (cold) runs where the words failed.
  */
-export const wordStarts = () => {
-  const cfg = ctx.transform.optimize
-  if (!cfg || !cfg.countedLoops) return false
-  let changed = false
-  for (const func of ctx.funcs.list) {
-    if (func.raw || !func.body) continue
-    const loops = []
-    let protectedDepth = 0
-    // (a loop a `try` guards is left: a throw from the copy would pass the counter's landing)
-    walkAst(func.body, { enter: (node, parent, idx) => {
-      if (node[0] === '=>') return false
-      if (TRY.has(node[0])) protectedDepth++
-      if (!protectedDepth && !node.cold && (node[0] === 'for' && node.length === 5 || node[0] === 'while' && node.length === 3) && parent) loops.push([node, parent, idx])
-    }, exit: node => { if (TRY.has(node[0])) protectedDepth-- } })
-    if (!loops.length) continue
-    const captured = closureCensus(frameNode(func)).mentioned, view = ctx.summary.at(func.sig)
-    let levels = null
-    // innermost first: an outer loop is copied with its inner loops as they stand
-    for (let n = loops.length - 1; n >= 0; n--) {
-      const [node, parent, idx] = loops[n]
-      if (parent[idx] !== node) continue
-      const nested = loops.some(([outer]) => outer !== node && some(outer, m => m === node))
-      const live = (name) => nested || occursOutside(func.body, node, name)
-      if (wordStart(node, parent, idx, live, captured, view, (name) => (levels ??= bindingNumbers(func)).get(name))) changed = true
-    }
-  }
-  return changed
-}
+export const wordStarts = () => !!ctx.transform.optimize?.countedLoops && versionLoops(wordStart, Infinity, UNTRIED)
 
 /**
  * `for (let i = a; i + c < n; i++)`, a an integer literal at least 0, c an
@@ -1206,30 +1123,4 @@ function offsetTest(node, func, levels, closureAssigned) {
   node[1] = noted(init, [...init, ['=', lim, ['-', cloneNode(n), cloneNode(c)]]])
   node[2] = noted(test, [test[0], i, lim])
   return true
-}
-
-/** `name` is read or stepped in `root` outside `loop` and the statements `between`; what a declaration or a plain
- *  write gives it is no read. */
-export function occursOutside(root, loop, name, between = []) {
-  let seen = 0
-  const visit = (n, declared) => {
-    if (n === loop || Array.isArray(n) && between.includes(n)) return
-    if (typeof n === 'string') { if (n === name && !declared) seen++; return }
-    if (!Array.isArray(n) || n[0] == null || n[0] === 'str') return
-    if (n[0] === '.') { visit(n[1], false); return }
-    if (n[0] === 'let' || n[0] === 'const') {
-      for (let j = 1; j < n.length; j++) {
-        const d = n[j]
-        if (typeof d === 'string') continue
-        if (Array.isArray(d) && d[0] === '=' && typeof d[1] === 'string') visit(d[2], false)
-        else visit(d, false)
-      }
-      return
-    }
-    // the value a plain write stores is no read of the name it writes
-    if (n[0] === '=' && n[1] === name) { visit(n[2], false); return }
-    for (let j = 1; j < n.length; j++) visit(n[j], false)
-  }
-  visit(root, false)
-  return seen > 0
 }

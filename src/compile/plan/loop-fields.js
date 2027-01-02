@@ -81,17 +81,16 @@
  * @module compile/plan/loop-fields
  */
 import { ctx } from '../../ctx.js'
-import { MUTATE_OPS, T, isBlockBody, isReassigned, some, someDeep, walkAst } from '../../ast.js'
+import { MUTATE_OPS, T, isReassigned, some, someDeep } from '../../ast.js'
 import { frameRoots } from '../../function.js'
 import { freshId } from '../../ir.js'
 import { K, core, tagOf, paramOf, isNullable, hasTag } from '../../summary/kind.js'
 import { viewThrough } from '../../summary/query.js'
 import { TYPED_ELEM_VIEW_FLAG, TYPED_ELEM_ANY_VIEW_FLAG } from '../../../layout.js'
-import { invalidateBodies } from '../analyze.js'
 import { plainMember } from '../../member-uses.js'
 import { pureMath, runsImplicitly } from '../../evaluation-effects.js'
-import { invalidateProgramFactsCache } from '../program-facts.js'
 import { LOOP_OPS, collectBindings, nodeSize } from './common.js'
+import { NEST, coldLoops, versionLoops } from './versions.js'
 import { fitting } from '../fp-registers.js'
 import { cloneWithSubst, smallConstForTripCount, containsNestedClosure, containsDeclOf } from '../../type.js'
 
@@ -99,21 +98,6 @@ import { cloneWithSubst, smallConstForTripCount, containsNestedClosure, contains
 const MAX_SIZE = 800
 const ELEMENT_KINDS = new Set([K.ARRAY, K.TYPED])
 const BARRIERS = new Set(['=>', 'yield', 'await', 'delete', 'new', 'label', 'throw', 'try', 'return', 'in', 'bigint', 'for-in', 'for-of'])
-
-/** Replace every statement of `node` in a statement's place with what `f` returns, if anything. */
-const statements = (node, f) => {
-  if (!Array.isArray(node) || node[0] === '=>') return
-  const op = node[0]
-  const at = op === ';' ? node.map((_, i) => i).slice(1) : op === '{}' && isBlockBody(node) ? [1]
-    : op === 'if' ? [2, 3] : op === 'while' ? [2] : op === 'for' ? [node.length - 1] : []
-  for (const i of at) {
-    if (!Array.isArray(node[i])) continue
-    const r = f(node[i])
-    if (r) node[i] = r
-    else statements(node[i], f)
-  }
-  if (!at.length) for (let i = 1; i < node.length; i++) statements(node[i], f)
-}
 
 const isName = (n) => typeof n === 'string'
 const isField = (n) => Array.isArray(n) && n[0] === '.' && typeof n[2] === 'string'
@@ -554,62 +538,53 @@ export const loopFieldCandidates = () => ctx.transform.optimize?.promoteLoopFiel
   some(f.body, n => LOOP_OPS.has(n[0]) && !some(n, m => m !== n && LOOP_OPS.has(m[0])) &&
     some(n, m => MUTATE_OPS.has(m[0]) && (isField(m[1]) || Array.isArray(m[1]) && m[1][0] === '[]' && slotIndex(m[1][2]) != null))))
 
-export const promoteLoopFields = (ast) => {
-  if (ctx.transform.optimize?.promoteLoopFields === false) return false
-  const unrolling = ctx.transform.optimize?.smallConstForUnroll !== false
-  let changed = false, memo
-  const shared = () => memo ??= sharesMemory(ast)
-  for (const func of ctx.funcs.list) {
-    if (!func.body || func.raw) continue
-    const view = ctx.summary?.at(func.sig)
-    if (!view) continue
-    let rewrote = false, counts = null
-    statements(func.body, (st) => {
-      if (!LOOP_OPS.has(st[0]) || nodeSize(st) > MAX_SIZE) return
-      // a loop running small loops: those written out, where that lets the loop hold its state
-      let loop = st, at = view
-      if (some(st, n => n !== st && LOOP_OPS.has(n[0]))) {
-        const u = unrolling ? unrollInner(st, counts ??= countsOf(func.body, view)) : null
-        if (!u) return
-        loop = u.loop; at = viewThrough(view, e => uncopied(e, u.back))
-      }
-      const plan = planLoop(loop, at, shared)
-      if (!plan) return
-      // a record the loop reads through a field or an element: read into `probe` where the
-      // guard finds it present (an object or an array: present exactly where truthy, which
-      // the arm then knows), and named in the copy by a `local` that is never missing
-      const records = new Map(plan.chains.map(r => { const name = `${r.base}${T}${r.field ?? r.index}`; return [r.key, { ...r, probe: name + freshId(ctx), local: name + freshId(ctx) }] }))
-      const recv = (r) => r.expr ? records.get(r.key).local : r.key
-      const src = (e) => e.chain ? records.get(e.chain.key).local : e.recv
-      const probe = (e) => e.chain ? records.get(e.chain.key).probe : e.recv
-      const locals = new Map(plan.held.map(f => [f.recv.key + '|' + f.p, `${recv(f.recv)}${T}${f.p}${freshId(ctx)}`]))
-      for (const e of plan.elems) for (const k of e.indices) locals.set(e.recv + '[' + k, `${src(e)}${T}${k}${freshId(ctx)}`)
-      // a field the copy finds present, read into a probe of its own by the guard
-      const presentOf = new Map(plan.held.filter(f => f.present).map(f => [f, `${recv(f.recv)}${T}${f.p}${freshId(ctx)}`]))
-      const decls = [...plan.held.map(f => ['=', locals.get(f.recv.key + '|' + f.p), presentOf.has(f) ? ['u+', presentOf.get(f)] : ['.', recv(f.recv), f.p]]),
-        ...plan.elems.flatMap(e => e.indices.map(k => ['=', locals.get(e.recv + '[' + k), ['[]', src(e), [null, k]]]))]
-      const back = [...plan.held.filter(f => f.written).map(f => ['=', ['.', recv(f.recv), f.p], locals.get(f.recv.key + '|' + f.p)]),
-        ...plan.elems.flatMap(e => [...e.written].map(k => ['=', ['[]', src(e), [null, k]], locals.get(e.recv + '[' + k)]))]
-      const own = records.size ? [['const', ...[...records.values()].map(r => ['=', r.local, r.probe])]] : []
-      const copy = ['{}', [';', ...own, ['let', ...decls], substitute(loop, plan, locals, records), ...back]]
-      rewrote = true
-      // the bases present, the records read, the typed arrays long enough, the arrays of a cell
-      // distinct, and so the objects a stored field name of which several hold
-      const pairs = (g, at) => g.flatMap((a, i) => g.slice(i + 1).map(b => ['!==', at(a), at(b)]))
-      const tests = [...plan.bases.map(r => ['!=', r, [null, null]]),
-        ...[...records.values()].map(r => ['=', r.probe, r.expr]),
-        ...plan.elems.filter(e => e.typed).map(e => ['>', ['.', e.recv, 'length'], [null, e.max]]),
-        ...plan.distinct.flatMap(g => pairs(g, probe)),
-        ...plan.objects.flatMap(g => pairs(g, key => records.get(key)?.probe ?? key)),
-        ...[...presentOf].map(([f, name]) => ['!=', ['=', name, ['.', records.get(f.recv.key)?.probe ?? f.recv.key, f.p]], [null, null]])]
-      const probes = [...[...records.values()].map(r => r.probe), ...presentOf.values()]
-      const head = probes.length ? [['let', ...probes]] : []
-      if (!tests.length) return copy
-      // (the loop as written runs where the guard fails: cold, with every loop in it, as a version's twin is)
-      walkAst(st, { enter: (n) => { if (n[0] === '=>') return false; if (n[0] === 'for' || n[0] === 'while') { n.cold = true; const b = n[n.length - 1]; if (Array.isArray(b)) b.cold = true } } })
-      return ['{}', [';', ...head, ['if', tests.reduce((a, b) => ['&&', a, b]), copy, ['{}', [';', st]]]]]
-    })
-    if (rewrote) { invalidateProgramFactsCache(func.body); invalidateBodies([func.body]); changed = true }
+/** A copy of the loop whose fields live in locals (plan/versions.js); `shared` tells whether the program makes a typed array over memory another holds. */
+const promote = (st, at, shared) => {
+  if (!at.view) return null
+  // a loop running small loops: those written out, where that lets the loop hold its state
+  let loop = st, view = at.view
+  if (some(st, n => n !== st && LOOP_OPS.has(n[0]))) {
+    const u = ctx.transform.optimize?.smallConstForUnroll === false ? null : unrollInner(st, at.memo ??= countsOf(at.body, view))
+    if (!u) return null
+    loop = u.loop; view = viewThrough(view, e => uncopied(e, u.back))
   }
-  return changed
+  const plan = planLoop(loop, view, shared)
+  if (!plan) return null
+  // a record the loop reads through a field or an element: read into `probe` where the
+  // guard finds it present (an object or an array: present exactly where truthy, which
+  // the arm then knows), and named in the copy by a `local` that is never missing
+  const records = new Map(plan.chains.map(r => { const name = `${r.base}${T}${r.field ?? r.index}`; return [r.key, { ...r, probe: name + freshId(ctx), local: name + freshId(ctx) }] }))
+  const recv = (r) => r.expr ? records.get(r.key).local : r.key
+  const src = (e) => e.chain ? records.get(e.chain.key).local : e.recv
+  const probe = (e) => e.chain ? records.get(e.chain.key).probe : e.recv
+  const locals = new Map(plan.held.map(f => [f.recv.key + '|' + f.p, `${recv(f.recv)}${T}${f.p}${freshId(ctx)}`]))
+  for (const e of plan.elems) for (const k of e.indices) locals.set(e.recv + '[' + k, `${src(e)}${T}${k}${freshId(ctx)}`)
+  // a field the copy finds present, read into a probe of its own by the guard
+  const presentOf = new Map(plan.held.filter(f => f.present).map(f => [f, `${recv(f.recv)}${T}${f.p}${freshId(ctx)}`]))
+  const decls = [...plan.held.map(f => ['=', locals.get(f.recv.key + '|' + f.p), presentOf.has(f) ? ['u+', presentOf.get(f)] : ['.', recv(f.recv), f.p]]),
+    ...plan.elems.flatMap(e => e.indices.map(k => ['=', locals.get(e.recv + '[' + k), ['[]', src(e), [null, k]]]))]
+  const back = [...plan.held.filter(f => f.written).map(f => ['=', ['.', recv(f.recv), f.p], locals.get(f.recv.key + '|' + f.p)]),
+    ...plan.elems.flatMap(e => [...e.written].map(k => ['=', ['[]', src(e), [null, k]], locals.get(e.recv + '[' + k)]))]
+  const own = records.size ? [['const', ...[...records.values()].map(r => ['=', r.local, r.probe])]] : []
+  const copy = [...own, ['let', ...decls], substitute(loop, plan, locals, records), ...back]
+  // the bases present, the records read, the typed arrays long enough, the arrays of a cell
+  // distinct, and so the objects a stored field name of which several hold
+  const pairs = (g, by) => g.flatMap((a, i) => g.slice(i + 1).map(b => ['!==', by(a), by(b)]))
+  const tests = [...plan.bases.map(r => ['!=', r, [null, null]]),
+    ...[...records.values()].map(r => ['=', r.probe, r.expr]),
+    ...plan.elems.filter(e => e.typed).map(e => ['>', ['.', e.recv, 'length'], [null, e.max]]),
+    ...plan.distinct.flatMap(g => pairs(g, probe)),
+    ...plan.objects.flatMap(g => pairs(g, key => records.get(key)?.probe ?? key)),
+    ...[...presentOf].map(([f, name]) => ['!=', ['=', name, ['.', records.get(f.recv.key)?.probe ?? f.recv.key, f.p]], [null, null]])]
+  if (!tests.length) return { arms: [[null, copy]] }
+  const probes = [...[...records.values()].map(r => r.probe), ...presentOf.values()]
+  // (the loop as written runs where the guard fails, throwing where it did)
+  coldLoops(st)
+  return { before: probes.length ? [['let', ...probes]] : null, arms: [[tests.reduce((a, b) => ['&&', a, b]), copy]] }
+}
+
+export const promoteLoopFields = (ast) => {
+  let memo
+  const shared = () => memo ??= sharesMemory(ast)
+  return ctx.transform.optimize?.promoteLoopFields !== false && versionLoops((loop, at) => promote(loop, at, shared), MAX_SIZE, NEST)
 }
