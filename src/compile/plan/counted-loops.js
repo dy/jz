@@ -184,7 +184,7 @@ const walkTest = (test, body) => {
 
 const NONE = -Infinity
 // (a statement whose `break` is its own; a `continue` in a switch is the loop's)
-const NESTS = new Set(['for', 'while', 'do', 'for-in', 'for-of', 'switch'])
+const AROUND = new Set(['for', 'while', 'do', 'for-in', 'for-of']), NESTS = new Set([...AROUND, 'switch'])
 /**
  * The most steps of `x` a round of a loop takes through `n`, `at` the steps before it: [on a path that
  * falls through `n`, on one that leaves the round there (`continue`, `break`, `return`, `throw`)], NONE
@@ -971,20 +971,21 @@ export const canonicalizeCountedLoops = () => {
       if (parent[idx] === node && versionUnitStride(node, parent, idx, captured)) { size += nodeSize(node); changed = true }
     }
     const loops = []
+    let around = 0   // (the loops round a node, of every kind: each runs the loop in it again)
     walkAst(func.body, { enter: (node, parent, idx) => {
       if (node[0] === '=>') return false
       if (guarded.has(node)) return false
-      if (node[0] === 'for' && node.length === 5 && parent) loops.push([node, parent, idx])
-    } })
+      if (node[0] === 'for' && node.length === 5 && parent) loops.push([node, parent, idx, around > 0])
+      if (AROUND.has(node[0])) around++
+    }, exit: node => { if (AROUND.has(node[0])) around-- } })
     let levels = null
     const view = loops.length ? ctx.summary.at(func.sig) : null
     for (const [node] of loops) if (offsetTest(node, func, () => levels ??= bindingNumbers(func), census.assigned)) changed = true
     // innermost first: an outer loop is matched over its rewritten body
     for (let n = loops.length - 1; n >= 0; n--) {
-      const [node, parent, idx] = loops[n]
+      const [node, parent, idx, nested] = loops[n]
       if (parent[idx] !== node) continue
       // a cursor lives on when anything outside the loop names it, or an enclosing loop runs the loop again
-      const nested = loops.some(([outer]) => outer !== node && some(outer, m => m === node))
       const live = (name) => nested || occursOutside(func.body, node, name)
       if (canonicalize(node, parent, idx, live, captured, view)) changed = true
     }
@@ -1121,21 +1122,21 @@ export const wordStarts = () => {
   for (const func of ctx.funcs.list) {
     if (func.raw || !func.body) continue
     const loops = []
-    let protectedDepth = 0
+    let protectedDepth = 0, around = 0
     // (a loop a `try` guards is left: a throw from the copy would pass the counter's landing)
     walkAst(func.body, { enter: (node, parent, idx) => {
       if (node[0] === '=>') return false
       if (TRY.has(node[0])) protectedDepth++
-      if (!protectedDepth && !node.cold && (node[0] === 'for' && node.length === 5 || node[0] === 'while' && node.length === 3) && parent) loops.push([node, parent, idx])
-    }, exit: node => { if (TRY.has(node[0])) protectedDepth-- } })
+      if (!protectedDepth && !node.cold && (node[0] === 'for' && node.length === 5 || node[0] === 'while' && node.length === 3) && parent) loops.push([node, parent, idx, around > 0])
+      if (AROUND.has(node[0])) around++
+    }, exit: node => { if (TRY.has(node[0])) protectedDepth--; if (AROUND.has(node[0])) around-- } })
     if (!loops.length) continue
     const captured = closureCensus(frameNode(func)).mentioned, view = ctx.summary.at(func.sig)
     let levels = null
     // innermost first: an outer loop is copied with its inner loops as they stand
     for (let n = loops.length - 1; n >= 0; n--) {
-      const [node, parent, idx] = loops[n]
+      const [node, parent, idx, nested] = loops[n]
       if (parent[idx] !== node) continue
-      const nested = loops.some(([outer]) => outer !== node && some(outer, m => m === node))
       const live = (name) => nested || occursOutside(func.body, node, name)
       if (wordStart(node, parent, idx, live, captured, view, (name) => (levels ??= bindingNumbers(func)).get(name))) changed = true
     }
