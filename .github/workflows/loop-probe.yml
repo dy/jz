@@ -1,25 +1,20 @@
 name: loop-probe
-# Small loops timed under two builds of the compiler on CI's processors (scripts/loop-probe.mjs, the sets under
-# bench/_loops): this branch against `base`. Run by hand on any branch, and on every push of a branch named
-# probe/loops/…, against main.
+# The bench corpus (corpus-cases.txt, put there by the probe) hashed in the trees of several commits: never for main.
 on:
   workflow_dispatch:
     inputs:
-      base:
-        description: the commit or branch to time against
-        default: origin/main
-      sets:
-        description: the sets under bench/_loops, comma separated, or all
-        default: all
-      rounds:
-        description: rounds of the two builds in turn
-        default: '5'
-  push:
-    branches: ['probe/loops/**']
+      base: { description: 'the commits, full shas separated by commas', default: '' }
+      sets: { description: 'the cases, separated by commas (all when empty)', default: '' }
+      rounds: { description: unused, default: '' }
 jobs:
-  probe:
+  corpus:
+    name: corpus ${{ matrix.arc }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        arc: [0, 1, 2, 3, 4, 5, 6, 7]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -29,14 +24,26 @@ jobs:
           node-version: 26
       - run: npm ci --ignore-scripts
       - run: npm rebuild esbuild
-      - name: the base's tree beside this one, over the same dependencies
+      - run: |
+          curl -fsSL -o "$RUNNER_TEMP/wabt.tar.gz" https://github.com/WebAssembly/wabt/releases/download/1.0.41/wabt-1.0.41-linux-x64.tar.gz
+          tar xzf "$RUNNER_TEMP/wabt.tar.gz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/wabt-1.0.41/bin" >> "$GITHUB_PATH"
+      - name: hash
+        env:
+          BASE: ${{ inputs.base }}
+          ONLY: ${{ inputs.sets }}
+          ARC: ${{ matrix.arc }}
+          JZ_DBG_SLOTOF: '1'
         run: |
-          git worktree add ../base "${{ inputs.base || 'origin/main' }}"
-          ln -s "$PWD/node_modules" ../base/node_modules
-      - name: time the loops
-        run: node scripts/loop-probe.mjs --base=../base --sets=${{ inputs.sets || 'all' }} --rounds=${{ inputs.rounds || '5' }} | tee loop-probe.txt
+          mkdir -p corpus-out; out="$PWD/corpus-out"; root="$PWD"; i=0
+          cases=$( { [ -n "$ONLY" ] && tr ',' '\n' <<< "$ONLY" || cat corpus-cases.txt; } | awk -v a="$ARC" '(NR - 1) % 8 == a')
+          for c in ${BASE//,/ }; do
+            t="$RUNNER_TEMP/t$i"; git worktree add -q --detach "$t" "$c"; cp -r node_modules "$t/node_modules"
+            [ -z "$cases" ] || (cd "$t" && printf '%s\n' $cases | xargs -P 4 -n 1 node scripts/bench-bytes.mjs --hash "$t" > "$out/$i-$ARC.txt" 2> "$out/$i-$ARC.err") || true
+            i=$((i+1))
+          done
       - uses: actions/upload-artifact@v4
         with:
-          name: loop-probe
-          path: loop-probe.txt
-          retention-days: 14
+          name: corpus-${{ matrix.arc }}
+          path: corpus-out
+          retention-days: 5
