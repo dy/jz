@@ -20,6 +20,7 @@
 - A function's own property is read where an object literal holds the same names (`F.kind … F.size` in one branch): the compiler stopped at "'F' is not in scope".
 - `const q = h` of a captured variable that holds a comparison's answer was always false without optimization.
 - A text read past the end of its array orders with nothing (`undefined < "2"` was true), and `text.split(undefined)` of one leaves the text whole: it was split into its characters.
+- `"a-b".split(by)`, `replace`, `replaceAll`, `match` and `search` of a text written in place, by a value that is a pattern or a text by the run: the pattern was taken for a text.
 - `A[o++]` of a typed array under a variable of the module that holds a fraction is undefined: it read the element of the whole number below.
 - A copy of a parameter a guard proves a BigInt (`if (typeof v !== 'bigint') throw …; let b = v; return b * b`) is its value: the address of its box was read as the BigInt.
 - `x.m.apply(x, list)` calls a builtin's method; it threw.

@@ -1827,4 +1827,12 @@ test('strings: a text that may be missing orders with none', () => alike([
 test('strings: a separator that may be missing splits nothing where it is', () => alike([
   ['a separator past the end', 'const X = ["", "b"]\nexport const f = (c) => "atrueb1c0d".split(X[c & 7]).join("|")', 7],
   ['a separator that is there', 'const X = ["", "b"]\nexport const f = (c) => "atrueb1c0d".split(X[c & 7]).join("|")', 1],
+  ['a parameter', 'const g = (s, by) => s.split(by).join("|")\nexport const f = (b) => [g("abc", b), g("abc"), g("a1c", 1), g("atruec", true), g("anullc", null)].join()', 'b'],
+], levels(0, 1, 2, true, 3, 'size', 'speed')))
+
+// A text written in place, split by or searched for what only the run tells, is read there, no name.
+test('strings: split, replaced and searched by what only the run tells', () => alike([
+  ['a truth value or a number', 'export const f = (c) => { const m = c > 5 ? true : c; return "atrueb1c0d".split(m).join("|") }', 8],
+  ['a pattern or a text', 'export const f = (c) => { const m = c > 5 ? /b/ : "b"; return "abc".split(m).join("|") + "abc".replace(m, "-") + "abcb".replaceAll(c > 5 ? /b/g : "b", "-") + "abc".search(m) }', 8],
+  ['replaced', 'export const f = (c) => { const m = c > 5 ? true : c; return "atrueb1".replace(m, m) + "atrueb1".replaceAll(m, "-") + "true1".indexOf(m) + "true1".includes(m) }', 8],
 ], levels(0, 1, 2, true, 3, 'size', 'speed')))

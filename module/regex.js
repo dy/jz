@@ -1538,11 +1538,11 @@ export default (ctx) => {
       view?.alias(name, node)
       return name
     }
-    const [s, re, ...args] = [str, search, ...rest].map(keep)
+    const [s, re, ...args] = [str, search, ...rest].map(keep), bits = (kept) => Array.isArray(kept) ? asI64(emit(kept)) : textOf(kept)
     try {
       return typed(['block', ['result', 'f64'], ...named.map(([, hold]) => hold),
-        ['if', ['result', 'f64'], ['call', '$__is_regexp', textOf(re)],
-          ['then', asF64(over(textOf(s), textOf(re), ...args))],
+        ['if', ['result', 'f64'], ['call', '$__is_regexp', bits(re)],
+          ['then', asF64(over(bits(s), bits(re), ...args))],
           ['else', asF64(text(s, re, ...args))]]], 'f64')
     } finally { for (const [name] of named) view?.unalias(name) }
   }
