@@ -45,7 +45,7 @@ import { definitelyAssigned } from '../../summary/definite.js'
 import { ctorFromElemAux, typedElemAux } from '../../../layout.js'
 import {
   findMutations, collectI32SafeIndexVars, collectF64StridedIndexVars, collectCellSums, collectBareEscapes, narrowUint32, narrowWordLocals,
-  scanObjectArrayFacts, isFreshArrayCtor, stampLoopCounterRanges, stampCountdowns,
+  scanObjectArrayFacts, isFreshArrayCtor,
   scanBindingUses, hasSingleInitializer, isWritten, USE, BINDING_USE_DECLS, BINDING_USE_INIT, BINDING_USE_USES, BINDING_USE_KIND, BINDING_USE_STORE, BINDING_USE_OP, BINDING_USE_MISS,
   invalidateBindingUsesCache, resetMutationNamesCache,
 } from '../analyze-scans.js'
@@ -216,8 +216,6 @@ function settleStorage(body, locals, typedReads, valTypes, typedLens) {
   // local) has its hull once the declarations it reads have theirs; every
   // other local's numbers over its lifetime are the proof's (before widening:
   // an observed local needs its complete hull, not just its init)
-  stampLoopCounterRanges(body)
-  stampCountdowns(body)
   publishBindingHulls(hulls, locals)
   if (hulls && typedReads.some(r => !readPresent.has(r) && !missBlind.has(r))) publishMissable(body, hulls, lens)
   const [unsignedLocals, wordLocals] = finalizeLocals(body, locals, valTypes, readPresent, hulls, missBlind)
@@ -633,7 +631,6 @@ function computeBodyFacts(body, bodyFacts, elemOrigin, storage) {
   // resolve chains (`const a = new TypedArr(); const b = a[0]` → b: NUMBER)
   // and shorthand-bound `{a}` props see a's type. Restored after walk completes.
   let unsignedLocals = EMPTY_BODY_FACT_SET, wordLocals = EMPTY_BODY_FACT_SET, readPresent = EMPTY_BODY_FACT_SET, storagePending = null
-  stampLoopCounterRanges(body)
   withValueOverlay(valTypes, () =>
     withTypedElemOverlay(typedElems, () => {
     walk(body)

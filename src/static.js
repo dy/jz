@@ -6,7 +6,7 @@
  *
  * @module static
  */
-import { I32_MIN, I32_MAX, RELATIONAL_OPS, commaList, isBrand, isReassigned, nodeKey, hasOwnContinue, some } from './ast.js'
+import { I32_MIN, I32_MAX, RELATIONAL_OPS, commaList, isBrand, isReassigned, nodeKey } from './ast.js'
 import { ctx } from './ctx.js'
 import { keptLen, repOf, VAL } from './reps.js'
 import { STRING, K, tagOf, paramOf, typedAux, UNKNOWN, ARRAY_LENGTH_TOP, STRING_LENGTH_TOP, typedLengthTop } from './summary/kind.js'
@@ -316,57 +316,11 @@ const moduleLeaf = (e) => nrPoint(typeof e === 'string' ? ctx.scope.constInts?.g
  *  the module's constants alone, or null. */
 export const typedValueExprRange = (e) => { const r = exprNums(e, moduleLeaf); return r?.nz ? nrSpan(r) : null }
 
-// Loop-counter RANGE-PROOF lever (audit-#8 P1-2 follow-up to 3b50d504/16f2d7c8):
-// a bare counted loop `for (let i = C; i < B; i++)` proves nothing about `i` to
-// opBound/intExprRange today — `i` is written by the step, so it never qualifies
-// for the decl-range stamp analyze.js gives a never-reassigned local (its own
-// "closed integer hull for never-reassigned decls" comment, src/compile/
-// analyze.js). Without a range, `i*K`/`i+j`/`B-i` shapes fall through
-// addFitsI32/mulFitsI32's magnitude-blind default (opBound's unproven ceiling,
-// 2^31 — ONE more than 0x7fffffff, so it fails by construction) all the way to
-// the f64 round-trip, which cascades into the vectorizer pattern-matchers
-// (they match the raw i32.add/i32.mul shapes) declining.
-//
-// Lives here (not emit.js) since forCounterRange has exactly ONE dependency —
-// intExprRange/constIntExpr, both already leaf-level in this file — and BOTH
-// an emit-time consumer (emit.js's ctx.func.refinements channel) and an
-// ANALYZE-TIME consumer (analyze-scans.js's stampLoopCounterRanges, through
-// forCounterBounds) need the identical proof: the whole point of "the
-// canonical range evaluator... shared" (intExprRange's own doc, above).
-//
-// Returns a real, closed [lo, hi] hull for `name` — sound for the ENTIRE body
-// of exactly this loop, nothing more — or null. Two independent proof
-// obligations, both required:
-//   1. `init` is a decl/assign of `name` to an expression intExprRange can hull
-//      (a literal is itself; a name chains through its own already-proven
-//      decl-range/refinement — same resolver every other intExprRange consumer
-//      shares, so composition is free).
-//   2. `cond` is `name < B` / `name <= B` and intExprRange(B) hulls too — a
-//      const bound is itself; a typed-array `.length`/module-const bound
-//      chains the same way; an unbounded dynamic bound (a raw param, an
-//      unproven global) returns null here and admits NOTHING — no heuristic
-//      fallback, matching the "the range proof must be REAL" floor.
-// `step` must be a KNOWN, monotone integer constant in the SAME direction as
-// the guard: increasing (`i++`, `i += K`, `i = i + K`, guard `i < B`/`i <=
-// B`) OR, symmetrically, decreasing (`i--`, `i -= K`, `i = i - K`, guard `i >
-// B`/`i >= B` — sort's heap-extract `for (end = n-1; end > 0; end--)`):
-// monotone motion is what makes the guard's tightened bound a true ceiling
-// (increasing) or floor (decreasing) and the init a true floor/ceiling on the
-// OTHER side; an unknown/non-self/direction-mismatched step proves nothing
-// (and is rejected). Reassignment elsewhere in the body (a closure capture, a
-// mid-body write) is NOT checked here — withRefinements (flow-types.js), the
-// sole caller, already refuses to install a refinement for any name
-// isReassigned finds written in that exact body.
-//
 // `expr ≡ name + K` for a compile-time integer K (K may be negative) — the
 // constant SHIFT a guard comparand can carry without changing which name the
 // comparison is really about. `name` itself is K=0. `K - name` is EXCLUDED:
 // that's `-name + K`, a sign-flipped (decreasing-into-K) relationship, never
-// a same-direction rewrite of `name`'s own motion — same exclusion
-// forCounterRange's own step-matcher already applies below. Lets a SHIFTED
-// guard (`i + 3 <= n`, base64's `encode`/`decode` shape — INDUCTION-VARIABLE
-// FACT project, see .work/archive/todo.md) reuse the identical lo/hi arithmetic as a
-// bare-name guard, just against a bound pre-shifted by `-K`.
+// a same-direction rewrite of `name`'s own motion.
 export function nameShift(expr, name) {
   if (expr === name) return 0
   if (!Array.isArray(expr) || expr.length !== 3) return null
@@ -379,13 +333,7 @@ export function nameShift(expr, name) {
   return null
 }
 
-// Which name does a relational guard's LHS actually compare — bare, or
-// shifted by a compile-time constant (nameShift's own shapes)? Both
-// forCounterRange callers need this BEFORE they can even name which
-// counter to ask forCounterRange to prove a hull for — `cond[1]` alone
-// (the old, pre-shift assumption both call sites made) is only ever a bare
-// name for an UNSHIFTED guard; a shifted one (`i + 3 <= n`) has an
-// expression there instead.
+// The name a relational guard's left side compares, bare or shifted by a constant (nameShift), or null.
 export function guardCounterName(cond) {
   if (!Array.isArray(cond) || !RELATIONAL_OPS.has(cond[0])) return null
   const lhs = cond[1]
@@ -421,41 +369,6 @@ const lengthTop = (name) => {
   if (repOf(name)?.val === VAL.ARRAY || k != null && tagOf(k) === K.ARRAY) return ARRAY_LENGTH_TOP
   return typedLengthCap(name) ?? (isStringName(name) ? STRING_LENGTH_TOP : null)
 }
-/**
- * A counter each pass of a `for` takes up by one, admitted only by the truth of
- * an element read at it: `(d = R[i++])` (the read at the old value, the counter one
- * on, the loop no step of it) or `R[i]` under the step `i++`. An index past the end
- * reads undefined, which is false, so the counter rises only through indices of
- * elements R holds, whatever R the read finds: a test passes below R's length, the
- * step after it reaches the length at most, and a failing `R[i++]` steps once more.
- * → { name, recv, post, top } (post: the step is the read's own; top: the largest
- * value the counter takes, its last step included), else null. The start, and the
- * loop writing neither the counter elsewhere nor the receiver, are the caller's to check.
- */
-export function elementCounter(cond, step) {
-  const held = (e) => Array.isArray(e) && e[0] === '=' && e.length === 3 && typeof e[1] === 'string' ? e[2] : e
-  // A unit's code compared (`s.charCodeAt(i) >= 0`, what a string's `s[i]` tested is written as,
-  // plan/unit-codes.js; `s.charCodeAt(i) === 32`): past the string's ends the code is NaN, which
-  // fails the comparison as undefined fails the test.
-  let test = cond
-  if (Array.isArray(cond) && cond.length === 3 && NAN_FAILS.has(cond[0])) test = unitRead(held(cond[1])) ? cond[1] : unitRead(held(cond[2])) ? cond[2] : cond
-  const read = held(test), unit = unitRead(read)
-  if (!unit && (!Array.isArray(read) || read[0] !== '[]' || read.length !== 3 || typeof read[1] !== 'string')) return null
-  const recv = unit ? read[1][1] : read[1], idx = read[2]
-  const post = Array.isArray(idx) && idx[0] === 'postfix' && Array.isArray(idx[1]) && idx[1][0] === '++' && typeof idx[1][1] === 'string'
-  const name = post ? idx[1][1] : typeof idx === 'string' ? idx : null
-  if (!name || name === recv || read !== test && (test[1] === name || test[1] === recv)) return null
-  if (post ? step != null && isReassigned(step, name) : !unitStep(step, name)) return null
-  const top = unit ? (isStringName(recv) ? STRING_LENGTH_TOP : null) : lengthTop(recv)
-  if (top == null) return null
-  const last = post ? top + 1 : top
-  return last <= I32_MAX ? { name, recv, post, top: last } : null
-}
-// The comparisons NaN fails, and a string's unit read as its code (`s.charCodeAt(i)`).
-const NAN_FAILS = new Set(['>=', '>', '<', '<=', '===', '=='])
-const unitRead = (e) => Array.isArray(e) && e[0] === '()' && e.length === 3 && Array.isArray(e[1]) && e[1][0] === '.' && e[1][2] === 'charCodeAt' && typeof e[1][1] === 'string'
-// `++i` as a loop's whole step (a Number's step by one, src/normalize.js; a step's postfix is its update).
-export const unitStep = (s, name) => Array.isArray(s) && s[0] === '++' && s.length === 2 && s[1] === name
 // The induction variable a statement increments by exactly +1, else null: `++i`, the
 // step of every Number (src/normalize.js; a statement's postfix is its update), and the
 // step of a loop copy's word, `i = (i + 1) | 0` (plan/integral-loops.js: the word's own
@@ -499,49 +412,6 @@ export function counterMove(step, body, iv) {
   return m && !isReassigned([';', ...body.slice(1, -1)], iv) ? m : null
 }
 
-/** The store sibling of `elementCounter`. An array holds fewer than 2^29
- *  elements: an element store at an index at or past every length it can
- *  reach throws the allocation's RangeError (module/core.js __dense_check,
- *  DENSE_MAX), where a store under a number no index names (2^32 - 1 and
- *  above, a negative one) stores a property and goes on. So a counter a `for`
- *  takes up by one, each round of which that reaches the step stores into a
- *  plain array at an index rising with it (`out[i] = v`, `sol[o + 2] = v`
- *  under `const o = i * 6`, a store statement of the body no `continue` before
- *  it skips), rises only while the store completes: past a store at `a·i + b`
- *  below the length's top, the step takes it to `⌊(top − 1 − b) / a⌋ + 1` at
- *  most, and the first index past the top the stores reach is still an index
- *  (its start's no larger than 2^32 − 2), whose store throws. → that top, the
- *  least of the stores', or null. `startHi` is the start's largest value; the
- *  counter written nowhere but its step, and its start, are the caller's. */
-export function storeCounterTop(body, name, startHi) {
-  const consts = new Map()
-  let top = null
-  const visit = (stmts) => {
-    for (const s of stmts) {
-      if (!Array.isArray(s)) continue
-      if (s[0] === ';' || s[0] === '{}' && s.length === 2) { if (visit(statementsOf(s))) return true; continue }
-      const lhs = s[0] === '=' && s.length === 3 ? s[1] : null
-      if (Array.isArray(lhs) && lhs[0] === '[]' && lhs.length === 3 && arrayKindOf(lhs[1])) {
-        const f = affineIn(lhs[2], name, consts, 0)
-        if (f && f[0] >= 1 && f[0] <= I32_MAX && f[0] * startHi + f[1] <= 0xfffffffe) {
-          const t = Math.floor((ARRAY_LENGTH_TOP - 1 - f[1]) / f[0]) + 1
-          top = top == null ? t : Math.min(top, t)
-        }
-      }
-      if (s[0] === 'const') for (let k = 1; k < s.length; k++) {
-        const d = s[k]
-        if (Array.isArray(d) && d[0] === '=' && typeof d[1] === 'string') consts.set(d[1], d[2])
-      }
-      // (a statement that may take the round to its step leaves the stores after it unproven)
-      if (hasOwnContinue(s) || some(s, n => n[0] === 'continue' && n.length > 1)) return true
-    }
-    return false
-  }
-  visit(statementsOf(body))
-  return top
-}
-const statementsOf = (b) => Array.isArray(b) && b[0] === '{}' && b.length === 2 ? statementsOf(b[1])
-  : Array.isArray(b) && b[0] === ';' ? b.slice(1) : [b]
 /** A receiver the summary types a plain array, perhaps missing: a store into it
  *  past every length throws, and so does one into a missing receiver. */
 export const arrayKindOf = (recv) => {
@@ -615,35 +485,20 @@ export const bottomOf = (e, rangeOf = intExprRange) => {
   return null
 }
 
+/** The hull of a `for`'s counter in its body, with its step: a plan's question, ahead of the proof. Null but for a
+ *  counter of a known start that a constant step moves the way its test runs (`i = a; i < B; i += K`), the bound
+ *  of a hull on the side it runs toward. The body writing it is the caller's to check. */
 export function forCounterRange(init, cond, step, name, rangeOf = intExprRange, body = null) {
-  return forCounterBoundsIn(init, cond, step, name, rangeOf, false, body)
-}
-
-/** The counter's complete width, allowing a bounded positive step magnitude.
- *  A varying step has no exact stride: consumers needing trips/stride continue
- *  to use forCounterRange. Its largest step still bounds the final overshoot. */
-export function forCounterBounds(init, cond, step, name, rangeOf = intExprRange, body = null) {
-  return forCounterBoundsIn(init, cond, step, name, rangeOf, true, body)
-}
-
-function forCounterBoundsIn(init, cond, step, name, rangeOf, rangedStep, body) {
   if (!Array.isArray(cond) || !RELATIONAL_OPS.has(cond[0])) return null
   const shift = nameShift(cond[1], name)
   if (shift == null) return null
   const increasing = cond[0] === '<' || cond[0] === '<='
   const initExpr = counterInit(init, name)
   if (initExpr == null) return null
-  const positive = e => {
-    const k = constIntExpr(e)
-    if (k != null && k > 0) return k
-    if (!rangedStep) return null
-    const r = rangeOf(e)
-    return r && Number.isSafeInteger(r[0]) && Number.isSafeInteger(r[1]) && r[0] > 0 ? r : null
-  }
+  const positive = e => { const k = constIntExpr(e); return k > 0 ? k : null }
   // (only the mutation matters in a discarded loop step: prepare and src/normalize.js drop its postfix)
   // A Number's step (src/normalize.js) is `++`/`--` or `+=`/`-=` an amount: the one moving
-  // `name` in the guard's own direction. Exact-stride queries return a positive constant
-  // magnitude. Width-only queries may instead accept its closed positive integer hull.
+  // `name` in the guard's own direction.
   const stepMatches = (s) => !Array.isArray(s) || s[1] !== name ? null
     : s[0] === (increasing ? '++' : '--') ? 1 : s[0] === (increasing ? '+=' : '-=') ? positive(s[2]) : null
   let stepOK = null
@@ -673,10 +528,9 @@ function forCounterBoundsIn(init, cond, step, name, rangeOf, rangedStep, body) {
   const hi = increasing ? boundRange[1] - (cond[0] === '<' ? 1 : 0) : initRange[1]
   if (!Number.isFinite(lo) || !Number.isFinite(hi) || lo > hi) return null
   const result = [lo, hi]
-  result.step = typeof stepOK === 'number' ? stepOK : null
-  const maxStep = typeof stepOK === 'number' ? stepOK : stepOK[1]
+  result.step = stepOK
   // At the guard the counter holds its initial value or a body value one step on.
-  result.test = increasing ? [lo, Math.max(initRange[1], hi + maxStep)] : [Math.min(initRange[0], lo - maxStep), hi]
+  result.test = increasing ? [lo, Math.max(initRange[1], hi + stepOK)] : [Math.min(initRange[0], lo - stepOK), hi]
   return result
 }
 

@@ -145,10 +145,10 @@ test('index store: a binding staged before the right side follows its array as i
 // takes the inline arm inside the length and one call past it: an element's
 // growth, or the property any other Number names (module/collection.js
 // `__arr_set_num`). A counter its loop bounds by a parameter, a running cursor
-// and an affine index of a counter are element indices (static.js
-// storeCounterTop, compile/analyze-scans.js stampStoreCursors): their stores
-// link no hash store at all, and none warns of a dynamic write, the receiver
-// being an array.
+// and an affine index of a counter are element indices (a store that returned
+// was below every length an array reaches, type/interval-proof.js `filled`): their
+// stores link no hash store at all, and none warns of a dynamic write, the
+// receiver being an array.
 const HASH = /\$__dyn_set\b|\$__dyn_set_own\b|\$__hash_set_local\b|\$__typed_set_idx/
 const kernels = [
   ['a counter a parameter bounds', `const buf = []

@@ -17,8 +17,8 @@
 // The stores compile/emit-assign.js lowers by the key's proof (storeArrayPayload `key`): an element
 // index in place inside the length and one call past it, any other Number one call that stores the
 // property it names (module/collection.js `__arr_set_num`), where every unproven key took the hash
-// store's dispatch before; the counters and cursors a store steps (static.js storeCounterTop,
-// compile/analyze-scans.js stampStoreCursors) are element indices. On the tree before these
+// store's dispatch before; the counters and cursors a store steps (type/interval-proof.js
+// `filled`) are element indices. On the tree before these
 // (e521f93b8) the three seeds differ in 120, 112 and 108 of their 240 runs: an index in [2^31,
 // 2^32 - 2] stored a property where the array throws, and a key of mixed kinds read an array's
 // property as undefined through a receiver an array and a typed array share (module/array.js). With
@@ -138,8 +138,7 @@ for (const seed of [1, 2, 3])
   test(sampled(`store population: seed ${seed}, 60 modules storing into arrays under every kind of index, against Node`), () => population(seed, generate(seed, 60)))
 
 // ---- cursors the plan copies (plan/counted-loops.js's closed form, plan/integral-loops.js's copy),
-// each copy landing the cursor where its loop as written leaves it (plan/common.js landing), which
-// the store-cursor proof reads as that loop's writes where that loop stands in the body: a cursor in
+// each copy landing the cursor where its loop as written leaves it: a cursor in
 // one loop, in two, in a loop inside a loop, stepped after its store, by a word step written
 // `(c + 1) | 0`, or in the store's key, from a literal or a parameter's number; one a copied loop
 // moves first by a fraction, down or by a stride, one stepped past a store a `try` holds, one the

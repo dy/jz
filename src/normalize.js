@@ -262,8 +262,7 @@ export function normalize(node, isNumber, valueOf = () => null, isReal = isNumbe
   /** A statement in the one form: a step its normal step; a do-while (under its labels)
    *  `while (c) B` where its test is true, or holds on entry over the literals `prev` declares, else
    *  `let F = true; while (F || c) { F = false; B }`, a flag no stage reads as one: the
-   *  analyses take it for the loop it is (a countdown `c` in its arm keeps its range,
-   *  analyze-scans.js stampCountdowns). A `continue` reaches the test of either. */
+   *  analyses take it for the loop it is. A `continue` reaches the test of either. */
   const stmt = (s, prev) => {
     let holder = null, d = s
     while (isArr(d) && d[0] === 'label' && d.length === 3) { holder = d; d = d[2] }

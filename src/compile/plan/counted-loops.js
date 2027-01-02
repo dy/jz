@@ -47,7 +47,7 @@ import { closureCensus } from '../loop-model.js'
 import { freshId } from '../../ir.js'
 import { includeModule } from '../../autoload.js'
 import { cloneWithSubst } from '../../type.js'
-import { optimizing, nodeSize, landing } from './common.js'
+import { optimizing, nodeSize } from './common.js'
 import { copyLoop, versionLoops } from './versions.js'
 import { SOURCE_FULL, kernelLoop } from '../../growth.js'
 import { bindingNumbers } from '../../type/interval-proof.js'
@@ -516,7 +516,7 @@ function canonicalize(node, parent, idx, live, captured, view) {
   // (the landing runs under the guard, where the trips are a count within a word: written `trips | 0`,
   // an integer of integers to a pass reading the cursor's writes, as an enclosing loop's copy does)
   const asWritten = ['for', ['let', ['=', i, from]], test, step, body]
-  for (const c of cursors) if (live(c.name)) post.push(landing(['=', c.name, ['+', entries.get(c.name).entry, scale(c.K, ['|', trips, lit(0)])]], asWritten))
+  for (const c of cursors) if (live(c.name)) post.push(['=', c.name, ['+', entries.get(c.name).entry, scale(c.K, ['|', trips, lit(0)])]])
 
   let out
   if (own) {
@@ -722,7 +722,7 @@ function wordStart(node, parent, idx, live, captured, view, numberOf) {
   const lands = !own && live(i), heads = fast[0] === 'for' && !lands
   const a = wordly || entered ? v : fresh('cla')
   if (heads) fast[1] = ['let', ['=', word, a]]
-  const run = [...(a === v ? [] : [['const', ['=', a, ['|', v, lit(0)]]]]), ...(heads ? [] : [['let', ['=', word, a]]]), fast, ...(lands ? [landing(['=', i, word], node)] : [])]
+  const run = [...(a === v ? [] : [['const', ['=', a, ['|', v, lit(0)]]]]), ...(heads ? [] : [['let', ['=', word, a]]]), fast, ...(lands ? [['=', i, word]] : [])]
   // (under its own first test the loop that fails it has run: a test that steps has stepped once)
   const arms = entered ? ['if', [rel, v, kb], ['{}', [';', ...run]], ...(stepped && lands ? [['{}', [';', ['=', i, v]]]] : [])]
     : tests.length ? ['if', tests.reduce((l, r) => ['&&', l, r]), ['{}', [';', ...run]], ['{}', [';', node]]] : ['{}', [';', ...run]]

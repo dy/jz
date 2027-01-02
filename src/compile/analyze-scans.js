@@ -3,16 +3,14 @@
  * @module analyze-scans
  */
 
-import { ASSIGN_OPS, COMPARE_OPS, FLIPPED, MUTATE_OPS, TRY, commaList, effectiveWriteValue, ACCESSOR_GET, ACCESSOR_SET, collectAssignedNames, collectParamName, collectParamNames, extractParams, classifyParam, PARAM_DEFAULT, isBlockBody, REFS_IN_EXPR, refsName, some, T, isLiteralStr, walkAst, isReassigned, takeScratchMap, releaseScratchMap, I32_MIN, I32_MAX } from '../ast.js'
+import { ASSIGN_OPS, COMPARE_OPS, FLIPPED, MUTATE_OPS, commaList, effectiveWriteValue, ACCESSOR_GET, ACCESSOR_SET, collectAssignedNames, collectParamName, collectParamNames, extractParams, classifyParam, PARAM_DEFAULT, isBlockBody, REFS_IN_EXPR, refsName, some, T, isLiteralStr, walkAst, takeScratchMap, releaseScratchMap } from '../ast.js'
 import { ctx, getFactStore } from '../ctx.js'
 import {
   staticObjectProps, staticArrayElems, staticIndexKey, staticValue, intExprRange, NO_VALUE,
-  constIntExpr, counterInit, guardCounterName, elementCounter, forCounterBounds, typedCtorRawOf,
-  unitStep, unitIncVar, counterMove, storeCounterTop, arrayKindOf,
+  constIntExpr, typedCtorRawOf,
 } from '../static.js'
 import { exprType } from '../type.js'
-import { K, NUMBER, tagOf, hasTag, typedElemKind, ARRAY_LENGTH_TOP } from '../summary/kind.js'
-import { collectStepRange } from '../type/interval-proof.js'
+import { K, NUMBER, tagOf, hasTag, typedElemKind } from '../summary/kind.js'
 import { repOf, updateRep } from '../reps.js'
 import { typedElemAux } from '../../layout.js'
 
@@ -1341,43 +1339,6 @@ function bareEscapeScan(body, wide) {
   }
 }
 
-/** Whether `root` writes `name` outside the subtrees in `exclude`: a
- *  declaration's initializer is read, the declaration itself is no write. */
-function writesOutsideLoop(root, exclude, name) {
-  if (!Array.isArray(root) || exclude.has(root)) return false
-  const op = root[0]
-  if (MUTATE_OPS.has(op) && root[1] === name) return true
-  if (op === 'let' || op === 'const') {
-    for (let i = 1; i < root.length; i++) {
-      const d = root[i]
-      if (Array.isArray(d) && d[0] === '=' && d[2] != null && writesOutsideLoop(d[2], exclude, name)) return true
-    }
-    return false
-  }
-  for (let i = 1; i < root.length; i++) if (writesOutsideLoop(root[i], exclude, name)) return true
-  return false
-}
-
-// Find an initializer on the lexical path to this loop, in the current
-// enclosing iteration. A declaration inside a sibling branch does not dominate.
-function dominatingLoopInit(root, loop, name) {
-  const visit = (node, init) => {
-    if (node === loop) return init ?? null
-    if (!Array.isArray(node) || node[0] === '=>') return undefined
-    const sequence = node[0] === ';' || node[0] === '{}'
-    for (let i = 1; i < node.length; i++) {
-      const child = node[i], found = visit(child, init)
-      if (found !== undefined) return found
-      if (sequence && Array.isArray(child) && (child[0] === 'let' || child[0] === 'const'))
-        for (let k = 1; k < child.length; k++) {
-          const d = child[k]
-          if (Array.isArray(d) && d[0] === '=' && d[1] === name) init = d[2]
-        }
-    }
-  }
-  return visit(root, null) ?? null
-}
-
 // A name written inside any closure of `body` can change at any call: the
 // names every outermost closure writes, gathered in one walk for a body the
 // caller does not rewrite while it asks.
@@ -1391,223 +1352,6 @@ export const closureAssignedNames = (body) => {
   visit(body)
   return out
 }
-// Which names a call may write: a closure's writes, and in the module's own
-// statements every function's. Of one body no caller rewrites while it asks.
-const callWrites = (body) => {
-  let closures = null
-  return (name) => (closures ??= closureAssignedNames(body)).has(name) || !!ctx.func.writtenElsewhere?.has(name)
-}
-
-// More writes of `name` in an element counter's test than its read's own step.
-const writesBeside = (cond, name) => {
-  let writes = 0
-  walkAst(cond, { enter: n => { if (n[1] === name && MUTATE_OPS.has(n[0])) writes++ } })
-  return writes !== 1
-}
-
-/** A countdown that is the right arm of a `||` or `&&` test (a do-while's flag
- *  loop, `while (F || --i)`), the one write of a counter declared once: the
- *  interval proof refines no arm of `||`, so its hull is stamped here. From a
- *  start of at least 1 a prefix step ends at 0; from 0 a postfix one at -1. */
-export function stampCountdowns(body) {
-  const closureWrites = callWrites(body)
-  const regions = [body], loops = new Set(['for', 'while', 'do'])
-  walkAst(body, { enter: node => {
-    if (node[0] === '=>') return false
-    if (!loops.has(node[0])) return
-    const op = node[0], condition = node[op === 'for' || op === 'do' ? 2 : 1], loopBody = node[op === 'for' ? 4 : op === 'do' ? 1 : 2]
-    if (Array.isArray(condition) && (condition[0] === '||' || condition[0] === '&&')) {
-      const cond = condition[2], post = Array.isArray(cond) && cond[0] === 'postfix'
-      const dec = post ? cond[1] : cond, name = Array.isArray(dec) && dec[0] === '--' ? dec[1] : null
-      const binding = typeof name === 'string' ? scanBindingUses(body).get(name) : null
-      if (binding?.[BINDING_USE_DECLS] === 1 && !repOf(name)?.range) {
-        const init = op === 'for' ? counterInit(node[1], name) : dominatingLoopInit(regions[regions.length - 1], node, name)
-        const r = init != null && binding[BINDING_USE_INIT] === init && !isReassigned(condition[1], name) && !isReassigned(loopBody, name) &&
-          !(op === 'for' && isReassigned(node[3], name)) && !closureWrites(name) && !writesOutsideLoop(body, new Set([node]), name) ? intExprRange(init) : null
-        if (r && Number.isInteger(r[0]) && Number.isInteger(r[1]) && !Object.is(r[0], -0) && r[0] >= (post ? 0 : 1) && r[1] <= 2147483647)
-          updateRep(name, { range: [post ? -1 : 0, r[1]] })
-      }
-    }
-    regions.push(loopBody)
-  }, exit: node => { if (loops.has(node[0])) regions.pop() } })
-}
-
-/** A counter a `for` declares and only its step moves holds its guard's test
- *  range wherever it is visible: the initial value, then a body value one step
- *  on. Stamped before the body is typed, so its declarations see the bound. */
-export function stampLoopCounterRanges(body) {
-  let decls = null
-  const closureWrites = callWrites(body)
-  walkAst(body, { enter: node => {
-    if (node[0] === '=>') return false   // a closure's loops are typed with its own body
-    if (node[0] !== 'for' || node.length !== 5) return
-    const [, init, cond, step, loopBody] = node
-    const exit = guardCounterName(cond) ? null : elementCounter(cond, step)
-    // (a counter of any test its step alone moves: a store each round may bound it, static.js storeCounterTop)
-    const name = exit ? exit.name : guardCounterName(cond) ?? (Array.isArray(step) && typeof step[1] === 'string' && unitStep(step, step[1]) ? step[1] : null)
-    if (!name) return
-    // declared by this loop's own `let`: scoped to the loop, so no later write;
-    // or declared once ahead of it, every write of it the loop's step (a
-    // version's copy declares its counter before the loop, compile/plan/integral-loops.js)
-    const lets = Array.isArray(init) && init[0] === ';' ? init.slice(1) : [init]
-    const own = lets.some(d => Array.isArray(d) && d[0] === 'let' &&
-        d.some(x => x === name || Array.isArray(x) && x[0] === '=' && x[1] === name))
-    if (!decls) {
-      decls = new Map()
-      walkAst(body, { enter: n => {
-        if (n[0] !== 'let' && n[0] !== 'const') return
-        for (let i = 1; i < n.length; i++) {
-          const d = n[i], id = typeof d === 'string' ? d : Array.isArray(d) && d[0] === '=' ? d[1] : null
-          if (typeof id === 'string') decls.set(id, (decls.get(id) ?? 0) + 1)
-        }
-      } })
-    }
-    // (an element counter's one write in its test is the read's own step)
-    if (decls.get(name) !== 1 || isReassigned(loopBody, name) || (exit?.post ? writesBeside(cond, name) : isReassigned(cond, name)) || closureWrites(name)) return
-    const entry = own ? null : !isReassigned(init, name) && !writesOutsideLoop(body, new Set([node]), name) ? dominatingLoopInit(body, node, name) : null
-    if (!own && entry == null) return
-    const rangeOf = e => intExprRange(e, n => {
-      const binding = scanBindingUses(body).get(n)
-      return hasSingleInitializer(body, n) ? intExprRange(binding[BINDING_USE_INIT]) : null
-    })
-    if (exit) {
-      // From its start the counter only rises, to the element bound at most; the
-      // receiver the loop never rebinds keeps the kind that bounds it.
-      if (isReassigned(loopBody, exit.recv) || isReassigned(cond, exit.recv) || step != null && isReassigned(step, exit.recv) || closureWrites(exit.recv)) return
-      const start = own ? counterInit(init, name) : entry
-      const r = start != null ? rangeOf(start) : null
-      if (!r || !Number.isInteger(r[0]) || !Number.isInteger(r[1]) || Object.is(r[0], -0) || r[0] < -2147483648) return
-      // (a start past every element fails the first test; the read's own step still takes it one on)
-      const hi = Math.max(exit.post ? r[1] + 1 : r[1], exit.top)
-      if (hi > 2147483647) return
-      updateRep(name, { range: [r[0], hi] })
-      return
-    }
-    const range = forCounterBounds(own ? init : ['let', ['=', name, entry]], cond, step, name, rangeOf, loopBody)
-    // A store at a rising index each round bounds the counter however far its
-    // test reaches (static.js storeCounterTop): from its start, up to the top.
-    // (the loop's facts' one move of the counter, its step alone or beside another counter's: `lo++, hi--`)
-    const move = counterMove(step, loopBody, name)
-    const startAt = move?.sign === 1 && move.by === 1 ? own ? counterInit(init, name) : entry : null
-    const start = startAt != null ? rangeOf(startAt) : null
-    const top = start && Number.isInteger(start[0]) && Number.isInteger(start[1]) && !Object.is(start[0], -0)
-      ? storeCounterTop(loopBody, name, start[1]) : null
-    const stored = top == null ? null : [start[0], Math.max(start[1], top)]
-    const test = range && stored ? [Math.max(range.test[0], stored[0]), Math.min(range.test[1], stored[1])] : range?.test ?? stored
-    if (!test || test[0] < -2147483648 || test[1] > 2147483647) return
-    updateRep(name, { range: test })
-    // A counter the loop takes down that its test holds above this one (`lo < hi`
-    // under `lo++, hi--`): at most its own start; in the body above the least this
-    // one is, and one step below that after the body's last step, or its start where
-    // the loop runs none (the loop's facts' move of it, static.js counterMove).
-    const closing = Array.isArray(cond) && (cond[0] === '<' || cond[0] === '<=') && cond[1] === name && typeof cond[2] === 'string' ? cond[2] : null
-    if (closing && closing !== name && decls.get(closing) === 1 && !closureWrites(closing) && lets.some(d => Array.isArray(d) && d[0] === 'let' && d.some(x => Array.isArray(x) && x[0] === '=' && x[1] === closing))) {
-      const down = counterMove(step, loopBody, closing), from = down?.sign === -1 ? counterInit(init, closing) : null
-      const top = from != null ? rangeOf(from) : null
-      const low = top && Math.min(top[0], test[0] + (cond[0] === '<' ? 1 : 0) - down.by)
-      if (top && Number.isInteger(low) && Number.isInteger(top[1]) && low >= -2147483648 && top[1] <= 2147483647) updateRep(closing, { range: [low, top[1]] })
-    }
-    if (!range || range.test[0] < -2147483648 || range.test[1] > 2147483647) return
-    // Other loop-local counters move at the same bounded number of step
-    // evaluations. Bound both directions separately, including the final
-    // update: an index's body-only hull cannot authorize its stored width.
-    if (!range.step || range.step <= 0) return
-    const trips = Math.floor((range[1] - range[0]) / range.step) + 1
-    for (const decl of lets) if (Array.isArray(decl) && decl[0] === 'let') for (let i = 1; i < decl.length; i++) {
-      const d = decl[i], other = Array.isArray(d) && d[0] === '=' ? d[1] : null
-      if (typeof other !== 'string' || other === name || decls.get(other) !== 1 ||
-          isReassigned(loopBody, other) || isReassigned(cond, other) || closureWrites(other)) continue
-      const entry = counterInit(init, other), start = entry != null ? rangeOf(entry) : null
-      const delta = start && collectStepRange(step, other, rangeOf)
-      if (!delta || !Number.isInteger(start[0]) || !Number.isInteger(start[1]) ||
-          !Number.isInteger(delta.P) || !Number.isInteger(delta.N)) continue
-      const lo = start[0] - trips * delta.N, hi = start[1] + trips * delta.P
-      if (Number.isInteger(lo) && Number.isInteger(hi) && lo >= -2147483648 && hi <= 2147483647)
-        updateRep(other, { range: [lo, hi] })
-    }
-  } })
-  stampStoreCursors(body)
-}
-
-/** A cursor every write of which steps it by one with an element store into a
- *  plain array at the index it held: as the store's index (`out[dst++] = v`,
- *  `out[++k] = v`), or as a statement after a store at it in the same sequence,
- *  nothing writing it between (`out[k] = v; k++`, a loop copy's word
- *  `k = (k + 1) | 0`). Each step goes with a store at the index one past the
- *  last one's, and a store past every length an array reaches throws
- *  (static.js storeCounterTop), so from its start the cursor rises only while
- *  those stores complete, to the top of the lengths or one past its start's
- *  largest, one more while the store at the last evaluates its value. A local
- *  declared once, its start of integer hull (a word's within the word, where
- *  its step wraps), no closure naming it, and no `try` around a store of it in
- *  the body: a throw from one leaves the function, the cursor with it. A write
- *  a copy of a loop lands (plan/common.js landing) is its loop as written's,
- *  where that loop stands in the body and the walk reads its writes; and a
- *  start may be another cursor's value (a copy's word, `kint = k | 0`), its
- *  hull stamped first. */
-function stampStoreCursors(body) {
-  const steps = new Set(), names = new Set(), bad = new Set(), worded = new Set(), loops = new Set(), landings = []
-  let guarded = 0
-  // a store statement into a plain array at a bare name its value leaves alone: that name
-  const storedAt = (s) => {
-    const lhs = Array.isArray(s) && s[0] === '=' && s.length === 3 ? s[1] : null
-    return !guarded && Array.isArray(lhs) && lhs[0] === '[]' && lhs.length === 3 && typeof lhs[2] === 'string' &&
-      !isReassigned(s[2], lhs[2]) && arrayKindOf(lhs[1]) ? lhs[2] : null
-  }
-  const stepOf = (s) => { const n = Array.isArray(s) && s[0] === 'postfix' ? s[1] : s; return Array.isArray(n) && n[0] === '++' && n.length === 2 && typeof n[1] === 'string' ? n : null }
-  // (a statement's step: by one, or a loop copy's word by one, `k = (k + 1) | 0`, static.js unitIncVar)
-  const statementStep = (s) => stepOf(s) ?? (Array.isArray(s) && s[0] === '=' && unitIncVar(s) != null ? s : null)
-  const visit = (n) => {
-    if (!Array.isArray(n)) return
-    const op = n[0]
-    if (op === '=>') return
-    if (op === 'let' || op === 'const') {
-      for (let i = 1; i < n.length; i++) { const d = n[i]; if (Array.isArray(d) && d[0] === '=') visit(d[2]) }
-      return
-    }
-    if (op === ';') {
-      // (the names a store of this sequence left at their index, nothing having written them since)
-      let held = null
-      for (let i = 1; i < n.length; i++) {
-        const s = n[i], step = statementStep(s)
-        if (step && held?.has(step[1])) { steps.add(step); names.add(step[1]); if (step[0] === '=') worded.add(step[1]) }
-        if (held) for (const x of held) if (isReassigned(s, x)) held.delete(x)
-        const at = storedAt(s)
-        if (at != null) (held ??= new Set()).add(at)
-      }
-    }
-    const lhs = op === '=' && n.length === 3 ? n[1] : null
-    if (!guarded && Array.isArray(lhs) && lhs[0] === '[]' && lhs.length === 3) {
-      const step = stepOf(lhs[2])
-      if (step && arrayKindOf(lhs[1])) { steps.add(step); names.add(step[1]) }
-    }
-    if (MUTATE_OPS.has(op) && typeof n[1] === 'string' && !steps.has(n)) { if (n.landing) landings.push(n); else bad.add(n[1]) }
-    if (op === 'for' || op === 'while') loops.add(n)
-    const tried = TRY.has(op)
-    if (tried) guarded++
-    for (let i = 1; i < n.length; i++) visit(n[i])
-    if (tried) guarded--
-  }
-  visit(body)
-  if (!names.size) return
-  // (a landing is the writes of its loop as written, which the walk read where it stands in the body)
-  for (const n of landings) if (!loops.has(n.landing)) bad.add(n[1])
-  const closureWrites = callWrites(body)
-  const uses = scanBindingUses(body)
-  // (a start of a cursor's own value, a loop copy's word declared from it: its hull once stamped, so again till none is new)
-  const todo = [...names].filter(name => !bad.has(name) && uses.get(name)?.[BINDING_USE_DECLS] === 1 && !ctx.scope.globals?.has(name) && !closureWrites(name))
-  for (let stamped = true; stamped;) {
-    stamped = false
-    for (let i = 0; i < todo.length; i++) {
-      const name = todo[i], r = name == null ? null : intExprRange(uses.get(name)[BINDING_USE_INIT])
-      if (!r || !Number.isInteger(r[0]) || !Number.isInteger(r[1]) || Object.is(r[0], -0) || r[1] > I32_MAX - 1 || worded.has(name) && r[0] < I32_MIN) continue
-      const own = repOf(name)?.range, hull = [r[0], Math.max(r[1] + 1, ARRAY_LENGTH_TOP + 1)]
-      updateRep(name, { range: own ? [Math.max(own[0], hull[0]), Math.min(own[1], hull[1])] : hull })
-      todo[i] = null; stamped = true
-    }
-  }
-}
-
 const isDynamicIndexNode = n => n[0] === '[]' && !isLiteralStr(n[2])
 /** Index locals whose complete value hull already proves signed i32 storage.
  *  An affine expression or a small downstream index cannot bound its feeders.
