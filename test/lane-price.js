@@ -59,6 +59,29 @@ export let pull = (i) => { const a = rows[i]; let sx = 0, sy = 0, sz = 0
   for (const optimize of ownedLevels('speed')) ok(!/f64x2\.sqrt/.test(compile(src, { optimize, wat: true })), 'forty terms over records stay in their order')
 })
 
+test('lane price: a strip that runs every pass\'s work one by one is no strip', () => {
+  // the rounds of a loop that counts by the test it takes, its work a generator's: nothing of it stands in lanes, and
+  // sixteen rounds written out for it are the loop sixteen times over. Two spellings of a byte, one size.
+  const src = (byte) => `export let f = (np, seed) => {
+  let s = seed | 0
+  const rnd = () => { s ^= s << 13; s ^= s >>> 17; s ^= s << 5; return s >>> 0 }
+  const flags = new Uint8Array(200), out = new Uint8Array(1000)
+  for (let p = 0; p < np; p++) flags[p] = rnd() & 63
+  let w = 0
+  for (let p = 0; p < np; p++) {
+    const k = flags[p]
+    if (k & 2) out[w++] = ${byte}
+    else if (!(k & 16)) { const d = rnd() & 0xffff; out[w++] = d >>> 8; out[w++] = d & 255 }
+  }
+  let h = 0
+  for (let i = 0; i < w; i++) h = h * 31 + out[i] | 0
+  return h
+}`
+  const [and, rem] = ['rnd() & 255', 'rnd() % 256'].map(src)
+  for (const optimize of ownedLevels(2, 'speed')) is(compile(and, { optimize }).length, compile(rem, { optimize }).length, `one size at ${optimize}`)
+  for (const optimize of levels(0, 2, 3)) for (const [n, seed] of [[0, 1], [7, 5], [200, 99]]) for (const s of [and, rem]) is(run(s, { optimize }).f(n, seed), oracle(s).f(n, seed), `f(${n}, ${seed}) at ${optimize}`)
+})
+
 test('lane price: loops the lanes ran slower than as written stay as written', () => {
   const LOOPS = [
     // eight kinds of record told apart one after the other, a load or four in each arm: sixteen gathered at once took
