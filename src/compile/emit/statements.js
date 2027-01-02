@@ -13,6 +13,7 @@ import { K, bitOf, tagOf, tagsOf } from '../../summary/kind.js'
 import { isPresentNumber, valTypeOf } from '../../kind.js'
 import { VAL } from '../../reps.js'
 import { isTerminator } from '../../type.js'
+import { standingAt } from '../../static.js'
 import { withFinallyStack, withTryState } from '../flow-state.js'
 import { bindTuple, emit, emitBlockBody, emitDecl, emitVoid, markDropped, toBool } from './dispatch.js'
 import { storedValue, storedValueNarrow } from '../../bridge.js'
@@ -141,7 +142,8 @@ function canThrow(body, seen = new Set(), view = ctx.summary?.at(ctx.func.curren
  *  contains the whole loop stays live (control never leaves it) and must not run —
  *  each entry records ctx.func.stack.length at try entry, so a frame at index i
  *  scopes to entries with depth > i. `return` exits every frame (minDepth 0).
- *  A copy runs where the exit is, inside the `try_table` of its own statement and of
+ *  A copy holds of its names what its own statement does, not what the exit's arm does (`place`).
+ *  It runs where the exit is, inside the `try_table` of its own statement and of
  *  every `catch` within it the exit leaves; a throw from it belongs to none of their
  *  handlers but to those around the statement. An entry with an `escape` (a statement
  *  whose body has a handler, a cleanup that may throw) takes the copy's throw past them
@@ -153,7 +155,7 @@ export function emitFinalizers(minDepth = 0) {
   const saved = stack.slice()
   const out = []
   for (let i = saved.length - 1; i >= 0 && saved[i].depth >= minDepth; i--) {
-    const entry = saved[i], copy = withFinallyStack(saved.slice(0, i), () => emitVoid(entry.cleanup))
+    const entry = saved[i], copy = standingAt(entry.place, () => withFinallyStack(saved.slice(0, i), () => emitVoid(entry.cleanup)))
     if (!entry.escape) { out.push(...copy); continue }
     entry.escaped = true
     out.push(['try_table', ['catch', '$__jz_err', entry.escape], ...copy])
@@ -315,7 +317,7 @@ export const statementOps = {
   'finally': (body, cleanup) => {
     if (!canThrow(body)) {
       const parentStack = ctx.func.finallyStack || []
-      const activeStack = parentStack.concat([{ cleanup, depth: ctx.func.stack.length }])
+      const activeStack = parentStack.concat([{ cleanup, depth: ctx.func.stack.length, place: ctx.func.place }])
       const bodyIR = withFinallyStack(activeStack, () => emitVoid(body))
       const cleanupIR = isTerminator(body) ? [] : withFinallyStack(parentStack, () => emitVoid(cleanup))
       return [...bodyIR, ...cleanupIR]
@@ -327,7 +329,7 @@ export const statementOps = {
     const parentStack = ctx.func.finallyStack || []
     // (a copy a `return`, `break` or `continue` of the body runs, emitFinalizers, throws past
     // this statement's handler and those within it, to `escape`)
-    const entry = { cleanup, depth: ctx.func.stack.length, escape: canThrow(cleanup) ? `$fin_esc${id}` : null, escaped: false }
+    const entry = { cleanup, depth: ctx.func.stack.length, place: ctx.func.place, escape: canThrow(cleanup) ? `$fin_esc${id}` : null, escaped: false }
     const activeStack = parentStack.concat([entry])
 
     const bodyIR = withTryState(true, () => withFinallyStack(activeStack, () => emitVoid(body)))

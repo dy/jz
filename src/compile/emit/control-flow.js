@@ -1460,7 +1460,7 @@ export const controlFlowOps = {
     const kind = (ctx.plans.releaseLoops?.has(bodyNode0) && !ctx.memory.atomic ? LOOP.RELEASES | (late ? LOOP.KEEPS : 0) : 0) | (compacting && ctx.plans.logLoops?.has(bodyNode0) ? LOOP.LOGS : 0)
     const held = kind || compacting ? loopState(kind, compacting) : null
     const bodyOf = () => withRefinements(bodyRefs, body, () => withRefinements(savedRefs, body, () => emitVoid(body)))
-    const emitLoopBody = held ? () => withFinallyStack((ctx.func.finallyStack || []).concat([{ cleanup: held.cleanup, depth: ctx.func.stack.length - 1 }]), bodyOf) : bodyOf
+    const emitLoopBody = held ? () => withFinallyStack((ctx.func.finallyStack || []).concat([{ cleanup: held.cleanup, depth: ctx.func.stack.length - 1, place: ctx.func.place }]), bodyOf) : bodyOf
     const loopBody = []
     if (condForLoop) loopBody.push(['br_if', brk, ['i32.eqz',
       withRefinements(initRefs, condForLoop, () => withRefinements(testRefinements(facts), condForLoop, () => toBool(condForLoop)))]])

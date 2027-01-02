@@ -69,6 +69,8 @@ export function nrJoin(a, b) {
   return make(Math.min(a.lo, b.lo), Math.max(a.hi, b.hi), a.int && b.int, a.nz && b.nz, a.nan || b.nan, Math.min(a.gap, b.gap), a.whole && b.whole)
 }
 
+/** Every fact both values state of one value: what a test leaves of a name, a theorem's cap. */
+export const nrMeet = (a, b) => nrValue(Math.max(a.lo, b.lo), Math.min(a.hi, b.hi), a.int || b.int, a.nz || b.nz, a.nan && b.nan, a.whole || b.whole)
 export const nrEqual = (a, b) => a === b || !!a && !!b && a.lo === b.lo && a.hi === b.hi && a.int === b.int && a.whole === b.whole && a.nz === b.nz && a.nan === b.nan && a.gap === b.gap
 
 /** A word: every value an integer of one signed 32-bit word, never -0 nor NaN. */

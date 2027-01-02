@@ -2,7 +2,8 @@
  * The numbers an expression's value can be, read off its tree by the one table
  * (num-range.js): literals, grouping, the operators over Numbers, a choice's arms
  * and `Math`'s functions. What a tree alone does not say, a name, an element, a
- * length, a call, its `leaf` answers: a value of the table, or null for any.
+ * length, a call, its `leaf` answers: a value of the table, or null for any. A
+ * choice it may answer too, where it knows what each arm's test leaves of it.
  *
  * @module summary/expr-nums
  */
@@ -27,7 +28,7 @@ export function exprNums(e, leaf, powOf) {
     if (op === '()' && typeof e[1] === 'string' && e[1].startsWith('math.')) return mathNums(e[1].slice(5), e[2], leaf, powOf)
     return leaf(e)
   }
-  if (n === 4 && op === '?:') return nrJoin(exprNums(e[2], leaf, powOf), exprNums(e[3], leaf, powOf))
+  if (n === 4 && op === '?:') return leaf(e) ?? nrJoin(exprNums(e[2], leaf, powOf), exprNums(e[3], leaf, powOf))
   if (n !== 2) return leaf(e)
   if (op === '(' || op === '()') return exprNums(e[1], leaf, powOf)
   if (op === 'u-' || op === '-') return nrUnary('u-', exprNums(e[1], leaf, powOf))

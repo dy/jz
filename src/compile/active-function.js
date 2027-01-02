@@ -69,6 +69,8 @@ export function createActiveFunction({
     finallyStack: null,
     pendingLabel: null,
     refinements: null,
+    places: null,        // what each statement, test and arm of the body holds its names to (type/interval-proof.js bodyPlaces)
+    place: null,         // the ones emission stands in, innermost first (static.js standing)
     boundsMotion: false, // emission produced loop-owned load metadata; a traversal demand, never a load proof
     versioned: null,      // Set<loop body> already typed-bounds versioned under this frame
     flowValBlocked: null,

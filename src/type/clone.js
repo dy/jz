@@ -36,7 +36,21 @@ export function carryNode(node, out, renamed) {
   // (a peeled interior's theorems about its names hold of the copy's names for them)
   if (node._rangeFacts) out._rangeFacts = node._rangeFacts.map(([a, b]) => [renamed(a), typeof b === 'string' ? renamed(b) : b])
   carryNotes(node, out, renamed)
+  carryPlace(node, out, renamed)
   return carrySite(node, out)
+}
+// What the body's proof holds the names of a statement, a test or an arm to, and what a choice answers
+// (interval-proof.js bodyPlaces): the copy runs in states its source does.
+function carryPlace(node, out, renamed) {
+  const body = ctx.func?.body, places = Array.isArray(body) ? getFactStore().ipPlaces.get(body) : null
+  if (!places) return
+  const held = places.held.get(node), chosen = places.chosen.get(node)
+  if (held) {
+    const names = new Map()
+    for (const [name, v] of held) names.set(renamed(name), v)
+    places.held.set(out, names)
+  }
+  if (chosen !== undefined) places.chosen.set(out, chosen)
 }
 // A versioned declaration's notes (prepare/split-bindings.js versionRest): the
 // guard it reads under, the hull its guard proves, the array its index stays

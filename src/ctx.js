@@ -417,6 +417,7 @@ function createFactStore() {
     aiLitBounds: new WeakMap(),       // src/type.js inBoundsArrIdx/litBoundArrIdx
     ipProven: new WeakMap(),          // src/type.js intervalProvenIdx
     ipRanges: new WeakMap(),          // src/type.js intervalProvenIdx/intervalIdxRanges/stampClonedIdxProof
+    ipPlaces: new WeakMap(),          // type/interval-proof.js bodyPlaces
     heldTags: new WeakMap(),  // src/compile/flow-types.js heldTags
     boolEager: new WeakMap(),         // src/compile/emit.js boolEagerBody
     typedBundleGuards: new WeakMap(), // module/typedarray.js typedBundleGuard

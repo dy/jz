@@ -1,6 +1,7 @@
 import { DBG_INVARIANTS, assertCtxInvariants } from '../debug.js'
 import { plannedTypedStorageInfo } from './typed-storage-plan.js'
 import parseWat from 'watr/parse'
+import { bodyPlaces } from '../type/interval-proof.js'
 import { ctx } from '../ctx.js'
 import { VAL } from '../reps.js'
 import { typedElemAux, TYPED_ELEM_VIEW_FLAG } from '../../layout.js'
@@ -266,6 +267,7 @@ export function emitFunc(func, functionPlan, programFacts, arrayGlobals) {
   }
 
   ctx.func.repsFrozen = true   // FunctionPlan freeze: body emission begins — durable reps read-only
+  ctx.func.places = bodyPlaces(ctx)
   if (DBG_INVARIANTS) assertCtxInvariants(ctx, 'pre-emit')
   if (block) {
     const stmts = emitBlockBody(body)

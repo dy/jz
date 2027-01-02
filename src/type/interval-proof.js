@@ -24,8 +24,7 @@ import {
 import { ctx, getFactStore } from '../ctx.js'
 import { intLiteralValue, typedCtorRawOf, typedLengthCap, intExprRange, numsAt, staticObjectProps } from '../static.js'
 import { typedElemAux, intElemSpan } from '../../layout.js'
-import { nrBinary, nrUnary, nrMath, nrInts, nrPoint, nrValue, nrJoin, nrEqual, nrSpan, nrWord, NR_WHOLE } from '../summary/num-range.js'
-import { exprType } from './expr-type.js'
+import { nrBinary, nrUnary, nrMath, nrInts, nrPoint, nrValue, nrJoin, nrMeet as meet, nrEqual, nrSpan, nrWord, NR_WHOLE, NUMBER as ANY_NUMBER } from '../summary/num-range.js'
 import { idxKey, collectRedeclared, collectDecls, maxAdvanceBudget, mostRounds, stepsWord, scanBoundedLoops } from './canonical-bounds.js'
 import { K, NUMBER, core, hasTag } from '../summary/kind.js'
 import { VAL, lookupValType, repOfGlobal } from '../reps.js'
@@ -52,8 +51,6 @@ const empty = (v) => v.lo > v.hi
 // signed word's storage (summary/num-range.js `nrWord`).
 const indexSpan = (v) => v && !empty(v) && v.int && !v.nan && v.lo >= 0 && v.hi <= I32_MAX ? [v.lo, v.hi] : null
 const wordSpan = (v) => nrWord(v) ? [v.lo, v.hi] : null
-// Every fact both values state of one value: what a test leaves of a name, a theorem's cap.
-const meet = (a, b) => nrValue(Math.max(a.lo, b.lo), Math.min(a.hi, b.hi), a.int || b.int, a.nz || b.nz, a.nan && b.nan, a.whole || b.whole)
 // The facts `a` states hold of every value `b` may be.
 const within = (b, a) => !!b && (empty(b) && !b.nan || (empty(b) || b.lo >= a.lo && b.hi <= a.hi) &&
   (!a.int || b.int) && (!a.whole || b.whole) && (!a.nz || b.nz) && (a.nan || !b.nan))
@@ -158,6 +155,10 @@ function noteExactDivs(test, arm) {
  *    over the walk (null bounds where unknown), for a guard to test.
  *  - `written`: what each write of a name stores, by node (a declarator, an
  *    assignment, a step), as values.
+ *  - `places`: `held`, by node, the numbers each name is read as inside a
+ *    statement, a test or an arm, where they are tighter than in what stands
+ *    round it: what the emitter knows of a name there (static.js `standing`);
+ *    `chosen`, what each choice answers, every arm under its own test.
  *  `present(node)` answers for element reads another prover holds in bounds;
  *  `assume(name)` gives the value of a name wherever the walk knows no more of
  *  it, a closure's writes or a call's notwithstanding: a hypothesis over every
@@ -171,7 +172,7 @@ export function scanIntervalIdx(body, lens, facts = {}) {
   ctx.func.refinements = null
   try { scanBody(body, lens, facts) } finally { ctx.func.refinements = refinements }
 }
-function scanBody(body, lens, { out = null, ranges = null, calls = null, entry = null, stores = null, misses = null, bindings = null, written = null, assume = null, present = null, own = null, values = null, slot = null }) {
+function scanBody(body, lens, { out = null, ranges = null, calls = null, entry = null, stores = null, misses = null, bindings = null, written = null, places = null, assume = null, present = null, own = null, values = null, slot = null }) {
   // Branches retain their completed map and resume the saved entry map.
   // Values are immutable, so unchanged ones can be shared at joins.
   // Missing map entries are unknown. Keep lexical/write ownership separately:
@@ -237,6 +238,31 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     const prev = bindings.get(name)
     bindings.set(name, prev === undefined ? value ?? null : prev && value ? nrJoin(prev, value) : null)
   }
+  // The place the walk stands in, a statement, a test or an arm, with what each name holds in
+  // it, joined over its reads there; `inner`, the places in it that hold any.
+  let place = null
+  const hold = (name, v) => { if (place && recording) place.names.set(name, joinValue(place.names.get(name), v)) }
+  // (a place keeps what the one round it does not say already)
+  const closePlace = ({ names, inner }) => {
+    for (const [n, held] of inner) {
+      for (const [name, v] of held) if (!v || empty(v) || nrEqual(v, names.get(name))) held.delete(name)
+      const prev = places.held.get(n)
+      if (prev) for (const [name, v] of prev) { const w = held.get(name); if (w) prev.set(name, nrJoin(v, w)); else prev.delete(name) }
+      else if (held.size) places.held.set(n, held)
+    }
+  }
+  const at = (n, walkIt) => {
+    if (!places || !recording || !Array.isArray(n)) return walkIt(n)
+    const up = place, here = place = { names: new Map(), inner: [] }
+    const v = walkIt(n)
+    place = up
+    closePlace(here)
+    if (here.names.size) {
+      for (const [name, held] of here.names) up.names.set(name, joinValue(up.names.get(name), held))
+      up.inner.push([n, here.names])
+    }
+    return v
+  }
   // Positive companion induction variables (`for (i += 3) { out[op] = …; op += 4 }`).
   // Unlike env's loop invariant, this hull is valid only BEFORE the companion's
   // direct increment in each iteration. Keeping that window explicit proves
@@ -249,7 +275,7 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
   // the names the body declares: none of them is the module binding it may shadow
   const owned = new Set(own)
   if (own) for (const name of own) declared.add(name)
-  const needed = !out && !written && (calls || stores || bindings || values) ? new Set() : null
+  const needed = !out && !written && !places && (calls || stores || bindings || values) ? new Set() : null
   const collectClosureWrites = (n, inClosure) => {
     if (typeof n === 'string') { const asked = bindings?.has(n) ?? false; if (asked && inClosure) closureReads.add(n); return asked }
     if (!Array.isArray(n)) return false
@@ -310,10 +336,15 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
   // every call and every write gives an integral Number (compile/narrow/
   // int-params.js), a module binding every write of which is one (plan/scope.js).
   const params = ctx.func.current?.params, view = ctx.summary?.at(ctx.func.current)
-  const carried = (name) => {
-    if (closureWrites.has(name) || owned.has(name)) return null
+  const numbered = (name) => view?.bindingKindOf(name) === NUMBER ? ANY_NUMBER : null
+  const carries = new Map()
+  const carried = (name) => { let v = carries.get(name); if (v === undefined) carries.set(name, v = carriedBy(name)); return v }
+  const carriedBy = (name) => {
+    if (closureWrites.has(name)) return null
     const p = params?.find(q => q.name === name)
-    if (p) return p.ptrKind != null || !numeric(name) ? null : p.type === 'i32' ? WORD_VALUE : p.intLevel ? WHOLE_VALUE : null
+    if (p && !owned.has(name)) return p.ptrKind != null || !numeric(name) ? null : p.type === 'i32' ? WORD_VALUE : p.intLevel ? WHOLE_VALUE : numbered(name)
+    // (a pointer a word carries is no number)
+    if (owned.has(name)) return ctx.func.locals?.get(name) === 'i32' && ctx.func.localReps?.get(name)?.ptrKind == null && numeric(name) ? WORD_VALUE : numbered(name)
     if (ctx.scope?.globalValTypes?.get(name) !== VAL.NUMBER) return null
     const held = ctx.scope.globalTypes?.get?.(name) === 'i32' ? WORD_VALUE : repOfGlobal(name)?.intCertain === true ? WHOLE_VALUE : null
     // (a module binding's hull is a fact of it wherever it is read: every write keeps it, summary keepHull;
@@ -414,11 +445,16 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     if (implicit && Array.isArray(e) && ranImplicitly(view, e)) killShared()
     return v
   }
+  const readOf = (name) => {
+    const v = closureWrites.has(name) ? assume?.(name) ?? null : coupledEnv.get(name)?.h ?? valueOf(name)
+    hold(name, v)
+    return v
+  }
   const evaluate = (e) => {
     if (typeof e === 'string') recordBinding(e, closureWrites.has(e) ? null : env.get(e))
     const c = constNum(e)
     if (c) return c
-    if (typeof e === 'string') return closureWrites.has(e) ? assume?.(e) ?? null : coupledEnv.get(e)?.h ?? valueOf(e)
+    if (typeof e === 'string') return readOf(e)
     if (!Array.isArray(e)) return null
     const [op, x, y] = e
     // An element read answers one of its elements' numbers, or misses. A typed array keeps nothing
@@ -480,35 +516,33 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
       return env.get(x) ?? null
     }
     if (op === '?:' && e.length === 4) {   // join of both arms, each under its refinement
-      visit(x)
+      at(x, visit)
+      const answer = (v) => { if (places && recording) places.chosen.set(e, joinValue(places.chosen.get(e), v)); return v }
       // An arm its test rules out from this state never runs, as an `if`'s: the other arm is the
       // value and the state. Asked on a settled pass alone, and both arms walked whatever the answer:
       // a loop's passes toward its hull take each arm's value and log its step and its reset
       // (`p = p > 0 ? p - 1 : M - 1` entered at 5 reaches the ring by the arm its first pass rules out).
       const thenDead = recording && impossible(x, false), elseDead = recording && !thenDead && impossible(x, true)
       const saved = new Map(env)
-      // (every `&&` conjunct holds in the then arm, as in an `if`: `i >= 0 && i < a.length ? a[i] : d`;
-      // a test that writes keeps its first comparison alone: a later conjunct may move what an earlier one bounded)
-      const rE = refine(x, true)
-      const writes = some(x, n => MUTATE_OPS.has(n[0]))
-      for (const rT of writes ? [refine(x, false)].filter(Boolean) : refineAll(x)) if (!closureWrites.has(rT[0])) env.set(rT[0], rT[1])
-      const a = ev(e[2])
+      // (every test that held holds in the then arm, as in an `if`: `i >= 0 && i < a.length ? a[i] : d`)
+      const failed = refineAll(x, true)
+      holdAll(refineAll(x, false))
+      const a = at(e[2], ev)
       const afterThen = env
       env = saved
-      if (rE) env.set(rE[0], rE[1])
-      const b = ev(e[3])
-      if (thenDead) return b
-      if (elseDead) { env = afterThen; return a }
+      holdAll(failed)
+      const b = at(e[3], ev)
+      if (thenDead) return answer(b)
+      if (elseDead) { env = afterThen; return answer(a) }
       hullInto(afterThen)
-      return a && b ? nrJoin(a, b) : null
+      return answer(a && b ? nrJoin(a, b) : null)
     }
     // A short circuit is one of its operands, the right one where the left let
     // it run (its writes joined with the path that skipped it).
     if ((op === '&&' || op === '||' || op === '??') && e.length === 3) {
       const a = ev(x), save = new Map(env)
-      if (op === '&&') { for (const r of refineAll(x)) if (!closureWrites.has(r[0])) env.set(r[0], r[1]) }
-      else if (op === '||') { const r = refine(x, true); if (r && !closureWrites.has(r[0])) env.set(r[0], r[1]) }
-      const b = ev(y)
+      if (op !== '??') holdAll(refineAll(x, op === '||'))
+      const b = at(y, ev)
       hullInto(save)
       return a && b ? nrJoin(a, b) : null
     }
@@ -542,20 +576,11 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
   const pureExpr = (e) => !some(e,
     n => n[0] === '[]' || n[0] === '()' || n[0] === 'new' || n[0] === '?:' || n[0] === '=' || WRITE_OPS.has(n[0]),
     REFS_THROUGH_ARROWS)
-  // A comparison can establish the first finite interval for an otherwise
-  // unbounded machine-i32 name. Pointer locals also use i32 storage, so exclude
-  // them: their numeric comparison semantics are not an integer-value proof.
-  const fullI32Range = (name) => {
-    if (exprType(name, ctx.func.locals) !== 'i32') return null
-    if (ctx.func.localReps?.get(name)?.ptrKind != null) return null
-    const p = ctx.func.current?.params?.find(q => q.name === name)
-    return p?.ptrKind == null ? WORD_VALUE : null
-  }
   // What a test leaves of the name it compares: `[name, value]`, the value empty
   // where the test cannot come out so. Each conjunct refines alone; refineAll
   // meets them (`x >= 0` and `x < W`).
-  const refineRaw = (c, negate, seedUnknown = false) => {
-    if (Array.isArray(c) && c[0] === '!' && c.length === 2) return refineRaw(c[1], !negate, seedUnknown)
+  const refineRaw = (c, negate) => {
+    if (Array.isArray(c) && c[0] === '!' && c.length === 2) return refineRaw(c[1], !negate)
     const t = truthOf(c)
     if (t) {
       // A name's truth: no zero nor NaN where it held, a zero or NaN where it
@@ -607,15 +632,13 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     }
     // (a shared name read ahead of code the other side runs is where that code left it)
     if (typeof l !== 'string' || Array.isArray(r) && shared(l) && runsCode(view, r)) return null
-    // A known integer of finite ends proves `name ± c` exact; a fresh full-i32
-    // seed does not, so only bare-name comparisons seed.
-    const known = valueOf(l)
+    const v = valueOf(l)
     // (a name of known numbers against a number: `==` is `===` there, no conversion to run)
-    if (known && (op === '==' || op === '!=')) op = op === '==' ? '===' : '!=='
+    if (v && (op === '==' || op === '!=')) op = op === '==' ? '===' : '!=='
     if (assigned.length && NEGATED.has(op) && R.int && R.lo === R.hi) notePoint(l, R.lo - bias)
-    const v = known ?? (seedUnknown && !bias ? fullI32Range(l) : null)
     if (!v) return null
     if (bias) {
+      // (exact in an integer alone: a fraction's sum rounds)
       if (!nrSpan(v) || Math.abs(v.lo) > 2 ** 52 || Math.abs(v.hi) > 2 ** 52) return null
       R = nrBinary('-', R, nrPoint(bias))
     }
@@ -665,21 +688,30 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
   }
   // A refinement no execution reaches: no value, not even NaN.
   const unreachable = (v) => empty(v) && !v.nan
-  const refine = (c, negate) => {
-    const r = refineRaw(c, negate)
-    return r && !unreachable(r[1]) ? r : null
+  // The tests that came out one way where `c` held, or `failed`, each `[test, failed]`: the
+  // operands of a conjunction that held, those of a disjunction that failed, a negation's own.
+  // `named`: a name of such a test, read through its definition.
+  const testsOf = (c, failed, out = [], named = false) => {
+    const op = Array.isArray(c) ? c[0] : null, def = named && typeof c === 'string' ? boolDefs.get(c)?.def : null
+    if (def) return testsOf(def, failed, out, named)
+    if (op === '!') return testsOf(c[1], !failed, out, named)
+    if (failed ? op === '||' || op === '__eager||' : op === '&&' || op === '__eager&&') { testsOf(c[1], failed, out, named); return testsOf(c[2], failed, out, named) }
+    out.push([c, failed])
+    return out
   }
-  // Whether the test cannot come out `!negate` from the current state: a
+  const holdAll = (facts) => { for (const [name, v] of facts) if (!closureWrites.has(name)) env.set(name, v) }
+  // Whether the test cannot come out `!failed` from the current state: a
   // comparison whose refinement of its name's known interval is empty (`k > 0`
-  // with k = 0), alone or as a conjunct that must hold (`&&` true, `||`
-  // false). The code the test guards is unreachable from here, and walking it
+  // with k = 0), alone or as one that must come out so with others (testsOf).
+  // The code the test guards is unreachable from here, and walking it
   // would join states no execution has. The compared name must not be written
   // by the test itself.
-  const impossible = (c, negate) => {
-    if (!Array.isArray(c)) return false
-    if (c[0] === (negate ? '||' : '&&') && c.length === 3) return impossible(c[1], negate) || impossible(c[2], negate)
-    const r = refineRaw(c, negate)
-    return !!r && unreachable(r[1]) && !isReassigned(c, r[0])
+  const impossible = (c, failed) => {
+    for (const [t, f] of testsOf(c, failed)) {
+      const r = Array.isArray(t) ? refineRaw(t, f) : null
+      if (r && unreachable(r[1]) && !isReassigned(c, r[0])) return true
+    }
+    return false
   }
   // A relational comparison with undefined is false (undefined converts to
   // NaN), and an element read of a receiver of known length L (a typed array,
@@ -705,74 +737,52 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
         bias = intLiteralValue(x[1]); x = x[2]
       }
       if (typeof x !== 'string' || closureWrites.has(x) || isReassigned(other, x)) continue
-      const known = valueOf(x) ?? fullI32Range(x)
-      if (!known) continue
+      const known = valueOf(x)
+      // (a fraction beside one reaches an index by rounding: `1e-20 + 1`)
+      if (!known || bias && !known.int) continue
       const v = nrValue(Math.max(known.lo, -bias), Math.min(known.hi, L - 1 - bias), true, known.nz, false)
       if (!empty(v)) return [x, v]
     }
     return null
   }
-  // Every conjunct holds on the positive path. Intersect repeated facts for
-  // the same name: together `x >= 0 && x < W` prove a valid index domain.
-  const refineAll = (c2, namedSeed = false) => {
-    // The new full-i32 seed is deliberately limited to a positive `if (name)`
-    // use of a stable const definition. Every older inline/refinement path keeps
-    // its prior finite-env-only behavior.
-    const seedUnknown = namedSeed && typeof c2 === 'string' && boolDefs.has(c2)
-    if (!seedUnknown) {
-      const out = []
-      // (each conjunct refines from the same state: a name two of them bound takes both, no
-      // write of it following either: `x === (x$ = x | 0) && x$ >= 0 && x$ < n`, a guard that
-      // captures the word it then holds between ends)
-      const still = !some(c2, n => MUTATE_OPS.has(n[0]))
-      const take = (h) => {
-        const i = out.findIndex(o => o[0] === h[0])
-        if (i < 0) { out.push(h); return }
-        const m = meet(out[i][1], h[1])
-        if (!unreachable(m)) out[i] = [h[0], m]
-      }
-      const parts = []
-      const flat = (c3) => { if (Array.isArray(c3) && c3[0] === '&&') { flat(c3[1]); flat(c3[2]) } else parts.push(c3) }
-      flat(c2)
-      // A name a conjunct or a later one writes is where that write left it:
-      // `i < n && s[i++]` holds `i` to n itself in the body, so a bound reaches
-      // there only from a conjunct no write of the name follows. `after[i]` are
-      // the names written from conjunct i on.
-      let after = null
-      if (!still) {
-        after = new Array(parts.length)
-        const seen = new Set()
-        for (let i = parts.length - 1; i >= 0; i--) { collectAssignedNames(parts[i], seen); after[i] = new Set(seen) }
-      }
-      // (as a shared name is where the code a conjunct from there on runs left it)
-      const moved = (i, name, writes) => writes?.has(name) || shared(name) && parts.some((p, k) => k >= i && runsCode(view, p))
-      for (let i = 0; i < parts.length; i++) {
-        const r = refineRaw(parts[i], false, false)
-        // (a truth test's own step, and a compared one's, is the write its refinement already takes)
-        const own = !!r && !moved(i, r[0], truthOf(parts[i]) || stepCompared(parts[i]) ? after?.[i + 1] : after?.[i])
-        if (own && !unreachable(r[1])) take(r)
-        // A read's hit refines its index name, intersected with that name's other conjuncts.
-        const h = readHit(parts[i])
-        if (h && !moved(i, h[0], after?.[i])) take(h)
-      }
-      return out
+  // What a test that held, or `failed`, leaves of the names it compares: every test of
+  // testsOf came out so. Intersect repeated facts for the same name: together
+  // `x >= 0 && x < W` prove a valid index domain.
+  const refineAll = (c2, failed, named = false) => {
+    const out = []
+    // (each conjunct refines from the same state: a name two of them bound takes both, no
+    // write of it following either: `x === (x$ = x | 0) && x$ >= 0 && x$ < n`, a guard that
+    // captures the word it then holds between ends)
+    const still = !some(c2, n => MUTATE_OPS.has(n[0]))
+    const take = (h) => {
+      const i = out.findIndex(o => o[0] === h[0])
+      if (i < 0) { out.push(h); return }
+      const m = meet(out[i][1], h[1])
+      if (!unreachable(m)) out[i] = [h[0], m]
     }
-    const facts = new Map()
-    const add = (r) => {
-      if (!r || facts.get(r[0]) === null) return
-      const prev = facts.get(r[0]), next = prev ? meet(prev, r[1]) : r[1]
-      facts.set(r[0], unreachable(next) ? null : next)
+    const parts = testsOf(c2, failed, [], named)
+    // A name a conjunct or a later one writes is where that write left it:
+    // `i < n && s[i++]` holds `i` to n itself in the body, so a bound reaches
+    // there only from a conjunct no write of the name follows. `after[i]` are
+    // the names written from conjunct i on.
+    let after = null
+    if (!still) {
+      after = new Array(parts.length)
+      const seen = new Set()
+      for (let i = parts.length - 1; i >= 0; i--) { collectAssignedNames(parts[i][0], seen); after[i] = new Set(seen) }
     }
-    const gather = (c3) => {
-      if (typeof c3 === 'string') {
-        const bd = boolDefs.get(c3)
-        if (bd) gather(bd.def)
-      } else if (Array.isArray(c3) && c3[0] === '&&') {
-        gather(c3[1]); gather(c3[2])
-      } else { add(refineRaw(c3, false, seedUnknown)); add(readHit(c3)) }
+    // (as a shared name is where the code a conjunct from there on runs left it)
+    const moved = (i, name, writes) => writes?.has(name) || shared(name) && parts.some((p, k) => k >= i && runsCode(view, p[0]))
+    for (let i = 0; i < parts.length; i++) {
+      const [test, no] = parts[i], r = refineRaw(test, no)
+      // (a truth test's own step, and a compared one's, is the write its refinement already takes)
+      const own = !!r && !moved(i, r[0], truthOf(test) || stepCompared(test) ? after?.[i + 1] : after?.[i])
+      if (own && !unreachable(r[1])) take(r)
+      // A read's hit refines its index name, intersected with that name's other conjuncts.
+      const h = no ? null : readHit(test)
+      if (h && !moved(i, h[0], after?.[i])) take(h)
     }
-    gather(c2)
-    return [...facts].filter(([, v]) => v)
+    return out
   }
   // descend into closures too — capture-writes stay dead
   const killAssigned = (n) => walkAst(n, { enter: n2 => {
@@ -867,7 +877,7 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     const applyCond = () => {
       if (condNode == null) return true
       if (impossible(condNode, false)) return false
-      for (const r of refineAll(condNode)) if (!closureWrites.has(r[0])) env.set(r[0], r[1])
+      holdAll(refineAll(condNode, false))
       return true
     }
     const restore = (m) => { env.clear(); for (const [k2, v2] of m) env.set(k2, v2) }
@@ -911,8 +921,7 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
       if (!exitBodyEnd) restore(joined)
       // (a test that writes leaves its writes on the exit edge: it runs there again)
       if (condNode != null && some(condNode, x => MUTATE_OPS.has(x[0]))) visit(condNode)
-      const rX = condNode != null ? refine(condNode, true) : null
-      if (rX && !closureWrites.has(rX[0])) env.set(rX[0], rX[1])
+      if (condNode != null) holdAll(refineAll(condNode, true))
       // ∪ break-edge states (a break bypasses the loop condition and reaches the
       // exit mid-body; the caller's tighter iv/wrap exit forms stay sound — each
       // is an every-point invariant that covers break states)
@@ -1457,9 +1466,9 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
       for (const [x, h] of budgeted) setEnv(x, h)
     }, (afterTest, loop) => {
       if (sums) for (const w of sums.writes) stepLog.set(w, undefined)
-      if (test != null) visit(test)
+      if (test != null) at(test, visit)
       if (seeded) env.set(name, bodyRange)
-      if (afterTest()) { visit(body); arrive(loop.continues, body); if (step != null) visit(step) }
+      if (afterTest()) { at(body, visit); arrive(loop.continues, body); if (step != null) at(step, visit) }
     }, test, seeded, tighten)
     for (const [x, prior] of [...bounded, ...priorFacts]) prior ? activeFacts.set(x, prior) : activeFacts.delete(x)
     if (sums?.writes.length) walkAst(round, { enter: m => { stepLog.delete(m); stepSide.delete(m) } })
@@ -1474,7 +1483,7 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
   }
   const walk = (n) => {
     steps++
-    if (typeof n === 'string') { recordBinding(n, closureWrites.has(n) ? null : env.get(n)); return }
+    if (typeof n === 'string') { recordBinding(n, closureWrites.has(n) ? null : env.get(n)); readOf(n); return }
     if (!Array.isArray(n) || n[0] === '=>') return
     if (n[0] == null || n[0] === 'str') return
     if (n[0] === '.') { visit(n[1]); return }
@@ -1486,7 +1495,7 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
       if (parsed) { recordValue(n, parsed.values.map(v => ev(v))); return }
       if (MUTATE_OPS.has(op) && Array.isArray(n[1])) { visit(n[1]); recordValue(n, ev(effectiveWriteValue(op, n[1], n[2]))); return }
     }
-    if (op === ';' || op === '{}') { for (let i = 1; i < n.length; i++) visit(n[i]); return }
+    if (op === ';' || op === '{}' || op === ',') { for (let i = 1; i < n.length; i++) at(n[i], visit); return }
     // Scalar analysis has explicit consumers. An unrelated loop contributes
     // only unknown writes; do not allocate widening states that nobody reads.
     // A loop that writes a name declared outside it is no unrelated one: what
@@ -1569,16 +1578,17 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
       return
     }
     if (MUTATE_OPS.has(op)) {
-      if (typeof n[1] === 'string' && coupledEnv.get(n[1])?.incNode === n) coupledEnv.delete(n[1])
       if (typeof n[1] === 'string') {
+        // (a cursor's window is open to its own step)
+        const cur = readOf(n[1])
+        if (coupledEnv.get(n[1])?.incNode === n) coupledEnv.delete(n[1])
         // `x += K` / `x -= K` / `x++` / `x--` transfer exactly — a strided
         // accumulator keeps a computable back-edge for the loop fixpoint
         // (cond-clamped by the widening join); anything else is unknown
-        const cur = valueOf(n[1])
         let nv = null, way = 0
         if (op === '++' || op === '--') { nv = cur && nrBinary(op === '++' ? '+' : '-', cur, nrPoint(1)); way = op === '++' ? 1 : -1 }
         else if (op === '+=' || op === '-=') {
-          const a = ev(n[1]), v = ev(n[2]); logStep(n, v); nv = nrBinary(op[0], a, v)
+          const v = ev(n[2]); logStep(n, v); nv = nrBinary(op[0], cur, v)
           way = !v || v.nan ? 0 : v.lo >= 0 ? (op === '+=' ? 1 : -1) : v.hi <= 0 ? (op === '+=' ? -1 : 1) : 0
         }
         else if (ARITH.has(op.slice(0, -1))) nv = ev([op.slice(0, -1), n[1], n[2]])
@@ -1626,7 +1636,7 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     }
     if (op === 'if') {
       const [, c, thenB, elseB] = n
-      visit(c)
+      at(c, visit)
       const save = new Map(env)
       // every `&&` conjunct holds on the then path (`if (child+1 < n && a[child] <
       // a[child+1]) child++` — the ++ under BOTH bounds)
@@ -1637,16 +1647,15 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
       // name as the step left it, so an arm it empties never runs either)
       const dead = (negate) => { if (impossible(c, negate)) return true; const r = stepCompared(c) ? refineRaw(c, negate) : null; return !!r && unreachable(r[1]) }
       const thenDead = dead(false), elseDead = !thenDead && dead(true)
-      const thenRefs = thenDead ? [] : refineAll(c, namedGuard)
-      for (const rT of thenRefs) if (!closureWrites.has(rT[0])) env.set(rT[0], rT[1])
-      if (!thenDead) underGuardProof(namedGuard && thenRefs.length, () => visit(thenB))
+      const thenRefs = thenDead ? [] : refineAll(c, false, namedGuard)
+      holdAll(thenRefs)
+      if (!thenDead) underGuardProof(namedGuard && thenRefs.length, () => at(thenB, visit))
       const afterThen = env
       env = save
       // the fall-through state refines by ¬cond whether or not an else arm exists
       // (`if (xi >= 64) xi = 63` leaves xi < 64 on the other path)
-      const rE = elseDead ? null : refine(c, true)
-      if (rE && !closureWrites.has(rE[0])) env.set(rE[0], rE[1])
-      if (elseB !== undefined && !elseDead) visit(elseB)
+      if (!elseDead) holdAll(refineAll(c, true))
+      if (elseB !== undefined && !elseDead) at(elseB, visit)
       // Only normally completing arms reach the following statement. A base
       // case's return/throw must not erase the recursive step's live guard, and
       // an arm that breaks or continues leaves its state where it jumps
@@ -1695,7 +1704,12 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     n._rangeFacts = facts
     for (const name of popped) activeFacts.delete(name)
   }
-  visit(Array.isArray(body) && body[0] === '=>' ? body[body.length - 1] : body)
+  const root = Array.isArray(body) && body[0] === '=>' ? body[body.length - 1] : body
+  if (!places) return visit(root)
+  // (the whole body is a place in one no name holds anything in)
+  const outer = place = { names: new Map(), inner: [] }
+  at(root, visit)
+  for (const [n, held] of outer.inner) places.held.set(n, held)
 }
 
 /** Per-iteration motion of `name` in a loop body: P/N bound all its positive and
@@ -1830,11 +1844,19 @@ export function intervalProvenIdx(ctx) {
 }
 
 function collectIntervalProof(ctx, body, cache) {
-  const out = new Set(), ranges = new Map()
-  scanIntervalIdx(body, functionLens, { out, ranges, entry: paramEntry() })
+  const out = new Set(), ranges = new Map(), places = { held: new Map(), chosen: new Map() }
+  scanIntervalIdx(body, functionLens, { out, ranges, places, entry: paramEntry() })
   cache.set(body, out)
   getFactStore().ipRanges.set(body, ranges)
+  getFactStore().ipPlaces.set(body, places)
   return out
+}
+
+/** What each statement, test and arm of the current body holds its names to (scanIntervalIdx
+ *  `places`), which emission stands in as it walks them (static.js `standing`). */
+export function bodyPlaces(ctx) {
+  intervalProvenIdx(ctx)
+  return getFactStore().ipPlaces.get(ctx.func.body) ?? null
 }
 
 /** The unproven access nodes of a function body (the current one by default)
@@ -2039,7 +2061,7 @@ const COMPARISONS = new Set(['<', '<=', '>', '>=', '==', '===', '!=', '!=='])
 
 /** Drop the memoized proofs of a body rewritten in place. */
 export function invalidateIntervalProof(body) {
-  if (body && typeof body === 'object') { getFactStore().ipProven.delete(body); getFactStore().ipRanges.delete(body) }
+  if (body && typeof body === 'object') { getFactStore().ipProven.delete(body); getFactStore().ipRanges.delete(body); getFactStore().ipPlaces.delete(body) }
 }
 
 /** Idx-interval hulls the walk computed but could not discharge (receiver length

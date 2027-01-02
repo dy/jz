@@ -12,7 +12,7 @@ import { keptLen, repOf, VAL } from './reps.js'
 import { STRING, K, tagOf, paramOf, typedAux, UNKNOWN, ARRAY_LENGTH_TOP, STRING_LENGTH_TOP, typedLengthTop } from './summary/kind.js'
 import { TYPED_ELEM_CODE, TYPED_ELEM_BYTES, DATA_VIEW_FLAG } from '../layout.js'
 import { typedCtorName } from './typed-provenance.js'
-import { nrInts, nrPoint, nrSpan, nrUnary, nrValue, nrWord, int32 } from './summary/num-range.js'
+import { nrInts, nrMeet, nrPoint, nrSpan, nrUnary, nrValue, nrWord, int32 } from './summary/num-range.js'
 import { binaryNums, exprNums } from './summary/expr-nums.js'
 
 // A loop guard's relational operators.
@@ -183,6 +183,27 @@ export function cancelledIntExpr(n, isInt) {
 const I32_WORD = nrInts(I32_MIN, I32_MAX), U32_WORD = nrInts(0, 0xffffffff)
 const ints = (r) => r ? nrInts(r[0], r[1]) : null
 
+/** Emit by `fn` standing in `node`, a statement, a test or an arm: the numbers its names
+ *  hold there (type/interval-proof.js bodyPlaces) are what `numsAt` reads until it is done. */
+export const standing = (node, fn) => {
+  const held = ctx.func.places?.held.get(node)
+  if (!held) return fn()
+  const up = ctx.func.place
+  ctx.func.place = { held, up }
+  try { return fn() } finally { ctx.func.place = up }
+}
+/** Emit by `fn` standing where `place` was taken down (`ctx.func.place`): code that runs elsewhere than it is written. */
+export const standingAt = (place, fn) => {
+  const here = ctx.func.place
+  ctx.func.place = place
+  try { return fn() } finally { ctx.func.place = here }
+}
+// (a place without the name says of it what the one round it does)
+const heldHere = (name) => {
+  for (let p = ctx.func?.place; p; p = p.up) { const v = p.held.get(name); if (v) return v }
+  return null
+}
+
 /** What is known of a name: its one value; the hull of every write of it (or the
  *  caller's, `nameRange`, where none is stored) inside what the branch being emitted
  *  holds it to (flow-types.js, which bounds integers alone: at one end, a number
@@ -190,16 +211,18 @@ const ints = (r) => r ? nrInts(r[0], r[1]) : null
 const nameNums = (name, nameRange) => {
   const c = intLiteralValue(name)
   if (c != null) return nrPoint(c)
-  const rf = ctx.func?.refinements?.get(name), rep = repOf(name), held = rep?.range ?? nameRange?.(name)
+  const rf = ctx.func?.refinements?.get(name), rep = repOf(name), held = rep?.range ?? nameRange?.(name), here = heldHere(name)
   const lo = Math.max(held ? held[0] : -Infinity, rf?.rlo ?? -Infinity), hi = Math.min(held ? held[1] : Infinity, rf?.rhi ?? Infinity)
-  if (Number.isFinite(lo) && Number.isFinite(hi)) return nrInts(lo, hi)
-  if (rep?.unsigned) return nrInts(Math.max(lo, 0), Math.min(hi, 0xffffffff))
-  return lo > -Infinity || hi < Infinity ? nrValue(lo, hi, false, lo > 0 || hi < 0, false, true) : null
+  const v = Number.isFinite(lo) && Number.isFinite(hi) ? nrInts(lo, hi)
+    : rep?.unsigned ? nrInts(Math.max(lo, 0), Math.min(hi, 0xffffffff))
+    : lo > -Infinity || hi < Infinity ? nrValue(lo, hi, false, lo > 0 || hi < 0, false, true) : null
+  return v && here ? nrMeet(v, here) : v ?? here
 }
 
 const leafNums = (e, nameRange) => {
   if (typeof e === 'string') return nameNums(e, nameRange)
-  if (!Array.isArray(e) || e.length !== 3 || typeof e[1] !== 'string') return null
+  if (e[0] === '?:') return ctx.func?.places?.chosen.get(e) ?? null
+  if (e.length !== 3 || typeof e[1] !== 'string') return null
   const op = e[0], recv = e[1]
   // An element present keeps the hull of every write of its receiver; a miss is
   // undefined, no integer of it.

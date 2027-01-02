@@ -24,7 +24,7 @@
 import { ctx, getFactStore } from '../ctx.js'
 import { VAL, intCertainOf, lookupValType, repOf } from '../reps.js'
 import { isReassigned, isLiteralStr, isNullishLit, TYPEOF, typeofPredicate, isNumberGuard, walkAst, MUTATE_OPS, isBrand, some, collectAssignedNames } from '../ast.js'
-import { constIntExpr, intExprRange } from '../static.js'
+import { constIntExpr, intExprRange, standing } from '../static.js'
 import { exprType } from '../type/expr-type.js'
 import { TYPED_ELEM_NAMES } from '../../layout.js'
 import { mayHoldHostValue } from './func-exports.js'
@@ -487,9 +487,10 @@ export function inferSchemaBranch(body, refs) {
 }
 
 const NOT_HELD = null   // (what `hold` returns is a kind, or undefined)
+/** Emit by `fn` standing in `body`, under what a guard ahead of it proves (`refs`). */
+export const withRefinements = (refs, body, fn) => refs?.size > 0 ? standing(body, () => refined(refs, body, fn)) : standing(body, fn)
 /** Apply refinements for the duration of `fn()`. Restores prior state on return/throw. */
-export function withRefinements(refs, body, fn) {
-  if (!refs || refs.size === 0) return fn()
+function refined(refs, body, fn) {
   const cur = ctx.func.refinements ??= new Map()
   // Drop names that are reassigned in the body — refinement would be unsound.
   const saved = []

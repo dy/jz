@@ -16,6 +16,7 @@ import { DBG_INVARIANTS, assertCtxInvariants } from '../../debug.js'
 import { ctx, inc, resolveIncludes, PTR, declGlobal } from '../../ctx.js'
 import { T, walkAst, collectAssignedNames, beginAssignedMemo, endAssignedMemo } from '../../ast.js'
 import { frameRoots } from '../../function.js'
+import { bodyPlaces } from '../../type/interval-proof.js'
 import { analyzeValTypes, analyzeBody } from '../../compile/analyze.js'
 import { closureAssignedNames } from '../../compile/analyze-scans.js'
 import { enterActiveFunction, restoreActiveFunction } from '../../compile/active-function.js'
@@ -334,6 +335,7 @@ export function buildStartFn(ast, sec, closureFuncs, compilePendingClosures) {
   let init
   beginAssignedMemo()
   try {
+  ctx.func.places = bodyPlaces(ctx)
   if (ctx.module.moduleInits) for (const mi of ctx.module.moduleInits) {
     ctx.func.repsFrozen = true
     if (DBG_INVARIANTS) assertCtxInvariants(ctx, 'pre-emit')

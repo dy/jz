@@ -23,7 +23,7 @@ import {
 import { isPresentNumber, isPresentString, valTypeOf, boolTagged, takesRawBool, mixedBoolKind } from '../../kind.js'
 import { mayConvert } from '../../kind-traits.js'
 import { VAL, lookupValType, repOf, repOfGlobal, numericStorage, mayBeUndefined, builderCapacity } from '../../reps.js'
-import { constIntExpr, staticArrayElems, staticObjectProps, intExprRange, keyRange } from '../../static.js'
+import { constIntExpr, staticArrayElems, staticObjectProps, intExprRange, keyRange, standing } from '../../static.js'
 import { functionLength, isHostField } from '../../function.js'
 import { exprType, wholeKey, wholeOrMissKey, isTerminator, containsDeclOf, declaredEntry } from '../../type.js'
 import {
@@ -340,7 +340,8 @@ export function truthOf(node, ir) {
 }
 
 /** Coerce an AST node to an i32 boolean, folding && / || at the boolean boundary. */
-export function toBool(node) {
+export const toBool = (node) => standing(node, () => testOf(node))
+function testOf(node) {
   const op = Array.isArray(node) ? node[0] : null
   if (op === '(') return toBool(node[1])
   const method = methodRead(node, () => ['i32.const', 1], v => truthOf(node, v))
@@ -1201,7 +1202,8 @@ export function emitDecl(...inits) {
 export const foldsDrop = (v) => Array.isArray(v) && typeof v[0] === 'string'
 
 /** Emit node in void context: emit + drop any value. Block bodies route through emitBlockBody. */
-export function emitVoid(node, value, sink) {
+export const emitVoid = (node, value, sink) => standing(node, () => effectOf(node, value, sink))
+function effectOf(node, value, sink) {
   if (isBlockBody(node)) return emitBlockBody(node, value, sink)
   const ir = emit(node, 'void')
   const items = flat(ir)

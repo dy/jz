@@ -1,4 +1,5 @@
 import { DBG_INVARIANTS, assertCtxInvariants } from '../debug.js'
+import { bodyPlaces } from '../type/interval-proof.js'
 import { ctx, inc, PTR, declGlobal } from '../ctx.js'
 import { T, isBlockBody, isReassigned, withLoc } from '../ast.js'
 import { VAL, updateRep } from '../reps.js'
@@ -256,6 +257,7 @@ export function emitClosureBody(cb, functionPlan) {
   }
 
   ctx.func.repsFrozen = true
+  ctx.func.places = bodyPlaces(ctx)
   if (DBG_INVARIANTS) assertCtxInvariants(ctx, 'pre-emit')
   const bodyIR = block
     ? emitBlockBody(cb.body)

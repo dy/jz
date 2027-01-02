@@ -1971,3 +1971,50 @@ test('interval proof: a parameter a closure reads holds what it enters with', ()
     for (const u of [0, 3, 4]) is(own.f(u), host.f(u), `f(${u}) at ${optimize}`)
   }
 })
+
+// A test that failed leaves what each operand of its disjunction leaves, and one read through its name what the
+// expression it names does, whichever way it came out.
+test('interval proof: a disjunction that failed bounds what follows it, by its name or as written', () => {
+  const A = 'const a = new Int32Array([3, 1, 4, 1, 5, 9, 2, 6]); j = j | 0;'
+  for (const [label, body] of [
+    ['a return ahead', 'if (j < 0 || j >= 8) return -1; return a[j]'],
+    ['an else arm', 'let r = -1; if (j < 0 || j > 7) r = 50; else r = a[j]; return r'],
+    ['a choice', 'return j < 0 || j > 7 ? 50 : a[j]'],
+    ['a disjunction\'s own right side', 'return (j < 0 || j > 7 || a[j] > 3) ? 1 : 0'],
+    ['a negation', 'if (!(j >= 0 && j < 8)) return -1; return a[j]'],
+    ['a name', 'const out = j < 0 || j > 7; if (out) return -1; return a[j]'],
+  ]) {
+    const src = `export let f = (j) => { ${A} ${body} }`, host = oracle(src)
+    for (const optimize of levels(0, 2, 'size', 'speed')) {
+      const own = jz(src, { optimize }).exports
+      for (const j of [0, 3, 7, 8, -1, 2147483647, -2147483648, 4294967296 + 2, 2.5, NaN]) is(own.f(j), host.f(j), `${label}: f(${j}) at ${optimize}`)
+    }
+    if (!onKernel()) ok(!hasCheckedTypedAccess(compile(src, { optimize: { level: 0, coalesceLocals: false }, wat: true })), `${label}: the read is known to be there`)
+  }
+})
+
+// A fraction beside a literal reaches an index by rounding: the read hit, and the name is no integer.
+test('interval proof: a read hit at a rounded sum says nothing of the name in it', () => {
+  const src = 'export let f = (x) => { const a = new Float64Array([1, 2, 3, 4]); return 0 <= a[x + 1] ? x * 3 : -1 }', host = oracle(src)
+  for (const optimize of levels(0, 2, 'size', 'speed')) {
+    const own = jz(src, { optimize }).exports
+    for (const x of [1e-20, -1e-20, 0, -0, -1, 2, 3, 0.5]) is(own.f(x), host.f(x), `f(${x}) at ${optimize}`)
+  }
+})
+
+// A cleanup runs at each jump out of its statement: what the arm the jump stands in holds its names to is not what
+// they hold once the arm has written them.
+test('interval proof: a cleanup at a jump reads its names as the arm left them', () => {
+  const src = `export let f = (n) => { let i = n | 0, s = 0
+    for (let k = 0; k < 2; k++) { try { if (i >= 0 && i < 10) { s += i; i = 2147483647; continue } s++ } finally { s += i + 1000 } }
+    return s }
+  export let g = (n) => { let i = n | 0, s = 0
+    try { if (i > 0 && i < 10) { s += i * 2; i = i * 200000000; return s } } finally { s = i * 2; H = s }
+    return s }
+  let H = 0
+  export let h = () => H`, host = oracle(src)
+  for (const optimize of levels(0, 2, 'size', 'speed')) {
+    const own = jz(src, { optimize }).exports
+    for (const n of [0, 5, 9, 10, -3, 2147483647]) { is(own.f(n), host.f(n), `f(${n}) at ${optimize}`); is(own.g(n), host.g(n), `g(${n}) at ${optimize}`); is(own.h(), host.h(), `what g(${n}) left at ${optimize}`) }
+  }
+})
