@@ -88,7 +88,7 @@
     "build:web": "npm run build:site && node scripts/build-dist.mjs --js-only",
     "build:site": "node scripts/build-site.mjs",
     "build:examples": "node examples/build.mjs all",
-    "prepublishOnly": "npm test && npm run test:integration && npm run test:generated && npm run test:types && npm run test:bootstrap -- --recursive && npm run test:claims",
+    "prepublishOnly": "node scripts/published-deps.mjs && npm test && npm run test:integration && npm run test:generated && npm run test:types && npm run test:bootstrap -- --recursive && npm run test:claims",
     "prepare": "npm run build:web",
     "audit:fixpoint": "node scripts/audit-fixpoint.mjs"
   },
@@ -104,7 +104,7 @@
   "license": "MIT",
   "dependencies": {
     "subscript": "10.10.0",
-    "watr": "5.13.13"
+    "watr": "https://codeload.github.com/dy/watr/tar.gz/a9ad93f3ac683fda2cd3a84f172dc08b49ede2d9"
   },
   "keywords": [
     "javascript",

@@ -16,7 +16,12 @@ test their main branches together with
 `npm install --no-save --package-lock=false --ignore-scripts ../watr ../subscript`.
 This selects the local libraries without changing the published dependency ranges.
 Before release verification, use `npm ci` to replace local links with the locked
-registry packages so local tests exercise the same dependencies as CI.
+packages so local tests exercise the same dependencies as CI.
+
+Between releases `watr` is taken by its commit, not from npm: `package.json` names the commit's
+tarball (`https://codeload.github.com/dy/watr/tar.gz/<sha>`), and a change of watr reaches CI here by
+moving it (`npm install --package-lock-only --ignore-scripts watr@<that address>`). A release names a
+published version: `prepublishOnly` refuses any other (scripts/published-deps.mjs).
 
 ## Code layout
 
