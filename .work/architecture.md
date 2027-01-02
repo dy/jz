@@ -13369,6 +13369,25 @@ Checks: landing check 53302761212 at the head (6 of 6; 2,311 CPU seconds for the
 
 Checks: landing check 53313043910 at the head, over the other session's Date commit, its six jobs green; over the commit before it 53307633066, green too. Main's battery before them, on `89a70eecb`: `test` 53307255311 red by `claims` alone, as before; self-compile 53307255264 and test262 green; the bench's `gate rest` red as before.
 
+## The rotates landing: a helper written for any count is taken at a site that writes the count (2 January 2027)
+
+Seven commits on `a68943e65`, up to `3369fc396` (src/compile/plan/site-body.js and test/{rotates, folded-calls}.js are new). The first of four parts of the work the article on the overhead of JavaScript in WebAssembly asked for (00f.net, 23 December): libsodium's own JavaScript, compiled by jz, ran 20 to 25 times slower than its C.
+
+**What was found.** A hash in JavaScript is arithmetic of words that the program spells through helpers written for any count: `rotl32(x, n)` masks `n`, builds two masks and shifts by `n` and by 32 less it. The inliner weighed that whole body at every site and, past a few sites, kept the call; each call of SHA-256's round was some thirty operators for one.
+
+**The rules.**
+- *A call whose literals leave less of the body than the call costs takes that body* (plan/site-body.js). The body is walked once with what each name holds, each operator over literals answered by plan/constants.js's rules; what is left is weighed against what the call and its arguments cost. At the default and at `speed`, whatever the number of sites.
+- *A rotate written as two shifts is one instruction* (rows of optimize/rules.js, `ROTATES`): by literals under `|`, `^` or `+`, by a count of the run under `|` alone. A mask of bits the shift drops goes, written in the shift or held by a name, and so does one of its count, under `32 -` too (`MASKED`): a helper that builds both masks from its count is one instruction at a site that writes the count.
+- *A closure's names are split as a function's are* (prepare/split-lives.js): a name given one value after another was one binding with the kinds of them all.
+
+**Four faults beside them**, each found by a random program of words beside Node: a host function's number where a word is asked of it was an invalid module (191, in 1.0.3 to 1.0.5 too); a value a branch carries out of its block was not seen as read, and a word past 2^24 came out rounded to a single, silently (192, on main alone); NaN given to a local every read truncates stopped the compiler (193, in 1.0.3 and 1.0.4 too); and so did a fraction past a word (194, on main alone).
+
+**What it gives.** Operators of the package's ten functions against main, geometric mean: 0.739. SHA-256 runs 0.21 of its own, ChaCha20 0.65, scrypt 0.81, SHA-3 0.86, BLAKE2b 0.84, Ed25519 0.85. Their time, geometric mean, on two EPYC 7763, a Xeon 6975P-C and an EPYC 9V45 (53257354486): 0.62 to 0.64 of main's, SHA-256 0.16 to 0.17; beside their C 13.7 to 14.7 times its time, where main took 21.3 to 23.8. Of 115 bench cases 106 keep every byte; `hash` runs 0.765 of its operators and `dispatch` 0.946, none runs more, and the corpus is 44 bytes smaller at the size tier and 178 at the speed tier.
+
+**What it costs.** Nothing that was measured: a compile takes the processor time it took (nine cases, each tree in turn on one machine: 0.998 to 1.003 cold).
+
+Checks: landing check 53314814180 over `ef8865db8`, its six jobs green; the one commit between, the README of the other session (`a68943e65`), has no file in common with these, and no source differs from what was checked. Main's battery before it, on `ef8865db8`: `test` 53318982144 red by `claims` alone, as before; self-compile 53318982049 and test262 53318982058 green.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
@@ -13506,6 +13525,10 @@ Checks: landing check 53313043910 at the head, over the other session's Date com
   Where it stands, over three threads beside the compile's own: 356 s on an EPYC 9V45, 629 on a 7763; of the 356 the
   summary takes 67. With every optimization off the build took 77 s on CI, so the analysis and the emission have to
   come down too, not the optimizer alone.
+- 1.1.0 waits for the base (the owner, 2027-01-02: "I want to attain to the base of the final architecture fast and move
+  from there on", "it's worthy of finishing phases and the R steps"). R6, S2, S5 and phase 7 are finished ahead of it and
+  not listed; the speed of programs jz is not made for now (jessie, watr, jz itself) comes after it, jessie named in
+  `CLAIM_UNMET` as the two others are. This takes the place of closing a phase by a list of its gaps (`.work/goal.md`).
 
 ## Open questions
 

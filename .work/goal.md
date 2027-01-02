@@ -75,6 +75,13 @@ an EPYC 9V45's (1 January); a 7763 took 629.
 
 ## What this leaves to 1.1.0
 
-1.1.0 ends the sixteen phases, each gap that is left listed with its cause measured, and a reference run that passes the
-claims gate. The rests of R6, S5 and phase 7 close there by being listed, here by being gone: asked of
-the owner on 2 January, since their ruling of 25 December had 1.1.0 wait for every phase's own "Done when".
+1.1.0 is the base of the architecture, whole: R6 and S2, S5 and phase 7 close there by being gone, not by being listed, and
+so do the last cells of phases 1, 3 and 14. The three cleanups of the order above therefore stand ahead of it. The owner,
+on 2 January, asked which: "I would not want to spend time to say attaining some programs perf jz is not made for now, like
+jz itself - instead I'd say take the path to attain that generic optimal architecture [...] and then from there move into
+optimization specifications to attain remaining non-target secondary goals [...] It seems to me it's worthy of finishing
+phases and the R steps".
+
+Then a reference run that passes the claims gate, with jessie named in `CLAIM_UNMET` beside watr and the self-compile. What
+those three take, and every gap that costs no measurable time, is worked on after the release. A wrong answer is put right
+when it is found, before and after.

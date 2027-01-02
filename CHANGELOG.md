@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A helper called with literals (`rotl32(x, 7)`) is taken in line by what they leave of it, and a rotate written as two shifts is one instruction: libsodium's SHA-256 in JavaScript runs in 0.17 of its time (EPYC 7763).
+- The word of a number a host function returns compiles (`let a = host(); return a | 0`): the module was invalid.
+- A variable every read of which takes its word compiles where NaN is stored to it (`a = c = NaN; return a | 0`): the compiler stopped.
 - `f(typeof x === 'string' ? (k++, x) : 2)`, `f(null ?? (k++, x))`: a sequence a choice comes to is one argument. It was two where the choice is decided as the program compiles.
 - An object no code adds a property to or deletes one from is its fields alone: a node of three takes 24 bytes, not 40.
 - A Map and a Set stay where they were made as they grow: programs that live in them take 0.90 to 0.97 of the time on x64, in 2 to 5% fewer bytes.
