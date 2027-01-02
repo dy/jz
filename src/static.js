@@ -26,14 +26,10 @@ export { int32 }
 // same multi-source chain resolveElem (module/typedarray.js) and this compiler's
 // own typed-dispatch sites read for a receiver NAME: a per-function narrowing
 // overlay first, then the whole-function map, then the module-global map.
-/** The most elements a typed array of this name holds in a 2^32-byte memory, by
- *  its element width (its length word and the word at 0 no allocation takes
- *  aside), where that fits a signed word: two bytes or more. Null otherwise. */
+/** The most elements a typed array of this name holds, by its element width, or null where it names none. */
 export const typedLengthCap = (name, raw = typedCtorRawOf(name)) => {
   const width = typedElemWidth(name, raw)
-  if (width == null) return null
-  const cap = typedLengthTop(width)
-  return cap <= I32_MAX ? cap : null
+  return width == null ? null : typedLengthTop(width)
 }
 /** The bytes an element of the typed array this name holds takes, or null. */
 export const typedElemWidth = (name, raw = typedCtorRawOf(name)) => {

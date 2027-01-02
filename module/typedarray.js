@@ -28,7 +28,7 @@ import { K, NUMBER, STRING, BIGINT, NULLISH, ANY, hasTag, tagOf, tagsOf, bitOf, 
 import { typedIdxProven, typedIdxWhole, heldElemLen, idxKey, exprType } from '../src/type.js'
 import { constIntExpr, keyRange } from '../src/static.js'
 import { VAL, lookupValType, repOf, intCertainOf } from '../src/reps.js'
-import { nanPrefixHex, TYPED_ELEM_NAMES, TYPED_ELEM_CODE, TYPED_ELEM_VIEW_FLAG, TYPED_ELEM_BIGINT_FLAG, TYPED_ELEM_F16_FLAG, TYPED_ELEM_CLAMPED_FLAG, DATA_VIEW_AUX, DATA_VIEW_FLAG, encodeTypedElemAux, RESIZABLE_MARK, VIEW_TRACKS, VIEW_CLASS_SHIFT, VIEW_HI_MASK, encodePtrHi } from '../layout.js'
+import { nanPrefixHex, TYPED_ELEM_NAMES, TYPED_ELEM_CODE, TYPED_ELEM_VIEW_FLAG, TYPED_ELEM_BIGINT_FLAG, TYPED_ELEM_F16_FLAG, TYPED_ELEM_CLAMPED_FLAG, DATA_VIEW_AUX, DATA_VIEW_FLAG, encodeTypedElemAux, RESIZABLE_MARK, VIEW_TRACKS, VIEW_CLASS_SHIFT, VIEW_HI_MASK, encodePtrHi, TYPED_BYTES_END } from '../layout.js'
 import { ctx as ctxRef, err, inc, PTR, LAYOUT, HEAP, registerGetter, setLinkDemand, getFactStore } from '../src/ctx.js'
 import { errorCodeLiteral, ERR } from '../err-codes.js'
 import { runsOnce } from '../src/compile/flow-state.js'
@@ -96,15 +96,13 @@ import { nonNegIntLiteral, int32 } from '../src/static.js'
 // and no start function. Capped so an un-optimized build (no packer) never
 // carries more than 64 KiB of zeros per array.
 const STATIC_TYPED_MAX_BYTES = 65536
-// The largest element count a typed array of `shift` may have: its byte count
-// stays an i32 the allocator can add without wrapping (module/core.js __alloc).
+// The count a typed array of `shift` must be below (layout.js TYPED_BYTES_END).
 // An unsigned compare rejects a negative count in the same instruction. A count
 // the guard rejects is a RangeError: ToIndex's for a negative one (ECMA-262
 // 7.1.22, 23.2.5.1.1), an allocation's for bytes the memory cannot address.
-const MAX_TYPED_BYTES = 0x7FFFFFF8
 const typedLenThrow = () => ['drop', throwCodeCall(ERR.TYPED_LENGTH)]
 const typedLenGuard = (lenLocal, shift) =>
-  ['if', ['i32.ge_u', ['local.get', `$${lenLocal}`], ['i32.const', MAX_TYPED_BYTES >>> shift]], ['then', typedLenThrow()]]
+  ['if', ['i32.ge_u', ['local.get', `$${lenLocal}`], ['i32.const', TYPED_BYTES_END >>> shift]], ['then', typedLenThrow()]]
 const staticStorageLen = (ctx, lenExpr) => {
   if (!runsOnce() || ctx.memory.shared) return null
   return nonNegIntLiteral(lenExpr)
@@ -829,7 +827,7 @@ export default (ctx) => {
       const known = lenIR[0] === 'i32.const' && typeof lenIR[1] === 'number' ? lenIR[1] >>> 0 : null
       return typed(['block', ['result', 'f64'],
         ['local.set', `$${lenL}`, lenIR],
-        ...(known == null ? [typedLenGuard(lenL, shift)] : known >= MAX_TYPED_BYTES >>> shift ? [typedLenThrow()] : []),
+        ...(known == null ? [typedLenGuard(lenL, shift)] : known >= TYPED_BYTES_END >>> shift ? [typedLenThrow()] : []),
         out.init,
         out.ptr], 'f64')
     }
@@ -849,7 +847,7 @@ export default (ctx) => {
     (local.set $n (f64.trunc (local.get $n)))
     (if (i32.or
           (f64.lt (local.get $n) (f64.const 0))
-          (f64.ge (local.get $n) (f64.const 2147483640)))
+          (f64.ge (local.get $n) (f64.const ${TYPED_BYTES_END})))
       (then (global.set $__jz_last_err_bits (i64.reinterpret_f64 (f64.const ${errorCodeLiteral(ERR.ARRAY_BUFFER_LENGTH)}))) (throw $__jz_err (f64.const ${errorCodeLiteral(ERR.ARRAY_BUFFER_LENGTH)}))))
     (i32.trunc_f64_s (local.get $n)))`
 
@@ -883,7 +881,7 @@ export default (ctx) => {
     (local $off i32) (local $mask i32) (local $root i32) (local $len i32) (local $desc i32) (local $track i32) (local $bytes i32)
     (if (f64.ne (local.get $o) (local.get $o)) (then (local.set $o (f64.const 0))))
     (local.set $o (f64.trunc (local.get $o)))
-    (if (i32.or (f64.lt (local.get $o) (f64.const 0)) (f64.ge (local.get $o) (f64.const 2147483640)))
+    (if (i32.or (f64.lt (local.get $o) (f64.const 0)) (f64.ge (local.get $o) (f64.const ${TYPED_BYTES_END})))
       (then ${throwWat('offsetBounds')}))
     (local.set $off (i32.trunc_f64_u (local.get $o)))
     (local.set $mask (i32.sub (i32.shl (i32.const 1) (local.get $shift)) (i32.const 1)))
@@ -977,7 +975,7 @@ export default (ctx) => {
     (local $m i32) (local $p i32)
     (if (f64.ne (local.get $max) (local.get $max)) (then (local.set $max (f64.const 0))))
     (local.set $max (f64.trunc (local.get $max)))
-    (if (i32.or (f64.lt (local.get $max) (f64.const 0)) (f64.ge (local.get $max) (f64.const 2147483640)))
+    (if (i32.or (f64.lt (local.get $max) (f64.const 0)) (f64.ge (local.get $max) (f64.const ${TYPED_BYTES_END})))
       (then ${throwWat('maxLength')}))
     (local.set $m (i32.trunc_f64_u (local.get $max)))
     (if (i32.gt_u (local.get $n) (local.get $m)) (then ${throwWat('maxLength')}))
@@ -3484,7 +3482,7 @@ export default (ctx) => {
     const len = tempI32('tll'), i = tempI32('tli')
     // The visit sees the counter inside the count, as a source loop's body
     // sees its counter (compile/loop-model.js counterRefinements).
-    const visit = (count, ...args) => withRefinements(new Map([[i, { rlo: 0, rhi: Math.max(0, (count ?? MAX_TYPED_BYTES) - 1) }]]), null, () => bodyFn(...args))
+    const visit = (count, ...args) => withRefinements(new Map([[i, { rlo: 0, rhi: Math.max(0, (count ?? TYPED_BYTES_END) - 1) }]]), null, () => bodyFn(...args))
     // Static fast path: concrete element kind (and non-BigInt-ness) proven at
     // compile time — direct-typed load, no per-element dispatch.
     if (r && !r.isBigInt) {

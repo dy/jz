@@ -797,6 +797,8 @@ test('interop: a typed array made by length is a live view + box for zero-copy i
   // matches the ordinary marshaled path
   const out2 = exports.dec(new Uint8Array([0, 64, 128, 255]))
   is(out2[2], out[2])
+  // (as many bytes as the module itself refuses: the count of a typed array is a word)
+  for (const [kind, n] of [['Uint8Array', 2 ** 31 - 8], ['Uint8Array', 3e9], ['Float64Array', 2 ** 28]]) throws(() => memory[kind](n), (e) => e instanceof RangeError, `${kind}(${n})`)
 })
 
 // decodeThrown / jz:schema (watr downstream CI, 2026-08): a thrown Error's
