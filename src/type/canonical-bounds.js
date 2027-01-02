@@ -533,12 +533,12 @@ export const writesOf = (root, name) => {
 }
 // (a step written as its word, `x = (x + c) | 0` — the idiom, and the form a loop
 // version gives a cursor's steps — is the step: the word's own wrap is the cursor's)
-const unwrapped = (n, constInt) => n[0] === '=' && Array.isArray(n[2]) && n[2][0] === '|' && n[2].length === 3 ? (constInt(n[2][2]) === 0 ? ['=', n[1], n[2][1]] : constInt(n[2][1]) === 0 ? ['=', n[1], n[2][2]] : n) : n
+export const unwrapped = (n, constInt) => n[0] === '=' && Array.isArray(n[2]) && n[2][0] === '|' && n[2].length === 3 ? (constInt(n[2][2]) === 0 ? ['=', n[1], n[2][1]] : constInt(n[2][1]) === 0 ? ['=', n[1], n[2][2]] : n) : n
 /** Whether a write of `name` in the round `body`, `step` is the word of its sum. Past the word's end such a step comes
  *  round to the other: the distance to a loop's end bounds its rounds only where the counter lands inside the word. */
 export const stepsWord = (body, step, name, constInt) => [body, step].some(part => writesOf(part, name).some(w => unwrapped(w, constInt) !== w))
 /** What the write `n` steps `name` by, up or `down` (`x += v`, `x = x + v`, `x -= v`; a unit is the literal 1), null where it is no such step. */
-const stepValue = (n, name, down) => {
+export const stepValue = (n, name, down) => {
   if (n[0] === (down ? '--' : '++')) return [null, 1]
   if (n[0] === (down ? '-=' : '+=')) return n[2]
   if (n[0] !== '=' || !Array.isArray(n[2]) || n[2].length !== 3 || n[2][0] !== (down ? '-' : '+')) return null
