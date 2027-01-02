@@ -786,3 +786,34 @@ test('booleans: a choice of a truth value and a number is the one it took, where
   ['whether it is a whole number', 'export const f = (c) => [Number.isInteger(c > 9 && 5), Number.isSafeInteger(c > 5 || 9), Number.isFinite(c > 2 ? c > 5 : 9)].join()', 7],
   ['the length of a list, or its one element', 'export const f = (c) => [new Array(c > 9 && 5), Array(c > 5 || 9), new Array(c > 2 ? 4 : c > 5)].map((x) => x.length + String(x[0])).join()', 7],
 ], EVERY))
+
+// A truth value read past the end of its list is undefined wherever it is handed on, not the false of its bits' truth
+// (ir/sentinels.js boolIdentityIR): by a rest, by a default, beside another, out of a list; and NaN where it is counted.
+test('booleans: a truth value that may be missing is handed on as undefined', () => alike([
+  ...[['into a rest', '(...x) => show(x[0])', 'g(B[c & 3], 2)'], ['as a default', '(x = B[c & 3]) => show(x)', 'g()'], ['beside one that is there', '(...x) => show(x[0])', 'g(c > 5 && B[c & 3], 2)']].map(([name, g, call]) => [name, `const B = [true, false]
+    const show = (v) => v === undefined ? 'U' : typeof v + v
+    export const f = (c) => { const g = ${g}; return ${call} + show('a') }`, 7]),
+  ['multiplied by a closure', `const B = [true, false]
+    export const f = (c) => { const y = [B[c & 3]]; const u = y.pop(); const g = (x, y) => x * y; return String(g(3, u)) }`, 7],
+  ['multiplied by a function of the module', `const B = [true, false]
+    const g = (x, y) => x * y
+    export const f = (c) => { const y = [B[c & 3], true]; const u = y.shift(); return String(g(3, u)) + String(g(3, y[0])) }`, 7],
+  ['multiplied, as a default of a parameter', `const B = [true, false]
+    const h = (c, u = B[c & 3]) => { const g = (x, y) => x * y; return String(g(3, u)) }
+    export const f = (c) => h(c)`, 7],
+], EVERY))
+
+// A function that answers a truth value or nothing, its result counted: undefined is NaN, no `false`. (The inliner joins the
+// returns in one name, which holds the number where every read of the result converts it: emit/statements.js emitResult.)
+test('booleans: a truth value or nothing, counted out of a result, is NaN where it is missing', () => alike([
+  ['returned where a test holds', `const h = (c) => { if (c > 50) return; return c > 3 }
+    export const f = (c) => String(h(c) * 2)`, 70],
+  ['with its sign turned', `const h = (c) => { if (c > 50) return; return c > 3 }
+    export const f = (c) => String(-h(c))`, 70],
+  ['past the end of a list', `const B = [true, false]
+    const h = (c) => { if (c > 50) return; return B[c & 3] }
+    export const f = (c) => String(h(c) * 2)`, 7],
+  ['a key its Map has not', `const B = new Map([[0, true], [1, false]])
+    const h = (c) => { if (c > 50) return; return B.get(c & 3) }
+    export const f = (c) => String(h(c) * 2)`, 7],
+], EVERY))

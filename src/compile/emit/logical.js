@@ -6,7 +6,7 @@
 
 import { OPTF, ctx } from '../../ctx.js'
 import {
-  numberCarrierIR, isNumericIR, asF64, bigintEraseErr, bigintStrict, block64, boolBoxIR, flagBigint, flat, forkBigint, fromI64, isLit, isNullish, isPresentBigint, litVal, asI64, asIs, rawBigInt, readI64, resolveValType, temp, tempI32, tempI64, toldBigint, truthyIR, typed, undefExpr,
+  numberCarrierIR, isNumericIR, asF64, bigintEraseErr, bigintStrict, block64, boolIdentityIR, flagBigint, flat, forkBigint, fromI64, isLit, isNullish, isPresentBigint, litVal, asI64, asIs, rawBigInt, readI64, resolveValType, temp, tempI32, tempI64, toldBigint, truthyIR, typed, undefExpr,
 } from '../../ir.js'
 import { neverMissing, valTypeOf } from '../../kind.js'
 import { VAL, lookupValType } from '../../reps.js'
@@ -33,7 +33,7 @@ const canonArm = (node, value, other, otherValue) =>
 const settled = (self, side, ir) => {
   if (resolveValType(side, valTypeOf, lookupValType) !== VAL.BOOL) return ir
   const whole = resolveValType(self, valTypeOf, lookupValType)
-  return whole === VAL.BOOL ? ir : whole === VAL.NUMBER ? numericBoolArm(ir) : boolBoxIR(ir)
+  return whole === VAL.BOOL ? ir : whole === VAL.NUMBER ? numericBoolArm(ir) : boolIdentityIR(side, ir)
 }
 // the right side of a settled left one, under what the left proves
 const rightOf = (self, a, b, sense) => settled(self, b, armUnder(extractRefinements(a, new Map(), sense), b))
@@ -264,8 +264,8 @@ export const logicalOps = {
       const vtcM = resolveValType(c, valTypeOf, lookupValType)
       if ((vtbM === VAL.BOOL) !== (vtcM === VAL.BOOL) &&
           (vtbM === VAL.BOOL ? vtcM : vtbM) !== VAL.NUMBER) {
-        const fb = vtbM === VAL.BOOL ? boolBoxIR(vb) : asF64(vb)
-        const fc = vtcM === VAL.BOOL ? boolBoxIR(vc) : asF64(vc)
+        const fb = vtbM === VAL.BOOL ? boolIdentityIR(b, vb) : asF64(vb)
+        const fc = vtcM === VAL.BOOL ? boolIdentityIR(c, vc) : asF64(vc)
         const ib = ['i64.reinterpret_f64', fb], ic = ['i64.reinterpret_f64', fc]
         const bits = selectOK(cond, fb, fc)
           ? ['select', ib, ic, cond]
@@ -421,9 +421,9 @@ export const logicalOps = {
       const vtB = resolveValType(b, valTypeOf, lookupValType)
       if ((vtA === VAL.BOOL) !== (vtB === VAL.BOOL) && (vtA === VAL.BOOL ? vtB : vtA) !== VAL.NUMBER) {
         const t = temp()
-        const fa = vtA === VAL.BOOL ? boolBoxIR(va) : asF64(va)
+        const fa = vtA === VAL.BOOL ? boolIdentityIR(a, va) : asF64(va)
         const fb0 = emitRight()
-        const fb = vtB === VAL.BOOL ? boolBoxIR(fb0) : asF64(fb0)
+        const fb = vtB === VAL.BOOL ? boolIdentityIR(b, fb0) : asF64(fb0)
         return typed(['if', ['result', 'f64'],
           truthOf(a, typed(['local.tee', `$${t}`, fa], 'f64')),
           ['then', fb],
@@ -513,9 +513,9 @@ export const logicalOps = {
       const vtB = resolveValType(b, valTypeOf, lookupValType)
       if ((vtA === VAL.BOOL) !== (vtB === VAL.BOOL) && (vtA === VAL.BOOL ? vtB : vtA) !== VAL.NUMBER) {
         const t = temp()
-        const fa = vtA === VAL.BOOL ? boolBoxIR(va) : asF64(va)
+        const fa = vtA === VAL.BOOL ? boolIdentityIR(a, va) : asF64(va)
         const fb0 = emitRight()
-        const fb = vtB === VAL.BOOL ? boolBoxIR(fb0) : asF64(fb0)
+        const fb = vtB === VAL.BOOL ? boolIdentityIR(b, fb0) : asF64(fb0)
         return typed(['if', ['result', 'f64'],
           truthOf(a, typed(['local.tee', `$${t}`, fa], 'f64')),
           ['then', ['local.get', `$${t}`]],
@@ -590,8 +590,8 @@ export const logicalOps = {
     const vtB = resolveValType(b, valTypeOf, lookupValType)
     // Mixed BOOL/non-NUMBER sides — see `&&`: a surfacing bool carries its atom box.
     if ((vtA === VAL.BOOL) !== (vtB === VAL.BOOL) && (vtA === VAL.BOOL ? vtB : vtA) !== VAL.NUMBER) {
-      const fa = vtA === VAL.BOOL ? boolBoxIR(va) : asF64(va)
-      const fb = vtB === VAL.BOOL ? boolBoxIR(vb) : asF64(vb)
+      const fa = vtA === VAL.BOOL ? boolIdentityIR(a, va) : asF64(va)
+      const fb = vtB === VAL.BOOL ? boolIdentityIR(b, vb) : asF64(vb)
       return typed(['if', ['result', 'f64'],
         ['i32.eqz', isNullish(['local.tee', `$${t}`, fa], a)],
         ['then', ['local.get', `$${t}`]],

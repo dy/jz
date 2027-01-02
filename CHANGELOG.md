@@ -20,6 +20,8 @@
 - A function's own property is read where an object literal holds the same names (`F.kind … F.size` in one branch): the compiler stopped at "'F' is not in scope".
 - `const q = h` of a captured variable that holds a comparison's answer was always false without optimization.
 - A choice of a Boolean and a number (`flag && 5`, `c > 2 ? flag : 9`) is the one it took: it joined a text as "0", `xs.indexOf` of it never found `false`, a closure that added it got NaN, `Number.isInteger` said true of it, and `new Array` took it for a length.
+- A Boolean read past the end of its array is undefined where a rest or a default hands it on, and NaN where a closure multiplies by it: it was false.
+- `h(x) * 2` of a function that returns a Boolean or nothing is NaN where it returned nothing: it was 0.
 - A text read past the end of its array orders with nothing (`undefined < "2"` was true), and `text.split(undefined)` of one leaves the text whole: it was split into its characters.
 - `"a-b".split(by)`, `replace`, `replaceAll`, `match` and `search` of a text written in place, by a value that is a pattern or a text by the run: the pattern was taken for a text.
 - `A[o++]` of a typed array under a variable of the module that holds a fraction is undefined: it read the element of the whole number below.

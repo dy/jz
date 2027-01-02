@@ -6,7 +6,7 @@
 
 import { ctx, err, inc } from '../../ctx.js'
 import {
-  materializeErrorIR, asParamType, bitsOf, taggedBigint, asPtrOffset, behind, block64, carrierF64Narrow, numberCarrierIR, freshId, nullableBoolBoxIR, tcoTailRewrite, temp, tempI32, tempI64, typed, undefExpr,
+  materializeErrorIR, asParamType, bitsOf, taggedBigint, asPtrOffset, behind, block64, boolIdentityIR, carrierF64Narrow, numberCarrierIR, freshId, tcoTailRewrite, temp, tempI32, tempI64, typed, undefExpr,
 } from '../../ir.js'
 import { ASSIGN_OPS, REFS_THROUGH_ARROWS, blockList, refsName } from '../../ast.js'
 import { K, bitOf, tagOf, tagsOf } from '../../summary/kind.js'
@@ -43,7 +43,7 @@ export function emitResult(expr) {
   let ir = mixed ? emitIdentitySafe(expr) : emit(expr)
   // (a BigInt in its bits where the function answers nothing else, as its contract tells its callers)
   ir = ctx.func.bitsResult ? bitsOf(ir) : taggedBigint(ir)
-  if (tagged && val === VAL.BOOL && ctx.func.valResultMayBeUndefined) ir = nullableBoolBoxIR(ir)
+  if (tagged && val === VAL.BOOL && ctx.func.valResultMayBeUndefined) ir = boolIdentityIR(expr, ir)
   if (tagged && (ctx.func.boxedResult || val !== VAL.NUMBER || ctx.func.valResultMayBeUndefined)) ir = numberCarrierIR(expr, ir)
   if (pk != null) return asPtrOffset(ir, pk)
   if (mixed) return ir

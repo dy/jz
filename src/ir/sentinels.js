@@ -16,7 +16,7 @@ import print from 'watr/print'
 import { ERROR_CODE_HI, ERR_INFO, errorClass } from '../../err-codes.js'
 import { ctx, err, inc, PTR, LAYOUT } from '../ctx.js'
 import { VAL, lookupValType } from '../reps.js'
-import { valTypeOf, payloadFree as sourcePayloadFree } from '../kind.js'
+import { boolTagged, valTypeOf, payloadFree as sourcePayloadFree } from '../kind.js'
 import { K, NUMBER, NULL_BITS, bitOf, hasTag, tagsOf } from '../summary/kind.js'
 import { atomNanHex, nanPrefixHex, nanPrefixMaskHex, i64Hex } from '../../layout.js'
 import { typed } from './tag.js'
@@ -252,6 +252,16 @@ export function nullableBoolBoxIR(e) {
       ['then', get()], ['else', boolBoxIR(get())]]], 'f64')
 }
 
+/** The truth value `node` holds, emitted as `e`, as a reader that tells it from a number takes it: its atom, and null or
+ *  undefined where it may be missing (`h(flags[i])`, past the end of `flags`). A binding every read of which converts
+ *  holds its Number, NaN for undefined (emit/dispatch.js boolCarrier), and is handed on as that. */
+export const boolIdentityIR = (node, e) => {
+  if (boolAtom(node, e)) return e
+  const view = ctx.summary?.at(ctx.func.current)
+  if (e.type === 'i32' || view?.mayBeNullishExpr(node) !== true) return boolBoxIR(e)
+  return typeof node === 'string' && view.numericDemand(node) && !boolTagged(node) ? e : nullableBoolBoxIR(e)
+}
+
 /** `JZ_BIGINT_STRICT=1` refuses a program where a BigInt would travel in a box (ir/bigint.js): read as a compile runs,
  *  for a session that looks for the places left to prove. */
 export const bigintStrict = () => typeof process !== 'undefined' && process.env?.JZ_BIGINT_STRICT === '1'
@@ -269,7 +279,7 @@ export function bigintEraseErr(kind, who) {
  *  Callers emit(node) ONCE and pass both (emitting per-arm inside a ternary wrapped
  *  by different coercions is the self-host-fragile shape — see emit.js 'return'). */
 export function carrierF64(node, emitted, kind = 'collection') {
-  if (valTypeOf(node) === VAL.BOOL) return boolAtom(node, emitted) ? emitted : boolBoxIR(emitted)
+  if (valTypeOf(node) === VAL.BOOL) return boolIdentityIR(node, emitted)
   // A BigInt takes its box at the caller's edge (bridge.js storedValue). The strict mode is a diagnostic of one
   // that goes into a slot of any kind; it chooses no form.
   if (bigintStrict() && valTypeOf(node) === VAL.BIGINT &&
@@ -280,7 +290,7 @@ export function carrierF64(node, emitted, kind = 'collection') {
 
 /** BOOL-preserving carrier for statically narrow slots (a BigInt has taken its slot's form before: bridge.js). */
 export function carrierF64Narrow(node, emitted, kind = 'collection') {
-  if (valTypeOf(node) === VAL.BOOL) return boolAtom(node, emitted) ? emitted : boolBoxIR(emitted)
+  if (valTypeOf(node) === VAL.BOOL) return boolIdentityIR(node, emitted)
   return asF64(emitted)
 }
 
