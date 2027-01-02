@@ -770,3 +770,19 @@ test('booleans: a copy of a copied function answers by the contract of its own',
     const s = h2(0, 7, 0)
     export const f = (u, v) => [0, h1(2), h2(0, u, u > v) | 0, v, 0].join(0)`, 5, 2.5],
 ], EVERY))
+
+// A choice of a truth value and a number is the one it took (ES2024 13.13, 13.14), and only what reads a number converts
+// it: a text joined to it, a search for it (strict equality, 23.1.3.17), a call handed it, `Number.isInteger` (21.1.2.3) and
+// `new Array` (23.1.1.1) each tell `true` from 1.
+test('booleans: a choice of a truth value and a number is the one it took, wherever it goes', () => alike([
+  ['a comparison is never missing', 'export const f = (c) => { const r = (c > 5) ?? 9; return typeof r + String(r) }', 7],
+  ['nor is a negation', 'export const f = (c) => { const r = !c ?? 9; return typeof r + String(r) }', 7],
+  ['nor what a function answers', 'const g = (x) => x > 5\nexport const f = (c) => { const r = g(c) ?? 9; return typeof r + String(r) }', 7],
+  ['handed on', 'const show = (v) => typeof v + String(v)\nexport const f = (c) => show((c > 5) ?? 9)', 7],
+  ['joined to a text', 'export const f = (c) => ["" + (c > 9 && 5), "a" + (c > 2 ? c > 5 : 9) + "b", `<${c > 5 || c}>`, (c > 9 && c) + "s"].join()', 7],
+  ['searched for', 'export const f = (c) => { const xs = [5, 1, 0, false, true]; return [xs.indexOf(c > 9 && 5), xs.lastIndexOf(c > 5 || 9), xs.includes(c > 9 && 5), [1, 0].includes(c > 5 || 9)].join() }', 7],
+  ['a closure adds what && hands it', 'const h = (a, n) => { const q = (v) => 0 + v; return q(a && n) }; export const f = (c) => String(h(c > 5, c)) + String(h(c < 5, c))', 7],
+  ['a closure adds what || hands it', 'const h = (a, n) => { const q = (v) => 0 + v; return q(n || a) }; export const f = (c) => String(h(c > 5, c)) + String(h(c > 5, 0)) + String(h(c < 5, 0))', 7],
+  ['whether it is a whole number', 'export const f = (c) => [Number.isInteger(c > 9 && 5), Number.isSafeInteger(c > 5 || 9), Number.isFinite(c > 2 ? c > 5 : 9)].join()', 7],
+  ['the length of a list, or its one element', 'export const f = (c) => [new Array(c > 9 && 5), Array(c > 5 || 9), new Array(c > 2 ? 4 : c > 5)].map((x) => x.length + String(x[0])).join()', 7],
+], EVERY))

@@ -16,7 +16,7 @@ import { LAYOUT, OPTF, PTR, ctx, err, inc, emitArity, setLinkDemand } from '../.
 import {
   MAX_CLOSURE_ARITY, allocPtr, asF64, freshId, isBoundName, isNumericIR, reconstructArgsWithSpreads, temp, tempI32, typed, undefExpr, lenWord, capWord,
 } from '../../ir.js'
-import { censusMaybeUndefined, valTypeOf } from '../../kind.js'
+import { censusMaybeUndefined, hasAmbiguousBoolMerge, valTypeOf } from '../../kind.js'
 import { VAL } from '../../reps.js'
 import { K, core, tagOf, hasTag, isNullable } from '../../summary/index.js'
 import { findFreeVars } from '../analyze.js'
@@ -35,8 +35,8 @@ const isUserFunc = name => !!ctx.funcs.map.get(name)?.body
 /** An argument a closure's body may take for a Number that is there (the parameter lattices
  *  below): its kind is a Number's, and the summary does not hold it a Number or nothing. A read
  *  that may miss (an element past the end, a hole, a key a Map lacks) has its elements' kind and
- *  is undefined where it misses. */
-const numericArg = (arg) => valTypeOf(arg) === VAL.NUMBER && !isNullable(ctx.summary?.at(ctx.func.current).kindOfExpr(arg) ?? 0)
+ *  is undefined where it misses; a choice of a Boolean and a Number hands on the Boolean (argIR). */
+const numericArg = (arg) => valTypeOf(arg) === VAL.NUMBER && !hasAmbiguousBoolMerge(arg) && !isNullable(ctx.summary?.at(ctx.func.current).kindOfExpr(arg) ?? 0)
 
 // Whether a function may grow the array its parameter `k` holds: a push, unshift or
 // splice of the name, a store to its length or to an element, or the name passed where a

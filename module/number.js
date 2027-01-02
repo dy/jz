@@ -16,7 +16,7 @@ import print from 'watr/print'
 import { typed, asF64, asI32, asI64, toI32, toNumF64, toStrI64, TO_PRIMITIVE, NULL_NAN, UNDEF_NAN, FALSE_NAN, TRUE_NAN, temp, tempI32, tempI64, fromI64, rawBigInt, readI64, isPresentBigint, coerceAtomsToNum, forkBigint, throwCodeIR, isNullish, isUndef, numberNanIR, isNumberIR, mayMissValue, payloadEqWat, payloadNum, payloadText, wideBig, wideCall } from '../src/ir.js'
 import { ssoBitI64Hex, ptrNanHex, encodePtrHi, nanPrefixHex, nanPrefixMaskHex } from '../layout.js'
 import { TO_PRIMITIVE_METHODS, owningTags } from '../src/member-uses.js'
-import { emit, storedValue, toBool, bool, deps, reg } from '../src/bridge.js'
+import { emit, argIR, storedValue, toBool, bool, deps, reg } from '../src/bridge.js'
 import { isUndefinedLiteral } from '../src/ast.js'
 import { dataPush, dataAlign, dataLen, hexBytes } from '../src/static-data.js'
 import { stringBytes } from '../src/string-data.js'
@@ -1717,11 +1717,12 @@ export default (ctx) => {
   // three methods never need to make, because their spec answer for BOTH
   // classes is the same `false`. A census-sourced UNDEF_NAN therefore already
   // fails the leading `f64.eq` term structurally, with no extra check — a
-  // Map/dict-absent read is `false` for all three (see test/math.js).
+  // Map/dict-absent read is `false` for all three (see test/math.js), and a
+  // Boolean a choice may hold beside a number is its atom (`argIR`).
   const emitIsFinite = (x) => {
     const vt = valTypeOf(x)
     if (vt != null && vt !== VAL.NUMBER) return nonNumberFalse(x)
-    const v = asF64(emit(x))
+    const v = asF64(argIR(x))
     const t = temp('t')
     return typed(['i32.and',
       ['f64.eq', ['local.tee', `$${t}`, v], ['local.get', `$${t}`]],
@@ -1750,7 +1751,7 @@ export default (ctx) => {
   ctx.core.emit['Number.isInteger'] = (x) => {
     const vt = valTypeOf(x)
     if (vt != null && vt !== VAL.NUMBER) return nonNumberFalse(x)
-    const v = asF64(emit(x))
+    const v = asF64(argIR(x))
     const t = temp('t')
     return typed(['i32.and',
       ['i32.and',
@@ -1763,7 +1764,7 @@ export default (ctx) => {
   ctx.core.emit['Number.isSafeInteger'] = (x) => {
     const vt = valTypeOf(x)
     if (vt != null && vt !== VAL.NUMBER) return nonNumberFalse(x)
-    const v = asF64(emit(x))
+    const v = asF64(argIR(x))
     const t = temp('t')
     return typed(['i32.and',
       ['i32.and',

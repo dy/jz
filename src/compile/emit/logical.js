@@ -8,7 +8,7 @@ import { OPTF, ctx } from '../../ctx.js'
 import {
   numberCarrierIR, isNumericIR, asF64, bigintEraseErr, bigintStrict, block64, boolBoxIR, flagBigint, flat, forkBigint, fromI64, isLit, isNullish, isPresentBigint, litVal, asI64, asIs, rawBigInt, readI64, resolveValType, temp, tempI32, tempI64, toldBigint, truthyIR, typed, undefExpr,
 } from '../../ir.js'
-import { valTypeOf } from '../../kind.js'
+import { neverMissing, valTypeOf } from '../../kind.js'
 import { VAL, lookupValType } from '../../reps.js'
 import { K, NULL_BITS, NUMBER, bitOf, hasTag, tagsOf } from '../../summary/kind.js'
 import { intLiteralValue } from '../../static.js'
@@ -579,7 +579,7 @@ export const logicalOps = {
 
   // a ?? b: returns b only if a is nullish
   '??': (a, b, self) => {
-    if (ctx.summary?.at(ctx.func.current).kindOfExpr(a) === NUMBER) { markDropped(b); return emit(a) }
+    if (neverMissing(a)) { markDropped(b); return emit(a) }
     const big = bigintChoice(self, storedValue)
     if (big) return big
     let va = emit(a)

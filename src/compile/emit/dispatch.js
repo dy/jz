@@ -532,8 +532,8 @@ export function tryConcatChain(a, b, selfAccum, bufTarget) {
   leaves.forEach((n, k) => {
     if (lits[k] != null) { litTotal += lits[k].length; return }
     const vt = valTypeOf(n)
-    // BOOL renders through emitBoolStr(node); every other leaf emits its value once here.
-    const v = vt === VAL.BOOL ? null : emit(n)
+    // BOOL renders through emitBoolStr(node); every other leaf emits its value once here, a Boolean of a choice as one.
+    const v = vt === VAL.BOOL ? null : argIR(n)
     // i32-PROVEN leaf (exactly toStrI64's __i32_to_str class): keep the raw value,
     // not a temp string — __ilen joins the total and __itoa_sn renders the digits
     // directly at the cursor in that width. Drops the per-number __i32_to_str

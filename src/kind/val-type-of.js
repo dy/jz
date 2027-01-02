@@ -26,7 +26,7 @@ import { literalTruthiness, nullishArm } from './lattice.js'
 import { censusMaybeUndefinedKind, censusMaybeUndefined } from './dict-census.js'
 import { valOf as summaryVal, contractVal } from '../summary/index.js'
 import { typedIndexKnown, kindInBounds } from '../type/canonical-bounds.js'
-import { K, NUMBER, TAGS, NULL_BITS, UNKNOWN, bitOf, tagOf, tagsOf, paramOf, core, onlyMissing, mayName } from '../summary/kind.js'
+import { BOOL, K, NUMBER, TAGS, NULL_BITS, UNKNOWN, bitOf, tagOf, tagsOf, paramOf, core, onlyMissing, mayName } from '../summary/kind.js'
 import { jsonConstString, spreadMergeResolves } from './shape.js'
 import { COMPOUND_OPS, spreadExclusions } from '../ast.js'
 import { flatSlotRaw } from '../compile/flat-slots.js'
@@ -154,10 +154,12 @@ VT['?:'] = (args) => {
 // a BigInt, whose bits the emitter takes of each (emit/logical.js bigintBits).
 // A fused read's value is a temp the summary never saw (compile/slot-update.js).
 const slotRead = (n) => ctx.func.slotReads?.get(n) ?? n
-// A left operand the summary holds to one answer leaves the right unread.
+/** Whether the summary holds `node` to a Number or a Boolean, never missing: `node ?? x` is `node`. */
+export const neverMissing = (node) => { const k = ctx.summary?.at(ctx.func.current).kindOfExpr(node); return k === NUMBER || k === BOOL }
+// A left operand the summary holds to one answer leaves the right unread, and so does one that is never missing under `??`.
 const logicalVT = op => (args, node) => {
   const ta = valTypeOf(args[0])
-  if (ctx.summary?.decisionOf(node) === false) return ta
+  if (ctx.summary?.decisionOf(node) === false || op === '??' && neverMissing(slotRead(args[0]))) return ta
   const tb = valTypeOf(args[1])
   if (ta && ta === tb) return ta
   if (ta === VAL.BOOL && tb === VAL.NUMBER || tb === VAL.BOOL && ta === VAL.NUMBER) return VAL.NUMBER

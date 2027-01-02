@@ -7,7 +7,7 @@
 import { ctx, inc, LAYOUT } from '../../ctx.js'
 import { asF64, asI32, block64, coerceAtomsToNum, coerceNullishToNum, emitNum, f64rem, isGlobal, isLit, isPureIR, litVal, missToNaN, numberCarrierIR, payloadOp, storedElement, temp, tempI32, tempI64, toNumF64, toStrI64, typed, withTemp } from '../../ir.js'
 import { MUTATE_OPS, isReassigned, walkAst, literalNumber } from '../../ast.js'
-import { censusMaybeUndefinedKind, isPresentNumber, isPresentString, numericDenied, valTypeOf, stringMayMiss } from '../../kind.js'
+import { censusMaybeUndefinedKind, hasAmbiguousBoolMerge, isPresentNumber, isPresentString, numericDenied, valTypeOf, stringMayMiss } from '../../kind.js'
 import { VAL, mayBeUndefined, repOf } from '../../reps.js'
 import { STRINGISH_KINDS, mayConvert } from '../../kind-traits.js'
 import { intExprRange, negRangeFitsI32, forCounterRange, cancelledIntExpr, constNumExpr, intLiteralValue } from '../../static.js'
@@ -187,7 +187,7 @@ const findCounterRanges = (body, m) => {
     }
   } })
 }
-import { storedValue } from '../../bridge.js'
+import { argIR, storedValue } from '../../bridge.js'
 import { bigIntBinary, bigIntDivIR, bigIntUnary, objectMayPrimitiveMethod } from './bigint.js'
 import { emit, emitBoolStr, tryConcatChain } from './dispatch.js'
 import {
@@ -417,8 +417,10 @@ const stringOrNumericPrimitive = (node) => {
 
 // A side of known kind beside one of open kind enters the runtime's `+` as it is, a Number with its
 // NaN normalized: the concatenation and the helper read a box off the bits, and the sum, a value
-// of open kind, is stored as it comes (kind/payload.js).
+// of open kind, is stored as it comes (kind/payload.js). A choice of a Boolean and a Number, typed the Number
+// its Boolean converts to, is no side of known kind: a text it joins shows which it is.
 const knownSide = (vt, n) => asF64(vt === VAL.NUMBER ? numberCarrierIR(n, emit(n)) : emit(n))
+const openSide = (vt, n) => vt == null || vt === VAL.BOOL || hasAmbiguousBoolMerge(n)
 
 // Unknown addition shares one coercion path. The numeric guard keeps ordinary
 // numbers inline; the helper owns ToPrimitive, string precedence and BigInts.
@@ -524,7 +526,7 @@ export const arithmeticOps = {
       // inherited tag, a Date its time.
       // A BOOL operand renders "true"/"false" rather than its 0/1 carrier.
       const strOperand = (vt, n) => vt === VAL.OBJECT || STRINGISH_KINDS.has(vt) ? typed(['f64.reinterpret_i64', toStrI64(n, emit(n))], 'f64')
-        : vt === VAL.BOOL ? emitBoolStr(n) : knownSide(vt, n)
+        : vt === VAL.BOOL ? emitBoolStr(n) : hasAmbiguousBoolMerge(n) ? storedValue(n) : knownSide(vt, n)
       // Coercion-free sides are already strings: a known STRING is raw; OBJECT/BOOL
       // were stringified by `strOperand`. An unknown side still needs ToString, but
       // we can apply it *once* (explicit `__to_str` via `strI64`) and join with
@@ -540,7 +542,7 @@ export const arithmeticOps = {
       // falsify there).
       const coercionFree = (vt, isStr) => isStr || vt === VAL.OBJECT || vt === VAL.BOOL || STRINGISH_KINDS.has(vt)
       const cfA = coercionFree(vtA, strA), cfB = coercionFree(vtB, strB)
-      const strI64 = (n) => typed(['f64.reinterpret_i64', toStrI64(n, emit(n))], 'f64')
+      const strI64 = (n) => typed(['f64.reinterpret_i64', toStrI64(n, argIR(n))], 'f64')
       // (a build's append where the local read is the string itself, no conversion's result)
       const join = selfAccum && strA ? ctx.abi.string.ops.append : ctx.abi.string.ops.concatRaw
       if (cfA && cfB) return typed(join(strOperand(vtA, a), strOperand(vtB, b), ctx), 'f64')
@@ -593,9 +595,8 @@ export const arithmeticOps = {
       inc('__is_str_key')
       // A known BOOL side enters as its atom: concat renders "true", the
       // numeric arm converts it, and neither sees a raw 0/1 carrier.
-      const dyn = (vt) => vt == null || vt === VAL.BOOL
-      const eA = dyn(vtA) ? storedValue(a) : null
-      const eB = dyn(vtB) ? storedValue(b) : null
+      const eA = openSide(vtA, a) ? storedValue(a) : null
+      const eB = openSide(vtB, b) ? storedValue(b) : null
       // A number literal beside the side tested (`x + 1`, `0.5 + x`) joins the
       // string that side is as its digits, its ToString taken at compile time:
       // the concatenation converts nothing at run time.
@@ -614,7 +615,7 @@ export const arithmeticOps = {
       // keeps floatbeat kernels at their box-free ratchet counts).
       // A numeric shape names the kind of a value that is there: an operand the
       // summary lets be missing keeps the guard, and takes the runtime `+` when it is.
-      const numCheck = (t, e, node) => !e || (isNumArm(e, node) && !mayBeMissing(node)) ? null : ['f64.eq', ['local.get', `$${t}`], ['local.get', `$${t}`]]
+      const numCheck = (t, e, node) => !e || (isNumArm(e, node) && !mayBeMissing(node) && !hasAmbiguousBoolMerge(node)) ? null : ['f64.eq', ['local.get', `$${t}`], ['local.get', `$${t}`]]
       const cA = numCheck(tA, eA, a), cB = numCheck(tB, eB, b)
       // A side of known kind enters raw, so the concatenation renders it as it
       // is; the sum takes its number: a Number binding a missing element may

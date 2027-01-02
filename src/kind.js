@@ -21,6 +21,6 @@ export {
 } from './kind/dict-census.js'
 export { conditionalSpreadGroup, spreadSchema, spreadSourceSchemas } from './kind/shape.js'
 export {
-  hasAmbiguousBoolMerge, valTypeOf, isPresentNumber, isPresentString, typedNumberOrMissingKey, numericDenied, mixedBoolKind, holdsBoolBeside, boolTagged, takesRawBool, stringMayMiss,
+  hasAmbiguousBoolMerge, valTypeOf, neverMissing, isPresentNumber, isPresentString, typedNumberOrMissingKey, numericDenied, mixedBoolKind, holdsBoolBeside, boolTagged, takesRawBool, stringMayMiss,
 } from './kind/val-type-of.js'
 export { payloadFree } from './kind/payload.js'
