@@ -90,7 +90,10 @@ function carrySite(node, out) {
  *  stays proven under its post-substitution key — without this, loop unrolling
  *  silently re-checks every access the interval walk or a versioned guard covered. */
 function stampClonedIdxProof(node, out) {
-  if (node[0] !== '[]' || node.length !== 3 || typeof node[1] !== 'string' || out[1] !== node[1]) return
+  if (node[0] !== '[]' || node.length !== 3 || typeof node[1] !== 'string') return
+  const held = getFactStore().guardProven
+  if (held.has(node)) held.add(out)   // (a guard's proof of the read, under the array's name in the copy too)
+  if (out[1] !== node[1]) return
   const k = idxKey(node[1], node[2])
   const ip = intervalProvenIdx(ctx)   // memoized; NO_INTERVAL_PROVEN when no function ctx
   if (ip.has(k)) ip.add(idxKey(out[1], out[2]))

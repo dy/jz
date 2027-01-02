@@ -227,7 +227,7 @@
  *
  * @module compile/plan/integral-loops
  */
-import { ctx } from '../../ctx.js'
+import { ctx, getFactStore } from '../../ctx.js'
 import { frameNode } from '../../function.js'
 import { includeModule } from '../../autoload.js'
 import { T, I32_MIN, I32_MAX, MUTATE_OPS, FLIPPED, NEGATED, TRY, TYPEOF, REFS_THROUGH_ARROWS, numberGuard, some, walkAst, cloneNode, extractParams, collectParamName, collectAssignedNames, isReassigned, callArgs, refsName, nodeKey, nodeEqual, callNode, alwaysLeaves } from '../../ast.js'
@@ -2102,7 +2102,7 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
         // (an index whose hull reaches an int32's extreme, `(row + xi) << 2`, is no element the guard can prove: no test that cannot hold)
         if (span(ix[0])[1] < 0 || span(ix[1])[0] >= I32_MAX) return null
         if (!(span(ix[0])[0] >= 0)) ps?.push(['test', ['>=', ix[0], lit(0)]])
-        ps?.push(['test', ['<', ix[1], ['.', e[1], 'length']]])
+        ps?.push(['test', ['<', ix[1], ['.', e[1], 'length']], e])
         return [lit(range[0]), lit(range[1])]
       }
       if (op === 'u-' && e.length === 2) { const a = hullOf(e[1], ps); return a && [neg(a[1]), neg(a[0])] }
@@ -2856,6 +2856,9 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     // (the copy takes each derived integer and each such index as its word, every product in it an imul)
     const imulify = (e) => !Array.isArray(e) || e[0] === 'str' || e[0] === '[]' ? e : e[0] === '*' && e.length === 3 ? ['()', 'math.imul', [',', imulify(e[1]), imulify(e[2])]]
       : e[0] === '?:' && e.length === 4 ? ['?:', e[1], imulify(e[2]), imulify(e[3])] : e.map((x, i) => i ? imulify(x) : x)
+    // (an element the guard proves present is read bare in the copy: its clones keep the proof, the loop as written has none)
+    const held = getFactStore().guardProven, provenReads = prods.filter(p => p[2] != null && !held.has(p[2])).map(p => p[2])
+    for (const n of provenReads) held.add(n)
     for (const b of bails) for (const [n, i, w] of b.swaps) n[i] = w
     // (each write of a held name the copy's word: `| 0`, the identity where the proof holds; a step as its sum)
     const boxWraps = []
@@ -2865,7 +2868,7 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
       const wrapped = ['=', w, sameWord(e)]
       boxWraps.push([p, wrapped, p[i]]); p[i] = wrapped
     }
-    for (const [n, i, e] of wraps) n[i] = sameWord(imulify(cloneNode(e)))
+    for (const [n, i, e] of wraps) n[i] = sameWord(imulify(cloneWithSubst(e, new Map())))
     // (later statements first, so each position stays as the walk saw it)
     for (const b of [...bails].sort((x, y) => y.at - x.at)) b.list.splice(b.at, 0, ...b.pre)
     // (the copy steps a cursor by its stride's word, read once before the loop: the guard held it to an int32)
@@ -2876,6 +2879,7 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
       strideDecls.push(['=', w, sameWord(e)]); n[2] = w
     }
     const copy = cloneWithSubst(loop, new Map(), own)
+    for (const n of provenReads) held.delete(n)
     for (const t of below) t.slot[0][t.slot[1]] = t.bail
     // (by identity: a bail's statements may have moved it in its list)
     for (const [p, wrapped, st] of boxWraps) p[p.indexOf(wrapped)] = st

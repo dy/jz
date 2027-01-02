@@ -750,23 +750,19 @@ const loopFloats = (text) => {
   }
   return k
 }
-// the Number arithmetic in the innermost loops of a module's text
-const leafFloats = (text) => {
-  let k = 0
+// the innermost loops of a module's text, a string each
+const leafLoops = (text) => {
+  const leaves = []
   const inner = (n) => Array.isArray(n) && (n[0] === 'loop' || n.some(inner))
-  const walk = (n) => { if (!Array.isArray(n)) return; if (n[0] === 'loop' && !n.some(inner)) { k += (JSON.stringify(n).match(/"f64\.(?:add|sub|mul)"/g) || []).length; return } for (const c of n) walk(c) }
+  const walk = (n) => { if (!Array.isArray(n)) return; if (n[0] === 'loop' && !n.some(inner)) leaves.push(JSON.stringify(n)); else for (const c of n) walk(c) }
   walk(parseWat(text))
-  return k
+  return leaves
 }
+// the Number arithmetic in them
+const leafFloats = (text) => leafLoops(text).reduce((k, l) => k + (l.match(/"f64\.(?:add|sub|mul)"/g) || []).length, 0)
 // the wide (i64) arithmetic and comparisons in the innermost loops of a module's text
 // (a loop around a version tests the version's guard, in i64 where the budget's ends may pass the word)
-const loopWide = (text) => {
-  let k = 0
-  const inner = (n) => Array.isArray(n) && (n[0] === 'loop' || n.some(inner))
-  const walk = (n) => { if (!Array.isArray(n)) return; if (n[0] === 'loop' && !n.some(inner)) { k += (JSON.stringify(n).match(/"i64\.(?:add|sub|mul|lt_s|gt_s|le_s|ge_s)"/g) || []).length; return } for (const c of n) walk(c) }
-  walk(parseWat(text))
-  return k
-}
+const loopWide = (text) => leafLoops(text).reduce((k, l) => k + (l.match(/"i64\.(?:add|sub|mul|lt_s|gt_s|le_s|ge_s)"/g) || []).length, 0)
 const planned = (src, name) => { compileInProcess(src, { optimize: 'speed' }); return ctx.funcs.list.find(f => f.name === name)?.body }
 const countNodes = (node, pred) => { let k = 0; walkAst(node, { enter: n => { if (pred(n)) k++ } }); return k }
 const isWordOf = (n, pred) => Array.isArray(n) && n[0] === '|' && n.length === 3 && Array.isArray(n[2]) && n[2][0] == null && n[2][1] === 0 && pred(n[1])
@@ -3100,3 +3096,18 @@ test('integral loops: an element is read where its index stands, past a step of 
   ['a name of the round assigned', inner(`const y = b[k = k + 1]; const x = c[k]; s += y; ${ask}`), 9],
   ['a name of the round in a sum', inner(`s = (s + b[k++]) | 0; const x = c[k]; ${ask}`), 9],
 ], levels(0, 2, 'speed')))
+
+// The guard's proof of an element goes into the copy with the read. The emitter's own guard reaches no read past the step:
+// it tested the element again each round, and as a test may miss, the sum of int32s went through a Number and back.
+const TEN = (ctor, round) => `const a = new ${ctor}(10); for (let i = 0; i < 10; i++) a[i] = i * 3700 + 11; export const f = (n) => { let s = 0, i = 0; while (i < n) { ${round} } return s }`
+test('integral loops: an element the guard of a copy proves present is read bare there', () => {
+  for (const [ctor, round] of [
+    ['Uint8Array', 'i++; s += a[i - 1]'],
+    ['Int16Array', 'i++; s += a[i - 1]'],
+    ['Uint8Array', 'const x = a[i++]; if (x > 50) s += a[i - 1]'],
+  ]) {
+    alike([10, 11, 0, 4.5].map(n => [`${round} over ${n} of ten, ${ctor}`, TEN(ctor, round), n]), levels(0, 2, 'speed'))
+    if (belowOpt(2)) continue
+    ok(leafLoops(wat(TEN(ctor, round), { optimize: 2 })).some(l => /load(8_u|16_s)/.test(l) && !/"f64\.|trunc_sat/.test(l)), `${round}, ${ctor}: a loop of words`)
+  }
+})
