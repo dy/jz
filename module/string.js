@@ -25,7 +25,7 @@ import print from 'watr/print'
 import { isUndefinedLiteral, T } from '../src/ast.js'
 import { typed, wideBig, asF64, asI32Sat, asI64, asPtrOffset, toInt32, NULL_NAN, UNDEF_NAN, FALSE_NAN, TRUE_NAN, mkPtrIR, temp, tempI32, walk, toNumF64, toStrI64, fromI64, numberNanIR, ptrTypeEq } from '../src/ir.js'
 import { emit, argIR, storedValue, positionArgs, withIgnoredArgs, bool, method, deps, general, wat, bind } from '../src/bridge.js'
-import { valTypeOf, hasAmbiguousBoolMerge, censusMaybeUndefined } from '../src/kind.js'
+import { valTypeOf, hasAmbiguousBoolMerge, censusMaybeUndefined, isPresentString } from '../src/kind.js'
 import { intExprRange } from '../src/static.js'
 import { VAL } from '../src/reps.js'
 import { K, core, hasTag, isNullable, tagOf } from '../src/summary/kind.js'
@@ -2044,7 +2044,8 @@ export default (ctx) => {
       return typed(['call', '$__wrap1', asI64(emit(str))], 'f64')
     }
     inc('__str_split')
-    if (valTypeOf(sep) === VAL.STRING && !censusMaybeUndefined(sep) && limit === undefined)
+    const text = isPresentString(sep)
+    if (text && limit === undefined)
       return typed(['call', '$__str_split', asI64(emit(str)), asI64(emit(sep)), ['i32.const', 0x7fffffff]], 'f64')
     inc('__wrap1', '__alloc_hdr')
     const s = temp('sps'), q = temp('spq'), l = temp('spl'), r = temp('spr'), n = tempI32('spn')
@@ -2063,7 +2064,7 @@ export default (ctx) => {
       ['if', ['i32.lt_s', ['local.get', `$${n}`], ['i32.const', 0]],
         ['then', ['local.set', `$${n}`, ['i32.const', 0x7fffffff]]]],
       // The temporary is boxed; only strings keep the source carrier unchanged.
-      ['local.set', `$${r}`, ['f64.reinterpret_i64', toStrI64(valTypeOf(sep) === VAL.STRING ? sep : q, qv)]],
+      ['local.set', `$${r}`, ['f64.reinterpret_i64', toStrI64(text ? sep : q, qv)]],
       ['if', ['result', 'f64'], ['i32.eqz', ['local.get', `$${n}`]],
         ['then', mkPtrIR(PTR.ARRAY, 0, ['call', '$__alloc_hdr', ['i32.const', 0], ['i32.const', 0]])],
         ['else', ['if', ['result', 'f64'], missing(qv),

@@ -10,7 +10,7 @@ import { ACCESSOR_GET, T, TYPEOF, isNullishLit } from '../../ast.js'
 import { FORWARDING_MASK, LAYOUT, PTR, ctx, inc, setLinkDemand, ssoBitI64Hex } from '../../ctx.js'
 import { mayHoldHostValue } from '../func-exports.js'
 import {
-  asF64, asI32, asI64, carrierF64, cloneIR, emitNum, freshId, isBoolAtom, isLit, isLiteralStr, isNull, isNullish, isPresentBigint, isPureIR, isUndef, litVal, forkBigint, holdBigint, payloadEq, wideBig, wideCall, nullableBoolBoxIR, numberNanIR, ptrTypeEq, boxedPtrTypeEq, readI64, resolveValType, taggedBigint, temp, tempI32, tempI64, throwTypeErrorIR, toNumF64, truthyIR, typed,
+  asF64, asI32, asI64, carrierF64, cloneIR, emitNum, freshId, isBoolAtom, isLit, isLiteralStr, isMissing, isNull, isNullish, isPresentBigint, isPureIR, isUndef, litVal, forkBigint, holdBigint, payloadEq, wideBig, wideCall, nullableBoolBoxIR, numberNanIR, ptrTypeEq, boxedPtrTypeEq, readI64, resolveValType, taggedBigint, temp, tempI32, tempI64, throwTypeErrorIR, toNumF64, truthyIR, typed,
 } from '../../ir.js'
 import { hasAmbiguousBoolMerge, valTypeOf } from '../../kind.js'
 import { K, NUMBER, bitOf, core, hasTag, isNullable, tagOf, tagsOf } from '../../summary/kind.js'
@@ -917,6 +917,26 @@ function besideNumber(va, vb, numA, f64op) {
     order(typed(['if', ['result', 'f64'], ['f64.eq', x, x], ['then', x], ['else', ['call', '$__num_beside', asI64(x), y]]], 'f64'), y)], 'i32')
 }
 
+// `a op b` of two texts, the order of their units (ES2024 7.2.13). Where one may be missing its bits are asked first: undefined
+// orders with nothing, and null is the number 0, beside which the shared helper reads the other side as one.
+function textOrder(a, b, va, vb, i32op, f64op) {
+  const order = (x, y) => typed([`i32.${i32op}`, stringOps(a).cmp(x, y, ctx), ['i32.const', 0]], 'i32')
+  const late = [a, b].map(nullableSide)
+  if (!late[0] && !late[1]) return order(asF64(va), asF64(vb))
+  const held = [temp('cmp'), temp('cmp')], at = (i) => typed(['local.get', `$${held[i]}`], 'f64')
+  let missing = null, none = true
+  for (let i = 0; i < 2; i++) if (late[i]) {
+    const kind = ctx.summary?.at(ctx.func.current).kindOfExpr(i ? b : a) ?? K.NONE, test = isMissing(at(i), kind)
+    missing = missing ? ['i32.or', missing, test] : test
+    if (tagsOf(kind) === 0 || hasTag(kind, K.NULLISH)) none = false
+  }
+  if (!none) { ctx.module.include('string'); ctx.module.include('number'); inc('__cmp') }
+  return typed(['block', ['result', 'i32'], ['local.set', `$${held[0]}`, asF64(va)], ['local.set', `$${held[1]}`, asF64(vb)],
+    ['if', ['result', 'i32'], missing,
+      ['then', none ? ['i32.const', 0] : [`f64.${f64op}`, ['call', '$__cmp', asI64(at(0)), asI64(at(1))], ['f64.const', 0]]],
+      ['else', order(at(0), at(1))]]], 'i32')
+}
+
 /** Comparison op factory with constant folding. */
 const cmpOp = (i32op, f64op, fn) => (a, b) => {
   // Number/Boolean payload kinds can still carry nullish atoms. Compare
@@ -951,9 +971,7 @@ const cmpOp = (i32op, f64op, fn) => (a, b) => {
     return typed([`f64.${f64op}`, ['call', '$__cmp',
       asI64(carrierF64(a, taggedBigint(va))), asI64(carrierF64(b, taggedBigint(vb)))], ['f64.const', 0]], 'i32')
   }
-  if (vta === VAL.STRING && vtb === VAL.STRING) {
-    return typed([`i32.${i32op}`, stringOps(a).cmp(asF64(va), asF64(vb), ctx), ['i32.const', 0]], 'i32')
-  }
+  if (vta === VAL.STRING && vtb === VAL.STRING) return textOrder(a, b, va, vb, i32op, f64op)
   if (vta === VAL.DATE || vtb === VAL.DATE) return typed([`f64.${f64op}`, toNumF64(a, va), toNumF64(b, vb)], 'i32')
   // A numeric partner rules out lexicographic comparison. Coercion belongs
   // to the value contract, regardless of whether it came from a parameter,

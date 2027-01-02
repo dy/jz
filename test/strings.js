@@ -3,7 +3,7 @@ import test from 'tst'
 import { is, ok, almost, throws } from 'tst/assert.js'
 import { strHashLiteral } from '../module/collection.js'
 import { levels } from './_matrix.js'
-import { run, oracle, cases, agree, funcWat, compile, jz } from './util.js'
+import { alike, run, oracle, cases, agree, funcWat, compile, jz } from './util.js'
 import { codecOf } from '../interop.js'
 
 test('string conversion: nullable string reads need only sentinel formatting', () => {
@@ -1812,3 +1812,19 @@ test('strings: a pad past what a string holds is a RangeError the program catche
     }
   }
 })
+
+// A text read past the end of its list is undefined, which orders with nothing (ES2024 7.2.13 steps 3 and 4: not two
+// Strings, and its number is NaN), and null beside a text is the number 0. Two that are there order by their units.
+test('strings: a text that may be missing orders with none', () => alike([
+  ['one of a list', 'const X = ["", "b", "a"]; export const f = (c) => [X[c & 7] < "2", X[c & 7] > "2", X[c & 7] <= "2", X[c & 7] >= "2", "2" < X[c & 7], "2" >= X[c & 7]].join()', 7],
+  ['one that is there', 'const X = ["", "b", "a"]; export const f = (c) => [X[c & 7] < "2", X[c & 7] > "2", X[c & 7] <= "2", X[c & 7] >= "2", "2" < X[c & 7], "2" >= X[c & 7]].join()', 1],
+  ['handed over a default', 'const g = (a, b = "b") => a < b; const X = ["a"]; export const f = (c) => [g("a"), g(X[c & 1]), g("a", X[c & 1]), g(X[0], X[0])].join()', 7],
+  ['null among them', 'const X = ["", null, "a"]; export const f = () => { const s = []; for (let i = 0; i < 5; i++) s.push(X[i] < "2", X[i] > "2", X[i] <= "0", X[i] >= "", "" <= X[i], X[i] < X[i + 1], X[i] <= X[i + 1]); return s.join() }'],
+  ['both of a list', 'const X = ["", "b", "a"], Y = ["a", "b"]; export const f = () => { const s = []; for (let i = 0; i < 5; i++) for (let j = 0; j < 4; j++) s.push(X[i] < Y[j], X[i] > Y[j], X[i] <= Y[j], X[i] >= Y[j]); return s.join() }'],
+], levels(0, 1, 2, true, 3, 'size', 'speed')))
+
+// A separator that is undefined leaves the text whole (22.1.3.23 step 8): one read past the end of its list, too.
+test('strings: a separator that may be missing splits nothing where it is', () => alike([
+  ['a separator past the end', 'const X = ["", "b"]\nexport const f = (c) => "atrueb1c0d".split(X[c & 7]).join("|")', 7],
+  ['a separator that is there', 'const X = ["", "b"]\nexport const f = (c) => "atrueb1c0d".split(X[c & 7]).join("|")', 1],
+], levels(0, 1, 2, true, 3, 'size', 'speed')))
