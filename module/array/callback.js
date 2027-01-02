@@ -20,7 +20,7 @@ import { arrayLoop, fwdOffsetIR, lenWord, typed, asF64, mintsBigint, passedOn, t
 import { emit, emitVoid, storedValue, toBool } from '../../src/bridge.js'
 import { bodyParts, declaredNames, runsInPlace } from '../../src/compile/in-place.js'
 import { withControlFrame } from '../../src/compile/flow-state.js'
-import { valTypeOf } from '../../src/kind.js'
+import { holdsBoolBeside, valTypeOf } from '../../src/kind.js'
 import { typedCtorElemValType } from '../../src/kind-traits.js'
 import { plannedTypedStorageCtor } from '../../src/compile/typed-storage-plan.js'
 import { extractParams, isReassigned, isUndefinedLiteral, refsName, REFS_IN_EXPR, some, T, walkAst } from '../../src/ast.js'
@@ -237,8 +237,8 @@ export function makeCallback(fn, argReps, elem = null, thisArg, index = elem ? e
             const ae = i < argExprs.length && argExprs[i] != null
               ? asF64(taggedBigint(argExprs[i]))
               : typed(['f64.reinterpret_i64', ['i64.const', UNDEF_NAN]], 'f64')
-            // (an integer element is its word, as `const x = a[i]` holds it)
-            const word = ae[0] === 'f64.convert_i32_s' || ae[0] === 'f64.convert_i32_u' ? ae[1] : null
+            // (an integer element is its word, as `const x = a[i]` holds it, where the body gives the name nothing else)
+            const word = (ae[0] === 'f64.convert_i32_s' || ae[0] === 'f64.convert_i32_u') && !(own && holdsBoolBeside(raw[i], own)) ? ae[1] : null
             const fresh = word ? tempI32('inl') : temp('inl')
             mapping.set(raw[i], fresh)
             freshNames.push(fresh)

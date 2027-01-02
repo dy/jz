@@ -199,7 +199,7 @@ export const holdsBits = (name) => {
   if (minted !== undefined) return !minted
   const view = ctx.summary?.at(ctx.func.current)
   const param = ctx.scope.globals?.has(name) ? undefined : ctx.func.current?.params?.find(p => p.name === name)
-  return param !== undefined ? param.bits === true : view?.bindingKindOf(name) === BIGINT
+  return param !== undefined ? param.bits === true : view?.placeKindOf(name) === BIGINT
 }
 /** The locals (by `$name`) of the frame's emitted function `fn` that hold a BigInt's bits: what a reader of the frame that
  *  tells a pointer by its tag leaves alone (optimize/loop-compact.js). Null where the program makes no BigInt, or its bits name a cell. */

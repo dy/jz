@@ -826,3 +826,18 @@ test('booleans: a truth value or nothing, counted out of a result, is NaN where 
     const h = (c) => { if (c > 50) return; return B.get(c & 3) }
     export const f = (c) => String(h(c) * 2)`, 7],
 ], EVERY))
+
+// A builtin runs its callback in place where it can (module/array/callback.js): a name the callback declares is then a local
+// of the function around it, and what the summary knows of the one is asked of the other (summary/query.js bindingKey). What
+// the callback answers, the builtin reads: a name given back holds the value, no number of it.
+test('booleans: a name a callback declares, or its parameter, holds what it is given where a builtin runs it', () => alike([
+  ['a local, given back', 'export const f = (c) => { const a = [3, 9].map((x) => { let u = x > c; if (x > 90) u = x; return u }); return typeof a[0] + a[1] }', 7],
+  ['a local of a callback within another', 'export const f = (c) => { const a = [3, 9].map((x) => [1, 8].map((y) => { let u = y > c; if (x > 90) u = y; return u })); return typeof a[1][1] + a[1] }', 7],
+  ['a local, asked what it is', "export const f = (c) => { let s = ''; new Map([[1, 2]]).forEach((v, k) => { let u = v > 1; if (v > 90) u = v; s += typeof u + u * 2; return u }); return s }", 7],
+  ['a local that may be missing', 'export const f = (c) => { const a = [3, 9].map((x) => { let u; if (x > c) u = x; let z = u * 2; return z > 50 ? 1 : u }); return typeof a[0] + a[1] }', 7],
+  ['out of Array.from', 'export const f = (c) => { const a = Array.from({ length: 2 }, (v, x) => { let u = x > 0; if (x > 90) u = x; let z = u * 2; return z > 50 ? 1 : u }); return typeof a[0] + a[1] }', 7],
+  ['its parameter', 'export const f = (c) => { const a = [3, 9].map((x) => { if (x > 5) x = x > c; return x }); return typeof a[0] + typeof a[1] + a }', 7],
+  ["its parameter, an integer list's", "export const f = (c) => { let s = ''; new Int32Array([3, 9]).forEach((x) => { if (x > 5) x = x > c; s += typeof x + x }); return s }", 7],
+  ['its index', "export const f = (c) => { let t = ''; [3, 9].forEach((x, i) => { if (i > 0) i = x > c; t += typeof i + i }); return t }", 7],
+  ["a fold's accumulator", "export const f = (c) => { let t = ''; const a = [3, 9, 4].reduce((s, x) => { t += typeof s + s; s = s + x; if (x > c) s = x > 5; return s }, 0); return t + typeof a + a }", 7],
+], EVERY))

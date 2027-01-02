@@ -397,6 +397,9 @@ export function summaryQueries(facts, internal = false) {
     const guarded = new Map()
     const aliasKind = a => a.key >= 0 ? readKey(a.key) : a.present ? core(kindOfExpr(a.e)) : kindOfExpr(a.e)
     const readKind = name => guarded.get(name) ?? (aliases.has(name) ? aliasKind(aliases.get(name)) : readKey(keyOfAnywhere(name)))
+    // The binding a name is: where a callback runs in place, one it declares, or the parameter a local of the walk holds
+    // (aliasDeclared, aliasParam); any other name's by its scope.
+    const bindingKey = name => { const a = aliases.get(name); return a !== undefined && a.key >= 0 ? a.key : keyOfAnywhere(name) }
     const release = (name, prev) => { if (prev === undefined) guarded.delete(name); else guarded.set(name, prev) }
     // (a temp named anew holds another value: what a guard proved of the last waits till `unalias`)
     const aliased = (name, e, present, key) => { aliases.set(name, { e, present, key, prev: aliases.get(name), held: guarded.get(name) }); guarded.delete(name) }
@@ -1039,33 +1042,36 @@ export function summaryQueries(facts, internal = false) {
       /** The name's value is read as a string somewhere it flows: through a copy, a call, a sum. */
       // The count a typed array binding of one definition holds for its life (index.js typedShapeOf).
       typedLenOf: name => { const key = keyOfAnywhere(name); return typeof key === 'number' ? typedLengths?.get(key) ?? null : null },
-      stringDemand: name => { const key = keyOfAnywhere(name); return key !== null && (typeof key === 'number' ? strung.has(key) : key.some(k => strung.has(k))) },
+      stringDemand: name => { const key = bindingKey(name); return key !== null && (typeof key === 'number' ? strung.has(key) : key.some(k => strung.has(k))) },
       // the program computes with the elements of what `name` holds, somewhere they flow, and nowhere asks what one is
       // (the ruling's evidence: index.js `computed`, `asked`)
       computesElements: name => {
         const key = keyOfAnywhere(name), keys = key === null ? [] : typeof key === 'number' ? [key] : key, of = set => keys.some(k => set.has(elemsOf.get(k)))
         return of(computed) && !of(asked)
       },
-      numericDemand: name => { const key = keyOfAnywhere(name), isNumeric = k => numeric.get(k) === 2; return key !== null && (typeof key === 'number' ? isNumeric(key) : key.every(isNumeric)) },
+      numericDemand: name => { const key = bindingKey(name), isNumeric = k => numeric.get(k) === 2; return key !== null && (typeof key === 'number' ? isNumeric(key) : key.every(isNumeric)) },
       numericStorage: name => { const key = keyOf(name), k = readKind(name); return key !== null && numeric.get(key) === 2 && tagOf(core(k)) === K.NUMBER && hasTag(k, K.ABSENT) && !hasTag(k, K.NULLISH) },
-      // The binding's own kind, on every path: no guard's presence, no alias.
-      bindingKindOf: name => pub(readKey(keyOfAnywhere(name))),
+      // The binding's own kind, on every path: no guard's presence, no expression a temp stands for.
+      bindingKindOf: name => pub(readKey(bindingKey(name))),
+      // The same by the scope alone: none of a local the emitter made, whatever a callback run in place calls it. What a
+      // local holds of a BigInt (its bits or a box) is settled where it is made.
+      placeKindOf: name => pub(readKey(keyOfAnywhere(name))),
       // A Boolean reaches the binding (a store, a definition or an argument of
       // a kind naming BOOL, or one Boolean by its syntax): bit 1; one of its
       // stores may be another value by its syntax: bit 2.
       // A module binding a function assigns: any call may run that function.
       fnAssigns: name => { const key = keyOfAnywhere(name); return key !== null && fnAssigned != null && (typeof key === 'number' ? fnAssigned.has(key) : key.some(k => fnAssigned.has(k))) },
       boolStores: name => {
-        const key = keyOfAnywhere(name), bits = k => (boolKeys?.has(k) ? 1 : 0) | (storeBits?.[k] ?? 0) & 3
+        const key = bindingKey(name), bits = k => (boolKeys?.has(k) ? 1 : 0) | (storeBits?.[k] ?? 0) & 3
         if (key === null) return 0
         if (typeof key === 'number') return bits(key)
         let b = 0
         for (const k of key) b |= bits(k)
         return b
       },
-      isParam: name => { const key = keyOfAnywhere(name); return key !== null && (typeof key === 'number' ? paramKeys?.has(key) : key.some(k => paramKeys?.has(k))) === true },
+      isParam: name => { const key = bindingKey(name); return key !== null && (typeof key === 'number' ? paramKeys?.has(key) : key.some(k => paramKeys?.has(k))) === true },
       // The demand pass denied the binding a number: a read of it neither converts nor is compatible (a container store, a return), so its value keeps JS semantics for every kind the host may pass.
-      numericDenied: name => { const key = keyOfAnywhere(name), denied = k => numeric.get(k) === false; return key !== null && (typeof key === 'number' ? denied(key) : key.some(denied)) },
+      numericDenied: name => { const key = bindingKey(name), denied = k => numeric.get(k) === false; return key !== null && (typeof key === 'number' ? denied(key) : key.some(denied)) },
       // Incoming arguments/defaults before any reassignment in the body.
       paramKindOf: name => { const key = keyOf(name); return key === null ? K.NONE : pub(canon(incoming[key] ?? K.NONE)) },
       // The same of the program's own calls alone, the host's seed aside (none where only the host calls).

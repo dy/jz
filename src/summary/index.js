@@ -7841,7 +7841,12 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
       // `Array(x)` sizes by a number and holds anything else: no evidence either
       // way of a Number, and the one element where it is anything else (`Array(true)`).
       if (callee === 'new.Array' && count === 1) { const a = argAt(as, 0); useOf(a, namesBeside(kindOfExpr(a), NUMBER_BIT) ? OTHER : NEUTRAL); return }
-      for (let i = 0; i < count; i++) demand(argAt(as, i))
+      // (what a builtin is handed to run answers it: `map` keeps the value, `sort` asks its sign)
+      for (let i = 0; i < count; i++) {
+        const arg = argAt(as, i), k = kindOfExpr(arg)
+        demand(arg)
+        if (knownClosure(k)) for (const id of membersOf(paramOf(k))) deny(resultKey(id))
+      }
       return
     }
     for (let i = 1; i < n.length; i++) demand(n[i])
