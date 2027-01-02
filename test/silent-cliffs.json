@@ -42,15 +42,15 @@
   "is_str_key?": 1
  },
  "jessie/parse.space$39": {
-  "is_str_key?": 9,
-  "to_num?": 5
+  "is_str_key?": 5,
+  "to_num?": 3
  },
  "jessie/parse.operand$52": {
   "is_str_key?": 2
  },
  "jessie/parse.space$58": {
-  "is_str_key?": 8,
-  "to_num?": 6
+  "is_str_key?": 5,
+  "to_num?": 5
  },
  "jsonroundtrip/main": {
   "is_str_key?": 4
@@ -61,7 +61,7 @@
   "typed_idx?": 14
  },
  "mapfilter/once": {
-  "arr_prop?": 3
+  "arr_prop?": 1
  },
  "mapobj/plan": {
   "to_num?": 3
@@ -88,7 +88,7 @@
   "arr_prop?": 2
  },
  "polytri/decomposePolygon2Quick": {
-  "arr_prop?": 8
+  "arr_prop?": 4
  },
  "quicksort/once": {
   "arr_prop?": 21,
@@ -102,7 +102,7 @@
   "to_num?": 18
  },
  "stdlib-dists/compute": {
-  "arr_prop?": 14
+  "arr_prop?": 13
  },
  "stdlib-dists/kernelRempio2": {
   "arr_prop?": 4
@@ -130,7 +130,7 @@
   "typed_idx_tagged?": 2
  },
  "stdlib-gamma/compute": {
-  "arr_prop?": 14
+  "arr_prop?": 13
  },
  "stdlib-gamma/kernelRempio2": {
   "arr_prop?": 4
@@ -140,16 +140,16 @@
   "to_num?": 1
  },
  "stdlib-special/assign": {
-  "arr_prop?": 3
+  "arr_prop?": 1
  },
  "stdlib-special/compute": {
-  "arr_prop?": 14
+  "arr_prop?": 13
  },
  "stdlib-special/ibetaInvImp": {
   "to_num?": 24
  },
  "stdlib-special/compute3": {
-  "arr_prop?": 13
+  "arr_prop?": 12
  },
  "stdlib-special/kernelRempio2": {
   "arr_prop?": 4
@@ -298,7 +298,7 @@
   "typed_idx_tagged?": 3
  },
  "watr/limits": {
-  "is_str_key?": 2
+  "is_str_key?": 1
  },
  "watr/assemble": {
   "to_num?": 1
@@ -575,7 +575,7 @@
   "to_num?": 1
  },
  "_analogs/collisions/run": {
-  "arr_prop?": 4
+  "arr_prop?": 3
  },
  "_analogs/collisions/Fleet.at": {
   "cmp?": 22,
