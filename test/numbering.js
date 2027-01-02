@@ -10,7 +10,9 @@ import { agree, wat } from './util.js'
 import { belowOpt, ownedLevels } from './_matrix.js'
 import parseWat from 'watr/parse'
 import encodeWat from 'watr/compile'
-import { numberValues, narrowByteLoads, LOAD_AT, TAG, OFFSET, SUBSCRIPT, CONSTANT } from '../src/optimize/numbering.js'
+import { numberValues, narrowByteLoads, LOAD_AT, TAG, SUBSCRIPT, CONSTANT } from '../src/optimize/numbering.js'
+import { hoistForwardHops } from '../src/optimize/forward-hops.js'
+import { NO_MODULE } from '../src/optimize/effects.js'
 const reuseLoads = (fn, fx) => numberValues(fn, LOAD_AT, fx)
 
 const count = (text, re) => (text.match(re) || []).length
@@ -130,7 +132,6 @@ test('numbering: a catch clause branches to its block\'s end: the finalizer\'s h
   const num = (n) => ['f64.convert_i32_s', n]
   const sites = {
     TAG: [TAG, () => num(tag('$x'))],
-    OFFSET: [OFFSET, () => num(['call', '$__ptr_offset', ['i64.reinterpret_f64', g('$x')]])],
     SUBSCRIPT: [SUBSCRIPT, () => ['f64.load', ['i32.add', g('$p'), ['i32.shl', g('$i'), ['i32.const', 3]]]]],
     LOAD_AT: [LOAD_AT, () => ['f64.load', g('$p')]],
   }
@@ -138,6 +139,10 @@ test('numbering: a catch clause branches to its block\'s end: the finalizer\'s h
     ok(!numberValues(fin(site), kind), `${name}: no local holds a value across the catch block's end`)
     ok(!numberValues(fin(site, ['catch_all', '$catch']), kind), `${name}: the same past a catch_all`)
   }
+  // (a forward hop, which brings a state of its own)
+  const hop = () => num(['call', '$__ptr_offset', ['i64.reinterpret_f64', g('$x')]])
+  ok(hoistForwardHops(['func', '$f', ['param', '$x', 'f64'], ['result', 'f64'], ['f64.add', hop(), hop()]], NO_MODULE), 'a forward hop: two in a row, one answer')
+  for (const clause of [undefined, ['catch_all', '$catch']]) ok(!hoistForwardHops(fin(hop, clause), NO_MODULE), `a forward hop: the same, ${clause?.[0] ?? 'catch'}`)
 })
 
 test('numbering: a subscript nested deeper than the one sum follows is no site', () => {

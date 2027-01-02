@@ -181,11 +181,10 @@ export const MODULE = [
       ctx.plans.compactLoopLabels = null
     })
   }],
-  // A receiver a loop never rebinds: its forward hop once before the loop and
-  // after each call that may move a block (optimize/forward-hops.js).
+  // A receiver's forward hop once between the calls that may move a block (optimize/forward-hops.js).
   ['forwardHops', (sec, cfg, facts, ms) => ms.t('forwardHops', () => {
     const fx = facts.effects = ms.effects()
-    for (const fn of [...sec.funcs, ...sec.stdlib, ...sec.start]) hoistForwardHops(fn, fx, facts.globalTypes)
+    for (const fn of [...sec.funcs, ...sec.stdlib, ...sec.start]) hoistForwardHops(fn, fx, cfg?.holdForwardHops !== false)
   })],
   ['hoistGlobalConstLoads', (sec, cfg, facts, ms) => ms.t('hoistGlobalConstLoads', () => {
     const wantLoads = cfg.hoistGlobalConstLoads !== false && facts.typedGlobalBytes.size > 0

@@ -154,21 +154,19 @@ export const storeLen = (base, len) => markHeader(['i32.store', ['i32.sub', base
 export function fwdOffsetIR(valIR) {
   const raw = valIR.type === 'i32' ? valIR
     : ['i32.wrap_i64', valIR.type === 'i64' ? valIR : ['i64.reinterpret_f64', valIR]]
+  // A box read from a local or a global repeats for free; any other stands in a local first.
+  return typed(hopIR(raw, variableRead(valIR) ? null : `$${tempI32('fo')}`), 'i32')
+}
+/** The hop itself, `raw` the pointer: read again for each use, or from the local `off` the test tees it into.
+ *  One pure `if`, which a loop that moves no block hoists (optimize/licm.js) and a receiver's later hops
+ *  read (optimize/forward-hops.js). */
+export const hopIR = (raw, off) => {
   inc('__ptr_offset_fwd')
-  // A box read from a local or a global repeats for free, and the value form
-  // keeps the hop one pure `if`: a loop that writes no header hoists it
-  // (optimize/licm.js) where a block with its own set would stay put.
-  const leaf = variableRead(valIR)
-  if (leaf) return typed(['if', ['result', 'i32'],
-    ['i32.eq', capWord(raw), ['i32.const', -1]],
-    ['then', ['call', '$__ptr_offset_fwd', raw]],
-    ['else', raw]], 'i32')
-  const off = tempI32('fo')
-  return typed(['block', ['result', 'i32'],
-    ['local.set', `$${off}`, raw],
-    ['if', ['i32.eq', capWord(['local.get', `$${off}`]), ['i32.const', -1]],
-      ['then', ['local.set', `$${off}`, ['call', '$__ptr_offset_fwd', ['local.get', `$${off}`]]]]],
-    ['local.get', `$${off}`]], 'i32')
+  const at = off ? ['local.get', off] : raw
+  return ['if', ['result', 'i32'],
+    ['i32.eq', capWord(off ? ['local.tee', off, raw] : raw), ['i32.const', -1]],
+    ['then', ['call', '$__ptr_offset_fwd', at]],
+    ['else', at]]
 }
 
 // Whether `n` is a variable read, bare or under reinterpret/wrap coercions.

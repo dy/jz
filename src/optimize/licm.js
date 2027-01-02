@@ -3,8 +3,7 @@
  * (computeLoopInvariance, consumed by both splitLoopPrivateScratch and
  * hoistInvariantLoop), which asks the module's effects (optimize/effects.js) what a
  * call in the loop may write, the two loop-shape hoists (splitLoopPrivateScratch,
- * hoistInvariantLoop), invariant Number threshold snapping (narrowLoopBound),
- * and the entry-hoisted pointer-offset snapshot (hoistInvariantPtrOffset).
+ * hoistInvariantLoop) and invariant Number threshold snapping (narrowLoopBound).
  *
  * Allocating helpers cannot be speculated before zero-trip loops or crossed by allocator-global
  * reads.
@@ -12,7 +11,7 @@
  * @module optimize/licm
  */
 import { LAYOUT, TYPED_ELEM_VIEW_FLAG } from '../../layout.js'
-import { findBodyStart, writtenLocals, localsWritten, buildRefcount, nextLocalId, carry } from '../ir.js'
+import { findBodyStart, writtenLocals, localsWritten, buildRefcount, carry } from '../ir.js'
 import { T, cloneNode, walkAst } from '../ast.js'
 import { hoistInvariants, isMemWrite } from 'watr/optimize'
 import { NO_MODULE } from './effects.js'
@@ -22,101 +21,9 @@ import { boundOf, fitsI32, intRanges } from './int-range.js'
 import { loopWrites } from './numbering.js'
 import { localGetCounts } from './vectorize/access.js'
 
-/**
- * Hoist `(call $__ptr_offset (local.get $X))` to a function-entry snapshot
- * when X is an f64-NaN-boxed parameter that's never reassigned, for the reads
- * no op that may move a block precedes. Aos-style hot loops read `rows[i]` once
- * per iteration; without this, V8 keeps re-extracting the offset each time.
- *
- * Safety: __ptr_offset on an Array follows the realloc-forwarding chain, which
- * a block's move extends; a block moves only inside a call that may write a
- * header (`fx.header`) or an indirect one, whatever that call is handed: a
- * global, or any value the callee reaches, may hold the array X is. (A call
- * that was not handed X once kept the snapshot: `h(g)` read `x[1]` stale past
- * a `grow()` that pushed into `g`.) Ahead of the first such call in the text,
- * and in no loop that makes one, X's offset is the one it had at entry: the
- * walk's reading of a block's moves (optimize/numbering.js OFFSET), the motion
- * to the entry its own.
- */
 // The calls the vectorizer's loop scaffold lets a hoisted preamble make
 // (vectorize/scaffold.js, its own file: a list it reads, not an effect of a call).
 export const SAFE_OFFSET_CALLS = new Set(['$__ptr_offset', '$__ptr_offset_fwd', '$__ptr_type', '$__ptr_aux', '$__len', '$__jss_length', '$__jss_charCodeAt'])
-
-export function hoistInvariantPtrOffset(fn, fx = NO_MODULE) {
-  if (!Array.isArray(fn) || fn[0] !== 'func') return
-  const bodyStart = findBodyStart(fn)
-  if (bodyStart < 0) return
-
-  const params = new Set()
-  for (let i = 2; i < fn.length; i++) {
-    const c = fn[i]
-    if (!Array.isArray(c)) continue
-    if (c[0] !== 'param') continue
-    if (typeof c[1] === 'string' && c[2] === 'f64') params.add(c[1])
-  }
-  if (!params.size) return
-
-  const sites = new Map()
-  const unsafe = new Set()
-  // (past the first op that may move a block, in the order of the text, a site reads the offset
-  // itself: a loop that may move one moves it before its first round's sites, for the round after)
-  let moves = false
-  const nests = new WeakMap()
-
-  const inspect = (node, parent, pi) => {
-    if (!Array.isArray(node)) return
-    const op = node[0]
-
-    if (op === 'local.set' || op === 'local.tee') {
-      if (typeof node[1] === 'string' && params.has(node[1])) unsafe.add(node[1])
-      return
-    }
-
-    if (op === 'loop') { if (!moves && loopWrites(node, fx, nests).header) moves = true; return }
-
-    if (op === 'call') {
-      const callee = node[1]
-      if (callee === '$__ptr_offset' && node.length === 3) {
-        const a = node[2]
-        // Post-i64 migration: arg may be (i64.reinterpret_f64 (local.get X)).
-        const inner = (Array.isArray(a) && a[0] === 'i64.reinterpret_f64' && a.length === 2) ? a[1] : a
-        if (Array.isArray(inner) && inner[0] === 'local.get' && typeof inner[1] === 'string' && params.has(inner[1])) {
-          if (moves) return false
-          let arr = sites.get(inner[1])
-          if (!arr) { arr = []; sites.set(inner[1], arr) }
-          arr.push({ parent, idx: pi })
-          return false
-        }
-      }
-      if (fx.header(callee)) moves = true
-      return
-    }
-
-    if (op === 'call_indirect' || op === 'call_ref' || op === 'return_call_indirect' || op === 'return_call_ref') moves = true
-  }
-
-  for (let i = bodyStart; i < fn.length; i++) walkAst(fn[i], { enter: inspect })
-
-  if (sites.size === 0) return
-
-  let hoistId = nextLocalId(fn, 'po')
-
-  const newLocals = []
-  const snaps = []
-  for (const [X, arr] of sites) {
-    if (unsafe.has(X)) continue
-    if (arr.length < 2) continue
-    const tLocal = `$__po${hoistId++}`
-    newLocals.push(['local', tLocal, 'i32'])
-    snaps.push(['local.set', tLocal, ['call', '$__ptr_offset', ['i64.reinterpret_f64', ['local.get', X]]]])
-    for (const { parent, idx } of arr) {
-      parent[idx] = ['local.get', tLocal]
-    }
-  }
-
-  if (newLocals.length) fn.splice(bodyStart, 0, ...newLocals, ...snaps)
-}
-
 
 // Non-trapping, side-effect-free ops whose result is a pure function of their
 // operands. Hoisting one to the pre-header is sound iff its operands are loop-
@@ -1058,8 +965,8 @@ export function hoistInvariantLoop(fn, { freshTypedGlobals = null, presentTypedG
       const arith = !hasV128 && (nested || everyLoop)
       // A forward chase (`__ptr_offset_fwd`, the cold arm of a hop, ir/pointers.js fwdOffsetIR)
       // moves with its hop or stays. Taken alone it runs ahead of every entry and leaves the hop's
-      // header test in the loop, a load and a select a read, in a shape forward-hops.js no longer
-      // knows: there it resolves the hop whole, guards and all, once a loop (decode-dsd's
+      // header test in the loop, a load and a select a read, in a shape forward-hops.js does not
+      // know: there it resolves the hop whole, guards and all, once a loop (decode-dsd's
       // stage-1 filter read its table list's forward word twice a round, 6% of its operators).
       const moves = (node, bound) => !constTree(node) && !(node[0] === 'call' && node[1] === '$__ptr_offset_fwd') &&
         (hasHardOp(node, hardOpCache) || isPtrBaseDecode(node) || arith && doesWork(node) && !foldsToConst(node, consts)) && pureGiven(node, bound)

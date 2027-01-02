@@ -19,7 +19,7 @@
  */
 
 import { persistBindingPtr } from '../src/compile/emit-assign.js'
-import { throwCodeIR, flatSlotRead, numberCarrierIR, canonicalNumberIR, isNumberIR, typed, asF64, asI64, asI32, keyIndex, exactWord, UNDEF_NAN, TOMB_NAN, temp, tempI32, tempI64, allocPtr, staticArrayPtr, walk, arrayLoop, arrayValue, behind, elemStore, throwTypeErrorIR, extractF64Bits, slotAddr, isLiteralStr, resolveValType, isGlobal, undefExpr, ptrTypeEq, boxedPtrTypeEq, isPureIR, freshId, isNullish, isMissing, isUndef, toStrI64, fwdOffsetIR, ptrOffsetIR, cloneIR, lenWord, capWord, storeLen } from '../src/ir.js'
+import { throwCodeIR, flatSlotRead, numberCarrierIR, canonicalNumberIR, isNumberIR, typed, asF64, asI64, asI32, keyIndex, exactWord, UNDEF_NAN, TOMB_NAN, temp, tempI32, tempI64, allocPtr, staticArrayPtr, walk, arrayLoop, arrayValue, behind, elemStore, throwTypeErrorIR, extractF64Bits, slotAddr, isLiteralStr, resolveValType, isGlobal, undefExpr, ptrTypeEq, boxedPtrTypeEq, isPureIR, freshId, isNullish, isMissing, isUndef, toStrI64, fwdOffsetIR, hopIR, ptrOffsetIR, cloneIR, lenWord, capWord, storeLen } from '../src/ir.js'
 import { arrIdxInBounds, typedIdxProven, wholeKey } from '../src/type.js'
 import { emit, spread, deps, idx as emitIndex, storedValue, storedFieldValue, storedValueNarrow, positionArgs } from '../src/bridge.js'
 import { numericArrayExpr, numericArraysOn, builtCount } from '../src/compile/numeric-arrays.js'
@@ -1420,12 +1420,9 @@ export default (ctx) => {
     const arrayFast = (slow, index = vi(), receiver = ptrExpr, proven = provenArray) => holeNumberRead(arrayFastRead(slow, index, receiver, proven), holeNumber)
     const arrayFastRead = (slow, index, receiver, proven) => {
       const off = tempI32('ao'), ix = tempI32('ax')
-      inc('__ptr_offset_fwd')
       if (proven) return ['block', ['result', 'f64'],
         ['local.set', `$${ix}`, index],
-        ['local.set', `$${off}`, ['i32.wrap_i64', ['i64.reinterpret_f64', receiver]]],
-        ['if', ['i32.eq', capWord(['local.get', `$${off}`]), ['i32.const', -1]],
-          ['then', ['local.set', `$${off}`, ['call', '$__ptr_offset_fwd', ['local.get', `$${off}`]]]]],
+        ['local.set', `$${off}`, hopIR(['i32.wrap_i64', ['i64.reinterpret_f64', receiver]], `$${off}`)],
         inBounds ? elemRead(arr, ['local.get', `$${off}`], ['local.get', `$${ix}`], index, holeFree)
         : ['if', ['result', 'f64'],
           ['i32.lt_u', ['local.get', `$${ix}`], lenWord(['local.get', `$${off}`])],
@@ -1437,8 +1434,7 @@ export default (ctx) => {
           ['i32.and', ptrTypeEq(receiver, PTR.ARRAY),
             ['i32.ge_u', ['local.tee', `$${off}`, ['i32.wrap_i64', ['i64.reinterpret_f64', receiver]]], ['i32.const', 8]]],
           ['then',
-            ['if', ['i32.eq', capWord(['local.get', `$${off}`]), ['i32.const', -1]],
-              ['then', ['local.set', `$${off}`, ['call', '$__ptr_offset_fwd', ['local.get', `$${off}`]]]]],
+            ['local.set', `$${off}`, hopIR(['local.get', `$${off}`], null)],
             ['if', ['result', 'f64'],
               ['i32.lt_u', ['local.get', `$${ix}`], lenWord(['local.get', `$${off}`])],
               ['then', elemRead(arr, ['local.get', `$${off}`], ['local.get', `$${ix}`], index, holeFree)],

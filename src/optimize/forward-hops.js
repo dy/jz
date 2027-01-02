@@ -1,505 +1,312 @@
 /**
- * A receiver's forward hop, resolved once per loop.
+ * A receiver's forward hop, asked once where no block may have moved since.
  *
  *   for (let k = from; k < to; k++) dst.push(src[k * 2], src[k * 2 + 1])
  *
- * An element read of an array that may have grown first asks its header
- * whether the block moved (ir/pointers.js fwdOffsetIR, the element readers of
- * module/array.js): a load, a compare and a call the engine must allow for,
- * per read. A block moves only inside a call (every forward word is written
- * by the runtime's relocation, a shift or a compaction), so for a receiver
- * the loop never rebinds the hop answers the same between two calls that may
- * move a block. LICM takes it out of a loop that calls nothing and writes no
- * header (optimize/licm.js); a push in the loop does both (its length store,
- * its growth call), and every other receiver kept its hops: `src` above asked
- * twice a pass.
+ * An element read of an array that may have grown first asks its header whether the block moved
+ * (ir/pointers.js hopIR; the size tier calls `__ptr_offset`, which asks the same): a load, a
+ * compare and a call the engine must allow for, per read. A block moves only inside a call
+ * (optimize/effects.js `header`: every forward word is written by the runtime's relocation, a shift
+ * or a compaction), so the answer is a value of the receiver that ends at a call which may move a
+ * block, and a use of the one numbering (optimize/numbering.js), whose walk asks here what each
+ * hop, write, call, join and loop does to two states: what each local holds, by name, and the runs
+ * of hops open at a point.
  *
- * Here the hop is a local of the loop, set before the loop and again right
- * after each call in it that may move a block: a read before that call in
- * evaluation order takes the answer of before, one after it the new one, as
- * the hops did. A hop reads its receiver through the copies a read makes of
- * it (`$av = $poly`, its low word in `$ao`, the forward word LICM hoisted);
- * the walk keeps what each local was last set to, while nothing it reads has
- * changed since, so a hop through them is one of `$poly`. The sets keep the
- * guards of `__ptr_offset_fwd` (an offset below 8 or past the memory is
- * answered as it is): a receiver that holds no array where the loop reads
- * none traps nowhere. A receiver the function never lets be missing
- * (compile/emit-func.js `presentArrays`, which a loop copy's own local of it
- * shares) holds an array ahead of every loop that reads it, and its set reads
- * the forward word bare. The set before the loop tests in line and calls only
- * where the block moved; after a call that may move a block, a call more to
- * the chase is the cheap part.
+ * Names. A receiver is named by the value its local holds: `l:$x` what it held as the function
+ * opened, `l:$x@7` what the seventh write left in it, a copy (the read's own `$t = $x`, its low
+ * word, its forward word's address) by what it copies (optimize/address.js `linear`). A growing
+ * store hands its receiver back, the box it was given or the one its growth made of the same array
+ * (HANDS_BACK), and the emitter writes that to a copy and the copy to the binding: each names the
+ * array it named. Past an `if`, a block and a loop a local keeps the name every way there gives it.
  *
- * Runs once the loop compaction is in (optimize/loop-compact.js): a compacted
- * loop is re-entered through the block around it, where the set before the
- * loop stands, so a compaction's move is followed as a call's is. A loop with
- * a handler (a throw out of a call that moved a block would skip its set), an
- * indirect call, or a call that may move a block other than the runtime's cold
- * ones (a push's growth, the iteration's release) keeps its hops: a set after
- * each call of the program's own, or of a dynamic read's helper, cost more
- * bytes than it saved time (webaudio's tick loops grew 11 KB).
+ * Runs. The first hop of a receiver tees its answer into a local; each later one, until a call that
+ * may move a block, reads it, whatever arms and loops stand between. Past an `if` whose two arms
+ * both asked, either answer stands.
  *
- * A hop no loop takes is asked once between such calls all the same: the first
- * tees its answer into a local, and a later hop of the receiver, on every path
- * after it with no call that may move a block between, reads the local. Any
- * read of a record then asks once however many fields it reads, in a loop with
- * calls and handlers as well: a job queue's drain reads three slots and a length
- * and hands them to a closure. A receiver a module global holds counts here,
- * `@$name` beside a local's `$name`, until the global is written (`fx.sets`).
+ * Loops. A loop that calls nothing that may move a block takes the answer of each receiver it never
+ * rebinds ahead of itself. One whose such calls are the runtime's cold ones alone (COLD) takes it
+ * ahead and again after each of them: a read before the call has the answer of before, one after it
+ * the new one (`holds`: a set and a call at each, which the size tier does not buy). The set ahead
+ * keeps the guards of `__ptr_offset_fwd` (an offset below 8 or past the memory is answered as it
+ * is): a receiver that holds no array where the loop reads none traps nowhere. One the function
+ * never lets be missing (compile/emit-func.js `presentArrays`) has its forward word read bare. A
+ * loop with a handler (a throw out of a call that moved a block would skip its set), an indirect
+ * call or a call of the program's own that may move a block keeps its hops: a set after each cost
+ * more bytes than it saved time (webaudio's tick loops grew 11 KB). So does a receiver a module
+ * global holds and no local: its set ahead, guards and all, was 40 bytes a loop of stdlib-gamma and
+ * no operator fewer.
  *
- * A call may move a block where it may write a header word (optimize/effects.js
- * `header`: the allocator moves the heap's top, a throw never comes back, an
- * escape's lowering writes its log, a string's hash fills its memo cell, none
- * moves a block).
+ * Runs once the loop compaction is in (optimize/loop-compact.js): a compacted loop is re-entered
+ * through the block around it, where the set ahead of the loop stands, so a compaction's move is
+ * followed as a call's is.
  *
  * @module optimize/forward-hops
  */
 import { walkAst, nodeEqual } from '../ast.js'
-import { findBodyStart, nextLocalId, capWord } from '../ir.js'
-import { LAYOUT } from '../../layout.js'
-import { linear } from './address.js'
+import { nextLocalId, capWord } from '../ir.js'
+import { linear, keyOf } from './address.js'
+import { numberValues, loopWrites } from './numbering.js'
 
 const isArr = Array.isArray
 const FWD = '$__ptr_offset_fwd'
-const LISTS = new Set(['block', 'loop', 'then', 'else'])
-const HANDLERS = new Set(['try', 'try_table', 'catch', 'catch_all', 'delegate'])
-const LEAVES = new Set(['return_call', 'return_call_indirect', 'return_call_ref'])
-const BOX = new Set(['f64', 'i64'])
-// The runtime calls that move a block only on a loop's cold paths: a push's or
-// an index store's growth (a Number key's too, `__arr_set_num`, which grows the
-// array or stores the property the key names, and its read, `__arr_prop`, the property a
-// Number no index names), the loop's release past what it is due at, a durable array's first
-// save of a round.
+const LISTS = new Set(['func', 'block', 'loop', 'then', 'else'])
+// The runtime calls that move a block only on a loop's cold paths: a push's or an index store's
+// growth (a Number key's too, `__arr_set_num`, which grows the array or stores the property the key
+// names, and its read, `__arr_prop`, the property a Number no index names), the loop's release past
+// what it is due at, a durable array's first save of a round.
 const COLD = new Set(['$__arr_room', '$__arr_grow', '$__arr_grow_known', '$__arr_set_idx_ptr', '$__arr_set_num', '$__arr_set_num_word', '$__arr_prop', '$__loop_due', '$__durable_arr_snap'])
-const COPY = new Set(['i32.wrap_i64', 'i64.reinterpret_f64', 'f64.reinterpret_i64'])
-const BRANCHES = new Set(['br', 'br_if', 'br_table'])
+// What answers the array it was given: a growing store (module/array.js `__arr_set_idx_ptr`,
+// module/collection.js `__arr_set_num`), and a compaction's forward of a root (optimize/loop-compact.js
+// `$x = __gc_fwd($x)`): a root its loop never writes lies below the floor, which no compaction moves.
+const HANDS_BACK = new Set(['$__arr_set_idx_ptr', '$__arr_set_num', '$__arr_set_num_word', '$__gc_fwd', '$__gc_fwd_raw'])
 
-const isConst = (n, op, v) => isArr(n) && n.length === 2 && n[0] === op && String(n[1]) === String(v)
-const isMask = (n) => isConst(n, 'i64.const', LAYOUT.OFFSET_MASK)
-const isGet = (n) => isArr(n) && n.length === 2 && n[0] === 'local.get' && typeof n[1] === 'string'
-const isSet = (n) => isArr(n) && (n[0] === 'local.set' || n[0] === 'local.tee') && typeof n[1] === 'string'
-// A value a local's copy is kept of: a local read under the box's reinterpret
-// and low-word steps, or the forward word below such a low word.
-const copyOf = (v) => isArr(v) && (isGet(v) ||
-  v.length === 2 && COPY.has(v[0]) && copyOf(v[1]) ||
-  v.length === 3 && v[0] === 'i64.and' && isMask(v[2]) && copyOf(v[1]) ||
-  v.length === 3 && v[0] === 'i32.sub' && isConst(v[2], 'i32.const', 4) && copyOf(v[1]))
-const reads = (v, name) => {
-  if (!isArr(v)) return false
-  if (isGet(v)) return v[1] === name
-  for (let i = 1; i < v.length; i++) if (reads(v[i], name)) return true
-  return false
+const isConst = (n, v) => isArr(n) && n.length === 2 && n[0] === 'i32.const' && Number(n[1]) === v
+const isGet = (n) => isArr(n) && (n[0] === 'local.get' || n[0] === 'global.get') && typeof n[1] === 'string'
+const isSet = (n) => (n[0] === 'local.set' || n[0] === 'local.tee' || n[0] === 'global.set') && typeof n[1] === 'string'
+// a local's name, a global's under an `@`
+const nameOf = (n) => n[0] === 'global.get' || n[0] === 'global.set' ? '@' + n[1] : n[1]
+/** Whether `n` writes the local `name`, or any. */
+const writes = (n, name = null) => { let w = false; walkAst(n, { enter: (c) => { if (w) return false; if (isSet(c) && (name === null || nameOf(c) === name)) w = true } }); return w }
+// the local a pointer is read from, through the casts a box takes; null where it is a global's or a sum
+const localOf = (n) => n[0] === 'local.get' ? n[1] : n.length === 2 && isArr(n[1]) ? localOf(n[1]) : null
+// a box's bits, whichever type holds them
+const bits = (v) => isArr(v) && v.length === 2 && (v[0] === 'f64.reinterpret_i64' || v[0] === 'i64.reinterpret_f64') ? bits(v[1]) : v
+/** What a written value is a copy of: itself; the local a tee in it wrote; what a hand-back was given, where its call
+ *  writes that no more. */
+const source = (value) => {
+  const v = bits(value)
+  if (!isArr(v)) return null
+  if (v[0] === 'local.tee') return ['local.get', v[1]]
+  if (v[0] !== 'call' || !HANDS_BACK.has(v[1])) return v
+  const from = bits(v[2])
+  return isGet(from) && !writes(v, nameOf(from)) ? from : null
 }
 
-// A compaction's forward of a local into itself (optimize/loop-compact.js):
-// `$x = __gc_fwd($x)`, through the box's reinterprets, or `__gc_fwd_raw`.
-const FORWARDS = new Set(['$__gc_fwd', '$__gc_fwd_raw'])
-const unbox = (v) => isArr(v) && v.length === 2 && (v[0] === 'f64.reinterpret_i64' || v[0] === 'i64.reinterpret_f64') ? unbox(v[1]) : v
-const forwards = (set) => {
-  const v = unbox(set[2])
-  return isArr(v) && v.length === 3 && v[0] === 'call' && FORWARDS.has(v[1]) && isGet(unbox(v[2])) && unbox(v[2])[1] === set[1]
+/** The hop at `n`, `(if (result i32) T (then fwd RAW) (else RAW))`, T the test of RAW's forward word, or of a local T tees
+ *  the pointer into and the arms read, or `(call $__ptr_offset BOX)`: { raw: the pointer asked, at: its forward word's
+ *  address, into: the local T tees }, null where the hop has none; or null. */
+const hopAt = (n) => {
+  if (n[0] === 'call') return n[1] === '$__ptr_offset' && n.length === 3 && !writes(n[2]) ? { raw: ['i32.wrap_i64', n[2]], at: null, into: null, call: true } : null
+  if (n[0] !== 'if' || n.length !== 5 || !isArr(n[1]) || n[1][0] !== 'result' || n[1][1] !== 'i32') return null
+  const [, , test, then, other] = n, load = isArr(test) && test[0] === 'i32.eq' && isConst(test[2], -1) ? test[1] : null
+  if (!isArr(load) || load[0] !== 'i32.load' || load.length !== 2 || then.length !== 2 || other.length !== 2) return null
+  const chase = then[1], at = load[1]
+  if (!isArr(chase) || chase[0] !== 'call' || chase[1] !== FWD || !nodeEqual(chase[2], other[1]) || writes(chase)) return null
+  if (!writes(at)) return { raw: chase[2], at, into: null }
+  const tee = at[0] === 'i32.sub' ? at[1] : null
+  return isArr(tee) && tee[0] === 'local.tee' && !writes(tee[2]) && nodeEqual(chase[2], ['local.get', tee[1]]) ? { raw: tee[2], at: ['i32.sub', tee[2], at[2]], into: tee[1] } : null
 }
 
-// A growing store hands its receiver back (module/array.js `__arr_set_idx_ptr`: the box it was
-// given, or the one its growth made of the same array; module/collection.js `__arr_set_num`, the
-// store under a Number no proof makes an index: that hand-back, or the box as given where the
-// key names a property), and the emitter writes that to the copy the store held its receiver in
-// (`$t = __arr_set_idx_ptr($t, i, v)`), then the copy to the receiver's binding (`$a = $t`).
-// Each names the array it named: no write of it where a hop is asked, and the call's own
-// re-resolve follows the block if it moved.
-const HANDS_BACK = new Set(['$__arr_set_idx_ptr', '$__arr_set_num', '$__arr_set_num_word'])
-/** The local a hand-back's call reads its receiver from, where `set` writes one; else null. */
-const handBackFrom = (set) => {
-  let v = unbox(set[2])
-  if (isArr(v) && v[0] === 'local.tee') v = unbox(v[2])
-  if (!isArr(v) || v[0] !== 'call' || !HANDS_BACK.has(v[1])) return null
-  const from = unbox(v[2])
-  return isGet(from) ? from[1] : null
-}
+/** Ask each receiver's hop once in `fn`, `fx` the module's effects; `holds`, ahead of a loop that cold calls move blocks in too. Whether one was. */
+export const hoistForwardHops = (fn, fx, holds = true) =>
+  isArr(fn) && fn[0] === 'func' && numberValues(fn, { site: () => null, state: (start) => hops(fn, start, fx, holds) }, fx)
 
-/** Hoist the forward hops of each loop's unrebound receivers in `fn`, asking `fx` (the
- *  module's effects) what a call does; a module global is a receiver where it holds a box
- *  (`globalTypes`, its wasm type by name). */
-export function hoistForwardHops(fn, fx, globalTypes = null) {
-  if (!isArr(fn) || fn[0] !== 'func') return
-  const start = findBodyStart(fn)
-  if (start < 0) return
-  const types = new Map()
-  for (let i = 2; i < start; i++) {
-    const c = fn[i]
-    if (isArr(c) && (c[0] === 'param' || c[0] === 'local') && typeof c[1] === 'string') types.set(c[1], c[2])
-  }
-  let id = nextLocalId(fn, 'fh')
-  const locals = []
-  const fresh = (type) => { const name = `$__fh${id++}`; locals.push(['local', name, type]); return name }
-  const temps = new Map()   // a result type → the local a followed call parks its result in
-  const temp = (type) => { if (!temps.has(type)) temps.set(type, fresh(type)); return temps.get(type) }
-  const moves = (callee) => typeof callee !== 'string' || fx.header(callee)
-  // What a loop writes. A compaction site's forward of a root (optimize/
-  // loop-compact.js, `$x = __gc_fwd($x)`) is no write: a root the loop it
-  // stands outside never writes holds what it held before that loop began,
-  // below the floor, which no compaction moves, so the forward hands it back
-  // as it was, and a copy of it stays one. A hop of such a root is then the
-  // loop's to hoist, set again as the compaction re-enters the loop.
-  const writtenOf = new Map(), reboundOf = new Map(), handed = new Set()
-  const setsOf = (n, cache, back) => {
-    let out = cache.get(n)
-    if (!out) { out = new Set(); walkAst(n, { enter: c => { if (isSet(c) && !forwards(c) && !(back && handed.has(c))) out.add(c[1]) } }); cache.set(n, out) }
-    return out
-  }
-  // What a loop rebinds: its writes but a hand-back of the receiver to its own binding and the
-  // binding's own box written back to it (`handed`: the sets the first walks found so, by the
-  // copies standing at each). Those leave the binding its array, and its hop is the loop's.
-  const rebound = (n) => setsOf(n, reboundOf, true)
-  // What a node writes, hand-backs among it: along a path a hand-back is a set like any other,
-  // the binding's copies gone and what was asked of it asked again. (Read past one, an answer
-  // saved the cold arm of a matrix kernel a test, and the kernel ran 9% longer on an M4: the
-  // engine's code for the function, by no cause found. The hoist is the loop's alone.) The first
-  // walks read what is rebound in its place, to follow a copy across a hand-back.
-  const written = (n) => proving ? rebound(n) : setsOf(n, writtenOf, false)
-  // Whether `name` holds the box `root` holds, through the copies `env` keeps.
-  const boxOf = (env, name, root) => {
-    for (let k = 0; k < 4 && name !== root; k++) { const v = unbox(env.get(name)); if (!isGet(v)) return false; name = v[1] }
-    return name === root
-  }
-
-  // The receiver whose pointer `e` reads, `k` bytes from it (0: the pointer, -4: its forward
-  // word), as one sum (optimize/address.js) through the copies `env` holds: the box local,
-  // `@$g` for a box global, or null.
-  const lookIn = (env) => { const look = (n) => isGet(n) && env.get(n[1]) ? { e: env.get(n[1]), look } : undefined; return look }
-  const rootAt = (e, env, k) => {
-    const lin = linear(e, lookIn(env))
-    if (!lin || lin.k !== k || lin.terms.size !== 1) return null
-    const [key, t] = [...lin.terms][0]
-    if (t.scale !== 1 || !key.startsWith('p:') && !key.startsWith('q:')) return null
-    const r = key.slice(2)
-    return r.startsWith('l:') ? (BOX.has(types.get(r.slice(2))) ? r.slice(2) : null)
-      : r.startsWith('g:') && globalTypes?.get(r.slice(3)) === 'f64' ? '@' + r.slice(2) : null
-  }
-  const offsetRoot = (e, env) => rootAt(e, env, 0)
-  const wordRoot = (e, env) => rootAt(e, env, -4)
-  // The word test of a hop, `(i32.eq (i32.load A) (i32.const -1))`: A, or null.
-  const testOf = (c) => {
-    if (!isArr(c) || c.length !== 3 || c[0] !== 'i32.eq' || !isConst(c[2], 'i32.const', -1)) return null
-    const load = c[1]
-    return isArr(load) && load.length === 2 && load[0] === 'i32.load' ? load[1] : null
-  }
-  const isFwdOf = (call, arg) => isArr(call) && call.length === 3 && call[0] === 'call' && call[1] === FWD && nodeEqual(call[2], arg)
-  /** A hop at `n` and the receiver it resolves: { root } for the value form
-   *  `(if (result i32) T (then (call fwd RAW)) (else RAW))`, { root, into } for
-   *  the statement form `(if T (then (local.set $o (call fwd (local.get $o)))))`
-   *  whose test tees `$o` the receiver's low word (or reads one set before). */
-  const hopAt = (n, env) => {
-    if (!isArr(n) || n[0] !== 'if') return null
-    if (n.length === 5 && isConst(n[1], 'result', 'i32')) {
-      const a = testOf(n[2]), then = n[3], els = n[4]
-      if (!a || !isArr(then) || then.length !== 2 || then[0] !== 'then' || !isArr(els) || els.length !== 2 || els[0] !== 'else') return null
-      if (!isFwdOf(then[1], els[1])) return null
-      const root = offsetRoot(els[1], env)
-      return root && wordRoot(a, env) === root ? { root, into: null } : null
-    }
-    if (n.length !== 3) return null
-    const a = testOf(n[1]), then = n[2]
-    if (!isArr(a) || a.length !== 3 || a[0] !== 'i32.sub' || !isConst(a[2], 'i32.const', 4)) return null
-    if (!isArr(then) || then.length !== 2 || then[0] !== 'then') return null
-    const set = then[1]
-    if (!isArr(set) || set.length !== 3 || set[0] !== 'local.set' || typeof set[1] !== 'string') return null
-    const o = set[1]
-    if (!isFwdOf(set[2], ['local.get', o])) return null
-    const t = a[1]
-    const root = isArr(t) && t.length === 3 && t[0] === 'local.tee' && t[1] === o ? offsetRoot(t[2], env)
-      : isConst(t, 'local.get', o) ? offsetRoot(t, env) : null
-    return root ? { root, into: o } : null
-  }
-
-  // A local written: its copy and every copy that reads it go.
-  const kill = (env, name) => {
-    env.delete(name)
-    const gone = []
-    for (const [k, v] of env) if (reads(v, name)) gone.push(k)
-    for (const k of gone) env.delete(k)
-  }
-  const killAll = (env, names) => { for (const name of names) kill(env, name) }
-
-  // Whether the loop's hops pay to hoist: no handler, and every call that may
-  // move a block one of the runtime's cold ones (COLD), so a set after a call
-  // runs where the loop already paid a call it rarely makes. A loop that calls
-  // the program's own code or reads through a dynamic helper keeps its hops:
-  // there each set would follow a call of the pass, in bytes and in time.
-  const followable = (loop) => {
-    let ok = true
-    walkAst(loop, { enter: n => {
-      if (!ok) return false
-      const op = n[0]
-      if (HANDLERS.has(op) || op === 'call_indirect' || op === 'call_ref') ok = false
-      else if (op === 'call' && moves(n[1]) && (!COLD.has(n[1]) || (fx.results(n[1])?.length ?? 2) > 1)) ok = false
-    } })
-    return ok
-  }
-
-  const raw = (root) => ['i32.wrap_i64', types.get(root) === 'f64' ? ['i64.reinterpret_f64', ['local.get', root]] : ['local.get', root]]
-  // After a call that may move a block: the chase, guards and all.
-  const resolve = (root) => ['call', FWD, raw(root)]
-  // Before a loop, entered as often as the code around it runs: the forward
-  // word in line (layout.js followForwardingWat), the chase called only where
-  // the block moved, and the guards where the receiver may hold no array there.
-  // A binding the function never lets be missing (compile/emit-func.js
-  // `presentArrays`) holds one ahead of every loop that reads it: its word is
-  // read bare, one test as each read of the loop made (a scan that stops within
-  // a few elements, entered once a pass of the loop around it, pays the set
-  // each pass: bench/quicksort's partition ran in 0.985 of its time on an M4
-  // without the guards).
-  const present = fn.presentArrays ?? null
-  const enter = (root) => {
-    const hop = ['if', ['result', 'i32'], ['i32.eq', capWord(raw(root)), ['i32.const', -1]],
-      ['then', resolve(root)], ['else', raw(root)]]
-    return present?.has(root) ? hop : ['if', ['result', 'i32'],
-      ['i32.and', ['i32.ge_u', raw(root), ['i32.const', 8]], ['i64.le_u', ['i64.extend_i32_u', raw(root)], ['global.get', '$__heap_end64']]],
-      ['then', hop], ['else', raw(root)]]
-  }
-
-  /**
-   * The walk, in evaluation order. `env`: what each local holds a copy of
-   * here. `active`: the hop locals of the loops around, { root, r }.
-   * `found`: where set, the walk only collects the receivers of hops it meets.
-   * Returns how many statements it put before parent[i].
-   */
-  const visit = (parent, i, env, active, found) => {
-    const n = parent[i]
-    if (!isArr(n)) return 0
-    const hop = hopAt(n, env)
-    if (hop) {
-      if (found) { found.add(hop.root); if (hop.into) kill(env, hop.into); return 0 }
-      const r = active.find(g => g.root === hop.root)?.r ?? asked.get(hop.root)
-      if (r) {
-        if (hop.into) { parent[i] = ['local.set', hop.into, ['local.get', r]]; kill(env, hop.into) }
-        else parent[i] = ['local.get', r]
-        return 0
-      }
-      // the first of the receiver's hops on this path: the later ones read its answer
-      const t = held(hop.root)
-      parent[i] = hop.into ? ['block', n, ['local.set', t, ['local.get', hop.into]]] : ['local.tee', t, n]
-      if (hop.into) kill(env, hop.into)
-      asked.set(hop.root, t)
-      return 0
-    }
-    const op = n[0]
-    if (op === 'loop') {
-      // (what it asks does not hold through its back edge, and what is asked here not past a call in it)
-      const after = found ? null : stillAsked(n)
-      if (!found) asked = new Map()
-      const inner = new Map(env)
-      killAll(inner, written(n))
-      const groups = []
-      if (!found && (parent === fn || LISTS.has(parent[0])) && followable(n)) {
-        const roots = new Set()
-        visitList(n, 1, new Map(inner), [], roots)
-        const w = rebound(n)
-        for (const root of roots) if (root[0] !== '@' && !w.has(root) && !active.some(g => g.root === root)) groups.push({ root, r: fresh('i32') })
-      }
-      visitList(n, 1, inner, groups.length ? [...active, ...groups] : active, found)
-      killAll(env, written(n))
-      if (!found) asked = after
-      if (!groups.length) return 0
-      parent.splice(i, 0, ...groups.map(g => ['local.set', g.r, enter(g.root)]))
-      return groups.length
-    }
-    // A label's arrival may come from any point inside: past its block stands
-    // what was asked before it, where nothing inside undoes it, and the copies
-    // every arrival holds (the walk's own past its end, each branch's to its label).
-    if (op === 'block' || HANDLERS.has(op)) {
-      const after = found ? null : stillAsked(n)
-      const label = op === 'block' && typeof n[1] === 'string' ? n[1] : null
-      const outer = label && exits.get(label)
-      if (label) exits.delete(label)
-      visitList(n, 1, env, active, found)
-      if (op !== 'block' || !meets) killAll(env, written(n))
-      else if (label) {
-        const there = exits.get(label)
-        if (there) for (const [k, v] of [...env]) if (!nodeEqual(there.get(k), v)) env.delete(k)
-        if (outer) exits.set(label, outer); else exits.delete(label)
-      }
-      if (!found) asked = after
-      return 0
-    }
-    if (op === 'if') {
-      let j = 1
-      for (; j < n.length && !(isArr(n[j]) && (n[j][0] === 'then' || n[j][0] === 'else')); j++) visit(n, j, env, active, found)
-      const after = found ? null : stillAsked(n), here = asked
-      for (; j < n.length; j++) if (isArr(n[j])) { if (!found) asked = new Map(here); visitList(n[j], 1, new Map(env), active, found) }
-      killAll(env, written(n))
-      if (!found) asked = after
-      return 0
-    }
-    // (a hand-back's receiver is read before its call: what the copies hold as the set is reached;
-    // the copy written back to the binding it was taken from gives the binding the box it holds)
-    if (proving && isSet(n)) {
-      const from = handBackFrom(n) ?? (isGet(unbox(n[2])) ? unbox(n[2])[1] : null)
-      if (from != null && boxOf(env, from, n[1])) handed.add(n)
-    }
-    for (let j = 1; j < n.length; j++) visit(n, j, env, active, found)
-    if (meets && BRANCHES.has(op)) for (let j = 1; j < n.length; j++) if (typeof n[j] === 'string') {
-      const at = exits.get(n[j])
-      if (!at) exits.set(n[j], new Map(env))
-      else for (const [k, v] of [...at]) if (!nodeEqual(env.get(k), v)) at.delete(k)
-    }
-    if (isSet(n) && !(proving && handed.has(n))) {
-      kill(env, n[1])
-      if (!found) dropAsked(n[1])
-      if (copyOf(n[2]) && !reads(n[2], n[1])) env.set(n[1], n[2])
-    }
-    if (!found) {
-      if (op === 'global.set') asked.delete('@' + n[1])
-      else if (op === 'call_indirect' || op === 'call_ref' || LEAVES.has(op) || op === 'call' && moves(n[1])) asked.clear()
-      else if (op === 'call' && asked.size) for (const root of [...asked.keys()]) if (root[0] === '@' && fx.sets(n[1], root.slice(1))) asked.delete(root)
-    }
-    if (!found && active.length && op === 'call' && moves(n[1])) {
-      const t = fx.results(n[1]) ?? []
-      const sets = active.map(g => ['local.set', g.r, resolve(g.root)])
-      for (const s of sets) resets.add(s)
-      const w = t.length === 0 ? ['block', n, ...sets]
-        : ['block', ['result', t[0]], ['local.set', temp(t[0]), n], ...sets, ['local.get', temp(t[0])]]
-      parent[i] = w
-      wrappers.push([parent, w, n])
-    }
-    return 0
-  }
-  const visitList = (n, from, env, active, found) => {
-    for (let j = from; j < n.length; j++) j += visit(n, j, env, active, found)
-  }
-  // The copies standing at the branches to each label the walk has met, met into one (a
-  // label → what every such branch holds). Past a block stand the copies of its every
-  // arrival, the copy a loop's specialized copy takes of a receiver before it among them,
-  // so the copy written back where the copy leaves to its label is the receiver's own box
-  // (optimize/specialize.js, a loop's copy and its exits). Where a handler or a branch
-  // by depth may arrive at a label unseen, a block's writes all go past it, as before.
-  const exits = new Map()
-  let meets = true
-  walkAst(fn, { enter: c => {
-    if (!meets) return false
-    if (HANDLERS.has(c[0]) || c[0] === 'rethrow' || typeof c[0] === 'string' && c[0].startsWith('br') && !BRANCHES.has(c[0])) meets = false
-    else if (BRANCHES.has(c[0])) for (let j = 1; j < c.length; j++) if (!isArr(c[j]) && !(typeof c[j] === 'string' && c[j][0] === '$')) meets = false
+const hops = (fn, start, fx, holds) => {
+  // The names a receiver's may come through (`seen`): what each hop reads, and what those copy. `copied`: those a whole
+  // copy or a hand-back writes, which a loop may leave holding what it found there.
+  const seen = new Set(), copied = new Set(), todo = [], values = new Map()
+  const reads = (e) => walkAst(e, { enter: (c) => { if (isGet(c) && !seen.has(nameOf(c))) { seen.add(nameOf(c)); todo.push(nameOf(c)) } } })
+  for (let i = start; i < fn.length; i++) walkAst(fn[i], { enter: (n) => {
+    if (isSet(n)) { const l = values.get(nameOf(n)); if (l) l.push(n[2]); else values.set(nameOf(n), [n[2]]); return }
+    const h = hopAt(n)
+    if (h) { reads(h.raw); if (h.at) reads(h.at) }
   } })
-  // The hops answered on every path to here: receiver → the local holding the answer.
-  let asked = new Map()
-  const answers = new Map()
-  const held = (root) => answers.get(root) ?? answers.set(root, fresh('i32')).get(root)
-  const dropAsked = (name) => { for (const [root, r] of [...asked]) if (root === name || r === name) asked.delete(root) }
-  // What a node leaves asked: nothing past a call in it that may move a block,
-  // the rest but for the receivers it writes.
-  const stillAsked = (node) => {
-    let moved = false
-    const w = new Set(written(node)), out = new Map()
-    walkAst(node, { enter: c => {
-      if (moved) return false
-      if (c[0] === 'call_indirect' || c[0] === 'call_ref' || LEAVES.has(c[0]) || c[0] === 'call' && moves(c[1])) moved = true
-      else if (c[0] === 'global.set') w.add('@' + c[1])
-      else if (c[0] === 'call' && [...asked.keys()].some(root => root[0] === '@' && fx.sets(c[1], root.slice(1)))) moved = true
-    } })
-    if (!moved) for (const [root, r] of asked) if (!w.has(root) && !w.has(r)) out.set(root, r)
-    return out
+  if (!seen.size) return null
+  while (todo.length) {
+    const name = todo.pop()
+    for (const value of values.get(name) ?? []) { const s = source(value); if (s && linear(s)) { reads(s); if (isGet(s)) copied.add(name) } }
   }
-  const resets = new Set(), wrappers = []
-  // The hand-backs first, each by the copies standing where it is written: a walk with every
-  // write a write but those the walks before it found, until one finds none (a copy carried
-  // across an inner loop that hands it back stands only once that loop's hand-back is known).
-  // The last walk found none, so what it kept of each loop's rebindings is what the hoist reads.
-  let proving = false
-  walkAst(fn, { enter: c => { if (proving) return false; if (c[0] === 'call' && HANDS_BACK.has(c[1])) proving = true } })
-  for (let known = -1; proving && handed.size !== known;) { known = handed.size; reboundOf.clear(); exits.clear(); visitList(fn, start, new Map(), [], new Set()) }
-  proving = false
-  exits.clear()
-  visitList(fn, start, new Map(), [], null)
-  if (!locals.length) return
-  // A re-resolve no read of its local follows (the arm a loop breaks out of
-  // after its splits) goes; a call left with none is the call again.
-  const track = new Set(locals.map(l => l[1]))
-  const dead = deadResets(fn, start, track, resets)
-  for (const [parent, w, call] of wrappers) {
-    const keep = w.filter(c => !dead.has(c))
-    if (keep.length === w.length) continue
-    const left = keep.some(c => resets.has(c))
-    const at = parent.indexOf(w)
-    if (at < 0) continue
-    parent[at] = left ? keep : call
-  }
-  fn.splice(start, 0, ...locals)
-}
+  const globals = [...seen].filter(name => name[0] === '@').map(name => name.slice(1))
 
-/**
- * The re-resolves (`resets`, sets of the `track` locals) after which no read
- * of their local comes before it is set again or the function ends: a
- * backward liveness over the structured code for those locals alone
- * (optimize/loop-compact.js liveIn, the general one). A branch carries what
- * is live at its target, a loop its own live-in as a fixed point; an
- * unconditional branch, a return and a trap end what follows them.
- */
-function deadResets(fn, start, track, resets) {
-  const dead = new Set()
-  const EMPTY = new Set()
-  const add = (a, b) => { let out = null; for (const x of b) if (!a.has(x)) (out ??= new Set(a)).add(x); return out ?? a }
-  const label = (labels, name) => labels.get(name) ?? EMPTY
-  const liveIn = (n, out, labels) => {
-    if (!isArr(n)) return out
-    const op = n[0]
-    if (op === 'local.get') {
-      if (!track.has(n[1]) || out.has(n[1])) return out
-      const live = new Set(out)
-      live.add(n[1])
-      return live
-    }
-    if (op === 'local.set' || op === 'local.tee') {
-      let live = out
-      if (track.has(n[1])) {
-        if (resets.has(n)) { if (out.has(n[1])) dead.delete(n); else dead.add(n) }
-        if (out.has(n[1])) { live = new Set(out); live.delete(n[1]) }
-      }
-      return liveIn(n[2], live, labels)
-    }
-    if (op === 'br' || op === 'br_if' || op === 'br_table') {
-      let live = op === 'br_if' ? out : EMPTY
-      for (let i = 1; i < n.length; i++) if (typeof n[i] === 'string') live = add(live, label(labels, n[i]))
-      for (let i = n.length - 1; i >= 1; i--) if (isArr(n[i])) live = liveIn(n[i], live, labels)
-      return live
-    }
-    if (op === 'return' || op === 'unreachable' || op === 'throw' || op === 'throw_ref' || op === 'return_call' || op === 'return_call_indirect' || op === 'return_call_ref')
-      return seq(n, EMPTY, labels)
-    if (op === 'block') return seq(n, out, typeof n[1] === 'string' ? new Map(labels).set(n[1], out) : labels)
-    if (op === 'loop') {
-      if (typeof n[1] !== 'string') return seq(n, out, labels)
-      let live = out
-      for (;;) {
-        const next = seq(n, out, new Map(labels).set(n[1], live))
-        let grew = false
-        for (const x of next) if (!live.has(x)) { grew = true; break }
-        if (!grew) return next
-        live = add(live, next)
-      }
-    }
-    if (op === 'if') {
-      const inner = typeof n[1] === 'string' ? new Map(labels).set(n[1], out) : labels
-      let arms = null, other = false
-      for (let i = n.length - 1; i >= 1; i--) {
-        const c = n[i]
-        if (!isArr(c) || (c[0] !== 'then' && c[0] !== 'else')) continue
-        if (c[0] === 'else') other = true
-        arms = add(arms ?? EMPTY, seq(c, out, inner))
-      }
-      let live = arms ? (other ? arms : add(arms, out)) : out
-      for (let i = n.length - 1; i >= 1; i--) {
-        const c = n[i]
-        if (isArr(c) && c[0] !== 'then' && c[0] !== 'else' && c[0] !== 'result' && c[0] !== 'param') live = liveIn(c, live, labels)
-      }
-      return live
-    }
-    return seq(n, out, labels)
+  // ---- what each of `seen` holds: the sum its value reads as, `first(name)` where nothing wrote it yet ----
+  let env = new Map(), count = 0
+  const atom = (key) => ({ k: 0, terms: new Map([[key, { scale: 1, node: null }]]) })
+  const first = (name) => name[0] === '@' ? 'g:' + name.slice(1) : 'l:' + name
+  const on = (way, name) => way.get(name) ?? atom(first(name))
+  const look = (n) => { const sum = env.get(nameOf(n)); return sum && { sum } }
+  const fresh = (name) => { env.set(name, atom(`${first(name)}@${++count}`)) }
+  const write = (name, value) => {
+    if (!seen.has(name)) return
+    const s = value && source(value), sum = s && linear(s, look)
+    if (sum) env.set(name, sum); else fresh(name)
   }
-  const seq = (n, out, labels) => {
-    let live = out
-    for (let i = n.length - 1; i >= 1; i--) if (isArr(n[i]) && n[i][0] !== 'result' && n[i][0] !== 'param') live = liveIn(n[i], live, labels)
-    return live
+  // the one value a sum is, `k` bytes on, a box and its pointer one; or null
+  const one = (sum, k = 0) => {
+    if (!sum || sum.k !== k || sum.terms.size !== 1) return null
+    const [[key, { scale }]] = sum.terms
+    return scale !== 1 ? null : key.startsWith('p:') || key.startsWith('q:') ? key.slice(2) : key
   }
-  let live = EMPTY
-  for (let i = fn.length - 1; i >= start; i--) live = liveIn(fn[i], live, new Map())
-  return dead
+  const same = (a, b) => a === b || keyOf(a) === keyOf(b)
+  // where several ways come together
+  const meet = (ways) => {
+    env = ways[0]
+    for (const name of seen) { const sum = on(env, name); if (ways.some(w => w !== env && !same(on(w, name), sum))) fresh(name) }
+  }
+  // (a global as a call that may write it returns)
+  const called = (callee) => { for (const g of globals) if (typeof callee !== 'string' || fx.sets(callee, g)) fresh('@' + g) }
+
+  // ---- the runs open here: a receiver → { name, firsts: the hops that asked, later: those that read the answer } ----
+  let open = new Map(), moved = 0, sites = [], runs = []
+  const run = (name, firsts) => { const r = { name, firsts, later: [] }; runs.push(r); open.set(name, r); return r }
+  const moves = () => { moved++; open = new Map() }
+
+  // ---- the loops and labels around ----
+  let loops = [], top = null
+  // a label → the loop it heads; what each branch to its block's end held; null where one is not seen
+  const labels = new Map(), blocks = [], nests = new WeakMap()
+  const unseen = () => { for (const l of blocks) labels.set(l, null) }
+  const keepsHops = () => { for (let l = top; l; l = l.up) l.holds = false }
+  // A loop takes each local it copies to for one it leaves as it was (`kept`, what that held ahead of it), asked at each
+  // round's end and as each cold call returns. One that fails is the loop's own, and the function is walked again.
+  const rebound = new Map()
+  let failed = false
+  const check = (l) => { for (const [name, sum] of l.kept) if (!same(on(env, name), sum)) {
+    failed = true
+    l.kept.delete(name)
+    rebound.set(l.node, (rebound.get(l.node) ?? new Set()).add(name))
+  } }
+
+  return {
+    site: (n, parent, idx, shared) => {
+      const h = shared ? null : hopAt(n), name = h && one(linear(h.raw, look))
+      if (!name || h.at && one(linear(h.at, look), -4) !== name) return false
+      const s = { at: sites.length, parent, idx, name, local: localOf(h.raw), into: h.into, call: h.call, run: open.get(name), from: null }
+      sites.push(s)
+      if (s.run) s.run.later.push(s); else s.run = run(name, [s])
+      if (h.into) write(h.into, null)
+      return true
+    },
+    wrote: (n, shared) => write(n[1], shared ? null : n[2]),
+    op: (n, parent, idx, shared) => {
+      const op = n[0]
+      if (op === 'global.set') write(nameOf(n), shared ? null : n[2])
+      else if (op === 'call' || op === 'call_indirect' || op === 'call_ref') {
+        const callee = op === 'call' ? n[1] : null
+        called(callee)
+        if (callee && !fx.header(callee)) return
+        if (!callee || shared || !COLD.has(callee) || (fx.results(callee)?.length ?? 2) > 1) keepsHops()
+        else if (top) { top.calls.push({ parent, idx, node: n, sets: [] }); for (let l = top; l; l = l.up) check(l) }
+        moves()
+      } else if (op === 'br' || op === 'br_if' || op === 'br_table') for (let i = 1; i < n.length && !isArr(n[i]); i++) {
+        const to = labels.get(n[i])
+        if (isArr(to)) to.push(new Map(env)); else if (to) check(to)
+      }
+    },
+    // an `if`: each arm from what stood ahead of it, then what both leave
+    save: () => ({ env, open }),
+    arm: (b) => { env = new Map(b.env); open = new Map(b.open) },
+    meet: (a, b) => {
+      if (!a || !b) { ({ env, open } = a ?? b ?? { env, open }); return }
+      meet([a.env, b.env])
+      open = new Map()
+      for (const [name, r] of a.open) { const q = b.open.get(name); if (q === r) open.set(name, r); else if (q) run(name, [...r.firsts, ...q.firsts]) }
+    },
+    guard: () => null, choice: () => {}, at: () => null,
+    open: (n) => {
+      if (typeof n[1] !== 'string') return null
+      const b = { label: n[1], outer: labels.get(n[1]), open: new Map(open), moved }
+      labels.set(b.label, [])
+      blocks.push(b.label)
+      return b
+    },
+    shut: (b) => { blocks.pop(); labels.set(b.label, b.outer) },
+    head: (n, changed, parent) => {
+      // (`own`: what it writes; `calls`: its cold ones; `held`: a receiver → its local and the one its answer takes; its sites)
+      const l = { node: n, parent, up: top, label: typeof n[1] === 'string' ? n[1] : null, outer: null, holds: LISTS.has(parent[0]),
+        kept: new Map(), own: new Set(), calls: [], held: new Map(), first: sites.length, last: 0 }
+      const names = new Set(changed)
+      for (const g of globals) walkAst(n, { enter: (c) => { if (c[0] === 'global.set' ? c[1] === g : c[0] === 'call' ? fx.sets(c[1], g) : c[0] === 'call_indirect' || c[0] === 'call_ref') names.add('@' + g) } })
+      for (const name of names) if (seen.has(name)) {
+        if (copied.has(name) && !rebound.get(n)?.has(name)) l.kept.set(name, on(env, name)); else { l.own.add(name); fresh(name) }
+      }
+      if (l.label) { l.outer = labels.get(l.label); labels.set(l.label, l) }
+      if (loopWrites(n, fx, nests).header) open = new Map()
+      loops.push(l)
+      top = l
+    },
+    // past a loop, a block a branch leaves (`b`), a handler, an `if` one leaves
+    clear: (changed, b, n, falls) => {
+      if (n[0] === 'loop') {
+        const l = top
+        top = l.up
+        if (l.label) labels.set(l.label, l.outer)
+        l.last = sites.length
+        // the receivers it asks that a local holds as it opens and throughout: the one the name is of, or the site's own
+        if (l.holds && (holds || !l.calls.length)) for (const { name, local, call } of sites.slice(l.first)) if (!l.held.has(name)) {
+          const v = name.lastIndexOf('@'), of = name.startsWith('l:') ? name.slice(2, v < 0 ? name.length : v) : null
+          const root = [of, local].find(x => x && !l.own.has(x) && one(l.kept.get(x) ?? on(env, x)) === name)
+          if (root) l.held.set(name, { root, call, answer: null })
+        }
+        if (top) top.calls.push(...l.calls)
+        return
+      }
+      const ways = b && labels.get(b.label)
+      if (b) { blocks.pop(); labels.set(b.label, b.outer) }
+      if (ways) {
+        if (falls) ways.push(env)
+        if (ways.length) meet(ways)
+        open = moved === b.moved ? b.open : new Map()
+        return
+      }
+      if (!b && n[0] !== 'if') { keepsHops(); unseen() }
+      for (const name of changed) write(name, null)
+      called(null)
+      moves()
+    },
+    again: () => {
+      if (!failed) return false
+      failed = false
+      env = new Map(); open = new Map(); moved = 0; sites = []; runs = []; loops = []
+      return true
+    },
+    end: () => {
+      const types = new Map(), locals = []
+      for (let i = 2; i < start; i++) if (isArr(fn[i]) && (fn[i][0] === 'param' || fn[i][0] === 'local')) types.set(fn[i][1], fn[i][2])
+      let id = nextLocalId(fn, 'fh')
+      const local = (type) => { const name = `$__fh${id++}`; locals.push(['local', name, type]); return name }
+      const box = (root) => types.get(root) === 'f64' ? ['i64.reinterpret_f64', ['local.get', root]] : ['local.get', root]
+      const raw = (root) => types.get(root) === 'i32' ? ['local.get', root] : ['i32.wrap_i64', box(root)]
+      const chase = (root) => ['call', FWD, raw(root)]
+      // Ahead of a loop, entered as often as the code around it runs: the forward word in line (layout.js
+      // followForwardingWat), the chase called only where the block moved, and the guards where the receiver may hold no
+      // array there. (A scan that stops within a few elements, entered once a pass of the loop around it, pays the set
+      // each pass: bench/quicksort's partition ran in 0.985 of its time on an M4 without the guards.)
+      const ahead = ({ root, call }) => {
+        if (call) return types.get(root) === 'i32' ? chase(root) : ['call', '$__ptr_offset', box(root)]
+        const hop = ['if', ['result', 'i32'], ['i32.eq', capWord(raw(root)), ['i32.const', -1]], ['then', chase(root)], ['else', raw(root)]]
+        return fn.presentArrays?.has(root) ? hop : ['if', ['result', 'i32'],
+          ['i32.and', ['i32.ge_u', raw(root), ['i32.const', 8]], ['i64.le_u', ['i64.extend_i32_u', raw(root)], ['global.get', '$__heap_end64']]],
+          ['then', hop], ['else', raw(root)]]
+      }
+      const read = (s, answer) => { s.from = answer; s.parent[s.idx] = s.into ? ['local.tee', s.into, ['local.get', answer]] : ['local.get', answer] }
+
+      // the loops, outermost first: each hop of a receiver it holds, but for those that read one ahead of it
+      for (const l of loops) for (let i = l.first; l.held.size && i < l.last; i++) {
+        const s = sites[i], h = s.from ? null : l.held.get(s.name)
+        if (h && !s.run.firsts.every(f => !f.from && (f.at < l.first || f.at >= l.last))) read(s, h.answer ??= local('i32'))
+      }
+      // the runs: the first hop's answer in the receiver's local, where a later hop reads it
+      const answers = new Map(), teed = new Set()
+      for (const { name, firsts, later } of runs) {
+        const left = later.filter(s => !s.from)
+        if (!left.length) continue
+        if (!answers.has(name)) answers.set(name, local('i32'))
+        const answer = answers.get(name)
+        for (const s of firsts) if (!teed.has(s)) { teed.add(s); s.parent[s.idx] = ['local.tee', answer, s.parent[s.idx]] }
+        for (const s of left) read(s, answer)
+      }
+      // the loops' answers: again after each cold call, its own results over the sets, then ahead of the loop
+      const cold = new Set(), results = new Map()
+      for (const l of loops) for (const { root, answer } of l.held.values()) if (answer) for (const c of l.calls) { cold.add(c); c.sets.push(['local.set', answer, chase(root)]) }
+      for (const { parent, idx, node, sets } of cold) {
+        const [type] = fx.results(node[1]) ?? []
+        if (type && !results.has(type)) results.set(type, local(type))
+        parent[idx] = type ? ['block', ['result', type], ['local.set', results.get(type), node], ...sets, ['local.get', results.get(type)]] : ['block', node, ...sets]
+      }
+      for (const l of loops) for (const h of l.held.values()) if (h.answer) l.parent.splice(l.parent.indexOf(l.node), 0, ['local.set', h.answer, ahead(h)])
+      if (!locals.length) return false
+      fn.splice(start, 0, ...locals)
+      return true
+    },
+  }
 }

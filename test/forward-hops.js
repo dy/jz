@@ -10,6 +10,9 @@ import { is, ok } from 'tst/assert.js'
 import { levels, onKernel } from './_matrix.js'
 import parseWat from 'watr/parse'
 import { funcWat, oracle, wat, jz } from './util.js'
+import { program, held, answers } from './_hop-programs.js'
+import { hoistForwardHops } from '../src/optimize/forward-hops.js'
+import { solveEffects } from '../src/optimize/effects.js'
 
 const agrees = (src, label, args = []) => {
   const want = oracle(src).f(...args)
@@ -312,4 +315,49 @@ test('forward hops: an array never missing is asked bare ahead of its loop, in e
   ok(sets.length >= 4, `the scans' hops are asked ahead of them (${sets.length})`)
   for (const s of sets) is(find(s, m => m[0] === 'global.get' && m[1] === '$__heap_end64').length, 0, `${s[1]} asks bare`)
   for (const l of find(body, n => n[0] === 'loop' && find(n, m => m[0] === 'loop').length === 1)) is(find(l, isHop).length, 0, `no hop inside ${l[1]}`)
+})
+
+// The size tier follows the forward word by a call (`__ptr_offset`): a loop that moves no block calls it
+// once, ahead of the loop, where the loop-invariant hoist is off (bench/closures ran twice the operators).
+test('forward hops: at the size tier a loop that moves no block asks ahead of it', () => {
+  const src = `const total = (xs, n) => { let s = 0; for (let k = 0; k < n; k++) for (let i = 0; i < xs.length; i++) s = (s * 3 + xs[i]) % 9973; return s }
+    const lists = [[], [1]]
+    export let f = (n) => { for (let i = 0; i < n; i++) lists[0].push(i); return total(lists[0], n) + ':' + total(lists[1], n) }`
+  agrees(src, 'two arrays summed', [30])
+  if (onKernel()) return  // kernel WAT shape differs; the in-process leg owns shape checks
+  const body = funcWat(wat(src, { optimize: 'size' }), 'total'), loop = body.indexOf('(loop')
+  ok(loop > 0, 'the function keeps its loops')
+  is(body.slice(0, loop).split('call $__ptr_offset').length - 1, 1, 'one call ahead of them')
+  ok(!body.slice(loop).includes('call $__ptr_offset'), 'and none inside')
+})
+
+// The pass alone, on functions of the shapes it has to tell apart: each answers as it did, run as wasm.
+const read = (x) => `(local.set $s (f64.add (f64.mul (local.get $s) (f64.const 3)) (f64.load offset=8 (call $__ptr_offset (i64.reinterpret_f64 ${x})))))`
+const A = '(local.get $a)', B = '(local.get $b)', G = '(global.get $g)', odd = '(i32.and (local.get $n) (i32.const 1))'
+const twice = (body) => `(local.set $i (i32.const 2)) (loop $l ${body} (br_if $l (local.tee $i (i32.sub (local.get $i) (i32.const 1)))))`
+const SHAPES = {
+  'asked in a block past a branch out of it, and again after': `(block $x (br_if $x ${odd}) ${read(A)}) ${read(A)}`,
+  'rebound on the way a branch skips': `${read(A)} ${read(B)} (block $x (br_if $x ${odd}) (local.set $a ${B})) ${read(A)} ${read(B)}`,
+  'rebound ahead of the branch alone': `${read(A)} ${read(B)} (block $x (local.set $t ${A}) (local.set $a ${B}) (br_if $x ${odd}) (local.set $a (local.get $t))) ${read(A)}`,
+  'another array over a move, its own again by the round\'s end': twice(`${read(A)} (local.set $t ${A}) (local.set $a ${B}) (call $__arr_grow_known (i64.reinterpret_f64 ${A})) ${read(A)} (local.set $a (local.get $t))`),
+  'a global a call in the loop rebinds': `${read(G)} ${twice(`${read(G)} (call $rebind (i64.reinterpret_f64 ${B}))`)}`,
+  'a global a call rebinds': `(global.set $g ${A}) ${read(A)} ${read(G)} (call $rebind (i64.reinterpret_f64 ${B})) ${read(G)}`,
+  'handed back by a store whose key rebound it': `(local.set $a (call $__arr_set_idx_ptr (i64.reinterpret_f64 ${A}) (block (result i32) (local.set $a ${B}) (i32.const 2)) (f64.const 5))) ${read(A)} ${read(B)}`,
+  'a handler in the loop, past a call that moved the block and threw': twice(`${read(A)} (block $x (try_table (catch_all $x) (drop (call $__arr_prop (i64.reinterpret_f64 ${A}) (local.get $n))))) ${read(A)}`),
+  'rebound on the way to a handler': `(local.set $c ${A}) (block $x (br_if $x (i32.and (local.get $n) (i32.const 2)))
+    (try_table (catch_all $x) (local.set $a ${B}) (call $throws (local.get $n))) (return (local.get $s))) ${read('(local.get $c)')} ${read(A)}`,
+}
+const same = (src, label) => {
+  const want = answers(parseWat(src))
+  for (const holds of [true, false]) {
+    const ast = parseWat(src), fns = ast.filter(n => Array.isArray(n) && n[0] === 'func')
+    hoistForwardHops(fns.find(f => f[1] === '$f'), solveEffects(fns), holds)
+    is(answers(ast), want, `${label}${holds ? '' : ', as the size tier asks'}`)
+  }
+}
+test('forward hops: a name stands for its array alone, whatever way the code came', () => {
+  for (const [label, body] of Object.entries(SHAPES)) same(held(body, ['$i']), label)
+})
+test('forward hops: generated functions answer as they did', () => {
+  for (let seed = 1; seed <= 150; seed++) same(program(seed), `seed ${seed}`)
 })

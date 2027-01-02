@@ -104,8 +104,6 @@ export const PASSES = [
     first: true, after: [['holdWordNumbers', 'by the marks, first']], why: 'before every pass that reads locals: a cell no closure took is one of them' }),
   P('nanCanon', 'func', 'kind', 'nanCanon', { why: 'before the lifts read the sums: a canon only arithmetic reads is its value' }),
   P('hoistPtrType', 'func', 'runtime', 'hoistPtrType', { why: 'its locals the fused walk sees in their final form' }),
-  P('hoistInvariantPtrOffset', 'func', 'runtime', 'hoistInvariantPtrOffset', { takes: 'effects' }),
-  P('hoistPtrOffset', 'func', 'runtime', 'hoistInvariantPtrOffset', { after: [['hoistInvariantPtrOffset', 'the loop-invariant offsets first']], takes: 'effects' }),
   P('narrowLoopBound', 'func', 'wat', 'narrowLoopBound', { why: 'the snapped i32 bound is a hoistable subtree for the LICM after it', drops: 'irange' }),
   P('hoistInvariantLoop', 'func', 'heap', 'hoistInvariantLoop', {
     after: [['narrowLoopBound', 'the snapped bound is a hard-op subtree an outer loop lifts']],
@@ -121,7 +119,7 @@ export const PASSES = [
     after: [['hoistAddrBase', 'the cell loads it stages'], ['fusedRewrite', 'idempotent, at the second maturity point']],
     takes: 'freshTypedGlobals presentTypedGlobals typedGlobalBytes viewGlobals effects', reads: 'boundsOwner mem' }),
   P('forwardStores', 'func', 'heap', 'forwardStores', {
-    after: [['hoistAddrBase', 'after the address hoists: a chained kernel\'s out-parameter results stay in the locals that staged them'], ['hoistPtrOffset', 'the same']],
+    after: [['hoistAddrBase', 'after the address hoists: a chained kernel\'s out-parameter results stay in the locals that staged them']],
     takes: 'effects', reads: 'mem', drops: 'irange presentNumRead' }),
   P('sinkStores', 'func', 'heap', '+sinkStores', { after: [['forwardStores', 'on what forwarding left']], takes: 'effects', reads: 'mem' }),
   P('earlyStores', 'func', 'heap', '+earlyStores', { after: [['forwardStores', 'on the stores forwarding kept']], takes: 'effects' }),
@@ -189,7 +187,7 @@ export const PASSES = [
   P('loopCompacts', 'module', 'heap', '', {
     after: [['quietCopies', 'no compaction around a quiet copy']],
     takes: 'compactLoopLabels shared memoryMax globals quietLoops compactSlack', why: 'the write closure counts its kernels as written before it goes in' }),
-  P('forwardHops', 'module', 'heap', 'hoistForwardHops', { after: [['loopCompacts', 'a compacted loop is re-entered past the set before it']], takes: 'globalTypes', makes: 'effects' }),
+  P('forwardHops', 'module', 'heap', 'hoistForwardHops', { after: [['loopCompacts', 'a compacted loop is re-entered past the set before it']], makes: 'effects' }),
   P('hoistGlobalConstLoads', 'module', 'layout', 'hoistGlobalConstLoads|maskedSuffixGuard', { takes: 'typedGlobalBytes', makes: 'effects masked' }),
   P('hoistStableGlobalConstLoads', 'globalLoads', 'heap', 'hoistGlobalConstLoads', { takes: 'effects typedGlobalBytes freshTypedGlobals' }),
   P('guardMaskedVectorSuffix', 'globalLoads', 'layout', 'maskedSuffixGuard', { takes: 'masked effects typedGlobalBytes' }),

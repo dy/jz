@@ -27,7 +27,6 @@ export const PASS_NAMES = [
   'devirtDynProps',           // megamorphic prop-read devirt markers (dvProp/dvObject)
   'speculateSchemaBranches',  // one schema guard around multi-field tagged-union branch bodies (speed-for-size)
   'hoistPtrType',
-  'hoistInvariantPtrOffset',
   'hoistInvariantLoop',       // unified LICM (subsumes the former ToInt32/PtrOffsetLoop/CellLoads hoists)
   'narrowLoopBound',          // f64 loop bound → hoisted i32 (unblocks the lane-vectorizer)
   'wideAccumulator',          // f64 integer accumulator carried as i64 under a runtime magnitude guard (versioned loop)
@@ -114,7 +113,8 @@ export const PASS_NAMES = [
   'treeshake',
   'refreshGrown',             // after a call that may grow an array, the caller's binding of it takes the new block (compile/emit/call.js), off at the size tier
   'copySmallStates',          // a small state of a generator's or an async function's machine several jumps reach runs where each stands, a copy per jump (jzify/generators.js), speed-only
-  'hoistForwardHops',         // a receiver a loop never rebinds asks whether its block moved before the loop and after each call that may move one (optimize/forward-hops.js), off at the size tier
+  'hoistForwardHops',         // a receiver asks whether its block moved once between calls that may move one (optimize/forward-hops.js)
+  'holdForwardHops',          // one a loop never rebinds asks before it and again after each of the runtime's calls in it that may move a block, off at the size tier
   'truncChoice',              // a choice of a float's ceiling below zero and its floor above is its truncation (optimize/trunc-choice.js)
   'constBases',               // a local written once with an address ahead of its reads: its accesses take the address as their memarg offset (optimize/const-bases.js)
   'selectArms',               // a choice whose arms compute one tree: the tree over a select of the leaves they differ in (optimize/select-arms.js)

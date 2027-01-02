@@ -45,17 +45,20 @@
  * the loop goes to a block's end, which keeps nothing a branch reaches.
  *
  * The uses, each a kind of value asked by a step of the table where its pass stood: TAG
- * (`hoistPtrType`), OFFSET (`hoistPtrOffset`), SUBSCRIPT (`hoistAddrBase`), STORED
- * (`forwardStores`), LOAD_AT (`reuseLoads`), CONSTANT (`propagateConstants`), SETTLED
- * (`settledTests`), and in one walk after watr CHECKED and SETTLED (`forwardChecked`)
- * (optimize/pass-table.js; no record keyed by a step's name, its header says why).
+ * (`hoistPtrType`), SUBSCRIPT (`hoistAddrBase`), STORED (`forwardStores`), LOAD_AT
+ * (`reuseLoads`), CONSTANT (`propagateConstants`), SETTLED (`settledTests`), and in one walk
+ * after watr CHECKED and SETTLED (`forwardChecked`) (optimize/pass-table.js; no record keyed
+ * by a step's name, its header says why). A kind may bring a state of its own (`state`), told
+ * what the walk's memory is told, and ask for the walk again (`again`) where it took for
+ * settled at a loop's head what a round changed: a receiver's forward hop (`forwardHops`,
+ * optimize/forward-hops.js).
  *
  * @module optimize/numbering
  */
 import { findBodyStart, nextLocalId, buildRefcount, leavesTo, leftLabels, localsWritten, carry, cloneIR } from '../ir.js'
 import { NO_MODULE } from './effects.js'
 import { constText, walkAst } from '../ast.js'
-import { HEADER_STORE_FREE, addressOf, evaluated, keyOf, linear, memop, mayAlias, wordOf, wordsOf } from './address.js'
+import { addressOf, evaluated, keyOf, linear, memop, mayAlias, wordOf, wordsOf } from './address.js'
 import { COMPARES, facts as factsOf } from './settled-tests.js'
 import { accessOf, localGetCounts } from './vectorize/access.js'
 import { normalizeTransparentBlocks } from './vectorize/scaffold.js'
@@ -63,9 +66,6 @@ import { normalizeTransparentBlocks } from './vectorize/scaffold.js'
 const isArr = Array.isArray
 const get = (n) => isArr(n) && n[0] === 'local.get' && typeof n[1] === 'string'
 const STORE = /^(i32|i64|f32|f64|v128)\.store(8|16|32)?$/
-// what may move a block: a store of a header word (a payload store never writes one), a bulk
-// memory operation, an indirect or tail call
-const MOVES = /^(?:[if](?:32|64)\.(?:store|atomic)|v128\.store|memory\.(?:grow|copy|fill|init)|call_indirect|call_ref|return_call)/
 const LEAVE = new Set(['unreachable', 'return', 'return_call', 'return_call_indirect', 'return_call_ref', 'throw', 'rethrow'])
 // (a block a branch or a handler's catch clause inside leaves, src/ir/control.js, completes)
 const never = (n) => isArr(n) && (LEAVE.has(n[0]) || n[0] === 'drop' && n.length === 2 && never(n[1]) ||
@@ -102,10 +102,12 @@ const GATHERED = { gathered: true }
 // the tag bits of a box, which never change for a given box, named by the local that holds the box
 // and not the one it copies: a tag shared through a copy took three.js's animation case a tenth
 // slower, in its microtask drain, the one change there a copy watr then dropped
-export const TAG = { prefix: 'pt', type: () => 'i32', site: (n) => boxCall(n, '$__ptr_type', own) }
-const own = (name) => name
-// an array's live storage through its forward word, which moves where a block may (`MOVES`, a call `fx.header`)
-export const OFFSET = { prefix: 'po', type: () => 'i32', site: (n, root) => { const s = boxCall(n, '$__ptr_offset', root); if (s) s.moves = true; return s } }
+export const TAG = { prefix: 'pt', type: () => 'i32', site: tagCall }
+function tagCall(n) {
+  if (n[0] !== 'call' || n[1] !== '$__ptr_type' || n.length !== 3) return null
+  const a = n[2], x = isArr(a) && a[0] === 'i64.reinterpret_f64' && a.length === 2 ? a[1] : a
+  return get(x) ? { key: x[1], deps: [x[1]] } : null
+}
 export const SUBSCRIPT = { prefix: 'ab', type: () => 'i32', consts: true, site: subscriptSite }
 // the bytes a load read, while nothing may have written them since: a slot of the walk's memory (below)
 export const LOAD_AT = { prefix: 'rl', type: (n) => n[0].slice(0, 3), site: () => null, loads: true }
@@ -137,15 +139,9 @@ const CONST = new Set(['i32.const', 'i64.const', 'f32.const', 'f64.const'])
 const isConst = (n) => isArr(n) && n.length === 2 && CONST.has(n[0])
 // (one constant at two writes: -0 is not 0, and a NaN, whose payload `===` does not see, is none)
 const sameConst = (a, b) => a === b || a[0] === b[0] && a[1] === b[1] && Object.is(a[1], b[1])
-// (a call of a helper on a box a local holds: named by the local, a copy as the local it copies)
-const boxCall = (n, callee, root) => {
-  if (n[0] !== 'call' || n[1] !== callee || n.length !== 3) return null
-  const a = n[2], x = isArr(a) && a[0] === 'i64.reinterpret_f64' && a.length === 2 ? a[1] : a
-  return get(x) ? { key: root(x[1]), deps: [root(x[1])] } : null
-}
 const look = (root) => (x) => x[0] === 'local.get' && root(x[1]) !== x[1] ? 'l:' + root(x[1]) : undefined
 
-/** Number `fn`'s values of `kind` (TAG, OFFSET, SUBSCRIPT, LOAD_AT) and read each run of two sites or more from one local,
+/** Number `fn`'s values of `kind` (TAG, SUBSCRIPT, LOAD_AT) and read each run of two sites or more from one local,
  *  or (CONSTANT) read each local where it holds a constant as the constant, or (STORED) forward what stores left, or
  *  (CHECKED) what guarded arms left, or (SETTLED) take each settled test's way; `fx` the module's effects. */
 export function numberValues(fn, kind, fx = NO_MODULE) {
@@ -156,9 +152,10 @@ export function numberValues(fn, kind, fx = NO_MODULE) {
   // (a local → the constant it holds)
   let open = new Map(), alias = new Map(), held = kind.reads ? new Map() : null
   const root = (name) => alias.get(name) ?? name
-  const runs = new Map()   // key → its runs: [{ sites, deps, moves }] (LOAD_AT's the walk's memory keeps)
+  const runs = new Map()   // key → its runs: [{ sites, deps }] (LOAD_AT's the walk's memory keeps)
   // (STORED's memory normalizes the body first: the counts below are of what the walk sees)
-  const mem = kind.stores || kind.loads || kind.numbers ? memory(fn, bodyStart, fx, root, kind, kind.loads ? runs : null) : null
+  const mem = kind.state ? kind.state(bodyStart) : kind.stores || kind.loads || kind.numbers ? memory(fn, bodyStart, fx, root, kind, kind.loads ? runs : null) : null
+  if (kind.state && !mem) return false
   const facts = mem?.facts ?? null
   const refs = buildRefcount(fn)
   const consts = kind.consts ? constLocals(fn, bodyStart) : null
@@ -196,12 +193,13 @@ export function numberValues(fn, kind, fx = NO_MODULE) {
     if (s) {
       const r = open.get(s.key)
       if (r) { r.sites.push({ parent, idx }); return }
-      const run = { sites: [{ parent, idx, node: n }], deps: s.deps, moves: s.moves }
+      const run = { sites: [{ parent, idx, node: n }], deps: s.deps }
       open.set(s.key, run)
       if (!runs.has(s.key)) runs.set(s.key, [])
       runs.get(s.key).push(run)
       return
     }
+    if (kind.state && mem.site(n, parent, idx, shared)) return
     if (op === 'if') {
       let i = 1
       while (i < n.length && (!isArr(n[i]) || n[i][0] === 'result' || n[i][0] === 'param' || n[i][0] === 'type')) i++
@@ -234,7 +232,7 @@ export function numberValues(fn, kind, fx = NO_MODULE) {
       if (guard) mem.promote(guard)
       facts?.join(told[0], told[1])
       if (way) facts.end(way, !!(told[0] || told[1]))
-      if (leftTo(n)) { clear(); mem?.clear(writes(n)) }
+      if (leftTo(n)) { clear(); mem?.clear(writes(n), null, n) }
       else if (only == null) mem?.choice(n, ci)
       if (only != null) swap(parent, idx, mem.took(n, ci, only))
       return
@@ -245,7 +243,7 @@ export function numberValues(fn, kind, fx = NO_MODULE) {
       for (let i = 1; i < n.length; i++) walk(n[i], n, i)
       if (way) facts.end(way, !never(n[n.length - 1]))
       // (a branch to the block's end may come from before a run's first site)
-      if (leftTo(n)) { clear(); mem?.clear(writes(n), b) }
+      if (leftTo(n)) { clear(); mem?.clear(writes(n), b, n, !never(n[n.length - 1])) }
       else if (b) mem.shut(b)
       return
     }
@@ -254,7 +252,7 @@ export function numberValues(fn, kind, fx = NO_MODULE) {
       const kept = loop && held ? [...held].filter(e => !loop.writes.has(e[0])) : null
       const changed = mem && (loop ? loop.writes : writes(n))
       clear()
-      if (loop) mem?.head(n, changed); else mem?.clear(changed)
+      if (loop) mem?.head(n, changed, parent); else mem?.clear(changed, null, n)
       if (kept) held = new Map(kept)
       if (loop) loops.push(loop)
       // (what a round's tests say holds to its end and past it, the loop left there alone; a handler is reached from anywhere)
@@ -263,7 +261,7 @@ export function numberValues(fn, kind, fx = NO_MODULE) {
       for (let i = 1; i < n.length; i++) { walk(n[i], n, i); if (from != null) facts.undo(from) }
       if (loop) loops.pop()
       const end = held
-      clear(); mem?.clear(changed)
+      clear(); mem?.clear(changed, null, n)
       if (loop && end) held = end
       return
     }
@@ -280,11 +278,10 @@ export function numberValues(fn, kind, fx = NO_MODULE) {
       return
     }
     if (typeof op !== 'string') return
-    if (mem) { const to = mem.op(n, parent, idx, shared, acc); if (to) swap(parent, idx, to); return }
-    if (op === 'call' ? fx.header(n[1]) : MOVES.test(op) && !HEADER_STORE_FREE.has(op)) for (const [k, r] of [...open]) if (r.moves) open.delete(k)
+    if (mem) { const to = mem.op(n, parent, idx, shared, acc); if (to) swap(parent, idx, to) }
   }
-  for (let i = bodyStart; i < fn.length; i++) walk(fn[i], fn, i)
-  if (kind.stores || kind.numbers) return mem.end() || did
+  do for (let i = bodyStart; i < fn.length; i++) walk(fn[i], fn, i); while (kind.state && mem.again())
+  if (kind.state || kind.stores || kind.numbers) return mem.end() || did
   if (held) return did
   // the runs of two sites or more, one local a name
   let id = null

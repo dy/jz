@@ -32,8 +32,8 @@ const numericStoreValue = value => ['select', cloneIR(value), ['f64.const', 'nan
  * per-iteration POLYMORPHIC store `(drop (if tag(buf)==ARRAY (then __arr_set_idx_ptr;
  * local.set $buf) (else f64.store __ptr_offset(buf)+i<<3)))` and a read
  * `__to_num(reinterpret(__typed_idx(reinterpret(buf), i)))` — re-decoding the NaN-box
- * base every iteration. The `local.set $buf` realloc reassign marks the param unsafe,
- * so hoistInvariantPtrOffset bails and the loop never vectorizes.
+ * base every iteration. The `local.set $buf` realloc reassign ends each answer as it is
+ * made (optimize/forward-hops.js), and the loop never vectorizes.
  *
  * Insert a ONCE-before-loop test "is buf a (non-BigInt) Float64Array?": yes → a fast
  * loop with the base hoisted to an i32 local, the read collapsed to `f64.load`, and the

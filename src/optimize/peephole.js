@@ -174,8 +174,8 @@ export function refoldMemargs(node) {
  *  scalar→SIMD loop lift to save a handful of call frames (caught by
  *  test/unswitch-typed-param.js). Running here — after unswitchTypedParamLoop
  *  and vectorizeLaneLocal have had their pick — inlines whatever calls remain,
- *  still the large majority of sites (hoistInvariantPtrOffset/hoistInvariantLoop
- *  already collapsed same-argument repeats to one call each, earlier in 'pre').
+ *  still the large majority of sites (hoistInvariantLoop has taken a loop's own
+ *  ahead of it, earlier in 'pre').
  *
  *  `off` must survive past the tag-test branch (it's the return value on BOTH
  *  the forwarding and non-forwarding arms), hence the i32 scratch + wrapping

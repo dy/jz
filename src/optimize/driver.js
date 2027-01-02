@@ -16,11 +16,11 @@ import { stripDeadCanons } from './nan-canon.js'
 import { sinkStores } from './sink-stores.js'
 import { earlyStores } from './early-stores.js'
 import { vectorizeLaneLocal } from './vectorize/index.js'
-import { numberValues, narrowByteLoads, TAG, OFFSET, SUBSCRIPT, LOAD_AT, CONSTANT, STORED, SETTLED } from './numbering.js'
+import { numberValues, narrowByteLoads, TAG, SUBSCRIPT, LOAD_AT, CONSTANT, STORED, SETTLED } from './numbering.js'
 import {
   boolConvertToSelect, inlinePtrOffsetFastPass, fusedRewrite, lowerToInt32Tails, refoldMemargs, foldLoadCasts, holdWordNumbers,
 } from './peephole.js'
-import { hoistInvariantPtrOffset, splitLoopPrivateScratch, hoistInvariantLoop, narrowLoopBound } from './licm.js'
+import { splitLoopPrivateScratch, hoistInvariantLoop, narrowLoopBound } from './licm.js'
 import { promoteGlobals, settledGlobal } from './globals.js'
 import { promoteCells } from './cells.js'
 import { keepLocations } from './keep-locations.js'
@@ -65,8 +65,6 @@ export const RUN = [
   ['promoteCells', (fn) => promoteCells(fn)],
   ['nanCanon', (fn) => stripDeadCanons(fn)],
   ['hoistPtrType', (fn) => numberValues(fn, TAG)],
-  ['hoistInvariantPtrOffset', (fn, cfg, facts) => hoistInvariantPtrOffset(fn, facts.effects)],
-  ['hoistPtrOffset', (fn, cfg, facts) => numberValues(fn, OFFSET, facts.effects)],
   ['narrowLoopBound', (fn) => narrowLoopBound(fn)],
   // Unified LICM (replaces hoistInvariantToInt32 / PtrOffsetLoop / CellLoads), at both maturity points (idempotent).
   ['hoistInvariantLoop', (fn, cfg, facts) => hoistInvariantLoop(fn, facts)],
@@ -177,7 +175,6 @@ export function optimizeFunc(fn, cfg, facts = {}) {
   // `local.get $__it_drain` class was pinned this way. Debug-only cost.
   if (DBG_INVARIANTS) { const bad = verifyFn(fn); if (bad) throw new Error(`[ir verify] fn ${fn[1]} invalid at optimizeFunc ENTRY (emit-produced): ${bad}`) }
   if (cfg && cfg.hoistPtrType === false &&
-      cfg.hoistInvariantPtrOffset === false &&
       cfg.hoistInvariantLoop === false &&
       cfg.narrowLoopBound === false &&
       cfg.fusedRewrite === false &&
