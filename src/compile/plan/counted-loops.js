@@ -73,8 +73,9 @@ const mentions = (node, name) => {
   for (let i = 1; i < node.length; i++) if (mentions(node[i], name)) return true
   return false
 }
-/** Arithmetic over proved Numbers, or immutable built-in lengths: no coercion calls. A name is a Number by the
- *  summary's kind, or where `held(name)` says so (a binding a sweep after the summary made, and holds to integers). */
+/** Arithmetic over proved Numbers, or built-in lengths that last: no coercion calls. A name is a Number by the
+ *  summary's kind, or where `held(name)` says so (a binding a sweep after the summary made, and holds to integers).
+ *  A text's length lasts, and a typed array's but in a program that resizes buffers: its view follows its buffer. */
 const PURE_OPS = opsBut(NUMBER_ARITH, ['**'])
 const pure = (n, view, held) => {
   if (typeof n === 'string') return view.kindOfExpr(n) === NUMBER || !!held?.(n)
@@ -83,7 +84,7 @@ const pure = (n, view, held) => {
   if (n[0] == null) return typeof n[1] === 'number'
   if (n[0] === '.' && n[2] === 'length' && typeof n[1] === 'string') {
     const tag = tagOf(core(view.kindOfExpr(n[1])))
-    return tag === K.TYPED || tag === K.STRING
+    return tag === K.STRING || tag === K.TYPED && !ctx.features.resizable
   }
   if (!PURE_OPS.has(n[0])) return false
   for (let i = 1; i < n.length; i++) if (!pure(n[i], view, held)) return false
@@ -1144,7 +1145,7 @@ export const wordStarts = () => {
 
 /**
  * `for (let i = a; i + c < n; i++)`, a an integer literal at least 0, c an
- * integer, n a length (a typed array's, or a name only ever given one) or an
+ * integer, n a length (a typed array's of a program that resizes no buffer, or a name only ever given one) or an
  * integer the walk holds within 2^52 with c so held (`m = n >> 6` under a lag
  * `0 <= d < 64`); or `<=`, or `c + i`: the test is `i < n − c`, the
  * difference taken once as the loop begins. Then the counter's own bound
@@ -1186,7 +1187,7 @@ function offsetTest(node, func, levels, closureAssigned) {
     return false
   } else if (isLength(n)) {
     const k = ctx.summary?.at(func.sig)?.kindOf(n[1])
-    if (!steady(n[1]) || k == null || tagOf(core(k)) !== K.TYPED) return false
+    if (ctx.features.resizable || !steady(n[1]) || k == null || tagOf(core(k)) !== K.TYPED) return false
   } else {
     if (!steady(n)) return false
     let defs = 0, lengths = 0

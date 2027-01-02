@@ -3130,4 +3130,7 @@ test('integral loops: a bound the loop moves is read every round', () => alike([
   ['a view cut short', moved(BUF, 'i < v.length', 's += v[i] + 1; i++; if (i === 3) buf.resize(20)')],
   ['a view grown', moved(BUF, 'i < v.length', 's += v[i] + 1; i++; if (i === 3) buf.resize(80)')],
   ['a view cut short, tested at an offset', `export const f = (n, w) => { ${BUF}; let s = 0; for (let i = 0; i + w < v.length; i++) { s += v[i + w] + 1; if (i === 3) buf.resize(20) } return s }`],
+  ['a view cut short, a share of its length, down', `export const f = (n, w) => { ${BUF.replace('Int32', 'Uint8')}, a = new Int16Array(40).fill(3); let s = 0, i = v.length; while (i > (v.length + 1 >> 2)) { s += a[i - 1]; buf.resize(buf.byteLength - 1); i-- } return s * 100 + i }`],
+  ...['i + 1 < v.length', '2 + i <= v.length', 'i + k < v.length'].map(test => [`a view cut short, ${test}`,
+    `export const f = (n, w) => { ${BUF}, k = w & 1; let s = 0; for (let i = 0; ${test}; i++) { s += i; if (i === 3) buf.resize(20) } return s }`]),
 ].flatMap(([label, src]) => [[label, src, 12, 1], [label, src, 3, 0]]), levels(0, 2, 'speed')))
