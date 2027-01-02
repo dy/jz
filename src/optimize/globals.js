@@ -29,7 +29,7 @@ import { hasIROp } from './ir-scan.js'
  * writes the global, so it's volatile module-wide.
  *
  * The precise facts make it sound here: TYPED pointees never forward (only
- * ARRAY/SET/MAP do — same bits ⇒ same offset), so the snapshot is stable iff
+ * ARRAY/HASH do — same bits ⇒ same offset), so the snapshot is stable iff
  * the global's VALUE is stable through the function — i.e. the function
  * neither writes G itself nor calls anything that may (`effects.sets`). The entry-time resolve is total
  * (`__ptr_offset` bounds-checks garbage to itself), so hoisting past a
@@ -41,8 +41,8 @@ import { hasIROp } from './ir-scan.js'
  * @param {Set<string>} [views] - those that hold a view (viewGlobalNames)
  */
 // Never-forwarding pointee kinds: every PTR tag outside __ptr_offset's
-// forwarding set {ARRAY, HASH, SET, MAP} — same bits ⇒ same offset.
-const STABLE_PTR_VALS = new Set([VAL.TYPED, VAL.STRING, VAL.OBJECT, VAL.BUFFER, VAL.CLOSURE])
+// forwarding set {ARRAY, HASH}: same bits ⇒ same offset.
+const STABLE_PTR_VALS = new Set([VAL.TYPED, VAL.STRING, VAL.OBJECT, VAL.BUFFER, VAL.CLOSURE, VAL.SET, VAL.MAP])
 
 /** '$name' → value type of the stable-pointee module globals (hoistGlobalPtrOffset
  *  targets), of the module's value types (ctx.scope.globalValTypes). */

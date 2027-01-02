@@ -1,10 +1,19 @@
 /**
  * Insertion-ordered tables: the storage of every Set and Map.
  *
- * Entries sit in insertion order at the front of the block, each in the
- * layout the walkers read (`[seq<<32 | hash][key]`, a Map's value beside),
- * the buckets after the last usable entry, one word each, and the block's
- * last word counts the entries appended. A bucket holds its entry's index
+ * A table is two pieces (layout.js TABLE). Its header stays where it was made:
+ * the address in a pointer is the table's identity, no growth leaves a stub and
+ * no reader follows one. It names the block, which a growth replaces:
+ *
+ *   header = [props: 8][size: 4][cap: 4] off: [entries: 4][used: 4][buckets: 4][free: 4]
+ *   block  = [entries: ecap × E][buckets: cap × 4]
+ *   cap buckets (a power of two), E bytes an entry (16 a Set's, 24 a Map's),
+ *   ecap = cap − cap·(8 − k)/8 − 1, k = 4 in a program, 2 at its speed tier, 6 in
+ *   compact collections and at the size tier
+ *
+ * A table is made with its first block behind its header, in one piece. Entries sit
+ * in insertion order at the front of the block, each in the layout the walkers read
+ * (`[seq<<32 | hash][key]`, a Map's value beside). A bucket holds its entry's index
  * plus one under the top six bits of the entry's hash (0 is an empty bucket),
  * so a probe reads an entry only where those bits agree. A delete leaves the
  * entry where it stands, its key the tombstone (TOMB_NAN). The speed tier
@@ -12,34 +21,24 @@
  * a probe of a churned table ends where its live keys do; the size tier
  * leaves the bucket pointing at the tombstone, which matches no key (the
  * buckets filled never outnumber the entries appended). Enumeration walks
- * the appended entries in order past the tombstones, with no sort.
- * An append past the last usable entry rebuilds the live entries, still in
- * order, into a new block of twice the buckets (or as many, when half the
- * entries are tombstones), and the old block forwards to it as a grown
- * array's does; a block at the heap top grows where it stands instead.
- *
- *   cap buckets (a power of two), E bytes an entry (16 a Set's, 24 a Map's):
- *   block = [entries: ecap × E][buckets: cap × 4][zero…][used: 4]
- *   block = cap × (E·k/8 + 4) bytes, ecap = cap − cap·(8 − k)/8 − 1
- *   k = 4 in a program, 6 in compact collections and at the size tier
+ * the appended entries in order past the tombstones, with no sort; past them the
+ * block is whatever the memory held, and nobody reads it.
+ * An append past the last usable entry lays the live entries, still in order, into a
+ * new block of twice the buckets (or as many, when half the entries are tombstones);
+ * a block at the heap top grows where it stands instead (`__ord_grow`).
  *
  * At most ecap entries, and so at most ecap buckets, are ever filled: an
  * empty bucket ends every probe. A program's table keeps fewer than half its
  * buckets full, so a probe that misses ends after a bucket or two. The
  * compiler's own artifact (`compactCollections`, the build that also drops a
  * dictionary's probe lane) keeps its tables three in four full: its memory is
- * the hosted compiler's, held to a bound. So does the size tier. Every
- * allocator and walker computes the block's bytes from cap (layout.js
- * `ordStride`); past the buckets E bytes are free, the last 4 the count. The
- * host's decoder reads entries until it has the table's size, so it needs
- * no geometry.
+ * the hosted compiler's, held to a bound. So does the size tier.
  *
  * A table the module made as it started is saved whole before its round's
- * first write (collection/durable.js durableTblSnapIR, core/durable-log.js
- * `__durable_tbl_snap`): a found key's value, a slot handed out for one, an
- * insertion, a delete's tombstone, a clear, the find of a statement that may
- * store. The reset copies the block back, its header (a growth's forward)
- * with it, so it reads as it started.
+ * first write (core/durable-log.js `__durable_ord_snap`), its header and its block: a
+ * found key's value, a slot handed out for one, an insertion, a delete's tombstone, a
+ * clear, a growth, the find of a statement that may store. The reset copies both back,
+ * so it reads as it started.
  *
  * @module collection/ordered
  */
@@ -47,11 +46,9 @@
 import { TOMB_NAN, UNDEF_NAN, numberNanIR } from '../../src/ir.js'
 import print from 'watr/print'
 import { ctx, PTR, LAYOUT } from '../../src/ctx.js'
-import { STR_HCACHE_BIT, ordStride as ordStrideAt, ordEntries as ordEntriesAt } from '../../layout.js'
-import { durableLenLogIR, durableTblSnapIR, hasDurableReset, heapResetWat } from './durable.js'
-import { stubLogIR, sitesOn } from '../core/stub-log.js'
+import { STR_HCACHE_BIT, TABLE, ordEntries as ordEntriesAt } from '../../layout.js'
+import { durableTblSnapIR, hasDurableReset, heapResetWat } from './durable.js'
 import { arrayKeysOn, keyArmsOn } from './identity.js'
-import { liveTable } from './upsert.js'
 
 const TAG = 0xFC000000 | 0      // a bucket's hash bits
 const IDX = 0x03FFFFFF          // a bucket's entry index plus one (TABLE_MAX buckets hold fewer entries)
@@ -68,29 +65,24 @@ const GROW_QUAD_CAP = 8192      // past it a table quadruples (module/collection
 const load = () => ctx.transform.compactCollections || ctx.transform.optimize?.leanRuntime ? 6
   : ctx.transform.optimize?.tableLoad === 2 ? 2 : 4
 const constOf = (w) => { const c = /^\(i32\.const (-?\d+)\)$/.exec(w); return c ? +c[1] : null }
-/** A table block's bytes per bucket, for entries of `es` bytes (a Set's 12 and
- *  a Map's 16 in a program, 8 and 10 at the speed tier, 16 and 22 in compact
- *  collections and at the size tier). */
-export const ordStride = (es) => ordStrideAt(es, load())
 /** The usable entries of a table of `cap` buckets. */
 export const ordEntries = (cap) => ordEntriesAt(cap, load())
 /** The buckets a new table starts with: the entries a half-full one of `cap` holds. */
 export const ordInitCap = (cap) => load() === 2 ? cap * 2 : cap
 // `load` eighths of `n` as WAT: a quarter, a half, three quarters
 const share = (n) => load() === 6 ? `(i32.sub ${n} (i32.shr_u ${n} (i32.const 2)))` : `(i32.shr_u ${n} (i32.const ${load() === 2 ? 2 : 1}))`
-/** The same as i32 WAT expressions, of constants or runtime values. */
-export const ordStrideWat = (es) => {
-  const e = constOf(es)
-  return e != null ? `(i32.const ${ordStride(e)})` : `(i32.add ${share(es)} (i32.const 4))`
-}
+/** The same as an i32 WAT expression, of a constant or a runtime value. */
 export const ordEntriesWat = (cap) => {
   const c = constOf(cap)
   return c != null ? `(i32.const ${ordEntries(c)})` : `(i32.sub ${share(cap)} (i32.const 1))`
 }
-/** The bytes of the block of a table of `cap` buckets. */
-export const ordBytesWat = (cap, es) => `(i32.mul ${cap} ${ordStrideWat(es)})`
-/** The address of the appended-entry count of the table at `off`. */
-export const ordUsedAddrWat = (off, cap, es) => `(i32.sub (i32.add ${off} ${ordBytesWat(cap, es)}) (i32.const 4))`
+/** The bytes of a block of `cap` buckets and `es`-byte entries. */
+export const ordBytesWat = (cap, es) => `(i32.add (i32.mul ${ordEntriesWat(cap)} ${es}) (i32.shl ${cap} (i32.const 2)))`
+/** The words of the header at `off`: its entries' address, the entries appended, its buckets' address; its buckets' count. */
+export const ordFirstWat = (off) => `(i32.load ${off})`
+export const ordUsedWat = (off) => `(i32.load offset=${TABLE.USED} ${off})`
+export const ordIndexWat = (off) => `(i32.load offset=${TABLE.INDEX} ${off})`
+export const ordCapWat = (off) => `(i32.load (i32.sub ${off} (i32.const 4)))`
 /** The buckets of the smallest table that holds `n` entries, at least `floor` (a
  *  power of two): `$__ord_cap`, which every seeded and copied table sizes by.
  *  Half full, the power of two at least 2(n + 1), a quarter at least 4(n + 1);
@@ -106,15 +98,16 @@ export const genOrdCap = (floor) => {
     (select (i32.const ${floor}) (local.get $c) (i32.gt_u (i32.const ${floor}) (local.get $c))))`
 }
 
-// The table at `$off` of `$cap` buckets saved for the reset before its first write of a
-// round (collection/durable.js durableTblSnapIR): a table the call made pays the compare.
-const saveTable = (es) => durableTblSnapIR('off', ordBytesWat('(local.get $cap)', `(i32.const ${es})`))
+// The table at `$off` saved for the reset before its first write of a round
+// (collection/durable.js durableTblSnapIR): a table the call made pays the compare.
+const saveTable = (es) => durableTblSnapIR('off', `(i32.const ${es})`, '$__durable_ord_snap')
 
-const resolve = (recv) => liveTable(`(i32.wrap_i64 (i64.and (local.get ${recv}) (i64.const ${LAYOUT.OFFSET_MASK})))`)
+const offOf = (recv) => `(i32.wrap_i64 (local.get ${recv}))`
 
-const geometry = (es) => `(local.set $ecap ${ordEntriesWat('(local.get $cap)')})
-    (local.set $ix (i32.add (local.get $off) (i32.mul (local.get $ecap) (i32.const ${es}))))
-    (local.set $m (i32.sub (local.get $cap) (i32.const 1)))`
+// What a probe reads of the header: its entries, its buckets, their count less one.
+const geometry = `(local.set $ent ${ordFirstWat('(local.get $off)')})
+    (local.set $ix ${ordIndexWat('(local.get $off)')})
+    (local.set $m (i32.sub ${ordCapWat('(local.get $off)')} (i32.const 1)))`
 
 // An inserted key of -0 is stored as +0, as Map.prototype.set and
 // Set.prototype.add store it (ECMA-262 CanonicalizeKeyedCollectionKey): the
@@ -124,7 +117,7 @@ const keyStore = `(i64.store offset=8 (local.get $slot)
 // (no string or atom reads as -0)
 const keyStoreOf = (form) => form?.key === 'str' ? '(i64.store offset=8 (local.get $slot) (local.get $key))' : keyStore
 const bucketAt = (b) => `(i32.add (local.get $ix) (i32.shl ${b} (i32.const 2)))`
-const entryOf = (w, es) => `(i32.add (local.get $off) (i32.mul (i32.sub (i32.and ${w} (i32.const ${IDX})) (i32.const 1)) (i32.const ${es})))`
+const entryOf = (w, es) => `(i32.add (local.get $ent) (i32.mul (i32.sub (i32.and ${w} (i32.const ${IDX})) (i32.const 1)) (i32.const ${es})))`
 
 // The probe: from the key's home bucket to the bucket of its entry ($slot set,
 // `onHit` runs) or to the first empty bucket ($b names it, the block falls
@@ -141,7 +134,7 @@ const probe = (es, eqExpr, onHit) => `(local.set $b (i32.and (local.get $h) (loc
       (local.set $b (i32.and (i32.add (local.get $b) (i32.const 1)) (local.get $m)))
       (br $probe)))`
 
-const probeLocals = '(local $off i32) (local $cap i32) (local $h i32) (local $ecap i32) (local $ix i32) (local $m i32) (local $b i32) (local $w i32) (local $slot i32) (local $hi i32) (local $t i32)'
+const probeLocals = '(local $off i32) (local $ent i32) (local $h i32) (local $ix i32) (local $m i32) (local $b i32) (local $w i32) (local $slot i32) (local $hi i32) (local $t i32)'
 
 // The key's hash into $h. The speed tier computes `$__map_hash`'s value for
 // the common keys in place, its arms as written there: a number's mix of its
@@ -201,7 +194,7 @@ const TAG_HI = (LAYOUT.TAG_MASK << (LAYOUT.TAG_SHIFT - 32)) | 0
 const isStrHi = (hi) => `(i32.eq (i32.and ${hi} (i32.const ${BOX_TAG_HI_FORM})) (i32.const ${STR_BOX_HI}))`
 const formParams = (form) => `${form.recv === 'off' ? '(param $o i32)' : '(param $coll i64)'} (param $key i64)`
 const formLocals = (form) => lean() && form.key === 'bits' || form.key === 'ref' ? '' : form.key === 'bits' ? ' (local $kw i64) (local $kn i32)' : form.key === 'str' ? ' (local $kw i64) (local $ks i32)' : ''
-const formResolve = (form) => form.recv === 'off' ? liveTable('(local.get $o)') : resolve('$coll')
+const formResolve = (form) => `(local.set $off ${form.recv === 'off' ? '(local.get $o)' : offOf('$coll')})`
 // The size tier calls each form's pair once (`$__hash_bits`, `$__eq_bits`,
 // `$__hash_str`, `$__eq_str` below), where the speed tier writes it out in each probe.
 const lean = () => !!ctx.transform.optimize?.leanRuntime
@@ -266,12 +259,11 @@ export const genEqStr = () => `(func $__eq_str (param $a i64) (param $key i64) (
       (then (call $__str_eq (local.get $a) (local.get $key)))
       (else (i64.eq (local.get $a) (local.get $key)))))`
 
-/** The holder's own offset (a growth reached through a stub retargets it). */
-const formHolder = (form) => form.recv === 'off' ? '(local.get $o)' : `(i32.wrap_i64 (i64.and (local.get $coll) (i64.const ${LAYOUT.OFFSET_MASK})))`
-
 // A fresh entry's hash word packs the insertion sequence above the hash: the
 // walkers order nothing by it any more, but a cursor finds its place by it
 // and a rebuild keeps it.
+const countStore = `(i32.store (i32.sub (local.get $off) (i32.const 8)) (i32.add (i32.load (i32.sub (local.get $off) (i32.const 8))) (i32.const 1)))`
+const usedStore = `(i32.store offset=${TABLE.USED} (local.get $off) (i32.add (local.get $used) (i32.const 1)))`
 const seqStore = () => `(i64.store (local.get $slot)
           (i64.or (i64.extend_i32_u (local.get $h)) (i64.shl (i64.extend_i32_u (global.get $__seq)) (i64.const 32))))
         (global.set $__seq (i32.add (global.get $__seq) (i32.const 1)))`
@@ -299,42 +291,27 @@ export function genOrdUpsert(name, es, hashFn, eqExpr, expectedType, hasVal, has
     ? `(if (i32.ne ${t} (i32.const ${expectedType})) (then (if (i32.eq ${t} (i32.const ${PTR.EXTERNAL})) ${extBranch}) (return ${miss})))`
     : `(if (i32.ne ${t} (i32.const ${expectedType})) (then (return ${miss})))`
   return `(func $${name} ${formParams(form)} ${valParam}${slotOnly ? '(result i32)' : off ? '' : '(result i64)'}
-    ${probeLocals}${formLocals(form)} (local $used i32) (local $newptr i32) (local $o0 i32)
+    ${probeLocals}${formLocals(form)} (local $used i32)
     ${off ? '' : typeGuard}
     ${formResolve(form)}${prologue}
     ${formHash(form, hashFn)}
     (block $done (loop $retry
-    ${geometry(es)}
+    ${geometry}
     ${probe(es, formEq(form, eqExpr), onHit)}
     ${saveTable(es)}
-    (local.set $used (i32.load ${ordUsedAddrWat('(local.get $off)', '(local.get $cap)', `(i32.const ${es})`)}))
-    (if (i32.lt_u (local.get $used) (local.get $ecap))
+    (local.set $used ${ordUsedWat('(local.get $off)')})
+    (if (i32.lt_u (local.get $used) ${ordEntriesWat('(i32.add (local.get $m) (i32.const 1))')})
       (then
-        (local.set $slot (i32.add (local.get $off) (i32.mul (local.get $used) (i32.const ${es}))))
+        (local.set $slot (i32.add (local.get $ent) (i32.mul (local.get $used) (i32.const ${es}))))
         ${seqStore()}
         ${keyStore}${storeVal}
         (i32.store ${bucketAt('(local.get $b)')}
           (i32.or (i32.and (local.get $h) (i32.const ${TAG})) (i32.add (local.get $used) (i32.const 1))))
-        (i32.store ${ordUsedAddrWat('(local.get $off)', '(local.get $cap)', `(i32.const ${es})`)} (i32.add (local.get $used) (i32.const 1)))
-        (i32.store (i32.sub (local.get $off) (i32.const 8))
-          (i32.add (i32.load (i32.sub (local.get $off) (i32.const 8))) (i32.const 1)))
+        ${usedStore}
+        ${countStore}
         (br $done)))
-    ;; full: the live entries move to a new block, the old one forwards there
-    (local.set $newptr (call $__ord_grow (local.get $off) (local.get $cap) (i32.const ${es})))
-    ;; a table that moved leaves a stub (one grown in place stands where it was)
-    (if (i32.ne (local.get $newptr) (local.get $off))
-      (then
-        (i32.store (i32.sub (local.get $off) (i32.const 8)) (local.get $newptr))
-        (i32.store (i32.sub (local.get $off) (i32.const 4)) (i32.const -1))
-        ${stubLogIR('off', 'newptr', expectedType)}
-        ;; the stub the holder names forwards straight to the new block (upsert.js retargetStub)
-        (local.set $o0 ${formHolder(form)})
-        (if (i32.ne (local.get $o0) (local.get $off))
-          (then${durableLenLogIR('o0')}
-            (i32.store (i32.sub (local.get $o0) (i32.const 8)) (local.get $newptr))
-            ${stubLogIR('o0', 'newptr', expectedType)}))))
-    (local.set $off (local.get $newptr))
-    (local.set $cap (i32.load (i32.sub (local.get $off) (i32.const 4))))
+    ;; full: the live entries move to a new block, which the header names
+    (call $__ord_grow (local.get $off) (i32.const ${es}))
     (br $retry)))
     ${slotOnly ? '(i32.add (local.get $slot) (i32.const 16))' : off ? '' : '(local.get $coll)'})`
 }
@@ -381,7 +358,7 @@ export function genOrdLookup(name, es, hashFn, eqExpr, expectedType, wantValue =
     ${form.recv === 'off' ? '' : typeGuard}
     ${formResolve(form)}
     ${hashFn || form.key ? formHash(form, hashFn) : '(local.set $h (local.get $hk))'}
-    ${geometry(es)}
+    ${geometry}
     ${wantValue ? `(block $hit
       ${probe(es, formEq(form, eqExpr), onHit)}
       (return ${absent}))
@@ -399,10 +376,10 @@ export function genOrdLookup(name, es, hashFn, eqExpr, expectedType, wantValue =
 export function genOrdFind(name, es, hashFn, eqExpr, prologue = '', form = null) {
   return `(func $${name} ${form ? formParams(form) : '(param $coll i64) (param $key i64)'} (result i32)
     ${probeLocals}${form ? formLocals(form) : ''}
-    ${form ? formResolve(form) : resolve('$coll')}${prologue}
+    ${formResolve(form ?? {})}${prologue}
     ${saveTable(es)}
     ${form ? formHash(form, hashFn) : keyHash(hashFn)}
-    ${geometry(es)}
+    ${geometry}
     ${probe(es, form ? formEq(form, eqExpr) : eqExpr, '(return (local.get $slot))')}
     (global.set $__find_b (local.get $b))
     (global.set $__find_h (local.get $h))
@@ -415,22 +392,19 @@ export function genOrdFind(name, es, hashFn, eqExpr, prologue = '', form = null)
  *  (`form`, the table's offset and the key's form, as genOrdFind took them). */
 export function genOrdPutAt(name, es, hasVal, fallback, form = null) {
   return `(func $${name} ${form ? formParams(form) : '(param $coll i64) (param $key i64)'} ${hasVal ? '(param $val i64) ' : ''}(param $b i32) (param $h i32)
-    (local $off i32) (local $cap i32) (local $ecap i32) (local $ix i32) (local $used i32) (local $slot i32)
-    ${form ? formResolve(form) : resolve('$coll')}
-    (local.set $ecap ${ordEntriesWat('(local.get $cap)')})
-    (local.set $used (i32.load ${ordUsedAddrWat('(local.get $off)', '(local.get $cap)', `(i32.const ${es})`)}))
-    (if (i32.ge_u (local.get $used) (local.get $ecap))
+    (local $off i32) (local $used i32) (local $slot i32)
+    ${formResolve(form ?? {})}
+    (local.set $used ${ordUsedWat('(local.get $off)')})
+    (if (i32.ge_u (local.get $used) ${ordEntriesWat(ordCapWat('(local.get $off)'))})
       (then ${form ? '' : '(drop '}(call $${fallback} (local.get $${form ? 'o' : 'coll'}) (local.get $key)${hasVal ? ' (local.get $val)' : ''})${form ? '' : ')'} (return)))
-    (local.set $ix (i32.add (local.get $off) (i32.mul (local.get $ecap) (i32.const ${es}))))
-    (local.set $slot (i32.add (local.get $off) (i32.mul (local.get $used) (i32.const ${es}))))
+    (local.set $slot (i32.add ${ordFirstWat('(local.get $off)')} (i32.mul (local.get $used) (i32.const ${es}))))
     ${seqStore()}
     ${keyStoreOf(form)}${hasVal ? `
     (i64.store offset=16 (local.get $slot) (local.get $val))` : ''}
-    (i32.store (i32.add (local.get $ix) (i32.shl (local.get $b) (i32.const 2)))
+    (i32.store (i32.add ${ordIndexWat('(local.get $off)')} (i32.shl (local.get $b) (i32.const 2)))
       (i32.or (i32.and (local.get $h) (i32.const ${TAG})) (i32.add (local.get $used) (i32.const 1))))
-    (i32.store ${ordUsedAddrWat('(local.get $off)', '(local.get $cap)', `(i32.const ${es})`)} (i32.add (local.get $used) (i32.const 1)))
-    (i32.store (i32.sub (local.get $off) (i32.const 8))
-      (i32.add (i32.load (i32.sub (local.get $off) (i32.const 8))) (i32.const 1))))`
+    ${usedStore}
+    ${countStore})`
 }
 
 // A found entry's removal: its key the tombstone, its bucket left pointing at
@@ -454,7 +428,7 @@ export function genOrdDelete(name, es, hashFn, eqExpr, expectedType, form = {}) 
     ${form.recv === 'off' ? '' : `(if (i32.ne ${typeExpr('$coll')} (i32.const ${expectedType})) (then (return (i32.const 0))))`}
     ${formResolve(form)}
     ${formHash(form, hashFn)}
-    ${geometry(es)}
+    ${geometry}
     (block $found
       ${probe(es, formEq(form, eqExpr), '(br $found)')}
       (return (i32.const 0)))
@@ -479,28 +453,27 @@ export function genOrdDelete(name, es, hashFn, eqExpr, expectedType, form = {}) 
 }
 
 // The size tier writes a table's probe once (`$__ord_probe`, a form's own
-// beside it: `_b`, `_s`), its insertion once (`$__ord_insert`) and its growth
-// once (`$__ord_full`); every operation calls them, where the speed tier writes
+// beside it: `_b`, `_s`), its insertion once (`$__ord_insert`); every operation calls them, where the speed tier writes
 // each out in place. The probe leaves the bucket it ended at in `$__find_b`,
 // the key's own or the empty one an insertion fills.
 const probeOf = (form) => form.key === 'bits' ? '$__ord_probe_b' : form.key === 'str' ? '$__ord_probe_s' : '$__ord_probe'
-const probeCall = (form, es) => `(call ${probeOf(form)} (local.get $off) (local.get $cap) (local.get $key) (local.get $h) (i32.const ${es}))`
-const leanLocals = '(local $off i32) (local $cap i32) (local $h i32) (local $slot i32) (local $hi i32) (local $t i32)'
+const probeCall = (form, es) => `(call ${probeOf(form)} (local.get $off) (local.get $key) (local.get $h) (i32.const ${es}))`
+const leanLocals = '(local $off i32) (local $h i32) (local $slot i32) (local $hi i32) (local $t i32)'
 
 /** The probe of the size tier: the entry of `$key` (hash `$h`) in the table at
- *  `$off` of `$cap` buckets and `$es`-byte entries, or 0. `eqExpr` decides a
+ *  `$off` of `$es`-byte entries, or 0. `eqExpr` decides a
  *  stored key (at `$slot`) against `$key`. */
-export const genOrdProbe = (name, eqExpr) => `(func $${name} (param $off i32) (param $cap i32) (param $key i64) (param $h i32) (param $es i32) (result i32)
+export const genOrdProbe = (name, eqExpr) => `(func $${name} (param $off i32) (param $key i64) (param $h i32) (param $es i32) (result i32)
     (local $ix i32) (local $m i32) (local $b i32) (local $w i32) (local $slot i32)
-    (local.set $ix (i32.add (local.get $off) (i32.mul ${ordEntriesWat('(local.get $cap)')} (local.get $es))))
-    (local.set $m (i32.sub (local.get $cap) (i32.const 1)))
+    (local.set $ix ${ordIndexWat('(local.get $off)')})
+    (local.set $m (i32.sub ${ordCapWat('(local.get $off)')} (i32.const 1)))
     (local.set $b (i32.and (local.get $h) (local.get $m)))
     (block $miss (loop $probe
       (local.set $w (i32.load ${bucketAt('(local.get $b)')}))
       (br_if $miss (i32.eqz (local.get $w)))
       (if (i32.eqz (i32.and (i32.xor (local.get $w) (local.get $h)) (i32.const ${TAG})))
         (then
-          (local.set $slot (i32.add (local.get $off) (i32.mul (i32.sub (i32.and (local.get $w) (i32.const ${IDX})) (i32.const 1)) (local.get $es))))
+          (local.set $slot (i32.add ${ordFirstWat('(local.get $off)')} (i32.mul (i32.sub (i32.and (local.get $w) (i32.const ${IDX})) (i32.const 1)) (local.get $es))))
           (if (i32.eq (i32.load (local.get $slot)) (local.get $h))
             (then (if ${eqExpr} (then (global.set $__find_b (local.get $b)) (return (local.get $slot))))))))
       (local.set $b (i32.and (i32.add (local.get $b) (i32.const 1)) (local.get $m)))
@@ -513,34 +486,17 @@ export const genOrdProbeForm = (key) => genOrdProbe(key === 'bits' ? '__ord_prob
 /** An entry appended for hash `$h` at the bucket the probe left in `$__find_b`:
  *  its address, the key and the value for the caller to store; 0 when the
  *  table is full. */
-export const genOrdInsert = () => `(func $__ord_insert (param $off i32) (param $cap i32) (param $h i32) (param $es i32) (result i32)
-    (local $ecap i32) (local $used i32) (local $slot i32) (local $ua i32)
-    (local.set $ecap ${ordEntriesWat('(local.get $cap)')})
-    (local.set $used (i32.load (local.tee $ua ${ordUsedAddrWat('(local.get $off)', '(local.get $cap)', '(local.get $es)')})))
-    (if (i32.ge_u (local.get $used) (local.get $ecap)) (then (return (i32.const 0))))
-    (local.set $slot (i32.add (local.get $off) (i32.mul (local.get $used) (local.get $es))))
+export const genOrdInsert = () => `(func $__ord_insert (param $off i32) (param $h i32) (param $es i32) (result i32)
+    (local $used i32) (local $slot i32)
+    (local.set $used ${ordUsedWat('(local.get $off)')})
+    (if (i32.ge_u (local.get $used) ${ordEntriesWat(ordCapWat('(local.get $off)'))}) (then (return (i32.const 0))))
+    (local.set $slot (i32.add ${ordFirstWat('(local.get $off)')} (i32.mul (local.get $used) (local.get $es))))
     ${seqStore()}
-    (i32.store (i32.add (i32.add (local.get $off) (i32.mul (local.get $ecap) (local.get $es))) (i32.shl (global.get $__find_b) (i32.const 2)))
+    (i32.store (i32.add ${ordIndexWat('(local.get $off)')} (i32.shl (global.get $__find_b) (i32.const 2)))
       (i32.or (i32.and (local.get $h) (i32.const ${TAG})) (i32.add (local.get $used) (i32.const 1))))
-    (i32.store (local.get $ua) (i32.add (local.get $used) (i32.const 1)))
-    (i32.store (i32.sub (local.get $off) (i32.const 8))
-      (i32.add (i32.load (i32.sub (local.get $off) (i32.const 8))) (i32.const 1)))
+    ${usedStore}
+    ${countStore}
     (local.get $slot))`
-
-/** A full table grown (`$__ord_grow`): its block, the old one forwarding there
- *  where it moved (a stub a holder names keeps its hop, `$__ptr_offset_fwd`
- *  walks the chain); `$tag` the table's kind. */
-export const genOrdFull = () => `(func $__ord_full (param $off i32) (param $cap i32) (param $es i32) (param $tag i32) (result i32)
-    (local $newptr i32)
-    (local.set $newptr (call $__ord_grow (local.get $off) (local.get $cap) (local.get $es)))
-    (if (i32.ne (local.get $newptr) (local.get $off))
-      (then
-        (i32.store (i32.sub (local.get $off) (i32.const 8)) (local.get $newptr))
-        (i32.store (i32.sub (local.get $off) (i32.const 4)) (i32.const -1))
-        ${stubLogAt('off', 'newptr')}))
-    (local.get $newptr))`
-const stubLogAt = (off, newOff) => sitesOn()
-  ? `(call $__gc_stub (local.get $${off}) (i64.reinterpret_f64 (call $__mkptr (local.get $tag) (i32.const 0) (local.get $${newOff}))))` : ''
 
 const leanTypeGuard = (expectedType, miss, extThen) => {
   const t = typeExpr('$coll')
@@ -566,13 +522,12 @@ function leanUpsert(name, es, hashFn, expectedType, hasVal, hasExt, slotOnly, pr
     (block $done (loop $retry
       (if (local.tee $slot ${probeCall(form, es)}) (then ${onHit}))
       ${saveTable(es)}
-      (if (local.tee $slot (call $__ord_insert (local.get $off) (local.get $cap) (local.get $h) (i32.const ${es})))
+      (if (local.tee $slot (call $__ord_insert (local.get $off) (local.get $h) (i32.const ${es})))
         (then
           ${keyStoreOf(form)}
           ${storeVal}
           (br $done)))
-      (local.set $off (call $__ord_full (local.get $off) (local.get $cap) (i32.const ${es}) (i32.const ${expectedType})))
-      (local.set $cap (i32.load (i32.sub (local.get $off) (i32.const 4))))
+      (call $__ord_grow (local.get $off) (i32.const ${es}))
       (br $retry)))
     ${slotOnly ? '(i32.add (local.get $slot) (i32.const 16))' : off ? '' : '(local.get $coll)'})`
 }
@@ -603,164 +558,123 @@ function leanDelete(name, es, hashFn, expectedType, form) {
     ${deleteTail(es)})`
 }
 
-/** The cold rebuild of a full table: twice the buckets (four times past
+/** A new empty table of `cap` buckets and `es`-byte entries: its header's address, its
+ *  first block behind it. */
+export const genOrdNew = () => `(func $__ord_new (param $cap i32) (param $es i32) (result i32)
+    (local $at i32) (local $ix i32)
+    (local.set $at (call $__alloc (i32.add (i32.const ${16 + TABLE.BYTES}) ${ordBytesWat('(local.get $cap)', '(local.get $es)')})))
+    (i64.store (local.get $at) (i64.const 0))
+    (i32.store offset=8 (local.get $at) (i32.const 0))
+    (i32.store offset=12 (local.get $at) (local.get $cap))
+    (i64.store offset=${16 + TABLE.ENTRIES} (local.get $at) (i64.extend_i32_u (i32.add (local.get $at) (i32.const ${16 + TABLE.BYTES}))))
+    (i64.store offset=${16 + TABLE.INDEX} (local.get $at) (i64.extend_i32_u (local.tee $ix
+      (i32.add (i32.add (local.get $at) (i32.const ${16 + TABLE.BYTES})) (i32.mul ${ordEntriesWat('(local.get $cap)')} (local.get $es))))))
+    (memory.fill (local.get $ix) (i32.const 0) (i32.shl (local.get $cap) (i32.const 2)))
+    (i32.add (local.get $at) (i32.const 16)))`
+
+/** The `n` entries at `src` laid past their tombstones, in their order, into the block at `to` of
+ *  `cap` buckets (it holds them: the callers size it), each given its bucket by its stored hash,
+ *  and the header at `off` naming it. The block may be the one they stand in: an entry never
+ *  moves up, and the buckets lie past the last of them. */
+export const genOrdLay = () => `(func $__ord_lay (param $off i32) (param $src i32) (param $n i32) (param $to i32) (param $cap i32) (param $es i32)
+    (local $ix i32) (local $m i32) (local $end i32) (local $j i32) (local $h i32) (local $b i32) (local $w i64) (local $key i64)
+    (local.set $end (i32.add (local.get $src) (i32.mul (local.get $n) (local.get $es))))
+    (local.set $ix (i32.add (local.get $to) (i32.mul ${ordEntriesWat('(local.get $cap)')} (local.get $es))))
+    (local.set $m (i32.sub (local.get $cap) (i32.const 1)))
+    (memory.fill (local.get $ix) (i32.const 0) (i32.shl (local.get $cap) (i32.const 2)))
+    (i32.store (local.get $off) (local.get $to))
+    (i32.store offset=${TABLE.INDEX} (local.get $off) (local.get $ix))
+    (block $done (loop $each
+      (br_if $done (i32.ge_u (local.get $src) (local.get $end)))
+      (local.set $key (i64.load offset=8 (local.get $src)))
+      (if (i64.ne (local.get $key) (i64.const ${TOMB_NAN}))
+        (then
+          (local.set $w (i64.load (local.get $src)))
+          (i64.store (local.get $to) (local.get $w))
+          (i64.store offset=8 (local.get $to) (local.get $key))
+          (if (i32.ne (local.get $es) (i32.const 16)) (then (i64.store offset=16 (local.get $to) (i64.load offset=16 (local.get $src)))))
+          (local.set $to (i32.add (local.get $to) (local.get $es)))
+          (local.set $j (i32.add (local.get $j) (i32.const 1)))
+          (local.set $h (i32.wrap_i64 (local.get $w)))
+          (local.set $b (i32.and (local.get $h) (local.get $m)))
+          (block $placed (loop $probe
+            (br_if $placed (i32.eqz (i32.load ${bucketAt('(local.get $b)')})))
+            (local.set $b (i32.and (i32.add (local.get $b) (i32.const 1)) (local.get $m)))
+            (br $probe)))
+          (i32.store ${bucketAt('(local.get $b)')} (i32.or (i32.and (local.get $h) (i32.const ${TAG})) (local.get $j)))))
+      (local.set $src (i32.add (local.get $src) (local.get $es)))
+      (br $each)))
+    (i32.store offset=${TABLE.USED} (local.get $off) (local.get $j))
+    (i32.store (i32.sub (local.get $off) (i32.const 8)) (local.get $j))
+    (i32.store (i32.sub (local.get $off) (i32.const 4)) (local.get $cap)))`
+
+/** The cold growth of a full table: twice the buckets (four times past
  *  GROW_QUAD_CAP), or as many when at least half the usable entries are
- *  tombstones. A table that ends at the heap top above the reset mark grows
- *  where it stands (as an array's storage does, module/array.js): its live
- *  entries close up in place, the rest of the block clears, the heap top
- *  moves to the new end and the buckets re-index from the stored hashes; no
- *  copy, and no stub for a holder to hop. Any other table moves to a new block
- *  (`__ord_rebuild`). Returns the table's block; the caller forwards the old
- *  one where it moved. */
+ *  tombstones. A block that ends at the heap top above the reset mark grows
+ *  where it stands (as an array's storage does, module/array.js), the heap top
+ *  moved to its new end, and so does one that keeps its buckets; any other
+ *  table takes a new block. */
 export const genOrdGrow = () => {
   const inPlace = !ctx.memory.shared && (ctx.transform.alloc !== false || !ctx.transform.optimize?.leanRuntime)
-  return `(func $__ord_grow (param $off i32) (param $cap i32) (param $es i32) (result i32)
-    (local $newcap i32)${inPlace ? ' (local $next i32) (local $j i32)' : ''}
+  return `(func $__ord_grow (param $off i32) (param $es i32)
+    (local $cap i32) (local $ent i32) (local $used i32) (local $newcap i32) (local $to i32)${inPlace ? ' (local $next i32)' : ''}
+    (local.set $cap ${ordCapWat('(local.get $off)')})
+    (local.set $ent ${ordFirstWat('(local.get $off)')})
+    (local.set $used ${ordUsedWat('(local.get $off)')})
     (local.set $newcap (select (local.get $cap)
       (i32.shl (local.get $cap) (select (i32.const 2) (i32.const 1) (i32.ge_u (local.get $cap) (i32.const ${GROW_QUAD_CAP}))))
-      (i32.lt_u (i32.shl (i32.load (i32.sub (local.get $off) (i32.const 8))) (i32.const 1))
-        (i32.load ${ordUsedAddrWat('(local.get $off)', '(local.get $cap)', '(local.get $es)')}))))
+      (i32.lt_u (i32.shl (i32.load (i32.sub (local.get $off) (i32.const 8))) (i32.const 1)) (local.get $used))))
     (call $__table_check (local.get $newcap))${inPlace ? `
-    (local.set $next (i32.add (local.get $off) ${ordBytesWat('(local.get $newcap)', '(local.get $es)')}))
+    (local.set $next (i32.add (local.get $ent) ${ordBytesWat('(local.get $newcap)', '(local.get $es)')}))
     (if (i32.and
-          (i32.and (i32.ge_u (local.get $off) ${heapResetWat()}) (i32.ge_u (local.get $next) (local.get $off)))
+          (i32.and (i32.ge_u (local.get $ent) ${heapResetWat()}) (i32.ge_u (local.get $next) (local.get $ent)))
           (i32.or (i32.eq (local.get $newcap) (local.get $cap))
-            (i32.eq (i32.add (local.get $off) ${ordBytesWat('(local.get $cap)', '(local.get $es)')}) (global.get $__heap))))
+            (i32.eq (i32.add (local.get $ent) ${ordBytesWat('(local.get $cap)', '(local.get $es)')}) (global.get $__heap))))
       (then
         (if (i32.gt_u (local.get $next) (global.get $__heap))
           (then
             (if (i32.gt_u (local.get $next) (global.get $__heap_end)) (then (call $__memgrow (local.get $next))))
             (global.set $__heap (local.get $next))))
-        ;; the live entries close up in place; past them the block clears
-        (local.set $j (call $__ord_live (local.get $off) (local.get $off) (local.get $cap) (local.get $es)))
-        (memory.fill (i32.add (local.get $off) (i32.mul (local.get $j) (local.get $es))) (i32.const 0)
-          (i32.sub (local.get $next) (i32.add (local.get $off) (i32.mul (local.get $j) (local.get $es)))))
-        (call $__ord_index (local.get $off) (local.get $newcap) (local.get $es) (local.get $j))
-        (i32.store (i32.sub (local.get $off) (i32.const 4)) (local.get $newcap))
-        (return (local.get $off))))` : ''}
-    (call $__ord_rebuild (local.get $off) (local.get $cap) (local.get $es) (local.get $newcap)))`
+        (local.set $to (local.get $ent)))
+      (else (local.set $to (call $__alloc ${ordBytesWat('(local.get $newcap)', '(local.get $es)')}))))` : `
+    (local.set $to (call $__alloc ${ordBytesWat('(local.get $newcap)', '(local.get $es)')}))`}
+    (call $__ord_lay (local.get $off) (local.get $ent) (local.get $used) (local.get $to) (local.get $newcap) (local.get $es)))`
 }
 
 /** A cursor's step (module/collection.js cursorStep, written out): the next
  *  live entry of the table `$coll` names, walking from index `$i` past the entry
  *  of sequence `$s`, in `$es`-byte entries: its address, the index after it in
- *  `$__coll_i`; 0 past the last. A rebuild or a clear the walk met seeks. */
+ *  `$__coll_i`; 0 past the last. A growth or a clear the walk met seeks. */
 export const genCollStep = () => `(func $__coll_step (param $coll i64) (param $i i32) (param $s i32) (param $es i32) (result i32)
-    (local $off i32) (local $cap i32) (local $used i32) (local $slot i32)
-    ${resolve('$coll')}
-    (local.set $used (i32.load ${ordUsedAddrWat('(local.get $off)', '(local.get $cap)', '(local.get $es)')}))
+    (local $ent i32) (local $used i32) (local $slot i32)
+    (local.set $ent ${ordFirstWat(offOf('$coll'))})
+    (local.set $used ${ordUsedWat(offOf('$coll'))})
     (if (i32.and (i32.ne (local.get $i) (i32.const 0))
           (i32.or (i32.gt_u (local.get $i) (local.get $used))
-            (i32.ne (i32.load offset=4 (i32.add (local.get $off) (i32.mul (i32.sub (local.get $i) (i32.const 1)) (local.get $es)))) (local.get $s))))
-      (then (local.set $i (call $__coll_seek (local.get $off) (local.get $used) (local.get $es) (local.get $s)))))
+            (i32.ne (i32.load offset=4 (i32.add (local.get $ent) (i32.mul (i32.sub (local.get $i) (i32.const 1)) (local.get $es)))) (local.get $s))))
+      (then (local.set $i (call $__coll_seek (local.get $ent) (local.get $used) (local.get $es) (local.get $s)))))
     (loop $skip
       (if (i32.ge_u (local.get $i) (local.get $used)) (then (return (i32.const 0))))
-      (local.set $slot (i32.add (local.get $off) (i32.mul (local.get $i) (local.get $es))))
+      (local.set $slot (i32.add (local.get $ent) (i32.mul (local.get $i) (local.get $es))))
       (local.set $i (i32.add (local.get $i) (i32.const 1)))
       (br_if $skip (i64.eq (i64.load offset=8 (local.get $slot)) (i64.const ${TOMB_NAN}))))
     (global.set $__coll_i (local.get $i))
     (local.get $slot))`
 
-/** The live entries of the table at `off`, in their order, at `dst` (the block
- *  itself closes them up): their count. */
-export const genOrdLive = () => `(func $__ord_live (param $off i32) (param $dst i32) (param $cap i32) (param $es i32) (result i32)
-    (local $used i32) (local $i i32) (local $j i32) (local $slot i32)
-    (local.set $used (i32.load ${ordUsedAddrWat('(local.get $off)', '(local.get $cap)', '(local.get $es)')}))
-    ;; no tombstone among them: they move in one copy, or stand where they are
-    (if (i32.eq (i32.load (i32.sub (local.get $off) (i32.const 8))) (local.get $used))
-      (then
-        (if (i32.ne (local.get $dst) (local.get $off))
-          (then (memory.copy (local.get $dst) (local.get $off) (i32.mul (local.get $used) (local.get $es)))))
-        (return (local.get $used))))
-    (block $done (loop $each
-      (br_if $done (i32.ge_u (local.get $i) (local.get $used)))
-      (local.set $slot (i32.add (local.get $off) (i32.mul (local.get $i) (local.get $es))))
-      (if (i64.ne (i64.load offset=8 (local.get $slot)) (i64.const ${TOMB_NAN}))
-        (then
-          (memory.copy (i32.add (local.get $dst) (i32.mul (local.get $j) (local.get $es))) (local.get $slot) (local.get $es))
-          (local.set $j (i32.add (local.get $j) (i32.const 1)))))
-      (local.set $i (i32.add (local.get $i) (i32.const 1)))
-      (br $each)))
-    (local.get $j))`
-
-/** The first `n` entries of the block at `off`, of `cap` empty buckets, take a
- *  bucket each by their stored hashes, and the block's count is `n`. */
-export const genOrdIndex = () => `(func $__ord_index (param $off i32) (param $cap i32) (param $es i32) (param $n i32)
-    (local $nix i32) (local $m i32) (local $i i32) (local $slot i32) (local $h i32) (local $b i32)
-    (local.set $nix (i32.add (local.get $off) (i32.mul ${ordEntriesWat('(local.get $cap)')} (local.get $es))))
-    (local.set $m (i32.sub (local.get $cap) (i32.const 1)))
-    (local.set $slot (local.get $off))
-    (block $indexed (loop $index
-      (br_if $indexed (i32.ge_u (local.get $i) (local.get $n)))
-      (local.set $h (i32.load (local.get $slot)))
-      (local.set $b (i32.and (local.get $h) (local.get $m)))
-      (block $placed (loop $probe
-        (br_if $placed (i32.eqz (i32.load (i32.add (local.get $nix) (i32.shl (local.get $b) (i32.const 2))))))
-        (local.set $b (i32.and (i32.add (local.get $b) (i32.const 1)) (local.get $m)))
-        (br $probe)))
-      (local.set $i (i32.add (local.get $i) (i32.const 1)))
-      (i32.store (i32.add (local.get $nix) (i32.shl (local.get $b) (i32.const 2)))
-        (i32.or (i32.and (local.get $h) (i32.const ${TAG})) (local.get $i)))
-      (local.set $slot (i32.add (local.get $slot) (local.get $es)))
-      (br $index)))
-    (i32.store ${ordUsedAddrWat('(local.get $off)', '(local.get $cap)', '(local.get $es)')} (local.get $n)))`
-
 /** A copy of the table at `off` (`new Set(set)`, `new Map(map)`), sized for
  *  `want` buckets: the block whole where it holds no more (its entries keep
  *  their order and their sequences, its buckets their places), else the live
- *  entries rebuilt into `want`. The table's own properties stay its own. */
+ *  entries laid into `want`. The table's own properties stay its own. */
 export const genOrdCopy = () => `(func $__ord_copy (param $off i32) (param $es i32) (param $want i32) (result i32)
     (local $cap i32) (local $dst i32)
-    (local.set $cap (i32.load (i32.sub (local.get $off) (i32.const 4))))
-    (if (i32.le_u (local.get $cap) (local.get $want))
+    (local.set $cap ${ordCapWat('(local.get $off)')})
+    (if (i32.gt_u (local.get $cap) (local.get $want))
       (then
-        (local.set $dst (call $__alloc_hdr_n (i32.load (i32.sub (local.get $off) (i32.const 8))) (local.get $cap) ${ordStrideWat('(local.get $es)')}))
-        (memory.copy (local.get $dst) (local.get $off) ${ordBytesWat('(local.get $cap)', '(local.get $es)')})
+        (local.set $dst (call $__ord_new (local.get $want) (local.get $es)))
+        (call $__ord_lay (local.get $dst) ${ordFirstWat('(local.get $off)')} ${ordUsedWat('(local.get $off)')} ${ordFirstWat('(local.get $dst)')} (local.get $want) (local.get $es))
         (return (local.get $dst))))
-    (local.set $dst (call $__ord_rebuild (local.get $off) (local.get $cap) (local.get $es) (local.get $want)))
-    (i64.store (i32.sub (local.get $dst) (i32.const 16)) (i64.const 0))
+    (local.set $dst (call $__ord_new (local.get $cap) (local.get $es)))
+    (i32.store (i32.sub (local.get $dst) (i32.const 8)) (i32.load (i32.sub (local.get $off) (i32.const 8))))
+    (i32.store offset=${TABLE.USED} (local.get $dst) ${ordUsedWat('(local.get $off)')})
+    (memory.copy ${ordFirstWat('(local.get $dst)')} ${ordFirstWat('(local.get $off)')} ${ordBytesWat('(local.get $cap)', '(local.get $es)')})
     (local.get $dst))`
-
-// The size tier's rebuild walks the old entries once: each live one copied to
-// the new block's next entry and given its bucket by its stored hash there.
-const leanRebuild = () => `(func $__ord_rebuild (param $off i32) (param $cap i32) (param $es i32) (param $newcap i32) (result i32)
-    (local $newptr i32) (local $used i32) (local $i i32) (local $j i32) (local $slot i32) (local $nix i32) (local $m i32) (local $h i32) (local $b i32)
-    (local.set $newptr (call $__alloc_hdr_n (i32.const 0) (local.get $newcap) ${ordStrideWat('(local.get $es)')}))
-    ;; the table's own properties stay its own
-    (i64.store (i32.sub (local.get $newptr) (i32.const 16)) (i64.load (i32.sub (local.get $off) (i32.const 16))))
-    (local.set $used (i32.load ${ordUsedAddrWat('(local.get $off)', '(local.get $cap)', '(local.get $es)')}))
-    (local.set $nix (i32.add (local.get $newptr) (i32.mul ${ordEntriesWat('(local.get $newcap)')} (local.get $es))))
-    (local.set $m (i32.sub (local.get $newcap) (i32.const 1)))
-    (block $done (loop $each
-      (br_if $done (i32.ge_u (local.get $i) (local.get $used)))
-      (local.set $slot (i32.add (local.get $off) (i32.mul (local.get $i) (local.get $es))))
-      (if (i64.ne (i64.load offset=8 (local.get $slot)) (i64.const ${TOMB_NAN}))
-        (then
-          (memory.copy (i32.add (local.get $newptr) (i32.mul (local.get $j) (local.get $es))) (local.get $slot) (local.get $es))
-          (local.set $h (i32.load (local.get $slot)))
-          (local.set $b (i32.and (local.get $h) (local.get $m)))
-          (block $placed (loop $probe
-            (br_if $placed (i32.eqz (i32.load (i32.add (local.get $nix) (i32.shl (local.get $b) (i32.const 2))))))
-            (local.set $b (i32.and (i32.add (local.get $b) (i32.const 1)) (local.get $m)))
-            (br $probe)))
-          (local.set $j (i32.add (local.get $j) (i32.const 1)))
-          (i32.store (i32.add (local.get $nix) (i32.shl (local.get $b) (i32.const 2)))
-            (i32.or (i32.and (local.get $h) (i32.const ${TAG})) (local.get $j)))))
-      (local.set $i (i32.add (local.get $i) (i32.const 1)))
-      (br $each)))
-    (i32.store ${ordUsedAddrWat('(local.get $newptr)', '(local.get $newcap)', '(local.get $es)')} (local.get $j))
-    (i32.store (i32.sub (local.get $newptr) (i32.const 8)) (local.get $j))
-    (local.get $newptr))`
-
-/** The live entries of the table at `off`, in their order, in a new block of
- *  `newcap` buckets (it holds them: the callers size it), re-indexed by their
- *  stored hashes; the table's own properties carried. */
-export const genOrdRebuild = () => lean() ? leanRebuild() : `(func $__ord_rebuild (param $off i32) (param $cap i32) (param $es i32) (param $newcap i32) (result i32)
-    (local $newptr i32) (local $j i32)
-    (local.set $newptr (call $__alloc_hdr_n (i32.const 0) (local.get $newcap) ${ordStrideWat('(local.get $es)')}))
-    ;; the table's own properties stay its own
-    (i64.store (i32.sub (local.get $newptr) (i32.const 16)) (i64.load (i32.sub (local.get $off) (i32.const 16))))
-    (local.set $j (call $__ord_live (local.get $off) (local.get $newptr) (local.get $cap) (local.get $es)))
-    (call $__ord_index (local.get $newptr) (local.get $newcap) (local.get $es) (local.get $j))
-    (i32.store (i32.sub (local.get $newptr) (i32.const 8)) (local.get $j))
-    (local.get $newptr))`

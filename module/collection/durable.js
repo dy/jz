@@ -50,7 +50,7 @@ import { i64Hex } from '../../layout.js'
 export const hasDurableReset = () => ctx.transform.alloc !== false && ctx.scope.globals.has('__heap_reset')
 export const heapResetWat = () => hasDurableReset() ? '(global.get $__heap_reset)' : '(i32.const 0)'
 
-// A growable ARRAY/HASH/SET/MAP relocates by leaving a forwarding header behind
+// A growable ARRAY/HASH relocates by leaving a forwarding header behind
 // (cap=-1 sentinel at off-4, new offset at off-8 — see layout.js's followForwardingWat).
 // That is only safe WITHIN one compile round: `_clear()` rewinds the arena but never
 // zeroes memory, so a forward written into a DURABLE header (offOld < __heap_reset,
@@ -296,17 +296,17 @@ export const durableMaskSnapIR = (off, idx = null) => {
         (call $__durable_words_snap (i32.sub (local.get $${off}) (i32.const 8)) (i32.const 1))))`
 }
 
-// A table (a Set's or a Map's, module/collection/ordered.js; a dictionary's,
-// module/collection/upsert.js) at `off` of `bytes` is saved whole at the
-// round's first write (core/durable-log.js `__durable_tbl_snap`). A table the
+// A table at `off` is saved whole at the round's first write: a dictionary's of
+// `bytes` (module/collection/upsert.js; core/durable-log.js `__durable_tbl_snap`), a
+// Set's or a Map's by its entries' bytes (module/collection/ordered.js, `__durable_ord_snap`). A table the
 // call made pays the compare with the reset mark; the table saved last, the
 // one a module's writes keep coming back to, a second compare with
 // `__durable_tbl_last`, which the save sets and the reset clears; any other
 // durable table the call, whose body tests its bit.
-export const durableTblSnapIR = (off, bytes) => {
+export const durableTblSnapIR = (off, bytes, snap = '$__durable_tbl_snap') => {
   if (!hasDurableReset()) return ''
   return `
     (if (i32.lt_u (local.get $${off}) ${heapResetWat()})
       (then (if (i32.ne (local.get $${off}) (global.get $__durable_tbl_last))
-        (then (call $__durable_tbl_snap (local.get $${off}) ${bytes})))))`
+        (then (call ${snap} (local.get $${off}) ${bytes})))))`
 }

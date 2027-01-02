@@ -75,11 +75,11 @@
  */
 import { numericArraysOn } from '../../src/compile/numeric-arrays.js'
 import { buildsOn } from '../../src/compile/string-builder.js'
-import { ctx, PTR, LAYOUT, HEAP, FORWARDING_MASK, declGlobal } from '../../src/ctx.js'
+import { ctx, PTR, LAYOUT, HEAP, TABLE, FORWARDING_MASK, declGlobal } from '../../src/ctx.js'
 import { TOMB_NAN, wideBig } from '../../src/ir.js'
 import { nanPrefixHex, nanPrefixMaskHex, ssoBitI64Hex, STR_HCACHE_BIT, STR_CAP_BIT, ARRAY_RAW, LOOP_RECORD, byteRoomWat } from '../../layout.js'
 import { collectionLaneBytes } from '../collection/upsert.js'
-import { ordEntriesWat, ordUsedAddrWat, ordStrideWat } from '../collection/ordered.js'
+import { ordBytesWat, ordFirstWat, ordUsedWat, ordIndexWat, ordCapWat } from '../collection/ordered.js'
 import { compactOn, sitesOn, stubEntries, stubLogBytes, declarePin, declareSites, stubLogIR, COST_CAP, compactSlack, PRESSURE_SLACK, MARGIN, DBG_COMPACT } from './stub-log.js'
 export { compactOn, sitesOn, stubEntries, stubLogBytes, declarePin, declareSites, stubLogIR, COST_CAP }
 import { valKindToPtr } from '../../src/ir/pointers.js'
@@ -173,21 +173,6 @@ export const registerCompact = () => {
   const isBox = (b) => `(i64.eq (i64.and ${b} (i64.const ${nanPrefixMaskHex()})) (i64.const ${nanPrefixHex()}))`
   const lane = collectionLaneBytes()
   const has = (g) => ctx.scope.globals.has(g)
-  // A Set's or a Map's entries to walk: its appended count, where the block fits
-  // whole (`__gc_fit` returned all its buckets); none of a block cut short,
-  // whose count lies past what fits (the load, `fit` buckets of the block's own
-  // stride in, stays inside what does); a dictionary's slots, as fit.
-  const ordFit = (t, p, fit, stride) => `(call $__gc_ord_n ${t} ${p} ${fit} ${stride})`
-  ctx.core.stdlib['__gc_ord_n'] = `(func $__gc_ord_n (param $t i32) (param $p i32) (param $fit i32) (param $stride i32) (result i32)
-    (if (result i32) (i32.eq (local.get $t) (i32.const ${PTR.HASH}))
-      (then (local.get $fit))
-      (else (select
-        (i32.load (i32.sub (i32.add (local.get $p) (i32.mul (local.get $fit) (local.get $stride))) (i32.const 4)))
-        (i32.const 0)
-        (i32.eq (local.get $fit) (i32.load (i32.sub (local.get $p) (i32.const 4))))))))`
-  // a Set's or a Map's block stride (module/collection/ordered.js)
-  const ordStrideOf = (e) => ordStrideWat(e)
-
   // Whether the word names memory of the module's: a box with a heap tag, not
   // a string held in its pointer.
   // An array's record (module/collection/record.js) is a block of the heap's too.
@@ -517,7 +502,7 @@ export const registerCompact = () => {
   // One value: the block it names kept whole, listed where its words hold
   // pointers, those pointers pushed for their walk.
   ctx.core.stdlib['__gc_mark'] = () => `(func $__gc_mark (param $w i64)
-    (local $t i32) (local $aux i32) (local $off i32) (local $n i32) (local $cap i32) (local $p i32) (local $e i32) (local $stride i32) (local $row i32) (local $k i32)
+    (local $t i32) (local $aux i32) (local $off i32) (local $n i32) (local $cap i32) (local $p i32) (local $e i32) (local $row i32) (local $k i32)
     (if (i32.eqz (call $__gc_box (local.get $w))) (then (return)))
     (local.set $t ${tagOf('(local.get $w)')})
     (local.set $aux ${auxOf('(local.get $w)')})
@@ -634,15 +619,20 @@ export const registerCompact = () => {
     (if (i32.and (i32.shl (i32.const 1) (local.get $t)) (i32.const ${(1 << PTR.HASH) | (1 << PTR.SET) | (1 << PTR.MAP)}))
       (then
         (local.set $e (select (i32.const ${SET_ENTRY}) (i32.const ${MAP_ENTRY}) (i32.eq (local.get $t) (i32.const ${PTR.SET}))))
-        ;; a HASH's slots carry the hash lane after them; a Set's or a Map's
-        ;; block's stride follows its buckets (module/collection/ordered.js ordStride)
-        (local.set $stride (select (i32.const ${MAP_ENTRY + lane}) ${ordStrideOf('(local.get $e)')} (i32.eq (local.get $t) (i32.const ${PTR.HASH}))))
-        (local.set $cap (call $__gc_fit (local.get $p) (i32.load (i32.sub (local.get $p) (i32.const 4))) (local.get $stride)))
-        (call $__gc_keep (i32.sub (local.get $p) (i32.const 16)) (i32.add (local.get $p) (i32.mul (local.get $cap) (local.get $stride))))
         (call $__gc_list (i32.wrap_i64 (i64.shr_u (local.get $w) (i64.const 32))) (local.get $p))
-        (if (i32.ne (local.get $t) (i32.const ${PTR.HASH})) (then ${props('(local.get $p)')}))
-        ;; a Set's or a Map's entries end at its appended count
-        (local.set $cap ${ordFit('(local.get $t)', '(local.get $p)', '(local.get $cap)', '(local.get $stride)')})
+        (if (i32.eq (local.get $t) (i32.const ${PTR.HASH}))
+          (then
+            ;; a HASH's slots carry the hash lane after them
+            (local.set $cap (call $__gc_fit (local.get $p) (i32.load (i32.sub (local.get $p) (i32.const 4))) (i32.const ${MAP_ENTRY + lane})))
+            (call $__gc_keep (i32.sub (local.get $p) (i32.const 16)) (i32.add (local.get $p) (i32.mul (local.get $cap) (i32.const ${MAP_ENTRY + lane})))))
+          (else
+            ;; a Set's or a Map's header, and the block it names, its entries up to their count (layout.js TABLE)
+            (call $__gc_keep (i32.sub (local.get $p) (i32.const 16)) (i32.add (local.get $p) (i32.const ${TABLE.BYTES})))
+            ${props('(local.get $p)')}
+            (local.set $cap ${ordUsedWat('(local.get $p)')})
+            (local.set $n ${ordBytesWat(ordCapWat('(local.get $p)'), '(local.get $e)')})
+            (local.set $p ${ordFirstWat('(local.get $p)')})
+            (call $__gc_keep (local.get $p) (i32.add (local.get $p) (local.get $n)))))
         (local.set $n (i32.add (local.get $p) (i32.mul (local.get $cap) (local.get $e))))
         (block $done (loop $entry
           (br_if $done (i32.ge_u (local.get $p) (local.get $n)))
@@ -828,11 +818,16 @@ export const registerCompact = () => {
         (return)))
     (if (i32.and (i32.shl (i32.const 1) (local.get $t)) (i32.const ${(1 << PTR.HASH) | (1 << PTR.SET) | (1 << PTR.MAP)}))
       (then
-        (if (i32.ne (local.get $t) (i32.const ${PTR.HASH})) (then ${fwdProps('(local.get $p)')}))
         (local.set $e (select (i32.const ${SET_ENTRY}) (i32.const ${MAP_ENTRY}) (i32.eq (local.get $t) (i32.const ${PTR.SET}))))
-        (local.set $cap (call $__gc_fit (local.get $p) (i32.load (i32.sub (local.get $p) (i32.const 4)))
-          (select (i32.const ${MAP_ENTRY + lane}) ${ordStrideOf('(local.get $e)')} (i32.eq (local.get $t) (i32.const ${PTR.HASH})))))
-        (local.set $cap ${ordFit('(local.get $t)', '(local.get $p)', '(local.get $cap)', ordStrideOf('(local.get $e)'))})
+        (if (i32.eq (local.get $t) (i32.const ${PTR.HASH}))
+          (then (local.set $cap (call $__gc_fit (local.get $p) (i32.load (i32.sub (local.get $p) (i32.const 4))) (i32.const ${MAP_ENTRY + lane}))))
+          (else
+            ${fwdProps('(local.get $p)')}
+            (local.set $cap ${ordUsedWat('(local.get $p)')})
+            (local.set $k ${ordFirstWat('(local.get $p)')})
+            (i32.store (local.get $p) (call $__gc_fwd_raw (local.get $k)))
+            (i32.store offset=${TABLE.INDEX} (local.get $p) (call $__gc_fwd_raw ${ordIndexWat('(local.get $p)')}))
+            (local.set $p (local.get $k))))
         (local.set $n (i32.add (local.get $p) (i32.mul (local.get $cap) (local.get $e))))
         (block $done (loop $entry
           (br_if $done (i32.ge_u (local.get $p) (local.get $n)))
@@ -880,7 +875,7 @@ export const registerCompact = () => {
   // did not reach goes, so no object later laid at that address takes its
   // properties. A table `__start` made lies below the reset mark: the round
   // saved it whole before its first write (core/durable-log.js
-  // `__durable_tbl_snap`), and the reset puts the saved words back over the
+  // `__durable_tbl_snap`, `__durable_ord_snap`), and the reset puts the saved words back over the
   // rebuild. Answers whether it rebuilt the table.
   const rebuildOn = () => !!(ctx.linkDemand.set || ctx.linkDemand.map)
   // the program writes the table of named properties and compacts (wat/assemble/stdlib-pull.js joins the rekey to the move)
@@ -966,8 +961,10 @@ export const registerCompact = () => {
   ctx.core.stdlib['__gc_rehash_ord'] = `(func $__gc_rehash_ord (param $p i32) (param $es i32)
     (local $cap i32) (local $used i32) (local $ix i32) (local $m i32) (local $i i32) (local $slot i32)
     (local $key i64) (local $h i32) (local $b i32) (local $any i32)
-    (local.set $cap (i32.load (i32.sub (local.get $p) (i32.const 4))))
-    (local.set $used (i32.load ${ordUsedAddrWat('(local.get $p)', '(local.get $cap)', '(local.get $es)')}))
+    (local.set $cap ${ordCapWat('(local.get $p)')})
+    (local.set $used ${ordUsedWat('(local.get $p)')})
+    (local.set $ix ${ordIndexWat('(local.get $p)')})
+    (local.set $p ${ordFirstWat('(local.get $p)')})
     ;; keys hashed by their bits: any that names memory the move may have changed
     (block $scan (loop $probe
       (br_if $scan (i32.ge_u (local.get $i) (local.get $used)))
@@ -977,7 +974,6 @@ export const registerCompact = () => {
       (local.set $i (i32.add (local.get $i) (i32.const 1)))
       (br $probe)))
     (if (i32.eqz (local.get $any)) (then (return)))
-    (local.set $ix (i32.add (local.get $p) (i32.mul ${ordEntriesWat('(local.get $cap)')} (local.get $es))))
     (local.set $m (i32.sub (local.get $cap) (i32.const 1)))
     (memory.fill (local.get $ix) (i32.const 0) (i32.shl (local.get $cap) (i32.const 2)))
     (local.set $i (i32.const 0))
@@ -1512,11 +1508,11 @@ export const COMPACT_DEPS = {
   __gc_fit: [],
   __gc_cell: ['__gc_seen', '__gc_keep', '__gc_list', '__gc_push'],
   __gc_rec: ['__gc_seen', '__gc_keep', '__gc_list', '__gc_push', '__gc_fit'],
-  __gc_mark: () => [...(DBG_GC ? bareDeps() : []), '__gc_box', '__gc_canon', '__gc_seen', '__gc_keep', '__gc_list', '__gc_push', '__gc_row', '__gc_cell', '__gc_fit', '__gc_ord_n'],
+  __gc_mark: () => [...(DBG_GC ? bareDeps() : []), '__gc_box', '__gc_canon', '__gc_seen', '__gc_keep', '__gc_list', '__gc_push', '__gc_row', '__gc_cell', '__gc_fit'],
   __gc_fwd_raw: [],
   __gc_defer: ['__gc_more'],
   __gc_fwd: ['__gc_box', '__gc_canon', '__gc_fwd_raw'],
-  __gc_update: ['__gc_fwd', '__gc_fwd_raw', '__gc_row', '__gc_defer', '__gc_fit', '__gc_canon', '__gc_ord_n'],
+  __gc_update: ['__gc_fwd', '__gc_fwd_raw', '__gc_row', '__gc_defer', '__gc_fit', '__gc_canon'],
   __gc_rehash: ['__gc_box', '__gc_room', '__map_hash'],
   __gc_rehash_ord: ['__gc_box', '__map_hash'],
   __gc_roots: () => ['__gc_mark', '__gc_fwd', '__gc_fwd_raw', '__gc_keep', '__gc_rec', '__gc_push', '__mkptr'],

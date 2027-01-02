@@ -4,6 +4,7 @@ import test from 'tst'
 import { is, ok, almost, throws } from 'tst/assert.js'
 import { onWasi, onKernel, adaptI64, levels, boxed, ownedLevels } from './_matrix.js'
 import { UNDEF_NAN, instantiate } from '../interop.js'
+import { TABLE } from '../layout.js'
 import { BIGINT_TYPED_STORE_CALLS, BIGINT_TYPED_STORE_CATCH_SOURCE, BIGINT_TYPED_STORE_ERROR_SOURCE, BIGINT_TYPED_STORE_PAYLOAD, BIGINT_TYPED_STORE_SOURCE, BIGINT_TYPED_STORE_THROW_CALLS } from './_bigint-typed-store-corpus.js'
 import { cases, oracle, compileInProcess, jz, jzWat, compile, funcWat } from './util.js'
 import parseWat from 'watr/parse'
@@ -390,10 +391,11 @@ test('Map/Set: a holder of a grown table reaches it in one hop', async () => {
   }
 })
 
-// A table that ends at the heap top grows where it stands (collection/ordered.js
-// genOrdGrow): its live entries close up past its tombstones, its buckets
-// re-index, and its holders find its block live, no stub to hop.
-test('Map/Set: a table at the heap top grows in place', () => {
+// A table's header stays where it was made, whatever its block does (collection/ordered.js,
+// layout.js TABLE): a block at the heap top grows where it stands, its live entries
+// closing up past its tombstones, its buckets laid anew; any other moves, and the header
+// names it. No growth leaves a stub.
+test('Map/Set: a growth leaves the header where it stands, and the block too at the heap top', () => {
   const src = `
     export let built = (n) => { const s = new Set(); for (let i = 0; i < n; i++) s.add(i * 3); return s }
     export let interleaved = (n) => { const s = new Set(), keep = []; for (let i = 0; i < n; i++) { s.add(i * 3); keep.push([i]) } return s }
@@ -408,10 +410,38 @@ test('Map/Set: a table at the heap top grows in place', () => {
   }
   if (onWasi() || onKernel()) return
   const ex = instantiate(compile(src, { optimize: 'speed' })).instance.exports
-  const dv = () => new DataView(ex.memory.buffer)
-  const capOf = (bits) => dv().getInt32(Number(bits & 0xFFFFFFFFn) - 4, true)
-  ok(capOf(ex.built(5000)) >= 8192, 'grown at the heap top: the holder names the live table')
-  is(capOf(ex.interleaved(5000)), -1, 'grown under later allocations: the holder names a stub')
+  const table = (bits) => {
+    const dv = new DataView(ex.memory.buffer), off = Number(bits & 0xFFFFFFFFn)
+    return { size: dv.getInt32(off - 8, true), cap: dv.getInt32(off - 4, true), behind: dv.getUint32(off + TABLE.ENTRIES, true) === off + TABLE.BYTES }
+  }
+  const built = table(ex.built(5000)), moved = table(ex.interleaved(5000))
+  ok(built.cap >= 8192 && built.behind, 'grown at the heap top: the block stands behind its header')
+  is([built.size, moved.size], [5000, 5000])
+  ok(moved.cap === built.cap && !moved.behind, 'grown under later allocations: the same header names a block elsewhere')
+})
+
+// The address in a Set's or a Map's pointer is its identity: every holder, a key among
+// them, names the one header before and after the growths.
+test('Map/Set: a grown table is the same key, the same value and the same reference everywhere', () => {
+  const src = `
+    const kept = new Map([['start', 1]]), names = new Set(['a'])
+    export let f = (n) => {
+      const s = new Set(), m = new Map(), by = new Map([[s, 'set'], [m, 'map']]), box = { s, m }, seen = new Set([s, m])
+      for (let i = 0; i < n; i++) { s.add(i); m.set('k' + i, [i]); box.last = [i] }
+      const t = [s][0], u = { m }.m
+      return [by.get(s), by.get(m), seen.has(t), seen.has(u), box.s === s, box.m === u, t === s, u !== m, s === m, by.get(box.m), box.s.size, u.size, m.get('k' + (n - 1))[0]].join()
+    }
+    export let g = (n) => { for (let i = 0; i < n; i++) { kept.set(i, [i]); names.add('n' + i) } if (n % 2) { kept.delete('start'); names.delete('a') } return [kept.size, names.size, kept.get('start'), names.has('a'), [...kept.keys()].slice(0, 3), [...names].slice(-2)].join() }
+    export let clear = () => { kept.clear(); names.clear(); kept.set('z', 2); return kept.size + [...names].length + kept.get('z') }`
+  const js = oracle(src)
+  for (const optimize of levels(0, 2, 'speed', 'size')) {
+    const { exports: e, memory } = jz(src, { optimize })
+    for (const n of [1, 9, 3000]) is(e.f(n), js.f(n), `f(${n}), O${optimize}`)
+    if (!memory?.reset) continue
+    // a table made at start, grown, emptied and filled in a round, reads after each reset as it started
+    for (const n of [0, 1, 40, 3001, 2]) { is(e.g(n), oracle(src).g(n), `g(${n}), O${optimize}`); memory.reset(); is(e.g(0), oracle(src).g(0), `after the reset of g(${n}), O${optimize}`) }
+    is(e.clear(), oracle(src).clear(), `clear, O${optimize}`); memory.reset(); is(e.g(0), oracle(src).g(0), `after the reset of a clear, O${optimize}`)
+  }
 })
 
 // A Set's and a Map's table keeps its entries in insertion order
@@ -2026,9 +2056,9 @@ test('self-compile compact collections: entry hash replaces the redundant probe 
   ok(funcWat(compact, '__hash_get_local').includes('(i32.load (local.get $slot))'), 'compact artifact probes the hash already stored in each entry')
   ok(!funcWat(compact, '__hash_get_local').includes('(i32.load (local.get $ls))'), 'compact probe has no side-lane load')
 
-  // Two consecutive empty allocations expose the exact block stride: 16-byte
-  // header + 8 initial buckets of half the entry's width and a bucket word, or of
-  // three quarters of it in compact collections.
+  // Two consecutive empty allocations expose the exact bytes of a table: its header
+  // of 32, 8 initial buckets of a word, and the entries half of them less one take, or
+  // three quarters less one in compact collections (layout.js ordBytes).
   const allocSrc = 'export let map=()=>new Map(); export let set=()=>new Set()'
   const blockDelta = (compactCollections, name) => {
     const raw = jz(allocSrc, { optimize: false, _compactCollections: compactCollections }).instance.exports[name]
@@ -2036,10 +2066,10 @@ test('self-compile compact collections: entry hash replaces the redundant probe 
     const a = off(raw()), b = off(raw())
     return b - a
   }
-  is(blockDelta(false, 'map'), 144) // 16 + 8*16, half full
-  is(blockDelta(true, 'map'), 192)  // 16 + 8*22, three in four
-  is(blockDelta(false, 'set'), 112) // 16 + 8*12
-  is(blockDelta(true, 'set'), 144)  // 16 + 8*16
+  is(blockDelta(false, 'map'), 136) // 32 + 8*4 + 3*24, half full
+  is(blockDelta(true, 'map'), 184)  // 32 + 8*4 + 5*24, three in four
+  is(blockDelta(false, 'set'), 112) // 32 + 8*4 + 3*16
+  is(blockDelta(true, 'set'), 144)  // 32 + 8*4 + 5*16
   is(run(src, { optimize: false, _compactCollections: true }).f(), 860)
   is(run(src, { optimize: 3, _compactCollections: true }).f(), 860)
 })

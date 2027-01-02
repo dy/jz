@@ -1,9 +1,10 @@
 // Spread, destruct alias, TypedArrays, Set, Map
 import test from 'tst'
 import { is, ok, throws } from 'tst/assert.js'
-import { adaptI64, levels, belowOpt, onWasi, ownedLevels } from './_matrix.js'
+import { adaptI64, levels, belowOpt, onKernel, onWasi, ownedLevels } from './_matrix.js'
 import { run, oracle, jz, compile, agreeScript } from './util.js'
 import { UNDEF_NAN } from '../interop.js'
+import { TABLE, ordBytes } from '../layout.js'
 
 test('optional chains: grouping preserves chain boundaries, receivers and argument order', () => {
   const source = `let gets = 0, args = 0, keys = 0
@@ -359,10 +360,9 @@ test('collection: a statement\'s find takes its key\'s form', () => {
 
 // The speed tier lays a Set's and a Map's table a quarter full (collection/ordered.js
 // load): its index holds four buckets an entry, so a find walks a shorter run; a new
-// table starts with the entries a half-full one of eight buckets holds. A Set's block
-// is then eight bytes a bucket, an array's stride, and is filled with zeros as every
-// table's is (ir/arrays.js allocPtr): a block a call frees holds the bytes of the
-// last, which read as buckets in use.
+// table starts with the entries a half-full one of eight buckets holds. Its buckets are
+// filled with zeros as it is made (`__ord_new`): a block a call frees holds the bytes of
+// the last, which read as buckets in use.
 test('collection: the speed tier\'s tables are a quarter full', () => {
   const src = `export let f = (n) => { const m = new Map(), s = new Set(); for (let i = 0; i < n; i++) { m.set(i * 3, i); s.add(i * 5) } let c = 0; for (let i = 0; i < n; i++) c += (m.get(i) ?? 0) + (s.has(i) ? 1 : 0); return c + m.size + s.size }`
   const js = oracle(src).f
@@ -371,11 +371,15 @@ test('collection: the speed tier\'s tables are a quarter full', () => {
     const f = run(src, { optimize }).f
     for (const n of [0, 1, 3, 4, 40, 1000, 7, 3]) is(f(n), js(n), `O${optimize}, n ${n}`)
   }
-  const speed = compile(src, { wat: true, optimize: 'speed' }), half = compile(src, { wat: true, optimize: { level: 2 } })
-  ok(/call \$__alloc_hdr_n\s+\(i32\.const 16\)\s+\(i32\.const 10\)/.test(speed) && /call \$__alloc_hdr_n\s+\(i32\.const 16\)\s+\(i32\.const 8\)/.test(speed),
-    'at speed a Map\'s table of 16 buckets of 10 bytes, a Set\'s of 8')
-  ok(/call \$__alloc_hdr_n\s+\(i32\.const 8\)\s+\(i32\.const 16\)/.test(half) && /call \$__alloc_hdr_n\s+\(i32\.const 8\)\s+\(i32\.const 12\)/.test(half),
-    'at level 2 a Map\'s table of 8 buckets of 16 bytes, a Set\'s of 12')
+  if (onKernel() || onWasi()) return
+  // (what a new table takes: its header and the block of its buckets and entries, layout.js ordBytes)
+  for (const [optimize, cap, load] of [['speed', 16, 2], [2, 8, 4]]) {
+    const { instance } = jz('export let map = () => new Map(), set = () => new Set()', { optimize }), heap = () => instance.exports.__jz_heap.value
+    for (const [kind, entry] of [['map', 24], ['set', 16]]) {
+      const at = heap(); instance.exports[kind]()
+      is(heap() - at, 16 + TABLE.BYTES + ordBytes(cap, entry, load), `a new ${kind} at ${optimize}: ${cap} buckets, ${load} in eight filled`)
+    }
+  }
 })
 
 test('Map: get missing returns nullish', () => {

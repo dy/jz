@@ -401,7 +401,7 @@ export function toBool(node) {
  *  i32/pointer params retain their representation. `ir` is `emit(node)`'s: this function never emits, only coerces. */
 export function coerceArg(ir, param, node, func = null) {
   if (param?.ptrKind != null) {
-    // PTR.OBJECT never forwards (FORWARDING_MASK — only ARRAY/HASH/SET/MAP
+    // PTR.OBJECT never forwards (FORWARDING_MASK — only ARRAY/HASH
     // headers relocate on growth), so the offset extracts inline instead of
     // the forwarding-aware __ptr_offset call. The union-cursor clone's cell
     // address rides this; watr's box∘unbox folds then erase the round-trip.

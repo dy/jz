@@ -19,7 +19,7 @@ import { HOT_PASSES } from './passes.js'
 import { INTRINSIC_ARITY } from './builtin-signatures.js'
 import { followForwardingWat as hopWat } from '../layout.js'
 import { DYNAMIC_HELPER } from './runtime-names.js'
-export { HEAP, LAYOUT, PTR, FORWARDING_MASK, ssoBitI64Hex } from '../layout.js'
+export { HEAP, LAYOUT, PTR, TABLE, FORWARDING_MASK, ssoBitI64Hex } from '../layout.js'
 
 // === Carrier layout ===
 // Canonical bit layout lives in layout.js (compiler-free). Re-exported above for

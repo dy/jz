@@ -71,6 +71,7 @@ export const HELPERS = [
   ['$__big_num', 'pure', 'reads its operand\'s limbs, which never change'],
   ['$__big_*', 'fresh', 'writes the limbs of the value it makes'],
   ['$__alloc*', 'fresh', 'moves the heap\'s top and writes the header of the block it returns'],
+  ['$__ord_new', 'fresh', 'moves the heap\'s top and writes the header of the table it returns'],
   ['$__str_concat_fresh', 'fresh', 'writes the string it makes'],
   ['$__to_str', 'fresh', 'writes the string it makes'],
   ['$__to_num', 'fresh', 'a conversion, which may allocate a string it parses and no more'],

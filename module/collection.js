@@ -19,13 +19,13 @@
  */
 
 import print from 'watr/print'
-import { ptrOffsetIR, staticArrayPtr, throwCodeIR, throwTypeErrorIR, typed, asF64, asI64, asI32, UNDEF_NAN, TOMB_NAN, temp, tempI32, tempI64, allocPtr, walk, mkPtrIR, ptrTypeEq, boxedPtrTypeEq, elemStore, arrayValue, elemLoad, boolBoxIR, freshId, callWithArgs, numberNanIR, undefExpr, lenWord, capWord, payloadEqWat, wideBig } from '../src/ir.js'
+import { ptrOffsetIR, staticArrayPtr, throwCodeIR, throwTypeErrorIR, typed, asF64, asI64, asI32, UNDEF_NAN, TOMB_NAN, temp, tempI32, tempI64, allocPtr, walk, mkPtrIR, ptrTypeEq, boxedPtrTypeEq, elemStore, arrayValue, elemLoad, boolBoxIR, freshId, callWithArgs, numberNanIR, undefExpr, lenWord, payloadEqWat, wideBig } from '../src/ir.js'
 import { emit, deps, call, general, storedValue, withIgnoredArgs } from '../src/bridge.js'
 import { valTypeOf } from '../src/kind.js'
 import { NUMBER, K as KIND, hasTag, tagOf, core } from '../src/summary/kind.js'
 import { VAL, lookupValType } from '../src/reps.js'
 import { isLiteralStr, ACCESSOR_GET, ACCESSOR_SET, STATIC_BASE, isReassigned, callNode } from '../src/ast.js'
-import { ctx, inc, PTR, LAYOUT, FORWARDING_MASK, registerGetter, declGlobal, setLinkDemand } from '../src/ctx.js'
+import { ctx, inc, PTR, LAYOUT, TABLE, FORWARDING_MASK, registerGetter, declGlobal, setLinkDemand } from '../src/ctx.js'
 import { stringHash } from '../src/string-data.js'
 import { OBJECT_SCHEMA_HI_MASK, objectSchemaGuardHex, STR_INTERN_BIT, STR_HCACHE_BIT, ssoBitI64Hex, encodePtrHi, i64Hex, deletedMaskWat, deletedSlotWat, markDeletedSlotWat, DATA_VIEW_FLAG, HIDDEN_PROPERTY_SEQ, UNLISTED_PROPERTY_SEQ, DYN_CACHE_EMPTY, nanPrefixHex, nanPrefixMaskHex } from '../layout.js'
 import { ssoEncode } from './string.js'
@@ -33,7 +33,6 @@ import { errorCodeLiteral, ERR } from '../err-codes.js'
 import { requireReceiverWat, requireObjectWat, throwCodeName, throwErrorWat } from './core/error-object.js'
 import { sameValueZeroIdentityChain, mapHashStringArm, mapHashBigintArm } from '../layout-kinds.js'
 import { trySlotUpdate } from '../src/compile/slot-update.js'
-import { sitesOn } from './core/stub-log.js'
 import { provenTable, keyForm } from './collection/forms.js'
 import { arrArg, makeCallback } from './array/callback.js'
 import { demandHostReceiver, mayHoldHostValue } from '../src/compile/func-exports.js'
@@ -254,7 +253,7 @@ const keyEq = (fullEq) =>
         (else ${fullEq}))`
 
 import { collectionLaneBytes, genRehash, genUpsert, genLookup, genDelete, genUpsertGrow, genEphemeralSlotUpsert, genEphemeralFixedSlot, genLookupStrict, genUpsertStrictPrehashed, notesKeys } from './collection/upsert.js'
-import { genOrdUpsert, genOrdLookup, genOrdDelete, genOrdGrow, genOrdRebuild, genOrdCopy, genOrdLive, genOrdIndex, genCollStep, genOrdFind, genOrdPutAt, genSlotHeal, genOrdCap, ordInitCap, ordStride, ordStrideWat, ordBytesWat, genHashBits, genHashStr, genEqBits, genEqStr, genOrdProbe, genOrdProbeForm, genOrdInsert, genOrdFull } from './collection/ordered.js'
+import { genOrdUpsert, genOrdLookup, genOrdDelete, genOrdNew, genOrdLay, genOrdGrow, genOrdCopy, genCollStep, genOrdFind, genOrdPutAt, genSlotHeal, genOrdCap, ordInitCap, ordIndexWat, ordCapWat, genHashBits, genHashStr, genEqBits, genEqStr, genOrdProbe, genOrdProbeForm, genOrdInsert } from './collection/ordered.js'
 import { includeCopyKeys } from './object.js'
 import registerRecords, { isRecordWat, orRecordWat } from './collection/record.js'
 import registerLinked from './collection/linked.js'
@@ -272,8 +271,13 @@ export default (ctx) => {
   // self-compile artifact sets 0; ordinary compilations retain the 4-byte lane.
   const lane = collectionLaneBytes()
   const initCap = ordInitCap(collectionInitCap())
-  // a Set's and a Map's table block: bytes per bucket (collection/ordered.js ordStride)
-  const SET_BLOCK = ordStride(SET_ENTRY), MAP_BLOCK = ordStride(MAP_ENTRY)
+  // a new table of `cap` buckets, as WAT and as an allocation (ir/arrays.js allocPtr's shape)
+  const newTable = (es, cap = initCap) => `(call $__ord_new ${typeof cap === 'number' ? `(i32.const ${cap})` : cap} (i32.const ${es}))`
+  const allocTable = (type, tag, cap = ['i32.const', initCap]) => {
+    inc('__ord_new')
+    const local = tempI32(tag)
+    return { local, init: ['local.set', `$${local}`, ['call', '$__ord_new', cap, ['i32.const', type === PTR.SET ? SET_ENTRY : MAP_ENTRY]]], ptr: mkPtrIR(type, 0, ['local.get', `$${local}`]) }
+  }
   // Size tier: `__str_hash` links its plain walk and the probes call it
   // instead of inlining its fast arms (module/collection/upsert.js).
   const lean = !!ctx.transform.optimize?.leanRuntime
@@ -301,21 +305,20 @@ export default (ctx) => {
   // delivers.
   const needsDurableFwdLog = hasDurableReset
   // A Set's or a Map's table, saved whole for the reset at its round's first write (collection/ordered.js)
+  const ordSnapDeps = () => needsDurableFwdLog() ? ['__durable_ord_snap'] : []
+  // a dictionary's (collection/upsert.js)
   const tblSnapDeps = () => needsDurableFwdLog() ? ['__durable_tbl_snap'] : []
   // the note of a key a table takes as a new entry (collection/upsert.js noteKey)
   const noteDeps = () => notesKeys() ? ['__ink_note'] : []
-  // the holder's stub a growth retargets, whose words the relocation log keeps (collection/ordered.js genOrdUpsert)
-  const holderDeps = () => needsDurableFwdLog() && !lean ? ['__durable_fwd_log'] : []
-  // A Set's or Map's insertion: the key's hash and equality, the one-hop
-  // forward, the cold rebuild, the host's store for an external receiver, and
-  // the durable logs of a growth (its stub, the holder's stub) and of an entry.
-  // The size tier's probes, insertion and growth, written once (collection/ordered.js genOrdProbe).
+  // A Set's or Map's insertion: the key's hash and equality, the cold growth, the host's
+  // store for an external receiver, and the table's save for the reset.
+  // The size tier's probes and insertion, written once (collection/ordered.js genOrdProbe).
   const probeDeps = (k = '') => lean ? [k === 'b' ? '__ord_probe_b' : k === 's' ? '__ord_probe_s' : '__ord_probe'] : []
-  const insertDeps = () => lean ? ['__ord_insert', '__ord_full'] : []
-  const ordUpsertDeps = () => [...probeDeps(), ...insertDeps(), '__map_hash', ...pinDeps(), '__same_value_zero', '__ptr_offset_fwd', '__ord_grow',
-    ...(ctx.linkDemand.external ? ['__ext_set'] : []), ...holderDeps(), ...tblSnapDeps()]
+  const insertDeps = () => lean ? ['__ord_insert'] : []
+  const ordUpsertDeps = () => [...probeDeps(), ...insertDeps(), '__map_hash', ...pinDeps(), '__same_value_zero', '__ord_grow',
+    ...(ctx.linkDemand.external ? ['__ext_set'] : []), ...ordSnapDeps()]
   // A delete tombstones its entry where it stands.
-  const ordDeleteDeps = () => [...probeDeps(), '__map_hash', '__same_value_zero', '__ptr_offset_fwd', ...tblSnapDeps()]
+  const ordDeleteDeps = () => [...probeDeps(), '__map_hash', '__same_value_zero', ...ordSnapDeps()]
   // A program that builds an object literal with an accessor resolves a
   // computed key through a layout's view as well (__view_find below).
   const viewDeps = (...names) => viewsOn() ? ['__view_find', ...names] : []
@@ -348,25 +351,26 @@ export default (ctx) => {
     // test/self-compile-includes.js) — that test would fail (and the kernel would trap)
     // without these edges.
     __set_add: () => ordUpsertDeps(),
-    __set_has: () => [...probeDeps(), ...(ctx.linkDemand.external ? ['__map_hash', '__same_value_zero', '__ptr_offset', '__ptr_offset_fwd', '__ext_has'] : ['__map_hash', '__same_value_zero', '__ptr_offset', '__ptr_offset_fwd'])],
+    __set_has: () => [...probeDeps(), '__map_hash', '__same_value_zero', ...(ctx.linkDemand.external ? ['__ext_has'] : [])],
     __set_delete: () => ordDeleteDeps(),
-    __sclone: ['__sclone_rec', '__mkptr', '__alloc_hdr_n'],
-    __sclone_rec: () => ['__ptr_type', '__ptr_offset', '__ptr_offset_fwd', '__ptr_aux', '__is_nullish', '__len', '__alloc', '__alloc_hdr_n', '__mkptr', '__map_get', '__map_set', '__set_add', '__coll_order', '__arr_fill', '__obj_clone', '__hash_new', '__is_symbol', '__sclone_properties'],
+    __sclone: ['__sclone_rec', '__mkptr', '__ord_new'],
+    __sclone_rec: () => ['__ptr_type', '__ptr_offset', '__ptr_offset_fwd', '__ptr_aux', '__is_nullish', '__len', '__alloc', '__alloc_hdr_n', '__ord_new', '__mkptr', '__map_get', '__map_set', '__set_add', '__coll_order', '__arr_fill', '__obj_clone', '__hash_new', '__is_symbol', '__sclone_properties'],
     __sclone_properties: ['__copy_keys', '__sclone_rec', '__ptr_offset', '__ptr_type', '__len', '__dyn_has', '__dyn_get_any', '__str_arr_idx', '__hash_new_small', '__hash_set_local'],
     __map_set: () => ordUpsertDeps(),
-    __map_get: () => [...probeDeps(), ...(ctx.linkDemand.external ? ['__ext_get', '__map_hash', '__same_value_zero', '__ptr_offset', '__ptr_offset_fwd'] : ['__map_hash', '__same_value_zero', '__ptr_offset', '__ptr_offset_fwd'])],
-    __map_get_h: () => ctx.linkDemand.external ? ['__ext_get', '__same_value_zero', '__ptr_offset', '__ptr_offset_fwd'] : ['__same_value_zero', '__ptr_offset', '__ptr_offset_fwd'],
-    __map_has: () => [...probeDeps(), ...(ctx.linkDemand.external ? ['__map_hash', '__same_value_zero', '__ptr_offset', '__ptr_offset_fwd', '__ext_has'] : ['__map_hash', '__same_value_zero', '__ptr_offset', '__ptr_offset_fwd'])],
+    // (a value healed of a grown array's stub follows it: collection/ordered.js healValue)
+    __map_get: () => [...probeDeps(), '__map_hash', '__same_value_zero', '__ptr_offset_fwd', ...(ctx.linkDemand.external ? ['__ext_get'] : [])],
+    __map_get_h: () => ['__same_value_zero', '__ptr_offset_fwd', ...(ctx.linkDemand.external ? ['__ext_get'] : [])],
+    __map_has: () => [...probeDeps(), '__map_hash', '__same_value_zero', ...(ctx.linkDemand.external ? ['__ext_has'] : [])],
     // Prehashed has-probes: caller folds the hash, so no __map_hash dependency.
-    __map_has_h: () => ctx.linkDemand.external ? ['__same_value_zero', '__ptr_offset', '__ptr_offset_fwd', '__ext_has'] : ['__same_value_zero', '__ptr_offset', '__ptr_offset_fwd'],
-    __set_has_h: () => ctx.linkDemand.external ? ['__same_value_zero', '__ptr_offset', '__ptr_offset_fwd', '__ext_has'] : ['__same_value_zero', '__ptr_offset', '__ptr_offset_fwd'],
+    __map_has_h: () => ['__same_value_zero', ...(ctx.linkDemand.external ? ['__ext_has'] : [])],
+    __set_has_h: () => ['__same_value_zero', ...(ctx.linkDemand.external ? ['__ext_has'] : [])],
     __map_delete: () => ordDeleteDeps(),
-    __map_from: () => ['__ptr_type', '__ptr_offset', '__ptr_offset_fwd', '__len', ctx.plans.bigint ? '__typed_idx_tagged' : '__typed_idx', '__map_set', '__map_add_entry', '__mkptr', '__alloc_hdr_n', '__ord_copy', '__table_check', '__ord_cap'],
+    __map_from: () => ['__ptr_type', '__ptr_offset', '__ptr_offset_fwd', '__len', ctx.plans.bigint ? '__typed_idx_tagged' : '__typed_idx', '__map_set', '__map_add_entry', '__mkptr', '__ord_new', '__ord_copy', '__table_check', '__ord_cap'],
     __map_add_entry: () => ['__ptr_type', '__ptr_aux', '__map_set', '__dyn_get_expr', '__throw_map_entry', ctx.plans.bigint ? '__typed_idx_tagged' : '__typed_idx'],
     __throw_map_entry: ['__alloc_hdr', '__mkptr'],
-    // own edge: __map_new's body calls $__alloc_hdr_n — auto-scan-only
+    // own edge: __map_new's body calls $__ord_new; auto-scan-only
     // reachability vanishes under self-compile (test/self-compile-includes.js)
-    __map_new: ['__alloc_hdr_n'],
+    __map_new: ['__ord_new'],
     __hash_set: () => [
       ...(ctx.linkDemand.external ? ['__str_hash', '__key_eq', '__ptr_type', '__ext_set', '__dyn_set'] : ['__str_hash', '__key_eq', '__ptr_type', '__dyn_set']),
       '__zomb_scan', '__coll_rehash', ...tblSnapDeps(), ...noteDeps(),
@@ -385,16 +389,17 @@ export default (ctx) => {
     __hash_set_local: () => ['__str_hash', '__key_eq', '__alloc_hdr_n', '__mkptr', '__zomb_scan', '__coll_rehash', ...tblSnapDeps(), ...noteDeps()],
     __hash_set_value: ['__hash_set_local', '__to_key', '__is_nullish'],
     __map_slot: () => ordUpsertDeps(),
-    __coll_step: ['__ptr_offset_fwd', '__coll_seek'],
-    __ord_grow: ['__ord_rebuild', '__ord_live', '__ord_index', '__table_check', '__memgrow'],
-    __map_find: () => ['__map_hash', ...pinDeps(), '__same_value_zero', '__ptr_offset_fwd', ...tblSnapDeps()],
-    __set_find: () => ['__map_hash', ...pinDeps(), '__same_value_zero', '__ptr_offset_fwd', ...tblSnapDeps()],
-    __map_put_at: () => ['__map_set', '__ptr_offset_fwd'],
+    __coll_step: ['__coll_seek'],
+    __ord_new: ['__alloc'],
+    __ord_lay: [],
+    __ord_grow: ['__ord_lay', '__alloc', '__table_check', '__memgrow'],
+    __map_find: () => ['__map_hash', ...pinDeps(), '__same_value_zero', ...ordSnapDeps()],
+    __set_find: () => ['__map_hash', ...pinDeps(), '__same_value_zero', ...ordSnapDeps()],
+    __map_put_at: ['__map_set'],
     __slot_heal: ['__ptr_offset_fwd'],
-    __set_put_at: () => ['__set_add', '__ptr_offset_fwd'],
-    __ord_rebuild: ['__alloc_hdr_n', '__ord_live', '__ord_index'],
-    __ord_copy: ['__ord_rebuild', '__alloc_hdr_n'],
-    __set_from: ['__is_nullish', '__ptr_offset', '__ord_copy', '__alloc_hdr_n', '__mkptr', '__table_check', '__ord_cap'],
+    __set_put_at: ['__set_add'],
+    __ord_copy: ['__ord_new', '__ord_lay'],
+    __set_from: ['__is_nullish', '__ptr_offset', '__ord_copy', '__ord_new', '__mkptr', '__table_check', '__ord_cap'],
     __hash_slot: () => ['__str_hash', '__key_eq', '__alloc_hdr_n', '__ptr_type', '__ptr_offset', '__ptr_offset_fwd', '__zomb_scan', '__coll_rehash', ...(needsDurableFwdLog() ? ['__durable_fwd_log'] : []), ...tblSnapDeps(), ...noteDeps()],
     __hash_lookup_slot: ['__str_hash', '__key_eq', '__ptr_offset_fwd'],
     __hash_hide: ['__hash_lookup_slot'],
@@ -444,7 +449,7 @@ export default (ctx) => {
     __str_u32_idx: ['__str_length'],
     __typed_str_idx: ['__str_length'],
     __typed_key_idx: ['__typed_str_idx', '__key_eq', '__to_num', '__ftoa', '__str_length', '__char_at'],
-    __coll_clear: () => ['__ptr_type', '__ptr_offset', '__ptr_offset_fwd', ...tblSnapDeps()],
+    __coll_clear: () => ['__ptr_type', ...ordSnapDeps()],
   })
 
   inc('__ptr_offset', '__ptr_offset_fwd', '__cap')
@@ -636,7 +641,7 @@ export default (ctx) => {
   // __map_new() → f64 — allocate empty Map (for JSON.parse, runtime creation)
   ctx.core.stdlib['__map_new'] = `(func $__map_new (result f64)
     (call $__mkptr (i32.const ${PTR.MAP}) (i32.const 0)
-      (call $__alloc_hdr_n (i32.const 0) (i32.const ${initCap}) (i32.const ${MAP_BLOCK}))))`
+      ${newTable(MAP_ENTRY)}))`
 
   // The element node a seeding iterates, as the summary reads its kind: an
   // array's or a typed array's element, a string's character; anything else
@@ -662,7 +667,7 @@ export default (ctx) => {
     (local $off i32) (local $want i32)
     (if (call $__is_nullish (local.get $src))
       (then (return (call $__mkptr (i32.const ${PTR.SET}) (i32.const 0)
-        (call $__alloc_hdr_n (i32.const 0) (i32.const ${initCap}) (i32.const ${SET_BLOCK}))))))
+        ${newTable(SET_ENTRY)}))))
     (local.set $off (call $__ptr_offset (local.get $src)))
     (local.set $want ${capFor(`(i32.load (i32.sub (local.get $off) (i32.const 8)))`)})
     (call $__table_check (local.get $want))
@@ -673,7 +678,7 @@ export default (ctx) => {
   ctx.core.emit['new.Set'] = (iterExpr, ...ignored) => withIgnoredArgs(iterExpr, ignored, iterExpr => {
     setLinkDemand('set')
     if (iterExpr == null) {
-      const out = allocPtr({ type: PTR.SET, len: 0, cap: initCap, stride: SET_BLOCK, tag: 'set' })
+      const out = allocTable(PTR.SET, 'set')
       return typed(['block', ['result', 'f64'], out.init, out.ptr], 'f64')
     }
     // new Set(iterable): __iter_arr normalizes any iterable to an index-iterable
@@ -694,7 +699,7 @@ export default (ctx) => {
       const add = `__set_add_o${keyForm(['()', '__coll_key', [',', iterExpr, [null, 0]]])}`
       inc(add, '__set_add_o', '__coll_step')
       const id = freshId(ctx), src = tempI64('nsf'), i = tempI32('nsi'), sq = tempI32('nsq'), e = tempI32('nse'), outL = temp('nso')
-      const out = allocPtr({ type: PTR.SET, len: 0, cap: initCap, stride: SET_BLOCK, tag: 'set' })
+      const out = allocTable(PTR.SET, 'set')
       return typed(['block', ['result', 'f64'],
         ['local.set', `$${src}`, asI64(storedValue(iterExpr))],
         out.init,
@@ -715,7 +720,7 @@ export default (ctx) => {
     // the table a source of this length takes, held to TABLE_MAX (a typed
     // array's length reaches 2^31)
     const capExpr = ['call', '$__ord_cap', ['local.get', `$${lenL}`]]
-    const out = allocPtr({ type: PTR.SET, len: 0, cap: ['local.get', `$${capL}`], tag: 'set', stride: SET_BLOCK })
+    const out = allocTable(PTR.SET, 'set', ['local.get', `$${capL}`])
     // A source the summary proves a present array is read as the program's own
     // `a[i]` is, with none of the reader that takes every kind of iterable.
     const view = ctx.summary?.at(ctx.func.current)
@@ -728,7 +733,7 @@ export default (ctx) => {
       inc(add)
       if (lean) inc('__set_add_o')
       else inc('__table_check', '__ord_cap')
-      const table = lean ? allocPtr({ type: PTR.SET, len: 0, cap: initCap, stride: SET_BLOCK, tag: 'set' }) : out
+      const table = lean ? allocTable(PTR.SET, 'set') : out
       try {
         return typed(['block', ['result', 'f64'],
           ['local.set', `$${arrL}`, asF64(storedValue(iterExpr))],
@@ -828,20 +833,17 @@ export default (ctx) => {
   // stdlib reads the ptr tag to pick the entry stride.
   ctx.core.emit['.clear'] = call('__coll_clear', 'I')
 
-  // Zero the whole table (entries, buckets and the appended count) and reset
-  // the length header. A Set's block is 12 bytes a bucket, a Map's 16
-  // (collection/ordered.js ordStride): `(t == MAP) << 2` adds the difference.
-  // Returns undefined; a non-collection arg is a guarded no-op.
+  // Empty the buckets and the counts: past the entries appended nobody reads the block
+  // (collection/ordered.js). Returns undefined; a non-collection arg is a guarded no-op.
   ctx.core.stdlib['__coll_clear'] = () => `(func $__coll_clear (param $coll i64) (result f64)
-    (local $off i32) (local $cap i32) (local $t i32) (local $n i32)
+    (local $off i32) (local $t i32)
     (local.set $t (call $__ptr_type (local.get $coll)))
     (if (i32.or (i32.eq (local.get $t) (i32.const ${PTR.SET})) (i32.eq (local.get $t) (i32.const ${PTR.MAP})))
       (then
-        (local.set $off (call $__ptr_offset (local.get $coll)))
-        (local.set $cap (i32.load (i32.sub (local.get $off) (i32.const 4))))
-        (local.set $n ${ordBytesWat('(local.get $cap)', `(select (i32.const ${MAP_ENTRY}) (i32.const ${SET_ENTRY}) (i32.eq (local.get $t) (i32.const ${PTR.MAP})))`)})
-        ${durableTblSnapIR('off', '(local.get $n)')}
-        (memory.fill (local.get $off) (i32.const 0) (local.get $n))
+        (local.set $off (i32.wrap_i64 (local.get $coll)))
+        ${durableTblSnapIR('off', `(select (i32.const ${MAP_ENTRY}) (i32.const ${SET_ENTRY}) (i32.eq (local.get $t) (i32.const ${PTR.MAP})))`, '$__durable_ord_snap')}
+        (memory.fill ${ordIndexWat('(local.get $off)')} (i32.const 0) (i32.shl ${ordCapWat('(local.get $off)')} (i32.const 2)))
+        (i32.store offset=${TABLE.USED} (local.get $off) (i32.const 0))
         (i32.store (i32.sub (local.get $off) (i32.const 8)) (i32.const 0))))
     (f64.reinterpret_i64 (i64.const ${UNDEF_NAN})))`
 
@@ -889,9 +891,8 @@ export default (ctx) => {
   ctx.core.stdlib['__map_put_at'] = () => genOrdPutAt('__map_put_at', MAP_ENTRY, true, '__map_set')
   ctx.core.stdlib['__set_put_at'] = () => genOrdPutAt('__set_put_at', SET_ENTRY, false, '__set_add')
   ctx.core.stdlib.__slot_heal = genSlotHeal
-  ctx.core.stdlib.__ord_rebuild = genOrdRebuild
-  ctx.core.stdlib.__ord_live = genOrdLive
-  ctx.core.stdlib.__ord_index = genOrdIndex
+  ctx.core.stdlib.__ord_new = genOrdNew
+  ctx.core.stdlib.__ord_lay = genOrdLay
   ctx.core.stdlib.__ord_copy = genOrdCopy
   ctx.core.stdlib['__set_has'] = () => genOrdLookup('__set_has', SET_ENTRY, '$__map_hash', sameValueZeroEqG, PTR.SET, false, ctx.linkDemand.external)
   ctx.core.stdlib['__set_has_h'] = () => genOrdLookup('__set_has_h', SET_ENTRY, null, sameValueZeroEqG, PTR.SET, false, ctx.linkDemand.external)
@@ -902,7 +903,7 @@ export default (ctx) => {
   ctx.core.emit['new.Map'] = (iterExpr, ...ignored) => withIgnoredArgs(iterExpr, ignored, iterExpr => {
     setLinkDemand('map')
     if (iterExpr == null) {
-      const out = allocPtr({ type: PTR.MAP, len: 0, cap: initCap, stride: MAP_BLOCK, tag: 'map' })
+      const out = allocTable(PTR.MAP, 'map')
       return typed(['block', ['result', 'f64'], out.init, out.ptr], 'f64')
     }
     // Keep a Map copy on its direct table path. Other sources use the same
@@ -948,8 +949,8 @@ export default (ctx) => {
   // the last), `__coll_key`/`__coll_val` read the entry taken. A cursor is its
   // locals: the next index, the insertion sequence of the entry taken last,
   // that entry's index, and its key and value as the step read them (JS makes
-  // the entry's pair as it takes it). The table is found again at each step (a growth
-  // forwards it, a compaction moves it); where the entry before the next index
+  // the entry's pair as it takes it). The entries are found again at each step (a growth
+  // and a compaction move them); where the entry before the next index
   // is no longer the one taken (a rebuild dropped tombstones, a clear emptied
   // the table), the cursor seeks the first entry inserted after it, which the
   // entries' ascending sequences place.
@@ -961,18 +962,6 @@ export default (ctx) => {
   }
   const cursorId = (n) => Array.isArray(n) && n[0] == null ? n[1] : n
   const entryBytes = (n) => cursorId(n) === 16 ? SET_ENTRY : MAP_ENTRY
-  // The table the collection in `recv` (f64 IR) stands in, into `off`: a grown
-  // table's stub hops once inline (collection/upsert.js liveTable), a longer
-  // chain through the cold loop.
-  const tableOf = (recv, off) => {
-    const at = ['local.get', `$${off}`], stub = () => ['i32.eq', capWord(at), ['i32.const', -1]]
-    const chase = ['local.set', `$${off}`, ['call', '$__ptr_offset_fwd', at]]
-    return [
-      ['local.set', `$${off}`, ['i32.wrap_i64', ['i64.reinterpret_f64', recv]]],
-      ['if', stub(), ['then',
-        ['local.set', `$${off}`, lenWord(at)],
-        ['if', stub(), ['then', chase]]]]]
-  }
   ctx.core.emit['__coll_start'] = (src, id) => {
     const c = cursorOf(id), t = temp('ccv')
     // a missing source throws, as __iter_arr's (below)
@@ -994,13 +983,13 @@ export default (ctx) => {
   // cursor `c` (1), or none past the last (0).
   const cursorStep = (c, recv, E) => {
     if (lean) return cursorCall(c, recv, E)
-    inc('__ptr_offset_fwd', '__coll_seek')
+    inc('__coll_seek')
     const g = n => ['local.get', `$${n}`], label = `$ccn${freshId(ctx)}`
     const entry = (i) => ['i32.add', g(c.off), ['i32.mul', i, ['i32.const', E]]]
     return typed(['block', label, ['result', 'i32'],
-      ...tableOf(recv, c.off),
-      ['local.set', `$${c.used}`, capWord(['i32.add', g(c.off),
-        ['i32.mul', capWord(g(c.off)), ['i32.const', ordStride(E)]]])],
+      ['local.set', `$${c.off}`, ['i32.wrap_i64', ['i64.reinterpret_f64', recv]]],
+      ['local.set', `$${c.used}`, ['i32.load', `offset=${TABLE.USED}`, g(c.off)]],
+      ['local.set', `$${c.off}`, ['i32.load', g(c.off)]],
       ['if', ['i32.and', ['i32.ne', g(c.i), ['i32.const', 0]],
           ['i32.or', ['i32.gt_u', g(c.i), g(c.used)],
             ['i32.ne', ['i32.load', 'offset=4', entry(['i32.sub', g(c.i), ['i32.const', 1]])], g(c.s)]]],
@@ -1217,7 +1206,7 @@ export default (ctx) => {
     const resI64 = ['i64.reinterpret_f64', ['local.get', `$${result}`]]
     const nb = allocPtr({ type: PTR.ARRAY, len: 0, cap: 0, tag: 'gbn' })
     const initResult = isMap
-      ? (() => { const out = allocPtr({ type: PTR.MAP, len: 0, cap: initCap, stride: MAP_BLOCK, tag: 'gbm' })
+      ? (() => { const out = allocTable(PTR.MAP, 'gbm')
           return ['block', ['result', 'f64'], out.init, out.ptr] })()
       : ['call', '$__hash_new']
     const keyOf = (cbResult) => isMap ? asI64(cbResult) : ['call', '$__to_key', asI64(cbResult)]
@@ -1274,7 +1263,7 @@ export default (ctx) => {
   ctx.core.stdlib['__sclone'] = `(func $__sclone (param $v f64) (result f64)
     (call $__sclone_rec (local.get $v)
       (i64.reinterpret_f64 (call $__mkptr (i32.const ${PTR.MAP}) (i32.const 0)
-        (call $__alloc_hdr_n (i32.const 0) (i32.const ${initCap}) (i32.const ${MAP_BLOCK}))))))`
+        ${newTable(MAP_ENTRY)}))))`
 
   // Save keys, not values or hash-slot addresses: a nested getter may mutate
   // any later source property before its recursive serialization begins.
@@ -1395,7 +1384,7 @@ export default (ctx) => {
         (local.set $src (call $__ptr_offset (local.get $bits)))
         (local.set $cap (i32.load (i32.sub (local.get $src) (i32.const 4))))
         (local.set $out (call $__mkptr (local.get $t) (i32.const 0)
-          (call $__alloc_hdr_n (i32.const 0) (local.get $cap) ${ordStrideWat('(local.get $stride)')})))
+          (call $__ord_new (local.get $cap) (local.get $stride))))
         (drop (call $__map_set (local.get $memo) (local.get $bits) (i64.reinterpret_f64 (local.get $out))))
         ;; walk the source in insertion order; ≤len inserts into cap slots never grow,
         ;; so $out's bits stay canonical (the memo entry above remains the pointer).
@@ -1501,10 +1490,9 @@ export default (ctx) => {
   ctx.core.stdlib['__ord_probe_b'] = () => genOrdProbeForm('bits')
   ctx.core.stdlib['__ord_probe_s'] = () => genOrdProbeForm('str')
   ctx.core.stdlib['__ord_insert'] = genOrdInsert
-  ctx.core.stdlib['__ord_full'] = genOrdFull
   deps({
     __ord_probe: ['__same_value_zero'], __ord_probe_b: ['__eq_bits'], __ord_probe_s: ['__eq_str'],
-    __ord_full: () => ['__ord_grow', ...(sitesOn() ? ['__gc_stub', '__mkptr'] : [])],
+
   })
   ctx.core.stdlib['__hash_bits'] = genHashBits
   ctx.core.stdlib['__hash_str'] = genHashStr
@@ -1517,9 +1505,9 @@ export default (ctx) => {
     const pin = () => k ? '' : pinKey()
     const keyDeps = (...generic) => k === '' ? generic : k === 's' ? ['__str_hash', '__str_eq', ...(lean ? ['__hash_str', '__eq_str'] : [])] : lean ? ['__hash_bits', '__eq_bits'] : []
     const reg = (name, gen, d) => { ctx.core.stdlib[name + sfx] = () => gen(name + sfx); deps({ [name + sfx]: d }) }
-    const lookupDeps = () => [...probeDeps(k), ...keyDeps('__map_hash', '__same_value_zero'), '__ptr_offset', '__ptr_offset_fwd']
-    const upsertDeps = () => [...probeDeps(k), ...insertDeps(), ...keyDeps('__map_hash', ...pinDeps(), '__same_value_zero'), '__ptr_offset_fwd', '__ord_grow', ...holderDeps(), ...tblSnapDeps()]
-    const deleteDeps = () => [...probeDeps(k), ...keyDeps('__map_hash', '__same_value_zero'), '__ptr_offset_fwd', ...tblSnapDeps()]
+    const lookupDeps = () => [...probeDeps(k), ...keyDeps('__map_hash', '__same_value_zero'), '__ptr_offset_fwd']
+    const upsertDeps = () => [...probeDeps(k), ...insertDeps(), ...keyDeps('__map_hash', ...pinDeps(), '__same_value_zero'), '__ord_grow', ...ordSnapDeps()]
+    const deleteDeps = () => [...probeDeps(k), ...keyDeps('__map_hash', '__same_value_zero'), ...ordSnapDeps()]
     reg('__map_get', n => genOrdLookup(n, MAP_ENTRY, '$__map_hash', sameValueZeroEqG, PTR.MAP, true, false, UNDEF_NAN, form), lookupDeps)
     reg('__map_has', n => genOrdLookup(n, MAP_ENTRY, '$__map_hash', sameValueZeroEqG, PTR.MAP, false, false, UNDEF_NAN, form), lookupDeps)
     reg('__set_has', n => genOrdLookup(n, SET_ENTRY, '$__map_hash', sameValueZeroEqG, PTR.SET, false, false, UNDEF_NAN, form), lookupDeps)
@@ -1530,12 +1518,12 @@ export default (ctx) => {
     reg('__map_slot', n => genOrdUpsert(n, MAP_ENTRY, '$__map_hash', sameValueZeroEqG, PTR.MAP, true, false, { slotOnly: true, prologue: pin(), form }), upsertDeps)
     // a statement's one find (`__slot_open` below) of a table the summary proves present
     if (k) {
-      const findDeps = () => [...keyDeps(), '__ptr_offset_fwd', ...tblSnapDeps()]
+      const findDeps = () => [...keyDeps(), ...ordSnapDeps()]
       reg('__map_find', n => genOrdFind(n, MAP_ENTRY, '$__map_hash', sameValueZeroEqG, '', form), findDeps)
       reg('__set_find', n => genOrdFind(n, SET_ENTRY, '$__map_hash', sameValueZeroEqG, '', form), findDeps)
       // its insertion where the find missed, a full table's by this form's upsert
-      reg('__map_put_at', n => genOrdPutAt(n, MAP_ENTRY, true, '__map_set' + sfx, form), () => ['__map_set' + sfx, '__ptr_offset_fwd'])
-      reg('__set_put_at', n => genOrdPutAt(n, SET_ENTRY, false, '__set_add' + sfx, form), () => ['__set_add' + sfx, '__ptr_offset_fwd'])
+      reg('__map_put_at', n => genOrdPutAt(n, MAP_ENTRY, true, '__map_set' + sfx, form), ['__map_set' + sfx])
+      reg('__set_put_at', n => genOrdPutAt(n, SET_ENTRY, false, '__set_add' + sfx, form), ['__set_add' + sfx])
     }
   }
   probeForms('', undefined)
@@ -1611,7 +1599,7 @@ export default (ctx) => {
       (then (return (call $__mkptr (i32.const ${PTR.MAP}) (i32.const 0)
         (call $__ord_copy (local.get $off) (i32.const ${MAP_ENTRY}) (local.get $newcap))))))
     (local.set $map (i64.reinterpret_f64 (call $__mkptr (i32.const ${PTR.MAP}) (i32.const 0)
-      (call $__alloc_hdr_n (i32.const 0) (local.get $newcap) (i32.const ${MAP_BLOCK})))))
+      ${newTable(MAP_ENTRY, '(local.get $newcap)')})))
     (if (i32.or (i32.eq (local.get $t) (i32.const ${PTR.ARRAY})) (i32.eq (local.get $t) (i32.const ${PTR.TYPED})))
       (then
         (block $da (loop $la

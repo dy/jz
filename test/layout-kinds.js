@@ -18,9 +18,9 @@ import { DBG_INVARIANTS } from '../src/debug.js'
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
 import { instantiate, codecOf } from '../interop.js'
-import { numHashLiteral, MAP_ENTRY } from '../module/collection.js'
+import { numHashLiteral } from '../module/collection.js'
 
-import { PTR } from '../layout.js'
+import { PTR, TABLE } from '../layout.js'
 import { KIND_REGISTRY, CONTENT_IDENTITY_ORDER, eqIdentityChain, sameValueZeroIdentityChain, mapHashStringArm, mapHashBigintArm } from '../layout-kinds.js'
 import { KIND_REGISTRY as KIND_REGISTRY_DOC, FINDINGS } from '../layout-kinds-doc.js'
 import { run, cases, oracle, jz, compile } from './util.js'
@@ -233,12 +233,11 @@ test('golden[sameValueZeroIdentityChain]: $__same_value_zero\'s generated chain 
 // what a jz-source fuzz probe could hit — this test reaches the same runtime
 // arm the way the runtime itself would (a genuine bucket and entry hash
 // match), by writing the Set's own bucket and entry hash words directly, as
-// __set_add itself does on an insert (module/collection/ordered.js: the
-// entries in insertion order, then the buckets, each `(hash & 0xFC000000) |
+// __set_add itself does on an insert (module/collection/ordered.js: the header
+// names the entries, in insertion order, and the buckets, each `(hash & 0xFC000000) |
 // (entry index + 1)`). See layout-kinds-doc.js's
 // FINDINGS[identity-arm-divergence] for the full writeup.
 test('identity-arm-divergence: $__same_value_zero survives a forced STRING-tag-aliasing hash collision (regression pin)', () => {
-  const SET_ENTRY = 16
   const code = `
     export let mk = () => {
       let s = new Set()
@@ -255,12 +254,13 @@ test('identity-arm-divergence: $__same_value_zero survives a forced STRING-tag-a
   const sBits = ex.mk()
   const off = Number(sBits & 0xFFFFFFFFn)
   const cap = dv.getInt32(off - 4, true)
-  const buckets = off + ((cap >> 1) - 1) * SET_ENTRY
+  // (its header names the entries and the buckets, layout.js TABLE)
+  const entry = dv.getInt32(off + TABLE.ENTRIES, true), buckets = dv.getInt32(off + TABLE.INDEX, true)
   let b0 = -1
   for (let b = 0; b < cap; b++) if (dv.getInt32(buckets + b * 4, true) !== 0) { b0 = b; break }
   ok(b0 >= 0, 'the string entry is indexed by a bucket')
   is(dv.getInt32(buckets + b0 * 4, true) & 0x03FFFFFF, 1, 'the bucket names the first entry')
-  const keyBits = dv.getBigInt64(off + 8, true)
+  const keyBits = dv.getBigInt64(entry + 8, true)
 
   // 0x3ff20000ffffffff: exponent=0x3ff (finite), mantissa bits 47-50 = 4 (PTR.STRING),
   // aux bits (32-46) = 0 (no SSO/SLICE/INTERN alias), low 32 bits = 0xffffffff (a wildly
@@ -272,7 +272,7 @@ test('identity-arm-divergence: $__same_value_zero survives a forced STRING-tag-a
   numberBits.setBigInt64(0, craftedBits, true)
   const hTarget = numHashLiteral(numberBits.getFloat64(0, true)) >>> 0
   // the string entry takes the number's hash and the number's home bucket names it
-  dv.setUint32(off, hTarget, true)
+  dv.setUint32(entry, hTarget, true)
   dv.setInt32(buckets + b0 * 4, 0, true)
   dv.setUint32(buckets + (hTarget & (cap - 1)) * 4, ((hTarget & 0xFC000000) | 1) >>> 0, true)
 
@@ -355,12 +355,9 @@ test('Map hashes spread consecutive numeric keys and agree with literal probes',
   const hashOf = n => {
     bits.setFloat64(0, n, true)
     const off = Number(ex.make(bits.getBigInt64(0, true)) & 0xffffffffn)
-    const memory = new DataView(ex.memory.buffer), cap = memory.getInt32(off - 4, true)
-    for (let i = 0; i < cap; i++) {
-      const hash = memory.getUint32(off + i * MAP_ENTRY, true)
-      if (hash > 1) return hash
-    }
-    throw new Error('inserted Map key has no slot')
+    const memory = new DataView(ex.memory.buffer)
+    if (memory.getInt32(off + TABLE.USED, true) !== 1) throw new Error('inserted Map key has no entry')
+    return memory.getUint32(memory.getUint32(off + TABLE.ENTRIES, true), true)
   }
   for (const stride of [1, 64, 0.5]) {
     const buckets = new Set()

@@ -41,7 +41,7 @@ import { nanPrefixHex, nanPrefixMaskHex, OBJECT_SCHEMA_HI_MASK, objectSchemaGuar
 import { schemaValueIR, initSchema } from './schema.js'
 import { strHashLiteral, heapResetWat, durableLenLogIR, durableArrSnapIR, LENGTH_SSO_I64, MAP_ENTRY, collectionLaneBytes, stringIndexWat } from './collection.js'
 import { hasDurableReset } from './collection/durable.js'
-import { ordUsedAddrWat } from './collection/ordered.js'
+import { ordUsedWat, ordFirstWat } from './collection/ordered.js'
 import { eqIdentityChain } from '../layout-kinds.js'
 import { registerF16 } from './core/f16.js'
 import { registerErrorClasses, throwCodeWat, throwCodeName, requireReceiverWat, throwHelperName } from './core/error-object.js'
@@ -238,6 +238,7 @@ export default (ctx) => {
     __durable_obj_snap: () => ['__alloc', ...(ctx.scope.globals.has('__esc') ? ['__esc_at'] : [])],
     __durable_cell_snap: ['__durable_obj_snap'],
     __durable_tbl_snap: ['__durable_words_snap'],
+    __durable_ord_snap: ['__durable_words_snap'],
     __durable_words_snap: () => ['__alloc', ...(ctx.scope.globals.has('__esc') ? ['__esc_at'] : [])],
     __durable_arr_heal: () => ctx.core.includes.has('__durable_obj_snap') ? ['__is_eph_bits'] : [],
     __is_eph_bits: [],
@@ -315,7 +316,7 @@ export default (ctx) => {
                   (then (call $__bigint_eq (i64.load (call $__ptr_offset (local.get $a))) (local.get $b)))
                   (else (call $__bigint_eq (i64.load (call $__ptr_offset (local.get $b))) (local.get $a)))))))` : ''
 
-  // Two boxes of one growable value (ARRAY/HASH/SET/MAP, layout.js
+  // Two boxes of one growable value (ARRAY/HASH, layout.js
   // FORWARDING_MASK): a reference taken before the value grew and moved holds
   // the old offset, whose header forwards to the new one. One value has one
   // high word (tag and aux) and one live offset. Reached only where the bits
@@ -632,7 +633,7 @@ export default (ctx) => {
     (local $bits i64) (local $off i32) (local $t i32)
     (local.set $bits (local.get $ptr))
     (local.set $off (i32.wrap_i64 (i64.and (local.get $bits) (i64.const ${LAYOUT.OFFSET_MASK}))))
-    ;; ARRAY/SET/MAP/HASH can be reallocated on growth; follow the forwarding pointer
+    ;; ARRAY/HASH can be reallocated on growth; follow the forwarding pointer
     ;; (cap=-1 sentinel at -4, new offset at -8). Other types never forward, so they skip
     ;; the loop; a well-formed ptr without forwarding pays one bounds + cap check per hop.
     (local.set $t (i32.wrap_i64 (i64.and (i64.shr_u (local.get $bits) (i64.const ${LAYOUT.TAG_SHIFT})) (i64.const ${LAYOUT.TAG_MASK}))))
@@ -1011,7 +1012,7 @@ export default (ctx) => {
   declGlobal('__heap_end', 'i32', 0)
   // i64 twin of __heap_end, for the CORRECTNESS-sensitive forwarding-chase bound
   // (layout.js's followForwardingWat/ptrOffsetFwdWat, and their inline collection.js
-  // dyn-props copies): those checks gate whether a relocated ARRAY/SET/MAP/HASH's
+  // dyn-props copies): those checks gate whether a relocated ARRAY/HASH's
   // forwarding header gets followed at all, so the __heap_end wraparound-to-0 at the
   // wasm32 4 GiB ceiling — benign for __alloc's slow-path retry — would there instead
   // silently disable forwarding forever (every off > 0 reads as "out of bounds", so the
@@ -1500,11 +1501,11 @@ export default (ctx) => {
     (local $i i32) (local $n i32) (local $slot i32) (local $buf i32) (local $used i32)
     (global.set $__coll_order_n (i32.const 0))
     (if (i32.lt_u (local.get $off) (i32.const ${HEAP.START})) (then (return (call $__alloc (i32.const 0)))))
-    (local.set $used (i32.load ${ordUsedAddrWat('(local.get $off)', '(local.get $cap)', '(local.get $stride)')}))
+    (local.set $used ${ordUsedWat('(local.get $off)')})
     (local.set $buf (call $__alloc (i32.shl (local.get $used) (i32.const 2))))
     (block $done (loop $each
       (br_if $done (i32.ge_u (local.get $i) (local.get $used)))
-      (local.set $slot (i32.add (local.get $off) (i32.mul (local.get $i) (local.get $stride))))
+      (local.set $slot (i32.add ${ordFirstWat('(local.get $off)')} (i32.mul (local.get $i) (local.get $stride))))
       (if (i64.ne (i64.load offset=8 (local.get $slot)) (i64.const ${TOMB_NAN}))
         (then
           (i32.store (i32.add (local.get $buf) (i32.shl (local.get $n) (i32.const 2))) (local.get $slot))
@@ -1788,8 +1789,8 @@ export default (ctx) => {
               (then
                 (local.set $aux (i32.wrap_i64 (i64.and (i64.shr_u (local.get $bits) (i64.const ${LAYOUT.AUX_SHIFT})) (i64.const ${LAYOUT.AUX_MASK}))))
                 ${typedLengthWat()})
-              ;; HASH/SET/MAP/BUFFER: re-resolve offset so grown SET/MAP follow the
-              ;; forwarding chain (HASH/BUFFER never forward → same inline offset).
+              ;; HASH/SET/MAP/BUFFER: a grown HASH is followed to where it moved; the
+              ;; others never move and resolve to themselves.
               (else (i32.load (i32.sub (call $__ptr_offset (local.get $ptr)) (i32.const 8))))))
           (else (i32.const 0))))))`
 
@@ -2274,8 +2275,8 @@ export default (ctx) => {
     const cond = ['i64.eq',
       ['i64.and', bits, ['i64.const', OBJECT_SCHEMA_HI_MASK]],
       ['i64.const', objectSchemaGuardHex(guard.sid)]]
-    // PTR.OBJECT never forwards (FORWARDING_MASK — ctx.js — only ARRAY/HASH/
-    // SET/MAP headers relocate on growth), so once the guard above has proven
+    // PTR.OBJECT never forwards (FORWARDING_MASK — ctx.js — only ARRAY/HASH
+    // headers relocate on growth), so once the guard above has proven
     // the tag, the payload offset is a bare mask: no __ptr_offset call needed.
     // ptrOffsetIR (src/ir.js) always emits that call for an untyped node — it
     // has no way to know the forwarding check is dead here — so this inlines

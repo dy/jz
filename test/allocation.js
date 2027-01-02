@@ -12,6 +12,7 @@ import { findFreeVars } from '../src/compile/analyze-scans.js'
 import { numHashLiteral } from '../module/collection.js'
 import { oracle, jz, compile } from './util.js'
 import { offset } from '../interop.js'
+import { TABLE, ordBytes } from '../layout.js'
 
 const measure = (body, calls = 1000, warm = 10) => {
   const src = `${body}
@@ -413,10 +414,8 @@ test('allocation: seeded collections apply their capacity floor without adding a
       const load = compact ? 6 : level === 3 ? 2 : 4
       // (the floor is the entries a half-full table holds: twice the buckets at a quarter, ordInitCap)
       const cap = Math.max(load === 2 ? floor * 2 : floor, load === 6 ? (n <= 1 ? 2 : 2 ** Math.ceil(Math.log2(Math.ceil(4 * (n + 1) / 3)))) : 2 ** Math.ceil(Math.log2((8 / load) * (n + 1))))
-      // a block's bucket is that share of the entry's stride and its word (layout.js ordStride)
-      const stride = (es) => es * load / 8 + 4
-      // (the allocator rounds a block to 8 bytes)
-      const bytes = (es) => (16 + cap * stride(es) + 7) & ~7, mapBytes = bytes(24)
+      // a header of sixteen bytes and a table's own, then the block (layout.js TABLE, ordBytes)
+      const bytes = (es) => 16 + TABLE.BYTES + ordBytes(cap, es, load), mapBytes = bytes(24)
       is(ex.map(n), mapBytes, `Map(${n}), floor ${floor}, compact ${compact}, O${level}`)
       is(ex.set(n), bytes(16), `Set(${n}), floor ${floor}, compact ${compact}, O${level}`)
       is(ex.copy(), mapBytes, 'a dense copy allocates only its table')

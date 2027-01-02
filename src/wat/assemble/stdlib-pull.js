@@ -619,7 +619,7 @@ export function pullStdlib(sec) {
         caches.push(`(global.set $__enumc_epoch (i32.add (global.get $__enumc_epoch) (i32.const 1)))`)
       // Durable relocation heal (collection.js's durableFwdLogIR / core.js's
       // __durable_fwd_log/__durable_fwd_heal): only reachable when some growable
-      // ARRAY/HASH/SET/MAP relocation site actually logged a durable→ephemeral
+      // ARRAY/HASH relocation site actually logged a durable→ephemeral
       // forward this build — see durableFwdLogIR's header comment for the full
       // rationale. Must run before the next round can allocate over the logged
       // ephemeral targets, so it belongs in `__clear` alongside the arena rewind

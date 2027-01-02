@@ -21,7 +21,7 @@ test('audit: collection fields lower to explicit layout offsets', () => {
     ok(body.includes('offset=8'), `${name}: key field uses its slot offset`)
     ok(body.includes('offset=16'), `${name}: value field uses its slot offset`)
   }
-  const header = funcWat(wat, '__alloc_hdr_n')
+  const header = funcWat(wat, '__ord_new')
   ok(header.includes('offset=8') && header.includes('offset=12'), 'allocated header fields need no address additions')
 })
 

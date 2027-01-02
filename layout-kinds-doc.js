@@ -106,7 +106,7 @@ const PROSE = {
   },
 
   HASH: {
-    allocShape: '16B header (same __alloc_hdr_n shape as SET/MAP) + cap*24B (MAP_ENTRY) slots [hash i64 @0][key f64 @8][value f64 @16] + normally a trailing cap*4B (LANE) probe-index array; the self-compile compact profile probes the entry hash directly and omits LANE',
+    allocShape: '16B header (__alloc_hdr_n) + cap*24B (MAP_ENTRY) slots [hash i64 @0][key f64 @8][value f64 @16] + normally a trailing cap*4B (LANE) probe-index array; the self-compile compact profile probes the entry hash directly and omits LANE',
     childPointers: 'each occupied slot (hash word ≠ 0) contributes TWO boxed children: key @8, value @16',
     forwarding: 'growth rebuilds the open-addressed table and leaves the old header forwarding to the new offset',
     identityNote: 'pointer-bits (never used as a first-class jz value for ==/===/Set-Map keying — HASH is always an internal dyn-props sidecar or dict backing store, never returned to user code as itself)',
@@ -115,20 +115,20 @@ const PROSE = {
   },
 
   SET: {
-    allocShape: '16B header + cap*16B (SET_ENTRY) slots [hash i64 @0][elem f64 @8] + normally a trailing cap*4B (LANE) probe array; the self-compile compact profile omits LANE',
-    childPointers: 'each occupied slot contributes ONE boxed child: elem @8',
-    forwarding: 'growth rebuilds at a new address and leaves a forwarding stub in the old header',
+    allocShape: '32B header (layout.js TABLE: dyn-props word @-16, size @-8, buckets @-4, entries\' address @0, entries appended @4, buckets\' address @8) + a block of ecap*16B (SET_ENTRY) entries in insertion order [hash i32, sequence i32 @0][elem f64 @8] and cap*4B buckets (module/collection/ordered.js)',
+    childPointers: 'each appended entry whose elem is no tombstone contributes ONE boxed child: elem @8; the header\'s two addresses name the block',
+    forwarding: 'the header never moves (not in FORWARDING_MASK); a growth replaces the block it names',
     identityNote: 'pointer-bits (REF_EQ_KINDS) container identity; per-ELEMENT dedup inside the table is SameValueZero via $__same_value_zero (content for STRING elements, pointer-bits for everything else — see the BIGINT finding)',
-    interopDecode: 'mem.read t===8: walks cap slots, Set() of mem.read(elem) per occupied slot',
+    interopDecode: 'mem.read t===8: walks the appended entries the header names, Set() of mem.read(elem) per live one',
     typeofArm: '"object"',
   },
 
   MAP: {
-    allocShape: 'identical physical shape to HASH (24B MAP_ENTRY stride) — MAP and HASH are the SAME backing-table code (genUpsert/genLookup parameterized by PTR.MAP vs PTR.HASH), distinguished only by tag and by which built-in surfaces it (user Map vs internal dyn-props dict)',
-    childPointers: 'each occupied slot: key @8, value @16 (both boxed)',
-    forwarding: 'same growth forwarding scheme as SET',
+    allocShape: 'as SET, entries of 24B (MAP_ENTRY): the value f64 @16 after the key',
+    childPointers: 'each appended entry whose key is no tombstone: key @8, value @16 (both boxed); the header\'s two addresses name the block',
+    forwarding: 'as SET',
     identityNote: 'pointer-bits (REF_EQ_KINDS) container identity; per-KEY dedup is SameValueZero (same caveat as SET)',
-    interopDecode: 'mem.read t===9: walks cap slots, Map() of mem.read(key) → mem.read(value) per occupied slot',
+    interopDecode: 'mem.read t===9: walks the appended entries the header names, Map() of mem.read(key) → mem.read(value) per live one',
     typeofArm: '"object"',
   },
 

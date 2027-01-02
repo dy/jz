@@ -111,7 +111,7 @@ export function mkPtrIR(type, aux, offset) {
  *  fixed-shape receivers (OBJECT/TYPED/…) whose cap word is never -1.
  *
  *  We do NOT skip it for "non-ARRAY" static types: that shortcut was unsound on
- *  two counts. (1) ARRAY is not the only growable container — HASH/SET/MAP relocate
+ *  two counts. (1) ARRAY is not the only growable container: a HASH relocates
  *  too. (2) jz value types are not always precise: a binding inferred OBJECT (a
  *  polymorphic parameter, a widened union) can hold a relocated ARRAY at runtime.
  *  Writing through its stale pre-relocation base then clobbers whatever now occupies
@@ -120,8 +120,8 @@ export function mkPtrIR(type, aux, offset) {
  *  If the node is already an unboxed pointer (ptrKind), return it directly. */
 // The kinds whose header never relocates (layout.js FORWARDING_MASK names the
 // ones that do): their payload offset is the box's low word, no helper call.
-const FIXED_OFFSET_KINDS = new Set([VAL.OBJECT, VAL.TYPED, VAL.BUFFER, VAL.CLOSURE, VAL.DATE, VAL.REGEX])
-const GROWABLE_KINDS = new Set([VAL.ARRAY, VAL.SET, VAL.MAP, VAL.HASH])
+const FIXED_OFFSET_KINDS = new Set([VAL.OBJECT, VAL.TYPED, VAL.BUFFER, VAL.CLOSURE, VAL.DATE, VAL.REGEX, VAL.SET, VAL.MAP])
+const GROWABLE_KINDS = new Set([VAL.ARRAY, VAL.HASH])
 export function ptrOffsetIR(valIR, valType) {
   if (valIR.ptrKind != null && valIR.ptrKind !== VAL.ARRAY) return valIR
   if (valType != null && FIXED_OFFSET_KINDS.has(valType) && valIR.type === 'f64')
@@ -145,7 +145,7 @@ export const lenWord = (base) => markHeader(['i32.load', ['i32.sub', base, ['i32
 export const capWord = (base) => markHeader(['i32.load', ['i32.sub', base, ['i32.const', 4]]])
 export const storeLen = (base, len) => markHeader(['i32.store', ['i32.sub', base, ['i32.const', 8]], len])
 
-/** Data offset of a growable container (ARRAY/SET/MAP/HASH) known present:
+/** Data offset of a growable container (ARRAY/HASH) known present:
  *  the payload offset with one forwarding hop inline (growth leaves `cap =
  *  -1` at -4 and the new offset at -8); a longer chain stays outlined in
  *  `__ptr_offset_fwd`. Every known-array element read and length otherwise

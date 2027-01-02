@@ -30,11 +30,11 @@
  */
 import { numericArraysOn } from '../../src/compile/numeric-arrays.js'
 import { buildsOn } from '../../src/compile/string-builder.js'
-import { ctx, PTR, LAYOUT, HEAP, FORWARDING_MASK } from '../../src/ctx.js'
+import { ctx, PTR, LAYOUT, HEAP, TABLE, FORWARDING_MASK } from '../../src/ctx.js'
 import { nanPrefixHex, nanPrefixMaskHex, ssoBitI64Hex, STR_CAP_BIT, ARRAY_RAW, DUE, LOOP, LOOP_RECORD, RELEASE_BYTES, byteRoomWat } from '../../layout.js'
 import { wideBig } from '../../src/ir.js'
 import { collectionLaneBytes } from '../collection/upsert.js'
-import { ordStrideWat } from '../collection/ordered.js'
+import { ordBytesWat, ordFirstWat, ordUsedWat, ordCapWat } from '../collection/ordered.js'
 import { recordsOn } from '../../src/compile/array-records.js'
 import { bareOn, bareDeps } from './bare.js'
 
@@ -356,7 +356,7 @@ export const registerReach = () => {
         (call $__ihash_get_local (i64.reinterpret_f64 (global.get $__dyn_props)) (i64.reinterpret_f64 (f64.convert_i32_s ${off})))
         (i32.const 1))))` : ''
     return `(func $__reach_in (param $b i64) (param $old i32)
-    (local $t i32) (local $aux i32) (local $off i32) (local $p i32) (local $n i32) (local $cap i32) (local $e i32) (local $c i32) (local $stride i32)
+    (local $t i32) (local $aux i32) (local $off i32) (local $p i32) (local $n i32) (local $cap i32) (local $e i32) (local $c i32)
     (local.set $t ${tagOf('(local.get $b)')})
     (local.set $aux ${auxOf('(local.get $b)')})
     (local.set $off (i32.wrap_i64 (local.get $b)))
@@ -413,23 +413,21 @@ export const registerReach = () => {
 
     (if (i32.and (i32.shl (i32.const 1) (local.get $t)) (i32.const ${(1 << PTR.HASH) | (1 << PTR.SET) | (1 << PTR.MAP)}))
       (then
-        ;; a Set's and a Map's own properties hang at the address their pointer names, moved or not
-        (if (i32.and (i32.ne (local.get $t) (i32.const ${PTR.HASH})) (i32.ge_u (local.get $off) (i32.const 16)))
-          (then (call $__reach_props (i64.load (i32.sub (local.get $off) (i32.const 16))) (local.get $old))))
         (local.set $e (select (i32.const ${SET_ENTRY}) (i32.const ${MAP_ENTRY}) (i32.eq (local.get $t) (i32.const ${PTR.SET}))))
-        ;; a HASH's slots carry the hash lane after them; a Set's or a Map's
-        ;; block's stride follows its buckets (module/collection/ordered.js ordStride)
-        (local.set $stride (select (i32.const ${MAP_ENTRY + lane}) ${ordStrideWat('(local.get $e)')} (i32.eq (local.get $t) (i32.const ${PTR.HASH}))))
-        (local.set $cap (call $__reach_fit (local.get $p) (i32.load (i32.sub (local.get $p) (i32.const 4))) (local.get $stride)))
-        (call $__reach_end (i32.add (local.get $p) (i32.mul (local.get $cap) (local.get $stride))))
-        (local.set $c (local.get $p))
-        ;; a Set's or a Map's entries end at its appended count (none of a block cut short)
-        (if (i32.ne (local.get $t) (i32.const ${PTR.HASH}))
-          (then (local.set $cap (select
-            (i32.load (i32.sub (i32.add (local.get $p) (i32.mul (local.get $cap) (local.get $stride))) (i32.const 4)))
-            (i32.const 0)
-            (i32.eq (local.get $cap) (i32.load (i32.sub (local.get $p) (i32.const 4))))))))
-        (local.set $n (i32.add (local.get $p) (i32.mul (local.get $cap) (local.get $e))))
+        (if (i32.eq (local.get $t) (i32.const ${PTR.HASH}))
+          (then
+            ;; a HASH's slots carry the hash lane after them
+            (local.set $cap (call $__reach_fit (local.get $p) (i32.load (i32.sub (local.get $p) (i32.const 4))) (i32.const ${MAP_ENTRY + lane})))
+            (local.set $c (local.get $p))
+            (call $__reach_end (i32.add (local.get $p) (i32.mul (local.get $cap) (i32.const ${MAP_ENTRY + lane})))))
+          (else
+            ;; a Set's or a Map's header and its properties, and the block it names, its entries up to their count (layout.js TABLE)
+            (call $__reach_props (i64.load (i32.sub (local.get $p) (i32.const 16))) (local.get $old))
+            (call $__reach_end (i32.add (local.get $p) (i32.const ${TABLE.BYTES})))
+            (local.set $c ${ordFirstWat('(local.get $p)')})
+            (local.set $cap ${ordUsedWat('(local.get $p)')})
+            (call $__reach_end (i32.add (local.get $c) ${ordBytesWat(ordCapWat('(local.get $p)'), '(local.get $e)')}))))
+        (local.set $n (i32.add (local.get $c) (i32.mul (local.get $cap) (local.get $e))))
         (global.set $__r_cost (i32.add (global.get $__r_cost) (i32.mul (local.get $cap) (i32.const 3))))
         (block $done (loop $entry
           (br_if $done (i32.ge_u (local.get $c) (local.get $n)))

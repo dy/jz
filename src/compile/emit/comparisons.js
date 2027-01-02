@@ -29,11 +29,11 @@ import { withRefinements } from '../flow-types.js'
 
 // The kinds whose storage moves as it grows (layout.js FORWARDING_MASK; a
 // HASH compares through the dynamic helpers).
-const GROWABLE_KINDS = new Set([VAL.ARRAY, VAL.SET, VAL.MAP])
+const GROWABLE_KINDS = new Set([VAL.ARRAY])
 // The kinds a reference's bits tell: their blocks never move, and no two of them are equal by content. Strictly beside
 // a value of any kind such a value equals the same bits alone, and so does a missing one.
 const FIXED_KINDS = new Set([...REF_EQ_KINDS].filter(k => !GROWABLE_KINDS.has(k)))
-const FIXED_TAGS = [K.OBJECT, K.CLOSURE, K.TYPED, K.BUFFER, K.DATE, K.REGEX, K.NULLISH, K.ABSENT].reduce((bits, tag) => bits | bitOf(tag), 0)
+const FIXED_TAGS = [K.OBJECT, K.CLOSURE, K.TYPED, K.BUFFER, K.DATE, K.REGEX, K.SET, K.MAP, K.NULLISH, K.ABSENT].reduce((bits, tag) => bits | bitOf(tag), 0)
 const toldByBits = (n, val) => {
   if (val) return FIXED_KINDS.has(val)
   const k = ctx.summary?.at(ctx.func.current)?.kindOfExpr(n), tags = k == null ? 0 : tagsOf(k)
@@ -647,7 +647,7 @@ function emitLooseEq(a, b, negate, strict) {
   if (vta && vta === vtb && REF_EQ_KINDS.has(vta)) {
     if (!GROWABLE_KINDS.has(vta) || liveUnaliased(a) || liveUnaliased(b) || typeof a === 'string' && a === b)
       return typed([`i64.${eqOp}`, ['i64.reinterpret_f64', asF64(va)], ['i64.reinterpret_f64', asF64(vb)]], 'i32')
-    // An array, set or map moves as it grows: a reference taken before holds
+    // An array moves as it grows: a reference taken before holds
     // the old offset, forwarding to the new (__same_ref, asked where the bits differ).
     // (the size tier asks two present values of one kind for their live offsets alone)
     const view = ctx.summary?.at(ctx.func.current)

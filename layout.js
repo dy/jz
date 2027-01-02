@@ -84,24 +84,30 @@ export const TOMB_NAN = '0x7FF87FFFFFFFFFFF'
  *  Number's bits, undefined, null or a hole, no pointer either. */
 export const ARRAY_RAW = 1
 
-/** Tags whose heap block can relocate on growth (ARRAY/HASH/SET/MAP) — leaving a
- *  forwarding header that `__ptr_offset` must follow. `(1 << tag) & FORWARDING_MASK`
- *  tests membership in one shl+and, replacing a 4-way tag-equality OR. */
-export const FORWARDING_MASK = (1 << PTR.ARRAY) | (1 << PTR.HASH) | (1 << PTR.SET) | (1 << PTR.MAP)
+/** Tags whose heap block can relocate on growth (ARRAY/HASH), leaving a forwarding
+ *  header that `__ptr_offset` must follow. `(1 << tag) & FORWARDING_MASK` tests
+ *  membership in one shl+and. A Set or a Map stands where it was made (TABLE below). */
+export const FORWARDING_MASK = (1 << PTR.ARRAY) | (1 << PTR.HASH)
 
 // A property no enumeration lists has a mark in its entry's rank: a class's member the instance
 // holds for its prototype, no own property of it, every bit; an own one, the top bit beside its rank.
 export const HIDDEN_PROPERTY_SEQ = 0xffffffff, UNLISTED_PROPERTY_SEQ = 0x80000000
 
-// A Set's and a Map's table of `cap` buckets (module/collection/ordered.js),
-// entries of `es` bytes: `load` eighths of the buckets less one hold entries
-// (4 in a program, so a missed key's probe ends soon, 2 at the speed tier; 6 in the compact
-// collections of the compiler's own artifact, which keep its memory small, and
-// at the size tier). A bucket's bytes are that share of the entry's stride and
-// its index word; the block is `cap × ordStride(es, load)` bytes, its last word
-// the count of appended entries.
-export const ordStride = (es, load) => es * load / 8 + 4
+// A Set's and a Map's table (module/collection/ordered.js) is a header that stays where
+// it was made, its address the value's identity, and a block that a growth replaces. Past
+// the sixteen bytes of every header (properties, the size, the buckets) it holds the
+// address of the entries, the entries appended, the address of the buckets and a free word:
+// each address the low half of its word, so none read as eight bytes spells a box. Of `cap`
+// buckets, `load` eighths less one take entries of `es` bytes (4 in a program, so a
+// missed key's probe ends soon, 2 at the speed tier; 6 in the compact collections of the
+// compiler's own artifact, which keep its memory small, and at the size tier), a word a
+// bucket after them.
+export const TABLE = { ENTRIES: 0, USED: 4, INDEX: 8, BYTES: 16 }
 export const ordEntries = (cap, load) => cap - (cap * (8 - load) >> 3) - 1
+export const ordBytes = (cap, es, load) => ordEntries(cap, load) * es + cap * 4
+
+/** The runtime's allocators, as a call names them: what each answers is memory nobody else names, and it writes nowhere else. */
+export const ALLOCATORS = new Set(['$__alloc', '$__alloc_hdr', '$__alloc_hdr_n', '$__ord_new', '$__alloc_bare'])
 
 /** A resizable ArrayBuffer (`new ArrayBuffer(n, { maxByteLength })`) reserves its
  *  maximum: its header holds the current byte length at -8, the maximum at -4
@@ -385,7 +391,7 @@ const oobNanLiteral = () => `nan:${nanPrefixHex()}`
 export const oobNanIR = () => ['f64.const', oobNanLiteral()]
 
 /** Heap forwarding-pointer follow (WAT fragment).
- *  ARRAY/HASH/SET/MAP relocate on growth, leaving the old cell as a forwarding
+ *  ARRAY/HASH relocate on growth, leaving the old cell as a forwarding
  *  header: cap=-1 sentinel at off-4, relocated offset at off-8. `off` is the
  *  i32 local (token incl. `$`) holding the current offset — mutated in place.
  *  `lowGuard` adds the `off < 8` bailout; omit it when the caller already
@@ -408,7 +414,7 @@ export const oobNanIR = () => ['f64.const', oobNanLiteral()]
 // i.e. the full 4 GiB: 65536*65536 == 2^32, unrepresentable in i32). Reading $__heap_end
 // here instead of $__heap_end64 would make the bound "off <= 0", failing for every real off
 // and silently disabling the forward-chase for the rest of execution: any pointer to an
-// already-relocated ARRAY/SET/MAP/HASH stops following its forwarding header and reads the
+// already-relocated ARRAY/HASH stops following its forwarding header and reads the
 // abandoned old block (cap=-1 sentinel misread as a real capacity) instead. That wraparound
 // is benign for $__heap_end's own consumer (__alloc's fast-path check just slow-paths one
 // extra time and __memgrow re-derives everything fresh in i64) but NOT here, where it gates

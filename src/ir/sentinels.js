@@ -18,7 +18,7 @@ import { ctx, err, inc, PTR, LAYOUT } from '../ctx.js'
 import { VAL, lookupValType } from '../reps.js'
 import { boolTagged, valTypeOf, payloadFree as sourcePayloadFree } from '../kind.js'
 import { K, NUMBER, NULL_BITS, bitOf, hasTag, tagsOf } from '../summary/kind.js'
-import { atomNanHex, nanPrefixHex, nanPrefixMaskHex, i64Hex } from '../../layout.js'
+import { ALLOCATORS, atomNanHex, nanPrefixHex, nanPrefixMaskHex, i64Hex } from '../../layout.js'
 import { typed } from './tag.js'
 import { isNumericIR } from './classify.js'
 import { temp, tempI64 } from './locals.js'
@@ -390,8 +390,7 @@ export function truthyIR(e) {
     }
     // Fresh pointer constructors never produce nullish. Treat as always truthy.
     if (e[0] === 'call' && typeof e[1] === 'string' &&
-        (e[1].startsWith('$__mkptr') || e[1] === '$__alloc' ||
-         e[1] === '$__alloc_hdr' || e[1].startsWith('$__alloc_hdr_'))) {
+        (e[1].startsWith('$__mkptr') || ALLOCATORS.has(e[1]) || e[1].startsWith('$__alloc_hdr_'))) {
       return typed(['i32.const', 1], 'i32')
     }
     // Pointer-typed local reads: value is never a plain number — truthy iff not nullish.

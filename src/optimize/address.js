@@ -46,7 +46,7 @@
  */
 import { cloneIR } from '../ir.js'
 import { nodeKey, walkAst } from '../ast.js'
-import { LAYOUT } from '../../layout.js'
+import { LAYOUT, ALLOCATORS } from '../../layout.js'
 import { PURE_LICM_OPS } from './op-sets.js'
 
 const isArr = Array.isArray
@@ -547,7 +547,7 @@ const rootIn = (writes, params, fresh) => {
 }
 
 // (an allocation's payload is where its pointer points: module/core.js __alloc_hdr, core/bare.js)
-const POINTER_CALLS = new Set(['$__ptr_offset', '$__ptr_offset_fwd', '$__alloc', '$__alloc_hdr', '$__alloc_hdr_n'])
+const POINTER_CALLS = new Set(['$__ptr_offset', '$__ptr_offset_fwd', ...ALLOCATORS])
 const pointerIn = (arrayParams, writes, params) => {
   const known = new Map()
   const value = n => {

@@ -1945,7 +1945,7 @@ export default (ctx) => {
   // grow op, so it can never relocate, so its base needs no realloc-forwarding follow.
   // An already-unboxed pointer is the offset itself; a boxed f64 pointer extracts its
   // low-32 offset directly — no __ptr_offset call. (The general ptrOffsetIR keeps the
-  // forwarding follow because ARRAY/HASH/SET/MAP relocate and an *inferred* OBJECT can
+  // forwarding follow because ARRAY/HASH relocate and an *inferred* OBJECT can
   // alias a relocated ARRAY — but VAL.TYPED is a narrow type that can only be a real
   // typed array, so the follow is provably dead here.)
   const typedBase = (objIR) => objIR.ptrKind != null && objIR.ptrKind !== VAL.ARRAY

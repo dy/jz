@@ -30,10 +30,11 @@
  * @module core/durable-log
  */
 import { numericArraysOn } from '../../src/compile/numeric-arrays.js'
-import { ctx, declGlobal, PTR, LAYOUT } from '../../src/ctx.js'
+import { ctx, declGlobal, PTR, LAYOUT, TABLE } from '../../src/ctx.js'
 import { UNDEF_NAN } from '../../src/ir.js'
 import { nanPrefixHex, nanPrefixMaskHex, ssoBitI64Hex, arrBaseWat } from '../../layout.js'
 import { seenCellWat, noNumberWat } from '../collection/durable.js'
+import { ordFirstWat, ordCapWat, ordBytesWat } from '../collection/ordered.js'
 
 export const registerDurableLog = () => {
   // The flag lowered to the durable address a function logged, as it allocated in the running
@@ -42,7 +43,7 @@ export const registerDurableLog = () => {
   const lowered = (a) => ctx.scope.globals.has('__esc') ? `
     (call $__esc_at ${a})` : ''
   // Durable relocation log — see collection.js's durableFwdLogIR for the full
-  // rationale (array/hash/set/map growth forwards a DURABLE header into an
+  // rationale (array/hash growth forwards a DURABLE header into an
   // EPHEMERAL new block; `_clear` must heal that back before rewinding the arena
   // or the durable alias dangles forever). `__durable_fwd_buf` is allocated
   // lazily (raw `__alloc`, no forwarding-capable header of its own — it must
@@ -222,9 +223,8 @@ export const registerDurableLog = () => {
     (i32.store offset=12 (local.get $rec) (i32.const 0))
     (memory.copy (i32.add (local.get $rec) (i32.const 16)) (local.get $at) (i32.shl (local.get $n) (i32.const 3)))
     (global.set $__durable_arr_log (local.get $rec))${lowered('(local.get $at)')})`
-  // A table (a Set's or a Map's, module/collection/ordered.js; a dictionary's,
-  // module/collection/upsert.js), saved whole at the round's first write as an
-  // array is: its header and its block of `bytes` (entries, buckets and counts),
+  // A dictionary's table (module/collection/upsert.js), saved whole at the round's first
+  // write as an array is: its header and its block of `bytes` (entries and hashes),
   // to the 8 bytes the allocation rounds it to. A set, an add, a delete, a clear
   // and a growth's forward are all undone by one record, where the entries' own
   // logs (an insertion tombstoned at the reset, a value replaced by undefined)
@@ -234,6 +234,14 @@ export const registerDurableLog = () => {
     (global.set $__durable_tbl_last (local.get $off))
     (call $__durable_words_snap (i32.sub (local.get $off) (i32.const 8))
       (i32.shr_u (i32.add (local.get $bytes) (i32.const 15)) (i32.const 3))))`
+  // A Set's or a Map's (module/collection/ordered.js), of `es`-byte entries: its header, which
+  // stays, and the block it names, two records; a block the round itself made needs none.
+  ctx.core.stdlib['__durable_ord_snap'] = () => `(func $__durable_ord_snap (param $off i32) (param $es i32)
+    (global.set $__durable_tbl_last (local.get $off))
+    (call $__durable_words_snap (i32.sub (local.get $off) (i32.const 8)) (i32.const ${(8 + TABLE.BYTES) / 8}))
+    (if (i32.lt_u ${ordFirstWat('(local.get $off)')} (global.get $__heap_reset))
+      (then (call $__durable_words_snap ${ordFirstWat('(local.get $off)')}
+        (i32.shr_u ${ordBytesWat(ordCapWat('(local.get $off)'), '(local.get $es)')} (i32.const 3))))))`
   // An object field's undo record shares the array log and address bitmap.
   // Only a store of an ephemeral pointer needs one. Recording that field,
   // rather than scanning the whole object, never interprets a neighboring

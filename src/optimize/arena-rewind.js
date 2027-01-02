@@ -96,7 +96,7 @@ import { T, NONE, OP_NUM, intern, text, walk, node, str, num, push, clone, inser
 import { T as MARK } from '../ast.js'
 import { hostName } from '../function.js'
 import { ROUNDS } from './recursion-loops.js'
-import { LOOP as DOES } from '../../layout.js'
+import { LOOP as DOES, ALLOCATORS } from '../../layout.js'
 
 // JZ_DEBUG_POISON=1: a rewound frame overwrites what it frees, so a pointer
 // kept into it reads all ones where it would read what the freed block held
@@ -109,7 +109,7 @@ const DBG_ESC = typeof process !== 'undefined' && process.env?.JZ_DEBUG_ESC === 
 let escNotes = 100000
 
 const ARENA_SAFE = [
-  '$__alloc', '$__alloc_hdr', '$__alloc_hdr_n', '$__mkptr',
+  ...ALLOCATORS, '$__mkptr',
   '$__ptr_offset', '$__ptr_type', '$__ptr_aux',
   '$__len', '$__cap', '$__typed_shift', '$__typed_data',
 ]
@@ -172,8 +172,8 @@ const NO_NAMES = new Set()
 //                                                       own (durableArrSnapNode), a helper's call on
 //                                                       a receiver not the frame's, which lowers as
 //                                                       the store allocates (siteGrown)
-//   __durable_tbl_snap     a record, the bitmap         the census site of the table's write, as
-//                          (through words_snap)         the array's helpers; and words_snap
+//   __durable_tbl_snap,    a record, the bitmap         the census site of the table's write, as
+//   __durable_ord_snap     (through words_snap)         the array's helpers; and words_snap
 //   __durable_fwd_log      the relocation buffer        the census site of the growth or the length
 //                                                       write, as the array's helpers
 //   __durable_words_snap   a record, the bitmap         itself, to the words saved: the dynamic
@@ -202,7 +202,7 @@ const NO_NAMES = new Set()
 // address and the walk of a frame's escapes keeps that memory by the globals
 // (module/core/reach.js `__survive`); an object's record stays a kernel's
 // store outside, as the value a kernel's arm stores beside it has no site.
-const CENSUS_SITED = /^\$__durable_(arr_snap|tbl_snap|fwd_log|arr_heal|fwd_heal)$/
+const CENSUS_SITED = /^\$__durable_(arr_snap|tbl_snap|ord_snap|fwd_log|arr_heal|fwd_heal)$/
 const LOG_LOWERS = '$__durable_words_snap'
 // A captured cell's record (module/core/durable-log.js `__durable_cell_snap`)
 // lowers the flag where it allocates, and what it allocates is the round's,
@@ -346,9 +346,8 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
   // Whether an expression's value may derive from a module-wide table: a
   // global other than the heap pointers, a local such a value reached, or
   // the result of a callee whose returned value may (`tableResults`, below).
-  // What the allocator returns is fresh whatever sized it (a count read off a
+  // What an allocator (layout.js ALLOCATORS) returns is fresh whatever sized it (a count read off a
   // table is no address in one).
-  const ALLOCATES = new Set(['$__alloc', '$__alloc_hdr', '$__alloc_hdr_n'])
   // Growth returns its receiver or fresh storage; its capacity is no address. So does a table's
   // upsert (module/collection/upsert.js genUpsertGrow): the table it was handed, or the larger one
   // it made; its key and value are no address of its result (a record turned dictionary,
@@ -370,7 +369,7 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
       else if (s === 'local.get') { if (tainted.has(text(T.a[n]))) hit = true }
       else if (s === 'call') {
         const c = text(T.a[n])
-        if (ALLOCATES.has(c)) return false
+        if (ALLOCATORS.has(c)) return false
         if (GROWS.has(c)) { hit = reaches(T.next[T.a[n]], tainted); return false }
         if (!ARENA_SAFE.includes(c) && (!defined.has(c) || tableResults.has(c))) hit = true
       }
@@ -465,7 +464,7 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
       const s = opText(id), a = T.a[id]
       if (s === 'call') {
         const c = text(a), args = T.next[a]
-        if (ALLOCATES.has(c)) return true
+        if (ALLOCATORS.has(c)) return true
         if (c === '$__mkptr') { let x = args; for (let i = 0; i < 2 && x !== NONE; i++) x = T.next[x]; return made(x) }
         return GROWS.has(c) && made(args)
       }
@@ -597,7 +596,7 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
       else if (callsRef(op)) { rec.refs = true; escapeAt(rec, id, opText(id)) }
       else if (callsDirect(op)) {
         const callee = text(T.a[id])
-        if (callee === '$__alloc' || callee === '$__alloc_hdr' || callee === '$__alloc_hdr_n') rec.allocs = true
+        if (ALLOCATORS.has(callee)) rec.allocs = true
         if (LOWERS.has(callee)) { if (!LOWERS.has(name)) { rec.lowers = rec.sinks = true; if (rec.censused) rec.ownFlag = true } return }
         if (LOOP_CALLS.has(callee)) {
           if (callee === LOOP_DUE) { const does = doesAt(id); if (does & (DOES.RELEASES | DOES.LOGS)) { if (idles && !(does & DOES.COMPACTS)) rec.eases = true; else rec.reader = true } }
@@ -828,7 +827,7 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
       else if (callsDirect(op)) {
         const callee = text(T.a[n])
         if (LOWERS.has(callee)) { why = 'lowers the flag'; return }
-        if (callee === null || callee === ASKS || callee === MADE || callee === '$__alloc' || callee === '$__alloc_hdr' || callee === '$__alloc_hdr_n' || ARENA_SAFE.includes(callee) || CENSUS_SITED.test(callee)) return
+        if (callee === null || callee === ASKS || callee === MADE || ARENA_SAFE.includes(callee) || CENSUS_SITED.test(callee)) return
         if (imports.has(callee)) { if (!EXT_READS.has(callee) && !keepsNothing.has(callee)) why = 'calls ' + hostName(callee.slice(1)) + ", the host's"; return }
         const g = info.get(callee)
         if (g === undefined) why = 'calls ' + callee + ' (undefined)'
@@ -906,7 +905,7 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
     })
     return hit
   }
-  const allocates = (c) => c === '$__alloc' || c === '$__alloc_hdr' || c === '$__alloc_hdr_n' || info.get(c)?.allocs === true
+  const allocates = (c) => ALLOCATORS.has(c) || info.get(c)?.allocs === true
   const lists = (c) => info.get(c)?.enumc === true, fillsList = (n) => T.op[n] === GLOBAL_SET && ENUMC.test(text(T.a[n]))
   phase(() => { if (rewrite) for (let f = T.a[root]; f !== NONE; f = T.next[f]) {
     if (T.op[f] !== FUNC) continue
@@ -1164,7 +1163,7 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
     if (callsTable(op)) return rec.resolved ? rec.targets.some(leavesMade) : (tableMakes ??= [...table].some(leavesMade))
     if (!callsDirect(op)) return false
     const c = text(T.a[id])
-    return ALLOCATES.has(c) || (rec.allocCalls.has(c) && !neverReturns(c, id) && leavesMade(c))
+    return ALLOCATORS.has(c) || (rec.allocCalls.has(c) && !neverReturns(c, id) && leavesMade(c))
   }
   const TRAPS = new Set([UNREACHABLE, intern('throw'), intern('throw_ref')]), TRY_TABLE = intern('try_table'), TRY = intern('try')
   // Whether every path from an instruction ends in a throw or a trap no handler of the function
@@ -1198,7 +1197,8 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
   const PASSES = /^(i(32|64)\.(or|and|add|wrap_i64|extend_i32_[us]|reinterpret_f64)|f64\.reinterpret_i64|select)$/
   const HANDS_BACK = /^\$__(mkptr\w*|word_slot|ptr_offset\w*|arr_grow\w*|(hash|map)_set\w*|set_add\w*)$/
   const STORES_ARG = /^\$__((arr|hash|ihash|dyn|map|rec)_set\w*|set_add\w*|arr_push\w*)$/
-  const ALLOCATOR = /^\$__alloc(_hdr(_n)?)?(_\d+)*$/   // (the copies of it for one kind and size among them)
+  // An allocator, or a copy of one for a kind and a size (optimize/specialize-mkptr.js: `$__alloc_hdr_8_2`).
+  const allocator = (c) => ALLOCATORS.has(c) || ALLOCATORS.has(c.replace(/(_\d+)+$/, ''))
   const PARAM = intern('param')
   const operands = (id) => { const out = []; for (let c = T.a[id]; c !== NONE; c = T.next[c]) if (T.op[c] >= 0 && T.op[c] !== RESULT) out.push(c); return out }
   const lastOf = (id) => { const l = operands(id); return l.length ? l[l.length - 1] : NONE }
@@ -1285,7 +1285,7 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
   const kept = (rec, id) => {
     const c = callsDirect(T.op[id]) ? text(T.a[id]) : null
     if (c === null) return false
-    const left = ALLOCATOR.test(c) ? BACK : leavesBy(c)
+    const left = allocator(c) ? BACK : leavesBy(c)
     if (left !== BACK) return left === KEPT
     if (keptAt.has(id)) return keptAt.get(id) !== LOST
     guarded(rec, bodyStart(rec.f))

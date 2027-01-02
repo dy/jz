@@ -35,6 +35,7 @@ export function specializeMkptr(funcs, addFunc) {
     '$__mkptr':     { params: ['i32', 'i32', 'i32'], result: 'f64', inline: true },
     '$__alloc_hdr':   { params: ['i32', 'i32'],        result: 'i32' },
     '$__alloc_hdr_n': { params: ['i32', 'i32', 'i32'], result: 'i32' },
+    '$__ord_new': { params: ['i32', 'i32'], result: 'i32' },
     '$__typed_idx': { params: ['i64', 'i32'],        result: 'f64' },
     '$__str_idx':   { params: ['i64', 'i32'],        result: 'f64' },
     '$__str_chr':   { params: ['i64', 'i32'],        result: 'f64' },

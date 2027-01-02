@@ -49,16 +49,16 @@
  * @module optimize/quiet-loops
  */
 
+import { ALLOCATORS } from '../../layout.js'
 import { INDIRECT } from './op-sets.js'
 
 const isArr = Array.isArray
-const ALLOCATORS = new Set(['$__alloc', '$__alloc_hdr', '$__alloc_hdr_n'])
 // The reset log's saves (core/durable-log.js): a container's first store of a
 // round copies it into a record the log keeps until the round's clear, once
 // per container. No compaction or release could give that back: a loop that
 // allocates nothing else carries neither (a loop whose stores are in bounds
 // saves its arrays once ahead of itself, emit/control-flow.js).
-const LOGS = new Set(['$__durable_arr_snap', '$__durable_obj_snap', '$__durable_tbl_snap', '$__durable_words_snap'])
+const LOGS = new Set(['$__durable_arr_snap', '$__durable_obj_snap', '$__durable_tbl_snap', '$__durable_ord_snap', '$__durable_words_snap'])
 const HANDLERS = new Set(['try', 'try_table', 'catch', 'catch_all', 'catch_ref', 'catch_all_ref', 'delegate'])
 const DIRECT = new Set(['call', 'return_call'])
 const TEXT_HANDLER = /\((?:try|try_table|catch|catch_all|delegate)\b/

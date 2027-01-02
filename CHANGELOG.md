@@ -3,6 +3,7 @@
 ## Unreleased
 
 - An object no code adds a property to or deletes one from is its fields alone: a node of three takes 24 bytes, not 40.
+- A Map and a Set stay where they were made as they grow: programs that live in them take 0.90 to 0.97 of the time on x64, in 2 to 5% fewer bytes.
 - `v instanceof k.m` of a generator method nothing calls is false; it threw a TypeError.
 - `for (const k in o)` and `Object.getOwnPropertyNames(o)` over a list of objects gave an object without added properties those of the object before it.
 - An object with a layout of its own could lose every field, silently, by where its names lay in the module's data: its names were dropped as unused.

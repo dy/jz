@@ -57,6 +57,7 @@ const PROGRAMS = [
   `export let f = (o, k) => { const r = { a: 1, b: [1, 2] }; r[k] = o; if (o == null) throw new TypeError('x'); return JSON.stringify(r).length + o.x }`,
   `const keep = []; export let f = (n) => { const a = [n, n + 1]; keep.push(a); return keep.length }`,
   `let log = []; export let f = (x) => { const o = { v: x }; log = [o]; return log[0].v }`,
+  `export let f = (n) => { const m = new Map(), s = new Set(); for (let i = 0; i < n; i++) { m.set(i * 3, i); s.add('k' + i) } m.delete(3); const c = new Map(m); c.clear(); return m.size + s.size + c.size }`,
 ]
 
 // (an array that keeps its whole Numbers as words: level 3 and up)

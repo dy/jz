@@ -290,7 +290,7 @@ const noteKey = () => notesKeys() ? `
  *  possibly aliased) forward rather than remint like HASH (whose pointer lives in a single
  *  owner's propsPtr slot that genUpsertGrow can rewrite). */
 // slotOnly returns the value address, inserting undefined only on a miss.
-// It shares growth, forwarding, insertion order and the reset's save with set/add.
+// It shares growth, insertion order and the reset's save with set/add.
 function genUpsert(name, entrySize, hashFn, eqExpr, expectedType, hasVal, hasExt, slotOnly = false, prologue = '') {
   const valParam = hasVal && !slotOnly ? '(param $val i64) ' : ''
   const storeVal = slotOnly ? `\n          (i64.store offset=16 (local.get $slot) (i64.const ${UNDEF_NAN}))`

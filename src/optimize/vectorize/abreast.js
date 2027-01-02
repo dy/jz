@@ -9,6 +9,7 @@
 // the copies part, a value of each copy's own (`rows`). The strip stands where the last of the rows' stores stood: what it
 // reads and stores moves there past no access that may touch the same bytes, and a statement whose value nothing but the
 // copies read goes; so does one whose value only what stands past the strip reads, which takes it out of its lane.
+import { ALLOCATORS } from '../../../layout.js'
 import { cloneNode, nodeEqual, walkAst } from '../../ast.js'
 import { difference, index, marksMeet, termsKey } from '../address.js'
 import { NONE, liveSeq, within } from '../liveness.js'
@@ -30,7 +31,6 @@ const base = (version) => { const at = version.lastIndexOf('@'); return at < 0 ?
 const { registers } = localsOf([], { incVar: null })
 // (a line is asked by pairs of its accesses: one longer than any a program writes by hand is taken in parts)
 const LONGEST = 512
-const MAKES = new Set(['$__alloc', '$__alloc_hdr', '$__alloc_hdr_n'])
 // (the statements flat.js `flatten` may take into a line; those it surely does: nothing in one calls, leaves or sets
 // what is not a local)
 const STATEMENTS = new Set(['local.set', 'drop', 'nop', 'if', 'block', 'loop']), FLAT = /^(?:(?:i32|i64|f32|f64|local)\.|(?:drop|nop|if|then|else|result|select|global\.get|memory\.size)$)/
@@ -97,7 +97,7 @@ export function packLines(fn, start, { types, fresh, decls, consts, singles, liv
       for (let k = to - 1; k > 0 && p[0] === 'local.get'; k--) {
         const s = list[k], sets = new Set(), name = base(p[1])
         if (!isArr(s)) continue
-        if (s[0] === 'local.set' && s[1] === name) return isArr(s[2]) && s[2][0] === 'call' && MAKES.has(s[2][1])
+        if (s[0] === 'local.set' && s[1] === name) return isArr(s[2]) && s[2][0] === 'call' && ALLOCATORS.has(s[2][1])
         collectWrites(s, sets)
         let calls = false
         if (q[0] === 'global.get') walkAst(s, { enter: n => { if (n[0].startsWith?.('call') || n[0] === 'global.set') calls = true } })

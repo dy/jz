@@ -40,7 +40,7 @@
   "kernel/callbackNest/reduce in reduce/2": {"ops":26088},
   "kernel/callbackNest/reduce in reduce/speed": {"ops":25176},
   "kernel/callbackMap/for-of, a pattern/2": {"ops":69},
-  "kernel/callbackMap/for-of, a pattern/speed": {"ops":4357},
-  "kernel/callbackMap/forEach/2": {"ops":512},
-  "kernel/callbackMap/forEach, a value answered/2": {"ops":512}
+  "kernel/callbackMap/for-of, a pattern/speed": {"ops":2437},
+  "kernel/callbackMap/forEach/2": {"ops":320},
+  "kernel/callbackMap/forEach, a value answered/2": {"ops":320}
 }
