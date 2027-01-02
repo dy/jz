@@ -465,6 +465,44 @@ test('Date UTC setters: NaN propagation', () => {
   same(r1, NaN)
 })
 
+test('Date UTC setters: evaluate receiver once and read slot after arguments', () => {
+  const counts = runMany([
+    'setUTCFullYear(2024)',
+    'setUTCFullYear(2024, 1)',
+    'setUTCMonth(5)',
+    'setUTCDate(5)',
+    'setUTCHours(5)',
+    'setUTCMinutes(5)',
+    'setUTCSeconds(5)',
+    'setUTCMilliseconds(5)',
+  ].map(call => `export let f = () => {
+    let d = new Date(Date.UTC(2020, 0, 1, 10, 20, 30, 400))
+    let c = 0
+    function g() { c++; return d }
+    g().${call}
+    return c
+  }`))
+  for (const c of counts) same(c, 1)
+
+  const [picked, mutated] = runMany([
+    `export let f = () => {
+      let a = new Date(Date.UTC(2020, 0, 1))
+      let b = new Date(Date.UTC(2025, 6, 15))
+      let n = 0
+      function pick() { n++; return n === 1 ? a : b }
+      pick().setUTCFullYear(2030)
+      return [n, a.getUTCFullYear(), a.getUTCMonth(), a.getUTCDate()]
+    }`,
+    `export let f = () => {
+      let d = new Date(Date.UTC(2024, 0, 15, 10, 30))
+      d.setUTCHours((d.setUTCMinutes(45), 5))
+      return [d.getUTCHours(), d.getUTCMinutes()]
+    }`,
+  ])
+  is(picked, [1, 2030, 0, 1])
+  is(mutated, [5, 45])
+})
+
 test('Date toISOString', () => {
   const [r0, r1] = runMany([
     'export let f = () => { let d = new Date(Date.UTC(2025, 0, 15, 10, 30, 45, 123)); return d.toISOString() }',

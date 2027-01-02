@@ -10,7 +10,7 @@
  */
 
 import { ssoAux } from './string.js'
-import { typed, asF64, toNumF64, allocPtr, temp, NULL_WAT } from '../src/ir.js'
+import { typed, asF64, toNumF64, allocPtr, temp, tempI32, NULL_WAT } from '../src/ir.js'
 import { emit, deps } from '../src/bridge.js'
 import { inc, PTR } from '../src/ctx.js'
 import { VAL } from '../src/reps.js'
@@ -817,89 +817,79 @@ export default (ctx) => {
   const emitDatePtr = (dateExpr) =>
     ['i32.wrap_i64', ['i64.reinterpret_f64', asF64(emit(dateExpr))]]
 
-  ctx.core.emit['.setUTCDate'] = (dateExpr, dt) => {
-    inc('__date_set_utc_date')
-    return typed(['call', '$__date_set_utc_date', emitDatePtr(dateExpr), emitDateLoad(dateExpr), dateArg(dt, 0, true)], 'f64')
+  const withDateSet = (dateExpr, fn, rawArgs, buildArgs) => {
+    const p = tempI32('dp')
+    const t = temp('dt')
+    const ptr = () => ['local.get', `$${p}`]
+    const time = () => typed(['local.get', `$${t}`], 'f64')
+    const slots = rawArgs.map((arg, i) => arg === null ? null : { local: temp(`da${i}`), value: arg })
+    inc(fn)
+    return typed(['block', ['result', 'f64'],
+      ['local.set', `$${p}`, emitDatePtr(dateExpr)],
+      ...slots.filter(Boolean).map(({ local, value }) => ['local.set', `$${local}`, value]),
+      ['local.set', `$${t}`, ['f64.load', ptr()]],
+      ['call', `$${fn}`, ptr(), time(),
+        ...buildArgs(time, slots.map(s => s ? typed(['local.get', `$${s.local}`], 'f64') : null))]], 'f64')
   }
+
+  ctx.core.emit['.setUTCDate'] = (dateExpr, dt) =>
+    withDateSet(dateExpr, '__date_set_utc_date', [dateArg(dt, 0, true)], (_, [d]) => [d])
   ctx.core.emit[`.${VAL.DATE}:setUTCDate`] = ctx.core.emit['.setUTCDate']
 
-  ctx.core.emit['.setUTCMonth'] = (dateExpr, month, dt) => {
-    inc('__date_set_utc_month')
-    const m = dateArg(month, 0, true)
-    const t = emitDateLoad(dateExpr)
-    const d = missingArg(dt)
-      ? (inc('__date_date_from_time'), typed(['call', '$__date_date_from_time', t], 'f64'))
-      : dateArg(dt, 0, true)
-    return typed(['call', '$__date_set_utc_month', emitDatePtr(dateExpr), t, m, d], 'f64')
-  }
+  ctx.core.emit['.setUTCMonth'] = (dateExpr, month, dt) =>
+    withDateSet(dateExpr, '__date_set_utc_month',
+      [dateArg(month, 0, true), missingArg(dt) ? null : dateArg(dt, 0, true)],
+      (time, [m, d]) => [m, d ?? (inc('__date_date_from_time'), typed(['call', '$__date_date_from_time', time()], 'f64'))])
   ctx.core.emit[`.${VAL.DATE}:setUTCMonth`] = ctx.core.emit['.setUTCMonth']
 
-  ctx.core.emit['.setUTCFullYear'] = (dateExpr, year, month, dt) => {
-    inc('__date_set_utc_full_year')
-    const y = dateArg(year, 0, true)
-    const t = emitDateLoad(dateExpr)
-    const m = missingArg(month)
-      ? (inc('__date_month_from_time'), typed(['if', ['result', 'f64'],
-          ['f64.ne', t, t],
+  ctx.core.emit['.setUTCFullYear'] = (dateExpr, year, month, dt) =>
+    withDateSet(dateExpr, '__date_set_utc_full_year',
+      [dateArg(year, 0, true), missingArg(month) ? null : dateArg(month, 0, true), missingArg(dt) ? null : dateArg(dt, 0, true)],
+      (time, [y, m, d]) => [
+        y,
+        m ?? (inc('__date_month_from_time'), typed(['if', ['result', 'f64'],
+          ['f64.ne', time(), time()],
           ['then', ['f64.const', 0]],
-          ['else', ['call', '$__date_month_from_time', t]]], 'f64'))
-      : dateArg(month, 0, true)
-    const d = missingArg(dt)
-      ? (inc('__date_date_from_time'), typed(['if', ['result', 'f64'],
-          ['f64.ne', t, t],
+          ['else', ['call', '$__date_month_from_time', time()]]], 'f64')),
+        d ?? (inc('__date_date_from_time'), typed(['if', ['result', 'f64'],
+          ['f64.ne', time(), time()],
           ['then', ['f64.const', 1]],
-          ['else', ['call', '$__date_date_from_time', t]]], 'f64'))
-      : dateArg(dt, 0, true)
-    return typed(['call', '$__date_set_utc_full_year', emitDatePtr(dateExpr), t, y, m, d], 'f64')
-  }
+          ['else', ['call', '$__date_date_from_time', time()]]], 'f64')),
+      ])
   ctx.core.emit[`.${VAL.DATE}:setUTCFullYear`] = ctx.core.emit['.setUTCFullYear']
 
-  ctx.core.emit['.setUTCHours'] = (dateExpr, hour, min, sec, ms) => {
-    inc('__date_set_utc_hours')
-    const h = dateArg(hour, 0, true)
-    const t = emitDateLoad(dateExpr)
-    const m = missingArg(min)
-      ? (inc('__date_min_from_time'), typed(['call', '$__date_min_from_time', t], 'f64'))
-      : dateArg(min, 0, true)
-    const s = missingArg(sec)
-      ? (inc('__date_sec_from_time'), typed(['call', '$__date_sec_from_time', t], 'f64'))
-      : dateArg(sec, 0, true)
-    const msec = missingArg(ms)
-      ? (inc('__date_ms_from_time'), typed(['call', '$__date_ms_from_time', t], 'f64'))
-      : dateArg(ms, 0, true)
-    return typed(['call', '$__date_set_utc_hours', emitDatePtr(dateExpr), t, h, m, s, msec], 'f64')
-  }
+  ctx.core.emit['.setUTCHours'] = (dateExpr, hour, min, sec, ms) =>
+    withDateSet(dateExpr, '__date_set_utc_hours',
+      [dateArg(hour, 0, true), missingArg(min) ? null : dateArg(min, 0, true), missingArg(sec) ? null : dateArg(sec, 0, true), missingArg(ms) ? null : dateArg(ms, 0, true)],
+      (time, [h, m, s, msec]) => [
+        h,
+        m ?? (inc('__date_min_from_time'), typed(['call', '$__date_min_from_time', time()], 'f64')),
+        s ?? (inc('__date_sec_from_time'), typed(['call', '$__date_sec_from_time', time()], 'f64')),
+        msec ?? (inc('__date_ms_from_time'), typed(['call', '$__date_ms_from_time', time()], 'f64')),
+      ])
   ctx.core.emit[`.${VAL.DATE}:setUTCHours`] = ctx.core.emit['.setUTCHours']
 
-  ctx.core.emit['.setUTCMinutes'] = (dateExpr, min, sec, ms) => {
-    inc('__date_set_utc_minutes')
-    const m = dateArg(min, 0, true)
-    const t = emitDateLoad(dateExpr)
-    const s = missingArg(sec)
-      ? (inc('__date_sec_from_time'), typed(['call', '$__date_sec_from_time', t], 'f64'))
-      : dateArg(sec, 0, true)
-    const msec = missingArg(ms)
-      ? (inc('__date_ms_from_time'), typed(['call', '$__date_ms_from_time', t], 'f64'))
-      : dateArg(ms, 0, true)
-    return typed(['call', '$__date_set_utc_minutes', emitDatePtr(dateExpr), t, m, s, msec], 'f64')
-  }
+  ctx.core.emit['.setUTCMinutes'] = (dateExpr, min, sec, ms) =>
+    withDateSet(dateExpr, '__date_set_utc_minutes',
+      [dateArg(min, 0, true), missingArg(sec) ? null : dateArg(sec, 0, true), missingArg(ms) ? null : dateArg(ms, 0, true)],
+      (time, [m, s, msec]) => [
+        m,
+        s ?? (inc('__date_sec_from_time'), typed(['call', '$__date_sec_from_time', time()], 'f64')),
+        msec ?? (inc('__date_ms_from_time'), typed(['call', '$__date_ms_from_time', time()], 'f64')),
+      ])
   ctx.core.emit[`.${VAL.DATE}:setUTCMinutes`] = ctx.core.emit['.setUTCMinutes']
 
-  ctx.core.emit['.setUTCSeconds'] = (dateExpr, sec, ms) => {
-    inc('__date_set_utc_seconds')
-    const s = dateArg(sec, 0, true)
-    const t = emitDateLoad(dateExpr)
-    const msec = missingArg(ms)
-      ? (inc('__date_ms_from_time'), typed(['call', '$__date_ms_from_time', t], 'f64'))
-      : dateArg(ms, 0, true)
-    return typed(['call', '$__date_set_utc_seconds', emitDatePtr(dateExpr), t, s, msec], 'f64')
-  }
+  ctx.core.emit['.setUTCSeconds'] = (dateExpr, sec, ms) =>
+    withDateSet(dateExpr, '__date_set_utc_seconds',
+      [dateArg(sec, 0, true), missingArg(ms) ? null : dateArg(ms, 0, true)],
+      (time, [s, msec]) => [
+        s,
+        msec ?? (inc('__date_ms_from_time'), typed(['call', '$__date_ms_from_time', time()], 'f64')),
+      ])
   ctx.core.emit[`.${VAL.DATE}:setUTCSeconds`] = ctx.core.emit['.setUTCSeconds']
 
-  ctx.core.emit['.setUTCMilliseconds'] = (dateExpr, ms) => {
-    inc('__date_set_utc_milliseconds')
-    return typed(['call', '$__date_set_utc_milliseconds', emitDatePtr(dateExpr), emitDateLoad(dateExpr), dateArg(ms, 0, true)], 'f64')
-  }
+  ctx.core.emit['.setUTCMilliseconds'] = (dateExpr, ms) =>
+    withDateSet(dateExpr, '__date_set_utc_milliseconds', [dateArg(ms, 0, true)], (_, [msec]) => [msec])
   ctx.core.emit[`.${VAL.DATE}:setUTCMilliseconds`] = ctx.core.emit['.setUTCMilliseconds']
 
   // ── Stringification ───────────────────────────────────────────────────────
