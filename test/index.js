@@ -440,6 +440,7 @@ const TESTS = [
   'object-accessors-population',
   'optional-chain-population',
   'logical-assign-population',
+  'argument-places-population',
   'key-conversion-population',
   'run-keys-population',
   'argument-count-population',

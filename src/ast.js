@@ -584,6 +584,10 @@ export const argList = (args) => args.length === 0 ? null
  *  it was handed, which may itself be a comma expression. */
 export const callNode = (callee, ...args) => ['()', callee, argList(args)]
 
+/** Whether the comma group at the place `i` of `parent` is a call's arguments, a list each part of which is read.
+ *  Anywhere else a comma group is an expression: its value is its last part's, and nobody reads the others'. */
+export const isArgList = (parent, i) => parent[0] === '()' && i === 2
+
 /** The arguments of a call site, held in one slot (a comma group for several). */
 export const siteArgs = (node) => commaList(node[2])
 

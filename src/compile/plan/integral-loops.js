@@ -230,7 +230,7 @@
 import { ctx, getFactStore } from '../../ctx.js'
 import { frameNode } from '../../function.js'
 import { includeModule } from '../../autoload.js'
-import { T, I32_MIN, I32_MAX, MUTATE_OPS, FLIPPED, NEGATED, TRY, TYPEOF, REFS_THROUGH_ARROWS, numberGuard, some, walkAst, cloneNode, extractParams, collectParamName, collectAssignedNames, isReassigned, callArgs, refsName, nodeKey, nodeEqual, callNode, alwaysLeaves } from '../../ast.js'
+import { T, I32_MIN, I32_MAX, MUTATE_OPS, FLIPPED, NEGATED, TRY, TYPEOF, REFS_THROUGH_ARROWS, numberGuard, some, walkAst, cloneNode, extractParams, collectParamName, collectAssignedNames, isReassigned, callArgs, refsName, nodeKey, nodeEqual, callNode, alwaysLeaves, isArgList } from '../../ast.js'
 import { freshId } from '../../ir.js'
 import { cloneWithSubst } from '../../type.js'
 import { collectBindings, nodeSize, landing } from './common.js'
@@ -445,7 +445,7 @@ const wordSteps = (root, words, stepped) => {
       return
     }
     const choice = CHOICES.has(e[0])
-    for (let j = 1; j < e.length; j++) rewrite(e, j, off, sure && !(choice && j > 1), choice ? used || j === 1 : e[0] === ',' ? used && j === e.length - 1 : true)
+    for (let j = 1; j < e.length; j++) rewrite(e, j, off, sure && !(choice && j > 1), choice ? used || j === 1 : e[0] === ',' ? used && (j === e.length - 1 || isArgList(holder, i)) : true)
   }
   const inPlace = (n, i, used) => { if (n[i] != null && literal(n[i])) rewrite(n, i, new Map(), false, used) }
   // the steps of the head of `loop` ahead of it: the head reads each word past them all, less those still to come

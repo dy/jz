@@ -355,3 +355,20 @@ test('unit codes: a name that stands alone as a statement', () => {
   const host = oracle(src)
   for (const optimize of levels(0, 2, 3, 'size')) for (const n of [0, 1, 4]) is(run(src, { optimize }).f(n), host.f(n), `f(${n}) at ${optimize}`)
 })
+
+// A call's arguments are a list (ast.js isArgList), each of them read, where the parts of a sequence but its last are
+// not: a unit compared and passed ahead of another argument was the number 0. A function for each: a second read of the
+// unit hides what the first lost. (argument-places-population.js: every kind of value in every place.)
+test('unit codes: a unit passed ahead of another argument', () => {
+  const src = `const two = (a, b) => a + ':' + b, again = (a, b, n) => n > 0 ? again(a, b, n - 1) : a + ':' + b
+    export let push = (s) => { const r = []; for (let i = 0; i < s.length; i++) { const c = s[i]; if (c !== ' ') r.push(c, i) } return r.join() }
+    export let set = (s) => { const m = new Map(); for (let i = 0; i < s.length; i++) { const c = s[i]; if (c !== ' ') m.set(c, i) } return m.get('a') * 10 + m.size }
+    export let call = (s) => { let r = ''; for (let i = 0; i < s.length; i++) { const c = s[i]; if (c !== ' ') r += again(c, i, 2) + two(c, i) } return r }
+    export let chosen = (s) => { const r = []; for (let i = 0; i < 9; i++) { const c = s[i]; r.push(i, c ? c : '?', c || '-', 1) } return r.join() }
+    export let within = (s) => { const r = []; let n = 0; for (let i = 0; i < s.length; i++) { const c = s[i]; if (c !== ' ') r.push((n++, c), (c, i)) } return r.join() + n }`
+  const host = oracle(src)
+  for (const optimize of levels(0, 2, 3, 'size')) {
+    const own = run(src, { optimize })
+    for (const f of ['push', 'set', 'call', 'chosen', 'within']) is(own[f]('ab ca'), host[f]('ab ca'), `${f} at ${optimize}`)
+  }
+})

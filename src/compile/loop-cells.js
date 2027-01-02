@@ -60,7 +60,7 @@
  */
 import { ctx } from '../ctx.js'
 import { includeModule } from '../autoload.js'
-import { walkAst, collectAllBoundNames, some, MUTATE_OPS, T, blockList, callNode } from '../ast.js'
+import { walkAst, collectAllBoundNames, some, MUTATE_OPS, T, blockList, callNode, isArgList } from '../ast.js'
 import { freshId } from '../ir.js'
 import { TYPED_ELEM_CODE } from '../../layout.js'
 import { typedStorageNameCtor } from '../typed-context.js'
@@ -207,7 +207,7 @@ function quietLoop(L, view) {
     else if (op === 'if') { visit(n[1], true, n, 1); for (let i = 2; i < n.length; i++) visit(n[i], false, n, i) }
     else if (op === 'for' && n.length === 5) { visit(n[1], false, n, 1); visit(n[2], true, n, 2); visit(n[3], false, n, 3); visit(n[4], false, n, 4) }
     else if (op === 'while' && n.length === 3) { visit(n[1], true, n, 1); visit(n[2], false, n, 2) }
-    else if (op === ',') for (let i = 1; i < n.length; i++) visit(n[i], i === n.length - 1 && used, n, i)
+    else if (op === ',') for (let i = 1; i < n.length; i++) visit(n[i], used && (i === n.length - 1 || isArgList(holder, at)), n, i)
     else for (let i = 1; i < n.length; i++) visit(n[i], true, n, i)
   }
   visit(L, false, null, -1)

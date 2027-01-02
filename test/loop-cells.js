@@ -889,3 +889,18 @@ test('loop cells: a written-out loop whose body is one compound store answers as
   }
   ok(runs > 0, 'the cases ran')
 })
+
+// The value of a store is what was stored, not what its element holds of it: a call's every argument is read, those
+// ahead of the last too (ast.js isArgList).
+test('loop cells: a store that is an argument answers the value stored', () => {
+  const src = `const T = new Int32Array(8), U = new Uint8Array(8)
+    export let first = (u) => { let r = 0; for (let i = 0; i < 12; i++) { T[3] = T[3] + u; r += Math.max(T[3] = i + 0.5, 1) } return r + T[3] }
+    export let last = (u) => { let r = 0; for (let i = 0; i < 12; i++) { T[3] = T[3] + u; r += Math.max(1, T[3] = i + 0.5) } return r + T[3] }
+    export let update = (u) => { let r = 0; for (let i = 0; i < 40; i++) r += Math.max(U[3] += u * 7, 1); return r + U[3] }
+    export let scalar = (u) => { const V = new Int32Array(2); V[0] = u; return Math.max(V[1] = V[0] + 0.5, 1) + V[1] }`
+  for (const optimize of levels(0, 2, 3, 'size')) {
+    // (a host of its own for each: `update` goes on from what it left)
+    const own = jz(src, { optimize }).exports, host = oracle(src)
+    for (const f of ['first', 'last', 'update', 'scalar']) is(own[f](3), host[f](3), `${f} at ${optimize}`)
+  }
+})

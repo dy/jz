@@ -25,7 +25,7 @@
 
 import { ctx } from '../../ctx.js'
 import {
-  callbackReadsArray, isFunctionNode, collectBareRefs, some, walkAst, rewriteChildren, T, stmtList, eachRef, refsName, REFS_IN_EXPR, REFS_THROUGH_ARROWS, ASSIGN_OPS, COMPARE_OPS, MUTATE_OPS, ACCESSOR_GET, ACCESSOR_SET, isAccessorSlot, isReassigned, collectAssignedNames, hasControlTransfer, callArgs,
+  callbackReadsArray, isFunctionNode, collectBareRefs, some, walkAst, rewriteChildren, T, stmtList, eachRef, refsName, REFS_IN_EXPR, REFS_THROUGH_ARROWS, ASSIGN_OPS, COMPARE_OPS, MUTATE_OPS, ACCESSOR_GET, ACCESSOR_SET, isAccessorSlot, isReassigned, collectAssignedNames, hasControlTransfer, callArgs, isArgList,
 } from '../../ast.js'
 import { freshId } from '../../ir.js'
 import {
@@ -297,7 +297,7 @@ const typedArraySlotIndex = (node, len) => {
 // `coerce` truthy ⇒ the array's element type truncates on store (Int*/Uint* views),
 // so in-place updates (`arr[i]++`, `arr[i] += x`) can't be a plain `slot`-op rewrite —
 // reject them and only scalarize plain `arr[i] = v` writes and `arr[i]` reads.
-const safeScalarTypedArrayUse = (node, name, len, coerce = '', discarded = false) => {
+const safeScalarTypedArrayUse = (node, name, len, coerce = '', discarded = false, list = false) => {
   if (typeof node === 'string') return node !== name
   if (!Array.isArray(node)) return true
   const op = node[0]
@@ -322,9 +322,9 @@ const safeScalarTypedArrayUse = (node, name, len, coerce = '', discarded = false
   if (op === '...' && node[1] === name) return false
   for (let i = 1; i < node.length; i++) {
     const unused = op === ';' || op === '{}' && node.length === 2 ||
-      op === ',' && (i < node.length - 1 || discarded) || op === 'if' && i >= 2 ||
+      op === ',' && !list && (i < node.length - 1 || discarded) || op === 'if' && i >= 2 ||
       op === 'for' && i !== 2 || op === 'while' && i === 2 || op === 'do' && i === 1
-    if (!safeScalarTypedArrayUse(node[i], name, len, coerce, unused)) return false
+    if (!safeScalarTypedArrayUse(node[i], name, len, coerce, unused, isArgList(node, i))) return false
   }
   return true
 }
