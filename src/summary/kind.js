@@ -2,7 +2,7 @@
 import { COMPARE_OPS } from '../ast.js'
 import { VAL } from '../reps.js'
 import { FRESH_TYPED_RESULT_METHODS, RECEIVER_TYPED_RESULT_METHODS } from '../typed-provenance.js'
-import { encodeTypedElemAux, TYPED_ELEM_BIGINT_FLAG, TYPED_ELEM_VIEW_FLAG, TYPED_ELEM_ANY_VIEW_FLAG, DATA_VIEW_AUX, DATA_VIEW_FLAG, TYPED_ELEM_F16_FLAG, TYPED_ELEM_CLAMPED_FLAG, TYPED_ELEM_CODE, TYPED_ELEM_BYTES } from '../../layout.js'
+import { encodeTypedElemAux, TYPED_ELEM_BIGINT_FLAG, TYPED_ELEM_VIEW_FLAG, TYPED_ELEM_ANY_VIEW_FLAG, DATA_VIEW_AUX, DATA_VIEW_FLAG, TYPED_ELEM_F16_FLAG, TYPED_ELEM_CLAMPED_FLAG, TYPED_ELEM_CODE, TYPED_ELEM_BYTES, TYPED_BYTES_END } from '../../layout.js'
 
 export const K = {
   NONE: 0, NUMBER: 1, STRING: 2, BOOL: 3, BIGINT: 4, NULLISH: 5, TYPED: 6, ARRAY: 7,
@@ -197,11 +197,11 @@ export const TYPED_STATIC = /^((?:Int8|Uint8|Uint8Clamped|Int16|Uint16|Int32|Uin
 const COUNT_PROPS = new Map([['length', [K.ARRAY, K.TYPED, K.STRING]], ['size', [K.MAP, K.SET]], ['byteLength', [K.TYPED, K.BUFFER]], ['byteOffset', [K.TYPED]]])
 export const isCount = (prop, k) => COUNT_PROPS.get(prop)?.includes(tagOf(k)) === true &&
   (prop !== 'length' || !hasTag(k, K.TYPED) || isTypedArray(k))
-// The most elements a sequence holds in a 2^32-byte memory: an array's are eight bytes each, fewer than 2^29 (module/core.js
+// The most elements a sequence holds: an array's are eight bytes each in a 2^32-byte memory, fewer than 2^29 (module/core.js
 // DENSE_MAX, the allocation's own limit, is below this); a string's length is an i32 field (abi/string.js); a typed array's are
-// its width's, less the word at 0 no allocation takes and the length word before the data.
+// its width's in the bytes its allocation takes.
 export const ARRAY_LENGTH_TOP = 0x1fffffff, STRING_LENGTH_TOP = 0x7fffffff
-export const typedLengthTop = bytes => Math.floor((0x100000000 - 16) / bytes)
+export const typedLengthTop = bytes => Math.floor((TYPED_BYTES_END - 1) / bytes)
 const SEQUENCES = bitOf(K.ARRAY) | bitOf(K.STRING) | bitOf(K.TYPED)
 /** The most a read of `length` answers for a value of kind `k` (a missing one throws), or null where it may be no such
  *  count: an object's own field, a DataView's undefined. */

@@ -22,6 +22,10 @@ export const LOOP_RECORD = { PREV: 0, KIND: 4, BASE: 8, IBASE: 12, HELD: 16, ESC
 /** What the rounds of a loop that compacts make before it opens; of one that only releases, and between two releases. */
 export const LOOP_OPENS = 1 << 19, RELEASE_BYTES = 1 << 16
 
+/** Fewer bytes than these hold a typed array or a buffer, whoever makes it: the count of its elements is a word, and the
+ *  allocator adds to its bytes without wrapping (module/typedarray.js, interop.js). */
+export const TYPED_BYTES_END = 0x7FFFFFF8
+
 /** NaN-box bit layout (i64 carrier). */
 export const LAYOUT = {
   TAG_SHIFT: 47,

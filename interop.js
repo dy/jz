@@ -18,7 +18,7 @@
  */
 
 import { wasi, attachTimers } from './wasi.js'
-import { HEAP, PTR, TABLE, FIELD, encodePtrHi, decodePtrType, decodePtrAux, ATOM, ATOM_HI, LAYOUT, SYMBOL_MIN, symbolCountMax, TOMB_NAN, DATA_VIEW_FLAG, DATA_VIEW_AUX, TYPED_ELEM_VIEW_FLAG, TYPED_ELEM_NAMES, encodeTypedElemAux, ctorFromElemAux, HIDDEN_PROPERTY_SEQ, ARRAY_RAW, RESIZABLE_MARK, VIEW_TRACKS, VIEW_CLASS_SHIFT } from './layout.js'
+import { HEAP, PTR, TABLE, FIELD, encodePtrHi, decodePtrType, decodePtrAux, ATOM, ATOM_HI, LAYOUT, SYMBOL_MIN, symbolCountMax, TOMB_NAN, DATA_VIEW_FLAG, DATA_VIEW_AUX, TYPED_ELEM_VIEW_FLAG, TYPED_ELEM_NAMES, encodeTypedElemAux, ctorFromElemAux, HIDDEN_PROPERTY_SEQ, ARRAY_RAW, RESIZABLE_MARK, VIEW_TRACKS, VIEW_CLASS_SHIFT, TYPED_BYTES_END } from './layout.js'
 import { ERROR_CODE_HI, ERR_INFO, ERR_CLASS_NAMES } from './err-codes.js'
 import { decodeUtf8 } from './utf8.js'
 
@@ -500,6 +500,11 @@ const codec = (mem, src) => {
     m.setInt32(raw + 12, cap, true)
     return raw + 16
   }
+  // A typed array's block or a buffer's, its length its bytes.
+  const bytesHdr = (bytes) => {
+    if (bytes >= TYPED_BYTES_END) throw new RangeError(`Invalid typed array length: ${bytes} bytes`)
+    return hdr(bytes, bytes, bytes)
+  }
 
   // Elements staged as i64 bits, never as JS Numbers (an array of NaN-payload
   // doubles may canonicalize them), and committed once all marshal: marshalling
@@ -545,7 +550,7 @@ const codec = (mem, src) => {
     const bytes = data instanceof ArrayBuffer ? new Uint8Array(data)
       : ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
       : new Uint8Array(data)
-    const n = bytes.length, off = hdr(n, n, n), m = new Uint8Array(mem.buffer)
+    const n = bytes.length, off = bytesHdr(n), m = new Uint8Array(mem.buffer)
     m.set(bytes, off)
     return ptr(2, 0, off)
   }
@@ -1066,7 +1071,7 @@ const codec = (mem, src) => {
     S[name] = (data) => {
       const length = typeof data === 'number' ? typedLength(data) : -1
       if (length < 0 && C && (!(data instanceof C) || data.buffer === mem.buffer)) data = new C(data)
-      const n = length < 0 ? data.length : length, bytes = n * stride, off = hdr(bytes, bytes, bytes)
+      const n = length < 0 ? data.length : length, bytes = n * stride, off = bytesHdr(bytes)
       if (length >= 0) new Uint8Array(mem.buffer, off, bytes).fill(0)
       else if (C) new C(mem.buffer, off, n).set(data)
       else { const m = dv(); for (let i = 0; i < n; i++) m[set](off + i * stride, data[i], true) }
