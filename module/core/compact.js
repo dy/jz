@@ -87,6 +87,7 @@ import { holdsBits } from '../../src/ir/bigint.js'
 import { recordsOn } from '../../src/compile/array-records.js'
 import { K, bitOf, tagsOf, hasTag, NULL_BITS } from '../../src/summary/kind.js'
 import { ROOT_LOG_BYTES } from './reach.js'
+import { bareOn, bareDeps, headedWat } from './bare.js'
 
 // JZ_DEBUG_POISON=1: what a compaction frees is overwritten with all ones.
 const DBG_POISON = typeof process !== 'undefined' && process.env?.JZ_DEBUG_POISON === '1'
@@ -124,14 +125,16 @@ const holdsNoHeap = (k) => k != null && tagsOf(k) !== 0 && (tagsOf(k) & ~SCALAR_
 /** The table the kernels read (`__gc_tbl`): per object layout the slots that may
  *  hold a pointer, per closure its environment's slot kinds. Laid out as
  *  [u32 layouts][u32 closures][u32 offset…][u32 offset…], each offset naming
- *  [u32 count][u8 kind…] from the table's start. */
+ *  [u32 count][u8 kind…] from the table's start, a layout's count under the
+ *  bytes of the header before its slots, sixteen or none (core/bare.js), in its
+ *  high byte; an object of no field owns a slot all the same. */
 export function gcTableBytes() {
   const sids = ctx.schema.list ?? [], closures = ctx.closure.table ?? []
   const bodies = new Map((ctx.closure.bodies ?? []).map(b => [b.name, b]))
   const rows = []
   for (let sid = 0; sid < sids.length; sid++) {
     const props = sids[sid]
-    rows.push(props.map((prop) => {
+    rows.push(!props.length ? [0] : props.map((prop) => {
       const k = ctx.summary?.fieldKind?.(sid, prop) ?? 0
       // a slot the summary saw nothing reach holds what generic stores normalized
       if (k === 0 || tagsOf(k) === 0) return 1
@@ -155,7 +158,7 @@ export function gcTableBytes() {
   const bytes = new Uint8Array((size + 7) & ~7), dv = new DataView(bytes.buffer)
   dv.setUint32(0, sids.length, true)
   dv.setUint32(4, closures.length, true)
-  rows.forEach((r, i) => { dv.setUint32(8 + 4 * i, offs[i], true); dv.setUint32(offs[i], r.length, true); bytes.set(r, offs[i] + 4) })
+  rows.forEach((r, i) => { dv.setUint32(8 + 4 * i, offs[i], true); dv.setUint32(offs[i], r.length + (i < sids.length && !ctx.schema.bare(i) ? 16 * 2 ** 24 : 0), true); bytes.set(r, offs[i] + 4) })
   return bytes
 }
 
@@ -496,6 +499,21 @@ export const registerCompact = () => {
   // The properties a header names at `p - 16`: a HASH pointer, its low bit a mark.
   const props = (p) => `(call $__gc_push (i64.and (i64.load (i32.sub ${p} (i32.const 16))) (i64.const -2)))`
 
+  // An OBJECT's slots, `$n` of them from `$p`, and the bytes of the header before them, `$k`: its layout's `$row` says both
+  // (none before an object that is its slots alone, core/bare.js), the header's capacity where the table holds no row (a
+  // layout JSON.parse met).
+  const objectSlots = `(local.set $row (call $__gc_row (i32.const 0) (local.get $aux)))
+        (if (local.get $row)
+          (then
+            (local.set $n (i32.load (local.get $row)))
+            (local.set $k (i32.shr_u (local.get $n) (i32.const 24)))
+            (local.set $n (i32.and (local.get $n) (i32.const 0xffffff))))
+          (else
+            (local.set $k (i32.const 16))
+            (local.set $n (i32.load (i32.sub (local.get $p) (i32.const 4))))))
+        (local.set $n (call $__gc_fit (local.get $p) (local.get $n) (i32.const 8)))`
+  const headedOnly = (wat) => bareOn() ? `(if (local.get $k) (then ${wat}))` : wat
+
   // One value: the block it names kept whole, listed where its words hold
   // pointers, those pointers pushed for their walk.
   ctx.core.stdlib['__gc_mark'] = () => `(func $__gc_mark (param $w i64)
@@ -539,7 +557,8 @@ export const registerCompact = () => {
     (if (call $__gc_seen (local.get $off)) (then (return)))
     (local.set $p (local.get $off))
     ${DBG_GC ? `;; debug: a header that cannot be one (a negative capacity, a length past it, storage past the top): the first noted
-    (if (i32.and (i32.ne (local.get $t) (i32.const ${PTR.TYPED})) (i32.ne (local.get $t) (i32.const ${PTR.STRING})))
+    (if (i32.and (i32.and (i32.ne (local.get $t) (i32.const ${PTR.TYPED})) (i32.ne (local.get $t) (i32.const ${PTR.STRING})))
+                 (i32.or (i32.ne (local.get $t) (i32.const ${PTR.OBJECT})) ${headedWat('(local.get $w)')}))
       (then
         (if (i32.or (i32.or (i32.lt_s (i32.load (i32.sub (local.get $p) (i32.const 4))) (i32.const 0))
                             (i32.gt_u (i32.load (i32.sub (local.get $p) (i32.const 8))) (i32.load (i32.sub (local.get $p) (i32.const 4)))))
@@ -600,13 +619,10 @@ export const registerCompact = () => {
         (return)))
     (if (i32.eq (local.get $t) (i32.const ${PTR.OBJECT}))
       (then
-        (local.set $cap (call $__gc_fit (local.get $p) (i32.load (i32.sub (local.get $p) (i32.const 4))) (i32.const 8)))
-        (call $__gc_keep (i32.sub (local.get $p) (i32.const 16)) (i32.add (local.get $p) (i32.shl (local.get $cap) (i32.const 3))))
+        ${objectSlots}
+        (call $__gc_keep (i32.sub (local.get $p) (local.get $k)) (i32.add (local.get $p) (i32.shl (local.get $n) (i32.const 3))))
         (call $__gc_list (i32.wrap_i64 (i64.shr_u (local.get $w) (i64.const 32))) (local.get $p))
-        ${props('(local.get $p)')}
-        (local.set $row (call $__gc_row (i32.const 0) (local.get $aux)))
-        (local.set $n (local.get $cap))
-        (if (local.get $row) (then (if (i32.lt_u (i32.load (local.get $row)) (local.get $n)) (then (local.set $n (i32.load (local.get $row)))))))
+        ${headedOnly(props('(local.get $p)'))}
         (local.set $k (i32.const 0))
         (block $done (loop $slot
           (br_if $done (i32.ge_u (local.get $k) (local.get $n)))
@@ -800,10 +816,8 @@ export const registerCompact = () => {
         (return)))
     (if (i32.eq (local.get $t) (i32.const ${PTR.OBJECT}))
       (then
-        ${fwdProps('(local.get $p)')}
-        (local.set $n (call $__gc_fit (local.get $p) (i32.load (i32.sub (local.get $p) (i32.const 4))) (i32.const 8)))
-        (local.set $row (call $__gc_row (i32.const 0) (local.get $aux)))
-        (if (local.get $row) (then (if (i32.lt_u (i32.load (local.get $row)) (local.get $n)) (then (local.set $n (i32.load (local.get $row)))))))
+        ${objectSlots}
+        ${headedOnly(fwdProps('(local.get $p)'))}
         (local.set $k (i32.const 0))
         (block $done (loop $slot
           (br_if $done (i32.ge_u (local.get $k) (local.get $n)))
@@ -1498,7 +1512,7 @@ export const COMPACT_DEPS = {
   __gc_fit: [],
   __gc_cell: ['__gc_seen', '__gc_keep', '__gc_list', '__gc_push'],
   __gc_rec: ['__gc_seen', '__gc_keep', '__gc_list', '__gc_push', '__gc_fit'],
-  __gc_mark: ['__gc_box', '__gc_canon', '__gc_seen', '__gc_keep', '__gc_list', '__gc_push', '__gc_row', '__gc_cell', '__gc_fit', '__gc_ord_n'],
+  __gc_mark: () => [...(DBG_GC ? bareDeps() : []), '__gc_box', '__gc_canon', '__gc_seen', '__gc_keep', '__gc_list', '__gc_push', '__gc_row', '__gc_cell', '__gc_fit', '__gc_ord_n'],
   __gc_fwd_raw: [],
   __gc_defer: ['__gc_more'],
   __gc_fwd: ['__gc_box', '__gc_canon', '__gc_fwd_raw'],

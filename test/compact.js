@@ -16,10 +16,11 @@ import { bounded } from './_bounded.js'
 
 // Calls `step(i)` on both the module and the oracle, comparing each result;
 // counts the compactions (the kept memory shrinking between calls) and the peak.
-const drive = (src, n, opts, label = '') => {
+// (`walks`: up to four times as many, till what the calls leave is worth a walk: an object of one field is eight bytes)
+const drive = (src, n, opts, label = '', walks = false) => {
   const want = oracle(src), { exports, memory } = jz(src, opts)
   let last = 0, compactions = 0, peak = 0
-  for (let i = 0; i < n; i++) {
+  for (let i = 0; i < n || walks && !compactions && counted() && i < 4 * n; i++) {
     const got = exports.step(i), expect = want.step(i)
     is(got, expect, `${label} step(${i})`)
     const used = memory.used
@@ -46,7 +47,7 @@ const counted = () => !belowOpt(1)
 
 test('compact: state replaced call after call stays bounded', () => {
   for (const [name, src] of Object.entries(STATE)) {
-    const { memory, compactions, peak } = drive(src, 4000, undefined, name)
+    const { memory, compactions, peak } = drive(src, 4000, undefined, name, true)
     if (!counted()) continue
     // (a count of compactions is the policy's: under the stress form the host walks at every
     // return, and the memory a call uses never falls by a walk's worth between two calls)
@@ -70,7 +71,7 @@ test('compact: the host walks at the return that passes its threshold, not at th
 })
 
 test('compact: off, the replaced state accumulates', () => {
-  const { memory, compactions } = drive(STATE.particles, 2000, { optimize: { compact: false } }, 'particles off')
+  const { memory, compactions } = drive(STATE.particles, 3000, { optimize: { compact: false } }, 'particles off')
   is(compactions, 0, 'no compaction')
   ok(memory.used > 200 * 1024, `grows without compaction (${memory.used})`)
 })
@@ -109,7 +110,7 @@ const IN_PLACE = new Set(['holes'])
 
 test('compact: every kind of value survives the move', () => {
   for (const [name, src] of Object.entries(KINDS)) {
-    const { compactions } = drive(src, 3000, undefined, name)
+    const { compactions } = drive(src, 3000, undefined, name, !IN_PLACE.has(name))
     if (!IN_PLACE.has(name) && counted() && !stressed()) ok(compactions >= 1, `${name}: compacted (${compactions})`)
   }
 })

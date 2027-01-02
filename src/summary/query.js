@@ -1251,6 +1251,10 @@ export function summaryQueries(facts, internal = false) {
     coreValOfKind: k => valOf(core(k)),
     fieldKind,
     hostSchema: sid => hostLayouts.has(sid),
+    // Whether the walk met every construction of the layout: not one laid out past it, or constructed past the sites it holds.
+    tracked: sid => sid < facts.layoutCount && !facts.untracked.has(sid) && sitesByLayout.has(sid),
+    // Whether the program reads one of the layout's names off a value it does not know the shape of.
+    readLost: sid => schemas[sid].some(name => facts.lostReads.has(name)),
     // Whether the program makes or names a value of this tag: a runtime arm for
     // a kind it never holds is dead weight.
     holdsKind: tag => hasTag(kindUnion, tag),

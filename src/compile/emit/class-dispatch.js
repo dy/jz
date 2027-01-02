@@ -21,6 +21,7 @@ import { argCount, memberUses } from '../../member-uses.js'
 import { BIND, CLASS_T, ACCESSOR_GET, ACCESSOR_SET, T, isAccessorSlot, isPrivate, callNode, genMarkOf, trapValue } from '../../ast.js'
 import { asF64, asI64, boolBoxIR, boxedPtrTypeEq, isBits, isNullish, isUndef, passedOn, ptrOffsetIR, rawBigInt, taggedBigint, temp, tempI32, throwCodeIR, throwTypeErrorIR, typed } from '../../ir.js'
 import { hasDurableReset } from '../../../module/collection/durable.js'
+import { bareOn, headedIR } from '../../../module/core/bare.js'
 import { valTypeOf } from '../../kind.js'
 import { VAL } from '../../reps.js'
 import { K, tagOf, isNullable } from '../../summary/index.js'
@@ -97,11 +98,15 @@ const ownKeys = (prop) => [prop, ...[prop + ACCESSOR_GET, prop + ACCESSOR_SET].f
 // dynGetBody), zero where it has none.
 export const noOwnProps = (t, val = VAL.OBJECT) => {
   const off = tempI32('own'), at = ['local.get', `$${off}`]
-  return ['if', ['result', 'i32'],
+  const held = ['if', ['result', 'i32'],
     ['i32.and', ['i32.ge_u', ['local.tee', `$${off}`, ptrOffsetIR(local(t), val)], ['i32.const', 16]],
       ['i32.ge_u', at, hasDurableReset() ? ['global.get', '$__heap_reset'] : ['i32.const', 0]]],
     ['then', ['i64.eqz', ['i64.and', ['i64.load', ['i32.sub', at, ['i32.const', 16]]], ['i64.const', -2]]]],
     ['else', ['i32.const', 0]]]
+  // (one that is its slots alone has no such word, module/core/bare.js)
+  if (val !== VAL.OBJECT || !bareOn()) return held
+  inc('__bare')
+  return ['if', ['result', 'i32'], headedIR(['i64.reinterpret_f64', local(t)]), ['then', held], ['else', ['i32.const', 1]]]
 }
 
 /** The test that the f64 `x` points at an object of the layout `sid`. */

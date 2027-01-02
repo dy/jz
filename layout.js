@@ -463,12 +463,14 @@ export const ptrOffsetFwdWat = () =>
  *  immutable, no deletes: its mask is 0. Read by the presence probe
  *  (`__dyn_get_t_hm`), enumeration (Object.keys, for-in) and `__obj_clone`;
  *  written by `__dyn_del` and `__dyn_set`. Both dialects of the runtime read
- *  it through the builders below. */
+ *  it through the builders below. An object that is its slots alone
+ *  (module/core/bare.js) has no mask either: `headed` says which. */
 const DELETED_STICKY_BIT = 31
+const heapHeaded = (heap, headed) => headed === '(i32.const 1)' ? heap : `(i32.and ${heap} ${headed})`
 
-/** WAT: the mask of the OBJECT whose payload is at the local `off`. */
-export const deletedMaskWat = (off = '$off') =>
-  `(if (result i32) (i32.ge_u (local.get ${off}) (global.get $__heap_start))
+/** WAT: the mask of the OBJECT whose payload is at the local `off`, where `headed` says a header stands before it. */
+export const deletedMaskWat = (off, headed) =>
+  `(if (result i32) ${heapHeaded(`(i32.ge_u (local.get ${off}) (global.get $__heap_start))`, headed)}
     (then (i32.load (i32.sub (local.get ${off}) (i32.const 8))))
     (else (i32.const 0)))`
 
@@ -481,7 +483,7 @@ export const deletedSlotWat = (mask, idx, val) =>
       (i64.eq (local.get ${val}) (i64.const ${atomNanHex(ATOM.UNDEF)})))))`
 
 /** WAT: mark slot `idx` of the heap OBJECT at `off` deleted (`on`), or present. */
-export const markDeletedSlotWat = (off, idx, on) => {
+export const markDeletedSlotWat = (off, idx, on, headed) => {
   const word = `(i32.sub (local.get ${off}) (i32.const 8))`
   const bit = on
     ? `(i32.shl (i32.const 1) (select (local.get ${idx}) (i32.const ${DELETED_STICKY_BIT}) (i32.lt_u (local.get ${idx}) (i32.const ${DELETED_STICKY_BIT}))))`
@@ -489,13 +491,13 @@ export const markDeletedSlotWat = (off, idx, on) => {
   const guard = on
     ? `(i32.ge_u (local.get ${off}) (global.get $__heap_start))`
     : `(i32.and (i32.ge_u (local.get ${off}) (global.get $__heap_start)) (i32.lt_u (local.get ${idx}) (i32.const ${DELETED_STICKY_BIT})))`
-  return `(if ${guard}
+  return `(if ${heapHeaded(guard, headed)}
     (then (i32.store ${word} (${on ? 'i32.or' : 'i32.and'} (i32.load ${word}) ${on ? bit : `(i32.xor ${bit} (i32.const -1))`}))))`
 }
 
 /** IR: the mask of the OBJECT whose payload is in the i32 local `base`. */
-export const deletedMaskIR = (base) =>
-  ['if', ['result', 'i32'], ['i32.ge_u', ['local.get', `$${base}`], ['global.get', '$__heap_start']],
+export const deletedMaskIR = (base, headed) =>
+  ['if', ['result', 'i32'], ['i32.and', ['i32.ge_u', ['local.get', `$${base}`], ['global.get', '$__heap_start']], headed],
     ['then', ['i32.load', ['i32.sub', ['local.get', `$${base}`], ['i32.const', 8]]]],
     ['else', ['i32.const', 0]]]
 

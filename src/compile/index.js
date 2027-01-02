@@ -283,6 +283,7 @@ export function assemble(ast, profiler) {
       // whether the source may define a `valueOf`/`toString` an operator can run (the census above)
       conversions: ctx.transform.userConversions !== false,
       patternGroups: ctx.features.regexGroups > 0,   // whether a pattern of the program captures
+      makerAsked: ctx.features.ctorValues === true,   // whether the program asks a value for its maker: a generator's object bears its mark
       resizable: ctx.features.resizable === true,   // a buffer the program makes may shrink under its views
       // `losses`: the first cause the summary loses each object shape by (its reads and stores are dynamic from then on)
       onLose: losses && ((...loss) => losses.push(loss)),
@@ -1321,7 +1322,7 @@ export function assemble(ast, profiler) {
     compact: compactOn(), compactLoops: !!ctx.plans.hasCompactLoops,
     schemas: ctx.schema.list, fieldContracts, namedUses: ctx.schema.namedUses, errorSids: lateFacts.errorSidEntries, brandSids: ctx.schema.brandEntries(), regexSids: [...ctx.schema.regexSids],
     viewSids: ctx.schema.list.flatMap((names, sid) => rowView(names) ? [sid] : []), viewClasses: ctx.features.viewClass ? viewClassRows() : null,
-    hostObjects: hostReadsObjects(),
+    hostObjects: hostReadsObjects(), bareSids: ctx.schema.bareSids(),
     throws: ctx.runtime.throws, userThrows: ctx.runtime.userThrows, noEhAbort: ctx.transform.noEhAbort,
     rawAbi: ctx.transform.alloc === false, throwHelpers: ctx.runtime.throwHelpers,
   } }

@@ -524,7 +524,7 @@ test('escape analysis: call-passed object still heap allocates', () => {
       return get(obj).a
     }
   `, { wat: true, optimize: { watr: false, sourceInline: false } })
-  ok(/\(call \$__alloc_hdr\b/.test(wat), 'call-passed object must remain materialized')
+  ok(/\(call \$__alloc(_hdr)?\b/.test(wat), 'call-passed object must remain materialized')
 })
 
 test('dynamic prop reads reuse receiver type tag', () => {

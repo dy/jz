@@ -44,6 +44,7 @@ import { durableArrSnapNode, durableObjSnapNode, hasDurableReset, madeByCall } f
 import { slotStored } from '../../module/schema.js'
 import { demandHostReceiver } from './func-exports.js'
 import { arrayRecordSlot } from './array-records.js'
+import { objectBlock } from '../../module/core/bare.js'
 import { numericArrayExpr, numericArraysOn, taggedArrayExpr, builtCount } from './numeric-arrays.js'
 import { wordArrayExpr } from './word-elements.js'
 import { wordBits } from '../ir/word-slot.js'
@@ -444,7 +445,7 @@ function tryInplaceReplaceStore(arr, idx, val) {
     const miss = ['block', ['result', 'f64'],
       ['local.set', `$${aTb}`, asF64(emit(arr))],
       ['local.set', `$${kT}`, emitIndex(idx)],
-      ['local.set', `$${hT}`, ['call', '$__alloc_hdr', ['i32.const', 0], ['i32.const', ops.allocSlots(schema.length)]]],
+      ['local.set', `$${hT}`, objectBlock(sid)],
       ...slots.map((slot, i) => ops.store(['local.get', `$${hT}`], slot, ['local.get', `$${vTs[i]}`])),
       storeArrayPayload(typed(['local.get', `$${aTb}`], 'f64'), ['f64.convert_i32_s', ['local.get', `$${kT}`]],
         stored(arr, mkPtrIR(PTR.OBJECT, sid, ['local.get', `$${hT}`])), persistBinding(arr))]
@@ -463,7 +464,7 @@ function tryInplaceReplaceStore(arr, idx, val) {
     ...slots.map((slot, i) => ops.store(['local.get', `$${oT}`], slot, ['local.get', `$${vTs[i]}`])),
     ['local.get', `$${eT}`]]
   const slow = ['block', ['result', 'f64'],
-    ['local.set', `$${hT}`, ['call', '$__alloc_hdr', ['i32.const', 0], ['i32.const', ops.allocSlots(schema.length)]]],
+    ['local.set', `$${hT}`, objectBlock(sid)],
     ...slots.map((slot, i) => ops.store(['local.get', `$${hT}`], slot, ['local.get', `$${vTs[i]}`])),
     storeArrayPayload(typed(['local.get', `$${aTb}`], 'f64'), ['f64.convert_i32_s', ['local.get', `$${kT}`]],
       stored(arr, mkPtrIR(PTR.OBJECT, sid, ['local.get', `$${hT}`])), persistBinding(arr))]

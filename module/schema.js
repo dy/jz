@@ -14,6 +14,7 @@ import { ctx, inc, declGlobal } from '../src/ctx.js'
 import { BRAND, isBrand, isPrivate, canonicalKeyOrder, isArrayIndexKey, schemaKey, layoutView, accessorOf, ACCESSOR_GET, ACCESSOR_SET } from '../src/ast.js'
 import { ERR_CLASS_NAMES, ERR_SCHEMA_PROPS, CAUSED_ERR_PROPS } from '../err-codes.js'
 import { PROMISE_KEYS } from '../src/std/async.js'
+import { hostValueIngress } from '../src/compile/func-exports.js'
 
 // A promise (std/async.js) keeps its state in slots, none its own property
 // in JS (`then`, `catch` and `finally` are Promise.prototype's): own-property
@@ -559,6 +560,27 @@ export function initSchema(ctx) {
    *  (module/collection.js __schema_bits). */
   ctx.schema.slotBits = (sid, prop) => sid != null && ctx.summary?.fieldKind(sid, prop) === BIGINT &&
     !ctx.summary.hostSchema(sid) && !ctx.summary.opaqueSchema(sid) && !ctx.summary.copiedSchema(sid) && !ctx.schema.schemaDynReach(sid)
+
+  /** The layouts whose objects are their slots alone (module/core/bare.js): no store may put a property beside them,
+   *  under a name or a key only the run knows, and no `delete` may empty one, of the object or of a copy that keeps its
+   *  layout; no code outside the module is handed one; and the summary walked every construction of it. The runtime gives
+   *  an Error, a Date and a regular expression properties of its own, and a module linked over one memory with others
+   *  shares the layouts by their keys. Nor is one the program reads off a value the host may have handed it: the host lays
+   *  an object of the same keys out by it, and what may be done to that object no one knows. */
+  ctx.schema.bareSids = () => {
+    const sum = ctx.summary
+    if (!sum?.tracked || ctx.memory.shared || ctx.transform.open) return []
+    if (bareOf !== sum) {
+      const handed = hostValueIngress()
+      bareOf = sum; bare = []
+      for (let sid = 0; sid < ctx.schema.list.length; sid++) if (ctx.schema.list[sid].length && ctx.schema.list[sid].length < 65536 && sum.tracked(sid) &&
+        !sum.hostSchema(sid) && !sum.copiedSchema(sid) && !sum.grownSchema(sid) && !sum.keyedSchema(sid) && !sum.deletableSchema(sid) && !(handed && sum.readLost(sid)) &&
+        !ctx.schema.isErrorSid(sid) && sid !== ctx.schema.dateSid && !ctx.schema.regexSids.has(sid)) bare.push(sid)
+    }
+    return bare
+  }
+  ctx.schema.bare = (sid) => ctx.schema.bareSids().includes(sid)
+  let bareOf = null, bare = []
 
   // An alias or helper parameter inherits writes to its schema even when its
   // own binding name never appears on the left of a property assignment.

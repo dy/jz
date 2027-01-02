@@ -97,7 +97,7 @@ const PROSE = {
 
   OBJECT: {
     auxNote: 'schema id (sid) — indexes ctx.schema\'s slot-name table',
-    allocShape: '16B header (__alloc_hdr, off-16 = dyn-props sidecar word) + N*8B fixed schema slots (N = schema sid\'s prop count, compile-time fixed per shape)',
+    allocShape: '16B header (__alloc_hdr, off-16 = dyn-props sidecar word) + N*8B fixed schema slots (N = schema sid\'s prop count, compile-time fixed per shape); the slots alone for a layout no store or delete reaches past its slots (module/core/bare.js)',
     childPointers: 'each of the N schema slots (a boxed value) + the off-16 dyn-props sidecar (same shape/hazard as ARRAY\'s)',
     forwarding: 'fixed slot count once allocated; not in FORWARDING_MASK',
     identityNote: 'pointer-bits (REF_EQ_KINDS)',

@@ -33,6 +33,7 @@ import { owningTags } from '../src/member-uses.js'
 import { demandHostReceiver } from '../src/compile/func-exports.js'
 import print from 'watr/print'
 import { internProbeWat } from './string.js'
+import { bareOn, bareDeps, headedWat, objectBlock } from './core/bare.js'
 import { deletedMaskWat, deletedSlotIR, DATA_VIEW_FLAG, TYPED_ELEM_BIGINT_FLAG, ssoBitI64Hex, ptrNanHex } from '../layout.js'
 
 const SSO_BIT_I64 = ssoBitI64Hex()
@@ -225,7 +226,7 @@ export default (ctx) => {
     // machinery is actually part of this build (mirrors array.js's
     // needsArrayDynMove-gated deps thunks) — a program that never writes a
     // dynamic prop anywhere never loads collection.js.
-    __json_obj: () => [...toJSONDeps(), ...(ctx.schema.dateSid != null ? ['__date_to_iso_string'] : []),
+    __json_obj: () => [...bareDeps(), ...toJSONDeps(), ...(ctx.schema.dateSid != null ? ['__date_to_iso_string'] : []),
       '__schema_value', '__ptr_offset', '__ptr_aux', '__len', '__jput', '__jput4', '__jindent', '__jput_str', '__jput_key', '__jput_num', '__json_omit', '__json_enter', '__json_leave', '__json_val', '__prop_order', '__str_index_key', '__str_eq',
       ...(ctx.scope.globals.has('__dyn_props') ? ['__ihash_get_local', '__is_nullish'] : [])],
     // Chain edges ($__jput_num → $__jput_str → $__jput): each body CALLS the
@@ -290,7 +291,7 @@ export default (ctx) => {
       if (hzLive && !hzLive.kindSafeSids.has(schemaId)) hzLive.kindSafeSids.set(schemaId, null)
       const t = tempI32('jobj')
       const body = [
-        ['local.set', `$${t}`, ['call', '$__alloc_hdr', ['i32.const', 0], ['i32.const', ctx.abi.object.ops.allocSlots(keys.length)]]],
+        ['local.set', `$${t}`, objectBlock(schemaId)],
       ]
       for (let i = 0; i < keys.length; i++) {
         body.push(ctx.abi.object.ops.store(['local.get', `$${t}`], i, asF64(emitJsonConstValue(v[keys[i]]))))
@@ -871,7 +872,7 @@ export default (ctx) => {
       (name, type = 'i32') => { const n = name + locals.length; locals.push(['local', '$' + n, type]); return n })
     return `(func $__json_obj (param $val i64)
     ${locals.map(n => print(n)).join('\n')}
-    (local $mask i32)
+    (local $mask i32)${bareOn() ? ' (local $head i32)' : ''}
     (local $off i32) (local $sid i32) (local $keys i32) (local $nkeys i32)
     (local $i i32) (local $koff i32) (local $first i32) (local $pv i64) (local $sv i64)
     ${views ? `(local $row i32) (local $map i32)${accessors ? ' (local $kind i32)' : ''}` : ''}
@@ -926,7 +927,7 @@ export default (ctx) => {
     ;; own (poff/pcap/dn) pair; G(lobal) and S(idecar) below. Static-segment
     ;; objects (off < __heap_start) have no header at all — guard both reads
     ;; on off >= __heap_start so neither ever reads neighbor static data.
-    (if (i32.ge_u (local.get $off) (global.get $__heap_start))
+    (if ${bareOn() ? `(i32.and (i32.ge_u (local.get $off) (global.get $__heap_start)) (local.tee $head ${headedWat('(local.get $val)')}))` : '(i32.ge_u (local.get $off) (global.get $__heap_start))'}
       (then
     ;; mask bit0 — durable words may carry the runtime-shadowed marker
     ;; (collection.js __dyn_set); unmasked, the resolved sidecar off is odd.
@@ -961,7 +962,7 @@ export default (ctx) => {
       (then
         (local.set $ordS (call $__prop_order (local.get $poffS) (local.get $pcapS) (i32.const 24)))
         (local.set $dnS (global.get $__coll_order_n))))
-    (local.set $mask ${deletedMaskWat()})
+    (local.set $mask ${deletedMaskWat('$off', bareOn() ? '(local.get $head)' : '(i32.const 1)')})
     ${views ? walk.map(n => print(n)).join('\n') : `(if (i32.or (local.get $dnG) (local.get $dnS))
       (then ${walk.map(n => print(n)).join('\n')})
       (else

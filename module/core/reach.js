@@ -36,6 +36,7 @@ import { wideBig } from '../../src/ir.js'
 import { collectionLaneBytes } from '../collection/upsert.js'
 import { ordStrideWat } from '../collection/ordered.js'
 import { recordsOn } from '../../src/compile/array-records.js'
+import { bareOn, bareDeps } from './bare.js'
 
 // JZ_DEBUG_POISON=1: what the walk frees is overwritten, as a frame's restore does.
 const DBG_POISON = typeof process !== 'undefined' && process.env?.JZ_DEBUG_POISON === '1'
@@ -387,6 +388,14 @@ export const registerReach = () => {
               (then (if (i32.eqz (call $__reach_new (local.get $p))) (then (return)))))
             (if (local.get $old) (then ${keyed('(local.get $p)')}))))))
 
+    ${bareOn() ? `;; an object that is its slots alone: the layout has their count (core/bare.js)
+    (if (i32.eq (local.get $t) (i32.const ${PTR.OBJECT})) (then
+      (local.set $n (call $__bare (local.get $b)))
+      (if (local.get $n) (then
+        (local.set $n (call $__reach_fit (local.get $p) (local.get $n) (i32.const 8)))
+        (call $__reach_end (i32.add (local.get $p) (i32.shl (local.get $n) (i32.const 3))))
+        (call $__reach_cells (local.get $p) (local.get $n))
+        (return)))))` : ''}
     ;; cells under a header: an array's elements up to its length, an object's
     ;; slots, the slots of a closure's environment
     (if (i32.and (i32.shl (i32.const 1) (local.get $t)) (i32.const ${(1 << PTR.ARRAY) | (1 << PTR.OBJECT) | (1 << PTR.CLOSURE) | (recordsOn() ? 1 << PTR.RECORD : 0)}))
@@ -690,7 +699,7 @@ export const REACH_DEPS = {
   __reach_see: ['__reach_room', '__reach_new'],
   __reach_cells: ['__reach_see', '__reach_end'],
   __reach_props: ['__reach_see', '__reach_in'],
-  __reach_in: () => ['__reach_new', '__reach_end', '__reach_fit', '__reach_cells', '__reach_see', '__reach_props', ...(keyedProps() ? ['__ihash_get_local'] : [])],
+  __reach_in: () => [...bareDeps(), '__reach_new', '__reach_end', '__reach_fit', '__reach_cells', '__reach_see', '__reach_props', ...(keyedProps() ? ['__ihash_get_local'] : [])],
   __survive: ['__reach_room', '__reach_end', '__reach_fit', '__reach_see', '__reach_in'],
   __loop_open: ['__alloc', '__root_reset'],
   __loop_give: () => ['__survive', ...(ctx.plans.logSites ? ['__root_drop'] : [])],

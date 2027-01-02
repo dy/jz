@@ -209,7 +209,7 @@ export const PASSES = [
   P('adviseKept', 'link', 'heap', 'arenaRewind', { takes: 'adviseKept arena' }),
   P('treeshake', 'link', 'program', '', { after: [['reduceThrowHelpers', 'reads their calls']], takes: 'userFuncs userGlobals', makes: 'callCount' }),
   P('pruneCatchArms', 'link', 'program', '', { after: [['treeshake', 'the codes the surviving functions raise']], takes: 'errorSids namedUses', makes: 'namedUses' }),
-  P('schemaSections', 'link', 'program', '', { after: [['treeshake', 'the custom sections describe what survived'], ['pruneCatchArms', 'the classes the decoder still makes']], takes: 'schemas fieldContracts namedUses errorSids brandSids regexSids viewSids viewClasses hostObjects' }),
+  P('schemaSections', 'link', 'program', '', { after: [['treeshake', 'the custom sections describe what survived'], ['pruneCatchArms', 'the classes the decoder still makes']], takes: 'schemas fieldContracts namedUses errorSids brandSids regexSids viewSids viewClasses bareSids hostObjects' }),
   P('releaseSection', 'link', 'heap', '', { after: [['treeshake', 'the same']], takes: 'exportInner arena copiedArgs asked numberResult marshalled userGlobals heapAddr' }),
   P('pruneThrowRuntime', 'link', 'runtime', '', { takes: 'throws userThrows noEhAbort rawAbi' }),
   P('orderFuncs', 'link', 'wat', '', { takes: 'callCount' }),

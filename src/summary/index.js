@@ -246,7 +246,7 @@ const TYPEOF_TAGS = new Map([['number', bitOf(K.NUMBER)], ['string', bitOf(K.STR
   ['object', TAGS & ~(bitOf(K.NUMBER) | bitOf(K.STRING) | bitOf(K.BOOL) | bitOf(K.BIGINT) | bitOf(K.CLOSURE) | bitOf(K.ABSENT))], ['undefined', NULL_BITS]])
 const TYPEOF_NAME = Object.fromEntries(Object.entries(TYPEOF).map(([name, code]) => [code, name]))
 
-function solveSummary(ast, { inits = [], openMembers = null, superReads = null, runtimeRoots = null, funcs, schemas, brandOf, classes, accessorNames = null, accessors = null, hidden = null, exported, answers = exported, imports, hostGlobals = [], moduleGlobals = new Map(), constString = () => null, constStrings = () => null, onLose = null, onOpen = null, discover = false, liftedProp = () => null, guardedClone = () => null, isConst = () => true, hasMethod = () => false, conversions = true, patternGroups = false, resizable = false, byCalls = true, byCallsNot = [], numericEntries = [] }) {
+function solveSummary(ast, { inits = [], openMembers = null, superReads = null, runtimeRoots = null, funcs, schemas, brandOf, classes, accessorNames = null, accessors = null, hidden = null, exported, answers = exported, imports, hostGlobals = [], moduleGlobals = new Map(), constString = () => null, constStrings = () => null, onLose = null, onOpen = null, discover = false, liftedProp = () => null, guardedClone = () => null, isConst = () => true, hasMethod = () => false, conversions = true, patternGroups = false, makerAsked = false, resizable = false, byCalls = true, byCallsNot = [], numericEntries = [] }) {
   // Numeric entry contracts restart the kind solve. Report its final losses,
   // not the discarded unknown-parameter solve's intermediate escapes, and the
   // arrays its final lengths open.
@@ -3524,6 +3524,8 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
         }
         return target
       }
+      // a generator's mark on its object, a property of it where the program asks a value for its maker (module/core.js)
+      if (callee === '__gen_mark' && makerAsked && node) storeThrough(ks[base], args(node[2])[1][1], NUMBER)
       // `Object.defineProperty(o, k, d)` stores `d.value` under `k` (module/object.js:
       // jz keeps no descriptors): a member store on the target's shapes for a
       // literal key, a computed-key store otherwise; a descriptor the summary
@@ -7416,7 +7418,7 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
     scopeOfSig, scopeOfBody, scopeOfParams, cellUp, elems, ownElems, elemNums, elemShapes, tuples, lens, stores, built, grown, short, unknown, lengthsRead, presentReads, builtReads, presentStores, indexKeys, risingKeys, steadyStores, spreadSources, paramRanges: argRanges, cellProps, cellWild, cellNumeric, hostArrays, retainedArrays, closureSets, closureSetIds, cells, jsonKinds, closuresByBody, unions, shapeUnions,
     schemas, layouts, layoutCount, sitesByLayout, untracked, foldedLayouts, objectKinds, methods, sidByKey,
     funcNames: new Set(funcByName.keys()), stdNames: new Set(funcs.filter(f => f.sig.std).map(f => f.name)), imports: new Map(imports), mixed, exitJoins, hulls, indexBounds,
-    numeric, strung, computed, asked, elemsOf, ownNames, ownCalled, wildCells, lostCells, causedErrors, strayProps, propArrays, escaped, typedReadPresent, typedProps, typedPropsByAux, openSchemas, indexedSchemas, hostSchemas, opaqueSchemas, copiedSchemas, deletable, deleteReach, assignedProps, keysSeen, deepRead,
+    numeric, strung, computed, asked, elemsOf, ownNames, ownCalled, wildCells, lostCells, causedErrors, strayProps, lostReads, propArrays, escaped, typedReadPresent, typedProps, typedPropsByAux, openSchemas, indexedSchemas, hostSchemas, opaqueSchemas, copiedSchemas, deletable, deleteReach, assignedProps, keysSeen, deepRead,
     sideProps, sideWild, wildStore, keyedCells, cellShapes, cellLostObject, shapeCells, closureProps, closureWild, iterSites, reached, defaultRuns, decisions,
     hostClosures,
     loose: false, hostUnseen: false, // `hostUnseen`, at the freeze below

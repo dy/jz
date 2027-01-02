@@ -12,6 +12,7 @@ const TESTS = [
   'to-primitive',
   'run-keys',
   'property-order',
+  'bare-objects',
   'math',
   'pmath',
   'stdlib-kernels',

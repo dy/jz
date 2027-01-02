@@ -261,6 +261,7 @@ import registerLinked from './collection/linked.js'
 import registerIdentity, { arrayKeysOn, noteKeys, noteProbeKeyOf, keyArmsOn, pinKeyWat } from './collection/identity.js'
 import { setLinkDemand as noteDemand } from '../src/ctx.js'
 import { recordsOn } from '../src/compile/array-records.js'
+import { bareOn, bareDeps, bareWat, headedWat, neverBareWat } from './core/bare.js'
 import { classHasMember, classMemberIn, methodHolders } from '../src/compile/emit/class-dispatch.js'
 import { alwaysInherits, inherits, kindOf } from '../src/compile/emit/method-presence.js'
 export { collectionLaneBytes }
@@ -321,22 +322,22 @@ export default (ctx) => {
   // Whether the schema id `sid` (a WAT i32 expression) is an Error class's.
   const errorSidTest = (sid) => [...ctx.schema.errorSidEntries().keys()]
     .map(id => `(i32.eq ${sid} (i32.const ${id}))`).reduce((a, b) => `(i32.or ${a} ${b})`, '(i32.const 0)')
-  const dynGetDeps = () => [...(ctx.schema.regexSids.size ? ['__regex_prop'] : []), ...(recordsOn() ? ['__rec_get'] : []), '__arr_value', ...viewDeps('__view_get'), ...builtinPropDeps(), '__is_str_key', '__schema_slot_h', '__schema_value', '__ihash_get_local', '__key_eq', '__is_nullish', '__hash_get_local_h', '__hash_get_local_hm', '__str_arr_idx', '__str_length', '__ptr_aux', ...(ctx.linkDemand.typedProperties ? ['__typed_str_idx', '__typed_prop_get', '__len', ctx.plans.bigint ? '__typed_idx_tagged' : '__typed_idx'] : [])]
-  const dynSetDeps = () => [...(ctx.schema.regexSids.size ? ['__regex_prop', '__throw_regex_readonly'] : []), '__dyn_set_own', '__is_nullish', '__key_eq', '__is_str_key', '__to_key', '__arr_set_idx_ptr', '__arr_set_length', '__str_arr_idx', ...(ctx.linkDemand.typedProperties ? ['__typed_key_idx', '__typed_set_idx_tagged'] : [])]
+  const dynGetDeps = () => [...bareDeps(), ...(ctx.schema.regexSids.size ? ['__regex_prop'] : []), ...(recordsOn() ? ['__rec_get'] : []), '__arr_value', ...viewDeps('__view_get'), ...builtinPropDeps(), '__is_str_key', '__schema_slot_h', '__schema_value', '__ihash_get_local', '__key_eq', '__is_nullish', '__hash_get_local_h', '__hash_get_local_hm', '__str_arr_idx', '__str_length', '__ptr_aux', ...(ctx.linkDemand.typedProperties ? ['__typed_str_idx', '__typed_prop_get', '__len', ctx.plans.bigint ? '__typed_idx_tagged' : '__typed_idx'] : [])]
+  const dynSetDeps = () => [...bareDeps(), ...(ctx.schema.regexSids.size ? ['__regex_prop', '__throw_regex_readonly'] : []), '__dyn_set_own', '__is_nullish', '__key_eq', '__is_str_key', '__to_key', '__arr_set_idx_ptr', '__arr_set_length', '__str_arr_idx', ...(ctx.linkDemand.typedProperties ? ['__typed_key_idx', '__typed_set_idx_tagged'] : [])]
   deps({
     __schema_value: () => bitSlots().length ? ['__schema_bits', '__box_bigint'] : [],
     __schema_bits: [],
     __schema_slot: ['__key_eq', '__str_hash'],
     __schema_slot_h: ['__key_eq'],
-    __view_find: ['__key_eq'],
+    __view_find: () => ['__key_eq', ...bareDeps()],
     __own_lacks: () => ['__ptr_type', '__is_str_key', '__to_key', '__keys_have', ...(hidesAccessors() ? ['__view_find'] : []), ...(ctx.transform.open ? ['__link'] : [])],
     __keys_have: ['__key_eq'],
     __view_get: ['__view_find'],
     __view_set: () => ['__view_find', throwCodeName(ctx, ERR.GETTER_ONLY)],
-    __view_del: () => ['__view_find', ...(hasDurableReset() ? ['__durable_obj_snap', '__durable_words_snap'] : [])],
+    __view_del: () => ['__view_find', ...bareDeps(), ...(hasDurableReset() ? ['__durable_obj_snap', '__durable_words_snap'] : [])],
     __view_has: [],
     __view_data: ['__view_copy'],
-    __view_copy: ['__hash_get_local_hm', '__hash_new', '__hash_set_local', '__ptr_type', '__ptr_offset', '__own_order', '__prop_order', '__obj_props', '__dyn_get_t_hm', '__dyn_get_t_h', '__str_hash'],
+    __view_copy: () => [...bareDeps(), '__hash_get_local_hm', '__hash_new', '__hash_set_local', '__ptr_type', '__ptr_offset', '__own_order', '__prop_order', '__obj_props', '__dyn_get_t_hm', '__dyn_get_t_h', '__str_hash'],
     __same_value_zero: () => ['__str_eq', ...(arrayKeysOn() ? ['__same_ref'] : [])],
     __map_hash: () => ['__hash', '__str_hash', ...(arrayKeysOn() ? ['__arr_ident_word', '__ptr_offset'] : [])],
     // '__durable_fwd_log' on __set_add/__map_set/__hash_set/__hash_set_local: an
@@ -398,8 +399,8 @@ export default (ctx) => {
     __hash_lookup_slot: ['__str_hash', '__key_eq', '__ptr_offset_fwd'],
     __hash_hide: ['__hash_lookup_slot'],
     __hash_hides: ['__hash_lookup_slot'],
-    __hides_member: ['__ptr_type', '__ptr_offset', '__ptr_aux', '__ihash_get_local', '__hash_hides', '__is_str_key', '__to_key'],
-    __hide_member: () => [...(recordsOn() ? ['__rec_hash'] : []), '__ptr_type', '__ptr_offset', '__ptr_aux', '__ihash_get_local', '__hash_hide'],
+    __hides_member: () => [...bareDeps(), '__ptr_type', '__ptr_offset', '__ptr_aux', '__ihash_get_local', '__hash_hides', '__is_str_key', '__to_key'],
+    __hide_member: () => [...bareDeps(), ...(recordsOn() ? ['__rec_hash'] : []), '__ptr_type', '__ptr_offset', '__ptr_aux', '__ihash_get_local', '__hash_hide'],
     __hash_slot_eph: ['__str_hash', '__key_eq', '__alloc_hdr_n', '__ptr_offset_fwd'],
     __hash_slot_eph_fixed: ['__str_hash', '__key_eq'],
     __hash_reuse_eph: ['__ptr_type', '__ptr_offset_fwd', '__alloc_hdr_n', '__mkptr'],
@@ -410,7 +411,7 @@ export default (ctx) => {
     __held_value: () => ctx.transform.open ? ['__linked_own', '__linked_value', '__str_hash'] : [],
     __dyn_get_own: () => dynGetDeps(),
     __dyn_get_own_m: () => dynGetDeps(),
-    __dyn_get_t_hm: () => [...viewDeps('__view_get'), ...(recordsOn() ? ['__rec_get'] : []), ...builtinPropDeps(), '__is_str_key', '__schema_slot_h', '__schema_value', '__ihash_get_local', '__key_eq', '__is_nullish', '__hash_get_local_hm', '__str_arr_idx', '__str_length', '__ptr_aux', ...(ctx.linkDemand.typedProperties ? ['__typed_str_idx', '__typed_prop_get', '__len', ctx.plans.bigint ? '__typed_idx_tagged' : '__typed_idx'] : [])],
+    __dyn_get_t_hm: () => [...bareDeps(), ...viewDeps('__view_get'), ...(recordsOn() ? ['__rec_get'] : []), ...builtinPropDeps(), '__is_str_key', '__schema_slot_h', '__schema_value', '__ihash_get_local', '__key_eq', '__is_nullish', '__hash_get_local_hm', '__str_arr_idx', '__str_length', '__ptr_aux', ...(ctx.linkDemand.typedProperties ? ['__typed_str_idx', '__typed_prop_get', '__len', ctx.plans.bigint ? '__typed_idx_tagged' : '__typed_idx'] : [])],
     __dyn_has: ['__dyn_get_t_hm', '__ptr_type', '__str_hash', '__is_str_key', '__to_key'],
     __dyn_has_chain: ['__dyn_has', '__dyn_get_t_h', '__ptr_type'],
     __dyn_get: ['__dyn_get_t', '__ptr_type'],
@@ -431,14 +432,14 @@ export default (ctx) => {
     __dyn_get_or: ['__dyn_get'],
     __dyn_set: () => ctx.transform.open && openObjects() ? ['__dyn_set_any', '__linked_set', '__to_key'] : openObjects() ? ['__dyn_set_any', '__dyn_get_own', '__ptr_type', '__str_hash', '__to_key', '__is_nullish'] : dynSetDeps(),
     __dyn_set_any: () => dynSetDeps(),
-    __dyn_set_own: () => [...(bitSlots().length ? ['__schema_bits'] : []), ...viewDeps('__view_set'), ...(hasDurableReset() && ctx.types.anyDelete ? ['__durable_words_snap'] : []), ...(recordsOn() ? ['__rec_slot', '__rec_put', '__rec_hash'] : []), ...(ctx.linkDemand.external ? ['__ext_set'] : []), ...(hasDurableReset() ? ['__durable_obj_snap'] : []), '__schema_slot', '__hash_new', '__hash_new_small', '__ihash_get_local', '__ihash_set_local', '__hash_set_local', '__ptr_offset', '__ptr_offset_fwd', '__is_nullish', '__key_eq', '__ptr_aux', '__obj_props'],
+    __dyn_set_own: () => [...bareDeps(), ...(bitSlots().length ? ['__schema_bits'] : []), ...viewDeps('__view_set'), ...(hasDurableReset() && ctx.types.anyDelete ? ['__durable_words_snap'] : []), ...(recordsOn() ? ['__rec_slot', '__rec_put', '__rec_hash'] : []), ...(ctx.linkDemand.external ? ['__ext_set'] : []), ...(hasDurableReset() ? ['__durable_obj_snap'] : []), '__schema_slot', '__hash_new', '__hash_new_small', '__ihash_get_local', '__ihash_set_local', '__hash_set_local', '__ptr_offset', '__ptr_offset_fwd', '__is_nullish', '__key_eq', '__ptr_aux', '__obj_props'],
     __arr_set_num: ['__arr_set_idx_ptr', '__dyn_set_own', '__to_str'],
     __arr_set_num_word: ['__arr_set_num', '__word_value'],
-    __obj_props: ['__ihash_get_local', '__is_nullish', '__ptr_type'],
+    __obj_props: () => [...bareDeps(), '__ihash_get_local', '__is_nullish', '__ptr_type'],
     __dyn_move: ['__ihash_get_local', '__ihash_set_local', '__is_nullish'],
     __hash_del_local: () => ['__str_hash', '__key_eq', '__ptr_type', ...tblSnapDeps()],
     // a deleted slot is gone for the host too: it reads the mask through __obj_deleted
-    __dyn_del: () => [...viewDeps('__view_del'), ...(ctx.linkDemand.inheritedDeletes ? ['__own_lacks'] : []), ...(ctx.linkDemand.hiddenMembers ? ['__hides_member'] : []), ...(hasDurableReset() ? ['__durable_obj_snap', '__durable_words_snap'] : []), ...(recordsOn() ? ['__rec_del'] : []), ...(ctx.schema.regexSids.size ? ['__is_regexp'] : []), '__schema_slot', '__hash_del_local', '__ihash_get_local', '__is_nullish', '__is_str_key', '__to_key', '__str_arr_idx', '__str_u32_idx', '__len', '__str_length', '__ptr_aux', '__key_eq', '__obj_deleted', ...(ctx.linkDemand.external ? ['__ext_delete'] : [])],
+    __dyn_del: () => [...bareDeps(), ...viewDeps('__view_del'), ...(ctx.linkDemand.inheritedDeletes ? ['__own_lacks'] : []), ...(ctx.linkDemand.hiddenMembers ? ['__hides_member'] : []), ...(hasDurableReset() ? ['__durable_obj_snap', '__durable_words_snap'] : []), ...(recordsOn() ? ['__rec_del'] : []), ...(ctx.schema.regexSids.size ? ['__is_regexp'] : []), '__schema_slot', '__hash_del_local', '__ihash_get_local', '__is_nullish', '__is_str_key', '__to_key', '__str_arr_idx', '__str_u32_idx', '__len', '__str_length', '__ptr_aux', '__key_eq', '__obj_deleted', ...(ctx.linkDemand.external ? ['__ext_delete'] : [])],
     __str_arr_idx: ['__str_length'],
     __str_u32_idx: ['__str_length'],
     __typed_str_idx: ['__str_length'],
@@ -1888,7 +1889,7 @@ export default (ctx) => {
   // table (keyed by offset) exactly like CLOSURE/shifted-ARRAY/static-OBJECT do.
   const hasPropsSidecarWat = (typeExpr, objExpr) =>
     `(i32.or (i32.eq ${typeExpr} (i32.const ${PTR.ARRAY}))
-       (i32.or (i32.eq ${typeExpr} (i32.const ${PTR.OBJECT}))
+       (i32.or ${bareOn() ? `(i32.and (i32.eq ${typeExpr} (i32.const ${PTR.OBJECT})) ${headedWat(objExpr)})` : `(i32.eq ${typeExpr} (i32.const ${PTR.OBJECT}))`}
          (i32.or (i32.and (i32.eq ${typeExpr} (i32.const ${PTR.TYPED}))
                            (i32.eqz (i32.and (call $__ptr_aux ${objExpr}) (i32.const 8))))
            (i32.or (i32.eq ${typeExpr} (i32.const ${PTR.SET}))
@@ -2080,7 +2081,7 @@ export default (ctx) => {
           ${ctx.types.anyDelete ? `;; a deleted accessor is gone (__view_del)
           (local.set $off (i32.wrap_i64 (i64.and (local.get $obj) (i64.const ${LAYOUT.OFFSET_MASK}))))
           (local.set $slot (i32.and (i32.wrap_i64 (local.get $e)) (i32.const 0xffffff)))
-          (local.set $dmask ${deletedMaskWat('$off')})
+          (local.set $dmask ${deletedMaskWat('$off', headedWat('(local.get $obj)'))})
           (local.set $val (i64.load (i32.add (local.get $off) (i32.shl (local.get $slot) (i32.const 3)))))
           (if ${deletedSlotWat('$dmask', '$slot', '$val')} (then (return (i64.const -1))))` : ''}
           ${mayBeEmpty() ? `(if (i32.and (i32.ne ${VIEW_KIND} (i32.const ${ENUM_DATA})) (i32.and
@@ -2125,13 +2126,13 @@ export default (ctx) => {
     (local.set $s ${VIEW_SLOT})
     ${durableMaskSnapIR('off', 's')}
     (i64.store (i32.add (local.get $off) (i32.shl (local.get $s) (i32.const 3))) (i64.const ${UNDEF_NAN}))
-    ${markDeletedSlotWat('$off', '$s', true)}
+    ${markDeletedSlotWat('$off', '$s', true, headedWat('(local.get $obj)'))}
     (local.set $s (i32.wrap_i64 (i64.shr_u (local.get $e) (i64.const 26))))
     (if (local.get $s) (then
       (local.set $s (i32.sub (local.get $s) (i32.const 1)))
       ${durableMaskSnapIR('off', 's')}
       (i64.store (i32.add (local.get $off) (i32.shl (local.get $s) (i32.const 3))) (i64.const ${UNDEF_NAN}))
-      ${markDeletedSlotWat('$off', '$s', true)}))
+      ${markDeletedSlotWat('$off', '$s', true, headedWat('(local.get $obj)'))}))
     (i32.const 1))`
   // Whether an OBJECT's layout has a view (__schema_view).
   ctx.core.stdlib['__view_has'] = () => {
@@ -2163,7 +2164,7 @@ export default (ctx) => {
     (local.set $keys (i32.wrap_i64 (i64.and (i64.load (local.get $row)) (i64.const ${LAYOUT.OFFSET_MASK}))))
     (local.set $map (i32.wrap_i64 (i64.and (i64.load offset=8 (local.get $row)) (i64.const ${LAYOUT.OFFSET_MASK}))))
     (local.set $n (i32.load (i32.sub (local.get $keys) (i32.const 8))))
-    ${ctx.types.anyDelete ? `(local.set $dmask ${deletedMaskWat('$off')})` : ''}
+    ${ctx.types.anyDelete ? `(local.set $dmask ${deletedMaskWat('$off', headedWat('(local.get $bits)'))})` : ''}
     (local.set $side (call $__obj_props (local.get $bits) (i32.const 0)))
     (local.set $global (call $__obj_props (local.get $bits) (i32.const 1)))
     (local.set $h (i64.reinterpret_f64 (call $__hash_new)))
@@ -2247,7 +2248,7 @@ export default (ctx) => {
             ? `${lean ? '' : icFound}
                (return (call $__schema_value (local.get $obj) (local.get $idx) (i64.load (i32.add (local.get $off) (i32.shl (local.get $idx) (i32.const 3))))))`
             : `${presence || lean ? '' : icFound}(local.set $val (call $__schema_value (local.get $obj) (local.get $idx) (i64.load (i32.add (local.get $off) (i32.shl (local.get $idx) (i32.const 3))))))
-               (local.set $dmask ${deletedMaskWat('$off')})
+               (local.set $dmask ${deletedMaskWat('$off', headedWat('(local.get $obj)'))})
                (return (select (i64.const ${TOMB_NAN}) (local.get $val) ${deletedSlotWat('$dmask', '$idx', '$val')}))`}))
         ${!viewsOn() ? '' : !presence ? `
         (local.set $val (call $__view_get (local.get $obj) (local.get $key)))
@@ -2274,14 +2275,14 @@ export default (ctx) => {
             ${bitSlots().length ? `(if (call $__schema_bits (local.get $obj) (local.get $idx))
               (then (i64.store (i32.add (local.get $off) (i32.shl (local.get $idx) (i32.const 3))) (i64.load (i32.wrap_i64 (local.get $val))))
                 (return (local.get $val))))` : ''}
-            ${ctx.types.anyDelete ? `(local.set $dmask ${deletedMaskWat('$off')})
+            ${ctx.types.anyDelete ? `(local.set $dmask ${deletedMaskWat('$off', headedWat('(local.get $obj)'))})
             (local.set $oldval (i64.load (i32.add (local.get $off) (i32.shl (local.get $idx) (i32.const 3)))))
             (local.set $reinsert ${deletedSlotWat('$dmask', '$idx', '$oldval')})` : ''}
             ${durableObjSnapIR('off', 'val', 'idx')}${ctx.types.anyDelete && hasDurableReset() ? `
             ;; the mask changes where the store gives a deleted field back: saved then
             (if (local.get $reinsert) (then ${durableMaskSnapIR('off')}))` : ''}
             (i64.store (i32.add (local.get $off) (i32.shl (local.get $idx) (i32.const 3))) (local.get $val))
-            ${markDeletedSlotWat('$off', '$idx', false)}
+            ${markDeletedSlotWat('$off', '$idx', false, headedWat('(local.get $obj)'))}
             ${ctx.types.anyDelete ? `(if (i32.eqz (local.get $reinsert)) (then (return (local.get $val))))
             (global.set $__enumc_epoch (i32.add (global.get $__enumc_epoch) (i32.const 1)))` : '(return (local.get $val))'}))
         ${viewsOn() ? `(if (call $__view_set (local.get $obj) (local.get $key) (local.get $val)) (then (return (local.get $val))))` : ''}))` : ''
@@ -2641,9 +2642,12 @@ export default (ctx) => {
         (if (i32.and (i32.eq (local.get $type) (i32.const ${PTR.OBJECT}))
                      (i32.ge_u (local.get $off) ${heapResetWat()}))
           (then
+            ${bareOn() ? `;; (an object that is its slots alone holds nothing else, core/bare.js: the table's filter says so)
+            (if ${headedWat('(local.get $obj)')} (then` : ''}
             (local.set $props (i64.and (i64.load (i32.sub (local.get $off) (i32.const 16))) (i64.const -2)))
             (br_if $dynDone (i64.eqz (local.get $props)))
-            (br $haveProps)))
+            (br $haveProps)${bareOn() ? `))
+            (br_if $dynDone ${dynPropsFilterMissIR('(local.get $off)')})` : ''}))
         ;; HASH: a plain dict whose string keys ARE its own bucket entries — the
         ;; receiver IS its props table, so probe it directly (a HASH never carries
         ;; an off-16 dyn sidecar). A statically HASH-typed h[k] already inlines
@@ -2869,12 +2873,12 @@ export default (ctx) => {
     (local.set $off (i32.wrap_i64 (i64.and (local.get $bits) (i64.const ${LAYOUT.OFFSET_MASK}))))
     (if (local.get $global)
       (then
-        (if (i32.or (i32.ge_u (local.get $off) ${heapResetWat()}) (f64.eq (global.get $__dyn_props) (f64.const 0)))
+        (if (i32.or ${bareOn() ? `(i32.and (i32.ge_u (local.get $off) ${heapResetWat()}) ${headedWat('(local.get $bits)')})` : `(i32.ge_u (local.get $off) ${heapResetWat()})`} (f64.eq (global.get $__dyn_props) (f64.const 0)))
           (then (return (i64.const 0))))
         (local.set $props (call $__ihash_get_local (i64.reinterpret_f64 (global.get $__dyn_props))
           (i64.reinterpret_f64 (f64.convert_i32_s (local.get $off)))))
         (return (select (i64.const 0) (local.get $props) (call $__is_nullish (local.get $props))))))
-    (if (i32.lt_u (local.get $off) (global.get $__heap_start)) (then (return (i64.const 0))))
+    (if ${bareOn() ? `(i32.or (i32.lt_u (local.get $off) (global.get $__heap_start)) ${bareWat('(local.get $bits)')})` : '(i32.lt_u (local.get $off) (global.get $__heap_start))'} (then (return (i64.const 0))))
     (local.set $props (i64.and (i64.load (i32.sub (local.get $off) (i32.const 16))) (i64.const -2)))
     (select (local.get $props) (i64.const 0) (i32.eq (call $__ptr_type (local.get $props)) (i32.const ${PTR.HASH}))))`
 
@@ -2882,7 +2886,7 @@ export default (ctx) => {
   ctx.core.stdlib['__obj_deleted'] = () => `(func $__obj_deleted (export "__jz_obj_deleted") (param $bits i64) (result i32)
     (local $off i32)
     (local.set $off (i32.wrap_i64 (i64.and (local.get $bits) (i64.const ${LAYOUT.OFFSET_MASK}))))
-    ${deletedMaskWat('$off')})`
+    ${deletedMaskWat('$off', headedWat('(local.get $bits)'))})`
 
   // (a program that holds accessors as values asks for one first: src/std/objects.js; a Number names one of an object's alone)
   ctx.core.stdlib['__dyn_set'] = () => !openObjects() ? dynSetBody('__dyn_set') : `(func $__dyn_set (param $obj i64) (param $key i64) (param $val i64) (result i64) (local $own i64)
@@ -3061,7 +3065,7 @@ export default (ctx) => {
     ;; propsPtr directly at off-16. The slot is 0 (init) or HASH — no
     ;; forwarding-garbage like ARRAY. Static-segment and durable-heap OBJECTs
     ;; fall through to the global __dyn_props.
-    (if (i32.and (i32.eq (local.get $type) (i32.const ${PTR.OBJECT}))
+    (if (i32.and ${bareOn() ? `(i32.and (i32.eq (local.get $type) (i32.const ${PTR.OBJECT})) ${headedWat('(local.get $obj)')})` : `(i32.eq (local.get $type) (i32.const ${PTR.OBJECT}))`}
                  (i32.ge_u (local.get $off) ${heapResetWat()}))
       (then
         (local.set $oldProps (i64.and (i64.load (i32.sub (local.get $off) (i32.const 16))) (i64.const -2)))
@@ -3103,6 +3107,7 @@ export default (ctx) => {
         (if (i64.ne (local.get $props) (local.get $oldProps))
           (then (i64.store (i32.sub (local.get $off) (i32.const 16)) (local.get $props))))
         (return (local.get $val))))
+    ${neverBareWat(`(i32.and (i32.eq (local.get $type) (i32.const ${PTR.OBJECT})) (i32.ne (i32.const 0) ${bareWat('(local.get $obj)')}))`)}
     ;; Fallback: non-header types use the global __dyn_props.
     (local.set $root (i64.reinterpret_f64 (global.get $__dyn_props)))
     (if (i64.eqz (local.get $root))
@@ -3215,12 +3220,13 @@ export default (ctx) => {
     (if (i32.and (i32.eq (local.get $type) (i32.const ${PTR.OBJECT}))
                  (i32.ne (global.get $__schema_tbl) (i32.const 0)))
       (then
+        ${neverBareWat(`(i32.ne (i32.const 0) ${bareWat('(local.get $obj)')})`)}
         (local.set $idx (call $__schema_slot (local.get $obj) (local.get $key)))
         (if (i32.ge_s (local.get $idx) (i32.const 0))
           (then
             ${durableMaskSnapIR('off', 'idx')}
             (i64.store (i32.add (local.get $off) (i32.shl (local.get $idx) (i32.const 3))) (i64.const ${UNDEF_NAN}))
-            ${markDeletedSlotWat('$off', '$idx', true)}
+            ${markDeletedSlotWat('$off', '$idx', true, headedWat('(local.get $obj)'))}
             (global.set $__enumc_epoch (i32.add (global.get $__enumc_epoch) (i32.const 1)))
             (local.set $hit (i32.const 1))))
         ${viewsOn() ? `;; an accessor's own name (__view_find): both its slots go
@@ -3358,7 +3364,7 @@ export default (ctx) => {
               (i32.const ${PTR.HASH}))
           (then (drop (call $__hash_del_local (local.get $oldProps) (local.get $key))) (return (i32.const 1))))))
     ;; OBJECT heap: propsPtr directly at off-16 — ephemeral only.
-    (if (i32.and (i32.eq (local.get $type) (i32.const ${PTR.OBJECT}))
+    (if (i32.and ${bareOn() ? `(i32.and (i32.eq (local.get $type) (i32.const ${PTR.OBJECT})) ${headedWat('(local.get $obj)')})` : `(i32.eq (local.get $type) (i32.const ${PTR.OBJECT}))`}
                  (i32.ge_u (local.get $off) ${heapResetWat()}))
       (then
         (local.set $oldProps (i64.and (i64.load (i32.sub (local.get $off) (i32.const 16))) (i64.const -2)))

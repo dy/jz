@@ -28,6 +28,7 @@ import { isReassigned, MUTATE_OPS, some, isBrand, canonicalKeyOrder, spreadExclu
 import { staticObjectProps, dictCapacity } from '../src/static.js'
 import { errorCodeLiteral, ERR, ERR_CLASS_NAMES } from '../err-codes.js'
 import { errorCallProps } from '../src/kind/shape.js'
+import { bareOn, headedIR, objectBlock } from './core/bare.js'
 import { deletedMaskIR, deletedSlotIR, HEAP, DATA_VIEW_FLAG, TYPED_ELEM_NAMES, TYPED_ELEM_F16_FLAG, TYPED_ELEM_CLAMPED_FLAG, TYPED_ELEM_BIGINT_FLAG, nanPrefixHex, OBJECT_SCHEMA_HI_MASK, objectSchemaGuardHex } from '../layout.js'
 import { schemaValueIR, slotStored, enumView, enumKeys, ownKeys, inheritingSids, viewsOn, enumViewsOn, ownViewsOn, ENUM_DATA, ENUM_GET, schemaRows } from './schema.js'
 import { ACCESSOR_CALL } from '../src/compile/emit/accessor-call.js'
@@ -139,8 +140,7 @@ export default (ctx) => {
       // Register the empty schema so schemaId always indexes a real schema.list
       // entry — __json_obj and dyn-get load keys via $__schema_tbl[sid] and would
       // crash on an unregistered id 0 (table left uninitialized when list empty).
-      return mkPtrIR(PTR.OBJECT, ctx.schema.register([]),
-        ['call', '$__alloc_hdr', ['i32.const', 0], ['i32.const', ctx.abi.object.ops.allocSlots(0)]])
+      return mkPtrIR(PTR.OBJECT, ctx.schema.register([]), objectBlock(ctx.schema.register([])))
     }
 
     // Flatten comma-grouped props: [',', p1, p2] → [p1, p2]
@@ -201,8 +201,17 @@ export default (ctx) => {
         // and a runtime dyn-set/delete on the shared instance now has a real,
         // writable slot to install a sidecar into. Dyn READS of schema props
         // resolve through the schema-arm (__schema_tbl — itself static data).
+        // (one that is its slots alone has no such word to read, core/bare.js: it stands 16 bytes in, an address under that
+        // naming no value, also where the strings before it go, wat/assemble/static-data.js stripStaticDataPrefix)
+        const bare = ctx.schema.bare(schemaId), low = (ctx.runtime.staticDataLen || 0) + 16
+        if (bare && dataLen() < low) dataPush(new Uint8Array(low - dataLen()))
         dataAlign(8)
         const hdrOff = dataLen()
+        if (bare) {
+          pushStaticSlots(orderedBits)
+          dataRecord(hdrOff, dataLen(), false)
+          return mkPtrIR(PTR.OBJECT, schemaId, hdrOff)
+        }
         const hdr = new Uint8Array(16); const hdv = new DataView(hdr.buffer)
         hdv.setInt32(12, ctx.abi.object.ops.allocSlots ? ctx.abi.object.ops.allocSlots(schema.length) : schema.length, true)
         dataPush(hdr)
@@ -218,7 +227,7 @@ export default (ctx) => {
     // else. __dyn_set installs a sidecar only for extra keys or to record a
     // deleted field's new insertion position.
     const body = [
-      ['local.set', `$${t}`, ['call', '$__alloc_hdr', ['i32.const', 0], ['i32.const', ctx.abi.object.ops.allocSlots(schema.length)]]],
+      ['local.set', `$${t}`, objectBlock(schemaId)],
     ]
     const fieldStoredValue = (i) =>
       emitted ? emitted[i] : storedFieldValue(values[i], schemaId, names[i])
@@ -971,7 +980,7 @@ export default (ctx) => {
     const srcBase = tempI32('cb')
     const body = [
       ['local.set', `$${s}`, asF64(emit(proto))],
-      ['local.set', `$${t}`, ['call', '$__alloc_hdr', ['i32.const', 0], ['i32.const', ctx.abi.object.ops.allocSlots(n)]]],
+      ['local.set', `$${t}`, objectBlock(schemaId)],
       ['local.set', `$${srcBase}`, ['call', '$__ptr_offset', ['i64.reinterpret_f64', ['local.get', `$${s}`]]]],
     ]
     // Copy all properties from proto, each from its layout's form into the copy's (a class's instance has a layout of its own)
@@ -1258,7 +1267,7 @@ function emitObjectSpread(props, _target = takeLiteralTarget()) {
   const src = tempI32('osp')
   if (openObjects()) inc('__held_value')
 
-  const body = [['local.set', `$${t}`, ['call', '$__alloc_hdr', ['i32.const', 0], ['i32.const', ctx.abi.object.ops.allocSlots(schema.length)]]]]
+  const body = [['local.set', `$${t}`, objectBlock(schemaId)]]
 
   // Process props in order — later props override earlier (JS semantics)
   let at = 0
@@ -1905,7 +1914,9 @@ function emitEnumerateObject(t, emitStaticStore, emitDynStore, ro, dynOnly = fal
             ['local.set', `$${pcapG}`, capWord(['local.get', `$${poffG}`])],
             ['local.set', `$${dnG}`, lenWord(['local.get', `$${poffG}`])]]]]]
   ] : []
-  const hasHeader = () => indexed == null ? ['i32.const', 1] :
+  const headed = indexed == null && bareOn() ? tempI32('oehd') : null
+  if (headed) inc('__bare')
+  const hasHeader = () => indexed == null ? (headed ? ['local.get', `$${headed}`] : ['i32.const', 1]) :
     ['i32.and',
       ['i32.ne', ['call', '$__ptr_type', ['i64.reinterpret_f64', ['local.get', `$${t}`]]], ['i32.const', PTR.BUFFER]],
       ['i32.or',
@@ -1949,7 +1960,8 @@ function emitEnumerateObject(t, emitStaticStore, emitDynStore, ro, dynOnly = fal
     // objects (base < __heap_start) have no header; their dynamic keys
     // live in the global table. Collections also merge both sources.
     ['local.set', `$${base}`, ['call', '$__ptr_offset', ['i64.reinterpret_f64', ['local.get', `$${t}`]]]],
-    ['local.set', `$${mask}`, indexed == null ? deletedMaskIR(base) : ['i32.const', 0]],
+    ...(headed ? [['local.set', `$${headed}`, headedIR(['i64.reinterpret_f64', ['local.get', `$${t}`]])]] : []),
+    ['local.set', `$${mask}`, indexed == null ? deletedMaskIR(base, hasHeader()) : ['i32.const', 0]],
     ['local.set', `$${dnG}`, ['i32.const', 0]],
     ['local.set', `$${poffG}`, ['i32.const', 0]],
     ['local.set', `$${dnS}`, ['i32.const', 0]],

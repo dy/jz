@@ -22,6 +22,7 @@ import { errorCodeOf, errorCodesIn } from '../../../err-codes.js'
 import { DYN_CACHE_EMPTY, LOOP, LOOP_RECORD } from '../../../layout.js'
 import { installHelperCounters, instrumentHelperCounter } from '../../helper-counters.js'
 import { ROOT_LOG_BYTES } from '../../../module/core/reach.js'
+import { bareTableBytes } from '../../../module/core/bare.js'
 import { compactOn, gcTableBytes, declarePin, declareSites, stubLogBytes } from '../../../module/core/compact.js'
 import { quietLoops } from '../../optimize/quiet-loops.js'
 
@@ -385,6 +386,7 @@ export function pullStdlib(sec) {
   // like the others, gone with the kernel where link drops it; the interned
   // spans before it stay reclaimable past it (static-data.js).
   if (ctx.core.includes.has('__gc_begin')) injectTable('__gc_begin', '__gc_tbl', gcTableBytes())
+  if (ctx.core.includes.has('__bare')) injectTable('__bare', '__bare_tbl', bareTableBytes())
   if (injectTable('__schema_value', '__schema_number', ctx.runtime.schemaNumberTable)) ctx.runtime.schemaNumberTable = null
   if (injectTable('__dec_to_f64', '__el_tbl', ctx.runtime.elTable)) ctx.runtime.elTable = null
   if (injectTable('__ryu_pow5', '__ryu_tbl', ctx.runtime.ryuTable)) ctx.runtime.ryuTable = null

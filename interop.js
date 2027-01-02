@@ -302,7 +302,7 @@ const readHost = (state, v) => state.mem ? state.mem.read(v, state.fnOf) : decod
  * the field contracts and the property lists. A property is 0 null (a computed
  * or missing key), 1 a nested [null, name], 3 a JSON-escaped name, 2 text.
  */
-const NO_TABLES = { errorClasses: new Map(), brands: new Map(), regexes: new Map(), fields: [], schemas: [], views: new Set(), viewClasses: new Map(), anyBig: false }
+const NO_TABLES = { errorClasses: new Map(), brands: new Map(), regexes: new Map(), fields: [], schemas: [], views: new Set(), bare: new Set(), viewClasses: new Map(), anyBig: false }
 const moduleTables = (mod) => {
   // A section's count of entries, each read by `entry` from its reader
   const list = (name, entry) => {
@@ -313,6 +313,8 @@ const moduleTables = (mod) => {
   const bySid = (name, value) => new Map(list(name, r => [r.varint(), value(r)]))
   // the schemas with an object literal's accessor: read through the module's data copy (`__jz_view_data`)
   const views = new Set(list('jz:views', r => r.varint()))
+  // the schemas whose objects are their slots alone (module/core/bare.js): none the host makes is laid out by one
+  const bare = new Set(list('jz:bare', r => r.varint()))
   const errorClasses = bySid('jz:errcls', r => r.str()), brands = bySid('jz:brand', r => r.str())
   const regexes = bySid('jz:regexp', r => [JSON.parse(r.str()), r.str()])
   const fields = list('jz:fields', r => Array.from({ length: r.varint() }, () => {
@@ -327,7 +329,7 @@ const moduleTables = (mod) => {
   const schemas = list('jz:schema', r => Array.from({ length: r.varint() }, () => prop(r)))
   // the classes over a typed array, by the number a view's descriptor names (layout.js VIEW_CLASS_SHIFT)
   const viewClasses = bySid('jz:viewcls', r => ({ brand: r.str(), host: r.str() }))
-  return { errorClasses, brands, regexes, fields, schemas, views, viewClasses, anyBig }
+  return { errorClasses, brands, regexes, fields, schemas, views, bare, viewClasses, anyBig }
 }
 
 /**
@@ -343,7 +345,7 @@ const moduleTables = (mod) => {
 const mergeTables = (mem, t) => {
   const errorSidToClass = new Map(mem.errorSidToClass), brandOfSid = new Map(mem.brandOfSid), regexOfSid = new Map(mem.regexOfSid)
   const schemas = [...mem.schemas], schemaKeyToId = new Map(mem.schemaKeyToId), fieldContracts = [...mem.fieldContracts]
-  const viewSchemas = new Set([...mem.viewSchemas, ...t.views]), viewClasses = new Map(mem.viewClasses)
+  const viewSchemas = new Set([...mem.viewSchemas, ...t.views]), bareSchemas = new Set([...mem.bareSchemas, ...t.bare]), viewClasses = new Map(mem.viewClasses)
   for (const [id, c] of t.viewClasses) {
     if (viewClasses.has(id) && viewClasses.get(id).brand !== c.brand) throw new TypeError(`jz: class ${c.brand} of this module has the number of ${viewClasses.get(id).brand} in the memory it shares; compile the modules together, or give each its own memory`)
     viewClasses.set(id, c)
@@ -362,7 +364,7 @@ const mergeTables = (mem, t) => {
       throw new TypeError('jz: incompatible field contracts for a schema already bound to this memory')
     fieldContracts[j] = row
   })
-  return { schemas, schemaKeyToId, errorSidToClass, brandOfSid, regexOfSid, fieldContracts, viewSchemas, viewClasses, anyBig: mem.anyBig || t.anyBig }
+  return { schemas, schemaKeyToId, errorSidToClass, brandOfSid, regexOfSid, fieldContracts, viewSchemas, bareSchemas, viewClasses, anyBig: mem.anyBig || t.anyBig }
 }
 
 // The codec of each memory jz enhanced, private to the runtime: the tables of
@@ -412,7 +414,7 @@ const bind = (src) => {
 const CODEC_PROTO = { get buffer() { return this.memory.buffer } }
 
 // The tables of a memory no module has bound yet
-const NO_MEMORY_TABLES = { schemas: [], schemaKeyToId: new Map(), errorSidToClass: new Map(), brandOfSid: new Map(), regexOfSid: new Map(), fieldContracts: [], viewSchemas: new Set(), viewClasses: new Map(), anyBig: false }
+const NO_MEMORY_TABLES = { schemas: [], schemaKeyToId: new Map(), errorSidToClass: new Map(), brandOfSid: new Map(), regexOfSid: new Map(), fieldContracts: [], viewSchemas: new Set(), bareSchemas: new Set(), viewClasses: new Map(), anyBig: false }
 
 const codec = (mem, src) => {
   const wasmExports = src?.exports ?? null, mod = src?.module ?? null, extMap = src?.extMap ?? null
@@ -455,7 +457,7 @@ const codec = (mem, src) => {
   const S = {
     __proto__: CODEC_PROTO, memory: mem,
     schemas: tables.schemas, schemaKeyToId: tables.schemaKeyToId, errorSidToClass: tables.errorSidToClass, brandOfSid: tables.brandOfSid,
-    regexOfSid: tables.regexOfSid, fieldContracts: tables.fieldContracts, viewSchemas: tables.viewSchemas, viewClasses: tables.viewClasses,
+    regexOfSid: tables.regexOfSid, fieldContracts: tables.fieldContracts, viewSchemas: tables.viewSchemas, bareSchemas: tables.bareSchemas, viewClasses: tables.viewClasses,
     anyBig: tables.anyBig, symbols, extMap,
     viewData: wasmExports?.__jz_view_data ?? null,
     objProps: wasmExports?.__jz_obj_props ?? null,
@@ -693,8 +695,9 @@ const codec = (mem, src) => {
       const plain = matches.filter(i => !S.brandOfSid.has(i))
       return plain.length === 1 ? plain[0] : -2
     }
-    // (a pattern's layout is no object's, and one under its own number is one the module never makes)
-    const made = (s, i) => !S.regexOfSid.has(i) && !(s.length === 1 && s[0] === String(i))
+    // (a pattern's layout is no object's, one under its own number is one the module never makes, and an object the
+    // program may add to has a header, which one of a bare layout has not)
+    const made = (s, i) => !S.regexOfSid.has(i) && !S.bareSchemas.has(i) && !(s.length === 1 && s[0] === String(i))
     let matches = schemas.reduce((a, s, i) => (made(s, i) && s.join(',') === key ? a.concat(i) : a), [])
     if (!matches.length) matches = schemas.reduce((a, s, i) =>
       (made(s, i) && s.length === objKeys.length && objKeys.every(k => s.includes(k)) ? a.concat(i) : a), [])
@@ -744,11 +747,11 @@ const codec = (mem, src) => {
     const off = offset(p), sid = aux(p)
     const known = S.instances.get(off)?.deref()
     if (known !== undefined && S.handles.get(known) === p) return known
-    const end = blockEnd(dv(), off)
+    const keys = S.schemas[sid], end = off + 8 * keys.length
     if (off >= S.above) S.held = true
     else S.pin = Math.max(S.pin, end)
     pinAt(end)
-    const fields = Object.create(proto), keys = S.schemas[sid]
+    const fields = Object.create(proto)
     for (let i = 0; i < keys.length; i++) {
       if (typeof keys[i] !== 'string' || keys[i][0] === '#' && keys[i].includes(MARK)) continue
       Object.defineProperty(fields, keys[i], { enumerable: true, configurable: true,
@@ -995,7 +998,7 @@ const codec = (mem, src) => {
       if (cls && S.asked) for (const k of ['name', 'message']) if (obj[k] === undefined) obj[k] = S.asked(0, p, k)
       if (cls) obj = hostError(cls, obj, keys)
       fnOf?.owners?.set(obj, p)
-      if (fnOf && S.fns !== fns && off >= S.above) { S.held = true; pinAt(blockEnd(m, off)) }
+      if (fnOf && S.fns !== fns && off >= S.above) { S.held = true; pinAt(off + 8 * keys.length) }
       return obj
     }
     if (t >= 7 && t <= 9) {  // HASH / SET / MAP share the insertion sequence.

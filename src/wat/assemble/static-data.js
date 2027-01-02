@@ -54,6 +54,8 @@ export function stripDeadLazyTables(sec, exports = []) {
   // an export the boundary wraps): a root as an inline export is
   for (const e of exports) if (Array.isArray(e) && Array.isArray(e[2]) && e[2][0] === 'func') mark(e[2][1])
   for (const f of sec.start) scan(f)
+  // the frames' walk, which a link pass calls where it gives a frame (optimize/arena-rewind.js)
+  mark('$__survive')
   for (const part of [sec.elem, sec.globals, sec.tags, sec.table]) for (const n of part || []) {
     if (!Array.isArray(n)) continue
     for (const c of n) { if (typeof c === 'string' && c[0] === '$') mark(c); else scan(c) }

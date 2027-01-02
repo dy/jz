@@ -47,6 +47,7 @@ import { registerF16 } from './core/f16.js'
 import { registerErrorClasses, throwCodeWat, throwCodeName, requireReceiverWat, throwHelperName } from './core/error-object.js'
 import { registerDurableLog } from './core/durable-log.js'
 import { symbolFork } from './symbol.js'
+import { registerBare, bareOn, bareDeps } from './core/bare.js'
 import { registerReach, registerLoops, reachOn, belowLog, REACH_DEPS } from './core/reach.js'
 import { registerCompact, COMPACT_DEPS, compactOn, declarePin } from './core/compact.js'
 import { hasExternalIngress, mayHoldHostValue } from '../src/compile/func-exports.js'
@@ -228,7 +229,7 @@ export default (ctx) => {
     // __ihash_get_local/__is_nullish only when collection.js's dyn-props
     // machinery is actually part of this build (mirrors json.js's __json_obj
     // and array.js's needsArrayDynMove-gated deps thunks).
-    __obj_clone: () => ['__ptr_type', '__ptr_aux', '__ptr_offset', '__len', '__cap', '__alloc_hdr', '__alloc_hdr_n', '__mkptr',
+    __obj_clone: () => [...bareDeps(), '__ptr_type', '__ptr_aux', '__ptr_offset', '__len', '__cap', '__alloc_hdr', '__alloc_hdr_n', '__mkptr',
       ...(ctx.scope.globals.has('__dyn_props') ? ['__ihash_get_local', '__is_nullish'] : [])],
     __durable_fwd_log: ['__alloc'],
     __durable_fwd_heal: [],
@@ -831,6 +832,7 @@ export default (ctx) => {
       (then (return (i32.const 0))))
     (i32.ge_u (i32.wrap_i64 (local.get $b)) (local.get $mark)))`
   registerReach()
+  registerBare()
   registerLoops()
 
   // True iff a NaN-boxed value is a non-primitive (heap object) — tag is neither
@@ -1937,11 +1939,16 @@ export default (ctx) => {
           (then (local.set $n (call $__len
             (i64.load (i32.add (global.get $__schema_tbl) (i32.shl (local.get $sid) (i32.const 3))))))))
         (local.set $cap (i32.add (local.get $n) (i32.eqz (local.get $n))))
+        ${bareOn() ? `;; an object that is its slots alone (core/bare.js) is copied as one
+        (if (call $__bare (local.get $bits)) (then
+          (local.set $dst (call $__alloc (i32.shl (local.get $cap) (i32.const 3))))
+          (memory.copy (local.get $dst) (local.get $src) (i32.shl (local.get $n) (i32.const 3)))
+          (return (call $__mkptr (i32.const ${PTR.OBJECT}) (local.get $sid) (local.get $dst)))))` : ''}
         (local.set $dst (call $__alloc_hdr (i32.const 0) (local.get $cap)))
         (memory.copy (local.get $dst) (local.get $src) (i32.shl (local.get $n) (i32.const 3)))
         ;; the deleted-slot mask (layout.js) travels with the slots: a field deleted
         ;; from the source is absent from the clone
-        (i32.store (i32.sub (local.get $dst) (i32.const 8)) ${deletedMaskWat('$src')})
+        (i32.store (i32.sub (local.get $dst) (i32.const 8)) ${deletedMaskWat('$src', '(i32.const 1)')})
         ;; Dyn-props (off-schema keys added by o[k]=v): heap-allocated sources
         ;; (src >= __heap_start) carry them at src-16 as a HASH sidecar
         ;; (populated by an init-time write, or by any write at all on an

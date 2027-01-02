@@ -5,8 +5,9 @@
  * keeps its slot, shrunk to its id, so ids stay stable), `jz:errcls` (the
  * error class name per surviving error schema), `jz:brand` (the class brand
  * per surviving user-class schema), `jz:views` (the surviving schemas with
- * an object literal's accessor) and `jz:viewcls` (the classes over a typed
- * array, by the number an instance's view names).
+ * an object literal's accessor), `jz:viewcls` (the classes over a typed
+ * array, by the number an instance's view names) and `jz:bare` (the schemas
+ * whose objects are their slots alone, no header before them).
  *
  * @module link/sections
  */
@@ -58,7 +59,7 @@ const madeSid = (id, parent, CALL, I32, I64, F64, OR) => {
   return parts.length > 4 && +parts[3] === PTR.OBJECT && +parts[4] === +parts[4] ? +parts[4] : -1
 }
 
-export function schemaSections(root, { schemas, fieldContracts, namedUses, errorSids, brandSids, regexSids, viewSids, viewClasses, hostObjects = true }) {
+export function schemaSections(root, { schemas, fieldContracts, namedUses, errorSids, brandSids, regexSids, viewSids, viewClasses, bareSids, hostObjects = true }) {
   const FUNC = intern('func'), CALL = intern('call'), I32 = intern('i32.const'), I64 = intern('i64.const'), F64 = intern('f64.const'), OR = intern('i64.or')
   const used = new Set()
   walk(root, (id, parent) => { const sid = T.sid[id] !== NONE ? T.sid[id] : madeSid(id, parent, CALL, I32, I64, F64, OR); if (sid >= 0) used.add(sid) })
@@ -131,6 +132,15 @@ export function schemaSections(root, { schemas, fieldContracts, namedUses, error
     varint(out, views.length)
     for (const sid of views) varint(out, sid)
     custom('jz:views', out)
+  }
+  // A layout whose objects are their slots alone (module/core/bare.js): the host reads one (the value of an Error, a console's
+  // argument) and lays out none of its own by it, which the program may yet add to.
+  const bare = (bareSids ?? []).filter(sid => used.has(sid))
+  if (bare.length && hostObjects) {
+    const out = []
+    varint(out, bare.length)
+    for (const sid of bare) varint(out, sid)
+    custom('jz:bare', out)
   }
   // The classes over a typed array (compile/typed-classes.js): number, brand and the host's class an instance is one of there.
   if (viewClasses?.length && hostObjects) {

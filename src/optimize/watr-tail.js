@@ -625,7 +625,8 @@ function stripDeadLateData(module, lazySpans, staticSpan, records) {
     // a segment starts and ends at a byte that is not zero (compile/index.js
     // leaves a run of zeros out), which may be inside a pointer's word. Data is
     // never folded: a word names a literal by its exact pointer, past a header of
-    // 4, 8 or 16 bytes (a string's length, an interned string's hash too, an array's).
+    // 4, 8 or 16 bytes (a string's length, an interned string's hash too, an array's),
+    // or of none (an object that is its slots alone, module/core/bare.js).
     let top = 0
     for (let si = 0; si < segs.length; si++) top = Math.max(top, segs[si].base + segs[si].bytes.length)
     const laid = new Uint8Array(top + 3)
@@ -642,7 +643,7 @@ function stripDeadLateData(module, lazySpans, staticSpan, records) {
         fresh++
       }
     }
-    const heldIn = (lo, hi) => (lo + 4 <= hi && held[lo + 4]) || (lo + 8 <= hi && held[lo + 8]) || (lo + 16 <= hi && held[lo + 16])
+    const heldIn = (lo, hi, leaf) => (!leaf && held[lo]) || (lo + 4 <= hi && held[lo + 4]) || (lo + 8 <= hi && held[lo + 8]) || (lo + 16 <= hi && held[lo + 16])
     const named = (lo, hi) => { for (let a = lo; a < hi; a++) if (seen[a]) return true; return false }
     // data no literal owns survives: the words it holds name literals
     words(0, Infinity, true)
@@ -655,7 +656,7 @@ function stripDeadLateData(module, lazySpans, staticSpan, records) {
     while (grew) {
       fresh = 0
       for (let r = 0; r < alive.length; r++) {
-        if (alive[r] || !heldIn(recs[r * 3], recs[r * 3 + 1])) continue
+        if (alive[r] || !heldIn(recs[r * 3], recs[r * 3 + 1], recs[r * 3 + 2])) continue
         alive[r] = 1
         if (!recs[r * 3 + 2]) words(recs[r * 3], recs[r * 3 + 1], false)
       }
