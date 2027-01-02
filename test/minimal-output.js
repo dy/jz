@@ -1349,7 +1349,7 @@ test('minimal: a proven table probes by its key\'s form', () => {
   ok(deletes(churn('size')).every(d => !/\(loop \$shift/.test(d)), 'size: the bucket stays')
 })
 
-// An index the summary bounds reads in place (summary/span.js, summary/index.js):
+// An index the summary bounds reads in place (summary/expr-nums.js, summary/index.js):
 // a remainder of a shifted word by a fixed array's length, through a constant too;
 // a counter its loop bounds by the length, where the body calls a table's method
 // or pushes (none shrinks an array).

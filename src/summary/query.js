@@ -10,8 +10,8 @@ import { VAL } from '../reps.js'
 import { isStartLoop } from '../function.js'
 import { typedElementKey } from '../typed-provenance.js'
 import { NONE_CONTRACT, readContract } from './contract.js'
-import { SPAN_BINARY, spanBinary } from './span.js'
-import { nrWord } from './num-range.js'
+import { exprNums } from './expr-nums.js'
+import { nrPoint, nrSpan, nrWord } from './num-range.js'
 import { ITER_RECORD_KEYS } from '../std/iter-helpers.js'
 
 import {
@@ -305,14 +305,6 @@ export function summaryQueries(facts, internal = false) {
   const names = k => { if (k != null && (k & ALL_TAGS) !== ALL_TAGS) kindUnion |= k }
   for (const k of kinds) names(k)
   for (const k of siteResults.values()) names(k)
-  // Memoized literal hulls belong to this reader, not the solver's traversal.
-  let points = null
-  const point = value => {
-    points ??= new Map()
-    let range = points.get(value)
-    if (!range) points.set(value, range = [value, value])
-    return range
-  }
   const scalar = (n, keyOf) => {
     if (typeof n === 'number') return n
     if (typeof n === 'string') {
@@ -332,18 +324,10 @@ export function summaryQueries(facts, internal = false) {
     const value = EXACT_MATH.get(n[1])(...values)
     return value === value ? value : null
   }
-  const span = (n, keyOf) => {
-    if (Array.isArray(n)) {
-      if (n[0] === '(' || n[0] === '()' && n.length === 2) return span(n[1], keyOf)
-      if (n[0] === '.' && n[2] === 'length' && typeof n[1] === 'string') {
-        const length = typedLengths?.get(keyOf(n[1]))
-        return length == null ? null : point(length)
-      }
-      if (n.length === 3 && SPAN_BINARY.has(n[0])) return spanBinary(n[0], span(n[1], keyOf), span(n[2], keyOf))
-    }
-    const value = scalar(n, keyOf)
-    return Number.isInteger(value) ? point(value) : null
-  }
+  // The integers `n` can be, by the settled scalars and lengths alone.
+  const spanLeaf = (n, keyOf) => Array.isArray(n) && n[0] === '.' && n[2] === 'length' && typeof n[1] === 'string'
+    ? nrPoint(typedLengths?.get(keyOf(n[1]))) : nrPoint(scalar(n, keyOf))
+  const span = (n, keyOf) => nrSpan(exprNums(n, x => spanLeaf(x, keyOf)))
   const typedReadPresent = (scope, n, keyOf) => {
     if (internal) return solverTypedReadPresent(scope, n)
     if (typeof n[1] !== 'string') return false

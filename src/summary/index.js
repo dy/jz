@@ -58,8 +58,8 @@
  *
  * @module summary
  */
-import { SPAN_BINARY, spanBinary } from './span.js'
-import { NR_NONE, nrPoint, nrInts, nrReals, nrValue, nrJoin, nrEqual, nrBinary, nrUnary, nrMath, nrReal, nrHull } from './num-range.js'
+import { exprNums } from './expr-nums.js'
+import { NR_NONE, nrPoint, nrInts, nrValue, nrJoin, nrEqual, nrReal, nrHull, nrSpan } from './num-range.js'
 import { powRuntime } from '../prepare/math-kernel.js'
 import { MUTATE_OPS, FLIPPED, NEGATED, EXACT_MATH, extractParams, isBrand, returnExprs, isBlockBody, lazyWrite, ACCESSOR_GET, ACCESSOR_SET, BIND, CLASS_T, HAND, TYPEOF, isPrivate, isNumberGuard, typeofPredicate, canonicalKeyOrder, schemaKey, isArrayIndexKey, layoutView, ENUM_DATA, isTdzDecl, spreadExclusions, some, onEveryPath, REFS_THROUGH_ARROWS, STATIC_BASE, T as SEP, nodeEqual, hasOwnContinue, isSpread, siteArgs, regexGroups, alwaysLeaves, breaksTo, eachAnswer } from '../ast.js'
 import { encodeTypedElemAux, TYPED_ELEM_CODE, TYPED_ELEM_VIEW_FLAG, TYPED_ELEM_ANY_VIEW_FLAG, ctorFromElemAux, intElemSpan, TYPED_ELEM_BIGINT_FLAG, DATA_VIEW_FLAG, PTR } from '../../layout.js'
@@ -140,7 +140,6 @@ const LANGUAGE_CALLS = withGetters(IMPLICIT_CALLS)
 // argument it can see (a thenable's `then` and an iterator's methods have the
 // awaits and the protocol's helpers, answered at their calls)
 const CONVERSION_CALLS = withGetters(['valueOf', 'toString', 'toLocaleString', 'toJSON', '@@toPrimitive'])
-const RANGE_BINARY = new Set(['+', '-', '*', '/', '%'])
 const memberBefore = (a, b) => typeof a === typeof b ? a < b : typeof a === 'number'
 
 /** Summarize the prepared program: `ast` the entry module's statements and `inits` the bundled
@@ -216,10 +215,9 @@ const ONE_OF = new Set(['||', '&&', '??', '?', '?:', ',', '('])
 // The operators besides `=` and `,` whose value is one of two operands' (a choice's two arms).
 const OPERAND_VALUE = new Set(['||', '&&', '??', '?:'])
 // The operators of two numbers and of one; a compound assignment stores its operation of the target and the value.
-const NUM_BINARY = new Set(['+', '-', '*', '/', '%', '&', '|', '^', '<<', '>>', '>>>']), NUM_UNARY = new Set(['u-', 'u+', '~'])
-const COMPOUND_NUM = new Set([...NUM_BINARY].map(op => op + '='))
+const COMPOUND_NUM = new Set(['+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=', '<<=', '>>=', '>>>='])
 // Those that read an operand as its integer, and those a count under them still rises by.
-const WORD_OPS = new Set(['&', '|', '>>>', '>>', '<<']), RISING = new Set(['+', '*', '%', '&', '|', '>>>', 'postfix', '++'])
+const RISING = new Set(['+', '*', '%', '&', '|', '>>>', 'postfix', '++'])
 // What an expression without effects is made of: a choice among its operands, arithmetic over them; the statements around it.
 const CHOICES = new Set(['?:', '&&', '||', '??', ',', '(', '!', 'typeof']), STATEMENTS = new Set([';', 'for', 'while', 'do', 'if'])
 const ARITHMETIC = new Set([...NUMBER_OPS, 'u-', 'u+', '+', '<', '>', '<=', '>=', '==', '!=', '===', '!==', 'strcat', '`'])
@@ -1028,7 +1026,6 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
   const resizedElsewhere = new Set()   // the same but for the pushes of a function building the array (`builds`)
   const shortened = new Set()    // cell roots of the arrays something may take elements from (`shorten`)
   const initStored = new Set()   // cell roots the module's own statements store to at or past the count they were constructed with
-  let countedDepth = 0           // how many of the paths `branch` counts are counted loops
   // An array a function builds: a literal declared `const` among the
   // function's own statements, named by nothing but pushes until the last
   // statement that pushes (`ownBuilds`), each push through that name inside
@@ -1048,7 +1045,7 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
   const lateOwners = new Map()   // an assigned binding's key → the function that builds through it (lateSpan)
   const lateRuns = new Set()     // and those whose build may run code of the program's or leave early, this round
   const builds = new Map()       // cell root → { key, pushes: Map(push node → elements) } | null
-  const exactTrips = []          // per counted loop being walked: its exact trip count, or -1
+  const exactTrips = []          // the exact trip count of each counted loop being walked that has one
   const multiSite = new Set()    // cell roots joining several construction sites
   // What the walk finds of a node is kept by the node, for the one body the program has. A class's body is walked once a
   // round for each of its constructions, the bindings apart (`initContexts`): a proof stands where every walk of the round
@@ -1204,120 +1201,26 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
     const st = c < 0 ? undefined : steady.get(c)
     return st === undefined || st.init && atStart() ? -1 : st.len
   }
-  // The integers an index can be, `[lo, hi]`: a literal, a constant, the
-  // counter of a counted loop while its body is walked, and sums, products,
-  // remainders and masks of those. null where the walk cannot bound it.
+  // The numbers an expression's value can be are what its tree says (expr-nums.js)
+  // of what the walk knows (`leafNums`): a name declared as an integer, the counter
+  // of a loop while its body is walked, what a test on the path leaves of a name, a
+  // binding's hull, a const's and a parameter's numbers, a length, an element, and a
+  // call of a function whose body is one numeric expression of its parameters, read
+  // at the call over the arguments' numbers (`env`: the only names it reads). NR_NONE
+  // where no value has reached yet what decides it (a later round raises it), null
+  // where the walk cannot bound it.
   const ints = new Map()         // a name declared once as an integer literal → its value
   /** The integer an expression is for good: a literal, or such a name. */
   const integerOf = (e) => typeof e === 'string' ? ints.get(e) : Array.isArray(e) && e[0] == null && Number.isInteger(e[1]) ? e[1] : undefined
   const spans = new Map()        // the counters of the loops being walked → [lo, hi]
-  const constRanges = new Map()  // binding id → the interval captured by this frame's const initializer
-  const moduleConstRanges = new Map()  // module binding id → its const initializer's interval, for every frame
-  const moduleRange = (key) => { if (key === null || !moduleConstRanges.size) return undefined; meet(NAME, key); return moduleConstRanges.get(key) }
-  const constSpans = new Map()   // binding id → the integer span of a const initializer (spanOf)
-  const constNums = new Map()    // binding id → the numbers of this frame's const initializer, where they are integers of a finite hull
-  // Bounds are immutable. Repeated literal/constant reads share their point
-  // interval, within this summary alone; mutable expression facts stay live.
-  const points = new Map(), negativeZero = [-0, -0]
-  const pointRange = value => {
-    if (Object.is(value, -0)) return negativeZero
-    let range = points.get(value)
-    if (!range) points.set(value, range = [value, value])
-    return range
-  }
-  // `scope`: the function the expression is read in; the counters are the
-  // walk's own, so another scope's expression reads its hull alone.
-  const ARRAY_COUNT = [0, 0x1fffffff]
-  const spanOf = (e, scope = current, integral = false) => {
-    if (typeof e === 'number') return Number.isInteger(e) ? pointRange(e) : null
-    if (typeof e === 'string') {
-      const v = ints.get(e)
-      if (v !== undefined) return pointRange(v)
-      const span = scope === current ? spans.get(e) : undefined
-      if (span) return span
-      const left = scope === current && tested.size ? tested.get(keyOf(e)) : undefined
-      if (left) return left.span
-      const noted = hullsShut ? undefined : hullOf(e)
-      if (noted) return noted
-      const constant = constSpans.size ? constSpans.get(keyOf(e)) : undefined
-      if (constant) return constant
-      // A parameter's hull, the round before's (`out[offset + stride]` in an
-      // out-buffer callee every call passes literals to): integral bounds only.
-      // An integer-ended hull can contain fractional arguments; an element-key
-      // proof needs a singleton unless syntax already established integrality.
-      const hull = typeof scope === 'string' ? paramRangeOf(scope, e) : null
-      return hull && Number.isInteger(hull[0]) && Number.isInteger(hull[1]) && (!integral || hull[0] === hull[1] || integerArgs(scope, e)) ? hull : null
-    }
-    if (!Array.isArray(e)) return null
-    const op = e[0]
-    if (op == null) return Number.isInteger(e[1]) ? pointRange(e[1]) : null
-    if ((op === '(' || op === '()' && e.length === 2)) return spanOf(e[1], scope, integral)
-    if (e.length !== 3) return null
-    if (op === '[]') return readSpans.get(e) ?? null
-    // A typed array's length is its count for good.
-    if (op === '.' && e[2] === 'length' && typeof e[1] === 'string') {
-      const len = typedLenOf(scope ?? MODULE, e[1])
-      if (len !== null) return pointRange(len)
-      // so is an array's never resized, of a binding never reassigned
-      const key = scope === current ? keyOf(e[1]) : null, k = key === null ? null : readKey(key)
-      const n = k != null && tagOf(k) === K.ARRAY && !hasTag(k, K.NULLISH) && !hasTag(k, K.ABSENT) && settled(key) ? fixedLen(k) : -1
-      return n >= 0 ? pointRange(n) : null
-    }
-    if (!SPAN_BINARY.has(op)) return null
-    const word = WORD_OPS.has(op)
-    const a = word ? wordSpanOf(e[1], scope, integral) : spanOf(e[1], scope, integral), b = word ? wordSpanOf(e[2], scope, integral) : spanOf(e[2], scope, integral)
-    return spanBinary(op, a, b)
-  }
-  // The integers a word operator (`&`, `|`, a shift) reads its operand as,
-  // where they are the operand's own: an assignment's value, a unary plus of
-  // one, a typed array's element by its width (a miss reads undefined, which
-  // ToInt32 and ToUint32 take for 0, inside every width's span).
-  const wordSpanOf = (e, scope, integral) => {
-    if (Array.isArray(e) && e[0] === '=' && e.length === 3 && typeof e[1] === 'string') return wordSpanOf(e[2], scope, integral)
-    if (Array.isArray(e) && e[0] === 'u+' && e.length === 2) return wordSpanOf(e[1], scope, integral)
-    if (Array.isArray(e) && e[0] === '[]' && e.length === 3 && typeof e[1] === 'string') {
-      const key = keyOf(e[1], scope ?? MODULE), k = key === null ? K.NONE : kindAt(key) ?? K.NONE
-      const span = tagOf(core(k)) === K.TYPED ? intElemSpan(typedAux(k)) : null
-      if (span) return span
-    }
-    return spanOf(e, scope, integral)
-  }
-  // The finite interval a numeric expression stays in: a literal, an integer
-  // name or a counter (spanOf), arithmetic on those, the hull of a
-  // conditional. null where the walk cannot bound it.
-  const rangeOf = (e) => {
-    if (typeof e === 'number') return Number.isFinite(e) ? pointRange(e) : null
-    if (typeof e === 'string') return spanOf(e) ?? constRanges.get(keyOf(e)) ?? moduleRange(keyOf(e)) ?? (typeof current === 'string' ? paramRangeOf(current, e) : null)
-    if (!Array.isArray(e)) return null
-    const op = e[0]
-    if (op == null) return typeof e[1] === 'number' && Number.isFinite(e[1]) ? pointRange(e[1]) : null
-    if ((op === '(' || op === '()' && e.length === 2)) return rangeOf(e[1])
-    // an array holds fewer than 2^29 elements (eight bytes each in 2^32): a hull for arithmetic on its length, not a count (spanOf)
-    if (op === '.' && e.length === 3 && e[2] === 'length') {
-      const s = spanOf(e)
-      if (s || typeof e[1] !== 'string') return s
-      const key = keyOf(e[1]), k = key === null ? null : readKey(key)
-      return k != null && tagOf(k) === K.ARRAY ? ARRAY_COUNT : null
-    }
-    if (op === 'u-' && e.length === 2) { const a = rangeOf(e[1]); return a && [-a[1], -a[0]] }
-    if (op === '?:' && e.length === 4) { const a = rangeOf(e[2]), b = rangeOf(e[3]); return a && b && [Math.min(a[0], b[0]), Math.max(a[1], b[1])] }
-    if (e.length === 3 && !RANGE_BINARY.has(op) && SPAN_BINARY.has(op)) return spanOf(e)
-    if (e.length !== 3 || !RANGE_BINARY.has(op)) return null
-    // (a remainder of integers is one below the divisor's magnitude: their spans first)
-    const s = op === '%' ? spanOf(e) : null
-    if (s) return s
-    const a = rangeOf(e[1]), b = rangeOf(e[2])
-    return a && b ? nrHull(nrBinary(op, nrReals(a[0], a[1]), nrReals(b[0], b[1]))) : null
-  }
-  // The numbers an expression's value can be (num-range.js), with whether they
-  // are integers, never -0 and how far from zero: a literal, a counter, a
-  // closure parameter an array method binds (`paramNums`), a dense numeric
-  // array's element inside its fixed length (`elemNums`), arithmetic and
-  // `Math` on those, and a call of a function whose body is one numeric
-  // expression of its parameters, evaluated at the call over the arguments'
-  // numbers (`env`, its parameters: the only names it reads). NR_NONE where a
-  // binding no number has reached yet decides it (a later round raises it);
-  // null where the walk cannot bound it.
+  // The numbers of a const's initializer, by its binding: this frame's, and the module's own, for every frame.
+  const constNums = new Map(), moduleConstNums = new Map()
+  // (no value has reached what an index or a bound is made of, a loop of no round's counter: a span that holds none)
+  const NO_SPAN = [0, -1]
+  /** The integers `e` can be in `scope`, `[lo, hi]`; null where the walk cannot bound it to them. */
+  const spanOf = (e, scope = current) => { const r = numsOf(e, scope); return r === NR_NONE ? NO_SPAN : nrSpan(r) }
+  /** The finite interval `e` stays in, of any fraction; null where the walk cannot bound it. */
+  const rangeOf = (e) => { const r = numsOf(e); return r === NR_NONE ? NO_SPAN : nrHull(r) }
   let numDepth = 0
   /** The expression a function returns, its body being that one expression; else null. */
   const soleReturn = (body) => {
@@ -1348,63 +1251,61 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
     for (const name of cellProps.get(c)?.keys() ?? []) if (canonicalNumeric(name)) return deferNums(null)
     return elemNums[c] === undefined ? NR_NONE : elemNums[c]
   }
-  const rangesOf = (args, scope, env) => args.map(a => numRangeOf(a, scope, env))
-  const numsOf = (e, scope, env) => {
-    if (typeof e === 'number') return nrPoint(e)
-    if (typeof e === 'string') {
-      if (env !== null) return env.has(e) ? env.get(e) : null
-      const v = ints.get(e)
-      if (v !== undefined) return nrPoint(v)
-      const span = scope === current ? spans.get(e) : undefined
-      if (span) return nrInts(span[0], span[1])
-      const key = keyOf(e, scope ?? MODULE)
-      if (key === null) return null
-      if (scope === current) {
-        const left = tested.size ? tested.get(key) : undefined
-        if (left) return left.nums
-        // (a frame's const of an integer expression: `n1 = n - 1`)
-        const held = constNums.size ? constNums.get(key) : undefined
-        if (held) return held
-      }
-      const hull = hullsShut ? undefined : hullOf(e)
-      if (hull) return nrValue(hull[0], hull[1], true, hull[0] > 0 || hull[1] < 0, false)
-      const s = bindingScope[key]
-      if (typeof s === 'number' && closureParams[s]?.includes(e)) return paramNumsOf(key)
-      return typeof scope === 'string' && key === keyIn(scope, e) ? argNumsOf(scope, e) : null
-    }
-    if (!Array.isArray(e)) return null
-    const op = e[0]
-    if (op == null) return nrPoint(e[1])
-    if (op === '(' && e.length === 2 || op === '()' && e.length === 2) return numRangeOf(e[1], scope, env)
-    if (NUM_UNARY.has(op) && e.length === 2) return nrUnary(op, numRangeOf(e[1], scope, env))
-    if (NUM_BINARY.has(op) && e.length === 3) return nrBinary(op, numRangeOf(e[1], scope, env), numRangeOf(e[2], scope, env))
-    if (op === '?:' && e.length === 4) return nrJoin(numRangeOf(e[2], scope, env), numRangeOf(e[3], scope, env))
-    if (op === '()' && e.length === 3 && typeof e[1] === 'string') {
-      const callee = e[1], args = numArgs(e[2])
-      if (args.some(a => Array.isArray(a) && a[0] === '...')) return null
-      if (callee.startsWith('math.')) return nrMath(callee.slice(5), rangesOf(args, scope, env), powRuntime)
-      if (funcByName.has(callee) && keyOf(callee, scope ?? MODULE) === null) return inlineNums(callee, args, scope, env)
-      return null
-    }
-    // (the length of the array or the text a name holds)
-    if (op === '.' && e.length === 3 && e[2] === 'length' && typeof e[1] === 'string' && env === null) {
-      const key = keyOf(e[1], scope ?? MODULE), k = key === null ? ANY : kindAt(key) ?? K.NONE, top = k === K.NONE ? 0 : lengthTop(k)
-      return k === K.NONE ? NR_NONE : top === null ? null : nrInts(0, top)
-    }
-    // an element of a dense array of numbers, at an index inside its fixed length
-    if (op === '[]' && e.length === 3 && typeof e[1] === 'string' && env === null) {
-      const key = keyOf(e[1], scope ?? MODULE), k = key === null ? K.NONE : kindAt(key) ?? K.NONE
-      if (tagOf(core(k)) !== K.ARRAY || paramOf(k) === UNKNOWN) return null
-      const c = cellRead(paramOf(k)), len = fixedLen(k), at = spanOf(e[2], scope, true)
-      if (elems[c] !== NUMBER || !(len > 0) || !at || at[0] < 0 || at[1] >= len) return null
-      return elemNums[c] === undefined ? NR_NONE : elemNums[c]
-    }
-    return null
+  const leafNums = (e, scope, env) => {
+    if (typeof e === 'string') return env === null ? nameNums(e, scope) : env.get(e) ?? null
+    if (!Array.isArray(e) || e.length !== 3 || typeof e[1] !== 'string') return null
+    if (e[0] === '()') return funcByName.has(e[1]) && keyOf(e[1], scope ?? MODULE) === null ? inlineNums(e[1], numArgs(e[2]), scope, env) : null
+    return env !== null ? null : e[0] === '[]' ? elementNums(e, scope) : e[0] === '.' && e[2] === 'length' ? lengthNums(e[1], scope) : null
+  }
+  const leafHere = (e) => leafNums(e, current, null)
+  const numsOf = (e, scope = current, env = null) =>
+    exprNums(e, env === null && scope === current ? leafHere : x => leafNums(x, scope, env), powRuntime)
+  const nameNums = (e, scope) => {
+    const v = ints.get(e)
+    if (v !== undefined) return nrPoint(v)
+    const span = scope === current ? spans.get(e) : undefined
+    if (span) return nrInts(span[0], span[1])
+    const key = keyOf(e, scope ?? MODULE)
+    if (key === null) return null
+    const left = scope === current && tested.size ? tested.get(key) : undefined
+    if (left) return left
+    const hull = hullsShut ? undefined : hullOf(e)
+    if (hull) return nrValue(hull[0], hull[1], true, hull[0] > 0 || hull[1] < 0, false)
+    const held = scope === current ? constNums.get(key) : undefined
+    if (held) return held
+    const s = bindingScope[key]
+    if (s === MODULE) { meet(NAME, key); return moduleConstNums.get(key) ?? null }
+    if (typeof s === 'number' && closureParams[s]?.includes(e)) return paramNumsOf(key)
+    return typeof scope === 'string' && key === keyIn(scope, e) ? argNumsOf(scope, e) : null
+  }
+  // A typed array's length is its count for good, and so is an array's never resized, of a binding
+  // never reassigned; any other is within what its kind holds.
+  const lengthNums = (name, scope) => {
+    const len = typedLenOf(scope ?? MODULE, name)
+    if (len !== null) return nrPoint(len)
+    const key = keyOf(name, scope ?? MODULE), k = key === null ? ANY : (scope === current ? readKey(key) : kindAt(key)) ?? K.NONE
+    if (k === K.NONE) return NR_NONE
+    const n = scope === current && key !== null && tagOf(k) === K.ARRAY && !hasTag(k, K.NULLISH) && !hasTag(k, K.ABSENT) && settled(key) ? fixedLen(k) : -1
+    if (n >= 0) return nrPoint(n)
+    const top = lengthTop(k)
+    return top === null ? null : nrInts(0, top)
+  }
+  // An element present holds what its array does; a typed array's is its width's, or a miss (undefined, NaN to
+  // every number rule); one of a dense array of numbers is present at an index inside its fixed length.
+  const elementNums = (e, scope) => {
+    const held = readSpans.get(e)
+    if (held) return held
+    const key = keyOf(e[1], scope ?? MODULE), k = key === null ? K.NONE : kindAt(key) ?? K.NONE
+    if (tagOf(core(k)) === K.TYPED) { const w = intElemSpan(typedAux(k)); return w && nrValue(w[0], w[1], true, true, true) }
+    if (tagOf(core(k)) !== K.ARRAY || paramOf(k) === UNKNOWN) return null
+    const c = cellRead(paramOf(k)), len = fixedLen(k), at = spanOf(e[2], scope)
+    if (elems[c] !== NUMBER || !(len > 0) || !at || at[0] < 0 || at[1] >= len) return null
+    return elemNums[c] === undefined ? NR_NONE : elemNums[c]
   }
   /** A call's numbers: the callee's one expression over the arguments' numbers. */
   const inlineNums = (name, args, scope, env) => {
     const f = funcByName.get(name)
-    if (!f || f.defaults || f.rest || numDepth >= 4) return null
+    if (!f || f.defaults || f.rest || numDepth >= 4 || args.some(a => Array.isArray(a) && a[0] === '...')) return null
     const ret = soleReturn(f.body), params = f.sig.params
     // (a missing argument is undefined, and a parameter the body assigns no longer its argument)
     if (ret === null || args.length < params.length) return null
@@ -1463,7 +1364,7 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
   /** A present element read's span: its array's numbers where they are integers of one finite hull, and nothing else is stored there. */
   const noteSpan = (n, recv) => {
     const r = cellNums(recv)
-    if (r && r.int && Number.isInteger(r.lo) && Number.isInteger(r.hi) && tagOf(core(elemOf(recv))) === K.NUMBER && !hasTag(elemOf(recv), K.NULLISH) && !hasTag(elemOf(recv), K.ABSENT)) readSpans.set(n, [r.lo, r.hi])
+    if (r && r.int && Number.isInteger(r.lo) && Number.isInteger(r.hi) && tagOf(core(elemOf(recv))) === K.NUMBER && !hasTag(elemOf(recv), K.NULLISH) && !hasTag(elemOf(recv), K.ABSENT)) readSpans.set(n, r)
     else readSpans.delete(n)
   }
   /** The indices a callback over the array sees. */
@@ -1548,8 +1449,6 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
   // arguments' hull over every call, the integers of it where every argument is
   // an integer; NR_NONE before a round has bound it, null where a call or the
   // body leaves it unbounded.
-  /** Whether every argument a named function's parameter takes is an integer (noteArgs). */
-  const integerArgs = (fn, name) => { const f = funcByName.get(fn), i = f ? paramNamesOf(f).indexOf(name) : -1; return i >= 0 && argsOf(fn)?.ints[i] !== 0 }
   const argNumsOf = (fn, name) => {
     const f = funcByName.get(fn)
     if (!f || !paramNamesOf(f).includes(name)) return null
@@ -1594,8 +1493,7 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
       // An unbounded argument already opens this position for the round.
       // Later bounds cannot narrow it, so do not build and discard their hulls.
       if (prev === null) continue
-      const known = !(spread || i >= n || args === null || opened(name, i)), v = known ? numRangeOf(argAt(args, i)) : null
-      const r = known ? rangeOf(argAt(args, i)) ?? nrHull(v) : null
+      const known = !(spread || i >= n || args === null || opened(name, i)), v = known ? numRangeOf(argAt(args, i)) : null, r = nrHull(v)
       // (what every argument at the position is: 2 an integer and never -0, which no end of the hull tells; 1 an integer; 0 any number)
       if (r !== null && part.ints[i] > 0) part.ints[i] = v?.int !== true ? 0 : v.nz ? part.ints[i] : 1
       if (prev === undefined || r === null) part.ranges[i] = r
@@ -1712,28 +1610,20 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
     for (let k = 1; decl === null && k < init.length; k++) if (Array.isArray(init[k]) && init[k][0] === '=' && init[k][1] === test[1]) decl = init[k]
     if (decl === null) return null
     for (let k = 1; k < init.length; k++) if (init[k] !== decl && (!Array.isArray(init[k]) || init[k][0] !== '=' || writesIn(init[k][2]) || bodyRunsCode(init[k][2]))) return null
-    const name = decl[1], from = spanOf(decl[2], current, true)
+    const name = decl[1], from = spanOf(decl[2])
     if (!from) return null
     if (!Array.isArray(step) || step[1] !== name) return null
-    const by = step[0] === '++' ? 1 : step[0] === '+=' ? spanOf(step[2], current, true)?.[0] : null
+    const by = step[0] === '++' ? 1 : step[0] === '+=' ? spanOf(step[2])?.[0] : null
     if (!(by > 0) || assignedIn(n[4]).includes(name)) return null
     return { name, from, test }
   }
-  const countedLoop = (n) => {
-    const c = loopCounter(n)
-    if (!c) return null
-    const to = spanOf(c.test[2])
-    return to ? [c.name, c.from[0], c.test[0] === '<' ? to[1] - 1 : to[1]] : null
-  }
-  // The integers a counter takes under a bound of any Number whose interval is
-  // known (`i < n`, n a parameter its calls bound): below its ceiling, or at its
-  // floor at most; a span alone, no trip count.
-  const boundedCounter = (n) => {
-    const c = loopCounter(n)
-    const to = c && rangeOf(c.test[2])
+  // The integers a counter takes under its bound (`i < n`): below its ceiling, or at its floor at most;
+  // a span alone, no trip count.
+  const risingCounter = (n) => {
+    const c = loopCounter(n), to = c && rangeOf(c.test[2])
     if (!to) return null
     const hi = c.test[0] === '<' ? Math.ceil(to[1]) - 1 : Math.floor(to[1])
-    return hi >= c.from[0] && hi <= Number.MAX_SAFE_INTEGER ? [c.name, c.from[0], hi] : null
+    return hi <= Number.MAX_SAFE_INTEGER ? [c.name, c.from[0], hi] : null
   }
   /** A loop `for (let i = a; i >= b; i -= c)` (`i > b`, `i--`) whose body leaves `i` alone:
    *  the counter and the integers it takes in the body, from its bound up to where it
@@ -1743,9 +1633,9 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
     if (!Array.isArray(init) || init[0] !== 'let' || init.length !== 2 || !Array.isArray(test) || (test[0] !== '>' && test[0] !== '>=') || typeof test[1] !== 'string') return null
     const decl = init[1]
     if (!Array.isArray(decl) || decl[0] !== '=' || decl[1] !== test[1] || !Array.isArray(step) || step[1] !== decl[1]) return null
-    const name = decl[1], from = spanOf(decl[2], current, true), to = from && rangeOf(test[2])
+    const name = decl[1], from = spanOf(decl[2]), to = from && rangeOf(test[2])
     if (!to) return null
-    const by = step[0] === '--' ? 1 : step[0] === '-=' ? spanOf(step[2], current, true)?.[0] : null
+    const by = step[0] === '--' ? 1 : step[0] === '-=' ? spanOf(step[2])?.[0] : null
     if (!(by > 0) || assignedIn(n[4]).includes(name)) return null
     const lo = Math.floor(to[0]) + (test[0] === '>' ? 1 : 0)   // (a fractional bound's floor is at most the least integer the test admits)
     return lo <= from[1] && lo >= -Number.MAX_SAFE_INTEGER ? [name, lo, from[1]] : null
@@ -1762,7 +1652,7 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
   // The trips a counted loop runs on every entry, each of them whole: -1 where its start, its end or its
   // step may be several values, or its body may cut a pass short.
   const exactTrip = (n) => {
-    const c = loopCounter(n), to = c && spanOf(c.test[2]), by = c && (n[3][0] === '++' ? [1, 1] : spanOf(n[3][2], current, true))
+    const c = loopCounter(n), to = c && spanOf(c.test[2]), by = c && (n[3][0] === '++' ? [1, 1] : spanOf(n[3][2]))
     if (!to || c.from[0] !== c.from[1] || to[0] !== to[1] || by[0] !== by[1] || cutsPass(n[4], false)) return -1
     return Math.max(0, Math.ceil(((c.test[0] === '<' ? to[0] : to[0] + 1) - c.from[0]) / by[0]))
   }
@@ -1784,7 +1674,6 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
   // A hull is of integers: its readers take it for a span (spanOf: an element's index) and for
   // the binding's integer range (query.js hullOf). A name declared or assigned a value that may
   // be a fraction (`let x = i / 2`, `x = k ? 1 : 1.5`) has none, whatever interval holds it.
-  const wholeValued = (e) => spanOf(e) !== null || numRangeOf(e)?.int === true
   // An index the guard proves below an array's length (`decl.bound`): the
   // binding stays below it while each assignment is a remainder by that
   // array's length of a non-negative dividend (`ptr = (ptr + 1) % m`).
@@ -1813,7 +1702,7 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
     if (!hull) return
     const e = op === '=' ? value : op === '++' || op === '--' ? [op === '++' ? '+' : '-', name, 1] : op === '+=' || op === '-=' || op === '*=' ? [op[0], name, value] : null
     const r = e === null ? null : rangeOf(e)
-    if (r && r[0] >= hull[0] && r[1] <= hull[1] && wholeValued(e)) return
+    if (r && r[0] >= hull[0] && r[1] <= hull[1] && spanOf(e)) return
     // An assignment past the hull whose value is bounded whatever the binding held widens it, once: with no hull
     // read at all (`w = 2`, `w = (w + 1) & 255`) its value stays inside from there on, but where another fact it
     // reads moves (an element, an argument). Any other (`w = (w + 1) % 256`) is read again with the binding open
@@ -1842,7 +1731,7 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
   const hullWidened = new Set(), hullGuessed = new Set()   // the assignments that widened a hull, as told and by a guess: by their value, a step (`w--`) by its name
   let hullsShut = false           // a value is read as if no binding had a hull
   // the integers a value lies in, a word's; null where it may be a fraction or nothing bounds it
-  const wholeWithin = (e) => { const r = rangeOf(e); return r !== null && r[0] > -HULL_TOP - 1 && r[1] < HULL_TOP && wholeValued(e) ? r : null }
+  const wholeWithin = (e) => { const r = spanOf(e); return r !== null && r[0] > -HULL_TOP - 1 && r[1] < HULL_TOP ? r : null }
   // (prepare's `x | 0` of a length, or of the least of several: at most x where it is above zero)
   const wordOf = (v) => Array.isArray(v) && v[0] === '|' && Array.isArray(v[2]) && v[2][0] == null && v[2][1] === 0 ? v[1] : v
   const atMostZero = (e) => Array.isArray(e) && e[0] == null && typeof e[1] === 'number' && e[1] <= 0
@@ -1962,7 +1851,7 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
     const c = lenCell(arr)
     if (c < 0) return
     meet(LENGTH, c)
-    if (node !== null) keepProof(presentStores, storesRefused, node, spanOf(idx, current, true) !== null)
+    if (node !== null) keepProof(presentStores, storesRefused, node, spanOf(idx) !== null)
     // (an index the guard keeps below this array's length, index.js keepHull: inside the count, no hole, no growth)
     if (recvName !== null && typeof idx === 'string' && boundOf(idx) === recvName) return
     // (a counter the loop keeps below this array's length, or the count it was made with: a cell the array has, as a read there is present)
@@ -1989,8 +1878,8 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
     // Such a loop at the module's top level, counted, run whole, under no other branch and with no push
     // of its own through the name, leaves the array as long as its rounds where it was shorter: a known
     // number of elements added once, at init, as counted pushes add theirs (`grown`; a name there is the module's).
-    const counted = appends && node !== null && atStart() && countedDepth === 1 && branch === countedDepth && bindingScope[keyOf(recvName) ?? -1] === MODULE
-      && exactTrips[0] >= 0 && appendCounters.get(idx).get(recvName) === true
+    const counted = appends && node !== null && atStart() && exactTrips.length === 1 && branch === 1 && bindingScope[keyOf(recvName) ?? -1] === MODULE
+      && appendCounters.get(idx).get(recvName) === true
     if (counted) {
       const more = exactTrips[0] - built[c] - (grown.get(c)?.n ?? 0)
       if (more > 0) growAtStart(c, more, recvName, node)
@@ -2101,7 +1990,7 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
   // holds that one there (`if (k === 0) rows.push({ k })`, the last arm of a ladder over `s & 3`).
   const storedLiteral = (e) => {
     const left = typeof e === 'string' && tested.size ? tested.get(keyOf(e)) : undefined
-    return left !== undefined && left.span[0] === left.span[1] ? left.span[0] : literalOf(e)
+    return left !== undefined && left.lo === left.hi ? left.lo : literalOf(e)
   }
   const elemOf = (k) => {
     if (!celled(k)) return ANY
@@ -2452,7 +2341,7 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
   // `nums`: the numbers the stored value can be (storedNums), null where unbounded.
   // `rising`: the key names no property for all that its span is not known (`noteStoreIndex`).
   const raiseEntry = (arr, ik, k, idx, nums = null, shape = null, rising = false) => {
-    const t = tagOf(ik), r = ik === NUMBER ? spanOf(idx, current, true) : null
+    const t = tagOf(ik), r = ik === NUMBER ? spanOf(idx) : null
     if (rising || r && r[0] >= 0 && r[1] < 0xffffffff) raiseElem(arr, k, false, false, false, nums, shape)
     else if (ik === NUMBER) raiseNumeric(arr, k, nums)
     else if (t === K.STRING) raiseWild(arr, k)
@@ -4559,7 +4448,7 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
       // A push at a module's top level, through a module binding's name, inside
       // counted loops alone, each of exact trips, adds a known number of elements once, at init.
       if (name === 'push') {
-        const counted = branch === countedDepth && spreadAt(base, n) === n && exactTrips.every(t => t >= 0) ? exactTrips.reduce((p, t) => p * t, n) : -1
+        const counted = branch === exactTrips.length && spreadAt(base, n) === n ? exactTrips.reduce((p, t) => p * t, n) : -1
         const via = counted >= 0 && node && Array.isArray(node[1]) && typeof node[1][1] === 'string' && atStart()
           && bindingScope[keyOf(node[1][1]) ?? -1] === MODULE ? node[1][1] : null
         const c = lenCell(recv)
@@ -5186,7 +5075,7 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
       const i = typeof idx === 'number' ? idx : Array.isArray(idx) && idx[0] == null ? idx[1] : null
       if (row && Number.isInteger(i) && i >= 0) return row[i] ?? ABSENT
       // An index the fixed length holds reads an element, never past the end.
-      const span = spanOf(idx, current, true)
+      const span = spanOf(idx)
       if (span && span[0] >= 0 && span[1] < fixedLen(recv)) { presentRead(n, true); noteSpan(n, recv); return elemRead(recv, own) }
       // (or the length the array was built to, for a reader that meets it built)
       if (span && span[0] >= 0) {
@@ -5872,24 +5761,17 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
         const dk = cursorOpen(d[1], d[2]) ?? (Array.isArray(d[2]) && d[2][0] === '.' || typeof d[2] === 'string' ? mixedValue(d[2]) : dictLiteral(d[1], d[2]) ?? expr(d[2]))
         // (the value's numbers once its walk has ended: an element read's are the ones that walk found, readSpans)
         if (n[0] === 'const') {
-          const r = rangeOf(d[2]), key = keyOf(d[1])
-          if (r) constRanges.set(key, r)
-          else constRanges.delete(key)
-          if (current !== null && key !== null) { const nums = r ? withinNote(numRangeOf(d[2]), d) : null; if (nums && nums.int && Number.isFinite(nums.lo) && Number.isFinite(nums.hi)) constNums.set(key, nums); else constNums.delete(key) }
-          // (a module's constant holds its initializer's interval in every function: a frame's reset keeps it)
-          if (current === null && key !== null) {
-            const was = moduleConstRanges.get(key)
-            if (r ? !was || was[0] !== r[0] || was[1] !== r[1] : was) { move(NAME, key); intervalsMoved = true }
-            if (r) moduleConstRanges.set(key, r); else moduleConstRanges.delete(key)
+          const key = keyOf(d[1]), nums = key === null ? null : withinNote(numRangeOf(d[2]), d)
+          // (a module's constant holds its initializer's numbers in every function: a frame's reset keeps them)
+          if (current === null && key !== null && !nrEqual(moduleConstNums.get(key) ?? null, nums)) {
+            move(NAME, key); intervalsMoved = true
+            if (nums) moduleConstNums.set(key, nums); else moduleConstNums.delete(key)
           }
-          // (an integer one keys an element as its initializer does: spanOf)
-          const sp = key === null ? null : spanOf(d[2])
-          if (sp) constSpans.set(key, sp)
-          else if (key !== null) constSpans.delete(key)
+          if (nums) constNums.set(key, nums); else if (key !== null) constNums.delete(key)
         }
         if (d.guarded) armArrays.add(d[1])
         if (d.lo != null) noteHull(d)
-        else if (n[0] === 'let' && !hullLost.has(d[1])) { const r = wholeValued(d[2]) ? rangeOf(d[2]) : null; if (r) widenHull(d[1], r[0], r[1]); else if (hullOf(d[1])) loseHull(d[1]) }
+        else if (n[0] === 'let' && !hullLost.has(d[1])) { const r = spanOf(d[2]); if (r) widenHull(d[1], r[0], r[1]); else if (hullOf(d[1])) loseHull(d[1]) }
         declare(d[1], dk); bindMixed(d[1], dk)
       }
     }
@@ -6596,7 +6478,7 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
     const len = typedLenOf(scope, node[1])
     if (len === null) return false
     const i = staticValue(scope, idx)
-    const span = spanOf(idx) ?? (Number.isInteger(i) ? pointRange(i) : null)
+    const span = spanOf(idx) ?? (Number.isInteger(i) ? [i, i] : null)
     return span !== null && span[0] >= 0 && span[1] < len
   }
   const stmt = (n) => {
@@ -6631,16 +6513,16 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
     // A loop's test guards its body the way an `if` guards its branch.
     if (op === 'for') {
       stmt(n[1]); const loop = loopEnter(n); loopAssigns(n); branch++; flowPath++; selectedExpr(n[2], 0)
-      const mark = rtop, counted = countedLoop(n), bounded = boundedLoop(n), index = !counted && bounded !== null && bounded.index
-      const ranged = counted || index ? null : boundedCounter(n) ?? descendingCounter(n), appending = appendReceivers(n), counter = appending && loopCounter(n).name
+      const mark = rtop, trips = exactTrip(n), bounded = boundedLoop(n), rising = risingCounter(n), index = !rising && bounded !== null && bounded.index
+      const ranged = rising ?? (index ? null : descendingCounter(n)), appending = appendReceivers(n), counter = appending && loopCounter(n).name
       if (n[2] != null) proves(n[2], true)
-      if (counted) { spans.set(counted[0], [counted[1], counted[2]]); exactTrips.push(exactTrip(n)); countedDepth++ }
+      if (trips >= 0) exactTrips.push(trips)
       if (ranged) spans.set(ranged[0], [ranged[1], ranged[2]])
       if (appending) appendCounters.set(counter, appending)
       if (index) spans.set(bounded.name, [bounded.from, LENGTH_BOUND])
       if (bounded) below.set(bounded.name, bounded)
       stmt(n[4])
-      if (counted) { spans.delete(counted[0]); exactTrips.pop(); countedDepth-- }
+      if (trips >= 0) exactTrips.pop()
       if (ranged) spans.delete(ranged[0])
       if (appending) appendCounters.delete(counter)
       if (index) spans.delete(bounded.name)
@@ -6886,7 +6768,7 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
   }
   const narrowed = (x, op, by) => {
     if (typeof x !== 'string') return
-    const key = keyOf(x), at = key === null || callAssigned(key) ? null : spanOf(by)
+    const key = keyOf(x), at = key === null || callAssigned(key) ? null : nrSpan(numsOf(by))
     if (!at) return
     const nums = numRangeOf(x)
     if (!nums || !nums.int || !Number.isFinite(nums.lo) || !Number.isFinite(nums.hi)) return
@@ -6901,7 +6783,7 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
     else if (hi === at[0]) hi--
     if (lo > hi) { pushProof(tested, RULED_OUT, true, null); return }
     if (lo === nums.lo && hi === nums.hi) return
-    pushProof(tested, key, { span: [lo, hi], nums: nrValue(lo, hi, true, nums.nz, false) }, null)
+    pushProof(tested, key, nrValue(lo, hi, true, nums.nz, false), null)
   }
   // (each side by the other's hull)
   const narrows = (c, when) => { const op = when ? c[0] : NEGATED.get(c[0]); narrowed(c[1], op, c[2]); narrowed(c[2], FLIPPED.get(op), c[1]) }
@@ -7327,8 +7209,6 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
     if (constNums.size) constNums.clear()
     if (post.size) post.clear()
     if (closureAssigned.size) closureAssigned.clear()
-    if (constRanges.size) constRanges.clear()
-    if (constSpans.size) constSpans.clear()
     if (readSpans.size) readSpans.clear()   // (a walk's own: an element's numbers, which a later one may open)
     branch = flowPath = rtop = pathDepth = 0
     loopNotes.length = loopBases.length = flowStack.length = exitStack.length = 0
@@ -8367,7 +8247,7 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
   if (opens) opens.length = 0
   hostUnseen = false
   kinds.length = 0; incoming.length = 0; internalIncoming.length = 0; fields.length = 0; slotLits.length = 0; objectKinds.clear(); decisions.clear(); opaqueSchemas.clear(); hostSchemas.clear(); retainedSchemas.clear(); hostArrays.clear(); absentStored.clear(); retainedArrays.clear(); hostClosures.clear(); results.clear(); escaped.clear(); loose = false; certainKeys.clear(); boolKeys.clear(); for (let i = 0; i < elems.length; i++) { elems[i] = K.NONE; ownElems[i] = K.NONE; cellUp[i] = i }
-  tuples.clear(); lens.length = 0; stores.clear(); elemNums.length = 0; elemShapes.length = 0; elemNumRaises.clear(); paramNums.clear(); paramNumRaises.clear(); built.length = 0; grown.clear(); unknown.clear(); resizedElsewhere.clear(); shortened.clear(); wildCells.clear(); lostCells.length = 0; initStored.clear(); multiSite.clear(); lengthsRead.clear(); presentReads.clear(); builtReads.clear(); presentStores.clear(); readsRefused.clear(); builtRefused.clear(); storesRefused.clear(); siteResults.clear(); sitesAnswered.clear(); madeAt.clear(); madeAnswered.clear(); steadyStores.clear(); missingReads.clear(); throwing.clear(); spreadSources.clear(); argRanges.clear(); argEntries.clear(); argumentEntries.length = 0; handedIn.clear(); deferredIn.clear(); readsOf.length = walkOf.length = 0; moving.clear(); wentBack = false; shapeMoves.clear(); moduleConstRanges.clear(); numsStrict = false
+  tuples.clear(); lens.length = 0; stores.clear(); elemNums.length = 0; elemShapes.length = 0; elemNumRaises.clear(); paramNums.clear(); paramNumRaises.clear(); built.length = 0; grown.clear(); unknown.clear(); resizedElsewhere.clear(); shortened.clear(); wildCells.clear(); lostCells.length = 0; initStored.clear(); multiSite.clear(); lengthsRead.clear(); presentReads.clear(); builtReads.clear(); presentStores.clear(); readsRefused.clear(); builtRefused.clear(); storesRefused.clear(); siteResults.clear(); sitesAnswered.clear(); madeAt.clear(); madeAnswered.clear(); steadyStores.clear(); missingReads.clear(); throwing.clear(); spreadSources.clear(); argRanges.clear(); argEntries.clear(); argumentEntries.length = 0; handedIn.clear(); deferredIn.clear(); readsOf.length = walkOf.length = 0; moving.clear(); wentBack = false; shapeMoves.clear(); moduleConstNums.clear(); numsStrict = false
   wildStore.all = false; pendingIndexed = false; wildStore.values = wildStore.indexed = wildStore.any = wildStore.beside = K.NONE; wildProps.clear(); sideProps.clear(); sideWild.clear(); closureProps.clear(); closureWild.clear(); sideByProp.clear();
   // (what a cell holds beside its elements, under a Number that may name none, a name, a key of no known
   // kind, and a Map's keys: joins of this solve's kinds, as the elements above are. Kept, what was stored
