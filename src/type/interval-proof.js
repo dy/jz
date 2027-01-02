@@ -25,7 +25,7 @@ import { ctx, getFactStore } from '../ctx.js'
 import { intLiteralValue, typedCtorRawOf, typedLengthCap, numsAt, staticObjectProps, arrayKindOf } from '../static.js'
 import { typedElemAux, intElemSpan } from '../../layout.js'
 import { nrBinary, nrUnary, nrMath, nrInts, nrPoint, nrValue, nrJoin, nrMeet as meet, nrEqual, nrSpan, nrWord, NR_WHOLE, NR_WORD, RUNGS, NUMBER as ANY_NUMBER } from '../summary/num-range.js'
-import { idxKey, collectRedeclared, collectDecls, maxAdvanceBudget, mostRounds, stepsWord, scanBoundedLoops } from './canonical-bounds.js'
+import { idxKey, collectRedeclared, collectDecls, maxAdvanceBudget, mostRounds, stepsWord, stepValue, unwrapped, scanBoundedLoops } from './canonical-bounds.js'
 import { exprNums } from '../summary/expr-nums.js'
 import { K, NUMBER, STRING, ARRAY_LENGTH_TOP, core, hasTag, tagOf, lengthTop } from '../summary/kind.js'
 import { VAL, lookupValType, repOfGlobal } from '../reps.js'
@@ -1070,21 +1070,13 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
   }
   // These helpers use the live scan environment, but their closures belong to
   // the scan, not each repeated visit of a for-loop during fixpoint iteration.
-  // (a step written as its word, `x = (x + k) | 0`: the idiom, and the form a loop
-  // version gives a cursor's steps)
-  const unwrapped = (s) => s[0] === '=' && Array.isArray(s[2]) && s[2][0] === '|' && s[2].length === 3
-    ? (constInt(s[2][2]) === 0 ? ['=', s[1], s[2][1]] : constInt(s[2][1]) === 0 ? ['=', s[1], s[2][2]] : s) : s
   /** What the statement `s` moves `name` by, a constant: up above zero, down below it. Null where it is no such step. */
   const stepDelta = (s, name) => {
     if (!Array.isArray(s)) return null
     if (s[0] === 'postfix') s = s[1]
     if (s[1] !== name) return null
-    const [op, , v] = unwrapped(s)
-    if (op === '++' || op === '--') return op === '++' ? 1 : -1
-    const sum = op === '=' && Array.isArray(v) && v.length === 3 ? v : null, less = op === '-=' || sum?.[0] === '-'
-    if (!less && op !== '+=' && sum?.[0] !== '+') return null
-    const by = !sum ? v : sum[1] === name ? sum[2] : !less && sum[2] === name ? sum[1] : null, k = by == null ? null : constInt(by)
-    return k == null ? null : less ? -k : k
+    const w = unwrapped(s, constInt), up = stepValue(w, name, false), by = up ?? stepValue(w, name, true), k = by == null ? null : constInt(by)
+    return k == null ? null : up != null ? k : -k
   }
   // Multi-branch monotone cursor budget. A codec cursor often advances a
   // different number of times in mutually-exclusive arms (`ip++` once for
@@ -1265,6 +1257,16 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     if (!round) roundLists.set(loop, round = [';', ...stmtList(body), ...(step[0] === ',' ? step.slice(1) : [step])])
     return round
   }
+  /** The most the statement `s` steps `name` up by at any round of `round`, null where it may step it down or by what no
+   *  word holds: a constant, or what names the round leaves alone make (`k += stride`), their numbers here those of every
+   *  round. */
+  const mostStep = (s, name, round) => {
+    const by = stepValue(unwrapped(s, constInt), name, false)
+    if (by == null) return null
+    const c = constInt(by), steady = c != null || boundInvariant(by, round) && !some(by, x => x[0] === '[]' || x[0] === '.' || x[0] === '()' && x.length > 2)
+    const span = c != null ? [c, c] : steady ? evWord(by) : null
+    return span && span[0] >= 0 ? span[1] : null
+  }
   /** What the rounds bound of the cursors a loop steps, `trips` rounds of `round` at most. `coupled`: a name one
    *  statement of the round's own list steps up, and no other write moves, is bounded ahead of that step by the rounds
    *  before; a lexical window, so `out[op + k]` ahead of it is proven and a read past it stays checked. `budgeted`: one
@@ -1288,8 +1290,8 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     for (const s of stmtList(round)) {
       const name = Array.isArray(s) && typeof s[1] === 'string' && MUTATE_OPS.has(s[0]) ? s[1] : null
       if (!name || name === counter || loopMutable(name) || redeclares(round, name)) continue
-      const delta = stepDelta(s, name), entry = nrSpan(env.get(name))
-      const h = entry && delta > 0 ? [entry[0], entry[1] + (trips - 1) * delta] : null
+      const entry = nrSpan(env.get(name)), most = entry ? mostStep(s, name, round) : null
+      const h = most > 0 ? [entry[0], entry[1] + (trips - 1) * most] : null
       if (inWord(h) && writesTo(round, name) === 1) coupled.push([name, nrInts(h[0], h[1]), s])
     }
     const changed = new Set()
