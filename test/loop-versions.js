@@ -97,3 +97,28 @@ test('loop versions: a line of steps each reading the last twice costs its lengt
     }
   }
 })
+
+// A cursor its loop steps and nothing else reads keeps its last value where a loop around runs the loop
+// again, whichever loop that is: the count that is one from the trips is written back past the copy.
+const CARRIED = {
+  while: 'while (r > 0) { ROW; r-- }',
+  do: 'do { ROW; r-- } while (r > 0)',
+  for: 'for (let k = 0; k < r; k++) { ROW }',
+  nested: 'while (r > 0) { if (r & 1) { ROW } else { ROW } r-- }',
+}
+test('loop versions: a cursor a loop around carries on is written back past the loop', () => {
+  for (const around in CARRIED) for (const step of ['c += 1', 'c += 2', 'c++']) {
+    const src = `export let f = (n, r) => {
+      const t = new Float64Array(64)
+      let c = 0, s = 0
+      ${CARRIED[around].replaceAll('ROW', `for (let i = 0; i < n; i++) { t[c] = i + r; ${step} }`)}
+      for (let i = 0; i < 64; i++) s = (s * 3 + t[i]) % 1000003
+      return s
+    }`
+    const host = oracle(src)
+    for (const optimize of levels(0, 2, 3, 'speed')) {
+      const m = run(src, { optimize })
+      for (const [n, r] of [[3, 4], [5, 2], [1, 1], [0, 3], [4, 0]]) is(m.f(n, r), host.f(n, r), `${around}, ${step}: f(${n}, ${r}) at ${optimize}`)
+    }
+  }
+})
