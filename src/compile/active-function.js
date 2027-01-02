@@ -72,6 +72,7 @@ export function createActiveFunction({
     boundsMotion: false, // emission produced loop-owned load metadata; a traversal demand, never a load proof
     versioned: null,      // Set<loop body> already typed-bounds versioned under this frame
     flowValBlocked: null,
+    midWrites: null,      // the names the statement being emitted writes, each whether in the middle of it (emit/dispatch.js nestedWritesOf)
 
     repsFrozen: false,
     p1Predicted: null,
@@ -175,7 +176,7 @@ export function isInactiveFunction(ctx) {
     unallocated(frame.leanHashDomains) && unallocated(frame.preboxed) && frame.preboxInits === null &&
     Array.isArray(frame.stack) && frame.stack.length === 0 && frame.inTry === false &&
     frame.finallyStack === null && frame.pendingLabel === null && unallocated(frame.refinements) && !frame.boundsMotion &&
-    frame.flowValBlocked === null && frame.repsFrozen === false && unallocated(frame.p1Predicted) &&
+    frame.flowValBlocked === null && frame.midWrites === null && frame.repsFrozen === false && unallocated(frame.p1Predicted) &&
     emptyMap(frame.localValTypesOverlay) && frame.localTypedElemsOverlay === null && unallocated(frame.heldRegexes) && frame.externalFieldRefs === null && frame.stagedBindings === null &&
     unallocated(frame.closureAux) && frame.directClosures === null && unallocated(frame.declared) &&
     unallocated(frame.maybeNullish) && frame.firstRefs === null && unallocated(frame.numShadow) && unallocated(frame.bigintLocals) &&

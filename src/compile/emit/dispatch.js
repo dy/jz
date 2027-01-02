@@ -1234,7 +1234,7 @@ function setFlowVal(name, vt, expr, value) {
   // only through if/try/catch/finally does NOT block here — see
   // nestedWritesOf's doc comment for why those invalidate position-sensitively
   // instead, in emitBlockBody's own per-statement loop.
-  if (ctx.func.flowValBlocked?.has(name)) return
+  if (ctx.func.flowValBlocked?.has(name) || ctx.func.midWrites?.get(name) === true) return
   // A tagged Boolean binding (boolTagged) holds a Boolean as its atom: a flow
   // fact that the value is a Boolean would read the atom as a raw number. A store of
   // another kind (an array, a number) is that kind until the next.
@@ -1278,6 +1278,8 @@ const FLOW_LOOP_OPS = new Set(['while', 'for'])
 // A flat write in the middle of an expression (`(x = c > 2) === x`: the value true in the map) ends
 // the fact ahead of the whole statement: an operator asks what its operands are before it emits them,
 // and the operand that reads the name after the write would be told what the name held before it.
+// Nor is one recorded within the statement (setFlowVal, `midWrites`): a call taken in place declares
+// its argument there, ahead of the write (`(let a = 0, (a ||= 'x') === a)`).
 function nestedWritesOf(node, loopWrites) {
   const flatWrites = new Map()
   const walk = (n, inLoop, within) => {
@@ -1441,7 +1443,7 @@ export function emitBlockBody(node, value, sink) {
   // non-loop nested writes for stmts[i] alone — the loop below deletes those
   // names from the live overlay right after passing stmts[i], instead of
   // vetoing them for the whole block up front.
-  const prevFlowBlocked = frame.flowValBlocked
+  const prevFlowBlocked = frame.flowValBlocked, prevMid = frame.midWrites
   const loopBlocked = new Set()
   const flatWrites = stmts.map(s => nestedWritesOf(s, loopBlocked))
   frame.flowValBlocked = loopBlocked
@@ -1468,6 +1470,10 @@ export function emitBlockBody(node, value, sink) {
   }
   const after = (i) => { tails ??= new Map(); let t = tails.get(i); if (!t) tails.set(i, t = stmts.slice(i + 1)); return t }
   const dropped = (i) => { for (let j = i + 1; j < stmts.length; j++) markDropped(stmts[j]) }
+  const enter = (i) => {
+    for (const [name, within] of flatWrites[i]) if (within) frame.localValTypesOverlay.delete(name)
+    frame.midWrites = flatWrites[i]
+  }
   try {
     if (saves.has(-1)) save(saves.get(-1))
     for (let i = 0; i < stmts.length; i++) {
@@ -1488,8 +1494,8 @@ export function emitBlockBody(node, value, sink) {
       // (`whileEntry`, the versioning of the loop, control-flow.js)
       const prevEntry = frame.whileEntry, entry = declaredEntry(stmts, i)
       if (entry != null) frame.whileEntry = { body: s[2], entry }
-      for (const [name, within] of flatWrites[i]) if (within) frame.localValTypesOverlay.delete(name)
-      try { out.push(...emitVoid(s)) } finally { frame.throwAbsent = prevThrow; frame.whileEntry = prevEntry }
+      enter(i)
+      try { out.push(...emitVoid(s)) } finally { frame.throwAbsent = prevThrow; frame.whileEntry = prevEntry; frame.midWrites = null }
       if (saves.has(i)) save(saves.get(i))
       // A receiver the statement read an element of or stored one into on
       // every path, and checked (the emitter threw for a missing one), holds
@@ -1581,10 +1587,11 @@ export function emitBlockBody(node, value, sink) {
         if (!reassigned) prove(filled, PRESENT_INIT)
       }
     }
-    if (sink) out.push(...sink(value))
+    if (sink) { enter(valueAt); out.push(...sink(value)) }
   } finally {
     frame.localValTypesOverlay = prevValOverlay
     frame.flowValBlocked = prevFlowBlocked
+    frame.midWrites = prevMid
     // Restore prior refinements on block exit.
     for (let i = accumulated.length - 1; i >= 0; i--) {
       const [name, prev, held] = accumulated[i]
