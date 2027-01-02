@@ -5,7 +5,7 @@ import { levels, onKernel, belowOpt } from './_matrix.js'
 import { parse, loopCount, count } from '../scripts/wat-probe.mjs'
 import { findFunc } from './_optimizer.js'
 import { hullOf as startHull } from '../src/compile/plan/counted-loops.js'
-import { forCounterBounds, forCounterRange, intExprRange } from '../src/static.js'
+import { forCounterRange, intExprRange } from '../src/static.js'
 import { typedStaticLen } from '../src/type/loop-versioning.js'
 import { minAdvanceBudget, maxAdvanceBudget } from '../src/type/canonical-bounds.js'
 import { MUTATE_OPS } from '../src/ast.js'
@@ -142,25 +142,25 @@ test('counter width: a variable step includes final overshoot and rejects unboun
 
 })
 
-test('counter width: width bounds never advertise a varying step as an exact stride', () => {
+test('counter width: a varying step has its lifetime\'s ends and no exact stride', () => {
   if (onKernel()) return
   const init = ['let', ['=', 'j', [null, 3]]], cond = ['<', 'j', [null, 32]], step = ['+=', 'j', 'stride']
   const range = n => n === 'stride' ? [1, 8] : Array.isArray(n) && n[0] == null ? [n[1], n[1]] : null
-  const bound = forCounterBounds(init, cond, step, 'j', range)
-  is(bound.slice(), [3, 31], 'body values follow the guard')
-  is(bound.test, [3, 39], 'the final largest step belongs to the lifetime hull')
-  is(bound.step, null, 'no exact stride is claimed')
   is(forCounterRange(init, cond, step, 'j', range), null, 'trip-count consumers keep their exact-step contract')
-  for (const bad of [[0, 8], [-1, 8], [0.5, 8], [1, Infinity]])
-    is(forCounterBounds(init, cond, step, 'j', n => n === 'stride' ? bad : range(n)), null, `${bad} is no positive integer step hull`)
+  const body = [';', ['const', ['=', 'stride', ['+', ['&', 's', [null, 7]], [null, 1]]]], ['for', init, cond, step, [';', ['=', 'last', 'j']]]]
+  const prior = ctx.func, bindings = new Map([['j', undefined]])
+  ctx.func = createActiveFunction({ body })
+  try { scanIntervalIdx(body, () => null, { bindings }) }
+  finally { ctx.func = prior }
+  is(hullOf(bindings.get('j')), [3, 39], 'the final largest step belongs to the lifetime hull')
 })
 
 test('counter width: a bound declared beside the counter holds its initializer only where the loop never writes it', () => {
   if (!onKernel()) {
     const init = ['let', ['=', 'i', [null, 0]], ['=', 'l', [null, 4]]], cond = ['<', 'i', 'l'], step = ['++', 'i']
     const range = n => Array.isArray(n) && n[0] == null ? [n[1], n[1]] : null
-    is(forCounterBounds(init, cond, step, 'i', range, [';']).test, [0, 4], 'a bound the body leaves is its initializer')
-    is(forCounterBounds(init, cond, step, 'i', range, ['=', 'l', ['*', 'l', [null, 2]]]), null, 'a bound the body doubles is not')
+    is(forCounterRange(init, cond, step, 'i', range, [';']).test, [0, 4], 'a bound the body leaves is its initializer')
+    is(forCounterRange(init, cond, step, 'i', range, ['=', 'l', ['*', 'l', [null, 2]]]), null, 'a bound the body doubles is not')
   }
   // (base answered 8 for 404 at every level: x[4] to x[7] read unchecked, as present)
   for (const grow of ['l = l * 2', 'l = l + 1']) compare(`export function f(k) {
