@@ -20,7 +20,7 @@ import { emit, storedValue, toBool, bool, deps, reg } from '../src/bridge.js'
 import { isUndefinedLiteral } from '../src/ast.js'
 import { dataPush, dataAlign, dataLen, hexBytes } from '../src/static-data.js'
 import { stringBytes } from '../src/string-data.js'
-import { valTypeOf, censusMaybeUndefined } from '../src/kind.js'
+import { valTypeOf, censusMaybeUndefined, isPresentNumber } from '../src/kind.js'
 import { primitiveKind } from '../src/evaluation-effects.js'
 import { VAL } from '../src/reps.js'
 import { K, core, hasTag, tagOf, isNullable } from '../src/summary/kind.js'
@@ -2419,13 +2419,12 @@ export default (ctx) => {
           ['f64.lt', ['f64.abs', ['local.get', onlyFinite]], ['f64.const', 'inf']]]
       : ['i32.gt_u', ['local.get', `$${f}`], ['i32.const', 100]],
     ['then', ['drop', throwCodeIR(code)]]]
-  // toExponential's digits: the kernel reads -1 as the digits the value needs, an absent or
-  // undefined argument's (21.1.3.2 step 10.b). A present one is range-tested first, so a -1
-  // of its own is the RangeError it is and never the kernel's sign.
-  const expDigits = (d, f, v) => {
+  // The digits toExponential and toPrecision are told, into the local `f`: -1 for an absent or
+  // undefined argument, the number's own (21.1.3.2 step 10.b, 21.1.3.5 step 2). A present one is
+  // range-tested first (`check`), so a -1 of its own is the RangeError it is and never that sign.
+  const toldDigits = (d, f, check) => {
     if (d == null || isUndefinedLiteral(d)) return [['local.set', `$${f}`, ['i32.const', -1]]]
-    const check = rangeCheck(f, ERR.TO_EXPONENTIAL_DIGITS, `$${v}`)
-    if (valTypeOf(d) === VAL.NUMBER && !censusMaybeUndefined(d)) return [['local.set', `$${f}`, digitsArg(d, -1)], check]
+    if (isPresentNumber(ctx, d)) return [['local.set', `$${f}`, digitsArg(d, -1)], check]
     const dv = temp('ted'), get = typed(['local.get', `$${dv}`], 'f64')
     return [['local.set', `$${dv}`, storedValue(d)],
       ['if', ['i64.eq', asI64(get), ['i64.const', UNDEF_NAN]],
@@ -2445,20 +2444,21 @@ export default (ctx) => {
     const v = temp('tev'), f = tempI32('tef')
     return typed(['block', ['result', 'f64'],
       ['local.set', `$${v}`, asF64(emit(n))],
-      ...expDigits(d, f, v),
+      ...toldDigits(d, f, rangeCheck(f, ERR.TO_EXPONENTIAL_DIGITS, `$${v}`)),
       ['call', '$__fmt_exp', ['local.get', `$${v}`], ['local.get', `$${f}`]]], 'f64')
   })
   reg('.number:toPrecision', ['__fmt_prec', '__ftoa'], (n, p) => {
     const v = temp('tpv'), f = tempI32('tpf')
     if (p == null || isUndefinedLiteral(p))
       return typed(['call', '$__ftoa', asF64(emit(n)), ['i32.const', 0], ['i32.const', 0]], 'f64')
+    const text = ['call', '$__fmt_prec', ['local.get', `$${v}`], ['local.get', `$${f}`]]
     return typed(['block', ['result', 'f64'],
       ['local.set', `$${v}`, asF64(emit(n))],
-      ['local.set', `$${f}`, digitsArg(p, 0)],
-      ['if', ['i32.and', ['i32.gt_u', ['i32.sub', ['local.get', `$${f}`], ['i32.const', 1]], ['i32.const', 99]],
+      ...toldDigits(p, f, ['if', ['i32.and', ['i32.gt_u', ['i32.sub', ['local.get', `$${f}`], ['i32.const', 1]], ['i32.const', 99]],
           ['f64.lt', ['f64.abs', ['local.get', `$${v}`]], ['f64.const', 'inf']]],
-        ['then', ['drop', throwCodeIR(ERR.TO_PRECISION_DIGITS)]]],
-      ['call', '$__fmt_prec', ['local.get', `$${v}`], ['local.get', `$${f}`]]], 'f64')
+        ['then', ['drop', throwCodeIR(ERR.TO_PRECISION_DIGITS)]]]),
+      isPresentNumber(ctx, p) ? text : ['if', ['result', 'f64'], ['i32.eq', ['local.get', `$${f}`], ['i32.const', -1]],
+        ['then', ['call', '$__ftoa', ['local.get', `$${v}`], ['i32.const', 0], ['i32.const', 0]]], ['else', text]]], 'f64')
   })
 
   // Number(x) — identity for numbers, i64→f64 conversion for BigInt

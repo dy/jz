@@ -24,9 +24,9 @@
  * @module console
  */
 
-import { typed, asF64, asI64, toInt32, toNumF64, mkPtrIR, temp, tempI32, walk, NULL_NAN, UNDEF_NAN, FALSE_NAN, TRUE_NAN } from '../src/ir.js'
+import { typed, asF64, asI64, toInt32, toNumF64, mayMissValue, mkPtrIR, temp, tempI32, walk, NULL_NAN, UNDEF_NAN, FALSE_NAN, TRUE_NAN } from '../src/ir.js'
 import { emit, bool, deps, reg, wat, hostImport, storedValue } from '../src/bridge.js'
-import { valTypeOf, censusMaybeUndefined } from '../src/kind.js'
+import { valTypeOf, censusMaybeUndefined, isPresentString } from '../src/kind.js'
 import { exprType } from '../src/type.js'
 import { VAL } from '../src/reps.js'
 import { isSpread } from '../src/ast.js'
@@ -201,25 +201,23 @@ const setupWasi = (ctx) => {
         // site survey: `console.log(d[rk])` on an absent, STRING-census key
         // printed an empty line instead of "undefined" (the raw UNDEF_NAN
         // bits fed straight to __write_str's SSO/heap-string decode).
-        if (vt === VAL.STRING && !censusMaybeUndefined(part)) {
+        // (so may a choice of one be, or a name that holds it: `c && c`)
+        const num = vt === VAL.NUMBER ? emit(part) : null
+        if (isPresentString(part)) {
           inc('__write_str')
           ir.push(['call', '$__write_str', ['i32.const', fd], asI64(emit(part))])
         } else if (vt === VAL.BOOL) {
           // 0/1 carrier: select the interned "true"/"false" literal.
           inc('__write_str')
           ir.push(['call', '$__write_str', ['i32.const', fd], asI64(bool(part))])
-        } else if (vt === VAL.NUMBER && !censusMaybeUndefined(part)) {
-          if (exprType(part, ctx.func.locals) === 'i32') {
-            inc('__write_int')
-            ir.push(['call', '$__write_int', ['i32.const', fd], asF64(emit(part))])
-          } else {
-            inc('__write_num')
-            ir.push(['call', '$__write_num', ['i32.const', fd], asF64(emit(part))])
-          }
+        } else if (num !== null && !censusMaybeUndefined(part) && !mayMissValue(part, num)) {
+          const write = exprType(part, ctx.func.locals) === 'i32' ? '__write_int' : '__write_num'
+          inc(write)
+          ir.push(['call', '$' + write, ['i32.const', fd], asF64(num)])
         } else {
           // (a Symbol prints its descriptive string, module/symbol.js)
           inc('__write_val')
-          ir.push(['call', '$__write_val', ['i32.const', fd], asI64(symbolFork(part, t => typed(['local.get', `$${t}`], 'f64')) ?? emit(part))])
+          ir.push(['call', '$__write_val', ['i32.const', fd], asI64(num ?? symbolFork(part, t => typed(['local.get', `$${t}`], 'f64')) ?? emit(part))])
         }
       }
       for (let i = 0; i < args.length; i++) {

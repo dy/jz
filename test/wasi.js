@@ -803,6 +803,18 @@ const runBoth = async (src, input, { wasmtime = false } = {}) => {
   } finally { rmSync(dir, { recursive: true, force: true }) }
 }
 
+// A text or a number chosen from one that may be missing (`c && c`) was written as the bits of a text it is not.
+test('wasi: a choice that may be missing prints as undefined', () => {
+  const src = `const O = { s: 'o' }, N = [2], F = new Float64Array([3])
+    export let f = (n) => { const c = O[n > 1 ? 'q' : 's'], d = N[n], e = F[n]
+      console.log(\`<\${c && c}> <\${c || c}> <\${c ? c : c}> <\${c}>\`); console.log(\`<\${d && d}> <\${e || e}> <\${d}> <\${n}> <\${n | 0}>\`); console.log('a', c && c, 2, d && d, e ? e : e) }`
+  const lines = (run) => { const out = []; run(out); return out.join('') }
+  const host = new Function('console', src.replace('export let', 'let') + '; return f')
+  for (const optimize of levels(0, 2, 3, 'size')) for (const n of [0, 1, 2])
+    is(lines(out => jz(src, { optimize, host: 'wasi', wasi: { write: (fd, text) => { out.push(text) } } }).exports.f(n)),
+      lines(out => host({ log: (...a) => { out.push(format(...a) + '\n') } })(n)), `f(${n}) at ${optimize}`)
+})
+
 // A read's and a write's iovec is the module's WASI words too: its three words lay in
 // the heap as the clock's eight did (the test above 'a clock read leaves the heap as it was').
 test('fs: a read and a write leave the heap as it was', async () => {

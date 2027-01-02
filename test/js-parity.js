@@ -266,6 +266,10 @@ test('parity: exact decimal formatting', () => {
   agree('export let f = (d) => { try { return (NaN).toExponential(d) } catch (e) { return e instanceof RangeError ? "RangeError" : "other" } }', 'f', [101])
   agree('export let f = (d) => { try { return (1).toPrecision(d) } catch (e) { return e instanceof RangeError ? "RangeError" : "other" } }', 'f', [0])
   agree('export let f = (d) => { try { return (Infinity).toPrecision(d) } catch (e) { return e instanceof RangeError ? "RangeError" : "other" } }', 'f', [0])
+  // digits that may be missing are none told
+  const told = `const N = [2], F = new Float64Array([3])
+    export let f = (n) => { const c = N[n], d = F[n]; return [(12.5).toPrecision(c), (12.5).toPrecision(c && c), (12.5).toPrecision(d ? d : d), (12.5).toExponential(c), (12.5).toExponential(d && d), (12.5).toFixed(c), (Infinity).toPrecision(c)].join() }`
+  for (const n of [0, 1, 5]) agree(told, 'f', [n])
   // a sweep of shapes across the whole exponent range, exact against the host
   const { fx, ex, pr } = jz('export let fx = (x, f) => (+x).toFixed(f); export let ex = (x, f) => (+x).toExponential(f); export let pr = (x, p) => (+x).toPrecision(p)').exports
   let r = 7, bad = 0

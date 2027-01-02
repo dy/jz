@@ -996,6 +996,15 @@ test('string: .lastIndexOf with fromIndex', () => {
   is(run(`export let f = () => "abcabc".lastIndexOf("bc")`).f(), 'abcabc'.lastIndexOf('bc'))
 })
 
+// A fill chosen from one that may be missing (`c && c`) went to the padding as text it is not, and a place that is NaN,
+// a missing one among them, was 0: it is past the end.
+test('string: a fill or a place that may be missing is none', () => {
+  const src = `const O = { s: 'o' }, N = [2]
+    export const pads = (n) => { const c = O[n > 1 ? 'q' : 's']; return ['x'.padEnd(3, c), 'x'.padEnd(3, c && c), 'x'.padStart(3, c || c), 'x'.padEnd(3, c ? c : c)].join('|') }
+    export const last = (n) => { const c = N[n]; return ['abab'.lastIndexOf('a', c), 'abab'.lastIndexOf('a', c && c), 'abab'.lastIndexOf('a', n - 1), 'abab'.lastIndexOf('a', n / 0), 'abab'.lastIndexOf('a', -n), 'abab'.lastIndexOf('b', n | 0), 'abab'.lastIndexOf('b', undefined), 'abab'.lastIndexOf('b', NaN), 'abab'.lastIndexOf('b', null), 'abab'.lastIndexOf('b', -1), 'abab'.lastIndexOf('b', -n - 0.5), 'abab'.lastIndexOf('', n - 2)].join() }`
+  for (const optimize of levels(0, 2, 3, 'size')) for (const f of ['pads', 'last']) for (const n of [0, 1, 2, 3]) agree(src, f, [n], { optimize }, `${f}(${n}) at ${optimize}`)
+})
+
 // Bug 4: codePointAt — byte-value semantics for ASCII (matches JS for U+0000..U+007F)
 test('string: .codePointAt ASCII matches JS', () => {
   is(run(`export let f = () => "ABC".codePointAt(0)`).f(), 'ABC'.codePointAt(0))

@@ -25,7 +25,7 @@ import print from 'watr/print'
 import { isUndefinedLiteral, T } from '../src/ast.js'
 import { typed, wideBig, asF64, asI32Sat, asI64, asPtrOffset, isLit, toInt32, NULL_NAN, UNDEF_NAN, FALSE_NAN, TRUE_NAN, mkPtrIR, temp, tempI32, walk, toNumF64, toStrI64, fromI64, numberNanIR, ptrTypeEq } from '../src/ir.js'
 import { emit, storedValue, positionArgs, withIgnoredArgs, bool, method, deps, general, wat, bind } from '../src/bridge.js'
-import { valTypeOf, censusMaybeUndefined, isPresentString } from '../src/kind.js'
+import { valTypeOf, isPresentString } from '../src/kind.js'
 import { intExprRange } from '../src/static.js'
 import { wholeKey } from '../src/type.js'
 import { hasEffect } from '../src/evaluation-effects.js'
@@ -947,10 +947,10 @@ export default (ctx) => {
     (local.set $nsso (i32.and
       (i32.wrap_i64 (i64.shr_u (local.get $ndl) (i64.const ${LAYOUT.AUX_SHIFT})))
       (i32.const ${LAYOUT.SSO_BIT})))
-    ;; clamp start position: from defaults to hlen-nlen, capped at that ceiling
+    ;; clamp(from, 0, hlen-nlen): a place ahead of the text is its start
     (local.set $i (i32.sub (local.get $hlen) (local.get $nlen)))
-    (if (i32.and (i32.ge_s (local.get $from) (i32.const 0)) (i32.lt_s (local.get $from) (local.get $i)))
-      (then (local.set $i (local.get $from))))
+    (if (i32.lt_s (local.get $from) (local.get $i)) (then (local.set $i (local.get $from))))
+    (if (i32.lt_s (local.get $i) (i32.const 0)) (then (local.set $i (i32.const 0))))
     (block $done (loop $outer
       (br_if $done (i32.lt_s (local.get $i) (i32.const 0)))
       (local.set $match (i32.const 1))
@@ -2009,12 +2009,19 @@ export default (ctx) => {
 
   // String.prototype.lastIndexOf: search from the end, returning the last
   // code-unit offset of `search` in `str` at or before `fromIndex` (or -1).
-  // Per spec the `from` default is +∞ (search from the very end), which we
-  // map to 0x7fffffff — __str_lastindexof clamps it to hlen-nlen anyway.
+  // Per spec the `from` default is +∞ (search from the very end), and so is NaN
+  // (22.1.3.11 step 5), which we map to 0x7fffffff: __str_lastindexof clamps it
+  // to hlen-nlen anyway.
   bind('.string:lastIndexOf', (str, search, from) => {
     inc('__str_lastindexof')
     const hay = asI64(emit(str)), ndl = searchArg(search)
-    const fromIR = from == null ? ['i32.const', 0x7fffffff] : posIndex(from)
+    const end = ['i32.const', 0x7fffffff], at = from == null || isUndefinedLiteral(from) ? null : toNumF64(from, emit(from))
+    let fromIR = end
+    if (at !== null && (at.type === 'i32' || at[0] === 'f64.convert_i32_s')) fromIR = asI32Sat(at)
+    else if (at !== null) {
+      const t = temp('lif'), get = ['local.get', `$${t}`]
+      fromIR = ['select', ['i32.trunc_sat_f64_s', ['local.tee', `$${t}`, asF64(at)]], end, ['f64.eq', get, get]]
+    }
     return typed(['f64.convert_i32_s', ['call', '$__str_lastindexof', hay, ndl, fromIR]], 'f64')
   })
 
@@ -2175,7 +2182,7 @@ export default (ctx) => {
     // compact; the kernel itself checks whether any padding is needed.
     const lk = valTypeOf(len)
     if ((len === undefined || lk === VAL.NUMBER || lk === VAL.BOOL) &&
-        (pad === undefined || valTypeOf(pad) === VAL.STRING && !censusMaybeUndefined(pad)))
+        (pad === undefined || isPresentString(pad)))
       return typed(['call', '$__str_pad', asI64(emit(str)),
         asI32Sat(toNumF64(len ?? [, undefined], emit(len ?? [, undefined]))),
         pad === undefined ? space() : asI64(emit(pad)), ['i32.const', start]], 'f64')
