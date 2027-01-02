@@ -142,6 +142,31 @@ test('module ends: a guess that is still rising when the rounds end is no ends',
   for (const g of ['a', 'n1', 'n2', 'n3', 'n4', 'n5', 'n6']) is(ctx.scope.globalReps?.get(g)?.range ?? null, null, `${g} has no ends`)
 })
 
+// What a write stores is asked under the ends guessed of every binding it reads: one that turns out to have none takes
+// what was read under them with it, whichever was asked first. `last = level` was asked before `level = 0.5`, and `last`
+// was a word: 0 for 0.5.
+test('module ends: a binding that loses its ends takes with it what was read under them', () => {
+  const nine = [...Array(9).keys()]
+  const programs = {
+    'a level held from another': [`let level = 1, last = 1\nconst keep = () => { last = level }\nexport let f = (x) => { level = 0.5; keep(); return last + x }`, ['level', 'last']],
+    'a phase and the one before it': [`let phase = 0, last = 0\nconst keep = () => { last = phase }\nconst step = (d) => { phase += d; keep() }\nexport let f = (x) => { step(0.25); return last + x }`, ['phase', 'last']],
+    'a test of the one held': [`let level = 1, last = 1, hits = 0\nconst keep = () => { last = level; if (!last) hits++ }\nexport let f = (x) => { level = 0.5; keep(); return hits + x }`, ['level', 'last']],
+    'a write in an argument': [`let level = 1, last = 1\nconst keep = (v) => { last = level; return v }\nexport let f = (x) => keep(level = 0.5) + last + x`, ['level', 'last']],
+    // (one leaves a round, and there are more of them than rounds: the ring beside them keeps its ends)
+    'through ten names': [RING + `let w = 0, ${nine.map(i => `g${i} = 1`)}, g9 = 1\n${nine.map(i => `const h${i} = () => { g${i} = g${i + 1} }`).join('\n')}
+      export let f = (x) => { const old = buf[w]; buf[w] = x; w++; if (w >= N) w = 0; g9 = 0.5; ${nine.map(i => `h${8 - i}()`).join('; ')}; return g0 + old }`, ['g0', 'g5', 'g9']],
+  }
+  for (const [label, [src, none]] of Object.entries(programs)) {
+    for (const optimize of levels(0, 2, 'speed', 'size')) {
+      const m = jz(src, { optimize }).exports, js = oracle(src)
+      for (const x of [1, 2.5, -3]) is(m.f(x), js.f(x), `${label}: f(${x}) as the host's at ${optimize}`)
+    }
+    if (belowOpt(2) || onKernel()) continue
+    for (const g of none) is([endsOf(src, g), ctx.scope.globals.get(g)?.type], [null, 'f64'], `${label}: ${g} has no ends and is no word`)
+    if (src.startsWith(RING)) is(endsOf(src, 'w'), [0, 255], `${label}: the ring's index keeps its own`)
+  }
+})
+
 test('module scalars: a function that runs nothing else steps a local and stores it where it returns', () => {
   if (belowOpt(2) || onKernel()) return
   const shape = (src, name, g) => { const f = bodies(wat(src, { optimize: 2 }), name); return [(f.match(new RegExp(`global\\.get \\$${g}\\b`, 'g')) || []).length, (f.match(new RegExp(`global\\.set \\$${g}\\b`, 'g')) || []).length] }

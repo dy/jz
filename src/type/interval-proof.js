@@ -1980,6 +1980,8 @@ export function flowRanges(flows, names) {
     }
     return out
   }
+  // (a name that leaves was read under its guess by the writes asked before it: they are asked again until none leaves)
+  const standing = () => { for (;;) { const asked = live.size, out = stored(false); if (live.size === asked) return out } }
   // the module's own statements first: what each binding holds before any function runs
   for (const [name, s] of stored(true)) guess.set(name, s)
   for (const name of [...live]) if (!guess.has(name)) live.delete(name)
@@ -2004,7 +2006,7 @@ export function flowRanges(flows, names) {
   let stands = false
   // (two rounds as stored, two to a mark, then the word's end, the way down and the last asking: eight at most)
   for (let round = 0; live.size && round < 8; round++) {
-    const now = stored(false)
+    const now = standing()
     let rose = false
     for (const name of [...live]) {
       const s = now.get(name), g = guess.get(name)
