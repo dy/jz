@@ -6,7 +6,7 @@ import { onKernel, levels, belowOpt } from './_matrix.js'
 import parseWat from 'watr/parse'
 import encodeWat from 'watr/compile'
 import { narrowLoopBound } from '../src/optimize/licm.js'
-import { funcWat, run, oracle, jz, compile } from './util.js'
+import { alike, funcWat, run, oracle, jz, compile } from './util.js'
 import { parse, count, walk } from '../scripts/wat-probe.mjs'
 import { findFunc, preWatr, compileMain } from './_optimizer.js'
 import { readFileSync } from 'fs'
@@ -741,6 +741,20 @@ test('versioning: ||-cond never versions (accesses run past the bound)', () => {
   is(exports.go(6), 6, 'bound-first exit exact')
   is(exports.go(8), 8, 'missing element makes the right disjunct false at the boundary')
   is(exports.go(20), 20, 'missing element stays false beyond the boundary')
+})
+
+test('versioning: a test that steps its counter bounds no access past the step', () => {
+  // (`i < n && b[i++] >= 0`: the body, and what the test reads on, stand one past what `i < n` says)
+  const rows = {
+    'a for': ['for (let i = 0; i < n && b[i++] >= 0; i++) s = (s + (a[i] ?? 7)) | 0', 'for (let i = 0; i < n && b[i++] >= 0; i += 1) s = (s + (a[i] ?? 7)) | 0'],
+    'a while': ['let i = 0; while (i < n && b[i++] >= 0) { s = (s + (a[i] ?? 7)) | 0; i++ }', 'let i = 0; while (i < n && b[i++] >= 0) { const x = a[i]; s = (s + (x ?? 7)) | 0; i++ }'],
+    'the test reads on': ['let i = 0; while (i < n && b[i++] >= 0 && (a[i] ?? 7) !== 7) { s = (s + 1) | 0; i++ }'],
+    'over a length': ['for (let i = 0; i < a.length && b[i++] >= 0; i++) s = (s + (a[i] ?? 7)) | 0', 'for (let i = 0; i < 9 && b[i++] >= 0; i++) s = (s + (a[i] ?? 7)) | 0'],
+    'counting down': ['for (let i = n - 1; i >= 0 && b[i--] >= 0; i--) s = (s + (a[i] ?? 7)) | 0'],
+    'in a nest': ['for (let j = 0; j < 3; j++) for (let i = 0; i < n && b[i++] >= 0; i++) s = (s + (a[i] ?? 7)) | 0'],
+  }
+  alike(Object.entries(rows).flatMap(([label, loops]) => loops.map(loop =>
+    [label, `const b = new Int32Array(40), a = new Int32Array(9); export const f = (n) => { let s = 1; ${loop}; return s }`, 9])), levels(0, 2, 'speed'))
 })
 
 test('interval walk: heapsort proves both sift loops (narrowing + && + range-rhs)', () => {

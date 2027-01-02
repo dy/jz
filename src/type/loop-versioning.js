@@ -531,7 +531,8 @@ export function versionableTypedFor(init, cond, step, body, locals, entryHint = 
   // read at entry holds only through a loop that calls nothing.
   if (ctx.features.resizable && [cond, step, body].some(r => runsCode(ctx.summary?.at(ctx.func.current), r))) return null
   const iv = c[1], incl = c[0] === '<=' || c[0] === '>='
-  if (redeclaresName(body, iv)) return null
+  // (one a later part of the test steps, `i < n && s[i++] > 32`, stands past the bound's test in the body: none)
+  if (redeclaresName(body, iv) || isReassigned(cond, iv)) return null
   // iv start: a static init decl (`for (let i = 0; …)`) folds the lo conjunct;
   // otherwise (while-shapes: `let i = 0; while (i < n) …`) the guard reads the
   // ENTRY value of iv at runtime — the extent math is entry-relative either way.
