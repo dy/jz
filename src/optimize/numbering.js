@@ -54,10 +54,10 @@
  */
 import { findBodyStart, nextLocalId, buildRefcount, leavesTo, leftLabels, localsWritten, carry, cloneIR } from '../ir.js'
 import { NO_MODULE } from './effects.js'
-import { constText } from '../ast.js'
+import { constText, walkAst } from '../ast.js'
 import { HEADER_STORE_FREE, addressOf, evaluated, keyOf, linear, memop, mayAlias, wordOf, wordsOf } from './address.js'
 import { COMPARES, facts as factsOf } from './settled-tests.js'
-import { accessOf, deadTees, localGetCounts } from './vectorize/access.js'
+import { accessOf, localGetCounts } from './vectorize/access.js'
 import { normalizeTransparentBlocks } from './vectorize/scaffold.js'
 
 const isArr = Array.isArray
@@ -396,6 +396,21 @@ const memOp = (op) => {
   if (k === undefined) MEM_OPS.set(op, k = ANY.has(op) || op.includes('.atomic.') ? 'any' : op.includes('.load') ? 'load' : STORE.test(op) ? 'store' :
     op.includes('.store') ? 'lane' : op === 'call' || op === 'global.set' ? op : OUT.has(op) ? 'out' : '')
   return k
+}
+
+/** Nothing is left of evaluating `n`: it computes and reads, and the locals it writes are read in it alone (`counts`,
+ *  the function's reads of each). Only then does a store no one reads take its address and its value with it. */
+const idle = (n, counts, fx) => {
+  const wrote = new Set(), reads = new Map()
+  let ok = true
+  walkAst(n, { enter: x => {
+    const op = x[0], k = typeof op === 'string' ? memOp(op) : ''
+    if (op === 'local.get') reads.set(x[1], (reads.get(x[1]) ?? 0) + 1)
+    else if (op === 'local.tee' || op === 'local.set') wrote.add(x[1])
+    else if (op === 'unreachable' || (k === 'call' ? !fx.still(x[1]) || fx.throws(x[1]) : k && k !== 'load')) ok = false
+    return ok
+  } })
+  return ok && [...wrote].every(name => (reads.get(name) ?? 0) === (counts.get(name) ?? 0))
 }
 
 /**
@@ -912,18 +927,18 @@ const memory = (fn, bodyStart, fx, root, kind, runs) => {
     },
     facts, numberOf: vn, took,
     // the function's end reads what is pending; a store overwritten and never read goes, whole, or
-    // leaving its operands' tees behind where something reads them
+    // leaving behind the operands that do more than compute (a call, a write, a local read elsewhere)
     end: () => {
       readAll()
       let did = added.length > 0
       const left = writing.length ? localGetCounts(fn) : null
-      for (const [parent, b] of writing) if (deadTees(b[2], left)) { const i = parent.indexOf(b); if (i >= 0) parent[i] = b[3] }
+      for (const [parent, b] of writing) if (idle(b[2], left, fx)) { const i = parent.indexOf(b); if (i >= 0) parent[i] = b[3] }
       for (const r of stores) {
         if (!r.over || r.read) continue
         const i = r.parent.indexOf(r.node)
         if (i < 0) continue
         const a = accessOf(r.node)
-        r.parent.splice(i, 1, ...[a.addr, a.val].filter(x => !isLeaf(x) && !deadTees(x, counts)).map(x => ['drop', x]))
+        r.parent.splice(i, 1, ...[a.addr, a.val].filter(x => !isLeaf(x) && !idle(x, counts, fx)).map(x => ['drop', x]))
         did = true
       }
       if (added.length) fn.splice(bodyStart, 0, ...added)

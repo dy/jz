@@ -137,3 +137,34 @@ test('store forwarding: a local the address of a forwarded load writes is writte
   const src = `let c = 0\n${bodies.map((b, n) => `export const f${n} = (v) => { c = +v; const xs = new Float64Array([5, 6, 7, 8]), i = c & 3; let k = 0; ${b} }`).join('\n')}`
   for (const optimize of levels(0, 2, 3, 'size')) for (let n = 0; n < bodies.length; n++) for (const v of [0, 1, 3, 7]) agree(src, 'f' + n, [v], { optimize })
 })
+
+// A store no one reads goes, and what its value did besides stays: `let x = next(); x = 0` of a name a closure holds
+// still calls.
+test('store forwarding: a store overwritten unread leaves behind what its value does', () => {
+  const g = (n) => ['local.get', n], st = (v) => ['f64.store', g('$o'), v]
+  const left = (v, ...after) => {
+    const f = ['func', '$f', ['param', '$o', 'i32'], ['param', '$x', 'f64'], ['local', '$t', 'f64'], ['local', '$r', 'f64'], st(v), st(['f64.const', 2]), ...after]
+    forwardStores(f)
+    return f.slice(6, -1 - after.length)
+  }
+  const block = (...body) => ['block', ['result', 'f64'], ...body], sum = (v) => ['f64.add', v, ['f64.const', 1]], tee = () => ['local.tee', '$t', sum(g('$x'))]
+  for (const [why, value] of [
+    ['a call', () => ['call', '$h']], ['a call in a sum', () => sum(['call', '$h'])], ['a write of a global', () => block(['global.set', '$g', tee()], g('$t'))],
+    ['a store of its own', () => block(['i32.store8', g('$o'), ['i32.const', 1]], g('$x'))], ['a way out', () => block(['br_if', '$out', g('$o')], g('$x'))],
+    ['a stop', () => block(['if', g('$o'), ['then', ['unreachable']]], g('$x'))],
+  ]) is(left(value()), [['drop', value()]], why + ' stays')
+  for (const [why, value] of [
+    ['a sum', () => sum(g('$x'))], ['a load', () => sum(['f64.load', 'offset=8', g('$o')])], ['a temporary nothing reads', () => sum(tee())],
+    ['a temporary it alone reads', () => block(['local.set', '$t', sum(g('$x'))], ['f64.mul', g('$t'), g('$t')])], ['a call that only computes', () => ['call', '$math.sin', g('$x')]],
+  ]) is(left(value()), [], why + ' goes whole')
+  is(left(tee(), ['local.set', '$r', g('$t')]), [['drop', tee()]], 'a local read after it is written')
+
+  const values = ['t(n)', 'g = n + 1.5', 'g |= 4', 'g++', 'k = n + 2.5', 'q.z = n + 0.5', 'L.push(n)', '(t(1), n)', 'n > 2 ? t(1) : 3.5', 'thrown(n)']
+  const places = [['let x = 1; const c = [() => x]', 'x', 'c[0]()'], ['const o = { x: 1, y: n }; L[0] = o', 'o.x', 'L[0].x + L[0].y'], ['const a = [1, n, 3]; L[0] = a', 'a[1]', 'L[0].join()']]
+  for (const [made, x, read] of places) {
+    const src = `let g = 1\nconst q = { z: 1 }, t = (n) => { g = g * 3 + n; if (n > 0) t(n - 1); return g % 1000 }
+      const thrown = (n) => { g = g + 7; if (n > 2) throw new Error('no'); return n }
+      ${values.map((v, i) => `export const f${i} = (n) => { const L = [0]; let k = 2, e = ''; ${made}; try { ${x} = ${v}; ${i % 2 ? `if (n & 1) { ${x} = 7.5 } else { ${x} = 2 }` : `${x} = 7.5`} } catch (w) { e = w.message } return [${read}, g, k, q.z, L.length, e].join(' ') }`).join('\n')}`
+    for (const optimize of levels(0, 2, 3)) for (let i = 0; i < values.length; i++) for (const n of [5, 1, 2]) agree(src, 'f' + i, [n], { optimize }, `${x} = ${values[i]} at ${optimize}, n = ${n}`)
+  }
+})

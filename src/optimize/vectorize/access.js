@@ -92,13 +92,6 @@ export const inertFor = (stmt, reads, strict = false) => {
   } })
   return ok
 }
-// Every tee in `n` defines a local nothing reads: the subtree can dissolve (jz stages
-// each access's base in a fresh temp) without leaving a read of an unset local.
-export const deadTees = (n, counts) => {
-  let ok = true
-  walkAst(n, { enter: x => { if (x[0] === 'local.tee' && counts.has(x[1])) ok = false } })
-  return ok
-}
 // Count `(local.get NAME)` occurrences across a function: a temp read once can dissolve
 // into what reads it; a tee whose local is never read can dissolve with its subtree.
 export const localGetCounts = (fn) => {
