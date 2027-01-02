@@ -9,6 +9,8 @@ The briefs this record names (`.work/phase-*.md` but 9b's, `counter-widths.md`,
 (`.work/maps/`) were deleted on 2026-11-16, on the owner's word, their work landed or
 dropped: `git show df1f0a143:.work/<name>` reads one as it last stood.
 
+The plan ends with 1.1.0. What is asked of jz after it, each row with its figure and its check, is `.work/goal.md`.
+
 ## What is wrong (measured)
 
 1. **Speed depends on spelling.** The gate `test/spellings.js` holds every spelling of a
@@ -13346,6 +13348,26 @@ The data forms: a histogram in a Map under whole numbers runs 133,965 operators 
 **Beside it, pull request 127** (kirangitlabs, `89a70eecb`; closes issue 126): the seven `setUTC…` setters of a Date evaluate the date they set once, where they wrote it out two to eight times. 39 of 40 of its jobs green, `claims` red as on main. Left for a commit behind it: `setTime` asks its argument ahead of its receiver, and the time value is read behind an argument's `valueOf` where ECMA-262 21.4.4.20 to 21.4.4.28 read it ahead.
 
 Checks: landing check 53302761212 at the head (6 of 6; 2,311 CPU seconds for the corpus's compiles, 2,315 for main's beside it), and 53292131446 before it was laid over the cures (6 of 6); on `7be221853`, this head but for the one test file, `test` 53292131551, 37 of 40 (`claims`, red as before; `core (opt0)` by the test named above, since corrected; a slice of the generated suite stopped at its hour, seven of its 32 files passed and none failed, the rest left to the battery on main), self-compile 53292131542 (12 of 13, the same test; corrected, it passes through that run's compiler), test262 53292131433, examples-perf 53292131396. Random programs of Maps and Sets beside Node, six kinds of keys, clears and deletes inside walks, tables grown at the start: 226 runs, among them with a reset after every call, compacting at every chance and with freed memory overwritten; none differs.
+
+## The sequences landing: a bare comma is a list, and a sequence whose value is asked stands grouped (2 January 2027)
+
+`dc114149b` on `47f9f65c3`, for one silent fault (239) and the class it is of; behind it `956cf82a4`, which is CI's alone.
+
+**What was found.** `two(e ?? (k++, u))` with `e` known missing passed two arguments, `k++` and `u`; so did `two(null ?? (k++, u))`, `list.push(typeof s === 'string' ? (k++, u) : 2)` and `Math.max` of one. At every level; in 1.0.5 for a choice by `typeof` and for a literal one. A call holds its arguments in one comma group, and a sequence was the same node: what stood alone as a call's argument was told from a list of two by nothing. The compiler had met it three times and grouped each time by a rule of that place (a body spliced in, a test decided by its kind, a call through a held member); plan/fold-kind-tests.js took the right side of a decided choice without one.
+
+**The rule.** The front end groups every sequence whose value is asked, `['(', [',', a, b]]`, where it brings a program to its one form (src/normalize.js); what the plan makes is grouped by src/ast.js `sequence`, and the three rules of a place are gone. From there on a bare comma is a call's arguments or statements in a row, whatever a later rewrite puts where. What follows an expression to its value, or asks whether anybody reads it, looks through a group as it did through a comma, in some twenty places. `queueMicrotask(f)` passed as an argument had been two of them as well (jzify/transform.js).
+
+**How it was found.** By a grid of every place a name can stand, S/ow/pos/grid.mjs: 23 kinds of name, each read once in each of some 110 places, 7 ways wrapped. Its first sample showed it. Run whole over the piece (53302890312): of 108,822 answers one is wrong of its own (`'x'.padEnd(3, c && c)` of a missing `c`), the others the text of a function, which jz does not keep, and an exported function's argument refused by its kind. Beside it a grid of names written in the middle of an expression (1,350,360 cases) and random programs (11,274): two more faults, 240 and a stack overflow as a loop's branches are made one. The three are cured next, in `small`.
+
+**What holds it.** Seven forms at each level in test/kind-tests.js; three kinds of decided sequence, and three places for an argument that stands alone, in test/argument-places-population.js.
+
+**What it costs.** Of 115 bench cases 112 keep every byte; the speed tier is 939 bytes smaller (5,196,465 to 5,195,526: decode-dsd, webaudio, watr), the size tier the same.
+
+**CI.** The generated suite is cut in six slices a host where it was cut in five, by costs of its own read from four batteries: its longest slice had stood at 52 to 60 minutes of its hour in each of six, and one met it.
+
+**The goal after 1.1.0** is set in `.work/goal.md`, on the owner's word of 2 January: six rows, each with its figure, its bar and its gate, and the gates that are still to be written.
+
+Checks: landing check 53313043910 at the head, over the other session's Date commit, its six jobs green; over the commit before it 53307633066, green too. Main's battery before them, on `89a70eecb`: `test` 53307255311 red by `claims` alone, as before; self-compile 53307255264 and test262 green; the bench's `gate rest` red as before.
 
 ## Decisions taken
 
