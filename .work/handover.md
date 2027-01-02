@@ -14,11 +14,12 @@ may change where a piece waits for somebody.
 
 | | Branch | What it is | State |
 |---|---|---|---|
-| 1 | `sod2` | the libsodium work, in four groups: the cures, the rotates and the calls whose literals leave little of the body; functions that run once; words over the whole program, Booleans among numbers and words an index may miss; pairs of words | laid over `standing`; each group's landing check was green over the head before and is asked again over this one; the first group lands next |
-| 2 | `work/one-rule` (the other session) | what is left of S7: a rule jz and watr both hold stands in watr alone | written; waits for watr 5.13.14, which the owner publishes, and lands the moment it is out |
-| 3 | `both-sides` | an access that stands on both sides of its counter's or cursor's step is guarded at both (226, silent, in 1.0.3 and 1.0.4 too), and a loop that reads a whole array by its own step, `a[i++]`, takes the bare copy | written; waits for watr 5.13.14, whose cure of its own strength reduction (227) it needs |
-| 4 | csvparse, a patch (the other session) | a parser's loop | written over `work/one-rule`; after it |
-| 5 | none yet (the other session) | what an object takes in memory: no header, narrow slots | measured and designed; begun once `work/one-rule` is in |
+| 1 | `work/superword` (the other session) | a Map and a Set whose pointer never moves, an object no code adds to without a header, a parser's loop on integers | its landing check is green; laid over the cures, it lands next |
+| 2 | pull request 127 | `setUTCDate` and its six siblings evaluate their receiver once | reviewed by the other session; merged once its checks are green |
+| 3 | `seq` | a sequence whose value is asked stands grouped, so that no rewrite makes it a call's arguments (239, silent, in the releases too for a choice by `typeof`) | written; 112 of 115 bench cases keep every byte; its landing check is asked over main as it is then |
+| 4 | `sod2` | the libsodium work, in four groups: the rotates and the calls whose literals leave little of the body; functions that run once; words over the whole program, Booleans among numbers and words an index may miss; pairs of words | each group's landing check was green over the head before, and is asked again over main as it is then; one lands at a time |
+| 5 | `work/one-rule` (the other session) | what is left of S7: a rule jz and watr both hold stands in watr alone | written; waits for watr 5.13.14, which the owner publishes, and lands the moment it is out |
+| 6 | `both-sides` | an access that stands on both sides of its counter's or cursor's step is guarded at both (226, silent, in the releases too), and a loop that reads a whole array by its own step, `a[i++]`, takes the bare copy | written; waits for watr 5.13.14, whose cure of its own strength reduction (227) it needs |
 
 Kept as patches, each to be laid anew at its turn: `seek` (the searches as one walk) and `conj` (the one form of a loop's
 test). S6, S8 and phase 15 are closed; the other session asks before S4 and before a moved array.

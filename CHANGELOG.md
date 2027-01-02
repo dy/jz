@@ -31,6 +31,10 @@
 - An element read past a step of its index, kept in a name, is undefined where an integer typed array ends (`const c = s[i++], d = s[i]`): it read 0 at the default level.
 - So is one in a loop whose own test steps its counter (`while (i < n && s[i++] > 32)`).
 - A loop bounded by the length of a view whose buffer it resizes runs to the length the view has then.
+- The right side of `a ?? (b = 7)` runs where `a` is missing though nothing reads the answer: a local of numbers held its undefined as NaN.
+- `(list && n > 2) | 0` of an array, an object or a function is the comparison's 1: it was 0.
+- `(a = n > 2) === a` of a variable a closure writes is true: it compared with what `a` held before.
+- `Math.max(T[1] = x, 1)` of a typed array that stays in its function takes `x`: it took what the element keeps of it.
 - A copy of a parameter a guard proves a BigInt (`if (typeof v !== 'bigint') throw …; let b = v; return b * b`) is its value: the address of its box was read as the BigInt.
 - `x.m.apply(x, list)` calls a builtin's method; it threw.
 - In a program whose prototypes are values, a builtin held as a value has its static functions (`T.from`, `T.isArray`) and those every object has (`typeof T.valueOf` answered `number`), the array `slice`, `map`, `filter`, `subarray` make is of the receiver's class, and `o.#x` throws where `o` is no object of the class.

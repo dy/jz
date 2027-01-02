@@ -13297,6 +13297,30 @@ Six commits on `936d8f62d`, up to `84926884f`: four silent faults, and what the 
 
 Checks: landing check 53277421222 at the head, its six jobs green; the core and the generated suite with the compiler's own checks on, 53274593200 over the first five commits, its 19 jobs green. Main's battery before it, on `4ad174a2f`: `test` 53269108790, 39 of 40 (`claims`, red as before), self-compile 53269108795 and test262 53269108761 green.
 
+## The cures landing: seven silent faults, four of them in the releases too (2 January 2027)
+
+Seven commits on `2c1f9b519`, up to `ec34baedf`. Each of the seven gave a wrong answer without a word; four of them in the releases too, in one form or another. 238 came with 08331c931 of 31 December, and no release holds it in the form that matters.
+
+**238, arguments taken for a sequence.** `const c = s[i]; if (c !== ' ') list.push(c, i)` pushed 0 for the text, and so did `m.set(c, i)` and any call that passed a compared unit ahead of another argument, at every level but `false`. A call holds its arguments in one comma group, which anywhere else is an expression that yields its last part: a unit held as its code, unread as the walk had it, was the 0 that stands for a statement nobody reads (plan/unit-codes.js). Two more walks took the one for the other: `Math.max(T[1] = x, 1)` of a typed array kept in locals answered what the element holds of `x` (plan/literals.js, in 1.0.5 too), and so did an element a loop keeps in a local (compile/loop-cells.js). The rule is one now, src/ast.js `isArgList`.
+
+**232.** A nullish choice whose answer nobody reads was no read of its left arm: in `const x = a ?? (q = 7)` a local of numbers held its undefined as NaN, and the right arm never ran (src/summary/index.js). In 1.0.3 to 1.0.5 too.
+
+**233.** A module variable that turned out to have no ends left the round, and what the writes asked before it had read of it stood: `last = level` with `level = 0.5` elsewhere was a word, and read 0 (type/interval-proof.js). On main since 3 December.
+
+**234.** `a ^= b; a = b` of two names a closure holds gave 0: the first store, overwritten unread, took with it the local a forwarded load had filled (optimize/numbering.js). On main alone.
+
+**235.** `(a = n > 2) === a` answered false: an operator asks what both of its sides are before it emits either, and what was known of `a` ahead of the statement stood until its end (emit/dispatch.js). In 1.0.5 where a closure writes the name.
+
+**236.** `(list && n > 2) | 0` was 0 and `count += (o && o.ready)` NaN: where every answer of `&&` has a Number, the left side was converted first and the Number tested in place of the value (emit/logical.js). In 1.0.5 for a list, an object or a function beside a comparison.
+
+**237.** At `optimize: false`, `(c) => { const w = (k) => c * k; const r = w(5); c = 0; return r }` of '3' was NaN: the numbers of a parameter were those its body writes (type/interval-proof.js). On main alone.
+
+**How they were found.** All seven by one new generator of random programs run beside Node (S/ow/sod/held.mjs: what a name may be held as, by every way a value reaches it). 238 stood two days because no test passed a compared unit ahead of another argument and read it nowhere else: a second read of the binding hides what the first one lost. test/argument-places-population.js passes ten kinds of value in every argument place, a binding of its own for each.
+
+**What it costs.** Nothing: all 115 bench cases keep every byte, at the size and the speed tier.
+
+Checks: landing check 53298838637 at the head, its six jobs green. The tests of six of the seven fail on main's sources at the default level (53301297527); 237's, whose fault is of `optimize: false` alone, was not asked there. Main's battery before it, on `2c1f9b519`: `test` 53282017283 red by `claims` alone, as before; self-compile 53282017286 and test262 53282017154 green.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
