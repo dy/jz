@@ -27,9 +27,10 @@ export default (ctx) => {
     __date_make_time: [],
     __date_time_clip: [],
     __date_utc: ['__date_make_day', '__date_make_time', '__date_time_clip'],
-    __date_digit: ['__char_at'],
-    __date_parse_iso_date: ['__str_length', '__char_at', '__date_digit', '__date_make_day', '__date_time_clip'],
-    __date_from_value: ['__ptr_type', '__to_num', '__date_parse_iso_date'],
+    __date_digits2: ['__char_at'],
+    __date_hhmm: ['__char_at', '__date_digits2'],
+    __date_parse_iso: ['__str_length', '__char_at', '__date_digits2', '__date_hhmm', '__date_make_day', '__date_time_clip'],
+    __date_from_value: ['__ptr_type', '__to_num', '__date_parse_iso'],
     __date_day: [],
     __date_time_within_day: ['__date_day'],
     __date_weekday: ['__date_day'],
@@ -179,56 +180,119 @@ export default (ctx) => {
           (f64.const ${MS_PER_DAY}))
         (call $__date_make_time (local.get $hours) (local.get $minutes) (local.get $seconds) (local.get $ms)))))`
 
-  ctx.core.stdlib['__date_digit'] = `(func $__date_digit (param $str i64) (param $i i32) (result i32)
-    (local $c i32)
+  // The two decimal digits of $str at $i, or -1 (past the end $__char_at reads 0).
+  ctx.core.stdlib['__date_digits2'] = `(func $__date_digits2 (param $str i64) (param $i i32) (result i32)
+    (local $a i32) (local $b i32)
+    (local.set $a (i32.sub (call $__char_at (local.get $str) (local.get $i)) (i32.const 48)))
+    (local.set $b (i32.sub (call $__char_at (local.get $str) (i32.add (local.get $i) (i32.const 1))) (i32.const 48)))
+    (if (i32.or (i32.gt_u (local.get $a) (i32.const 9)) (i32.gt_u (local.get $b) (i32.const 9)))
+      (then (return (i32.const -1))))
+    (i32.add (i32.mul (local.get $a) (i32.const 10)) (local.get $b)))`
+
+  // HH:mm of $str at $i in minutes, or -1.
+  ctx.core.stdlib['__date_hhmm'] = `(func $__date_hhmm (param $str i64) (param $i i32) (result i32)
+    (local $h i32) (local $m i32)
+    (local.set $h (call $__date_digits2 (local.get $str) (local.get $i)))
+    (local.set $m (call $__date_digits2 (local.get $str) (i32.add (local.get $i) (i32.const 3))))
+    (if (i32.or
+          (i32.ne (call $__char_at (local.get $str) (i32.add (local.get $i) (i32.const 2))) (i32.const 58))
+          (i32.or (i32.gt_u (local.get $h) (i32.const 24)) (i32.gt_u (local.get $m) (i32.const 59))))
+      (then (return (i32.const -1))))
+    (i32.add (i32.mul (local.get $h) (i32.const 60)) (local.get $m)))`
+
+  // The Date Time String Format (ECMA-262 §21.4.1.32): YYYY[-MM[-DD]], the year
+  // also as ±YYYYYY, then an optional THH:mm[:ss[.sss]] and Z or ±HH:mm. As in V8,
+  // a space may stand for the T, and a fraction may have any number of digits, the
+  // first three of them read. A time without an offset is local time, here UTC.
+  ctx.core.stdlib['__date_parse_iso'] = `(func $__date_parse_iso (param $str i64) (result f64)
+    (local $i i32) (local $c i32) (local $sign i32) (local $hi i32) (local $unit i32)
+    (local $y i32) (local $m i32) (local $d i32) (local $min i32) (local $ms i32) (local $off i32)
+    (local.set $m (i32.const 1))
+    (local.set $d (i32.const 1))
+
+    (local.set $sign (call $__char_at (local.get $str) (i32.const 0)))
+    (if (i32.or (i32.eq (local.get $sign) (i32.const 43)) (i32.eq (local.get $sign) (i32.const 45)))
+      (then
+        (local.set $hi (call $__date_digits2 (local.get $str) (i32.const 1)))
+        (local.set $i (i32.const 3))))
+    (local.set $y (call $__date_digits2 (local.get $str) (local.get $i)))
+    (local.set $c (call $__date_digits2 (local.get $str) (i32.add (local.get $i) (i32.const 2))))
+    (if (i32.lt_s (i32.or (i32.or (local.get $hi) (local.get $y)) (local.get $c)) (i32.const 0))
+      (then (return (f64.const nan))))
+    (local.set $y (i32.add
+      (i32.add (i32.mul (local.get $hi) (i32.const 10000)) (i32.mul (local.get $y) (i32.const 100)))
+      (local.get $c)))
+    (local.set $i (i32.add (local.get $i) (i32.const 4)))
+    (if (i32.eq (local.get $sign) (i32.const 45))
+      (then
+        (if (i32.eqz (local.get $y)) (then (return (f64.const nan))))
+        (local.set $y (i32.sub (i32.const 0) (local.get $y)))))
+
+    (if (i32.eq (call $__char_at (local.get $str) (local.get $i)) (i32.const 45))
+      (then
+        (local.set $m (call $__date_digits2 (local.get $str) (i32.add (local.get $i) (i32.const 1))))
+        (local.set $i (i32.add (local.get $i) (i32.const 3)))
+        (if (i32.eq (call $__char_at (local.get $str) (local.get $i)) (i32.const 45))
+          (then
+            (local.set $d (call $__date_digits2 (local.get $str) (i32.add (local.get $i) (i32.const 1))))
+            (local.set $i (i32.add (local.get $i) (i32.const 3)))))
+        (if (i32.or
+              (i32.gt_u (i32.sub (local.get $m) (i32.const 1)) (i32.const 11))
+              (i32.gt_u (i32.sub (local.get $d) (i32.const 1)) (i32.const 30)))
+          (then (return (f64.const nan))))))
+
     (local.set $c (call $__char_at (local.get $str) (local.get $i)))
-    (if (result i32)
-      (i32.and (i32.ge_s (local.get $c) (i32.const 48)) (i32.le_s (local.get $c) (i32.const 57)))
-      (then (i32.sub (local.get $c) (i32.const 48)))
-      (else (i32.const -1))))`
+    (if (i32.or (i32.eq (local.get $c) (i32.const 84)) (i32.eq (local.get $c) (i32.const 32)))
+      (then
+        (local.set $min (call $__date_hhmm (local.get $str) (i32.add (local.get $i) (i32.const 1))))
+        (local.set $i (i32.add (local.get $i) (i32.const 6)))
+        (if (i32.eq (call $__char_at (local.get $str) (local.get $i)) (i32.const 58))
+          (then
+            (local.set $c (call $__date_digits2 (local.get $str) (i32.add (local.get $i) (i32.const 1))))
+            (if (i32.gt_u (local.get $c) (i32.const 59)) (then (return (f64.const nan))))
+            (local.set $ms (i32.mul (local.get $c) (i32.const 1000)))
+            (local.set $i (i32.add (local.get $i) (i32.const 3)))
+            (if (i32.eq (call $__char_at (local.get $str) (local.get $i)) (i32.const 46))
+              (then
+                (local.set $unit (i32.const 1000))
+                (loop $fraction
+                  (local.set $i (i32.add (local.get $i) (i32.const 1)))
+                  (local.set $c (i32.sub (call $__char_at (local.get $str) (local.get $i)) (i32.const 48)))
+                  (if (i32.le_u (local.get $c) (i32.const 9))
+                    (then
+                      (local.set $unit (i32.div_u (local.get $unit) (i32.const 10)))
+                      (local.set $ms (i32.add (local.get $ms) (i32.mul (local.get $c) (local.get $unit))))
+                      (br $fraction))))
+                (if (i32.eq (local.get $unit) (i32.const 1000)) (then (return (f64.const nan))))))))
+        ;; 24:00 ends the day: no later time has the hour 24
+        (if (i32.or
+              (i32.lt_s (local.get $min) (i32.const 0))
+              (i32.gt_s (i32.add (i32.mul (local.get $min) (i32.const 60000)) (local.get $ms)) (i32.const ${MS_PER_DAY})))
+          (then (return (f64.const nan))))
 
-  ctx.core.stdlib['__date_parse_iso_date'] = `(func $__date_parse_iso_date (param $str i64) (result f64)
-    (local $y f64) (local $m f64) (local $d f64)
-    (local $d0 i32) (local $d1 i32) (local $d2 i32) (local $d3 i32)
-    (if (i32.lt_s (call $__str_length (local.get $str)) (i32.const 10))
-      (then (return (f64.const nan))))
-    (if (i32.ne (call $__char_at (local.get $str) (i32.const 4)) (i32.const 45))
-      (then (return (f64.const nan))))
-    (if (i32.ne (call $__char_at (local.get $str) (i32.const 7)) (i32.const 45))
-      (then (return (f64.const nan))))
+        (local.set $sign (call $__char_at (local.get $str) (local.get $i)))
+        (if (i32.eq (local.get $sign) (i32.const 90))
+          (then (local.set $i (i32.add (local.get $i) (i32.const 1)))))
+        (if (i32.or (i32.eq (local.get $sign) (i32.const 43)) (i32.eq (local.get $sign) (i32.const 45)))
+          (then
+            (local.set $off (call $__date_hhmm (local.get $str) (i32.add (local.get $i) (i32.const 1))))
+            (if (i32.gt_u (local.get $off) (i32.const 1439)) (then (return (f64.const nan))))
+            (if (i32.eq (local.get $sign) (i32.const 45))
+              (then (local.set $off (i32.sub (i32.const 0) (local.get $off)))))
+            (local.set $i (i32.add (local.get $i) (i32.const 6)))))))
 
-    (local.set $d0 (call $__date_digit (local.get $str) (i32.const 0)))
-    (local.set $d1 (call $__date_digit (local.get $str) (i32.const 1)))
-    (local.set $d2 (call $__date_digit (local.get $str) (i32.const 2)))
-    (local.set $d3 (call $__date_digit (local.get $str) (i32.const 3)))
-    (if (i32.or (i32.or (i32.lt_s (local.get $d0) (i32.const 0)) (i32.lt_s (local.get $d1) (i32.const 0)))
-        (i32.or (i32.lt_s (local.get $d2) (i32.const 0)) (i32.lt_s (local.get $d3) (i32.const 0))))
-      (then (return (f64.const nan))))
-    (local.set $y (f64.convert_i32_s
-      (i32.add
-        (i32.add (i32.mul (local.get $d0) (i32.const 1000)) (i32.mul (local.get $d1) (i32.const 100)))
-        (i32.add (i32.mul (local.get $d2) (i32.const 10)) (local.get $d3)))))
-
-    (local.set $d0 (call $__date_digit (local.get $str) (i32.const 5)))
-    (local.set $d1 (call $__date_digit (local.get $str) (i32.const 6)))
-    (if (i32.or (i32.lt_s (local.get $d0) (i32.const 0)) (i32.lt_s (local.get $d1) (i32.const 0)))
-      (then (return (f64.const nan))))
-    (local.set $m (f64.convert_i32_s (i32.add (i32.mul (local.get $d0) (i32.const 10)) (local.get $d1))))
-    (if (i32.or (f64.lt (local.get $m) (f64.const 1)) (f64.gt (local.get $m) (f64.const 12)))
-      (then (return (f64.const nan))))
-
-    (local.set $d0 (call $__date_digit (local.get $str) (i32.const 8)))
-    (local.set $d1 (call $__date_digit (local.get $str) (i32.const 9)))
-    (if (i32.or (i32.lt_s (local.get $d0) (i32.const 0)) (i32.lt_s (local.get $d1) (i32.const 0)))
-      (then (return (f64.const nan))))
-    (local.set $d (f64.convert_i32_s (i32.add (i32.mul (local.get $d0) (i32.const 10)) (local.get $d1))))
-    (if (i32.or (f64.lt (local.get $d) (f64.const 1)) (f64.gt (local.get $d) (f64.const 31)))
-      (then (return (f64.const nan))))
-
+    (if (i32.ne (local.get $i) (call $__str_length (local.get $str))) (then (return (f64.const nan))))
     (call $__date_time_clip
-      (f64.mul
-        (call $__date_make_day (local.get $y) (f64.sub (local.get $m) (f64.const 1)) (local.get $d))
-        (f64.const ${MS_PER_DAY}))))`
+      (f64.add
+        (f64.mul
+          (call $__date_make_day
+            (f64.convert_i32_s (local.get $y))
+            (f64.convert_i32_s (i32.sub (local.get $m) (i32.const 1)))
+            (f64.convert_i32_s (local.get $d)))
+          (f64.const ${MS_PER_DAY}))
+        (f64.convert_i32_s (i32.add
+          (i32.mul (i32.sub (local.get $min) (local.get $off)) (i32.const 60000))
+          (local.get $ms))))))`
 
   ctx.core.stdlib['__date_from_value'] = `(func $__date_from_value (param $v i64) (result f64)
     (local $f f64)
@@ -236,7 +300,7 @@ export default (ctx) => {
     (if (f64.eq (local.get $f) (local.get $f))
       (then (return (call $__date_time_clip (local.get $f)))))
     (if (i32.eq (call $__ptr_type (local.get $v)) (i32.const ${PTR.STRING}))
-      (then (return (call $__date_parse_iso_date (local.get $v)))))
+      (then (return (call $__date_parse_iso (local.get $v)))))
     (call $__date_time_clip (call $__to_num (local.get $v))))`
 
   // ── Time decomposition (ECMA-262 §21.4.1) ────────────────────────────────
