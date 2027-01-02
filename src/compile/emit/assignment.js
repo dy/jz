@@ -9,7 +9,7 @@ import { ctx, err, inc } from '../../ctx.js'
 import { constantStore } from '../../op-policy.js'
 import { isNullishLit, isReassigned } from '../../ast.js'
 import {
-  behind, boundValue, asF64, asI32, block64, isBoundName, isConst, isLit, isNullish, litVal, temp, throwTypeErrorIR, toStrI64, typed, writeVar,
+  behind, boundValue, asF64, asI32, block64, isBoundName, isConst, isLit, isNullish, litVal, temp, tempI32, throwTypeErrorIR, toStrI64, typed, writeVar,
 } from '../../ir.js'
 import { storedValue } from '../../bridge.js'
 import { hasAmbiguousBoolMerge, valTypeOf, boolTagged, isPresentNumber } from '../../kind.js'
@@ -222,8 +222,13 @@ export const assignmentOps = {
     try { ev = reserved ? numericConstruction(val, ctx.core.emit['[capacity'](name, val.slice(1), val)) : withInitializerScope(selfAccum ? name : null, wrapsOf(name, val), () => tagged && hasAmbiguousBoolMerge(val) ? emitIdentitySafe(val) : emit(val)) }
     finally { if (objectLiteral) ctx.schema.targetStack.pop() }
     ev = boundValue(ev, name)
-    ev = boolCarrier(name, val, ev)
-    return writeVar(name, ev, void_, val)
+    const kept = boolCarrier(name, val, ev)
+    if (void_ || kept === ev) return writeVar(name, kept, void_, val)
+    // An assignment yields its right side's value (13.15.2), not the form the binding keeps of a
+    // Boolean: `c = (b = xs[i])` where every read of `b` is a number's.
+    const type = ev.type === 'i32' ? 'i32' : 'f64', own = `$${type === 'i32' ? tempI32('own') : temp('own')}`
+    return typed(['block', ['result', type], ['local.set', own, ev],
+      writeVar(name, boolCarrier(name, val, typed(['local.get', own], type)), true, val), ['local.get', own]], type)
   },
 
   // Compound assignments: a member's through its reference, evaluated once; a binding's as the

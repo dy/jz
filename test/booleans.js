@@ -771,6 +771,15 @@ test('booleans: a copy of a copied function answers by the contract of its own',
     export const f = (u, v) => [0, h1(2), h2(0, u, u > v) | 0, v, 0].join(0)`, 5, 2.5],
 ], EVERY))
 
+// An assignment is the value assigned (ES2024 13.15.2), whatever its binding keeps of it: one every read of which is a
+// number's keeps a truth value as 0 or 1, null as 0 and undefined as NaN (emit/assignment.js).
+test('booleans: an assignment is the value assigned, not what its binding keeps of it', () => alike([
+  ['to a parameter, returned', 'const M = [0, true, -1]\nconst h = (b) => { return (b = M[b & 15]) }\nexport const f = (u) => "" + h(u)', 1],
+  ['to a local, into a constant', 'const M = [0, true, -1]\nexport const f = (u) => { let b = u; const c = (b = M[b & 15]); return "" + c }', 1],
+  ['null to a name of the module', 'let g; const h = () => { g = (0 != 0); return (g = null) }; export const f = () => String(h()) + (g | 0)'],
+  ['undefined to a name of the module', 'let g; const h = () => { g = (0 != 0); return (g = undefined) }; export const f = () => String(h()) + (g | 0)'],
+], EVERY))
+
 // A choice of a truth value and a number is the one it took (ES2024 13.13, 13.14), and only what reads a number converts
 // it: a text joined to it, a search for it (strict equality, 23.1.3.17), a call handed it, `Number.isInteger` (21.1.2.3) and
 // `new Array` (23.1.1.1) each tell `true` from 1.

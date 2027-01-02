@@ -449,6 +449,7 @@ const TESTS = [
   'name-writes-population',
   'outer-counters-population',
   'boolean-population',
+  'value-reads-population',
   'comma-population',
   'feature-tests-population',
   'operand-population',
