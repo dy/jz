@@ -530,14 +530,9 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
       // incoming invariant. Exact integer transfer constrains the old value too.
       return before?.int && after?.int ? meet(before, nrBinary('-', after, nrPoint(x[0] === '++' ? 1 : -1))) : before
     }
-    // Prefix updates yield the value after the mutation.
-    if (e.length === 2 && (op === '++' || op === '--') && typeof x === 'string') {
-      visit(e)
-      return env.get(x) ?? null
-    }
-    // An assignment expression yields the value just written. Load-CSE puts
-    // its first cached read here, including inside a dependent gather index.
-    if (op === '=' && e.length === 3 && typeof x === 'string') {
+    // A write of a name yields what it leaves there: `++i`, `p += 3`, and the `=` load-CSE puts its first cached
+    // read in, also inside a dependent gather index.
+    if (MUTATE_OPS.has(op) && typeof x === 'string') {
       visit(e)
       return env.get(x) ?? null
     }
@@ -607,13 +602,9 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     if (typeof e === 'string') return [e, 0]
     if (!Array.isArray(e)) return null
     const [op, x, y] = e
-    if (e.length === 2) {
-      if ((op === '++' || op === '--') && typeof x === 'string') return [x, 0]
-      return op === 'postfix' && Array.isArray(x) && x.length === 2 && (x[0] === '++' || x[0] === '--') && typeof x[1] === 'string' ? [x[1], x[0] === '--' ? 1 : -1] : null
-    }
-    if (e.length !== 3) return null
-    if ((op === '=' || op === '+=' || op === '-=') && typeof x === 'string') return [x, 0]
-    if (op !== '+' && op !== '-') return null
+    if (MUTATE_OPS.has(op) && typeof x === 'string') return [x, 0]
+    if (e.length === 2) return op === 'postfix' && Array.isArray(x) && x.length === 2 && (x[0] === '++' || x[0] === '--') && typeof x[1] === 'string' ? [x[1], x[0] === '--' ? 1 : -1] : null
+    if (e.length !== 3 || op !== '+' && op !== '-') return null
     const k = typeof x === 'string' ? constInt(y) : null, l = k == null && op === '+' && typeof y === 'string' ? constInt(x) : null
     return k != null ? [x, op === '+' ? k : -k] : l != null ? [y, l] : null
   }

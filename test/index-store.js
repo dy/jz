@@ -197,8 +197,10 @@ test('index store: a cursor the plan lands is an index only where its loop as wr
   }
   if (belowOpt(2)) return
   for (const optimize of levels(2, 3)) {
-    ok(/\$__arr_set_num\b/.test(wat(half, { optimize })), `a fractional step leaves a Number key at ${optimize}`)
-    ok(/\$__arr_set_num\b/.test(wat(tried, { optimize })), `a store under try leaves a Number key at ${optimize}`)
+    // (a helper called once stands by its name: where the cursor is a word, each round's count inside it, it is an index)
+    const named = { level: optimize, watr: { inlineOnce: false } }
+    ok(/\$__arr_set_num\b/.test(wat(half, { optimize: named })), `a fractional step leaves a Number key at ${optimize}`)
+    ok(/\$__arr_set_num\b/.test(wat(tried, { optimize: named })), `a store under try leaves a Number key at ${optimize}`)
   }
 })
 

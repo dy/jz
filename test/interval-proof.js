@@ -1136,11 +1136,15 @@ test('interval proof: named-guard WAT is raw at O0/O2/O3; sibling controls fail 
       ['f64 coordinates', F64_COORDS],
       ['disjunctive guard', OR_GUARD],
       ['overflowing index', OVERFLOW_INDEX],
-      ['wrapping affine guard', AFFINE_WRAP_GUARD],
     ]) {
       ok(hasCheckedTypedAccess(compile(src, { optimize, wat: true })),
         `O${level}: ${name} retains a checked typed access`)
     }
+    // (x stands below -2^31 + 5 where it held, so every index is below zero, no element of the array: checked, or
+    // no access at an index at all)
+    const wraps = compile(AFFINE_WRAP_GUARD, { optimize, wat: true })
+    ok(hasCheckedTypedAccess(wraps) || !/i32\.(?:load8_u|store8)\s*\(i32\.add/.test(funcWat(wraps, 'mark')),
+      `O${level}: wrapping affine guard leaves no unchecked typed access`)
   }
 })
 

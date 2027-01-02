@@ -128,10 +128,15 @@ test('a recursion that answers without the splice answers with it', () => {
   const deepest = (src, o) => {
     const { f } = jz(src, { optimize: { level: 'speed', recursionLoops: false, ...o } }).exports
     const reaches = (n) => { try { f(n); return true } catch (e) { if (e instanceof RangeError) return false; throw e } }
-    let lo = 1, hi = 1
-    while (hi < 1e7 && reaches(hi)) { lo = hi; hi *= 2 }
-    while (hi - lo > 64) { const mid = (lo + hi) >> 1; if (reaches(mid)) lo = mid; else hi = mid }
-    return lo
+    // (the engine compiles it again as it runs, each tier with frames of its own size: the deepest of three searches)
+    let most = 0
+    for (let k = 0; k < 3; k++) {
+      let lo = 1, hi = 1
+      while (hi < 1e7 && reaches(hi)) { lo = hi; hi *= 2 }
+      while (hi - lo > 64) { const mid = (lo + hi) >> 1; if (reaches(mid)) lo = mid; else hi = mid }
+      most = Math.max(most, lo)
+    }
+    return most
   }
   for (const [name, src] of Object.entries({
     'a call under an add': `const go = (n, k) => n === 0 ? k : 1 + go(n - 1, k ^ n)
