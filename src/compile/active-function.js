@@ -83,7 +83,7 @@ export function createActiveFunction({
 
     closureAux: null,
     directClosures,
-    zeroInitSeen: null,
+    declared: null,      // the names a declaration has been emitted for: a zero stored again is stored (emit/dispatch.js emitDecl)
     maybeNullish: null,
     firstRefs: null,     // each name's first reference in the body, once asked (ast.js firstRefs)
     numShadow: null,
@@ -177,7 +177,7 @@ export function isInactiveFunction(ctx) {
     frame.finallyStack === null && frame.pendingLabel === null && unallocated(frame.refinements) && !frame.boundsMotion &&
     frame.flowValBlocked === null && frame.repsFrozen === false && unallocated(frame.p1Predicted) &&
     emptyMap(frame.localValTypesOverlay) && frame.localTypedElemsOverlay === null && unallocated(frame.heldRegexes) && frame.externalFieldRefs === null && frame.stagedBindings === null &&
-    unallocated(frame.closureAux) && frame.directClosures === null && unallocated(frame.zeroInitSeen) &&
+    unallocated(frame.closureAux) && frame.directClosures === null && unallocated(frame.declared) &&
     unallocated(frame.maybeNullish) && frame.firstRefs === null && unallocated(frame.numShadow) && unallocated(frame.bigintLocals) &&
     frame.boxedResult === false && frame.bitsResult === false && frame.valResult === null &&
     frame.charDecomp === null && frame.unitNames === null && frame.stringDecls === null && frame.charDecompGlobals === false && frame.concatBufs === null &&

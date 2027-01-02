@@ -146,6 +146,7 @@
 - A function's last call of itself is a loop: `return f(m)`, and `return a + f(m)` where `+` adds 32- or 64-bit integers (so do their product, `&`, `|` and `^`), or floats under `relaxedFloat`: counting a word's bits so runs in 0.40 of its time on a Xeon 8573C, and no depth of it overflows the stack.
 - A recursion that adds its own float answers in a loop, `s += f(m, x)`, gives JavaScript's bits at the default level: its levels' terms were added into one sum, and 445 answers of 1,240 differed for one such function.
 - A local a vectorized loop last set, read past a `break` out of its block (`L: { if (c) { for (…) { y = a[i] * 2; b[i] = y } break L } y = 5 } return y`), over integer arrays: `y` was what it held before the loop.
+- A name a short loop declares holds what its own round gives it: `for (let i = 0; i < 4; i++) { const c = i - 1; s += c + ',' }` read `-1,-1,1,2,` at the default level, a round's zero lost where the round before it had declared another value.
 - An element read behind a `break` of its label is read again past it: `L: { if (c) break L; s = xs[i] } y = xs[i]` gave 0 for `y` where the block was left.
 - An index that writes a name writes it where the element was just stored: `xs[i] = c; y = xs[(k = i)]` left `k` as it was.
 - A loop that tests something on the way to a read past the array's end tests it still: `while (m > 5 && q < 2) { r += T[j] ?? -1; q++ }` ran its rounds for every `m` once `T[j]` was a miss.

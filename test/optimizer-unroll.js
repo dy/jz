@@ -640,6 +640,24 @@ test('unroll: flattened bodies re-init their accumulators (zero-init elided only
     is(run(mm(N), { optimize: 'speed' }).main(), run(mm(N), { optimize: false }).main(), `matmul N=${N} bit-exact`)
 })
 
+test('unroll: a round declares its zero over what the round before it declared', () => {
+  // (no zero of the name had been left out before it, so the store was: `-1,-1,1,2,`)
+  const rounds = (body, ahead = '', head = 'let i = 0; i < 4; i++') => `const P = [1, 0.5, -3, 0]
+    export let f = (k) => { let s = ''; ${ahead} for (${head}) { ${body} } return s }`
+  for (const [name, src] of [
+    ['a const', rounds("const c = i - 1; s += c + ','")],
+    ['a product', rounds("const c = i * 4; s += c + ','", '', 'let i = -1; i <= 1; i++')],
+    ['one that falls', rounds("const c = 2 - i; s += c + ','")],
+    ['a let given more later', rounds("let c = i - 1; if (k > i) c += k; s += c + ','")],
+    ['a name from outside given anew', rounds("c = i - 1; if (P[c & 3]) s += c + ','; else s += k + ','", 'let c = 5;')],
+    ['given anew within a test', rounds("if ((c = i - 1, P[c & 3])) s += c + ','; else s += k + ','", 'let c = 5;')],
+    ['a parameter given anew', rounds("k = i - 1; if (P[k & 3]) s += k + ','; else s += q + ','", 'const q = k;')],
+    ['two in a try', rounds("try { const c = i - 1; s += c + ',' } finally { const d = 1 - i; s += d + ';' }")],
+    ['a loop after another', rounds("const c = i - 1; s += c + ','", "for (let i = 0; i < 3; i++) { const c = i - 2; s += c + ';' }")],
+    ['the counter of a while', rounds("const c = i - 1; s += c + ','; i++", 'let i = 0;', '; i < 3;')],
+  ]) for (const optimize of levels(0, 2, true, 'size', 3)) is(run(src, { optimize }).f(3), oracle(src).f(3), `${name} at ${optimize}`)
+})
+
 test('small strided outer control loop specializes nested typed kernels', () => {
   const src = `const pass=(a,out)=>{for(let shift=0;shift<32;shift+=8){for(let i=0;i<16;i++)out[i]=(a[i]>>>shift)&255}}
     export let f=()=>{const a=new Uint32Array(16),out=new Uint32Array(16);a[0]=0x12345678;pass(a,out);return out[0]}`

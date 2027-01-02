@@ -1161,18 +1161,19 @@ export function emitDecl(...inits) {
         : valTypeOf(init) === VAL.BOOL ? unboxBoolIR(init, val)
         : Array.isArray(init) && I32_INDEX_OP[init[0]] ? (repOf(name)?.provedWord ? provedWord(init) : tryI32Index(init) ?? toI32(val)) : toI32(val)
     }
-    // `let x = 0` at function scope is normally elided — WASM zero-inits locals. But loop
-    // unrolling flattens iteration bodies into one scope, so the 2nd+ `let x = 0` are
-    // genuine RE-inits between iterations (e.g. a nested reduce's accumulator). Elide only
-    // the FIRST per name; emit the rest as resets. (Names are preserved — no renaming.)
     if (localType === 'f64' && numericStorage(name)) {
       coerced = toNumF64(init, val)
       // The binding stores the normalized Number, not the initializer's absence.
       ctx.func.localValTypesOverlay?.set(name, NUMBER)
     }
+    // A local is zero at entry: `let x = 0` stores nothing where its name is declared the first time.
+    // A later time is a copy of the statement (an unrolled loop's rounds stand in one scope, their names
+    // kept), over what the copy before it declared, a zero or not: `const c = i - 1` is -1, then 0.
     // A split binding can reuse the slot of the previous one (optimize/split-slots.js), which may not be zero.
-    const zeroInit = isLit(coerced) && coerced[1] === 0 && !Object.is(coerced[1], -0) && !ctx.func.stack.length && !SPLIT_BINDING.test(name)
-    if (!zeroInit || ctx.func.zeroInitSeen?.has(name)) {
+    const declared = ctx.func.declared ??= new Set()
+    const zeroAtEntry = isLit(coerced) && coerced[1] === 0 && !Object.is(coerced[1], -0) && !declared.has(name) && !ctx.func.stack.length && !SPLIT_BINDING.test(name)
+    declared.add(name)
+    if (!zeroAtEntry) {
       result.push(['local.set', `$${name}`, coerced])
       // A string never written again decodes here, once, where a read of its units asks
       // (abi/string.js charCodeAt): the place is left, and filled when the body is emitted
@@ -1190,7 +1191,7 @@ export function emitDecl(...inits) {
       // Record the def node (by reference, not a copy) so stripCanon's single-use
       // hoist-temp lookup (see isHoistTemp above) can mutate it in place later.
       if (localType === 'f64' && isHoistTemp(name)) (ctx.func.hoistTempDefs ??= new Map()).set(name, coerced)
-    } else (ctx.func.zeroInitSeen ??= new Set()).add(name)
+    }
   }
   return result.length === 0 ? null : result.length === 1 ? result[0] : result
 }
