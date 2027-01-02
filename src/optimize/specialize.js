@@ -1142,7 +1142,7 @@ export function specializeLoops(fn, left = null) {
     budget.room -= grown
     r.admitted = true
     // (`bare`: a copy built for its head tests alone)
-    return { r, whole, fast, fastLoop, entry: entryBlock, guards: guardList, words, heads, bare: !guards && !assumed.length, byMark, untested, exacts, exacted, twin, own: new Set(own.values()), reads: weight, decls, size: grown, alone: marked > 0 && ways === marked }
+    return { r, whole, fast, fastLoop, entry: entryBlock, guards: guardList, words, heads, bare: !guards && !assumed.length, byMark, untested, exacts, exacted, twin, own: named, reads: weight, decls, size: grown, alone: marked > 0 && ways === marked }
   }
 
   // One level of loops at a time: the loops no loop contains, then the loops
@@ -1303,7 +1303,8 @@ export function specializeLoops(fn, left = null) {
         // (a copy built for its head tests, none of which stayed, is the loop as written)
         if (b.bare && !b.heads.some(h => !h.inner && h.list.includes(h.node))) { undo(b); continue }
         let gain = b.reads
-        for (const name of b.own) if (plan.N.has(name)) gain += Math.max(0, plan.score(name))
+        // (an integer the loop as written keeps in the same register is none the copy brings)
+        for (const [name, of] of b.own) if (plan.N.has(name) && plan.N.get(name) !== plan0.N.get(of)) gain += Math.max(0, plan.score(name))
         // (an assumed integer the loop writes an integer's conversion to, in an integer register: the conversions
         // stood on the path one round hands the next, where each round waits for them, whatever their count. A
         // counter stepped as a float waits for its sum alone, and is weighed by its uses.)

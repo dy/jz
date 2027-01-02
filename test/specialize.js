@@ -60,11 +60,15 @@ test('specialize: impossible byte extents do not hide reachable nested loops', (
 })
 
 test('specialize: nested copies restore all live values on outward branches', () => {
+  // (each copy is earned: the outer one's by the counter and its bound, which enters as any number, the inner one's by its read)
   const condition = `(f64.gt (local.tee $p (f64.convert_i32_s
     (i32.rem_s (i32.trunc_sat_f64_s (f64.add (local.get $p) (f64.const 3)))
       (i32.const 7)))) (local.get $x))`
+  const read = `(if (result f64) (i32.lt_u (i32.trunc_sat_f64_s (local.get $i)) (i32.const 4))
+    (then (f64.load (i32.shl (i32.trunc_sat_f64_s (local.get $i)) (i32.const 3)))) (else (f64.const nan:0x7FF8000200000000)))`
   for (const jump of [`(br_if $out ${condition})`, `(if ${condition} (then (br $out)))`]) {
     const ast = parseWat(`(module
+      (memory 1) (data (i32.const 0) "\\00\\00\\00\\00\\00\\00\\f0\\3f\\00\\00\\00\\00\\00\\00\\00\\40")
       (func $f (export "f") (param $x f64) (param $n f64) (result f64)
         (local $k i32) (local $i f64) (local $s f64) (local $p f64)
         (local.set $s (local.get $x))
@@ -76,7 +80,7 @@ test('specialize: nested copies restore all live values on outward branches', ()
             (br_if $stop (i32.eqz (f64.lt (local.get $i) (local.get $n))))
             (br_if $out (f64.lt (local.get $x) (f64.const 0)))
             ${jump}
-            (local.set $s (f64.add (local.get $s) (local.get $p)))
+            (local.set $s (f64.add (local.get $s) (f64.add (local.get $p) ${read})))
             (local.set $i (f64.add (local.get $i) (f64.const 1)))
             (br $inner)))
           (local.set $k (i32.add (local.get $k) (i32.const 1)))
@@ -644,14 +648,14 @@ test('specialize: a read handed to a local through a block or an arm leaves wher
 // loop as written alone: the copy leaves where the extents fail.
 test('specialize: extents that fail inside a copy', () => {
   const src = `export function f(n, len) {
-  const a = new Float64Array(len), idx = new Int32Array(8), seen = new Int32Array(8)
+  const a = new Float64Array(len), idx = new Int32Array(8), seen = new Int32Array(8), w = []
   for (let i = 0; i < len; i++) a[i] = i + 0.5
-  for (let i = 0; i < 8; i++) idx[i] = (i * 3) % 8
+  for (let i = 0; i < 8; i++) { idx[i] = (i * 3) % 8; w.push(i * 0.25) }
   let s = 0
   for (let r = 0; r < n; r++) {
     const m = idx[r & 7] + r
     seen[r & 7] += 1
-    let t = 0
+    let t = w[m % 8] + w[r % 5] * w[(r * 3) % 8] - w[(r + m) % 7]
     for (let j = 0; j < m; j++) t += a[j] === undefined ? 100 : a[j]
     const x = a[idx[r & 7] * 3], y = a[seen[(r + 1) & 7] + m]
     s = s * 1.01 + t + (x === undefined ? 7 : x) + (y === undefined ? 9 : y)
@@ -691,6 +695,37 @@ export function f(n) {
   const built = jzWat(src)
   shapes(built, w => ok(copies(w) === 0, 'the loops have their one form'))
   for (const n of [0, 1, 2, 3, 4, 8, 64, 100]) agree(built, 'f', [n])
+})
+
+// A copy is worth what it holds past the loop as written: integers the plan carries in integer
+// registers there too are no gain of the copy's, and one that tests nothing is that loop over again.
+test('specialize: integers the loop as written holds buy no copy', () => {
+  const make = (bound) => parseWat(`(module
+    (func $f (export "f") (param $x f64) (param $m i32) (param $n f64) (result f64)
+      (local $i f64) (local $s f64) (local $p f64) (local $k i32)
+      (local.set $p (f64.const 7))
+      (block $end (loop $outer
+        (br_if $end (i32.ge_s (local.get $k) (i32.const 3)))
+        (local.set $i (f64.const 0))
+        (block $stop (loop $inner
+          (br_if $stop (i32.eqz (f64.lt (local.get $i) ${bound})))
+          (local.set $p (f64.convert_i32_s (i32.rem_s (i32.trunc_sat_f64_s (f64.add (local.get $p) (f64.const 3))) (i32.const 7))))
+          (local.set $s (f64.add (local.get $s) (f64.mul (local.get $x) (f64.convert_i32_s (i32.trunc_sat_f64_s (local.get $p))))))
+          (local.set $i (f64.add (local.get $i) (f64.const 1)))
+          (br $inner)))
+        (local.set $k (i32.add (local.get $k) (i32.const 1)))
+        (br $outer)))
+      (local.get $s)))`)
+  const made = (bound) => {
+    const ast = make(bound), fn = ast.find(n => n[0] === 'func'), at = (m) => new WebAssembly.Instance(new WebAssembly.Module(encodeWat(m))).exports.f
+    const before = at(ast), assumptions = specializeLoops(fn), copied = /\.f\d+/.test(JSON.stringify(fn))
+    narrowInts(fn, assumptions)
+    const after = at(ast)
+    for (const [x, m] of [[1.5, 9], [-0.25, 0], [NaN, 3], [3, 20]]) ok(Object.is(after(x, m, m + 0.5), before(x, m, m + 0.5)), `${bound}: ${x}, ${m}`)
+    return copied
+  }
+  is(made('(f64.convert_i32_s (local.get $m))'), false, 'each integer of the loop is one as written')
+  is(made('(local.get $n)'), true, 'a bound of any kind is an integer in a copy alone')
 })
 
 // A word the loop carries (a generator's state, a hash, a checksum) is one from its
