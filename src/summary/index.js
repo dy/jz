@@ -6527,6 +6527,7 @@ function solveSummary(ast, { inits = [], openMembers = null, superReads = null, 
   }
   const lengthStores = new WeakMap()   // body → the stores that may write a length: receiver, computed key (a syntactic fact)
   const lengthStoresOf = (body) => {
+    if (!Array.isArray(body)) return []   // (a loop a splice left nothing in)
     let found = lengthStores.get(body)
     if (found) return found
     found = []

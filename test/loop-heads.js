@@ -149,6 +149,14 @@ test('loop heads: a name given a value past the loop stays declared where the he
   ]))
 })
 
+test('loop heads: a loop that was left no body measures its list', () => check([
+  // (a call whose every effect is a store nobody reads, spliced: the body was a key it could not be)
+  ['a list that is none', `let g; const h = (q) => { let z = 0; for (let i = 0; i < g.length; i++) { q = z } }
+    export let f = (m) => { try { h(m === 5) } catch (e) { return 'none' } return 'all' }`, [5]],
+  ['one given later', `let g; const set = (v) => { g = v }, h = (q) => { let z = 0; for (let i = 0; i < g.length; i++) { q = z } }
+    export let f = (m) => { if (m > 2) set([m, 1]); try { h(m === 5) } catch (e) { return 'none' } return 'all' + g.length }`, [1], [5]],
+]))
+
 test('loop heads: a count a loop steps beside its counter starts at what it was given', () => {
   const given = [[4, '5'], [0, '5'], [3, null], [0, null], [4, true], [4], [4, 0.1], [4, -3.5], [4, 9007199254740991], [3, 4294967296.75], [0, 0.5], [2, 7]]
   check([
