@@ -190,6 +190,6 @@ it's build output that `pages.yml` rebuilds from source at deploy
 ## Semantics check
 
 Valid jz is valid JS — run the same source under Node and diff results to catch
-miscompiles, minding the [documented divergences](README.md#faq) (f64 numbers,
+miscompiles, minding the [documented divergences](docs/reference.md#differences-from-javascript) (f64 numbers,
 no GC, etc.). `--wat` (or `compile(src, { wat: true })`) shows emitted WAT;
 grep `v128` to confirm vectorization, `__dyn_get`/`__ext_call` for dynamic fallbacks.

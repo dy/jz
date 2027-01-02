@@ -110,7 +110,7 @@ the three.js cases, whose rotations go through `Math.sin`, `cos` and `acos`
 
 Floats are compared like against like. The `jz` lane is `optimize: 'speed'`, whose
 `relaxedFloat` lets a reduction add in lanes and accumulators, in another order than
-the loop's (README, "Float results at 'speed'"). The rivals keep the source's float
+the loop's ([reference](../docs/reference.md#differences-from-javascript), "Float results at 'speed'"). The rivals keep the source's float
 order: clang with no fast-math and `-ffp-contract=off` (nish's link script passes it
 to every unit of its own, and Blood's compiler to clang), rustc, zig, asc and FTLC with no float relaxation. So two lanes stand beside them: `jz-exact`, the same speed build
 with `relaxedFloat: false`, at JavaScript's float results, and `c-wasm-fast`, the C
@@ -1996,7 +1996,7 @@ whose inner loop no case here had:
 (Ian Osgood, modified by Isaac Gouy; revised BSD), as the Game wrote it: every matrix
 entry is a call computing `1 / ((i + j)(i + j + 1) / 2 + i + 1)` in the inner loop,
 summed against a `Float64Array`. Its sums are of fractions, and JZ at the speed tier
-adds them in another order (README, "Float results at 'speed'"), which moves their last
+adds them in another order ([reference](../docs/reference.md#differences-from-javascript), "Float results at 'speed'"), which moves their last
 bits, so the checksum hashes each run's norm and every value of `u` at single
 precision (`checksumF64Near`). As a check of the transcription, n = 100 gives
 1.274219991, the Game's output for that size. `treesum` is nish's program written as

@@ -80,13 +80,13 @@ Design lives beside the code. A file's header comment states what the file owns,
 A comment citing a `.work/` path or `PLAN.md` that the tree no longer holds refers to Git
 history: the notes retired on 2026-09-08 read as `git show 66e72c46:<path>`, PLAN.md and the
 notes retired with it as `git show c41d43f10:<path>`. The owner's product notes stay in
-`.work/` (todo, marketing, strategy, ecosystem, audiojs); this file and the README hold the rest.
+`.work/` (todo, marketing, strategy, ecosystem, audiojs); this file, the README and [docs/reference.md](docs/reference.md) hold the rest.
 
 ## Principles
 
 - **Don't contort compiler source for microbenchmarks.** Readability wins in `src/`; optimize compiler time and retained memory only from measured, general evidence. Output speed and size remain the primary product budgets.
 - **JZ source is JavaScript source.** Supported programs must parse and run as standard JavaScript. Parser acceptance of an ECMAScript early-error-invalid program is a bug/temporary hole, never a language extension or compatibility promise.
-- **A finite speed dialect, not an open-ended escape hatch.** Compiled output follows the semantics explicitly listed under [“What differs from JS?”](README.md#what-differs-from-js): wide bitwise operands, BigInts of 64 bits where the source shows none larger, constant rounding and the other enumerated cases. Outside that list, preserve JavaScript answers, exceptions, evaluation order, and effects or reject. “A native compiler could do it” is not sufficient authority for a new divergence: update the public contract and add cross-tier exact tests before landing one. Never trade away a meaningful result's f64 accuracy (no mantissa trimming or arbitrary precision loss).
+- **A finite speed dialect, not an open-ended escape hatch.** Compiled output follows the semantics explicitly listed under [“Differences from JavaScript”](docs/reference.md#differences-from-javascript): wide bitwise operands, BigInts of 64 bits where the source shows none larger, constant rounding and the other enumerated cases. Outside that list, preserve JavaScript answers, exceptions, evaluation order, and effects or reject. “A native compiler could do it” is not sufficient authority for a new divergence: update the public contract and add cross-tier exact tests before landing one. Never trade away a meaningful result's f64 accuracy (no mantissa trimming or arbitrary precision loss).
 - **Minimal surface.** Every feature must justify its weight. If it can be a library, it should be.
 - **No external runtime and no GC.** Needed JZ runtime operations are linked into the module; unused operations are omitted.
 
@@ -291,7 +291,7 @@ Advisories reach the `warnings` callback, one per site (the source offset when t
 
 ### Semantics contract
 
-Outside the dialect differences the README lists, accepted programs must preserve JavaScript values, exceptions, operand order and effects at every optimization level. Unsupported representations must reject. An unlisted silent wrong value or an accepted invalid-parse case blocks release. Early-error validation runs before lowering in both the JS and Wasm compiler; `test/test262-neg-accepts.json` gates the accepted-invalid ledger; an early error throws SyntaxError. Error classes are stable within a major; message text may change. A value a call throws reaches the host as JavaScript throws it: a value of the program as itself, its Error as the host's Error of its class (`jz:errcls`) with its message, a name it set and its other own properties, an error the runtime raises (err-codes.js, its code private) as the class and message its site models.
+Outside the [differences the reference lists](docs/reference.md#differences-from-javascript), accepted programs must preserve JavaScript values, exceptions, operand order and effects at every optimization level. Unsupported representations must reject. An unlisted silent wrong value or an accepted invalid-parse case blocks release. Early-error validation runs before lowering in both the JS and Wasm compiler; `test/test262-neg-accepts.json` gates the accepted-invalid ledger; an early error throws SyntaxError. Error classes are stable within a major; message text may change. A value a call throws reaches the host as JavaScript throws it: a value of the program as itself, its Error as the host's Error of its class (`jz:errcls`) with its message, a name it set and its other own properties, an error the runtime raises (err-codes.js, its code private) as the class and message its site models.
 
 ### Host memory contract
 
