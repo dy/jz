@@ -38,9 +38,8 @@ import { ctx } from '../../ctx.js'
 import { walkAst, some, MUTATE_OPS } from '../../ast.js'
 import { frameNode } from '../../function.js'
 import { K, tagOf, core } from '../../summary/index.js'
-import { normalizeLoop, rewriteBlocks, closureMutatedVars, loopHazards } from '../loop-model.js'
-import { invalidateBodies } from '../analyze.js'
-import { invalidateProgramFactsCache } from '../program-facts.js'
+import { closureCensus, normalizeLoop, loopHazards } from '../loop-model.js'
+import { CLOSURES, ONE, versionLoops } from './versions.js'
 import { NUMBER_OPERATORS, opsBut, pureMath, runsImplicitly } from '../../evaluation-effects.js'
 
 const isArr = Array.isArray
@@ -76,96 +75,83 @@ const stirs = (view, n) => RUNS.has(n[0]) || n[0] === '()' && n.length === 3 && 
 // (a declaration's own count of operators: a name or a literal alone saves nothing moved)
 export const ops = (n) => !isArr(n) || n[0] == null ? 0 : 1 + n.slice(1).reduce((k, c) => k + ops(c), 0)
 
+/** What a function, closures included, says of its names: how often each is declared and written, its place and each
+ *  loop's in the walk's order (a parameter's before all), and the names a closure assigns, a closure's loop seeing
+ *  those of the others. */
+const censusOf = (func) => {
+  const declared = new Map(), writes = new Map(), inits = new Set(), places = new Map(), firstAt = new Map()
+  let order = 0
+  walkAst(func.body, { enter: n => {
+    order++
+    if (LOOPS.has(n[0])) places.set(n, order)
+    if (n[0] === 'let' || n[0] === 'const') for (let i = 1; i < n.length; i++) {
+      const d = n[i], name = typeof d === 'string' ? d : isArr(d) && d[0] === '=' && typeof d[1] === 'string' ? d[1] : null
+      if (name) { declared.set(name, (declared.get(name) || 0) + 1); if (!firstAt.has(name)) firstAt.set(name, order) }
+      if (isArr(d) && d[0] === '=') inits.add(d)
+    }
+    if (MUTATE_OPS.has(n[0]) && typeof n[1] === 'string' && !inits.has(n)) writes.set(n[1], (writes.get(n[1]) || 0) + 1)
+  } })
+  for (const p of func.sig?.params ?? []) { declared.set(p.name, (declared.get(p.name) || 0) + 1); firstAt.set(p.name, 0) }
+  return { declared, writes, places, firstAt, assigned: closureCensus(frameNode(func)).assigned }
+}
+
+/** The loop with its invariant declarations ahead of it (plan/versions.js). */
+const hoist = (stmt, { view }, census) => {
+  const L = view && normalizeLoop(stmt)
+  if (!L) return null
+  const { declared, writes, places, firstAt, assigned: cm } = census(), place = places.get(stmt) ?? 0
+  // a name no call can change, with a value ahead of the loop
+  const steady = (y) => firstAt.has(y) ? firstAt.get(y) < place : ctx.scope.consts?.has(y) === true
+  const number = (e) => { const k = view.kindOfExpr(e); return k != null && tagOf(core(k)) === K.NUMBER }
+  // (a loop no element changes under, asked once)
+  let still = null
+  const stillLoop = () => still ??= !some(stmt, n => stirs(view, n))
+  const hz = loopHazards(cm, [';', L.body, L.cond ?? [null, 0], ...(L.step ? [L.step] : []), ...(L.init ? [L.init] : [])])
+  const moved = [], hoisted = new Set()
+  // `list` a statement list of the loop's body: its declarations that move, in order
+  const visit = (list) => {
+    if (!isArr(list) || list[0] !== ';') return
+    const moves = (d, k, held) => {
+      if (!isArr(d) || d[0] !== '=' || typeof d[1] !== 'string') return false
+      const x = d[1], e = d[2], reads = new Set(), names = pureNames(e, new Set(), reads)
+      const fixed = (y) => !hz.mutated(y) && !declaredIn(stmt, y) && steady(y)
+      return !!names && (ops(e) >= 2 || reads.size > 0) && declared.get(x) === 1 && !writes.has(x) && !cm.has(x) &&
+        [...names].every(y => (held.has(y) || fixed(y)) && number(y)) &&
+        (!reads.size || stillLoop() && [...reads].every(r => fixed(r[1]) && number(r))) && !readBefore(list, k, x)
+    }
+    for (let k = 1; k < list.length; k++) {
+      const s = list[k]
+      if (!isArr(s)) continue
+      if (LOOPS.has(s[0]) || s[0] === '=>') continue
+      // (a list a splice left as a statement of this one)
+      if (s[0] === ';') { visit(s); continue }
+      if (s[0] === 'const' || s[0] === 'let') {
+        // (a declaration of several names is one of each where one of them moves)
+        if (s.length > 2) {
+          const held = new Set(hoisted)
+          if (s.slice(1).some(d => { const m = moves(d, k, held); if (m) held.add(d[1]); return m })) { list.splice(k, 1, ...s.slice(1).map(d => [s[0], d])); k--; continue }
+        } else if (moves(s[1], k, hoisted)) { moved.push(s); hoisted.add(s[1][1]); list[k] = null; continue }
+      }
+      // the arms and blocks of the pass, not a closure's or a nested loop's
+      walkAst(s, { enter: n => {
+        if (n === s) return
+        if (n[0] === '=>' || LOOPS.has(n[0])) return false
+        if (n[0] === ';') { visit(n); return false }
+      } })
+    }
+  }
+  visit(isArr(L.body) && L.body[0] === '{}' ? L.body[1] : L.body)
+  if (!moved.length) return null
+  prune(stmt)
+  return { stmts: [...moved, stmt] }
+}
+
 /** Move the invariant declarations of every loop of every function before it. */
 export function hoistLoopInvariants() {
   if (ctx.transform.optimize?.loopInvariants === false) return false
-  let changed = false
-  for (const func of ctx.funcs.list) {
-    if (func.raw || !func.body) continue
-    const view = ctx.summary?.at(func.sig)
-    if (!view) continue
-    // every declaration and write of each name in the function, closures included
-    const declared = new Map(), writes = new Map(), inits = new Set()
-    // the walk's order: a loop's place, and each name's declaration's (a parameter's before all)
-    const at = new Map(), firstAt = new Map()
-    let order = 0
-    walkAst(func.body, { enter: n => {
-      order++
-      if (LOOPS.has(n[0])) at.set(n, order)
-      if (n[0] === 'let' || n[0] === 'const') for (let i = 1; i < n.length; i++) {
-        const d = n[i], name = typeof d === 'string' ? d : isArr(d) && d[0] === '=' && typeof d[1] === 'string' ? d[1] : null
-        if (name) { declared.set(name, (declared.get(name) || 0) + 1); if (!firstAt.has(name)) firstAt.set(name, order) }
-        if (isArr(d) && d[0] === '=') inits.add(d)
-      }
-      if (MUTATE_OPS.has(n[0]) && typeof n[1] === 'string' && !inits.has(n)) writes.set(n[1], (writes.get(n[1]) || 0) + 1)
-    } })
-    for (const p of func.sig?.params ?? []) { declared.set(p.name, (declared.get(p.name) || 0) + 1); firstAt.set(p.name, 0) }
-    // a name no call can change, with a value ahead of the loop at `place`
-    const steady = (y, place) => firstAt.has(y) ? firstAt.get(y) < place : ctx.scope.consts?.has(y) === true
-    const cm = closureMutatedVars(frameNode(func))
-    const number = (e) => { const k = view.kindOfExpr(e); return k != null && tagOf(core(k)) === K.NUMBER }
-    // (a loop no element changes under, asked once a loop)
-    const still = new Map()
-    const stillLoop = (stmt) => { if (!still.has(stmt)) still.set(stmt, !some(stmt, n => stirs(view, n))); return still.get(stmt) }
-    // (`was`: the loop as it stood ahead of the pass, its place the one it had)
-    const tryLoop = (stmt, was) => {
-      const L = normalizeLoop(stmt)
-      if (!L || stmt.cold) return null
-      const place = at.get(was) ?? 0
-      const hz = loopHazards(cm, [';', L.body, L.cond ?? [null, 0], ...(L.step ? [L.step] : []), ...(L.init ? [L.init] : [])])
-      const moved = []
-      const hoisted = new Set()
-      // `list` a statement list of the loop's body: its declarations that move, in order
-      const visit = (list) => {
-        if (!isArr(list) || list[0] !== ';') return
-        const moves = (d, k, held) => {
-          if (!isArr(d) || d[0] !== '=' || typeof d[1] !== 'string') return false
-          const x = d[1], e = d[2], reads = new Set(), names = pureNames(e, new Set(), reads)
-          const fixed = (y) => !hz.mutated(y) && !declaredIn(stmt, y) && steady(y, place)
-          return !!names && (ops(e) >= 2 || reads.size > 0) && declared.get(x) === 1 && !writes.has(x) && !cm.has(x) &&
-            [...names].every(y => (held.has(y) || fixed(y)) && number(y)) &&
-            (!reads.size || stillLoop(stmt) && [...reads].every(r => fixed(r[1]) && number(r))) && !readBefore(list, k, x)
-        }
-        for (let k = 1; k < list.length; k++) {
-          const s = list[k]
-          if (!isArr(s)) continue
-          if (LOOPS.has(s[0]) || s[0] === '=>') continue
-          // (a list a splice left as a statement of this one)
-          if (s[0] === ';') { visit(s); continue }
-          if (s[0] === 'const' || s[0] === 'let') {
-            // (a declaration of several names is one of each where one of them moves)
-            if (s.length > 2) {
-              const held = new Set(hoisted)
-              if (s.slice(1).some(d => { const m = moves(d, k, held); if (m) held.add(d[1]); return m })) { list.splice(k, 1, ...s.slice(1).map(d => [s[0], d])); k--; continue }
-            } else if (moves(s[1], k, hoisted)) { moved.push(s); hoisted.add(s[1][1]); list[k] = null; continue }
-          }
-          // the arms and blocks of the pass, not a closure's or a nested loop's
-          walkAst(s, { enter: n => {
-            if (n === s) return
-            if (n[0] === '=>' || LOOPS.has(n[0])) return false
-            if (n[0] === ';') { visit(n); return false }
-          } })
-        }
-      }
-      const body = isArr(L.body) && L.body[0] === '{}' ? L.body[1] : L.body
-      visit(body)
-      if (!moved.length) return null
-      count += moved.length
-      prune(stmt)
-      return [...moved, stmt]
-    }
-    count = 0
-    const body = rewriteBlocks(func.body, tryLoop)
-    if (!count) continue
-    invalidateProgramFactsCache(func.body)
-    invalidateBodies([func.body])
-    func.body = body
-    changed = true
-  }
-  return changed
+  let last = null, census = null
+  return versionLoops((loop, at) => hoist(loop, at, () => { if (last !== at.func) { last = at.func; census = censusOf(at.func) } return census }), Infinity, CLOSURES | ONE)
 }
-// the declarations moved in the function under way
-let count = 0
 // (a name declared in the loop is a value of one pass)
 const declaredIn = (body, y) => {
   let found = false

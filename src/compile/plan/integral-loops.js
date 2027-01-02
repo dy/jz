@@ -230,13 +230,11 @@
 import { ctx, getFactStore } from '../../ctx.js'
 import { frameNode } from '../../function.js'
 import { includeModule } from '../../autoload.js'
-import { T, I32_MIN, I32_MAX, MUTATE_OPS, FLIPPED, NEGATED, TRY, TYPEOF, REFS_THROUGH_ARROWS, numberGuard, some, walkAst, cloneNode, extractParams, collectParamName, collectAssignedNames, isReassigned, callArgs, refsName, nodeKey, nodeEqual, callNode, alwaysLeaves, isArgList } from '../../ast.js'
+import { T, I32_MIN, I32_MAX, MUTATE_OPS, FLIPPED, NEGATED, TRY, TYPEOF, REFS_THROUGH_ARROWS, numberGuard, some, walkAst, cloneNode, collectAssignedNames, isReassigned, callArgs, refsName, nodeKey, nodeEqual, callNode, alwaysLeaves, isArgList } from '../../ast.js'
 import { freshId } from '../../ir.js'
 import { cloneWithSubst } from '../../type.js'
-import { collectBindings, nodeSize } from './common.js'
-import { SOURCE_FULL, kernelLoop } from '../../growth.js'
-import { occursOutside } from './counted-loops.js'
-import { closureCensus } from '../loop-model.js'
+import { collectBindings, nodeSize, occursOutside } from './common.js'
+import { CLOSURES, UNTRIED, coldLoops, versionLoops } from './versions.js'
 import { isExported } from '../func-exports.js'
 import { constIntExpr, counterInit, forCounterRange, intExprRange, int32, nameShift, numsAt } from '../../static.js'
 import { isExactDivision, markExactDivisions, scanIntervalIdx } from '../../type/interval-proof.js'
@@ -249,8 +247,6 @@ import { maxAdvanceBudget, minAdvanceBudget, maxMovementBudget } from '../../typ
 import { runsImplicitly, runsCode, pureMath } from '../../evaluation-effects.js'
 import { K, core, hasTag, tagOf, NUMBER } from '../../summary/kind.js'
 import { viewThrough } from '../../summary/query.js'
-import { invalidateBodies } from '../analyze.js'
-import { invalidateProgramFactsCache } from '../program-facts.js'
 
 const LOOPS = new Set(['for', 'while'])
 const CLOSED = new Set(['+', '-', '*', '%', 'u-'])
@@ -774,36 +770,14 @@ const isLitIn = (e, lo, hi) => Array.isArray(e) && e[0] == null && typeof e[1] =
 const WORD_COMPOUND = new Set(['|=', '&=', '^=', '<<=', '>>='])
 const TYPED_CTOR = /^(Int8|Uint8|Uint8Clamped|Int16|Uint16|Int32|Uint32|Float32|Float64|BigInt64|BigUint64)Array$/
 
-/** Version the loops of one body, a function's or a closure's
- *  (`params`, the names it binds; `view`, the summary's scope for it; `func`,
- *  the function whose calls bind them, null for a closure): whether any was
- *  rewritten. A closure inside the body is a body of its own. */
-const versionBody = (body, params, view, func, programFacts, frame = func ? frameNode(func) : body) => {
-  markExactDivisions(body)
-  // A closure created by a default or the body can read or write where the
-  // copy cannot see. Both belong to this function's capture census.
-  // The names a closure assigns are a census of their own: one closures only
-  // read (`Array.from(…, () => new Float32Array(frames))`) holds one value
-  // through a loop that does not write it, whatever those closures run.
-  const { mentioned: captured, assigned: closureAssigned } = closureCensus(frame)
-  const locals = new Set(params)
-  collectBindings(body, locals)
-  // a loop a `try` of the body guards: a throw from the copy would hand the
-  // handler the originals, never what the copy wrote under names of its own
-  const guarded = new Set()
-  walkAst(body, { enter: (n) => {
-    if (n[0] === '=>') return false
-    if (TRY.has(n[0]) && Array.isArray(n[1])) walkAst(n[1], { enter: (m) => { if (m[0] === '=>') return false; if (LOOPS.has(m[0])) guarded.add(m) } })
-  } })
-  const loops = [], stack = []
-  walkAst(body, { enter: node => { if (node[0] === '=>') return false; if (ALL_LOOPS.has(node[0])) stack.push(node) }, exit: (node, parent, idx) => {
-    if (!ALL_LOOPS.has(node[0])) return
-    stack.pop()
-    // Inner copies settle first; the existing size budget includes them when
-    // an outer counter needs its own guarded domain.
-    // (`enclosing`: the loop around it, which runs it again, reading what it wrote)
-    if (LOOPS.has(node[0]) && parent && !guarded.has(node)) loops.push([node, parent, idx, stack[stack.length - 1] ?? null, stack.slice()])
-  } })
+/** The integral copies of one body's loops (plan/versions.js), a function's or a closure's: what the pass keeps of
+ *  the body from one loop to the next, and the provider over it. `held`, for a closure, the names of the function it
+ *  is in that nothing writes. */
+const integralCopies = (at, programFacts, held) => {
+  // (`func`, the function whose calls bind the parameters: null for a closure, whose own nothing here sees)
+  const { body, view, locals, captured, assigned: closureAssigned } = at, func = at.scope ? null : at.func, params = new Set(at.params)
+  // a closure's locals: its own, and what it captures that holds one value whenever it runs
+  if (at.scope) walkAst(at.scope[2], { enter: (n) => { for (let i = 1; i < n.length; i++) if (typeof n[i] === 'string' && held.has(n[i])) { params.add(n[i]); locals.add(n[i]) } } })
   // a parameter only the program's own calls bind, each to an integer of no name (`off | 0`)
   const sites = func ? programFacts?.callSites.filter(cs => cs.callee === func.name) ?? [] : []
   const integralEntry = (n) => {
@@ -865,9 +839,6 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
   // where the names hold through the loop, and keeps the fast arm alone: the
   // copies of a nest are one, not one per level squared.
   const versions = new Map()
-  let rewrote = false
-  // a body past its growth budget versions its kernel loops alone (src/growth.js)
-  let grown = nodeSize(body)
   // (a loop read over its counter alone, kept so where the pass copied it, its head restored where not,
   // before a loop around reads it: a later pass reads the head as written, in a copy around too)
   const tentative = []
@@ -900,7 +871,7 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
   // falls to the copies with no box where an inner box's tests, lifted into its guard, fail.
   const stash = new Map()        // loop → what its pass with no box built, or null
   const boxPass = new Set()      // the loops whose next pass reads the boxes
-  let pending = null             // the pass under way: { k, loop, parent, idx, passB, tiered, swaps, needB, done }
+  let pending = null             // the pass under way: { loop, parent, idx, passB, tiered, swaps, needB, done }
   let passB = true               // whether the pass under way reads the boxes
   // (each inner node with a box as what stands below it, for a pass with no box: a tier as the copy
   // with no box, its other arm the loop as written again; a version only the boxes made as its loop,
@@ -934,18 +905,16 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
   // (the loop as written the other arm: so, cold, with every loop in it)
   const finalize = (loop) => {
     writtenIn(loop)
-    walkAst(loop, { enter: (n) => { if (n[0] === '=>') return false; if (ALL_LOOPS.has(n[0])) { n.cold = true; const b = n[n[0] === 'for' ? 4 : n[0] === 'while' ? 2 : 1]; if (Array.isArray(b)) b.cold = true } } })
+    coldLoops(loop)
   }
   const commit = (r, parent, idx, loop) => {
     parent[idx] = r.node
-    grown += nodeSize(r.node) - nodeSize(loop)
     for (const [node, record] of r.records) versions.set(node, record)
     for (const version of r.versions) for (const [n, values] of writesIn(version)) { const l = bodyWrites.get(n); if (l) l.push(...values); else bodyWrites.set(n, values) }
     // (the copy's names are the body's locals now: an enclosing loop's copy reads them so)
     for (const own of r.owns) for (const [n, m] of own) { locals.add(m); origin.set(m, origin.get(n) ?? n) }
     for (const d of r.boundDecls) locals.add(d[1])
     moved = null
-    rewrote = true
   }
   // The box's guard selects its copy; the other arm is the copy with no box, the loop as written
   // below both: where the box's copy leaves (its flag, set too where the other copy's guard fails),
@@ -965,33 +934,28 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     return { node, records: [[node, record], ...a.records], versions: [...a.versions, ...b.versions], owns: [...a.owns, ...b.owns], boundDecls: [...a.boundDecls, ...b.boundDecls] }
   }
   // (a pass that ended at no version: one with no box hands over to the box's, one with the box commits
-  // what the first built; the index to run next, or null)
+  // what the first built; whether the loop is to be read again)
   const flush = () => {
     const p = pending
     pending = null
-    if (!p || p.done) return null
+    if (!p || p.done) return false
     if (!p.passB) {
       fromBase(p.swaps)
-      if (!p.needB) return null
+      if (!p.needB) return false
       stash.set(p.loop, null); boxPass.add(p.loop)
-      return p.k
+      return true
     }
     boxPass.delete(p.loop)
     const a = stash.get(p.loop)
     stash.delete(p.loop)
     if (a) { finalize(p.loop); commit(a, p.parent, p.idx, p.loop) }
-    return null
+    return false
   }
-  for (let k = 0; k <= loops.length; k++) {
-    const next = flush()
-    if (next != null) { k = next - 1; continue }
-    if (k === loops.length) break
-    let [loop, parent, idx, enclosing, around] = loops[k]
-    settle()
-    if (grown > SOURCE_FULL && !kernelLoop(loop)) continue
-    if (parent[idx] !== loop) continue
-    // (a loop a version left as written, here or in prepare/split-bindings.js: not copied again)
-    if (loop.cold === true) continue
+  // One pass over the loop `site` at `parent[idx]`, `around` the loops around it: whether the loop is to be read again.
+  const attempt = (site, parent, idx, around) => {
+    // (`enclosing`: the loop around it, which runs it again, reading what it wrote)
+    const enclosing = around[around.length - 1] ?? null
+    let loop = site
     const canon = canonicalHead(loop, view, n => !locals.has(n) || closureAssigned.has(n))
     if (canon) {
       tentative.push({ parent, idx, orig: loop, wrap: canon.wrap, loop: canon.loop })
@@ -1002,17 +966,17 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     // break, n a parameter: NaN there runs the loop on) is `i < n` where neither side
     // is NaN (src/normalize.js): the loop reads in that form, and the copy keeps it
     // where its guard holds each side to a word, the rest as written.
-    if (!retried.has(loops[k][0])) trial = negatedTest(loop)
+    if (!retried.has(site)) trial = negatedTest(loop)
     if (trial) loop[trial.at] = trial.test
     // (the pass: with no box first, then the boxes', where either the loop or an inner node has one;
     // a head read in another form is read once, with no box)
     const tiered = !canon && !trial
     passB = tiered && boxPass.has(loop)
     const b = passB ? { swaps: [], boxes: false } : toBase(loop)
-    pending = { k, loop, parent, idx, passB, tiered, swaps: b.swaps, needB: tiered && b.boxes, done: false }
+    pending = { loop, parent, idx, passB, tiered, swaps: b.swaps, needB: tiered && b.boxes, done: false }
     let size = nodeSize(loop)
     walkAst(loop, { enter: (n) => { if (n[0] === '=>') return false; const v = versions.get(n); if (v) { size -= nodeSize(n) - nodeSize(v.asWritten); return false } } })
-    if (size > MAX_SIZE) continue
+    if (size > MAX_SIZE) return false
     // a name the loop around declares anew each time round is dead after this loop
     // unless read after it; one from outside carries to the next time round
     const carried = new Set()
@@ -1034,7 +998,7 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
       : [...(ahead ??= writesAhead(enclosing ? enclosing[enclosing[0] === 'for' ? 4 : enclosing[0] === 'while' ? 2 : 1] : body, loop)).get(n) ?? NO_WRITES, ...loopWrites.get(n) ?? NO_WRITES]
     // a jump to a label outside (`continue out`) leaves the copy past what it writes back
     if (some(loop, n => n[0] === '=>' || n[0] === 'label' || n[0] === 'yield' || n[0] === 'await' ||
-      ((n[0] === 'break' || n[0] === 'continue') && typeof n[1] === 'string'))) continue
+      ((n[0] === 'break' || n[0] === 'continue') && typeof n[1] === 'string'))) return false
     const inner = new Set()
     collectBindings(loop, inner)
     const loopWrites = writesIn(loop)
@@ -1722,7 +1686,7 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     // (a pass with no box builds as the planner does without one, and hands over to the box's where one was found)
     if (boxFound) pending.needB = true
     const box = passB ? boxFound : null
-    if (!counterBound && nested && !ownTrip && !box) continue
+    if (!counterBound && nested && !ownTrip && !box) return false
     // (a held name entering from no literal and no word, and a name of the box the copy aliases: an int32 its test shows)
     if (box) for (const n of [...box.held.filter(w => !box.entries.has(w)), ...box.stable.filter(s => !box.ownWord.has(s))]) if (!names.includes(n)) names.push(n)
     const boxed = (n) => !!box?.held.includes(n)
@@ -2456,7 +2420,7 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     // have no such test. Under `optimize.coldTrap` the resumption throws too.
     const bails = []   // { list, at, pre: statements before `list[at]`, swaps: [node, i, name, as written] }
     const siteSums = new Set()
-    const seed = seedOf(loops[k][0])
+    const seed = seedOf(site)
     const demands = new Map()       // name → the ends this walk's sums take it within
     const continues = []            // the hulls at each `continue`: a round ends there too
     const headWrites = new Set((loop[0] === 'for' ? [loop[1], loop[2], loop[3]] : [loop[1]]).flatMap(h => Array.isArray(h) ? [...writesIn(h).keys()] : []))
@@ -2725,7 +2689,7 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
       if (again) {
         if (++seed.tries > MAX_SEED_TRIES) { seed.off = true; seed.held.clear(); seed.slack = [0, 0] }
         pending.needB = false
-        k--; continue
+        return true
       }
     }
     // (the stepped cursors the walk kept: their ends over the loop, tested where not literal)
@@ -2753,7 +2717,7 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     const innerLoops = []; walkAst(loop, { enter: (n) => { if (n[0] === '=>') return false; if (n !== loop && LOOPS.has(n[0])) innerLoops.push(n) } })
     const leftAlone = names.every(n => innerLoops.every(l => !refsName(l, n, REFS_THROUGH_ARROWS)))
     const steppedAround = names.some(n => loopWrites.has(n)) && names.every(n => innerLoops.every(l => !isReassigned(l, n)))
-    if (!counterBound && nested && !cursors.size && !box && !(names.length && (leftAlone || steppedAround))) continue
+    if (!counterBound && nested && !cursors.size && !box && !(names.length && (leftAlone || steppedAround))) return false
     for (const n of used) names.push(n)
     const presenceTests = needPresence ? presentGlobals.filter(n => !present.includes(n)).map(n => ['!=', n, [null, null]]) : []
     const wordTests = [], seenTests = new Set()
@@ -2762,14 +2726,14 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
       const k = nodeKey(t)
       if (!seenTests.has(k)) { seenTests.add(k); wordTests.push(t) }
     }
-    if (!names.length && !heldDivisors.length && !numbers.length && !present.length && !counterBound && !cursors.size && !wraps.length && !box) continue
+    if (!names.length && !heldDivisors.length && !numbers.length && !present.length && !counterBound && !cursors.size && !wraps.length && !box) return false
     // (each side of a test read in the one form a word of the copy, or a sum or difference of two: a name an int32
     // by its test or entering as a literal, a literal, the counter of a `for` whose bound the guard holds in range,
     // and that bound, whatever computes it; else the loop again, as written)
     const iv = counterBound?.testAt === 2 ? loop[1][1][1] : null
     const word = (e) => typeof e === 'string' ? e === iv || names.includes(e) || counters.includes(e) : Array.isArray(e) && e[0] == null && Number.isFinite(e[1])
     const side = (e) => word(e) || Array.isArray(e) && (e[0] === '+' || e[0] === '-') && e.length === 3 && word(e[1]) && word(e[2])
-    if (trial && !(side(trial.test[1]) && (counterBound?.testAt === trial.at || side(trial.test[2])))) { retried.add(loops[k][0]); k--; continue }
+    if (trial && !(side(trial.test[1]) && (counterBound?.testAt === trial.at || side(trial.test[2])))) { retried.add(site); return true }
     // A Number the copy writes gets a name of its own too: a local has one
     // representation, and the original loop keeps the float values the copy
     // does not. The copy's own declarations also get fresh names. Fixed
@@ -3055,7 +3019,7 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
       for (const [p, i, v] of innerAt) p[i] = v
       fromBase(pending.swaps)
       stash.set(loop, built); boxPass.add(loop)
-      k--; continue
+      return true
     }
     let final = built
     if (passB) {
@@ -3069,46 +3033,45 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
       else if (test) final = combine(built, a)
     }
     commit(final, parent, idx, loop)
+    return false
   }
-  settle()
-  return rewrote
+  return (site, { parent, idx, around }) => {
+    let again = true
+    while (again) {
+      again = attempt(site, parent, idx, around)
+      again = flush() || again
+      settle()
+      if (parent[idx] !== site) again = false
+    }
+    return parent[idx] === site ? null : { stmts: [parent[idx]] }
+  }
 }
 
+/** The names of a function no write of it, its defaults' or its closures' reaches but their declaration: what a
+ *  closure captures of them holds one value whenever it runs (a tap count a factory destructured,
+ *  `const { C, tables } = st`). */
+const heldNames = (func) => {
+  const bound = new Set((func.sig?.params ?? []).map(p => p.name)), written = new Set()
+  collectBindings(func.body, bound)
+  // (a declaration's `=` binds its name, it writes none)
+  const writes = (m) => {
+    if (!Array.isArray(m) || m[0] === 'str') return
+    if (m[0] === 'let' || m[0] === 'const') { for (let i = 1; i < m.length; i++) writes(Array.isArray(m[i]) && m[i][0] === '=' ? m[i][2] : m[i]); return }
+    if (MUTATE_OPS.has(m[0]) && typeof m[1] === 'string') written.add(m[1])
+    for (let i = 1; i < m.length; i++) writes(m[i])
+  }
+  writes(frameNode(func))
+  return new Set([...bound].filter(x => !written.has(x)))
+}
+
+/** Plan sweep: every loop indexing by numbers of unknown integrality, a copy over their int32s beside it; the loops of
+ *  a closure too (a callback a factory returns runs the per-frame work). Not a loop a `try` guards: a throw from
+ *  the copy would hand the handler the originals, never what the copy wrote under names of its own. */
 export const versionIntegralLoops = (programFacts) => {
   if (ctx.transform.optimize?.versionIntegralLoops === false) return false
-  let changed = false
-  for (const func of ctx.funcs.list) {
-    if (func.raw || !func.body) continue
-    const own = new Set((func.sig?.params ?? []).map(p => p.name))
-    let rewrote = versionBody(func.body, own, ctx.summary?.at(func.sig), func, programFacts)
-    // A closure's loops are its own (a callback a factory returns runs the
-    // per-frame work): its parameters and declarations are its locals, and so
-    // is a binding of the function it captures that nothing writes (a tap
-    // count the factory destructured, `const { C, tables } = st`): what the
-    // copy reads of it once is what every read of it is.
-    let stable = null
-    walkAst(func.body, { exit: (n) => {
-      if (n[0] !== '=>' || !Array.isArray(n[2]) || n[2][0] !== '{}') return
-      if (!stable) {
-        const bound = new Set(own), written = new Set()
-        collectBindings(func.body, bound)
-        // (a declaration's `=` binds its name, it writes none)
-        const writes = (m) => {
-          if (!Array.isArray(m) || m[0] === 'str') return
-          if (m[0] === 'let' || m[0] === 'const') { for (let i = 1; i < m.length; i++) writes(Array.isArray(m[i]) && m[i][0] === '=' ? m[i][2] : m[i]); return }
-          if (MUTATE_OPS.has(m[0]) && typeof m[1] === 'string') written.add(m[1])
-          for (let i = 1; i < m.length; i++) writes(m[i])
-        }
-        writes(frameNode(func))
-        stable = new Set([...bound].filter(x => !written.has(x)))
-      }
-      const params = new Set()
-      for (const p of extractParams(n[1])) collectParamName(p, params)
-      walkAst(n[2], { enter: (m) => { for (let i = 1; i < m.length; i++) if (typeof m[i] === 'string' && stable.has(m[i])) params.add(m[i]) } })
-      if (versionBody(n[2], params, ctx.summary?.at(n[1]), null, programFacts, [';', n[1], n[2]])) rewrote = true
-    } })
-    // rewritten in place: the facts cached for the body describe what it was
-    if (rewrote) { invalidateProgramFactsCache(func.body); invalidateBodies([func.body]); changed = true }
-  }
-  return changed
+  // (every body's, a loop in it or none: the interval proof reads the marks)
+  for (const func of ctx.funcs.list) if (!func.raw && func.body) markExactDivisions(func.body)
+  const held = new Map()
+  const heldOf = (func) => { let h = held.get(func); if (!h) held.set(func, h = heldNames(func)); return h }
+  return versionLoops((loop, at) => (at.memo ??= integralCopies(at, programFacts, at.scope && heldOf(at.func)))(loop, at), Infinity, CLOSURES | UNTRIED)
 }

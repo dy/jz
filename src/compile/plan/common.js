@@ -49,6 +49,32 @@ export const loopDepth = (node, depth) => {
 // the source measure, beside the growth budget it serves
 export { nodeSize } from '../../growth.js'
 
+/** `name` is read or stepped in `root` outside `loop` and the statements `between`; what a declaration or a plain
+ *  write gives it is no read. */
+export function occursOutside(root, loop, name, between = []) {
+  let seen = 0
+  const visit = (n, declared) => {
+    if (n === loop || Array.isArray(n) && between.includes(n)) return
+    if (typeof n === 'string') { if (n === name && !declared) seen++; return }
+    if (!Array.isArray(n) || n[0] == null || n[0] === 'str') return
+    if (n[0] === '.') { visit(n[1], false); return }
+    if (n[0] === 'let' || n[0] === 'const') {
+      for (let j = 1; j < n.length; j++) {
+        const d = n[j]
+        if (typeof d === 'string') continue
+        if (Array.isArray(d) && d[0] === '=' && typeof d[1] === 'string') visit(d[2], false)
+        else visit(d, false)
+      }
+      return
+    }
+    // the value a plain write stores is no read of the name it writes
+    if (n[0] === '=' && n[1] === name) { visit(n[2], false); return }
+    for (let j = 1; j < n.length; j++) visit(n[j], false)
+  }
+  visit(root, false)
+  return seen > 0
+}
+
 /** Collect every binder name in `node` into `out` (lexical-scope set; doesn't
  *  descend into nested arrow bodies — those open a new scope). */
 export const collectBindings = (node, out) => walkAst(node, { enter: n => {

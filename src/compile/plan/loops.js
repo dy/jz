@@ -14,11 +14,9 @@ import { constIntExpr, affineIn } from '../../static.js'
 import { containsDeclOf, cloneWithSubst, isUnitIncrement } from '../../type.js'
 import { includeModule } from '../../autoload.js'
 import { clonePlain, collectBindings, nodeSize, optimizing } from './common.js'
-import { SOURCE_FULL, kernelLoop } from '../../growth.js'
 import { K, NULL_BITS, core, tagOf } from '../../summary/kind.js'
 import { lengthRecvs, preservesLoopBounds } from '../../type/canonical-bounds.js'
-import { frameNode } from '../../function.js'
-import { closureCensus } from '../loop-model.js'
+import { NEST, versionLoops } from './versions.js'
 
 // === Char-scan range splitting ===
 //
@@ -43,7 +41,7 @@ import { closureCensus } from '../loop-model.js'
 //
 // Gates: unit-increment counter from literal 0, name bound, no break/label
 // (a main-loop break must not fall into the tail), no closures (cloning would
-// duplicate them), receiver/bound/counter unwritten in body, body ≤ 400 nodes
+// duplicate them), receiver/bound/counter unwritten in body, body ≤ 250 nodes
 // (the clone doubles it — `splitCharScan: false` under optimize:'size').
 //
 // A tail step past a String's end reads no character: `i2` starts at the
@@ -53,8 +51,7 @@ import { closureCensus } from '../loop-model.js'
 // run, not a second copy of the scan: V8 allocates registers over the whole
 // function, and a tail as large as the main loop spilled the main loop's
 // carried values (the tokenizer's hash took a stack slot each character).
-const hasOp = (node, ops) => some(node, n => ops.has(n[0]))
-const SPLIT_BLOCKERS = new Set(['break', 'label', '=>'])
+const MAX_SPLIT = 250   // body nodes a split copies at most
 const NAN_LIT = [null, NaN]
 const isNaNLit = n => Array.isArray(n) && n[0] == null && typeof n[1] === 'number' && Number.isNaN(n[1])
 const charCodeAtNaN = (node, recv, i2) => {
@@ -80,7 +77,7 @@ const propagateNaNConsts = (node) => {
     const names = []
     for (let k = 1; k < node.length; k++) {
       for (const name of names)
-        if (!containsDeclOf(node[k], name) && !hasOp(node[k], CATCHES)) node[k] = readsAsNaN(node[k], name)
+        if (!containsDeclOf(node[k], name) && !some(node[k], n => n[0] === 'catch')) node[k] = readsAsNaN(node[k], name)
       const s = node[k]
       if (Array.isArray(s) && s[0] === 'const' && s.length === 2 && Array.isArray(s[1]) && s[1][0] === '=' && typeof s[1][1] === 'string' && isNaNLit(s[1][2]))
         names.push(s[1][1])
@@ -91,22 +88,20 @@ const propagateNaNConsts = (node) => {
   for (let k = 1; k < node.length; k++) propagateNaNConsts(node[k])
   return node
 }
-const CATCHES = new Set(['catch'])
 
-const trySplitFor = (node, parent, idx, view, moved) => {
+const splitChars = (node, { view, assigned }) => {
+  if (node[0] !== 'for' || node.length !== 5) return null
   const [, init, cond, step, body] = node
-  if (!Array.isArray(cond) || cond[0] !== '<' || typeof cond[1] !== 'string' || typeof cond[2] !== 'string') return false
+  if (!Array.isArray(cond) || cond[0] !== '<' || typeof cond[1] !== 'string' || typeof cond[2] !== 'string') return null
   const i = cond[1], B = cond[2]
-  if (B === i) return false
+  if (B === i) return null
   // init: single decl `let i = 0`
-  if (!Array.isArray(init) || (init[0] !== 'let' && init[0] !== 'const') || init.length !== 2) return false
+  if (!Array.isArray(init) || (init[0] !== 'let' && init[0] !== 'const') || init.length !== 2) return null
   const iDecl = init[1]
-  if (!Array.isArray(iDecl) || iDecl[0] !== '=' || iDecl[1] !== i || constIntExpr(iDecl[2]) !== 0) return false
-  if (!isUnitIncrement(step, i)) return false
-  if (hasOp(body, SPLIT_BLOCKERS)) return false
-  if (nodeSize(body) > 250) return false
-  // (a closure of the frame that assigns the bound or the receiver may run in the body: `moved`)
-  if (isReassigned(body, i) || isReassigned(body, B) || moved.has(B) || containsDeclOf(body, i)) return false
+  if (!Array.isArray(iDecl) || iDecl[0] !== '=' || iDecl[1] !== i || constIntExpr(iDecl[2]) !== 0) return null
+  if (!isUnitIncrement(step, i) || some(body, n => n[0] === 'break') || nodeSize(body) > MAX_SPLIT) return null
+  // (a closure of the frame that assigns the bound or the receiver may run in the body)
+  if (isReassigned(body, i) || isReassigned(body, B) || assigned.has(B) || containsDeclOf(body, i)) return null
   // at least one `recv.charCodeAt(i)` with a stable name receiver
   let recv = null
   some(body, n => {
@@ -114,7 +109,7 @@ const trySplitFor = (node, parent, idx, view, moved) => {
         && typeof n[1][1] === 'string' && n[2] === i) { recv = n[1][1]; return true }
     return false
   })
-  if (!recv || recv === i || recv === B || isReassigned(body, recv) || moved.has(recv)) return false
+  if (!recv || recv === i || recv === B || isReassigned(body, recv) || assigned.has(recv)) return null
 
   // tail clone: fresh induction var + fresh names for every body decl
   const declNames = new Set()
@@ -135,28 +130,10 @@ const trySplitFor = (node, parent, idx, view, moved) => {
   node[1] = ['let', ['=', M, ['=', E, ['()', 'math.min', [',', B, ['.', recv, 'length']]]]], iDecl]
   node[2] = ['<', i, M]
   const tailFor = ['for', ['let', ['=', i2, callNode('math.ceil', E)]], ['<', i2, B], tailStep, tailBody]
-  parent[idx] = [';', ['let', ['=', E, [null, 0]]], node, tailFor]
-  return true
+  return { stmts: [['let', ['=', E, [null, 0]]], node, tailFor] }
 }
 
-export const splitCharScanLoops = () => {
-  if (!optimizing() || ctx.transform.optimize?.splitCharScan === false) return false
-  let changed = false
-  for (const func of ctx.funcs.list) {
-    if (func.raw || !func.body) continue
-    // (a split loop runs a copy of its body past the string: none past the function's growth budget, src/growth.js)
-    if (nodeSize(func.body) > SOURCE_FULL) continue
-    let view, moved
-    walkAst(func.body, { enter: (node, parent, idx) => {
-      if (node[0] === '=>') return false
-      if (node[0] === 'for' && node.length === 5 && parent &&
-          trySplitFor(node, parent, idx, view ??= ctx.summary?.at(func.sig) ?? null, moved ??= closureCensus(frameNode(func)).assigned)) { changed = true; return false }
-    } })
-    // body root itself can't be a bare `for` without a parent slot — wrap-walk
-    // handles every nested position; a top-level-for body is `{}`-wrapped.
-  }
-  return changed
-}
+export const splitCharScanLoops = () => optimizing() && ctx.transform.optimize?.splitCharScan !== false && versionLoops(splitChars, Infinity, NEST)
 
 // === Array-scan range splitting ===
 //
@@ -209,19 +186,32 @@ const isArrayKind = (k) => k != null && tagOf(k) === K.ARRAY && (k & NULL_BITS) 
 const isArrayOrMissing = (k) => k != null && tagOf(k) === K.ARRAY
 const present = (r) => ['!=', r, [null, null]]
 const isNumberKind = (k) => k != null && tagOf(k) === K.NUMBER && (k & NULL_BITS) === 0
-const trySplitArrayFor = (node, parent, idx, view, stable, consts) => {
+// (what each constant of the body holds: prepared names are the function's own, one each)
+const constsOf = (body) => {
+  const consts = new Map()
+  walkAst(body, { enter: n => {
+    if (n[0] === '=>') return false
+    if (n[0] === 'const') for (let k = 1; k < n.length; k++) { const d = n[k]; if (Array.isArray(d) && d[0] === '=' && typeof d[1] === 'string') consts.set(d[1], d[2]) }
+  } })
+  return consts
+}
+const splitArrays = (node, at) => {
+  const { view, locals, captured } = at
+  if (!view || node[0] !== 'for' || node.length !== 5) return null
   const [, init, cond, step, body] = node
-  if (!Array.isArray(cond) || cond[0] !== '<' && cond[0] !== '<=' || typeof cond[1] !== 'string') return false
+  if (!Array.isArray(cond) || cond[0] !== '<' && cond[0] !== '<=' || typeof cond[1] !== 'string') return null
   const i = cond[1], B = cond[2], through = cond[0] === '<=' ? 1 : 0   // (`i <= B` runs one step more)
-  if (!Array.isArray(init) || init[0] !== 'let' || init.length !== 2) return false
+  if (!Array.isArray(init) || init[0] !== 'let' || init.length !== 2) return null
   const iDecl = init[1]
-  if (!Array.isArray(iDecl) || iDecl[0] !== '=' || iDecl[1] !== i) return false
+  if (!Array.isArray(iDecl) || iDecl[0] !== '=' || iDecl[1] !== i) return null
   // (a -0 start the tail could not hand back where the main loop ran no step)
   const C = constIntExpr(iDecl[2])
-  if (C == null || C < 0 || Object.is(C, -0) || !isUnitIncrement(step, i)) return false
-  if (hasOp(body, SPLIT_BLOCKERS) || nodeSize(body) > 250) return false
-  if (isReassigned(body, i) || containsDeclOf(body, i)) return false
+  if (C == null || C < 0 || Object.is(C, -0) || !isUnitIncrement(step, i)) return null
+  if (some(body, n => n[0] === 'break') || nodeSize(body) > MAX_SPLIT || isReassigned(body, i) || containsDeclOf(body, i)) return null
   const loop = [';', body, step]
+  // a local no closure names, or a module binding: the loop's own statements and what it calls are all that run in
+  // it, and the split asks both of them (preservesLoopBounds walks the callees for a write of any binding it names)
+  const stable = (name) => locals.has(name) ? !captured.has(name) : ctx.scope.globals?.has(name) ? MODULE : false
   const steady = (name) => typeof name === 'string' && name !== i && stable(name) && !isReassigned(loop, name)
   // (the receivers that may hold nothing, tested before the loop)
   const missing = new Set()
@@ -237,9 +227,9 @@ const trySplitArrayFor = (node, parent, idx, view, stable, consts) => {
   const intBound = constIntExpr(B) != null, named = new Set()
   const steadyNumber = (e) => typeof e === 'string' ? steady(e) && isNumberKind(view.kindOfExpr(e)) && !!named.add(e)
     : Array.isArray(e) && (e[0] == null ? typeof e[1] === 'number' : BOUND_ARITH.has(e[0]) && e.length === 3 && steadyNumber(e[1]) && steadyNumber(e[2]))
-  const boundRecvs = intBound ? [] : lengthRecvs(typeof B === 'string' ? consts.get(B) : B)
+  const boundRecvs = intBound ? [] : lengthRecvs(typeof B === 'string' ? (at.memo ??= constsOf(at.body)).get(B) : B)
   if (!intBound && !steadyNumber(B) &&
-      !(boundRecvs.length === 1 && steady(boundRecvs[0]) && holds(boundRecvs[0]))) return false
+      !(boundRecvs.length === 1 && steady(boundRecvs[0]) && holds(boundRecvs[0]))) return null
   // the arrays the counter indexes, by the form of each index (the counter, or
   // `a·i + d`, literal a ≥ 1 and d ≥ 0, through the body's constants: `const o =
   // i * 6; sol[o + 5]`), each receiver's most d for each a: those the bound does
@@ -247,12 +237,7 @@ const trySplitArrayFor = (node, parent, idx, view, stable, consts) => {
   // (summary/query.js keptLenOf, which the access proves by) past
   // every index a constant bound gives it, `a·(B − 1) + d`
   const fixedPast = (r, a, d) => intBound && (view.keptLenOf(r) ?? -1) > a * (constIntExpr(B) - 1 + through) + d
-  const bodyConsts = new Map()
-  walkAst(body, { enter: n => {
-    if (n[0] === '=>') return false
-    if (n[0] === 'const') for (let k = 1; k < n.length; k++) { const d = n[k]; if (Array.isArray(d) && d[0] === '=' && typeof d[1] === 'string') bodyConsts.set(d[1], d[2]) }
-  } })
-  const forms = new Map()   // receiver → (a → its most d)
+  const bodyConsts = constsOf(body), forms = new Map()   // receiver → (a → its most d)
   // (an array index of no such form leaves its test in the loop: two copies of a body, entered
   // as often as the loop is, for a test of the many it runs)
   let tested = false
@@ -267,17 +252,17 @@ const trySplitArrayFor = (node, parent, idx, view, stable, consts) => {
     if (stable(n[1]) === MODULE && !storesInto(body, n[1])) return
     // (nor the store that fills an array its function builds: every round of it appends, summary/query.js arrayFill)
     if (!through && f[0] === 1 && f[1] === 0 && boundRecvs.includes(n[1]) || fixedPast(n[1], f[0], f[1]) || view.arrayFill?.(n)) return
-    const at = forms.get(n[1]) ?? forms.set(n[1], new Map()).get(n[1])
-    at.set(f[0], Math.max(at.get(f[0]) ?? 0, f[1]))
+    const by = forms.get(n[1]) ?? forms.set(n[1], new Map()).get(n[1])
+    by.set(f[0], Math.max(by.get(f[0]) ?? 0, f[1]))
   } })
   const recvs = [...forms.keys()]
   // (a module binding among them: what the loop calls writes none of them, the bound's name included)
-  if (tested || !recvs.length || !preservesLoopBounds(body, view, [...recvs, ...boundRecvs, ...missing, i, ...named, ...(typeof B === 'string' ? [B] : [])])) return false
+  if (tested || !recvs.length || !preservesLoopBounds(body, view, [...recvs, ...boundRecvs, ...missing, i, ...named, ...(typeof B === 'string' ? [B] : [])])) return null
   // each receiver's terms: `r.length` for the counter, `⌈(r.length − d) / a⌉` for `a·i + d` (lengthForms);
   // `r != null ? term : 0` for one that may be missing, below which no step of a counter from C ≥ 0 runs
   let affine = false
   const terms = []
-  for (const [r, at] of forms) for (const [a, d] of at) {
+  for (const [r, by] of forms) for (const [a, d] of by) {
     if (a !== 1 || d !== 0) affine = true
     const len = ['.', r, 'length'], below = d ? ['-', len, [null, d]] : len, term = a === 1 ? below : ['()', 'math.ceil', ['/', below, [null, a]]]
     terms.push(missing.has(r) ? ['?:', present(r), term, [null, 0]] : term)
@@ -328,40 +313,7 @@ const trySplitArrayFor = (node, parent, idx, view, stable, consts) => {
   tail.splitFrom = C
   // (the main loop where each receiver that may be missing holds an array)
   const main = missing.size ? ['if', [...missing].map(present).reduce((a, b) => ['&&', a, b]), ['{}', [';', node]]] : node
-  parent[idx] = [';', ['const', bound], main, tail]
-  return true
+  return { stmts: [['const', bound], main, tail] }
 }
 
-export const splitArrayScanLoops = () => {
-  if (!optimizing() || ctx.transform.optimize?.splitArrayScan === false) return false
-  let changed = false
-  for (const func of ctx.funcs.list) {
-    if (func.raw || !func.body) continue
-    // (a split loop runs a copy of its body past the array: past the function's growth budget, a
-    // kernel loop's alone, as the function takes its kernel loops' versions there, src/growth.js:
-    // a function the inliner grew holds the loops its callees ran, fabrik's save of each bone in `run`)
-    const full = nodeSize(func.body) > SOURCE_FULL
-    const view = ctx.summary?.at(func.sig) ?? null
-    if (!view) continue
-    // a local no closure of the frame names: only the function's own statements write it
-    const captured = closureCensus(frameNode(func)).mentioned
-    const locals = new Set((func.sig?.params ?? []).map(p => p.name))
-    collectBindings(func.body, locals)
-    // a local no closure names, or a module binding: the loop's own statements and
-    // what it calls are all that run in it, and the split asks both of them
-    // (preservesLoopBounds walks the callees for a write of any binding it names)
-    const stable = (name) => locals.has(name) ? !captured.has(name) : ctx.scope.globals?.has(name) ? MODULE : false
-    // what each constant holds (prepared names are the function's own, one each)
-    const consts = new Map()
-    walkAst(func.body, { enter: (n) => {
-      if (n[0] === '=>') return false
-      if (n[0] === 'const') for (let k = 1; k < n.length; k++) if (Array.isArray(n[k]) && n[k][0] === '=' && typeof n[k][1] === 'string') consts.set(n[k][1], n[k][2])
-    } })
-    walkAst(func.body, { enter: (node, parent, idx) => {
-      if (node[0] === '=>') return false
-      if (node[0] === 'for' && node.length === 5 && parent &&
-          (!full || kernelLoop(node)) && trySplitArrayFor(node, parent, idx, view, stable, consts)) { changed = true; return false }
-    } })
-  }
-  return changed
-}
+export const splitArrayScanLoops = () => optimizing() && ctx.transform.optimize?.splitArrayScan !== false && versionLoops(splitArrays, Infinity, NEST)

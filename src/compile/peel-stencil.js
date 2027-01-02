@@ -21,14 +21,9 @@
 
 import { MUTATE_OPS, walkAst, some, numberGuard } from '../ast.js'
 import { ctx } from '../ctx.js'
-import { frameNode } from '../function.js'
 import { counterInit } from '../static.js'
-import { cloneWithSubst } from '../type.js'
-import { collectBindings } from './plan/common.js'
-import { SOURCE_FULL, nodeSize } from '../growth.js'
-import { invalidateBodies } from './analyze.js'
-import { invalidateProgramFactsCache } from './program-facts.js'
-import { litN, unitIncVar, normalizeLoop, rewriteBlocks, freshLoopId, loopHazards, closureMutatedVars } from './loop-model.js'
+import { BARE, copyLoop, versionLoops } from './plan/versions.js'
+import { litN, unitIncVar, normalizeLoop, freshLoopId, loopHazards } from './loop-model.js'
 
 const isVar = (n) => typeof n === 'string'
 
@@ -117,7 +112,8 @@ const dropClamp = (node, clampNode) =>
     : node === clampNode ? ['{}', [';']]   // empty block (the if is a statement)
     : node.map(c => dropClamp(c, clampNode))
 
-function tryPeel(stmt, cm) {
+/** The loop's three runs under the clamp's domain (plan/versions.js). */
+function peel(stmt, at) {
   // Normalize while / for into (iv, bound, body, init, step). For a `while`, the
   // increment is inside the body; for a `for` it is the separate step clause, which
   // we re-append to each split loop's body (converting the for into init + whiles).
@@ -151,7 +147,7 @@ function tryPeel(stmt, cm) {
   if (some(stmt, n => ['break', 'continue', 'return', 'throw', 'try', 'label', '=>', 'yield', 'await'].includes(n[0]))) return null
   const seq = statements(body)
   if (countWrites(body, iv) !== (step ? 0 : 1) || (!step && unitIncVar(seq[seq.length - 1]) !== iv)) return null
-  const hz = loopHazards(cm, body)
+  const cm = at.assigned, hz = loopHazards(cm, body)
   if (hz.mutated(bound) || hz.mutated(r)) return null
   if ([iv, tap, clamp.ci].some(name => cm.has(name))) return null
   if ([iv, bound, r, tap, clamp.ci].some(name => ctx.scope.globalTypes?.has(name) && !ctx.scope.consts?.has(name))) return null
@@ -163,13 +159,10 @@ function tryPeel(stmt, cm) {
     ['=', xs, ['?:', ['<', r, bound], r, bound]],
     ['=', xe, ['?:', ['>', ['-', bound, r], xs], ['-', bound, r], xs]]]
   // Each run owns its declarations; bindings outside the loop keep their
-  // identity. The original for-head scope surrounds its single initialization,
-  // the guard and either complete traversal.
-  const inner = new Set()
-  collectBindings(body, inner)
+  // identity. A `for`'s one initialization stands ahead of the guard, for
+  // either complete traversal.
   const mk = (B, middle) => {
-    const own = new Map([...inner].map(name => [name, `${name}$peel${freshLoopId()}`]))
-    const bod = cloneWithSubst(middle ? dropClamp(body, clamp.node) : body, new Map(), own)
+    const own = new Map(), bod = copyLoop(middle ? dropClamp(body, clamp.node) : body, 'pk', null, own)
     const result = ['while', ['<', iv, B], step ? [';', bod, step] : bod]
     if (middle) result[2]._rangeFacts = [[own.get(clamp.ci) ?? clamp.ci, bound]]
     return result
@@ -180,28 +173,9 @@ function tryPeel(stmt, cm) {
     ['||', ['!==', iv, [null, 0]], ['>', ['/', [null, 1], iv], [null, 0]]],
     word(bound), ['>=', bound, [null, 0]], word(r), ['>=', r, [null, 0]], ['<', r, [null, 2147483647]]]
     .reduce((a, b) => ['&&', a, b])
-  const fallback = init ? ['for', null, cond, step, body] : stmt
-  const guarded = ['if', guard, ['{}', [';', seed, ...loops]], fallback]
-  return [init ? ['{}', [';', init, guarded]] : guarded]
-
+  if (init) stmt[1] = null
+  return { before: init && [init], arms: [[guard, [seed, ...loops]]] }
 }
 
-// Run before integral copies rewrite tap-loop tests. The planning sweep owns
-// program revision invalidation; each rewritten body drops its local caches.
-export function peelClampedStencil() {
-  if (ctx.transform.optimize?.clampPeel !== true) return false
-  let changed = false
-  for (const func of ctx.funcs.list) {
-    if (func.raw || !func.body) continue
-    // (a peel copies its loop: none in a function past its growth budget, src/growth.js)
-    if (nodeSize(func.body) > SOURCE_FULL) continue
-    const old = func.body, cm = closureMutatedVars(frameNode(func))
-    const body = rewriteBlocks(old, stmt => tryPeel(stmt, cm))
-    if (body === old) continue
-    func.body = body
-    invalidateProgramFactsCache(old)
-    invalidateBodies([old, body])
-    changed = true
-  }
-  return changed
-}
+// Run before integral copies rewrite tap-loop tests.
+export const peelClampedStencil = () => ctx.transform.optimize?.clampPeel === true && versionLoops(peel, Infinity, BARE)

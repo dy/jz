@@ -40,16 +40,13 @@
 // loop.
 
 import { ctx } from '../ctx.js'
-import { loopLitVal, litN, unitIncVar, normalizeLoop, freshLoopId, loopHazards, rewriteBlocks, closureMutatedVars } from './loop-model.js'
-import { setFuncBody } from './analyze.js'
-import { frameNode } from '../function.js'
+import { loopLitVal, litN, unitIncVar, normalizeLoop, freshLoopId, loopHazards, rewriteBlocks } from './loop-model.js'
 import { cloneIR } from '../ir.js'
-import { walkAst, some, isBlockBody, MUTATE_OPS, T, callNode } from '../ast.js'
+import { walkAst, some, MUTATE_OPS, T, callNode } from '../ast.js'
 import { K, core, hasTag, isNullable, tagOf } from '../summary/kind.js'
 import { runsCode } from '../evaluation-effects.js'
-import { SOURCE_FULL, nodeSize } from '../growth.js'
 import { typedValueLiteral } from '../static.js'
-import { coldLoops, copyLoop } from './plan/versions.js'
+import { CLOSURES, coldLoops, copyLoop, versionLoops } from './plan/versions.js'
 
 const isArr = (n) => Array.isArray(n)   // wrap (not alias): the self-compile kernel rejects a builtin used as a first-class value
 const isIvMinus1 = (n, iv) => isArr(n) && n[0] === '-' && n[1] === iv && litN(n[2], 1)   // (iv - 1)
@@ -138,10 +135,8 @@ function scalarReplace(stmts, arr, iv, left, carried) {
   return out
 }
 
-// The recurrence's loop with its cell in a scalar, or null.
-function tryCarry(stmt, cm, view) {
-  // (an empty statement is no loop; a loop a version left as written runs cold: no carry of it)
-  if (!isArr(stmt) || stmt.cold) return null
+// The recurrence's loop with its cell in a scalar (plan/versions.js), or null.
+function carry(stmt, { view, inner, assigned: cm }) {
   const L = normalizeLoop(stmt)
   if (!L || L.kind !== 'for') return null
   const round = isArr(L.body) && L.body[0] === '{}' && L.body.length === 2 ? L.body[1] : L.body
@@ -206,8 +201,7 @@ function tryCarry(stmt, cm, view) {
   // (a typed array drops a store past its end: the carry runs where every store lands, which the array's own
   // length tells of a literal bound, else a test of its length ahead of the loop)
   const typed = tagOf(core(view.kindOfExpr(arr))) !== K.ARRAY, held = typed ? view.typedLenOf(arr) : null, far = typedValueLiteral(HI)
-  let written = null
-  if (typed && !(held !== null && far !== null && (cmpOp === '<' ? far : far + 1) <= held)) { written = copyLoop(stmt, 'rw'); coldLoops(written) }
+  const lands = !typed || held !== null && far !== null && (cmpOp === '<' ? far : far + 1) <= held
   const id = freshLoopId()
   const left = `${arr}${T}rec${id}`   // the array's carried cell (a declared name, not a temp: the narrowing passes type it)
   let named = stmts
@@ -216,21 +210,22 @@ function tryCarry(stmt, cm, view) {
     named = stmts.flatMap((s, k) => k !== storeIdx ? [s] : [['const', ['=', v, storeVal]], ['=', s[1], v]])
     storeVal = v
   }
-  // (the loop in place, its head as written: the marks of its node with it)
+  // (its head as written, the marks of its node with it)
   const loop = stmt.slice()
   for (const k in stmt) if (!(k in loop)) loop[k] = stmt[k]
   loop[4] = [';', ...scalarReplace(named, arr, iv, left, readback(storeVal))]
   loop.carry = true
   // Only on a non-empty range, so the seed's arr[LO-1] load matches the original, which reads
   // it only when it iterates; on an empty one the loop as written runs nothing.
-  const runs = [cmpOp, cloneIR(LO), cloneIR(HI)], carried = [';', ['let', ['=', left, ['[]', arr, [null, loVal - 1]]]], loop]
-  return [written ? ['if', ['&&', runs, [cmpOp === '<' ? '<=' : '<', cloneIR(HI), ['.', arr, 'length']]], carried, [';', written]] : ['if', runs, carried]]
+  const runs = [cmpOp, cloneIR(LO), cloneIR(HI)], seed = ['let', ['=', left, ['[]', arr, [null, loVal - 1]]]]
+  if (lands) return { stmts: [['if', runs, [';', seed, loop]]] }
+  coldLoops(stmt)
+  return { arms: [[['&&', runs, [cmpOp === '<' ? '<=' : '<', cloneIR(HI), ['.', arr, 'length']]], [seed, copyLoop(loop, 'rc', inner)]]] }
 }
 
 // A loop carrying a recurrence's cell, two cells a pass; or null.
-function tryPair(stmt, cm) {
-  // (a loop a version left as written runs cold: no pair of it)
-  if (!isArr(stmt) || stmt.cold || !stmt.carry) return null
+function pair(stmt, { assigned: cm }) {
+  if (!stmt.carry) return null
   const L = normalizeLoop(stmt)
   if (!L || L.kind !== 'for') return null
   const body = L.body
@@ -253,34 +248,14 @@ function tryPair(stmt, cm) {
   const second = renameDecls(body.slice(1).map(s => subIv(s, iv, next)), `${T}r${freshLoopId()}`)
   const pairs = ['for', L.init, L.cond, ['+=', iv, [null, 2]], [';', ...body.slice(1), ['if', [cmpOp, cloneIR(next), cloneIR(HI)], [';', ...second]]]]
   for (const k in stmt) if (!(k in pairs)) pairs[k] = stmt[k]
-  return [pairs]
+  return { stmts: [pairs] }
 }
 
-/** The recurrence loops of `body`, each with its cell in a scalar. */
-export const carryRecurrence = (body, cm, view) => rewriteBlocks(body, stmt => tryCarry(stmt, cm, view))
-/** The loops of `body` carrying a recurrence's cell, two cells a pass. */
-export const pairRecurrence = (body, cm) => rewriteBlocks(body, stmt => tryPair(stmt, cm))
-
-// (every function, its closures' loops included: a closure's writes are in the function's census)
-const sweepFuncs = (rewrite) => {
-  const o = ctx.transform.optimize
-  if (!o || o.unrollRecurrence === false) return false
-  let changed = false
-  for (const func of ctx.funcs.list) {
-    if (func.raw || !isBlockBody(func.body)) continue
-    // (a function past its growth budget keeps its loops as written, src/growth.js)
-    if (nodeSize(func.body) > SOURCE_FULL) continue
-    const body = rewrite(func.body, closureMutatedVars(frameNode(func)), ctx.summary?.at(func.sig))
-    if (body === func.body) continue
-    setFuncBody(func, body)
-    changed = true
-  }
-  return changed
-}
+const recurrences = (provide) => !!ctx.transform.optimize && ctx.transform.optimize.unrollRecurrence !== false && versionLoops(provide, Infinity, CLOSURES)
 /** Plan sweep, ahead of the loop versioning: a recurrence's cell in a scalar. */
-export const carryRecurrences = () => sweepFuncs(carryRecurrence)
+export const carryRecurrences = () => recurrences(carry)
 /** Plan sweep, after it: the loops carrying a cell so, two cells a pass. */
-export const unrollRecurrences = () => sweepFuncs(pairRecurrence)
+export const unrollRecurrences = () => recurrences(pair)
 
 // ── Keyed recurrence: the next key mixes off the chain (speed tier) ─────────
 //

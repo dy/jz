@@ -30,15 +30,12 @@
 //     on Numbers.
 // A plan pass ahead of the integral copies: they read the pair's loops as written loops.
 
-import { normalizeLoop, rewriteBlocks, freshLoopId, unitIncVar, loopLitVal, closureMutatedVars } from './loop-model.js'
-import { T, blockList, numberGuard, walkAst, some } from '../ast.js'
+import { normalizeLoop, freshLoopId, unitIncVar, loopLitVal } from './loop-model.js'
+import { T, blockList, numberGuard, some } from '../ast.js'
 import { ctx } from '../ctx.js'
-import { frameNode } from '../function.js'
-import { freshId } from '../ir.js'
 import { cloneWithSubst } from '../type.js'
-import { collectBindings, nodeSize, freshTypedArrayLocals, freshReturningFuncs } from './plan/common.js'
-import { invalidateBodies } from './analyze.js'
-import { invalidateProgramFactsCache } from './program-facts.js'
+import { freshTypedArrayLocals, freshReturningFuncs } from './plan/common.js'
+import { coldLoops, copyLoop, versionLoops } from './plan/versions.js'
 import { isExported } from './func-exports.js'
 
 const MAX_SIZE = 600   // nodes of a loop the pair copies five times
@@ -65,7 +62,7 @@ const access = (n, i) => {
 /** The loop's pairing plan, or null. */
 function plan(stmt, cm, buffers) {
   const L = normalizeLoop(stmt)
-  if (!L || L.kind !== 'for' || nodeSize(stmt) > MAX_SIZE) return null
+  if (!L || L.kind !== 'for') return null
   // the items: `for (let b = start; b < n; b++)`
   const init = L.init
   if (!Array.isArray(init) || init[0] !== 'let' || init.length !== 2 || !Array.isArray(init[1]) || init[1][0] !== '=') return null
@@ -144,8 +141,9 @@ function plan(stmt, cm, buffers) {
   return { L, b, n, decls, own, i, i0: loopLitVal(i0), l, stmts, conflicts, numbers }
 }
 
-function tryJam(stmt, cm, buffers) {
-  const P = plan(stmt, cm, buffers)
+/** The loop over pairs of its items (plan/versions.js), `buffers` the arrays that are buffers of their own. */
+function jam(stmt, at, buffers) {
+  const P = buffers.size ? plan(stmt, at.assigned, buffers) : null
   if (!P) return null
   const id = freshLoopId()
   const { b, n, i, i0, l } = P
@@ -178,18 +176,12 @@ function tryJam(stmt, cm, buffers) {
   const pair = [';', ['const', ['=', bNext, ['+', b, lit(1)]]], ...declsA, ...declsB, ['if', and(tests), ['{}', both], ['{}', apartNot]]]
   // (an odd last item runs once: its loop cold)
   const alone = cloneWithSubst(P.L.body, new Map())
-  walkAst(alone, { enter: (x) => { if (x[0] === 'for') { x.cold = true; if (Array.isArray(x[4])) x[4].cold = true } } })
-  let out = ['for', P.L.init, P.L.cond, ['=', b, ['+', b, lit(2)]],
-    [';', ['if', ['<', ['+', b, lit(1)], n], ['{}', pair], ['{}', blockList(alone)]]]]
+  coldLoops(alone)
+  const out = copyLoop(['for', P.L.init, P.L.cond, ['=', b, ['+', b, lit(2)]],
+    [';', ['if', ['<', ['+', b, lit(1)], n], ['{}', pair], ['{}', blockList(alone)]]]], 'jd')
   // (a bound of no known kind is tested once: an object's valueOf would run another number of times)
   // (a module constant is a literal to the emitter)
-  if (isName(n) && !ctx.scope.consts?.has(n)) out = ['if', numberGuard(n), ['{}', [';', out]], ['{}', [';', stmt]]]
-  // the copy's declarations under names of its own
-  const owned = new Set()
-  collectBindings(out, owned)
-  owned.delete(b)
-  out = cloneWithSubst(out, new Map(), new Map([...owned].map(x => [x, `${x}${T}jd${freshId(ctx)}`])))
-  return [out]
+  return isName(n) && !ctx.scope.consts?.has(n) ? { arms: [[numberGuard(n), [out]]] } : { stmts: [out] }
 }
 
 /**
@@ -236,18 +228,5 @@ export function jamLoopItems(programFacts) {
   const freshMemo = new Map()
   const freshOf = (func) => { let f = freshMemo.get(func); if (!f) freshMemo.set(func, f = func?.body ? freshTypedArrayLocals(func.body, null, freshFns) : new Set()); return f }
   const paramsOf = bufferParams(programFacts, freshOf)
-  let changed = false
-  for (const func of ctx.funcs.list) {
-    if (func.raw || !func.body) continue
-    const buffers = new Set([...paramsOf(func), ...freshOf(func)])
-    if (buffers.size === 0) continue
-    const cm = closureMutatedVars(frameNode(func))
-    const body = rewriteBlocks(func.body, stmt => tryJam(stmt, cm, buffers))
-    if (body === func.body) continue
-    invalidateProgramFactsCache(func.body)
-    invalidateBodies([func.body])
-    func.body = body
-    changed = true
-  }
-  return changed
+  return versionLoops((loop, at) => jam(loop, at, at.memo ??= new Set([...paramsOf(at.func), ...freshOf(at.func)])), MAX_SIZE)
 }

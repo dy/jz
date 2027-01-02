@@ -47,7 +47,7 @@
 // names are plan/versions.js's, a copy of at most 800 nodes. A plan pass ahead of
 // the integral copies: they read the copy's counters, the summary its fresh names.
 
-import { litN, loopLitVal, normalizeLoop, freshLoopId, soleUnitInc, unitIncVar, loopHazards, closureMutatedVars } from './loop-model.js'
+import { litN, loopLitVal, normalizeLoop, freshLoopId, soleUnitInc, unitIncVar, loopHazards } from './loop-model.js'
 import { T, some, numberGuard, walkAst, nodeEqual } from '../ast.js'
 import { ctx } from '../ctx.js'
 import { BARE, coldLoops, copyLoop, versionLoops } from './plan/versions.js'
@@ -345,7 +345,7 @@ function initNames(init) {
 function reduce(stmt, at) {
   const L = normalizeLoop(stmt)
   if (!L) return null
-  const M = loopModel(L, at.memo ??= closureMutatedVars(at.frame))
+  const M = loopModel(L, at.assigned)
   if (!M) return null
   // The guard runs before the loop: a name a `for` init declares or assigns reads there as its
   // initializer where that is a literal or a name from outside the init, else not at all.

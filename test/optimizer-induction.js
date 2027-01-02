@@ -8,7 +8,8 @@ import { fusedRewrite } from '../src/optimize/peephole.js'
 import { ctx } from '../src/ctx.js'
 import { T, walkAst } from '../src/ast.js'
 import parseWat from 'watr/parse'
-import { carryRecurrence, pairRecurrence } from '../src/compile/loop-recurrence.js'
+import { unrollRecurrences } from '../src/compile/loop-recurrence.js'
+import { rewriteBlocks } from '../src/compile/loop-model.js'
 import encodeWat from 'watr/compile'
 import { run, oracle, compileInProcess, compile, sums } from './util.js'
 import { parse, loopCount, count, walk } from '../scripts/wat-probe.mjs'
@@ -595,11 +596,6 @@ test('counted loops: a counter declared outside the for is the loop\'s own', () 
   }
 })
 
-test('rec-unroll: an empty statement in a body is no loop', () => {
-  const body = [';', null]
-  is(carryRecurrence(body, new Set()), body, 'the carry leaves the body as it is')
-  is(pairRecurrence(body, new Set()), body, 'and the pairs')
-})
 test('rec-unroll: the pairs are made of a loop the carry marked, where its cell runs whole and leaves the counter alone', () => {
   // The second cell stands under the loop's test one cell on: a `continue` in the first would pass it by, and
   // a write of the counter is no cell at `j + 1`. The mark is the carry's alone: no loop without it is paired.
@@ -608,9 +604,10 @@ test('rec-unroll: the pairs are made of a loop the carry marked, where its cell 
     if (carry) l.carry = true
     return [';', l]
   }
-  // (the pass asks the compile's facts what a cell writes: a compile first, for the facts of a session)
-  compileInProcess('export let f = () => 0')
-  const paired = (body) => pairRecurrence(body, new Set()) !== body
+  // (the sweep over the one function of a compile, its body the loop's)
+  compileInProcess('export let f = () => 0', { optimize: 'speed' })
+  const func = ctx.funcs.list.find(f => f.body && !f.raw)
+  const paired = (body) => { func.body = body; return unrollRecurrences() }
   ok(paired(loop(true)), 'a marked loop is paired')
   ok(!paired(loop(false)), 'an unmarked one is not')
   ok(!paired(loop(true, ['if', 'c', ['continue']])), 'nor one whose cell may `continue`')
@@ -825,6 +822,5 @@ test('loop rewrites: a body that holds a NaN literal and nothing to rewrite keep
   // (compile/loop-model.js rewriteBlocks: the NaN child, unequal to itself, read as a change and
   // copied the body, and a pass that takes a new body for its change ran the summary again)
   const body = ['{}', [';', ['let', ['=', 'x', [null, NaN]]], ['return', ['+', 'x', [null, 1]]]]]
-  is(carryRecurrence(body, new Set(), null) === body, true, 'the body comes back as it went in')
-  is(pairRecurrence(body, new Set()) === body, true, 'from the pairs too')
+  is(rewriteBlocks(body, () => null) === body, true, 'the body comes back as it went in')
 })
