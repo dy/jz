@@ -1956,3 +1956,18 @@ export const f = (n) => { const a = new Int32Array(8); let x = 0; o: { x = 3; fo
   ok(/\(global \$H\s*\(mut i32\)/.test(compile(word, { wat: true, optimize: 2 })), 'a module variable written past a loop in the block holds a word')
   ok(!/i32\.(lt|ge)_u/.test(funcWat(compile(read, { wat: true, optimize: 2 }), 'f')), 'an element read past the block is known to be there')
 })
+
+// A closure may read a parameter before the body writes it: what it enters with is of its lifetime. Read off the body's
+// writes alone, a text, a fraction or an object a closure converts was a whole number to it.
+test('interval proof: a parameter a closure reads holds what it enters with', () => {
+  const src = `let n = 0
+    const times = (c, d) => { const w = (k) => c * k; let r = w(5); c = 0; if (d > 0) r += times([d], d - 1); return r }
+    const less = (c, d) => { const w = (k) => c < k ? 1 : 2; let r = w(5); c = 0; if (d > 0) r += less(d > 1 ? '20' : '1', d - 1); return r }
+    const whole = (c, d) => { const w = (k) => Math.floor(c) === c ? k : 2; let r = w(5); c = 0; if (d > 0) r += whole(c + 0.5, d - 1); return r }
+    const word = (c) => { const w = (k) => (c | 0) + k; const r = w(5); c = 0; return r }
+    export let f = (u) => [times([3], u), less('30', u), whole(u / 8, u), word({ valueOf() { n++; return u } }), n].join()`
+  for (const optimize of levels(0, 2, 3, 'size')) {
+    const own = jz(src, { optimize }).exports, host = oracle(src)
+    for (const u of [0, 3, 4]) is(own.f(u), host.f(u), `f(${u}) at ${optimize}`)
+  }
+})

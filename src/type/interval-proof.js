@@ -245,12 +245,13 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
   // names written inside ANY closure in this body: a later call can change them at
   // any point — they never hold a trusted interval
   const closureWrites = new Set()
+  const closureReads = new Set()   // of the names whose numbers are asked, those a closure in this body reads
   // the names the body declares: none of them is the module binding it may shadow
   const owned = new Set(own)
   if (own) for (const name of own) declared.add(name)
   const needed = !out && !written && (calls || stores || bindings || values) ? new Set() : null
   const collectClosureWrites = (n, inClosure) => {
-    if (typeof n === 'string') return bindings?.has(n) ?? false
+    if (typeof n === 'string') { const asked = bindings?.has(n) ?? false; if (asked && inClosure) closureReads.add(n); return asked }
     if (!Array.isArray(n)) return false
     const into = inClosure || n[0] === '=>'
     if (n[0] === 'let' || n[0] === 'const') for (let k = 1; k < n.length; k++) {
@@ -323,6 +324,8 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
   const valueOf = (name) => env.get(name) ?? assume?.(name) ?? carried(name)
   // A parameter's entry: the range its callers prove, else what it carries.
   if (entry) for (const [name, range] of entry) if (!range) { const c = carried(name); if (c) env.set(name, c) }
+  // (one a closure reads may be read before the body writes it: what it enters with is of its lifetime)
+  if (entry) for (const name of closureReads) if (entry.has(name)) recordBinding(name, env.get(name))
   // The code unit reads this body's loops hold in bounds, as the walk finds
   // them: inBoundsCharCodeAt's per-body memo is emission's, and an analysis
   // ahead of a caller-proven length bound must not fill it.
