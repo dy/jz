@@ -328,3 +328,26 @@ test('cond-vectorize: a comparison of numbers that are words is a comparison of 
   export let go = () => { for (let i = 0; i < 64; i++) { const d = a[i]; o[i] = d === 0 ? 1 : d * 0.5 } }`, 'go')
   ok(/i32x4\.eq/.test(f) && !/f64x2\.eq/.test(f), 'one comparison of four words')
 })
+
+// Two arms that end in a store to one place store once, after them, at the place as it reads there: an index the arm
+// wrote again in an `if` of its own, or read before it wrote it, named another, and one stepped in both arms never
+// came to an end (a stack overflow as it compiled).
+test('cond-vectorize: both arms store where each names the place', () => {
+  const bodies = {
+    'an index of its own in each arm': 'if (a[i] > 2) { const k = i ^ 1; o[k] = a[i] } else { const k = i ^ 1; o[k] = -1 }',
+    'an index both step': 'if (a[i] > 2) { j = j + 1 | 0; o[j & 31] = a[i] } else { j = j + 1 | 0; o[j & 31] = -a[i] }',
+    'an index given itself': 'let k = i; if (a[i] > 2) { k = k; o[k] = a[i] } else { o[k] = 2 }',
+    'an index written again in an arm of the arm': 'let k = i; if (a[i] > 1) { k = i; if (a[i] > 3) k = i ^ 1; o[k] = a[i] } else { o[i] = 2 }',
+    'an index read before it is written': 'let k = i ^ 1, m = 0; if (a[i] > 2) { m = k; k = i; o[m] = a[i] } else { o[i] = 2 } t += k + m',
+    'an index the other arm writes': 'let k = i; if (a[i] > 2) { k = i ^ 1; o[k] = 1 } else { o[k] = 2 } t += k',
+  }
+  const s = Object.values(bodies).map((b, n) => `export const f${n} = (m) => { const a = new Float64Array(16), o = new Float64Array(32); let j = 0, t = 0
+    for (let i = 0; i < 16; i++) a[i] = (i * 7 + m) % 5
+    for (let i = 0; i < 16; i++) { ${b} }
+    return o.join() + ' ' + j + ' ' + t }`).join('\n')
+  const want = oracle(s)
+  for (const optimize of ownedLevels(0, 2, 3, 'size')) {
+    const got = jz(s, { optimize }).exports
+    Object.keys(bodies).forEach((name, n) => { for (const m of [0, 1, 3]) is(got['f' + n](m), want['f' + n](m), `${name}, ${m} at ${optimize}`) })
+  }
+})

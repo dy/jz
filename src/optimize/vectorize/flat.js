@@ -230,22 +230,34 @@ export function flatten(body, types, fresh, pure = null, from = new Map()) {
 /** The stores both arms end in, each pair to one place, taken out of them: what follows the `if`. The
  *  value of one is evaluated ahead of the store before it then, so none but the first may read memory. */
 function together(arms, types, fresh, from) {
-  const [a, b] = arms, own = new Set(), tail = []
-  const sets = (n) => { if (!isArr(n)) return; if (n[0] === 'local.set') own.add(n[1]); for (const c of n) sets(c) }
+  const [a, b] = arms, writes = new Map(), tail = []
+  const count = (n, k) => {
+    if (!isArr(n)) return
+    if (n[0] === 'local.set') { const w = writes.get(n[1]) ?? [0, 0]; w[k]++; writes.set(n[1], w) }
+    for (const c of n) count(c, k)
+  }
   const loads = (n) => isArr(n) && (!!LOAD_OPS[n[0]] || n.some(loads))
-  sets(a); sets(b)
-  // (an address as it reads outside its arm: a base or an index the arm staged is its definition)
-  const outside = (n, arm) => {
+  count(a, 0); count(b, 1)
+  // An address the `k`-th arm reads at its statement `end`, as it reads after both: a base or an index the arm
+  // staged ahead of there, by the one write it makes of it, is what it staged. One written again, in an `if` of
+  // the arm's too, or read as it stood before the arm wrote it (`j = j + 1`), is no longer there to read.
+  const outside = (n, k, end) => {
     if (!isArr(n)) return n
-    if (n[0] !== 'local.get' || !own.has(n[1])) { const out = []; for (const c of n) { const v = outside(c, arm); if (v == null) return null; out.push(v) } if (from.has(n)) from.set(out, from.get(n)); return out }
-    const defs = arm.filter(s => isArr(s) && s[0] === 'local.set' && s[1] === n[1])
-    return defs.length === 1 && !loads(defs[0][2]) ? outside(defs[0][2], arm) : null
+    if (n[0] === 'local.get' && writes.has(n[1])) {
+      if (writes.get(n[1])[k] !== 1) return null
+      const at = arms[k].findIndex(s => isArr(s) && s[0] === 'local.set' && s[1] === n[1])
+      return at > 0 && at < end && !loads(arms[k][at][2]) ? outside(arms[k][at][2], k, at) : null
+    }
+    const out = []
+    for (const c of n) { const v = outside(c, k, end); if (v == null) return null; out.push(v) }
+    if (from.has(n)) from.set(out, from.get(n))
+    return out
   }
   for (let k = 1; k < a.length && k < b.length; k++) {
     const s = a[a.length - k], t = b[b.length - k], last = s.length - 1
     if (!STORE_OPS[s[0]] || s[0] !== t[0] || t.length !== s.length || (last === 3 && s[1] !== t[1])) break
-    const at = outside(s[last - 1], a)
-    if (at == null || !nodeEqual(at, outside(t[last - 1], b))) break
+    const at = outside(s[last - 1], 0, a.length - k)
+    if (at == null || !nodeEqual(at, outside(t[last - 1], 1, b.length - k))) break
     const name = `$__put${fresh.next++}`
     types.set(name, s[0].slice(0, 3))
     a[a.length - k] = ['local.set', name, s[last]]
