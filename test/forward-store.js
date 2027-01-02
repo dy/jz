@@ -158,6 +158,13 @@ test('store forwarding: a store overwritten unread leaves behind what its value 
     ['a temporary it alone reads', () => block(['local.set', '$t', sum(g('$x'))], ['f64.mul', g('$t'), g('$t')])], ['a call that only computes', () => ['call', '$math.sin', g('$x')]],
   ]) is(left(value()), [], why + ' goes whole')
   is(left(tee(), ['local.set', '$r', g('$t')]), [['drop', tee()]], 'a local read after it is written')
+  // (the read one the walk itself left: a load of the bytes a local of the store's value was loaded from)
+  const other = () => ['f64.load', 'offset=8', g('$o')], loaded = () => block(['local.set', '$t', other()], sum(g('$t')))
+  is(left(loaded(), ['local.set', '$r', other()]), [['drop', loaded()]], 'a local a later load is read from')
+
+  const held = `const W = []\nconst X = [0.5, undefined, 2.5, true, null, 7, 0, false]
+    const h = (a, b) => { b = a; W[0] = (k) => { a; X[b] }; W[0](7); a ^= b; a = b; return a }\nexport const f = (n) => h(X[n & 7], n)`
+  for (const optimize of levels(0, 2, 3, 'size')) for (let n = 0; n < 8; n++) agree(held, 'f', [n], { optimize }, `a name two closures share, given ${n} at ${optimize}`)
 
   const values = ['t(n)', 'g = n + 1.5', 'g |= 4', 'g++', 'k = n + 2.5', 'q.z = n + 0.5', 'L.push(n)', '(t(1), n)', 'n > 2 ? t(1) : 3.5', 'thrown(n)']
   const places = [['let x = 1; const c = [() => x]', 'x', 'c[0]()'], ['const o = { x: 1, y: n }; L[0] = o', 'o.x', 'L[0].x + L[0].y'], ['const a = [1, n, 3]; L[0] = a', 'a[1]', 'L[0].join()']]

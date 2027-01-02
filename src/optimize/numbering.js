@@ -514,7 +514,6 @@ const sForget = (t, acc, keep = null) => {
 const memory = (fn, bodyStart, fx, root, kind, runs) => {
   const stored = !!kind.stores
   if (stored) normalizeTransparentBlocks(fn)
-  const counts = stored ? localGetCounts(fn) : null
   const names = new Set(), added = []
   for (let i = 2; i < bodyStart; i++) if (isArr(fn[i]) && typeof fn[i][1] === 'string') names.add(fn[i][1])
   let next = 0
@@ -933,8 +932,10 @@ const memory = (fn, bodyStart, fx, root, kind, runs) => {
       let did = added.length > 0
       const left = writing.length ? localGetCounts(fn) : null
       for (const [parent, b] of writing) if (idle(b[2], left, fx)) { const i = parent.indexOf(b); if (i >= 0) parent[i] = b[3] }
-      for (const r of stores) {
-        if (!r.over || r.read) continue
+      const gone = stores.filter(r => r.over && !r.read)
+      // (the reads of each local as the walk leaves them: a load it forwarded may read one a store that goes wrote)
+      const counts = gone.length ? localGetCounts(fn) : null
+      for (const r of gone) {
         const i = r.parent.indexOf(r.node)
         if (i < 0) continue
         const a = accessOf(r.node)
