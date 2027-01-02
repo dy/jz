@@ -44,7 +44,10 @@ concurrency:
 # 52631470085 to 52698888182: 145 to 175 the leg whole), the last stopped at the hour with
 # its every test passed: it is cut in 7. The generated suite on WASI, cut in 4, had slices of
 # 30 to 50 min in run 52924866150 and one stopped at the hour with nothing failed, which
-# took 39 on another machine: 121 files of 20,525 recorded seconds, it is cut in 5.
+# took 39 on another machine: 121 files of 20,525 recorded seconds, it was cut in 5.
+# Cut in 5 its longest slice took 52 to 60 min in each of six batteries (runs 53244534658
+# to 53292131551), the last one's stopped at the hour with nothing failed: 132 files of
+# 25,013 recorded seconds, 131 of 22,941 on WASI, each is cut in 6.
 jobs:
   # The source checks, the examples' build and the public types: no suite leg.
   checks:
@@ -178,16 +181,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { variant: default, slice: 1, slices: 5 }
-          - { variant: default, slice: 2, slices: 5 }
-          - { variant: default, slice: 3, slices: 5 }
-          - { variant: default, slice: 4, slices: 5 }
-          - { variant: default, slice: 5, slices: 5 }
-          - { variant: wasi, slice: 1, slices: 5 }
-          - { variant: wasi, slice: 2, slices: 5 }
-          - { variant: wasi, slice: 3, slices: 5 }
-          - { variant: wasi, slice: 4, slices: 5 }
-          - { variant: wasi, slice: 5, slices: 5 }
+          - { variant: default, slice: 1, slices: 6 }
+          - { variant: default, slice: 2, slices: 6 }
+          - { variant: default, slice: 3, slices: 6 }
+          - { variant: default, slice: 4, slices: 6 }
+          - { variant: default, slice: 5, slices: 6 }
+          - { variant: default, slice: 6, slices: 6 }
+          - { variant: wasi, slice: 1, slices: 6 }
+          - { variant: wasi, slice: 2, slices: 6 }
+          - { variant: wasi, slice: 3, slices: 6 }
+          - { variant: wasi, slice: 4, slices: 6 }
+          - { variant: wasi, slice: 5, slices: 6 }
+          - { variant: wasi, slice: 6, slices: 6 }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
