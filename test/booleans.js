@@ -868,3 +868,21 @@ test('a name written in the middle of an expression is read as what it holds fro
     for (const f of ['same', 'kind', 'sum', 'arg', 'arm', 'held']) for (const n of [0, 2, 3]) is(own[f](n), host[f](n), `${f}(${n}) at ${optimize}`)
   }
 })
+
+// `list && n > 2` asked for its Number: the truth is the list's own. Its Number (0 for [], NaN for an object) was asked
+// instead, and an object's `valueOf` ran for a test that converts nothing.
+test('a choice asked for its Number tests what its left side holds', () => {
+  const src = `let c = 0
+    export let ready = (n) => { const o = n > 2 ? { ready: true } : null; return (o && o.ready) | 0 }
+    export let count = (n) => { const o = n > 1 ? { ready: n > 2 } : null; let t = 5; t += (o && o.ready); return t }
+    export let list = (n) => { const s = n > 2 ? [] : [0]; return [(s && n > 1) | 0, (s && n > 1) * 2, -(s && n > 1), +(s && n > 1), (s && n > 1) > 0, Math.max(s && n > 1, 0), Number(s && n > 1)].join() }
+    export let text = (n) => { const s = n > 2 ? '0' : 'x'; return (s && n > 1) * 3 }
+    export let fn = (n) => { const g = () => 1; return (g && n > 2) | 0 }
+    export let missing = (n) => { const o = n > 2 ? { a: 1 } : undefined; return (o && n > 0) * 1 }
+    export let once = (n) => { c = 0; const o = n > 9 ? null : { valueOf() { c++; return 0 } }; const r = (o && n > 2) | 0; return r * 10 + c }`
+  const host = oracle(src)
+  for (const optimize of levels(0, 2, 3, 'size')) {
+    const own = run(src, { optimize })
+    for (const f of ['ready', 'count', 'list', 'text', 'fn', 'missing', 'once']) for (const n of [0, 2, 3]) is(own[f](n), host[f](n), `${f}(${n}) at ${optimize}`)
+  }
+})

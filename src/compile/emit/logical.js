@@ -103,7 +103,11 @@ function choiceValue(self, emitter) {
     const q = y(number)
     if (ends) return joined(ends(), q, join(test))
     if (op === '??') return joined((tagsOf(kindOf(a)) & ~NULL_BITS) === bitOf(K.NUMBER) ? left() : coerceAtomsToNum(left()), q, join(test))
-    // (what a value is as a Number is as true as the value: 0 or NaN of what is false or missing)
+    // (a left side of a kind whose Number says nothing of its truth, `list && n > 2`: the value's own truth decides, and
+    // only what is false of it, a number or an atom, is converted)
+    const lefts = tagsOf(kindOf(a))
+    if ((lefts & ~NUMERIC) !== 0) return joined(coerceAtomsToNum(left(), (lefts & bitOf(K.BOOL)) !== 0), q, join(test))
+    // (what one of a number, a truth value or nothing is as a Number is as true as it is: 0 or NaN of what is false or missing)
     const p = x(number), word = p.type === 'i32'
     if (and && word) { const zero = typed(['i32.const', 0], 'i32'); if (q.unsigned) zero.unsigned = true; return joined(zero, q, join(p)) }
     const h = word ? tempI32() : temp(), kept = ['local.tee', `$${h}`, p]
