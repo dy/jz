@@ -148,3 +148,17 @@ test('loop heads: a name given a value past the loop stays declared where the he
     [`${head} in a loop around it`, `export let f = (x) => { let s = 0; for (let k = 0; k < 2; k++) { let i = 0; ${head} s += (i = x) } return s }`, ...calls],
   ]))
 })
+
+test('loop heads: a count a loop steps beside its counter starts at what it was given', () => {
+  const given = [[4, '5'], [0, '5'], [3, null], [0, null], [4, true], [4], [4, 0.1], [4, -3.5], [4, 9007199254740991], [3, 4294967296.75], [0, 0.5], [2, 7]]
+  check([
+    // (stepped once by the rounds, `'5' + 4`: a parameter's writes were counted, never the value it enters with)
+    ['a parameter', `export let f = (n, k) => { let s = 0; for (let i = 0; i < n; i++) { s += i; k++ } return [s, k].join('|') }`, ...given],
+    ['one that is the whole round', 'export let f = (n, k) => { for (let i = 0; i < n; i++) ++k; return k }', ...given],
+    ['one stepped down in a while', `export let f = (n, k) => { let i = 0; while (i < n) { k -= 2; i++ } return String(k) + i }`, ...given],
+    ['one stepped as a word', 'export let f = (n, k) => { for (let i = 0; i < n; i++) k = (k + 3) | 0; return k }', ...given],
+    ['one an arm gives a word', 'export let f = (n, k) => { if (n === 3) k = 5; for (let i = 0; i < n; i++) k += 3; return k }', ...given],
+    ['a word\'s step after steps that left the words', 'export let f = (n) => { let k = 2000000000; for (let i = 0; i < 4; i++) k += 1000000000; for (let i = 0; i < n; i++) k = (k + 3) | 0; return k }', [0], [2]],
+    ['a bitwise join of BigInts', 'export let f = (n, a) => { let k = BigInt(a) | 2n; for (let i = 0; i < n; i++) k++; return String(k) }', [4, 5], [0, 5]],
+  ])
+})

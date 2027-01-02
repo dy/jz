@@ -22,18 +22,20 @@ const LOOPS = {
 const ROUNDS = {
   'stepped last': 's += a[i & 15]; k++', 'stepped first': 'k++; s += a[i & 15]', 'by three': 's += a[i & 15]; k += 3', 'down by two': 's += a[i & 15]; k -= 2', 'two of them': 'k++; s += a[i & 15]; j += 5', 'stepped twice': 'k++; s += a[i & 15]; k++',
   'read by the round': 's += a[i & 15] * k; k++', 'its step read': 's += a[k++ & 15]', 'its step stored at': 'b[k++ & 15] = a[i & 15]', 'under a test': 'if (a[i & 15] > 3) k++; s += i', 'beside a break': 'k++; if (a[i & 15] === 6) break; s += i',
-  'by a half': 's += a[i & 15]; k += 0.5', 'in a nested loop': 'for (let q = 0; q < 3; q++) { s += a[(i + q) & 15]; k++ } j++', 'beside a store': 'b[i & 15] = a[i & 15] + 1; k++', 'nothing else': 'k++',
+  'by a half': 's += a[i & 15]; k += 0.5', 'as a word by three': 's += a[i & 15]; k = (k + 3) | 0', 'in a nested loop': 'for (let q = 0; q < 3; q++) { s += a[(i + q) & 15]; k++ } j++', 'beside a store': 'b[i & 15] = a[i & 15] + 1; k++', 'nothing else': 'k++',
 }
-const STARTS = { 'from zero': 'let k = 0, j = 0', 'from five': 'let k = 5, j = -1', 'from below zero': 'let k = -2, j = 0', 'given later': 'let k, j = 0; k = 0', 'from a half': 'let k = 0.5, j = 0', 'from a parameter': 'let k = d, j = 0', 'where integers end': 'let k = 9007199254740987 + d, j = -4503599627370499 + d', 'from no number': 'let k = d / 0, j = -d * 0', 'given anew': 'let k = 9, j = 0; r += k; k = 0' }
+const STARTS = { 'from zero': 'let k = 0, j = 0', 'from five': 'let k = 5, j = -1', 'from below zero': 'let k = -2, j = 0', 'given later': 'let k, j = 0; k = 0', 'from a half': 'let k = 0.5, j = 0', 'from a parameter': 'let k = d, j = 0', 'where integers end': 'let k = 9007199254740987 + d, j = -4503599627370499 + d', 'from no number': 'let k = d / 0, j = -d * 0', 'given anew': 'let k = 9, j = 0; r += k; k = 0', 'given by the caller': null }
 const READS = { returned: 'return r + s * 3 + k + j * 7', 'read by a closure': 'const g = () => k + 1; return g() + s + j', 'stepped again': 'for (let z = 0; z < 2; z++) { s += k; k++ } return s + k + j' }
 const ARGS = [[0, 0], [1, 0], [7, 2], [16, 3], [16.5, 3], [7, 2.5], [-4, 1], [0 / 0, 1], [-0, -0], [40, -2], [5, 9]]
+// (what a caller gives a count is no integer yet; a text is, README Numeric export parameters)
+const GIVEN = [[0, 1], [7, 2], [5, 9]].flatMap(a => [null, true, undefined, 0.1, -3.5, 9007199254740987].map((k, j) => [...a, k, j]))
 const TALLIES = Object.entries(LOOPS).flatMap(([loop, l]) => Object.entries(ROUNDS).flatMap(([round, b]) => Object.entries(STARTS).flatMap(([start, s]) => Object.entries(READS).map(([read, u]) => ({
-  name: `${loop}, a count ${start}, ${round}, ${read}`, sides: [loop, round, start, read], args: ARGS,
+  name: `${loop}, a count ${start}, ${round}, ${read}`, sides: [loop, round, start, read], args: s === null ? GIVEN : ARGS,
   // (README, Float results at `'speed'`: a sum of n terms within n * 2 ** -52 of their total magnitude. A count about
   // 2 ** 53 that takes 130 steps, read three times, and one about 2 ** 52 that takes 43, read seven times.)
-  within: start === 'where integers end' ? 3 * 130 * 2 + 7 * 43 : 0,
+  within: s === null || start === 'where integers end' ? 3 * 130 * 2 + 7 * 43 : 0,
   src: `const a = new Float64Array(16), b = new Float64Array(16)
-export let f = (n, d) => { for (let q = 0; q < 16; q++) { a[q] = q % 7; b[q] = 0 } let s = 0, r = 0; ${s}; ${l(b)}; s += b[1] + b[2] * 5; ${u} }` })))))
+export let f = (n, d${s === null ? ', k, j' : ''}) => { for (let q = 0; q < 16; q++) { a[q] = q % 7; b[q] = 0 } let s = 0, r = 0; ${s ?? ''}; ${l(b)}; s += b[1] + b[2] * 5; ${u} }` })))))
 
 test(sampled('tallies: a count a loop steps beside its counter ends where the rounds take it'), () => {
   population('tallies', everyPair(TALLIES), { configs: [0, 2, 'size', 'speed'], own: ['a', 'b'], chunk: 6 })

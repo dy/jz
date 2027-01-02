@@ -994,23 +994,29 @@ export const canonicalizeCountedLoops = () => {
 /** A jump out of a round of the loop with the body `n`: its own `break` or `continue`, or one to a label. */
 const jumps = (n, inner = false) => Array.isArray(n) && n[0] !== '=>' && (n[0] === 'break' || n[0] === 'continue' ? !inner || typeof n[1] === 'string'
   : n.some(c => jumps(c, inner || n[0] === 'for' || n[0] === 'while')))
-/** The names of `body` that hold counts: every write an integer literal, a word, another count, or a step by an
- *  integer. A count is an integer, and no run steps one past 2^53. */
-const countsOf = (body, captured) => {
-  const writes = new Map(), put = (name, v) => { const l = writes.get(name); if (l) l.push(v); else writes.set(name, [v]) }
-  walkAst(body, { enter: n => {
+/** The names of `func` that hold counts: every write an integer literal, a word, another count, or a step by an integer
+ *  (what a call gives a parameter may be anything). A count is an integer, and no run steps one past 2^53. Each name to
+ *  whether it holds words alone, no step among its writes. */
+const countsOf = (func, captured, view) => {
+  const writes = new Map(), put = (name, v) => { const l = writes.get(name); if (l) l.push(v); else writes.set(name, [v]) }, STEP = true
+  for (const p of func.sig.params) put(p.name, null)
+  walkAst(func.body, { enter: n => {
     if (n[0] === 'let' || n[0] === 'const') { for (let j = 1; j < n.length; j++) if (typeof n[j] === 'string') put(n[j], null) }
-    else if (MUTATE_OPS.has(n[0]) && typeof n[1] === 'string') put(n[1], n[0] === '=' ? n[2] : stepOf(n, n[1]) ? lit(1) : null)
+    else if (MUTATE_OPS.has(n[0]) && typeof n[1] === 'string') put(n[1], n[0] === '=' ? n[2] : stepOf(n, n[1]) ? STEP : null)
   } })
-  const word = (v) => isInt(v) && !Object.is(v[1], -0) || Array.isArray(v) && WORD_OPS.has(v[0]) || typeof v === 'string' && writes.has(v)
-  let again = true
-  while (again) {
-    again = false
-    const out = []
-    for (const [name, vs] of writes) if (captured.has(name) || ctx.scope.globals.has(name) || !vs.every(word)) out.push(name)
-    for (const name of out) { writes.delete(name); again = true }
+  // (a bitwise operator over BigInts answers one)
+  const word = (v) => isInt(v) && !Object.is(v[1], -0) || Array.isArray(v) && WORD_OPS.has(v[0]) && view?.kindOfExpr(v) === NUMBER
+  // those of `names` whose every write is such a value, or another of them
+  const settle = (names, holds) => {
+    for (let n = -1; n !== names.size;) {
+      n = names.size
+      for (const name of [...names]) if (!writes.get(name).every(v => holds(v) || typeof v === 'string' && names.has(v))) names.delete(name)
+    }
+    return names
   }
-  return writes
+  const counts = settle(new Set([...writes.keys()].filter(name => !captured.has(name) && !ctx.scope.globals.has(name))), v => v === STEP || word(v))
+  const words = settle(new Set(counts), word)
+  return new Map([...counts].map(name => [name, words.has(name)]))
 }
 /** The step of a name an integer copy holds as a word, `k = (k + 3) | 0`: 3, or 0 (integral-loops.js). */
 const wordStep = (s, name) => {
@@ -1031,8 +1037,7 @@ const wordStep = (s, name) => {
 function settleTally(node, parent, idx, counts, numberOf, view, loose) {
   const isFor = node[0] === 'for', init = isFor ? node[1] : null, test = node[isFor ? 2 : 1], body = node[isFor ? 4 : 2]
   const stmts = stmtList(body)
-  const step = (s, name) => stepOf(s, name) || wordStep(s, name)
-  const count = (s) => typeof s?.[1] === 'string' && (counts.has(s[1]) && !!step(s, s[1]) || !!stepOf(s, s[1]) && loose(s[1]))
+  const count = (s) => typeof s?.[1] === 'string' && (!!stepOf(s, s[1]) && (counts.has(s[1]) || loose(s[1])) || counts.get(s[1]) === true && !!wordStep(s, s[1]))
   if (!stmts || !Array.isArray(test) || parent[0] !== ';' || !stmts.some(count) || jumps(body)) return false
   const steps = [...stmts, ...isFor && node[3] != null ? Array.isArray(node[3]) && node[3][0] === ',' ? node[3].slice(1) : [node[3]] : []]
   const near = (name) => { const r = numberOf(name); return !!r && r.whole && Math.max(Math.abs(r.lo), Math.abs(r.hi)) < 2 ** 52 }
@@ -1095,7 +1100,7 @@ export const settleTallies = () => {
     const loose = (name) => !!ctx.transform.optimize?.vectorizeLaneLocal && !captured.has(name) && !ctx.scope.globals.has(name) && view?.kindOfExpr(name) === NUMBER
     for (let n = loops.length - 1; n >= 0; n--) {
       const [node, parent] = loops[n]
-      if (settleTally(node, parent, parent.indexOf(node), counts ??= countsOf(func.body, captured), (name) => (levels ??= bindingNumbers(func)).get(name), view, loose)) changed = true
+      if (settleTally(node, parent, parent.indexOf(node), counts ??= countsOf(func, captured, view), (name) => (levels ??= bindingNumbers(func)).get(name), view, loose)) changed = true
     }
   }
   return changed
