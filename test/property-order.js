@@ -92,6 +92,37 @@ test('property order: reinsertion and later writes keep slot values and invalida
   }`, ['a', 'a', 'c'])
 })
 
+test('property order: a loop lists each object by its own keys, not by those of the object before', () => {
+  // ECMA-262 14.7.5.10 EnumerateObjectProperties, 20.1.2.10 Object.getOwnPropertyNames: the keys of the object asked
+  const walk = `
+    const keys = (list) => { let s = ''; for (const o of list) { for (const k in o) s += k + '=' + o[k] + ','; s += '/' } return s }
+    const names = (list) => { let s = ''; for (const o of list) s += Object.getOwnPropertyNames(o).join() + '/'; return s }
+  `
+  check(`export function f(k) {
+    const list = []
+    for (let i = 0; i < 4; i++) { const o = { a: i, b: 'b' + i }; if (i % 3 === k) o.extra = 5; list.push(o) }
+    let s = ''
+    for (const o of list) { for (const key in o) s += key + '=' + o[key] + ','; s += '/' }
+    return s
+  }`, [0, 1, 2])
+  check(walk + `export function f(k) {
+    const list = [{ a: 1, b: 2 }, { a: 3, b: 4 }, { a: 5, b: 6 }, { a: 7, b: 8 }]
+    list[k].extra = 5; list[k].more = 6
+    delete list[k + 1].b
+    delete list[k + 2].a
+    return keys(list) + names(list)
+  }`, [0, 1])
+  // the keys written after the module ran are held apart from the object's own
+  check(walk + `
+    const list = [{ a: 1, b: 2 }, { a: 3, b: 4 }, { a: 5, b: 6 }]
+    export function f(k) {
+      list[k].late = 7
+      delete list[2].a
+      return keys(list) + names(list)
+    }
+  `, [0, 0, 1])
+})
+
 test('collection order: nested empty and populated collections retain outer bounds', () => {
   check(`export function f(k) {
     const outer = new Map(), inner = new Map()

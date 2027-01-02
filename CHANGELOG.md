@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `for (const k in o)` and `Object.getOwnPropertyNames(o)` over a list of objects gave an object without added properties those of the object before it.
 - An object with a layout of its own could lose every field, silently, by where its names lay in the module's data: its names were dropped as unused.
 - `Date.parse(s)` and `new Date(s)` read the time and offset of a date-time string, and `YYYY`, `YYYY-MM` and `±YYYYYY` dates: `2024-02-29T10:20:30Z` was midnight of its day, and `2024-02` was NaN.
 - A program whose prototypes are values compiles: a class made in a function or over a base a variable holds, `new` of a held function, `Object.setPrototypeOf`, `C.prototype` read, written or listed, `Reflect`, `Symbol.hasInstance`. It is compiled a second time with prototypes looked up as it runs; every other program keeps its layouts. The WebTransport server of [discussion 124](https://github.com/dy/jz/discussions/124), one bundled file of 1 MB, compiles as it is and serves.

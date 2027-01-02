@@ -1954,6 +1954,9 @@ function emitEnumerateObject(t, emitStaticStore, emitDynStore, ro, dynOnly = fal
     ['local.set', `$${poffG}`, ['i32.const', 0]],
     ['local.set', `$${dnS}`, ['i32.const', 0]],
     ['local.set', `$${poffS}`, ['i32.const', 0]],
+    // (the walk's counts too: an object with no such list, a round after one that had it, has none)
+    ['local.set', `$${dnGReal}`, ['i32.const', 0]],
+    ['local.set', `$${dnSReal}`, ['i32.const', 0]],
     ['if', ['i32.and', hasHeader(), ['i32.ge_u', ['local.get', `$${base}`], heapResetIR()]],
       ['then',
         ['local.set', `$${props}`, ['i64.load', ['i32.sub', ['local.get', `$${base}`], ['i32.const', 16]]]],
