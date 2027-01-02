@@ -411,6 +411,8 @@ const boxed = (n) => {
   if (b?.[0] === 'i64.const' && a?.[0] === 'i64.extend_i32_u') return [String(b[1]), a[1]]
   return null
 }
+// (the value a pattern's assignment leaves, `(drop (local.get $x))`: no read)
+const unread = (n) => n[0] === 'drop' && n[1]?.[0] === 'local.get'
 export function narrowBoxedLocals(fn) {
   if (!Array.isArray(fn) || fn[0] !== 'func') return false
   const decls = new Map(), params = new Set()
@@ -419,7 +421,7 @@ export function narrowBoxedLocals(fn) {
   const tags = new Map(), bad = new Set(), written = new Map()
   // (a read as a Number, boxed again, would cost what the unboxes save: every read is an unbox or a tag test)
   const census = (n, arms, parent) => {
-    if (!Array.isArray(n)) return
+    if (!Array.isArray(n) || unread(n)) return
     const op = n[0], l = n[1]
     if ((op === 'local.set' || op === 'local.tee') && typeof l === 'string' && decls.get(l)?.[2] === 'f64') {
       census(n[2], arms, n)
@@ -441,7 +443,7 @@ export function narrowBoxedLocals(fn) {
   const open = (l) => typeof l === 'string' && decls.get(l)?.[2] === 'f64' && !params.has(l) && !chosen.has(l)
   const of = (l) => reads.get(l) ?? reads.set(l, { bits: 0, other: 0, into: null, written: false, loaded: false }).get(l)
   const walkReads = (n, parent) => {
-    if (!Array.isArray(n)) return
+    if (!Array.isArray(n) || unread(n)) return
     if (n[0] === 'local.get' && open(n[1])) {
       const r = of(n[1])
       if (parent?.[0] === 'i64.reinterpret_f64') r.bits++
