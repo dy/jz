@@ -18,15 +18,16 @@
  * @module type/interval-proof
  */
 import {
-  I32_MIN, I32_MAX, isI32, isReassigned, MUTATE_OPS, FLIPPED, NEGATED, ASSIGN_OPS as WRITE_OPS,
+  I32_MIN, I32_MAX, isI32, isReassigned, MUTATE_OPS, FLIPPED, NEGATED, literalTruth,
   stmtList, walkAst, some, someDeep, REFS_THROUGH_ARROWS, REFS_IN_EXPR, refsName, callArgs, alwaysLeaves, collectAssignedNames, effectiveWriteValue, nodeEqual,
 } from '../ast.js'
 import { ctx, getFactStore } from '../ctx.js'
-import { intLiteralValue, typedCtorRawOf, typedLengthCap, intExprRange, numsAt, staticObjectProps } from '../static.js'
+import { intLiteralValue, typedCtorRawOf, typedLengthCap, intExprRange, numsAt, staticObjectProps, arrayKindOf } from '../static.js'
 import { typedElemAux, intElemSpan } from '../../layout.js'
 import { nrBinary, nrUnary, nrMath, nrInts, nrPoint, nrValue, nrJoin, nrMeet as meet, nrEqual, nrSpan, nrWord, NR_WHOLE, NUMBER as ANY_NUMBER } from '../summary/num-range.js'
 import { idxKey, collectRedeclared, collectDecls, maxAdvanceBudget, mostRounds, stepsWord, scanBoundedLoops } from './canonical-bounds.js'
-import { K, NUMBER, core, hasTag } from '../summary/kind.js'
+import { exprNums } from '../summary/expr-nums.js'
+import { K, NUMBER, STRING, ARRAY_LENGTH_TOP, core, hasTag, tagOf, lengthTop } from '../summary/kind.js'
 import { VAL, lookupValType, repOfGlobal } from '../reps.js'
 import { propValType } from '../kind-traits.js'
 import { runsImplicitly, ranImplicitly, runsCode, holdsImplicitCode } from '../evaluation-effects.js'
@@ -101,8 +102,28 @@ const memberNumbers = (e, slot) => {
 // The one integer a value is, or null; whether a pair is inside one word.
 const point = (v) => v && v.int && !v.nan && v.lo === v.hi ? v.lo : null
 const inWord = (h) => h != null && h[0] >= I32_MIN && h[1] <= I32_MAX
-// Initializer roots whose true result can carry range facts through a named const.
-const RANGE_GUARD_OPS = new Set(['&&', '<', '<=', '>', '>=', '===', '!=='])
+// The tests a constant may hold for a later branch to read by its name.
+const ORDER = new Set(['<', '<=', '>', '>='])
+const TESTS = new Set([...ORDER, '===', '!==', '!', '&&', '||', '__eager&&', '__eager||'])
+// What a truth leaves of a number, and what its failing does.
+const truthy = (v) => nrValue(v.whole && v.lo === 0 ? 1 : v.lo, v.whole && v.hi === 0 ? -1 : v.hi, v.int, v.nz, false, v.whole)
+const falsy = (v) => meet(v, nrValue(0, 0, true, false, true))
+const unreachable = (v) => empty(v) && !v.nan
+/** What is left of `v` where `v op r` came out true, or `failed`. `r` null: a value of no known number. */
+const compared = (v, op, r, failed) => {
+  const order = ORDER.has(op)
+  // (a NaN on either side fails an order: where one held, neither was)
+  if (!r || empty(r)) return order && !failed ? nrValue(v.lo, v.hi, v.int, v.nz, false, v.whole) : v
+  if (failed && order && r.nan) return v
+  if (failed) op = NEGATED.get(op)
+  // (an integer wherever finite past a finite bound is an integer on that side: an infinity is beyond it)
+  if (op === '<' || op === '<=') return nrValue(v.lo, Math.min(v.hi, v.whole ? op === '<' ? Math.ceil(r.hi) - 1 : Math.floor(r.hi) : r.hi), v.int, v.nz, v.nan && failed, v.whole)
+  if (op === '>' || op === '>=') return nrValue(Math.max(v.lo, v.whole ? op === '>' ? Math.floor(r.lo) + 1 : Math.ceil(r.lo) : r.lo), v.hi, v.int, v.nz, v.nan && failed, v.whole)
+  // (equal, and a NaN of each: both may be missing, `undefined === undefined`; a zero equals the other)
+  if (op === '===') return nrValue(Math.max(v.lo, r.lo), Math.min(v.hi, r.hi), v.int || r.int, v.nz, v.nan && r.nan, v.whole || r.whole)
+  // (other than one integer: an end moves past it, and the hull holds what is between, `y === 0 ? h - 1 : y - 1`)
+  return v.whole && r.int && !r.nan && r.lo === r.hi ? nrValue(v.lo === r.lo ? r.lo + 1 : v.lo, v.hi === r.lo ? r.lo - 1 : v.hi, v.int, v.nz, v.nan, true) : v
+}
 
 // A quotient under a test of its remainder (`if (srcIdx % up === 0) { const xi =
 // srcIdx / up }`) is exact: an integer of operands integral wherever finite.
@@ -365,12 +386,18 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     if (!codeUnits) { codeUnits = new Set(); scanBoundedLoops(body, codeUnits) }
     return codeUnits.has(c)
   }
-  // Preserve range facts through an immutable named guard:
-  // `const inside = x >= 0 && x < W; if (inside) out[x] = 1`.
-  // A definition is usable only while every referenced binding is unchanged;
-  // writes and potentially-mutating calls retire it before a later branch.
-  const boolDefs = new Map()
-  const invalidateBool = (name) => { for (const [k, e] of boolDefs) if (e.free.has(name)) boolDefs.delete(k) }
+  // What a constant is defined as, a test (`const inside = x >= 0 && x < W; if (inside) out[x] = 1`) or a sum or a product
+  // of a name and a literal (`const o = i * 6`): what holds of it holds of its names, while none of them is written.
+  const defs = new Map(), defsOf = new Map()   // constant → definition; name → the constants it defines
+  const define = (name, e) => {
+    const free = new Set(); collectNames(e, free)
+    for (const f of free) if (closureWrites.has(f)) return
+    defs.set(name, e)
+    for (const f of free) { let of = defsOf.get(f); if (!of) defsOf.set(f, of = new Set()); of.add(name) }
+  }
+  const forget = (name) => { const of = defsOf.get(name); if (of) { for (const d of of) defs.delete(d); defsOf.delete(name) } }
+  const scaled = (e) => e.length === 3 && (e[0] === '+' || e[0] === '-' || e[0] === '*') &&
+    (typeof e[1] === 'string' && constInt(e[2]) != null || e[0] !== '-' && typeof e[2] === 'string' && constInt(e[1]) != null)
   // Do not replay an effectful initializer as a theorem: a call/update can
   // change a compared name after an earlier conjunct observed it. Typed reads
   // and fixed typed lengths are effect-free even when receivers alias.
@@ -385,7 +412,7 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
   // (one a closure of this body writes holds no interval at all)
   const shared = (name) => !closureWrites.has(name) && (elsewhere(name) || !!ctx.func?.typedElem?.has?.(name))
   const setEnv = (name, v) => {
-    invalidateBool(name)
+    forget(name)
     const f = activeFacts.get(name)
     if (closureWrites.has(name)) v = null
     // (a theorem holds every value the name takes: `++k` past it is capped)
@@ -399,8 +426,9 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
   // marks the name as riding on itself (loopFixpoint's assigned hulls).
   const assigned = []
   // (and the constants each name is tested equal to there: loopFixpoint's tested points)
-  const notePoint = (name, K) => {
-    for (const a of assigned) { let s = a.points.get(name); if (!s) a.points.set(name, s = new Set()); s.add(K) }
+  const notePoint = (e, v) => {
+    const K = point(v), n = K == null ? null : nameIn(e)
+    if (n) for (const a of assigned) { let s = a.points.get(n[0]); if (!s) a.points.set(n[0], s = new Set()); s.add(K - n[1]) }
   }
   const noteAssigned = (name, plain, way = 0) => {
     const v = env.get(name) ?? null
@@ -515,36 +543,40 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
       visit(e)
       return env.get(x) ?? null
     }
-    if (op === '?:' && e.length === 4) {   // join of both arms, each under its refinement
-      at(x, visit)
+    // A choice is one of its arms, each under what its test leaves.
+    if (op === '?:' && e.length === 4) {
       const answer = (v) => { if (places && recording) places.chosen.set(e, joinValue(places.chosen.get(e), v)); return v }
       // An arm its test rules out from this state never runs, as an `if`'s: the other arm is the
-      // value and the state. Asked on a settled pass alone, and both arms walked whatever the answer:
-      // a loop's passes toward its hull take each arm's value and log its step and its reset
+      // value and the state. On a settled pass alone, and both arms walked before it: a loop's
+      // passes toward its hull take each arm's value and log its step and its reset
       // (`p = p > 0 ? p - 1 : M - 1` entered at 5 reaches the ring by the arm its first pass rules out).
-      const thenDead = recording && impossible(x, false), elseDead = recording && !thenDead && impossible(x, true)
-      const saved = new Map(env)
-      // (every test that held holds in the then arm, as in an `if`: `i >= 0 && i < a.length ? a[i] : d`)
-      const failed = refineAll(x, true)
-      holdAll(refineAll(x, false))
-      const a = at(e[2], ev)
-      const afterThen = env
-      env = saved
-      holdAll(failed)
-      const b = at(e[3], ev)
-      if (thenDead) return answer(b)
-      if (elseDead) { env = afterThen; return answer(a) }
-      hullInto(afterThen)
+      let [t, f] = at(x, branch), a = null, b = null, after = null
+      if (!recording) { t ??= new Map(f); f ??= new Map(t) }
+      if (t) { env = t; a = at(e[2], ev); after = env }
+      if (!f) return answer(a)
+      env = f
+      b = at(e[3], ev)
+      if (!t) return answer(b)
+      hullInto(after)
       return answer(a && b ? nrJoin(a, b) : null)
     }
     // A short circuit is one of its operands, the right one where the left let
     // it run (its writes joined with the path that skipped it).
-    if ((op === '&&' || op === '||' || op === '??') && e.length === 3) {
-      const a = ev(x), save = new Map(env)
-      if (op !== '??') holdAll(refineAll(x, op === '||'))
-      const b = at(y, ev)
+    if (op === '??' && e.length === 3) {
+      const a = ev(x), save = new Map(env), b = at(y, ev)
       hullInto(save)
       return a && b ? nrJoin(a, b) : null
+    }
+    if ((op === '&&' || op === '||') && e.length === 3) {
+      const and = op === '&&', [t, f, v] = at(x, branch), left = v && (and ? falsy(v) : truthy(v)), past = and ? f : t
+      let on = and ? t : f
+      if (!recording) on ??= new Map(past)
+      if (!on) { env = past; return left }
+      env = on
+      const b = at(y, ev)
+      if (!past) return b
+      hullInto(past)
+      return left && b ? nrJoin(left, b) : null
     }
     if (op === '(') return ev(x)
     if (op === ',') { for (let k = 1; k < e.length - 1; k++) visit(e[k]); return ev(e[e.length - 1]) }
@@ -569,236 +601,162 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
   // (a closure walked alone holds its function's parameters as captures), no closure's.
   const ownOperand = (e) => !someDeep(e, x => typeof x === 'string' &&
     (closureWrites.has(x) || !!ctx.scope?.globals?.has?.(x) || !owned.has(x) && (own || !params?.some(p => p.name === x))))
-  // condition refinement for if-arms: `name < K` / `name >= K` … over a known name.
-  // The lhs also admits the AFFINE form `name ± c` (`inl_i + 3 <= N` — the strided
-  // codec cursors): the comparison re-biases to `name OP K∓c`. The rhs admits any
-  // ACCESS-FREE expression the evaluator folds to a singleton (`src.length | 0`).
-  const pureExpr = (e) => !some(e,
-    n => n[0] === '[]' || n[0] === '()' || n[0] === 'new' || n[0] === '?:' || n[0] === '=' || WRITE_OPS.has(n[0]),
-    REFS_THROUGH_ARROWS)
-  // What a test leaves of the name it compares: `[name, value]`, the value empty
-  // where the test cannot come out so. Each conjunct refines alone; refineAll
-  // meets them (`x >= 0` and `x < W`).
-  const refineRaw = (c, negate) => {
-    if (Array.isArray(c) && c[0] === '!' && c.length === 2) return refineRaw(c[1], !negate)
-    const t = truthOf(c)
-    if (t) {
-      // A name's truth: no zero nor NaN where it held, a zero or NaN where it
-      // failed; a postfix step tested the old value, exact in an integer, the
-      // name one step on from it.
-      const [name, K] = t, v = valueOf(name)
-      if (!v || K && !v.int) return null
-      if (negate) return [name, meet(v, nrValue(K, K, true, K !== 0, true))]
-      return [name, v.int ? nrValue(v.lo === K ? K + 1 : v.lo, v.hi === K ? K - 1 : v.hi, true, v.nz, false) : nrValue(v.lo, v.hi, false, v.nz, false, v.whole)]
+  // ── tests: the state one leaves where it held, and the one where it failed ──
+
+  // The name `e` answers the value of, and how far past it: `x + 3`; and a write of it, past which
+  // the name holds what the write left: `i--` answered one more than `i` then holds.
+  const nameIn = (e) => {
+    if (typeof e === 'string') return [e, 0]
+    if (!Array.isArray(e)) return null
+    const [op, x, y] = e
+    if (e.length === 2) {
+      if ((op === '++' || op === '--') && typeof x === 'string') return [x, 0]
+      return op === 'postfix' && Array.isArray(x) && x.length === 2 && (x[0] === '++' || x[0] === '--') && typeof x[1] === 'string' ? [x[1], x[0] === '--' ? 1 : -1] : null
     }
-    if (!Array.isArray(c) || c.length !== 3) return null
-    let [op, l, r] = c
-    // (a step of a name on the right of a constant, `0 < i--`: the comparison read the other way)
-    if (FLIPPED.has(op) && steppedOf(r) && !steppedOf(l) && constNum(l)) { const t = l; l = r; r = t; op = FLIPPED.get(op) }
-    // rhs: a literal or module constant, a body-known value (`xi >= ww`, or a
-    // RANGE-valued name — `child < end` inside the extract loop, where end is
-    // the enclosing downward iv: the sound bound is the range's op-side
-    // endpoint, hi for </<=, lo for >/>=), or a folded access-free expression
-    // (a name the walk holds no state of answers with what it holds wherever a walk knows no more: a module
-    // binding's ends, a word parameter's word)
-    let R = constNum(r) ?? (typeof r === 'string' ? valueOf(r) ?? null : null)
-    if (!R && Array.isArray(r) && pureExpr(r)) R = ev(r)
-    // (a NaN side fails every comparison: where one held, neither side was NaN)
-    if (!R || empty(R)) return null
-    // Bit-field discriminator: `(tag & MASK) === VALUE` narrows a bounded
-    // integer source to the matching hull. Enumerating at most 65K values is a
-    // compile-time-only, fail-closed operation and handles byte/word opcode
-    // classes exactly (QOI's `(b0 & 0xc0) === 0` ⇒ b0 ∈ [0,63]).
-    if (!negate && (op === '===' || op === '==') && R.lo === R.hi && R.int &&
-        Array.isArray(l) && l[0] === '&' && l.length === 3) {
-      const mask = intLiteralValue(l[1]) ?? intLiteralValue(l[2])
-      const name = typeof l[1] === 'string' ? l[1] : typeof l[2] === 'string' ? l[2] : null
-      const v = name != null ? env.get(name) : null, s = nrSpan(v)
-      if (mask != null && mask >= 0 && s && s[1] - s[0] <= 65536) {
-        let lo = null, hi = null
-        for (let x = s[0]; x <= s[1]; x++) if ((x & mask) === R.lo) { if (lo == null) lo = x; hi = x }
-        if (lo != null) return [name, meet(v, nrInts(lo, hi))]
+    if (e.length !== 3) return null
+    if ((op === '=' || op === '+=' || op === '-=') && typeof x === 'string') return [x, 0]
+    if (op !== '+' && op !== '-') return null
+    const k = typeof x === 'string' ? constInt(y) : null, l = k == null && op === '+' && typeof y === 'string' ? constInt(x) : null
+    return k != null ? [x, op === '+' ? k : -k] : l != null ? [y, l] : null
+  }
+  /** Hold the names `e` reads to what they are where it answered one of `v` (null: no number it can name), and where
+   *  `there`, a value at all: no missing element's undefined, no NaN. `moved(name)`: whether the name was written after
+   *  `e` read it. False where nothing is left, which no execution reaches. */
+  const narrow = (e, v, there, moved = null) => {
+    const n = nameIn(e)
+    if (n) {
+      const [name, off] = n, held = v && !closureWrites.has(name) && !moved?.(name) ? valueOf(name) : null
+      // (`name + 3` is exact in an integer alone)
+      if (held && (!off || nrSpan(held) && Math.abs(held.lo) <= 2 ** 52 && Math.abs(held.hi) <= 2 ** 52)) {
+        const bound = off ? nrBinary('-', v, nrPoint(off)) : v, left = meet(held, bound)
+        if (unreachable(left)) return false
+        env.set(name, left)
+        if (filling) for (const a of assigned) a.tops.set(name, Math.min(a.tops.get(name) ?? Infinity, Math.floor(bound.hi) + 1))
+        if (!off && defs.has(name) && !narrow(defs.get(name), left, false)) return false
       }
+      // (what an assignment answered its right side did, of the names it did not write)
+      return !Array.isArray(e) || e[0] !== '=' || narrow(e[2], v, there, x => x === name || !!moved?.(x))
     }
-    let bias = 0
-    // A step of the name compared (`i-- > 0`, `--i >= 0`): the test read the name where a prefix step left it, and a
-    // step back from there where the step is postfix, the name now one on. The state it refines is the one after.
-    const stepped = steppedOf(l)
-    if (stepped) { l = stepped[0]; bias = stepped[1] }
-    else if (Array.isArray(l) && l.length === 3 && (l[0] === '+' || l[0] === '-')) {
-      const cR = intLiteralValue(l[2]), cL = intLiteralValue(l[1])
-      if (typeof l[1] === 'string' && cR != null) { bias = l[0] === '+' ? cR : -cR; l = l[1] }
-      else if (l[0] === '+' && typeof l[2] === 'string' && cL != null) { bias = cL; l = l[2] }
+    if (!Array.isArray(e)) return true
+    const [op, x, y] = e
+    if (e.length === 2) return op !== '(' && op !== '()' && op !== 'u+' || narrow(x, v, there, moved)
+    if (e.length !== 3) return true
+    // An element read was there: its index is one of the receiver's. So where `E op a[x]` held, `<`, `<=`, `>` or
+    // `>=`, which undefined fails (the sentinel-terminated scans rely on it, e.g. the lower envelope's
+    // `while (s <= z[k]) k--`, whose body never runs with z[k] missed), and where the element's truth did.
+    if (op === '[]' && typeof x === 'string') return !there || within0(y, x, view?.kindOfExpr(x), moved)
+    // (`charCodeAt` truncates what it is given: of an integer alone it says so)
+    if (op === '()' && Array.isArray(x) && x[0] === '.' && x[2] === 'charCodeAt' && typeof x[1] === 'string')
+      return !there || view?.kindOfExpr(x[1]) !== STRING || !nrSpan(numbersAt(y)) || within0(y, x[1], STRING, moved)
+    if (!v) return true
+    if (op === '*') {
+      const k = constInt(y) ?? constInt(x), of = constInt(y) != null ? x : y, held = k > 0 && typeof of === 'string' ? nrSpan(valueOf(of)) : null
+      return !held || Math.max(-held[0], held[1]) * k > 2 ** 53 || narrow(of, nrValue(Math.ceil(v.lo / k), Math.floor(v.hi / k), false, false, true), false, moved)
     }
-    // (a shared name read ahead of code the other side runs is where that code left it)
-    if (typeof l !== 'string' || Array.isArray(r) && shared(l) && runsCode(view, r)) return null
-    const v = valueOf(l)
-    // (a name of known numbers against a number: `==` is `===` there, no conversion to run)
-    if (v && (op === '==' || op === '!=')) op = op === '==' ? '===' : '!=='
-    if (assigned.length && NEGATED.has(op) && R.int && R.lo === R.hi) notePoint(l, R.lo - bias)
-    if (!v) return null
-    if (bias) {
-      // (exact in an integer alone: a fraction's sum rounds)
-      if (!nrSpan(v) || Math.abs(v.lo) > 2 ** 52 || Math.abs(v.hi) > 2 ** 52) return null
-      R = nrBinary('-', R, nrPoint(bias))
+    // (a word is its own `| 0`)
+    if (op === '|') return constInt(y) !== 0 || typeof x !== 'string' || !nrWord(valueOf(x)) || narrow(x, v, there, moved)
+    // A field of an integer equal to a constant leaves the hull of those it is equal in: `(tag & 0xc0) === 0`
+    // leaves [0, 63] of a byte. At most 65536 are tried.
+    if (op === '&' && v.int && !v.nan && v.lo === v.hi) {
+      const mask = constInt(y) ?? constInt(x), of = constInt(y) != null ? x : y, s = mask >= 0 && typeof of === 'string' ? nrSpan(valueOf(of)) : null
+      if (!s || s[1] - s[0] > 65536) return true
+      let lo = null, hi = null
+      for (let k = s[0]; k <= s[1]; k++) if ((k & mask) === v.lo) { if (lo == null) lo = k; hi = k }
+      return lo != null && narrow(of, nrInts(lo, hi), false, moved)
     }
-    const relational = op === '<' || op === '<=' || op === '>' || op === '>='
-    if (negate) {
-      // (a NaN on the right fails the test whatever the name holds)
-      if (relational && R.nan) return null
-      op = NEGATED.get(op)
-      if (!op) return null
-    }
-    // A test of `<` and the like failing leaves a NaN; `!==` holding does, and `===` where both
-    // sides may be missing (`undefined === undefined`, which NaN is not).
-    const nan = v.nan && (negate && relational || op === '!==' || op === '===' && R.nan)
-    // (an integer wherever finite past a finite bound is an integer on that side: an infinity is beyond it)
-    const lo = op === '>' ? (v.whole ? Math.floor(R.lo) + 1 : R.lo) : op === '>=' || op === '===' ? (v.whole ? Math.ceil(R.lo) : R.lo) : -Infinity
-    const hi = op === '<' ? (v.whole ? Math.ceil(R.hi) - 1 : R.hi) : op === '<=' || op === '===' ? (v.whole ? Math.floor(R.hi) : R.hi) : Infinity
-    if (op === '<' || op === '<=' || op === '>' || op === '>=' || op === '===')
-      return [l, nrValue(Math.max(v.lo, lo), Math.min(v.hi, hi), v.int, v.nz, nan, v.whole)]
-    // ≠K tightens only at an ENDPOINT (interior point removal keeps the hull) —
-    // exactly the toroidal-wrap ternary (`y === 0 ? h-1 : y-1`); a constant integer alone
-    if (op === '!==' && v.whole && R.int && R.lo === R.hi) {
-      const K = R.lo
-      return [l, nrValue(v.lo === K ? K + 1 : v.lo, v.hi === K ? K - 1 : v.hi, v.int, v.nz, nan, true)]
-    }
-    return null
+    return true
   }
-  // A step of a name as a comparison's operand: the name, and what the comparison read against where the step
-  // left it: the same for a prefix step, one back for a postfix one (`i--` read the name plus one).
-  const steppedOf = (e) => {
-    // (a step by any amount, `(x += c) >= K`: its value is the name as it leaves it)
-    if (Array.isArray(e) && e.length === 3 && (e[0] === '+=' || e[0] === '-=') && typeof e[1] === 'string') return [e[1], 0]
-    if (!Array.isArray(e) || e.length !== 2) return null
-    if ((e[0] === '++' || e[0] === '--') && typeof e[1] === 'string') return [e[1], 0]
-    const s = e[0] === 'postfix' ? e[1] : null
-    return Array.isArray(s) && s.length === 2 && (s[0] === '++' || s[0] === '--') && typeof s[1] === 'string' ? [s[1], s[0] === '--' ? 1 : -1] : null
+  // What the names of `e` make of it where the walk stands, nothing of it run.
+  const numbersAt = (e) => exprNums(e, x => typeof x === 'string' ? valueOf(x) : null)
+  // `idx` read an element of `recv`, of kind `k`, or a unit: one of its indices. A plain array keeps a property under a
+  // number that is no index, so of one of no known length only an index past every length is ruled out.
+  const within0 = (idx, recv, k, moved) => {
+    const L = lens(recv), top = L ?? (k == null ? null : lengthTop(k))
+    if (top == null || top < 1) return true
+    return L == null && tagOf(k) === K.ARRAY ? filled(idx, moved) : narrow(idx, nrValue(0, top - 1, true, false, false), false, moved)
   }
-  const stepCompared = (c) => Array.isArray(c) && c.length === 3 && !!(steppedOf(c[1]) || steppedOf(c[2]))
-  // The name a truth test reads and the value its truth turns on: a name and
-  // a prefix step test the name's value against 0, a postfix step the old
-  // value, the name then -1 (`x--`) or 1 (`x++`) where the old one was 0.
-  const truthOf = (c) => {
-    if (typeof c === 'string') return [c, 0]
-    if (!Array.isArray(c)) return null
-    if ((c[0] === '++' || c[0] === '--') && c.length === 2 && typeof c[1] === 'string') return [c[1], 0]
-    if (c[0] === 'postfix' && Array.isArray(c[1]) && (c[1][0] === '++' || c[1][0] === '--') && typeof c[1][1] === 'string') return [c[1][1], c[1][0] === '--' ? -1 : 1]
-    return null
+  // A plain array's element at `idx` is there, or its store ended: an array holds fewer than 2^29 elements, and a store at
+  // an index past every length it can reach throws the allocation's RangeError (module/core.js __dense_check), where one
+  // under a number no index names, 2^32 - 1 and above or a negative one, is a property's. So the index is below the top,
+  // and a counter each round stores at stays there. (`tops`: what the loops open round it may widen a name to.)
+  let filling = false
+  const filled = (idx, moved) => {
+    const i = numbersAt(idx)
+    if (!i || !i.int || i.nan || i.hi >= 2 ** 32 - 2) return true
+    filling = true
+    const reached = narrow(idx, capOnly(ARRAY_LENGTH_TOP - 1), false, moved)
+    filling = false
+    return reached
   }
-  // A refinement no execution reaches: no value, not even NaN.
-  const unreachable = (v) => empty(v) && !v.nan
-  // The tests that came out one way where `c` held, or `failed`, each `[test, failed]`: the
-  // operands of a conjunction that held, those of a disjunction that failed, a negation's own.
-  // `named`: a name of such a test, read through its definition.
-  const testsOf = (c, failed, out = [], named = false) => {
-    const op = Array.isArray(c) ? c[0] : null, def = named && typeof c === 'string' ? boolDefs.get(c)?.def : null
-    if (def) return testsOf(def, failed, out, named)
-    if (op === '!') return testsOf(c[1], !failed, out, named)
-    if (failed ? op === '||' || op === '__eager||' : op === '&&' || op === '__eager&&') { testsOf(c[1], failed, out, named); return testsOf(c[2], failed, out, named) }
-    out.push([c, failed])
-    return out
+  const either = (a, b) => {
+    if (!a || !b) return a ?? b
+    const here = env
+    env = a; hullInto(b)
+    env = here
+    return a
   }
-  const holdAll = (facts) => { for (const [name, v] of facts) if (!closureWrites.has(name)) env.set(name, v) }
-  // Whether the test cannot come out `!failed` from the current state: a
-  // comparison whose refinement of its name's known interval is empty (`k > 0`
-  // with k = 0), alone or as one that must come out so with others (testsOf).
-  // The code the test guards is unreachable from here, and walking it
-  // would join states no execution has. The compared name must not be written
-  // by the test itself.
-  const impossible = (c, failed) => {
-    for (const [t, f] of testsOf(c, failed)) {
-      const r = Array.isArray(t) ? refineRaw(t, f) : null
-      if (r && unreachable(r[1]) && !isReassigned(c, r[0])) return true
+  const unrecorded = (e, walkIt) => { const was = recording; recording = false; const v = walkIt(e); recording = was; return v }
+  /** Walk the test `c`: `[held, failed, value]`, the states it leaves where it came out true and where it did not, null
+   *  where it cannot from this one (the code it guards is unreachable from here, and walking it would join states no
+   *  execution has), and the number tested by its truth. The state walked from is spent. */
+  const branch = (c) => {
+    const op = Array.isArray(c) ? c[0] : null
+    if (op === '!') { const [t, f] = branch(c[1]); return [f, t, null] }
+    if ((op === '(' || op === '()') && c.length === 2) return branch(c[1])
+    if (op === ',') { for (let k = 1; k < c.length - 1; k++) at(c[k], visit); return at(c[c.length - 1], branch) }
+    const eager = op === '__eager&&' || op === '__eager||'
+    if ((op === '&&' || op === '||' || eager) && c.length === 3) {
+      const and = op === '&&' || op === '__eager&&', ahead = eager ? new Map(env) : null, [t, f] = at(c[1], branch), on = and ? t : f, past = and ? f : t
+      // (both sides of an eager one are evaluated, whatever the first answers: its reads stand in the state ahead)
+      if (eager) { env = ahead; at(c[2], visit) }
+      if (!on) return and ? [null, past, null] : [past, null, null]
+      env = on
+      const [t2, f2] = eager ? unrecorded(c[2], branch) : at(c[2], branch)
+      return and ? [t2, either(f2, past), null] : [either(t2, past), f2, null]
     }
-    return false
-  }
-  // A relational comparison with undefined is false (undefined converts to
-  // NaN), and an element read of a receiver of known length L (a typed array,
-  // an array) is undefined wherever its index is not an element index. So
-  // where `E op a[x ± c]` HELD (op one of < <= > >=), the read hit:
-  // x ± c ∈ [0, L − 1], an integer. The
-  // sentinel-terminated scans rely on it, e.g. the lower envelope's
-  // `while (s <= z[k]) k--`, whose body never runs with z[k] missed. The index
-  // must be a name, alone or with a literal offset, that E does not write, and
-  // a number the walk already tracks (a known value or an i32 local):
-  // a hit proves the index an element index, not that the name is a number.
-  const readHit = (c) => {
-    if (!Array.isArray(c) || c.length !== 3 || !(c[0] === '<' || c[0] === '<=' || c[0] === '>' || c[0] === '>=')) return null
-    for (const [read, other] of [[c[1], c[2]], [c[2], c[1]]]) {
-      if (!Array.isArray(read) || read[0] !== '[]' || read.length !== 3 || typeof read[1] !== 'string') continue
-      const L = lens(read[1])
-      if (L == null || L < 1) continue
-      let x = read[2], bias = 0
-      if (Array.isArray(x) && x.length === 3 && (x[0] === '+' || x[0] === '-') && typeof x[1] === 'string' && intLiteralValue(x[2]) != null) {
-        bias = x[0] === '+' ? intLiteralValue(x[2]) : -intLiteralValue(x[2]); x = x[1]
+    const lit = literalTruth(c)
+    if (lit !== null) return lit ? [env, null, null] : [null, env, null]
+    // (a test read by its name: the one it is defined as, run where it stands)
+    const def = typeof c === 'string' ? defs.get(c) : null
+    if (def && TESTS.has(def[0])) { visit(c); return unrecorded(def, branch) }
+    const equal = op === '==' || op === '!=' || op === '===' || op === '!=='
+    if (c?.length === 3 && (equal || ORDER.has(op))) {
+      const [, l, r] = c, A = ev(l), B = ev(r), runs = implicit && ranImplicitly(view, c)
+      if (runs) killShared()
+      const failed = new Map(env)
+      // (numbers on both sides: `==` is `===` there, no conversion to run)
+      const rel = op.length === 2 && equal ? A && B ? op + '=' : null : op
+      if (rel === null) return [env, failed, null]
+      if (assigned.length) { notePoint(l, B); notePoint(r, A) }
+      const moved = (name) => isReassigned(r, name) || shared(name) && runsCode(view, c), kept = (name) => shared(name) && runsCode(view, c)
+      const comes = (state, no) => {
+        env = state
+        const a = A && compared(A, rel, B, no), b = B && compared(B, FLIPPED.get(rel) ?? rel, A, no), same = rel === (no ? '!==' : '===')
+        return !(a && unreachable(a)) && !(b && unreachable(b)) &&
+          narrow(l, a, equal ? same && !!B && !B.nan : !no, moved) && narrow(r, b, equal ? same && !!A && !A.nan : !no, kept) ? env : null
       }
-      else if (Array.isArray(x) && x.length === 3 && x[0] === '+' && typeof x[2] === 'string' && intLiteralValue(x[1]) != null) {
-        bias = intLiteralValue(x[1]); x = x[2]
-      }
-      if (typeof x !== 'string' || closureWrites.has(x) || isReassigned(other, x)) continue
-      const known = valueOf(x)
-      // (a fraction beside one reaches an index by rounding: `1e-20 + 1`)
-      if (!known || bias && !known.int) continue
-      const v = nrValue(Math.max(known.lo, -bias), Math.min(known.hi, L - 1 - bias), true, known.nz, false)
-      if (!empty(v)) return [x, v]
+      const held = env, no = comes(failed, true)
+      return [comes(held, false), no, null]
     }
-    return null
-  }
-  // What a test that held, or `failed`, leaves of the names it compares: every test of
-  // testsOf came out so. Intersect repeated facts for the same name: together
-  // `x >= 0 && x < W` prove a valid index domain.
-  const refineAll = (c2, failed, named = false) => {
-    const out = []
-    // (each conjunct refines from the same state: a name two of them bound takes both, no
-    // write of it following either: `x === (x$ = x | 0) && x$ >= 0 && x$ < n`, a guard that
-    // captures the word it then holds between ends)
-    const still = !some(c2, n => MUTATE_OPS.has(n[0]))
-    const take = (h) => {
-      const i = out.findIndex(o => o[0] === h[0])
-      if (i < 0) { out.push(h); return }
-      const m = meet(out[i][1], h[1])
-      if (!unreachable(m)) out[i] = [h[0], m]
-    }
-    const parts = testsOf(c2, failed, [], named)
-    // A name a conjunct or a later one writes is where that write left it:
-    // `i < n && s[i++]` holds `i` to n itself in the body, so a bound reaches
-    // there only from a conjunct no write of the name follows. `after[i]` are
-    // the names written from conjunct i on.
-    let after = null
-    if (!still) {
-      after = new Array(parts.length)
-      const seen = new Set()
-      for (let i = parts.length - 1; i >= 0; i--) { collectAssignedNames(parts[i][0], seen); after[i] = new Set(seen) }
-    }
-    // (as a shared name is where the code a conjunct from there on runs left it)
-    const moved = (i, name, writes) => writes?.has(name) || shared(name) && parts.some((p, k) => k >= i && runsCode(view, p[0]))
-    for (let i = 0; i < parts.length; i++) {
-      const [test, no] = parts[i], r = refineRaw(test, no)
-      // (a truth test's own step, and a compared one's, is the write its refinement already takes)
-      const own = !!r && !moved(i, r[0], truthOf(test) || stepCompared(test) ? after?.[i + 1] : after?.[i])
-      if (own && !unreachable(r[1])) take(r)
-      // A read's hit refines its index name, intersected with that name's other conjuncts.
-      const h = no ? null : readHit(test)
-      if (h && !moved(i, h[0], after?.[i])) take(h)
-    }
-    return out
+    const v = ev(c), held = env, failed = new Map(env), moved = (name) => shared(name) && runsCode(view, c)
+    env = failed
+    const no = v && (unreachable(falsy(v)) || !narrow(c, falsy(v), false, moved)) ? null : env
+    env = held
+    return [v && unreachable(truthy(v)) || !narrow(c, v && truthy(v), true, moved) ? null : env, no, v]
   }
   // descend into closures too — capture-writes stay dead
   const killAssigned = (n) => walkAst(n, { enter: n2 => {
     if (MUTATE_OPS.has(n2[0])) {
-      if (typeof n2[1] === 'string') { invalidateBool(n2[1]); env.delete(n2[1]) }
+      if (typeof n2[1] === 'string') { forget(n2[1]); env.delete(n2[1]) }
       else if (Array.isArray(n2[1]) && n2[1][0] !== '[]' && n2[1][0] !== '.') {
-        const s = new Set(); collectNames(n2[1], s); for (const x of s) { invalidateBool(x); env.delete(x) }
+        const s = new Set(); collectNames(n2[1], s); for (const x of s) { forget(x); env.delete(x) }
       }
     }
   } })
   // What code the walk does not see may write, a callee's or a handler's way in.
   const killShared = () => {
-    for (const [name, bd] of boolDefs) {
-      for (const free of bd.free) if (elsewhere(free)) { boolDefs.delete(name); break }
-    }
-    for (const [k2] of env) if (shared(k2)) { invalidateBool(k2); env.delete(k2) }
+    for (const name of defsOf.keys()) if (elsewhere(name)) forget(name)
+    for (const [k2] of env) if (shared(k2)) { forget(k2); env.delete(k2) }
   }
   // A canonical-iv range `iv ∈ [entry, B−1]` is a body-independent THEOREM only
   // while B is invariant: a body-written bound (`while (i < n) { …; n = 12 }`)
@@ -823,7 +781,7 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
   const targets = []
   // The finalizers a jump out of here runs on its way, innermost first.
   let finals = null
-  const openTarget = (label) => { const t = { label, breaks: [], continues: [], finals }; targets.push(t); return t }
+  const openTarget = (label) => { const t = { label, breaks: [], continues: [], finals, out: null }; targets.push(t); return t }
   // A bare jump goes to the innermost loop, `break L` to the end of L's statement,
   // `continue L` to the outermost loop open in it. (None open: the jump leaves the body walked.)
   const targetOf = (op, label) => {
@@ -862,24 +820,16 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
   // LOOP FIXPOINT over the loop HEAD, the state where the condition is
   // evaluated: entry ∪ back edges (2-round widening). Each pass restores a
   // head state, re-applies the body-independent theorems (`seedFn`: wrap
-  // cursors, cursor budgets), and walks `walkFn(afterCond)`: the condition is
-  // visited on the head state itself (its reads get no help from its own
-  // truth, so `while (a[i] > 0 && i < n)` keeps `a[i]` checked), then
-  // `afterCond` refines by `condNode`, descending `&&` (both conjuncts hold
-  // when the body runs), and the body walks. Pass A yields the back-edge
+  // cursors, cursor budgets), and walks `walkFn(loop)`: the condition on the
+  // head state itself (its reads get no help from its own truth, so
+  // `while (a[i] > 0 && i < n)` keeps `a[i]` checked), then the body from where
+  // it held (`branch`), `loop.out` where it failed. Pass A yields the back-edge
   // state; the JOIN hulls entry with it (a name known on only one edge →
   // null); pass B re-walks from the join and any name whose back edge
   // escapes it widens to unknown; the FINAL pass walks the stable head with
   // proof recording ON. The exit is the head invariant where the condition
   // failed, ∪ the break states.
   const loopFixpoint = (node, seedFn, walkFn, condNode, exitBodyEnd = false, tighten = null) => {
-    // Refines by the test and reports whether the body can run from here.
-    const applyCond = () => {
-      if (condNode == null) return true
-      if (impossible(condNode, false)) return false
-      holdAll(refineAll(condNode, false))
-      return true
-    }
     const restore = (m) => { env.clear(); for (const [k2, v2] of m) env.set(k2, v2) }
     // every pass walks under the loop's own target; the jumps out of the loop are
     // the last pass's alone, the one that starts from the invariant
@@ -889,7 +839,7 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
       targets.forEach((t, k) => { t.breaks.length = held[k][0]; t.continues.length = held[k][1] })
       const loop = openTarget(null), around = settled
       settled = inner
-      walkFn(applyCond, loop); targets.pop()
+      walkFn(loop); targets.pop()
       settled = around
       return loop
     }
@@ -908,20 +858,16 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     const finish = (joined) => {
       if (recording) last = null
       const lcF = walkFrom(joined)
-      // exit state, where the condition failed:
-      //  - default: the head invariant (joined) — sound for any trip count.
-      //  - exitBodyEnd (caller proved ≥1 trip): the final walk's BODY-END state —
-      //    the head state of the next test, tighter for defined-every-iteration
-      //    names (an inlined preamble's `inl_i = 0` keeps [0,0] where the join
-      //    would null it), and sound because the walk ran from the verified
-      //    invariant, so its end state covers every real last-iteration state.
-      //    Zero-trip loops must NOT use it: their real exit is the ENTRY state,
-      //    which body-end doesn't cover.
-      // Either way the failed condition refines it (`while (i < n)` exits i ≥ n).
-      if (!exitBodyEnd) restore(joined)
-      // (a test that writes leaves its writes on the exit edge: it runs there again)
-      if (condNode != null && some(condNode, x => MUTATE_OPS.has(x[0]))) visit(condNode)
-      if (condNode != null) holdAll(refineAll(condNode, true))
+      // The exit is where the test failed, from the head invariant: sound for any trip count.
+      // `exitBodyEnd` (the caller proved a round at least): from the final walk's end, the head state
+      // of the next test, tighter for names every round defines (an inlined preamble's `inl_i = 0`
+      // keeps [0, 0] where the join would lose it), and sound because the walk ran from the verified
+      // invariant, so its end covers every real last round's. A loop of no round leaves its entry,
+      // which that end does not cover. A loop no test ends leaves by its breaks alone.
+      const out = !exitBodyEnd ? lcF.out : condNode == null ? env : unrecorded(condNode, branch)[1]
+      if (out) env = new Map(out)
+      else if (lcF.breaks.length) env = new Map(lcF.breaks.pop())
+      else restore(joined)
       // ∪ break-edge states (a break bypasses the loop condition and reaches the
       // exit mid-body; the caller's tighter iv/wrap exit forms stay sound — each
       // is an every-point invariant that covers break states)
@@ -937,7 +883,7 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     const prevRec = recording
     const plain = !recording && steps > budget
     recording = false
-    const writes = { values: new Map(), steps: new Set(), rises: new Set(), falls: new Set(), points: new Map(), resets: new Map() }
+    const writes = { values: new Map(), steps: new Set(), rises: new Set(), falls: new Set(), points: new Map(), resets: new Map(), tops: new Map() }
     assigned.push(writes)
     last = { from: entryEnv, loop: walkPass(), end: new Map(env) }   // pass A: discovery
     const stepEnv = last.end
@@ -948,15 +894,17 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     // null: hull(entry, one step) can never contain step №2, so without the
     // widen every advancing cursor escapes to unknown.
     // (a truth test's constant, per name: `--i` against 0, `i--` against -1; a
-    // comparison's own refinement clamps where a truth test removes one point)
-    let thresholds = null
+    // comparison's own refinement clamps where a truth test removes one point;
+    // and the top a store at each round's index holds its counter to)
+    const thresholds = new Map()
     const constants = (c) => {
       if (Array.isArray(c) && (c[0] === '&&' || c[0] === '||') && c.length === 3) { constants(c[1]); constants(c[2]); return }
       if (Array.isArray(c) && c[0] === '!' && c.length === 2) { constants(c[1]); return }
-      const t = truthOf(c)
-      if (t) { (thresholds ??= new Map()).set(t[0], t[1]); return }
+      const t = nameIn(c)
+      if (t && (typeof c === 'string' || c.length === 2)) thresholds.set(t[0], -t[1])
     }
     if (condNode != null) constants(condNode)
+    for (const [name, top] of writes.tops) if (!thresholds.has(name)) thresholds.set(name, top)
     // (`carried`: the names the widening took past both edges' hull, the
     // only ones a narrowing pass can tighten)
     const joined = new Map(), carried = new Set()
@@ -967,7 +915,7 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     }
     for (const k2 of entryEnv.keys()) {
       const a = entryEnv.get(k2), b = env.get(k2)
-      if (b) widenTo(k2, a, b, thresholds?.get(k2))
+      if (b) widenTo(k2, a, b, thresholds.get(k2))
     }
     // FIELD BOUNDS: a widened name may hold a bit-pattern invariant the linear
     // hull cannot express — `bit >>= 1` never leaves [0, bit₀], `j ^= bit`
@@ -1464,11 +1412,15 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
       if (seeded) env.set(name, headRange)
       for (const [x, h, incNode] of coupled) coupledEnv.set(x, { h, incNode })
       for (const [x, h] of budgeted) setEnv(x, h)
-    }, (afterTest, loop) => {
+    }, (loop) => {
       if (sums) for (const w of sums.writes) stepLog.set(w, undefined)
-      if (test != null) at(test, visit)
+      const [held, failed] = test != null ? at(test, branch) : [env, null]
+      loop.out = failed
+      if (!held) { env = new Map(failed); return }
+      env = held
       if (seeded) env.set(name, bodyRange)
-      if (afterTest()) { at(body, visit); arrive(loop.continues, body); if (step != null) at(step, visit) }
+      at(body, visit); arrive(loop.continues, body)
+      if (step != null) at(step, visit)
     }, test, seeded, tighten)
     for (const [x, prior] of [...bounded, ...priorFacts]) prior ? activeFacts.set(x, prior) : activeFacts.delete(x)
     if (sums?.writes.length) walkAst(round, { enter: m => { stepLog.delete(m); stepSide.delete(m) } })
@@ -1545,17 +1497,13 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
           const v = ev(d[2])
           setEnv(d[1], v)
           recordWrite(d, v)
-          // Bare-name conditions resolve through stable, single-assignment guards.
-          if (op === 'const' && Array.isArray(d[2]) && RANGE_GUARD_OPS.has(d[2][0]) && stableRangeExpr(d[2])) {
-            const free = new Set(); collectNames(d[2], free)
-            if (![...free].some(f => closureWrites.has(f))) boolDefs.set(d[1], { def: d[2], free })
-          }
+          if (op === 'const' && Array.isArray(d[2]) && (scaled(d[2]) || TESTS.has(d[2][0]) && stableRangeExpr(d[2]))) define(d[1], d[2])
         }
         // (a bare declaration holds undefined: no number, unless the summary holds
         // the binding to numbers, assigned on every path before a read: a read
         // before the walk knows a write poisons it then)
-        else if (typeof d === 'string') { invalidateBool(d); env.delete(d); if (view?.bindingKindOf(d) !== NUMBER) recordBinding(d, null) }
-        else if (Array.isArray(d)) { visit(d); const s = new Set(); collectNames(d[0] === '=' ? d[1] : d, s); for (const x of s) { invalidateBool(x); env.delete(x); recordBinding(x, null) } }
+        else if (typeof d === 'string') { forget(d); env.delete(d); if (view?.bindingKindOf(d) !== NUMBER) recordBinding(d, null) }
+        else if (Array.isArray(d)) { visit(d); const s = new Set(); collectNames(d[0] === '=' ? d[1] : d, s); for (const x of s) { forget(x); env.delete(x); recordBinding(x, null) } }
       }
       return
     }
@@ -1600,8 +1548,9 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
       else {
         visit(n[1])   // records the member-write access proof (`out[idx] = …`)
         for (let k = 2; k < n.length; k++) visit(n[k])
+        if (op === '=' && n[1][0] === '[]' && n[1].length === 3 && arrayKindOf(n[1][1])) filled(n[1][2], (name) => isReassigned(n[2], name) || shared(name) && runsCode(view, n))
         if (Array.isArray(n[1]) && n[1][0] !== '[]' && n[1][0] !== '.') {
-          const s = new Set(); collectNames(n[1], s); for (const x of s) { invalidateBool(x); env.delete(x); recordBinding(x, null) }
+          const s = new Set(); collectNames(n[1], s); for (const x of s) { forget(x); env.delete(x); recordBinding(x, null) }
         }
       }
       return
@@ -1636,34 +1585,20 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     }
     if (op === 'if') {
       const [, c, thenB, elseB] = n
-      at(c, visit)
-      const save = new Map(env)
-      // every `&&` conjunct holds on the then path (`if (child+1 < n && a[child] <
-      // a[child+1]) child++` — the ++ under BOTH bounds)
-      const namedGuard = typeof c === 'string' && boolDefs.has(c)
-      // An arm its test rules out from this state never runs: it is not walked
-      // and the other arm's state is the exit.
-      // (a step compared, `if (--w < 0)`: the test's own write is behind it here, and the refinement reads the
-      // name as the step left it, so an arm it empties never runs either)
-      const dead = (negate) => { if (impossible(c, negate)) return true; const r = stepCompared(c) ? refineRaw(c, negate) : null; return !!r && unreachable(r[1]) }
-      const thenDead = dead(false), elseDead = !thenDead && dead(true)
-      const thenRefs = thenDead ? [] : refineAll(c, false, namedGuard)
-      holdAll(thenRefs)
-      if (!thenDead) underGuardProof(namedGuard && thenRefs.length, () => at(thenB, visit))
-      const afterThen = env
-      env = save
-      // the fall-through state refines by ¬cond whether or not an else arm exists
-      // (`if (xi >= 64) xi = 63` leaves xi < 64 on the other path)
-      if (!elseDead) holdAll(refineAll(c, true))
-      if (elseB !== undefined && !elseDead) at(elseB, visit)
-      // Only normally completing arms reach the following statement. A base
+      // Every test that held holds on the then path (`if (child+1 < n && a[child] <
+      // a[child+1]) child++`, the ++ under both bounds), and every one that failed on the
+      // other, whether or not an else arm stands there (`if (xi >= 64) xi = 63` leaves
+      // xi < 64). An arm the test rules out from this state never runs: it is not walked and
+      // the other arm's state is the exit.
+      const named = typeof c === 'string' && defs.has(c), [held, failed] = at(c, branch)
+      // Only an arm that completes reaches the following statement. A base
       // case's return/throw must not erase the recursive step's live guard, and
       // an arm that breaks or continues leaves its state where it jumps
       // (`if (k < 1) { …; break }` holds k >= 1 after it).
-      if (thenDead || alwaysLeaves(thenB)) return
-      if (elseDead || alwaysLeaves(elseB)) { env = afterThen; return }
-      // join: both arms merge (min lo, max hi); known-in-one-arm-only joins unknown
-      hullInto(afterThen)
+      let after = null
+      if (held) { env = held; underGuardProof(named, () => at(thenB, visit)); if (!alwaysLeaves(thenB)) after = env }
+      if (failed) { env = failed; if (elseB !== undefined) at(elseB, visit); if (!alwaysLeaves(elseB)) after = either(env, after) }
+      if (after) env = after
       return
     }
     if (op === '?:') { ev(n); return }
