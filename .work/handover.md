@@ -14,12 +14,11 @@ may change where a piece waits for somebody.
 
 | | Branch | What it is | State |
 |---|---|---|---|
-| 1 | `standing` | an element is read where its index stands: past a step of the counter, past a step inside an expression or in the loop's own test, the one past the array's end read 0 (228 and 229, silent, at the default level, in 1.0.3 and 1.0.4 too) | written; its checks run; lands next |
-| 2 | `work/one-rule` (the other session) | what is left of S7: a rule jz and watr both hold stands in watr alone | written; waits for watr 5.13.14, which the owner publishes |
-| 3 | `sod2` | the libsodium work, in four groups: the cures, the rotates and the calls whose literals leave little of the body; functions that run once; words over the whole program, Booleans among numbers and words an index may miss; pairs of words | every piece laid over `choice`, each group's landing check green; the armed suite and the grids over the whole are left |
-| 4 | `both-sides` | an access that stands on both sides of its counter's or cursor's step is guarded at both (226, silent, in 1.0.3 and 1.0.4 too), and a loop that reads a whole array by its own step, `a[i++]`, takes the bare copy | written; waits for watr 5.13.14, whose cure of its own strength reduction (227) it needs |
-| 5 | csvparse, a patch (the other session) | a parser's loop | written over `work/one-rule`; after it |
-| 6 | none yet (the other session) | what an object takes in memory: no header, narrow slots | measured and designed; begun once `work/one-rule` is in |
+| 1 | `sod2` | the libsodium work, in four groups: the cures, the rotates and the calls whose literals leave little of the body; functions that run once; words over the whole program, Booleans among numbers and words an index may miss; pairs of words | laid over `standing`; each group's landing check was green over the head before and is asked again over this one; the first group lands next |
+| 2 | `work/one-rule` (the other session) | what is left of S7: a rule jz and watr both hold stands in watr alone | written; waits for watr 5.13.14, which the owner publishes, and lands the moment it is out |
+| 3 | `both-sides` | an access that stands on both sides of its counter's or cursor's step is guarded at both (226, silent, in 1.0.3 and 1.0.4 too), and a loop that reads a whole array by its own step, `a[i++]`, takes the bare copy | written; waits for watr 5.13.14, whose cure of its own strength reduction (227) it needs |
+| 4 | csvparse, a patch (the other session) | a parser's loop | written over `work/one-rule`; after it |
+| 5 | none yet (the other session) | what an object takes in memory: no header, narrow slots | measured and designed; begun once `work/one-rule` is in |
 
 Kept as patches, each to be laid anew at its turn: `seek` (the searches as one walk) and `conj` (the one form of a loop's
 test). S6, S8 and phase 15 are closed; the other session asks before S4 and before a moved array.
